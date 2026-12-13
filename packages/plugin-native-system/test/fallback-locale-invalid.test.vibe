@@ -1,0 +1,14 @@
+// spec/nativeSystem/index.md, "Story: Follow the device's authority for system controls"
+import { assert, it } from "@effect/vitest"
+import { readNativeLocale } from "../src/index.vibe"
+
+it.effect("an unreadable fallback locale falls back to the detected locale", effect () => {
+  const device = { getLocaleInfo: async () => { throw new Error("unavailable") } }
+  const unreadable = try readNativeLocale(device as never, { fallbackLocale: "not a locale!!", fallbackHour24: true })
+  const readable = try readNativeLocale(device as never, { fallbackLocale: " fr-FR ", fallbackHour24: true })
+  try Effect.try(() => {
+    assert.notStrictEqual(unreadable.locale, "not a locale!!")
+    assert.strictEqual(unreadable.source, "web-fallback")
+    assert.strictEqual(readable.locale, "fr-FR")
+  })
+})

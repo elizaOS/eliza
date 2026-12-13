@@ -30,8 +30,10 @@ effect function webLocaleFallback(options: { readonly fallbackLocale?: string; r
       hour24: resolved.hourCycle === "h23" || resolved.hourCycle === "h24",
     }
   }) catch () => ({ locale: "en-US", hour24: false })
+  const fallback = options.fallbackLocale?.trim()
+  const readable = fallback === undefined || fallback === "" ? undefined : Effect.try(() => Intl.getCanonicalLocales(fallback)[0]) catch () => undefined
   return {
-    locale: options.fallbackLocale ?? detected.locale,
+    locale: readable ?? detected.locale,
     hour24: options.fallbackHour24 ?? detected.hour24,
     source: "web-fallback",
     nativeAvailable: false,
