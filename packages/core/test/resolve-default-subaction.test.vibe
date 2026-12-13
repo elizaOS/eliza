@@ -1,0 +1,12 @@
+// spec/core/actionPlanning.md, "Story: Plan and execute tool calls"
+import { assert, it } from "@effect/vitest"
+import { resolveActionArgs } from "../src/actions/resolve-action-args.vibe"
+
+it.effect("an unknown default subaction asks instead of crashing (spec/core/actionPlanning.md, 'Story: Plan and execute tool calls')", () =>
+  effect {
+    const runtime = { useModel: async () => JSON.stringify({ action: null, params: {}, missing: [], confidence: 0 }) } as never
+    const message = { content: { text: "hello" } } as never
+    const subactions = { send: { description: "send", descriptionCompressed: "send", required: ["to"] } } as never
+    const resolved = try resolveActionArgs({ runtime, message, actionName: "MAIL", subactions, defaultSubaction: "nope" as never })
+    assert.deepStrictEqual([resolved.ok, resolved.ok ? [] : resolved.missing], [false, ["subaction"]])
+  })

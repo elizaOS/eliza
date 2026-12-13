@@ -382,7 +382,7 @@ export effect function resolveActionArgs<
     }
   }
 
-  const chosen = plannerSubaction ?? parsed.subaction ?? defaultSubaction
+  const chosen = plannerSubaction ?? parsed.subaction ?? (defaultSubaction !== undefined && Object.hasOwn(subactions, defaultSubaction) ? defaultSubaction : undefined)
   if (!chosen) {
     const missing = parsed.missing.length > 0 ? parsed.missing : ["subaction"]
     return {
