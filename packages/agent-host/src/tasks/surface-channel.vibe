@@ -92,7 +92,27 @@ function retiredAnswer(result: Outcome): SurfaceAnswer {
 
 const hasKey = (body: unknown, key: string) => typeof body === "object" && body !== null && Object.hasOwn(body, key)
 
+export function surfaceJsonProblem(value: unknown): string | undefined {
+  const seen = new Set<object>()
+  const walk = (entry: unknown): string | undefined => {
+    if (entry === null || typeof entry === "string" || typeof entry === "boolean") return undefined
+    if (typeof entry === "number") return Number.isFinite(entry) ? undefined : "the surface value is not JSON"
+    if (typeof entry !== "object") return "the surface value is not JSON"
+    if (seen.has(entry)) return "the surface value is not JSON"
+    seen.add(entry)
+    const parts = Array.isArray(entry) ? entry : Object.values(entry)
+    for (const part of parts) {
+      const problem = walk(part)
+      if (problem !== undefined) return problem
+    }
+    seen.delete(entry)
+    return undefined
+  }
+  return walk(value)
+}
+
 effect function copied(value: unknown, limit: number, what: string): unknown!SurfaceRefused {
+  if (surfaceJsonProblem(value) !== undefined) throw invalid(`${what} is not JSON`)
   const encoded: string | undefined = try Effect.try({ try: () => JSON.stringify(value), catch: () => invalid(`${what} is not JSON`) })
   if (encoded === undefined) throw invalid(`${what} is not JSON`)
   if (new TextEncoder().encode(encoded).byteLength > limit) throw invalid(`${what} exceeds its size limit`, 413)

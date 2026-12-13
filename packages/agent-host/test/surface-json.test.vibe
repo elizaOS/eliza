@@ -1,0 +1,10 @@
+// spec/agent/surfaceChannel.md, "Story: Retire delivered page commands without repeating a possible effect"
+import { assert, it } from "@effect/vitest"
+import { surfaceJsonProblem } from "../src/tasks/surface-channel.vibe"
+
+it("a non-finite or invisible surface value is refused and a whole JSON value is copied (spec/agent/surfaceChannel.md, 'Story: Retire delivered page commands without repeating a possible effect')", () => {
+    assert.strictEqual(surfaceJsonProblem({ a: [1, "x", null, true] }), undefined)
+    assert.isTrue(surfaceJsonProblem({ a: Number.NaN }) !== undefined)
+    assert.isTrue(surfaceJsonProblem({ a: undefined }) !== undefined)
+    assert.isTrue(surfaceJsonProblem([Number.POSITIVE_INFINITY]) !== undefined)
+})
