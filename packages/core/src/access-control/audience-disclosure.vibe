@@ -29,6 +29,7 @@ const LEVEL_RANK: Readonly<Record<DisclosureLevel, number>> = Object.freeze({
 })
 
 const EMPTY_UUIDS: readonly UUID[] = Object.freeze([])
+const MAX_CLOCK_SKEW_MS = 5_000
 
 function isDisclosureLevel(value: unknown): value is DisclosureLevel {
   return value === "full" || value === "redacted" || value === "none"
@@ -53,21 +54,51 @@ export function disclosureSubjectRecord(
   }
 }
 
+function hasClosedAudienceProvenance(
+  audience: TrustedDeliveryAudience,
+): boolean {
+  switch (audience.kind) {
+    case "direct":
+    case "voice_private":
+    case "group":
+    case "voice_shared":
+    case "internal_agent":
+      return audience.provenance === "canonical_room"
+    case "api_private":
+      return audience.provenance === "authenticated_owner_api"
+    default:
+      return false
+  }
+}
+
 function audienceMembers(
   audience: TrustedDeliveryAudience,
 ): readonly UUID[] | null {
   if (!audience || typeof audience !== "object") return null
-  const { participantEntityIds, agentEntityId } = audience
+  if (!hasClosedAudienceProvenance(audience)) return null
+  const { participantEntityIds, agentEntityId, actorEntityId } = audience
   if (!Array.isArray(participantEntityIds)) return null
-  if (typeof agentEntityId !== "string" || agentEntityId.length === 0) {
+  if (
+    typeof agentEntityId !== "string"
+    || agentEntityId.length === 0
+    || typeof actorEntityId !== "string"
+    || actorEntityId.length === 0
+  ) {
     return null
   }
+  let hasAgent = false
+  let hasActor = false
   const members = new Set<UUID>()
   for (const id of participantEntityIds) {
     if (typeof id !== "string" || id.length === 0) return null
-    if (id === agentEntityId) continue
+    if (id === actorEntityId) hasActor = true
+    if (id === agentEntityId) {
+      hasAgent = true
+      continue
+    }
     members.add(id)
   }
+  if (!hasAgent || !hasActor) return null
   return [...members]
 }
 
@@ -124,9 +155,10 @@ export function attestedAudienceViewerResolver(
   const agentId = audience.agentEntityId
   const ownerId = audience.canonicalOwnerEntityId
   return (entityId) => {
-    const ctx: AccessContext = ownerId !== null && entityId === ownerId
-      ? { requesterEntityId: entityId, role: "OWNER", isOwner: true }
-      : { requesterEntityId: entityId }
+    const ctx: AccessContext =
+      typeof ownerId === "string" && ownerId.length > 0 && entityId === ownerId
+        ? { requesterEntityId: entityId, role: "OWNER", isOwner: true }
+        : { requesterEntityId: entityId }
     return resolveArtifactDisclosure(record, ctx, agentId)
   }
 }
@@ -137,6 +169,30 @@ export function audienceAdmissionGateFailure(
 ): string | undefined {
   if (!audience) {
     return "Audience-admission disclosure denied: missing_attestation"
+  }
+  const nowMs = Date.now()
+  if (
+    typeof audience !== "object"
+    || !Number.isFinite(nowMs)
+    || typeof audience.issuedAtMs !== "number"
+    || !Number.isFinite(audience.issuedAtMs)
+    || typeof audience.expiresAtMs !== "number"
+    || !Number.isFinite(audience.expiresAtMs)
+    || audience.expiresAtMs <= audience.issuedAtMs
+  ) {
+    return "Audience-admission disclosure denied: invalid_attestation"
+  }
+  if (audience.issuedAtMs > nowMs + MAX_CLOCK_SKEW_MS) {
+    return "Audience-admission disclosure denied: future_attestation"
+  }
+  if (audience.expiresAtMs <= nowMs) {
+    return "Audience-admission disclosure denied: expired_attestation"
+  }
+  if (!hasClosedAudienceProvenance(audience)) {
+    return "Audience-admission disclosure denied: destination_not_private"
+  }
+  if (audienceMembers(audience) === null) {
+    return "Audience-admission disclosure denied: participant_mismatch"
   }
   const admission = resolveAudienceAdmission(
     subject,
