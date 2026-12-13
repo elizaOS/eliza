@@ -1,0 +1,14 @@
+// spec/os/android/media/rows.md, "A reply claims success only when every row is verified"
+import { assert, it } from "@effect/vitest"
+import { deviceLibraryClient, photosClient } from "../src/bridges/media.vibe"
+
+it.effect("a share counting more items than asked is refused (spec/os/android/media/rows.md, 'A reply claims success only when every row is verified')", () =>
+  effect {
+    const clientOf = (count: number) => photosClient({ shareMany: async () => ({ status: "opened", count }) } as never)
+    const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+    const ok = try promise(() => clientOf(2).shareMany([{ id: "a" }, { id: "b" }] as never))
+    assert.strictEqual(ok.count, 2)
+    const over = try promise(() => failureOf(clientOf(5).shareMany([{ id: "a" }, { id: "b" }] as never)))
+    const library = try promise(() => failureOf(deviceLibraryClient({ share: async () => ({ status: "opened", count: 1 }) } as never).share([{ id: "a" }, { id: "b" }] as never)))
+    assert.deepStrictEqual([over, library], ["MalformedReply", "MalformedReply"])
+  })

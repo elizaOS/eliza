@@ -178,7 +178,11 @@ export function photosClient(plugin: PhotosPlugin = photosPlugin(), name = "Eliz
     thumbnails: async (ids) => (await settled(reply(name, "thumbnails", Thumbnails, () => plugin.thumbnails({ ids })))).items,
     read: (options) => settled(oneItem(name, "read", options.id, () => plugin.read(options))),
     keepCapture: (options) => settled(reply(name, "keepCapture", KeepOutcome, () => plugin.keepCapture(options))),
-    shareMany: (items) => settled(reply(name, "shareMany", SharedMany, () => plugin.shareMany({ items }))),
+    shareMany: async (items) => {
+      const answered = await settled(reply(name, "shareMany", SharedMany, () => plugin.shareMany({ items })))
+      if (answered.count !== items.length) throw new MalformedReply({ plugin: name, method: "shareMany", issue: "The share does not count each asked item" })
+      return answered
+    },
     setTrashed: (item, trashed) => settled(oneRow(name, "setTrashed", item, () => plugin.setTrashed({ id: item.id, revision: item.revision, trashed }))),
     setFavorite: (item, favorite) => settled(oneRow(name, "setFavorite", item, () => plugin.setFavorite({ id: item.id, revision: item.revision, favorite }))),
     deletePermittedTrash: (items) => settled(batch(name, "deletePermittedTrash", items, () => plugin.deletePermittedTrash({ items }))),
@@ -206,7 +210,11 @@ export function deviceLibraryClient(plugin: DeviceLibraryPlugin = deviceLibraryP
     },
     changes: () => settled(reply(name, "changes", Reset, () => plugin.changes())),
     requestChange: (operation, items) => settled(batch(name, "requestChange", items, () => plugin.requestChange({ operation, items }))),
-    share: (items) => settled(reply(name, "share", SharedMany, () => plugin.share({ items }))),
+    share: async (items) => {
+      const answered = await settled(reply(name, "share", SharedMany, () => plugin.share({ items })))
+      if (answered.count !== items.length) throw new MalformedReply({ plugin: name, method: "share", issue: "The share does not count each asked item" })
+      return answered
+    },
     onLibraryChanged: (listener) => plugin.addListener("libraryChanged", () => listener()),
     onScopeChanged: (listener) => plugin.addListener("scopeChanged", heard(name, "scopeChanged", LibraryScope, listener)),
   }
