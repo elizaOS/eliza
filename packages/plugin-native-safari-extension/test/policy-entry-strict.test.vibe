@@ -1,0 +1,12 @@
+// spec/nativeSafariExtension/index.md, "Blocked domains are never permitted or captured"
+import { assert, it } from "@effect/vitest"
+import { domainMatchesPolicyList, evaluateSafariDomainAccess } from "../src/bridge.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(domainMatchesPolicyList("example.com", ["example.com/login"]), false)
+    assert.strictEqual(domainMatchesPolicyList("example.com", ["example.com:8080"]), false)
+    assert.strictEqual(domainMatchesPolicyList("news.example.com", ["example.com"]), true)
+    assert.strictEqual(evaluateSafariDomainAccess("https://example.com/page", { allowedDomains: ["example.com"], blockedDomains: [] }).permitted, true)
+  })
+})
