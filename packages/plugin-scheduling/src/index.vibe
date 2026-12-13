@@ -184,14 +184,17 @@ export function evaluateTrigger(spec: ScheduleTriggerSpec, nowMs: number): Trigg
     return { due, nextFireAtMs: next > 0 ? next : null }
   }
   if (spec.kind === "once") {
-    return { due, nextFireAtMs: (spec.lastFiredAt ?? 0) === 0 && spec.atMs > nowMs ? spec.atMs : null }
+    const whole = Number.isSafeInteger(spec.atMs) && Number.isSafeInteger(nowMs)
+    return { due: whole && due, nextFireAtMs: whole && (spec.lastFiredAt ?? 0) === 0 && spec.atMs > nowMs ? spec.atMs : null }
   }
   if (spec.kind === "relative_to_anchor") {
-    const target = spec.anchorTimeMs > 0 ? spec.anchorTimeMs + spec.offsetMs : null
-    return { due, nextFireAtMs: target !== null && target > nowMs ? target : null }
+    const target = Number.isSafeInteger(spec.anchorTimeMs) && Number.isSafeInteger(spec.offsetMs) && spec.anchorTimeMs > 0 ? spec.anchorTimeMs + spec.offsetMs : null
+    const whole = target !== null && Number.isSafeInteger(target) && Number.isSafeInteger(nowMs)
+    return { due: whole && due, nextFireAtMs: whole && target > nowMs ? target : null }
   }
   if (spec.kind === "during_window") {
-    return { due, nextFireAtMs: nowMs < spec.windowStartMs ? spec.windowStartMs : null }
+    const whole = Number.isSafeInteger(spec.windowStartMs) && Number.isSafeInteger(spec.windowEndMs) && Number.isSafeInteger(nowMs) && spec.windowEndMs > spec.windowStartMs
+    return { due: whole && due, nextFireAtMs: whole && nowMs < spec.windowStartMs ? spec.windowStartMs : null }
   }
   return { due, nextFireAtMs: null }
 }

@@ -1,0 +1,13 @@
+// spec/scheduling/index.md, "Every trigger kind evaluates due state and next fire time deterministically"
+import { assert, it } from "@effect/vitest"
+import { evaluateTrigger } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  const fractional = evaluateTrigger({ kind: "relative_to_anchor", anchorName: "wake", anchorTimeMs: 1000, offsetMs: 0.5 }, 500)
+  const infinite = evaluateTrigger({ kind: "relative_to_anchor", anchorName: "wake", anchorTimeMs: 1000, offsetMs: Number.POSITIVE_INFINITY }, 500)
+  const reversed = evaluateTrigger({ kind: "during_window", windowStartMs: 5000, windowEndMs: 1000 }, 500)
+  const whole = evaluateTrigger({ kind: "once", atMs: 5000 }, 500)
+  try Effect.try(() => {
+    assert.deepStrictEqual([fractional.nextFireAtMs, infinite.nextFireAtMs, reversed.nextFireAtMs, whole.nextFireAtMs], [null, null, null, 5000])
+  })
+})
