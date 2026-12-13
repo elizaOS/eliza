@@ -1,0 +1,18 @@
+import { assert, it } from "@effect/vitest"
+import { adoptEarlierClock } from "../src/adopt.vibe"
+
+it.effect("an alarm whose switches are named as text adopts with those switches", effect () => {
+  const now = Date.UTC(2026, 11, 1, 7, 0)
+  const text = JSON.stringify({
+    alarms: [{ hour: 7, minute: 0, enabled: " true ", vibrate: "false", missed: "TRUE", phase: "idle", fireAtMs: now + 60_000 }],
+    timers: [],
+    world: [],
+  })
+  const adopted = try adoptEarlierClock(text, { now, zone: "UTC" } as never)
+  try Effect.try(() => {
+    assert.deepStrictEqual(
+      adopted.alarms.items.map((alarm) => [alarm.enabled, alarm.vibrate, alarm.missed]),
+      [[true, false, true]],
+    )
+  })
+})

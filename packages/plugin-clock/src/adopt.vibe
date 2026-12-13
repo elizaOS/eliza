@@ -18,8 +18,8 @@ const Count = Schema.Number.check(Schema.isFinite())
 const Instant = Schema.optionalKey(Schema.NullOr(Count))
 const EarlierAlarm = Schema.Struct({
   hour: Count, minute: Count, daysMask: Schema.optionalKey(Count), label: Schema.optionalKey(Schema.String), sound: Schema.optionalKey(Schema.String),
-  vibrate: Schema.optionalKey(Schema.Boolean), enabled: Schema.optionalKey(Schema.Boolean), snoozeMinutes: Schema.optionalKey(Count),
-  phase: Schema.optionalKey(Schema.String), fireAtMs: Instant, snoozeUntilMs: Instant, missed: Schema.optionalKey(Schema.Boolean), revision: Schema.optionalKey(Count),
+  vibrate: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.String])), enabled: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.String])), snoozeMinutes: Schema.optionalKey(Count),
+  phase: Schema.optionalKey(Schema.String), fireAtMs: Instant, snoozeUntilMs: Instant, missed: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.String])), revision: Schema.optionalKey(Count),
 })
 const EarlierTimer = Schema.Struct({
   durationMs: Count, remainingMs: Schema.optionalKey(Count), label: Schema.optionalKey(Schema.String), status: Schema.optionalKey(Schema.String),
@@ -45,13 +45,15 @@ const whole = (value: number | null | undefined, low: number, high: number, fall
 const sounds: readonly Sound[] = ["Radar", "Chime", "Pulse", "Gentle", "Classic"]
 const soundOf = (name = "") => sounds.find((sound) => sound.toLowerCase() === name.toLowerCase()) ?? "Radar"
 const labelOf = (text = "") => [...text.trim()].filter((character) => { const code = character.charCodeAt(0); return code >= 32 && code !== 127 }).slice(0, 200).join("")
+const switchOf = (value: boolean | string | undefined, fallback: boolean) =>
+  value === undefined ? fallback : typeof value === "boolean" ? value : value.trim().toLowerCase() === "true" ? true : value.trim().toLowerCase() === "false" ? false : fallback
 
 function present<A>(rows: readonly unknown[] | undefined, read: (row: unknown) => Option.Option<A>): A[] {
   return (rows ?? []).flatMap((row) => Option.toArray(read(row)))
 }
 
 function adoptAlarm(row: EarlierAlarm, id: number, at: Moment): Alarm {
-  const enabled = row.enabled ?? true
+  const enabled = switchOf(row.enabled, true)
   const hour = whole(row.hour, 0, 23, 0)
   const minute = whole(row.minute, 0, 59, 0)
   const daysMask = whole(row.daysMask, 0, 127, 0)
@@ -61,8 +63,8 @@ function adoptAlarm(row: EarlierAlarm, id: number, at: Moment): Alarm {
   const fireAt = enabled && phase === "Idle" && keptFireAt === 0 ? nextAlarmAt(hour, minute, daysMask, at.now, at.zone) : keptFireAt
   return {
     ...noAlarm, id, hour, minute, daysMask, enabled, phase, fireAt,
-    snoozeMinutes: whole(row.snoozeMinutes, 1, 60, noAlarm.snoozeMinutes), vibrate: row.vibrate ?? true,
-    snoozeUntil: phase === "Snoozed" ? snoozeUntil : 0, missed: row.missed ?? false,
+    snoozeMinutes: whole(row.snoozeMinutes, 1, 60, noAlarm.snoozeMinutes), vibrate: switchOf(row.vibrate, true),
+    snoozeUntil: phase === "Snoozed" ? snoozeUntil : 0, missed: switchOf(row.missed, false),
     revision: whole(row.revision, 0, Number.MAX_SAFE_INTEGER, 1), label: labelOf(row.label), sound: soundOf(row.sound),
   }
 }
