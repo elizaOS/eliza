@@ -60,7 +60,7 @@ function canonicalWebsiteDomain(target: string): string {
   return host.replace(/:\d+$/u, "").replace(/\.$/u, "")
 }
 
-function requestedTargets(blockKind: BlockKind, targets: readonly string[]): readonly string[] {
+export function requestedTargets(blockKind: BlockKind, targets: readonly string[]): readonly string[] {
   return [...new Set(targets.map((target) => blockKind === "WebsiteBlock" ? canonicalWebsiteDomain(target) : target.trim()).filter((target) => /[\p{L}\p{N}]/u.test(target)))]
 }
 

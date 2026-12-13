@@ -1,9 +1,10 @@
 // spec/blocker/index.md, "Story: Block distractions for a chosen interval"
 import { assert, it } from "@effect/vitest"
-import { createNativeFocusBackend } from "../src/focus.vibe"
+import { createNativeFocusBackend, requestedTargets } from "../src/focus.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(typeof createNativeFocusBackend, "function")
+    assert.deepStrictEqual(requestedTargets("WebsiteBlock", ["!!!", "\u200b", "\u{1f600}", "example.com"]), ["example.com"])
   })
 })
