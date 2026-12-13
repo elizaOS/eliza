@@ -1,0 +1,11 @@
+// spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"
+import { assert, it } from "@effect/vitest"
+import { readCloudError } from "../src/client/errors.vibe"
+
+it.effect("a hyphenated refusal still names its code (spec/cloud/client.md, 'Story: Tell an account that needs attention from a failing service')", () =>
+  effect {
+    const answer = (body: unknown) => ({ status: 429, headers: { get: () => null }, text: async () => JSON.stringify(body) })
+    const plain = try promise(() => readCloudError(answer({ error: "rate_limited" }) as never, 1000))
+    const hyphenated = try promise(() => readCloudError(answer({ error: "rate-limited" }) as never, 1000))
+    assert.deepStrictEqual(hyphenated.failure, plain.failure)
+  })

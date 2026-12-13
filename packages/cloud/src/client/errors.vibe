@@ -58,9 +58,9 @@ function refusalOf(text: string): RefusalRead | undefined {
     return undefined
   }
   if (typeof body !== "object" || body === null || !("error" in body) || typeof body.error !== "string") return undefined
-  const code = codeOfWire.get(body.error)
+  const code = codeOfWire.get(body.error.trim().toLowerCase().replace(/-/g, "_"))
   if (code === undefined) return undefined
-  const reason = "reason" in body && typeof body.reason === "string" ? reasonOfWire.get(body.reason) ?? "NoReason" : "NoReason"
+  const reason = "reason" in body && typeof body.reason === "string" ? reasonOfWire.get(body.reason.trim().toLowerCase().replace(/-/g, "_")) ?? "NoReason" : "NoReason"
   return {
     code,
     reason,
