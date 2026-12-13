@@ -52,7 +52,7 @@ export function getDiscordAvatarCacheDir(baseDir = defaultDiscordStateDir()): st
 
 export function buildDiscordAvatarCacheFileName(userId: string, url: string): string {
   const safeUser = isValidSnowflake(userId) ? userId : sha256Hex(userId).slice(0, 16)
-  const extMatch = url.split("?", 1)[0]?.match(/\.(png|jpg|jpeg|webp|gif)$/i)
+  const extMatch = url.split(/[?#]/, 1)[0]?.match(/\.(png|jpg|jpeg|webp|gif)$/i)
   const ext = extMatch ? extMatch[1].toLowerCase() : "png"
   const hash = sha256Hex(url).slice(0, 12)
   return `${safeUser}-${hash}.${ext}`
