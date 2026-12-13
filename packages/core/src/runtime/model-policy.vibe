@@ -207,14 +207,28 @@ const PROVIDER_MODEL_SETTING_PREFIXES = [
   "",
 ]
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name no model: trim() alone let a blank
+// effective, requested or slot model setting through as the model string
+// instead of falling through to the next setting or the model type.
+// Only an all-blank value reads as unset; a visible value is returned
+// unmutated apart from trimming the ends.
+function visibleText(value: string): string {
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : ""
+}
+
 export function resolveProviderModelString(
   runtime: IAgentRuntime,
   resolvedModelType: string,
   optionsModel?: string,
   effectiveModelId?: string,
 ): string {
-  if (effectiveModelId) return effectiveModelId
-  if (optionsModel) return optionsModel
+  if (effectiveModelId && visibleText(effectiveModelId)) return visibleText(effectiveModelId)
+  if (optionsModel && visibleText(optionsModel)) return visibleText(optionsModel)
 
   for (
     const candidate of getModelFallbackChain(
@@ -225,7 +239,7 @@ export function resolveProviderModelString(
     if (!settingKey) continue
     for (const prefix of PROVIDER_MODEL_SETTING_PREFIXES) {
       const val = runtime.getSetting(`${prefix}${settingKey}`)
-      if (typeof val === "string" && val) return val
+      if (typeof val === "string" && visibleText(val)) return visibleText(val)
     }
   }
 

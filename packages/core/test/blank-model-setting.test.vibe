@@ -1,0 +1,10 @@
+// spec/core/models.md, "Story: Dispatch a complete admitted request"
+import { assert, it } from "@effect/vitest"
+import { resolveProviderModelString } from "../src/runtime/model-policy.vibe"
+
+it('a blank-rendering model setting falls through to the next model (spec/core/models.md, "Story: Dispatch a complete admitted request")', () => {
+  const runtimeFor = (settings: Record<string, string>) => ({ getSetting: (key: string) => settings[key] }) as never
+  const runtime = runtimeFor({ OLLAMA_SMALL_MODEL: "\u200b\u1160", OPENAI_SMALL_MODEL: " gpt-x " })
+  assert.strictEqual(resolveProviderModelString(runtime, "TEXT_SMALL", "\u2800"), "gpt-x")
+  assert.strictEqual(resolveProviderModelString(runtimeFor({}), "TEXT_SMALL", "\uFFA0", "\u3164"), "TEXT_SMALL")
+})
