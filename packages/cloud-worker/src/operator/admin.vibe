@@ -73,8 +73,14 @@ const flagName = /^--([a-z][a-z0-9-]*)$/
 const batchSize = /^\d{1,9}$/
 const statusOfColumn: Readonly<Record<string, AccountStatus | undefined>> = { active: "Active", deleting: "Deleting", erased: "Erased" }
 
+export function longestOperatorCommand<T extends { readonly words: ReadonlyArray<string> }>(args: ReadonlyArray<string>, table: ReadonlyArray<T>): T | undefined {
+  return table
+    .filter((each) => each.words.length > 0 && each.words.every((word, index) => args[index] === word))
+    .sort((a, b) => b.words.length - a.words.length)[0]
+}
+
 effect function commandOf(args: ReadonlyArray<string>, table: ReadonlyArray<OperatorCommandHandler>): OperatorCommandHandler!OperatorUsageInvalid {
-  const handler = table.find((each) => each.words.every((word, index) => args[index] === word))
+  const handler = longestOperatorCommand(args, table)
   if (handler === undefined) throw new OperatorUsageInvalid({ problem: `the operator commands are: ${table.map((each) => each.words.join(" ")).join(" | ")}` })
   return handler
 }

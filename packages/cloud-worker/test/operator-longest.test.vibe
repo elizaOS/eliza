@@ -1,0 +1,10 @@
+// spec/cloud/operator.md, "Story: Operate the deployment without reading secrets"
+import { assert, it } from "@effect/vitest"
+import { longestOperatorCommand } from "../src/operator/admin.vibe"
+
+it("the longer command wins over its prefix in either table order (spec/cloud/operator.md, 'Story: Operate the deployment without reading secrets')", () => {
+    const table = [{ words: ["grant"] }, { words: ["grant", "revoke"] }]
+    assert.deepStrictEqual(longestOperatorCommand(["grant", "revoke"], table), { words: ["grant", "revoke"] })
+    assert.deepStrictEqual(longestOperatorCommand(["grant", "revoke"], [...table].reverse()), { words: ["grant", "revoke"] })
+    assert.deepStrictEqual(longestOperatorCommand(["grant"], table), { words: ["grant"] })
+})
