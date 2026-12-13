@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { startWakeListening, type WakeLease } from "../src/index.vibe"
+
+it.effect("each wake trigger is sent once however its case is written", effect () => {
+  const lease: WakeLease = { leaseId: "listener-1", enabled: true, microphoneGranted: true, ownerEnabled: true }
+  let sent: readonly string[] = []
+  const port = {
+    checkPermissions: async () => ({ microphone: "granted", speechRecognition: "granted" }),
+    start: async (options: { config: { triggers: readonly string[] } }) => { sent = options.config.triggers; return { started: true } },
+  }
+  try startWakeListening(lease, { config: { triggers: ["Hey Eliza", "hey eliza", " wake up "] } } as never, port as never)
+  try Effect.try(() => assert.deepStrictEqual(sent, ["Hey Eliza", "wake up"]))
+})
