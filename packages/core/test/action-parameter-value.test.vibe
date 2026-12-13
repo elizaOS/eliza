@@ -1,0 +1,204 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { Exit } from "effect"
+import {
+  ACTION_PARAMETER_UNBOUNDED,
+  MAX_ACTION_PARAMETER_DEPTH,
+  parseActionParamsOrThrow,
+  toActionParameterValue,
+} from "../src/action-parameter-value.vibe"
+import { ElizaError } from "../src/errors.vibe"
+
+function makeSparseArray(length: number, entries: ReadonlyArray<readonly [number, unknown]>): unknown[] {
+  const arr = new Array<unknown>(length)
+  for (const [index, value] of entries) {
+    arr[index] = value
+  }
+  return arr
+}
+
+function makeRevokedFnProxy(): unknown {
+  const { proxy, revoke } = Proxy.revocable(() => "revoked", {})
+  revoke()
+  return proxy
+}
+
+function makeNested(depth: number, leaf: unknown): unknown {
+  let current: unknown = leaf
+  for (let i = 0; i < depth; i += 1) {
+    current = [current]
+  }
+  return current
+}
+
+describe("action-parameter-value hardening", () => {
+  it.effect("densifies sparse arrays to null, resists Array.prototype hooks, and enforces depth on holes", () =>
+    effect {
+      const sparse = makeSparseArray(3, [[0, 1], [2, 3]])
+      let setterCalls = 0
+      Object.defineProperty(Array.prototype, 0, {
+        configurable: true,
+        get() {
+          return "proto-0"
+        },
+        set() {
+          setterCalls += 1
+        },
+      })
+      Object.defineProperty(Array.prototype, 1, {
+        configurable: true,
+        writable: true,
+        value: "forged-hole",
+      })
+      const normalized = try Effect.ensuring(
+        toActionParameterValue(sparse),
+        Effect.sync(() => {
+          delete (Array.prototype as unknown as Record<number, unknown>)[0]
+          delete (Array.prototype as unknown as Record<number, unknown>)[1]
+        }),
+      )
+      assert.strictEqual(setterCalls, 0)
+      assert.isTrue(Array.isArray(normalized))
+      const arr = normalized as unknown[]
+      assert.strictEqual(arr.length, 3)
+      assert.isTrue(Object.prototype.hasOwnProperty.call(arr, 1))
+      assert.deepStrictEqual(arr, [1, null, 3])
+
+      const deepSparse = makeNested(MAX_ACTION_PARAMETER_DEPTH, makeSparseArray(1, []))
+      const exit = try Effect.exit(toActionParameterValue(deepSparse))
+      assert.isTrue(Exit.isFailure(exit))
+      if (Exit.isFailure(exit)) {
+        const failure = exit.cause.reasons.find((reason) => reason._tag === "Fail")
+        assert.isDefined(failure)
+        assert.instanceOf(failure.error, ElizaError)
+        assert.strictEqual((failure.error as ElizaError).code, ACTION_PARAMETER_UNBOUNDED)
+      }
+    })
+
+  it.effect("normalizes non-finite numbers to null and -0 to +0", () =>
+    effect {
+      const normalized = try toActionParameterValue({
+        nan: Number.NaN,
+        posInf: Number.POSITIVE_INFINITY,
+        negInf: Number.NEGATIVE_INFINITY,
+        negZero: -0,
+        finite: -42.5,
+      })
+      assert.deepStrictEqual(normalized, {
+        nan: null,
+        posInf: null,
+        negInf: null,
+        negZero: 0,
+        finite: -42.5,
+      })
+      assert.isTrue(Object.is((normalized as Record<string, unknown>).negZero, 0))
+
+      const parsed = parseActionParamsOrThrow({
+        params: {
+          bid: { amount: Number.NaN, offset: -0, limit: Number.POSITIVE_INFINITY },
+        },
+      })
+      const bid = parsed.get("BID")
+      assert.isDefined(bid)
+      assert.deepStrictEqual(bid, { amount: null, offset: 0, limit: null })
+      assert.isTrue(Object.is(bid.offset, 0))
+    })
+
+  it.effect("normalizes lone surrogates in keys, action names, and symbols and rejects Unicode-colliding keys", () =>
+    effect {
+      const single = try toActionParameterValue({ "\uD800": "v\uDC00" })
+      assert.deepStrictEqual(single, { "\uFFFD": "v\uFFFD" })
+
+      const symVal = try toActionParameterValue(Symbol("\uD800"))
+      assert.strictEqual(symVal, "Symbol(\uFFFD)")
+
+      const collidingObjExit = try Effect.exit(
+        toActionParameterValue({ "\uD800": "first", "\uD801": "second" }),
+      )
+      assert.isTrue(Exit.isFailure(collidingObjExit))
+      if (Exit.isFailure(collidingObjExit)) {
+        const failure = collidingObjExit.cause.reasons.find((reason) => reason._tag === "Fail")
+        assert.isDefined(failure)
+        assert.instanceOf(failure.error, ElizaError)
+        assert.strictEqual((failure.error as ElizaError).code, ACTION_PARAMETER_UNBOUNDED)
+      }
+
+      const collidingParam = Effect.try(() =>
+        parseActionParamsOrThrow({
+          deploy: { "\uD800": 1, "\uFFFD": 2 },
+        }),
+      )
+      const collidingParamExit = try Effect.exit(collidingParam)
+      assert.isTrue(Exit.isFailure(collidingParamExit))
+
+      const collidingAction = Effect.try(() =>
+        parseActionParamsOrThrow({
+          "deploy\uD800": { target: "a" },
+          "deploy\uFFFD": { target: "b" },
+        }),
+      )
+      const collidingActionExit = try Effect.exit(collidingAction)
+      assert.isTrue(Exit.isFailure(collidingActionExit))
+    })
+
+  it.effect("fails closed on functions and function proxies without invoking proxy traps or leaking source", () =>
+    effect {
+      const plainFn = () => "secret_token_never_leak"
+      const fnExit = try Effect.exit(toActionParameterValue(plainFn))
+      assert.isTrue(Exit.isFailure(fnExit))
+      if (Exit.isFailure(fnExit)) {
+        const failure = fnExit.cause.reasons.find((reason) => reason._tag === "Fail")
+        assert.isDefined(failure)
+        assert.instanceOf(failure.error, ElizaError)
+        assert.strictEqual((failure.error as ElizaError).code, ACTION_PARAMETER_UNBOUNDED)
+      }
+
+      let trapCalls = 0
+      const fnProxy = new Proxy(() => "hidden", {
+        get() {
+          trapCalls += 1
+          return () => "trapped"
+        },
+      })
+      const proxyExit = try Effect.exit(toActionParameterValue(fnProxy))
+      assert.strictEqual(trapCalls, 0)
+      assert.isTrue(Exit.isFailure(proxyExit))
+      if (Exit.isFailure(proxyExit)) {
+        const failure = proxyExit.cause.reasons.find((reason) => reason._tag === "Fail")
+        assert.isDefined(failure)
+        assert.instanceOf(failure.error, ElizaError)
+        assert.strictEqual((failure.error as ElizaError).code, ACTION_PARAMETER_UNBOUNDED)
+      }
+
+      const revokedFn = makeRevokedFnProxy()
+      const revokedExit = try Effect.exit(toActionParameterValue(revokedFn))
+      assert.isTrue(Exit.isFailure(revokedExit))
+    })
+
+  it.effect("preserves bigint, __proto__ own-data safety, and parseActionParams envelope normalization", () =>
+    effect {
+      assert.strictEqual(try toActionParameterValue(42n), "42")
+
+      const protoObj = Object.create(null) as Record<string, unknown>
+      protoObj["__proto__"] = { nested: -0, bad: Number.NaN }
+      const normalized = try toActionParameterValue(protoObj)
+      assert.strictEqual(Object.getPrototypeOf(normalized), Object.prototype)
+      assert.isTrue(Object.prototype.hasOwnProperty.call(normalized, "__proto__"))
+      const inner = (normalized as Record<string, Record<string, unknown>>)["__proto__"]
+      assert.deepStrictEqual(inner, { nested: 0, bad: null })
+      assert.isTrue(Object.is(inner.nested, 0))
+
+      const envelope = parseActionParamsOrThrow({
+        params: {
+          "  deploy\uD800  ": { target: "prod", items: makeSparseArray(2, [[1, "ok"]]) },
+          "   ": { ignored: true },
+        },
+      })
+      assert.strictEqual(envelope.size, 1)
+      assert.isFalse(envelope.has(""))
+      assert.deepStrictEqual(envelope.get("DEPLOY\uFFFD"), {
+        target: "prod",
+        items: [null, "ok"],
+      })
+    })
+})

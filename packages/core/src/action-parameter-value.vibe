@@ -167,6 +167,26 @@ module walk {
     }
   }
 
+  function buildNormalizedRecord(
+    entries: ReadonlyArray<readonly [string, unknown]>,
+    valueDepth: number,
+    ctx: WalkContext,
+  ): ActionParameters {
+    const normalized: ActionParameters = {}
+    for (const [key, entry] of entries) {
+      const safeKey = toWellFormedUnicode(key)
+      if (Object.prototype.hasOwnProperty.call(normalized, safeKey)) {
+        failUnbounded({ duplicateKey: true, key: safeKey })
+      }
+      defineOwnValue(
+        normalized,
+        safeKey,
+        toActionParameterValueInner(entry, valueDepth, ctx, true),
+      )
+    }
+    return normalized
+  }
+
   function collectActionsFromEntries(
     actionEntries: Array<[string, unknown]>,
     ctx: WalkContext,
@@ -184,21 +204,13 @@ module walk {
       }
       ctx.visiting.add(paramsValue)
       try {
-        const params: ActionParameters = {}
-        for (
-          const [paramName, paramValue] of ownEnumerableStringDataEntries(
-            paramsValue,
-            ctx,
-          )
-        ) {
-          defineOwnValue(
-            params,
-            paramName,
-            toActionParameterValueInner(paramValue, 0, ctx, true),
-          )
-        }
+        const params = buildNormalizedRecord(
+          ownEnumerableStringDataEntries(paramsValue, ctx),
+          0,
+          ctx,
+        )
         if (Object.keys(params).length > 0) {
-          const normalizedName = actionName.trim().toUpperCase()
+          const normalizedName = toWellFormedUnicode(actionName).trim().toUpperCase()
 
           if (normalizedName === "") continue
 
@@ -224,19 +236,36 @@ module walk {
       failUnbounded({ depth, max: MAX_ACTION_PARAMETER_DEPTH })
     }
     if (value === null || value === undefined) {
+      if (!visitAlreadyReserved) reserve(ctx, 1)
       return null
     }
     if (typeof value === "string") {
       if (!visitAlreadyReserved) reserve(ctx, 1)
       return toWellFormedUnicode(value)
     }
-    if (typeof value === "number" || typeof value === "boolean") {
+    if (typeof value === "number") {
+      if (!visitAlreadyReserved) reserve(ctx, 1)
+      if (!Number.isFinite(value)) return null
+      return value === 0 ? 0 : value
+    }
+    if (typeof value === "boolean") {
       if (!visitAlreadyReserved) reserve(ctx, 1)
       return value
     }
+    if (typeof value === "function") {
+      failUnbounded({ unsupportedType: "function" })
+    }
+    if (typeof value === "bigint") {
+      if (!visitAlreadyReserved) reserve(ctx, 1)
+      return BigInt.prototype.toString.call(value)
+    }
+    if (typeof value === "symbol") {
+      if (!visitAlreadyReserved) reserve(ctx, 1)
+      return toWellFormedUnicode(Symbol.prototype.toString.call(value))
+    }
     if (typeof value !== "object") {
       if (!visitAlreadyReserved) reserve(ctx, 1)
-      return inspectRecord("primitiveToString", () => String(value))
+      return toWellFormedUnicode(inspectRecord("primitiveToString", () => String(value)))
     }
     if (!visitAlreadyReserved) reserve(ctx, 1)
     if (ctx.visiting.has(value)) {
@@ -257,30 +286,36 @@ module walk {
         const out = new Array<ActionParameters[string]>(length)
         for (let index = 0; index < length; index += 1) {
           const descriptor = ownDescriptor(value, String(index))
-          if (!descriptor) continue
+          if (!descriptor) {
+            defineOwnValue(
+              out,
+              index,
+              toActionParameterValueInner(null, depth + 1, ctx, true),
+            )
+            continue
+          }
           if (!("value" in descriptor)) {
             failUnbounded({ accessor: true, side: "array", index })
           }
-          out[index] = toActionParameterValueInner(
-            descriptor.value,
-            depth + 1,
-            ctx,
-            true,
+          defineOwnValue(
+            out,
+            index,
+            toActionParameterValueInner(
+              descriptor.value,
+              depth + 1,
+              ctx,
+              true,
+            ),
           )
         }
         return out as ActionParameters[string]
       }
 
-      const entries = ownEnumerableStringDataEntries(value, ctx)
-      const normalized: ActionParameters = {}
-      for (const [key, entry] of entries) {
-        defineOwnValue(
-          normalized,
-          key,
-          toActionParameterValueInner(entry, depth + 1, ctx, true),
-        )
-      }
-      return normalized
+      return buildNormalizedRecord(
+        ownEnumerableStringDataEntries(value, ctx),
+        depth + 1,
+        ctx,
+      )
     } finally {
       ctx.visiting.delete(value)
     }
