@@ -13,6 +13,7 @@ import {
   googleWorkspaceRoutes,
   GoogleWorkspaceService,
   googleWorkspaceServiceKey,
+  parseGoogleScopes,
   signGoogleChatPayload,
   verifyGoogleChatWebhook,
   WorkspaceCredentials,
@@ -74,7 +75,8 @@ module node {
             scope: [
               "https://www.googleapis.com/auth/gmail.modify",
               "https://www.googleapis.com/auth/calendar.events",
-              "https://www.googleapis.com/auth/drive.file",
+              "https://www.googleapis.com/auth/drive.readonly",
+            "https://www.googleapis.com/auth/drive.file",
               "https://www.googleapis.com/auth/meetings.space.readonly",
               "https://www.googleapis.com/auth/contacts.readonly",
             ].join(" "),
@@ -231,6 +233,14 @@ effect function withLoopbackWorkspace<A, E>(
 }
 
 describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use only the Google account and permissions I connected")', () => {
+  it.effect('records only the scopes Google returned, so drive.file alone is not DriveRead (spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes")', effect () => {
+    assert.deepStrictEqual(parseGoogleScopes("https://www.googleapis.com/auth/drive.file"), ["DriveWrite"])
+    assert.deepStrictEqual(
+      parseGoogleScopes("https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file"),
+      ["DriveRead", "DriveWrite"],
+    )
+    assert.deepStrictEqual(parseGoogleScopes("https://www.googleapis.com/auth/drive"), ["DriveRead", "DriveWrite"])
+  })
   it.live(`completes OAuth2 connect, callback, refresh, all Workspace APIs, and revocation over loopback HTTP (spec/googleWorkspace/index.md, "An OAuth connection advances monotonically through connect, callback, refresh and revocation"; spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes"; spec/googleWorkspace/index.md, "The Google Workspace service, action and provider serve only the authenticated owner's connected accounts")`, () => withLoopbackWorkspace(({ server, runtime, svc }) => effect {
       const started = try tryPromise(() => svc.beginConnect(OWNER_ID, "work", {
         redirectUri: "http://127.0.0.1/callback",
