@@ -1,0 +1,14 @@
+// spec/os/android/media/catalog.md, "Story: Stop reads when my photo access changes"
+import { assert, it } from "@effect/vitest"
+import { deviceLibraryClient } from "../src/bridges/media.vibe"
+
+it.effect("a scope claiming images it is denied is refused (spec/os/android/media/catalog.md, 'Story: Stop reads when my photo access changes')", () =>
+  effect {
+    const scope = { scope: "full", imageAccess: "full", videoAccess: "denied", images: true, videos: false, canSelectMore: false, canEditOthers: false, locked: false, version: "v1" }
+    const clientOf = (row: unknown) => deviceLibraryClient({ scope: async () => row } as never)
+    const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+    assert.strictEqual((try promise(() => clientOf(scope).scope())).version, "v1")
+    const denied = try promise(() => failureOf(clientOf({ ...scope, imageAccess: "denied" }).scope()))
+    const unversioned = try promise(() => failureOf(clientOf({ ...scope, version: " " }).scope()))
+    assert.deepStrictEqual([denied, unversioned], ["MalformedReply", "MalformedReply"])
+  })
