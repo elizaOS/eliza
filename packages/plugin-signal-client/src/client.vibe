@@ -314,5 +314,5 @@ export function signalChatDeepLink(chat: string): string {
 }
 
 export function signalProposalDeepLink(proposal: number): string {
-  return `/signal/proposals/${proposal}`
+  return Number.isSafeInteger(proposal) && proposal >= 0 ? `/signal/proposals/${proposal}` : "/signal/proposals"
 }
