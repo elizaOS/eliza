@@ -162,9 +162,11 @@ export effect function applyWebsiteBlock(options: { domains: readonly string[]; 
   if (!mayInstallWebsitePolicy(Engines[permission.engine], permission.status === "granted", domains.length, window, nowMs)) {
     throw new WebsiteBlockSelectionRefused()
   }
-  return try nativeReply("ElizaWebsiteBlocker", "startBlock", WebBlockResult, () => port.startBlock({
+  const reply = try nativeReply("ElizaWebsiteBlocker", "startBlock", WebBlockResult, () => port.startBlock({
     websites: domains, durationMinutes: options.durationMinutes ?? null,
   }))
+  if (!reply.success) throw new WebsiteBlockSelectionRefused()
+  return reply
 }
 
 export effect function stopBlock(port: WebsiteBlockerPlugin = WebsiteBlocker) {
