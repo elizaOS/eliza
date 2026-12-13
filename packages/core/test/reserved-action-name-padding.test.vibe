@@ -1,0 +1,14 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { isReservedNonToolActionName } from "../src/action-names.vibe"
+
+it('a reserved action name is read past padding and separators (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  assert.strictEqual(isReservedNonToolActionName("REPLY"), true)
+  assert.strictEqual(isReservedNonToolActionName(" reply "), true)
+  assert.strictEqual(isReservedNonToolActionName("\tNone\n"), true)
+  assert.strictEqual(isReservedNonToolActionName("ig-nore"), true)
+  assert.strictEqual(isReservedNonToolActionName("S T O P"), true)
+  assert.strictEqual(isReservedNonToolActionName("REPLIES"), false)
+  assert.strictEqual(isReservedNonToolActionName("STOPPED"), false)
+  assert.strictEqual(isReservedNonToolActionName(""), false)
+})
