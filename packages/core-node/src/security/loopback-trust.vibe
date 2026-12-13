@@ -59,8 +59,12 @@ module node {
       for (const mappedPrefix of IPV4_MAPPED_PREFIXES) {
         if (!peer.startsWith(mappedPrefix)) continue
         const mapped = peer.slice(mappedPrefix.length)
-        if (isIP(mapped) === 4) {
-          peer = mapped
+        const hex = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(mapped)
+        const dotted = isIP(mapped) === 4 ? mapped
+          : hex === null ? undefined
+          : [parseInt(hex[1], 16) >> 8, parseInt(hex[1], 16) & 255, parseInt(hex[2], 16) >> 8, parseInt(hex[2], 16) & 255].join(".")
+        if (dotted !== undefined) {
+          peer = dotted
           break
         }
       }
