@@ -128,6 +128,11 @@ function listed(values: readonly string[] | undefined): string[] {
   return [...new Set((values ?? []).map((value) => value.trim()).filter((value) => value !== ""))]
 }
 
+function capabilities(values: readonly string[] | undefined, fallback: string): string[] {
+  const cleaned = listed(values)
+  return cleaned.length > 0 ? cleaned : [fallback]
+}
+
 function presentFields<T, K extends keyof T>(source: T, keys: readonly K[]): Partial<Pick<T, K>> {
   const picked: Partial<Pick<T, K>> = {}
   for (const key of keys) {
@@ -195,7 +200,7 @@ export function normalizeMessageConnector(
     source,
     metadata,
     {
-      capabilities: metadata.capabilities ? listed(metadata.capabilities) : ["send_message"],
+      capabilities: capabilities(metadata.capabilities, "send_message"),
       supportedTargetKinds: listed(metadata.supportedTargetKinds),
     },
     presentFields(metadata, MESSAGE_CONNECTOR_HANDLERS),
@@ -209,7 +214,7 @@ export function normalizePostConnector(
   return normalizeConnector(
     source,
     metadata,
-    { capabilities: metadata.capabilities ? listed(metadata.capabilities) : ["post"] },
+    { capabilities: capabilities(metadata.capabilities, "post") },
     presentFields(metadata, POST_CONNECTOR_HANDLERS),
   )
 }
