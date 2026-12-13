@@ -6,5 +6,8 @@ it.effect("circular message content does not crash the token estimate (spec/agen
   effect {
     const part: Record<string, unknown> = { type: "text", text: "hello" }
     part.self = part
-    assert.strictEqual(estimateChatMessagesTokens([{ role: "user", content: "hello world" }, { role: "assistant", content: [part] }] as never), 3)
+    assert.isTrue(estimateChatMessagesTokens([{ role: "user", content: "hello world" }, { role: "assistant", content: [part] }] as never) > 3)
+    const big: Record<string, unknown> = { type: "text", text: "x".repeat(400) }
+    big.self = big
+    assert.isTrue(estimateChatMessagesTokens([{ role: "assistant", content: [big] }] as never) >= 100)
   })

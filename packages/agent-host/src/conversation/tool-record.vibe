@@ -222,11 +222,19 @@ export function toolRecordOf(steps: readonly PlannedStep[], transcript?: readonl
 }
 
 export function estimateChatMessagesTokens(messages: readonly ChatMessage[]): number {
+  const readable = (value: unknown, seen: Set<object>): number => {
+    if (typeof value === "string") return value.length
+    if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") return String(value).length
+    if (typeof value !== "object" || value === null || seen.has(value)) return 0
+    seen.add(value)
+    if (Array.isArray(value)) return value.reduce((sum, entry) => sum + readable(entry, seen), 0)
+    return Object.entries(value).reduce((sum, [key, entry]) => sum + key.length + readable(entry, seen), 0)
+  }
   const written = (value: unknown): number => {
     try {
       return JSON.stringify(value)?.length ?? 0
     } catch {
-      return 0
+      return readable(value, new Set())
     }
   }
   let chars = 0
