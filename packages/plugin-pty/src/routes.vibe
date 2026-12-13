@@ -56,8 +56,19 @@ module node {
   }
 
   function header(ctx: PtyRouteContext, name: string): string | undefined {
-    const raw = ctx.headers[name] ?? ctx.headers[name.toLowerCase()] ?? ctx.headers[name.toUpperCase()]
-    return str(Array.isArray(raw) ? raw[0] : raw)
+    // Header names are case-insensitive and ctx.headers carries no
+    // lowercase normalization, so match any casing (including the
+    // documented X-Eliza-Terminal-Token) and take the first non-empty
+    // value among duplicated headers.
+    const wanted = name.toLowerCase()
+    for (const [key, raw] of Object.entries(ctx.headers)) {
+      if (key.toLowerCase() !== wanted) continue
+      for (const value of Array.isArray(raw) ? raw : [raw]) {
+        const found = str(value)
+        if (found) return found
+      }
+    }
+    return undefined
   }
 
   function query(ctx: PtyRouteContext, name: string): string | undefined {

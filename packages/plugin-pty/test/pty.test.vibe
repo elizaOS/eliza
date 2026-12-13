@@ -930,3 +930,16 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
     })
   })
 })
+
+describe("PTY terminal token header casing", () => {
+  it('accepts the terminal token under its documented X-Eliza-Terminal-Token casing (spec/pty/policy.md, "HTTP routes enforce terminal token or trusted local access")', async () => {
+    const h = makeHarness({
+      settings: { PTY_ELIZA_CLOUD_API_KEY: "sk-cloud", ELIZA_TERMINAL_RUN_TOKEN: "pty-secret" },
+    })
+    const canonical = { headers: { "X-Eliza-Terminal-Token": "pty-secret" }, inProcess: false }
+    expect((await routeByName("pty-list-sessions")(makeCtx(h.runtime, undefined, undefined, canonical))).status).toBe(200)
+    const wrong = { headers: { "X-Eliza-Terminal-Token": "wrong" }, inProcess: false }
+    expect((await routeByName("pty-list-sessions")(makeCtx(h.runtime, undefined, undefined, wrong))).status).toBe(401)
+    await h.svc?.stop()
+  })
+})
