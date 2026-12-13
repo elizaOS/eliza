@@ -2,9 +2,20 @@
 import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { ChannelType, type UUID } from "@elizaos/core"
-import { fenceSqliteLease, openSqlite, openSqliteAdapter, sqlitePlugin } from "../src/index.vibe"
+import { fenceSqliteLease, openSqlite, openSqliteAdapter, SqliteDatabaseAdapter, sqlitePlugin } from "../src/index.vibe"
+
+module node {
+  import { DatabaseSync } from "node:sqlite"
+
+  export function openSharedMemoryDb() {
+    return new DatabaseSync(":memory:")
+  }
+}
+
+import { openSharedMemoryDb } from node
 
 const AGENT_A = "00000000-0000-0000-0000-000000000001" as UUID
+const AGENT_B = "00000000-0000-0000-0000-000000000002" as UUID
 const WORLD_1 = "00000000-0000-0000-0000-000000000010" as UUID
 const ROOM_1 = "00000000-0000-0000-0000-000000000020" as UUID
 const ENTITY_1 = "00000000-0000-0000-0000-000000000030" as UUID
@@ -12,6 +23,9 @@ const ENTITY_2 = "00000000-0000-0000-0000-000000000031" as UUID
 const COMP_1 = "00000000-0000-0000-0000-000000000040" as UUID
 const MEM_1 = "00000000-0000-0000-0000-000000000050" as UUID
 const MEM_2 = "00000000-0000-0000-0000-000000000051" as UUID
+const MEM_7 = "00000000-0000-0000-0000-000000000056" as UUID
+const MEM_8 = "00000000-0000-0000-0000-000000000057" as UUID
+
 const TASK_1 = "00000000-0000-0000-0000-000000000060" as UUID
 
 effect function tempDbPath(fileName: string) {
@@ -163,4 +177,31 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
       }), orDie(tryPromise(() => reopened.close())))
     })
   }
+})
+
+
+it.effect(`Deleting memories stays inside the owning agent (spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions")`, effect () => {
+  try tryPromise(async () => {
+    const db = openSharedMemoryDb()
+    try {
+      const adapterA = new SqliteDatabaseAdapter(db, AGENT_A)
+      const adapterB = new SqliteDatabaseAdapter(db, AGENT_B)
+      await adapterA.createMemories([
+        { tableName: "messages", memory: { id: MEM_7, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, content: { text: "agent A memory" }, createdAt: 10 } },
+      ])
+      await adapterB.createMemories([
+        { tableName: "messages", memory: { id: MEM_8, agentId: AGENT_B, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, content: { text: "agent B memory" }, createdAt: 10 } },
+      ])
+      await adapterA.deleteMemories([MEM_8])
+      assert.deepStrictEqual((await adapterB.getMemoriesByIds([MEM_8])).map((memory) => memory.id), [MEM_8])
+      assert.deepStrictEqual((await adapterA.getMemoriesByIds([MEM_7])).map((memory) => memory.id), [MEM_7])
+      await adapterA.deleteMemories([MEM_7])
+      assert.deepStrictEqual(await adapterA.getMemoriesByIds([MEM_7]), [])
+      assert.deepStrictEqual((await adapterB.getMemoriesByIds([MEM_8])).map((memory) => memory.id), [MEM_8])
+      await adapterB.deleteMemories([MEM_8])
+      assert.deepStrictEqual(await adapterB.getMemoriesByIds([MEM_8]), [])
+    } finally {
+      db.close()
+    }
+  })
 })
