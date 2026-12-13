@@ -1,0 +1,10 @@
+// spec/agent/voice/clientAudio.md, "Story: Have my words recognised on this device while I speak"
+import { assert, it } from "@effect/vitest"
+import { roomBindingProblem } from "../src/voice/live-asr.vibe"
+
+it("a session continued from another room is refused and its own room is heard (spec/agent/voice/clientAudio.md, 'Story: Have my words recognised on this device while I speak')", () => {
+    assert.strictEqual(roomBindingProblem("room-1", " room-1 "), undefined)
+    assert.strictEqual(roomBindingProblem(undefined, "room-1"), undefined)
+    assert.isTrue(roomBindingProblem("room-1", "room-2") !== undefined)
+    assert.isTrue(roomBindingProblem(undefined, " ") !== undefined)
+})

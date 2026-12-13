@@ -33,7 +33,13 @@ type SessionSchedule =
   | { readonly phase: "idle"; readonly since: number }
   | { readonly phase: "busy" | "closing"; readonly answer: Promise<Answer> }
 
+export function roomBindingProblem(stored: string | undefined, given: string | undefined): string | undefined {
+  if (given !== undefined && (given.trim() === "" || given.length > 128)) return "roomId must be a non-empty string of at most 128 characters"
+  return stored === undefined || given === undefined || stored === given.trim() ? undefined : "the live session belongs to another room"
+}
+
 interface LiveSession {
+  roomId: string | undefined
   segment: Segment | undefined
   framesReceived: number
   schedule: SessionSchedule
@@ -245,10 +251,12 @@ export function liveAsrRoutes(runtime: AgentRuntime, now: () => number = Date.no
         const edges: Edge[] = (input.vad ?? []).map(({ type }) => type)
         const closing = input.close === true
         let session = sessions.get(sessionId)
+        if (roomBindingProblem(session?.roomId, input.roomId) !== undefined) return refused(409, "The live session belongs to another room", "LIVE_ASR_ROOM_MISMATCH")
+        if (session !== undefined && session.roomId === undefined && input.roomId !== undefined) session.roomId = input.roomId.trim()
         if (session === undefined) {
           if (closing) return { status: 200, body: { ok: true, sessionId, closed: true } }
           if (!admitsSession(sessions.size, false)) return refused(429, `At most ${maxLiveSessions} live recognition sessions`, "LIVE_ASR_SESSIONS_FULL")
-          session = { segment: undefined, framesReceived: 0, schedule: { phase: "idle", since: now() }, soFarAt: now() - soFarGapMs }
+          session = { roomId: input.roomId?.trim(), segment: undefined, framesReceived: 0, schedule: { phase: "idle", since: now() }, soFarAt: now() - soFarGapMs }
           sessions.set(sessionId, session)
         }
         const current = session
