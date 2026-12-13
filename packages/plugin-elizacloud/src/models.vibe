@@ -350,6 +350,9 @@ export function handleCloudTranscription(runtime: IAgentRuntime, params: Transcr
     const declared = typeof params === "string" || params instanceof Uint8Array || params instanceof ArrayBuffer
       ? ""
       : (params.mimeType ?? "").split(";", 1)[0]?.trim().toLowerCase() ?? ""
+    if (declared !== "" && !/^audio\/[a-z0-9][a-z0-9!#$&^_.+-]*$/.test(declared)) {
+      throw new CloudModelFailed({ stage: "transcription", status: 400, detail: "Cloud transcription requires an audio mime type." })
+    }
     const mimeType = declared === "" ? "audio/wav" : declared
     const extension = mimeType === "audio/wav" || mimeType === "audio/x-wav" ? "wav"
       : mimeType === "audio/mpeg" || mimeType === "audio/mp3" ? "mp3"
