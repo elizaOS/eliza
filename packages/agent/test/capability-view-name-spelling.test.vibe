@@ -1,0 +1,10 @@
+// spec/agent/deviceActions/capabilities.md, "Phone, Messages and Contacts are offered and enabled only on a request that negotiated the telephony views"
+import { assert, it } from "@effect/vitest"
+import { opensTelephonyView } from "../src/device-actions/capabilities.vibe"
+
+it.effect("a telephony view named past case and padding still opens as telephony (spec/agent/deviceActions/capabilities.md, 'Phone, Messages and Contacts are offered and enabled only on a request that negotiated the telephony views')", () =>
+  effect {
+    assert.strictEqual(opensTelephonyView(" Phone "), true)
+    assert.strictEqual(opensTelephonyView("MESSAGES"), true)
+    assert.strictEqual(opensTelephonyView("notes"), false)
+  })
