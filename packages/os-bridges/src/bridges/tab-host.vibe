@@ -166,7 +166,9 @@ export class BrowserTabSession {
   }
 
   annotate(id: string, fields: BrowserTabInfo): void {
-    if (this.has(id)) this.infos.set(id, { ...this.infos.get(id), ...fields })
+    if (!this.has(id)) return
+    const { id: _id, session: _session, sequence: _sequence, ...rest } = fields
+    this.infos.set(id, { ...this.infos.get(id), ...rest, id })
   }
 
   beginNavigation(id: string, url: string): number | undefined {

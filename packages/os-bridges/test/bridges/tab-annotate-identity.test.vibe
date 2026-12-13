@@ -1,0 +1,13 @@
+// spec/os/browser/tabHost/document.md, "Story: Keep my tab's page and privacy stable"
+import { assert, it } from "@effect/vitest"
+import { BrowserTabSession } from "../../src/bridges/tab-host.vibe"
+
+it.effect("annotation cannot overwrite a tab identity (spec/os/browser/tabHost/document.md, 'Story: Keep my tab's page and privacy stable')", () =>
+  effect {
+    const tabs = new BrowserTabSession({ session: "s1" })
+    tabs.applyOpened({ session: "s1", id: "t1" })
+    tabs.annotate("t1", { id: "other", session: "elsewhere", sequence: 99, title: "Page" } as never)
+    assert.strictEqual(tabs.info("t1")?.id, "t1")
+    assert.strictEqual(tabs.info("t1")?.session, undefined)
+    assert.strictEqual(tabs.info("t1")?.title, "Page")
+  })
