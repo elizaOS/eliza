@@ -69,7 +69,19 @@ function readInfoText(info: Record<string, unknown>, key: string): string | unde
   return trimmed === "" ? undefined : trimmed
 }
 
-function normalizeMetadata(raw: unknown): PdfDocumentMetadata {
+function normalizeKeywords(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const seen = new Set<string>()
+  const keywords = value.split(/[;,]/u).map((part) => part.trim()).filter((part) => {
+    const key = part.toLowerCase()
+    if (part === "" || seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+  return keywords.length === 0 ? undefined : keywords.join(", ")
+}
+
+export function normalizeMetadata(raw: unknown): PdfDocumentMetadata {
   if (typeof raw !== "object" || raw === null || !("info" in raw)) return {}
   const infoValue = (raw as { readonly info?: unknown }).info
   if (typeof infoValue !== "object" || infoValue === null) return {}
@@ -77,7 +89,7 @@ function normalizeMetadata(raw: unknown): PdfDocumentMetadata {
   const title = readInfoText(info, "Title")
   const author = readInfoText(info, "Author")
   const subject = readInfoText(info, "Subject")
-  const keywords = readInfoText(info, "Keywords")
+  const keywords = normalizeKeywords(readInfoText(info, "Keywords"))
   const creator = readInfoText(info, "Creator")
   const producer = readInfoText(info, "Producer")
   const creationDate = readInfoText(info, "CreationDate")

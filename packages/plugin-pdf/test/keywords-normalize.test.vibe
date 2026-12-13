@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeMetadata } from "../src/index.vibe"
+
+it.effect("metadata keywords are split, trimmed, and deduped", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(normalizeMetadata({ info: { Keywords: "alpha; beta, Alpha,, gamma " } }).keywords, "alpha, beta, gamma")
+    assert.isUndefined(normalizeMetadata({ info: { Keywords: " ; , " } }).keywords)
+  })
+})
