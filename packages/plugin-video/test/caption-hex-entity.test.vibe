@@ -1,0 +1,9 @@
+// spec/video/index.md, "Story: Read metadata and captions from a video"
+import { assert, it } from "@effect/vitest"
+import { normalizeCaptionText } from "../src/index.vibe"
+
+it.effect("a caption character named by its hex reference is spoken", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(normalizeCaptionText("it&#x27;s fine &#x2014; really"), "it's fine — really")
+  })
+})

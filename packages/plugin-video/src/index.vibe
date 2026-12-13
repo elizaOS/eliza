@@ -304,6 +304,10 @@ export function normalizeCaptionText(text: string): string {
         .replace(/&gt;/g, ">")
         .replace(/&quot;/g, "\"")
         .replace(/&(?:apos|#39);/g, "'")
+        .replace(/&#x([0-9a-fA-F]+);/g, (_match, hex: string) => {
+          const code = Number.parseInt(hex, 16)
+          return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : ""
+        })
         .replace(/&amp;/g, "&")
         .trim()
       if (clean !== "") spoken.push(clean)
