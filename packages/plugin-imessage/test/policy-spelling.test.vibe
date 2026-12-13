@@ -1,9 +1,13 @@
 // spec/imessage/index.md, "Story: Read and reply to my iMessages"
 import { assert, it } from "@effect/vitest"
-import { resolveIMessageAccount } from "../src/accounts.vibe"
+import { parseDmPolicy, parseGroupPolicy } from "../src/accounts.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof resolveIMessageAccount, "function")
+    assert.strictEqual(parseDmPolicy(" Open "), "open")
+    assert.strictEqual(parseDmPolicy("ALLOWLIST"), "allowlist")
+    assert.strictEqual(parseDmPolicy("sometimes"), undefined)
+    assert.strictEqual(parseGroupPolicy(" Disabled "), "disabled")
+    assert.strictEqual(parseGroupPolicy("pairing"), undefined)
   })
 })
