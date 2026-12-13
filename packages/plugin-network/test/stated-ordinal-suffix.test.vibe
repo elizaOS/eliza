@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { statedNetworkWindow } from "../src/dates.vibe"
+
+it.effect("a stated day reads only under its own ordinal suffix", effect () => {
+  const today = Math.floor(Date.UTC(2026, 10, 1) / 86_400_000)
+  const stated = statedNetworkWindow("available from the 21st of november", today)
+  const misstated = statedNetworkWindow("available from the 21th of november", today)
+  try Effect.try(() => {
+    assert.strictEqual(stated.begins, Math.floor(Date.UTC(2026, 10, 21) / 86_400_000))
+    assert.ok(misstated.begins < 0)
+  })
+})
