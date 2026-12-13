@@ -95,7 +95,7 @@ module node {
     scheduledAtIso: Schema.optionalKey(Text), cronExpression: Schema.optionalKey(Text), eventKind: Schema.optionalKey(Text),
     program: Schema.optionalKey(Schema.Literal("communications-recap-v1")),
   })
-  const Instant = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+  const Instant = Schema.Number.pipe(Schema.refine((value: number) => Number.isSafeInteger(value) && value >= 0))
   const Run = Schema.Struct({
     startedAt: Instant, finishedAt: Instant,
     status: Schemas.RunStatus,
@@ -110,7 +110,7 @@ module node {
       Schema.Struct({ kind: Schema.Literal("manual") }),
     ]),
     metadata: Schema.Record(Schema.String, Schema.Unknown),
-    firedAt: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))), lastDecisionLog: Schema.optionalKey(Text),
+    firedAt: Schema.optionalKey(Instant), lastDecisionLog: Schema.optionalKey(Text),
   })
   const decodeDetails = Schema.decodeUnknownSync(Details)
   const decodeRun = Schema.decodeUnknownSync(Run)
@@ -169,6 +169,7 @@ module node {
   }
 
   async function addRun(sql: Sql, id: string, run: TriggerRun): Promise<boolean> {
+    if (runRecordProblem(run) !== undefined) throw new TypeError("The run does not run forward between real instants")
     const added = await sql.query<{ seq: number }>(
       `INSERT INTO schedule_trigger_runs (trigger_id, seq, data)
          SELECT $1, COALESCE((SELECT max(seq) FROM schedule_trigger_runs WHERE trigger_id = $1), 0) + 1, $2::jsonb
@@ -189,7 +190,11 @@ module node {
   export function triggerRuns(adapter: IDatabaseAdapter, id: string): Promise<TriggerRun[]> {
     return within(adapter, async (sql) => {
       const found = await sql.query<{ data: unknown }>("SELECT data FROM schedule_trigger_runs WHERE trigger_id = $1 ORDER BY seq", [id])
-      return found.rows.map((row) => decodeRun(row.data))
+      return found.rows.map((row) => {
+        const run = decodeRun(row.data)
+        if (runRecordProblem(run) !== undefined) throw new TypeError(`The stored run for ${id} does not run forward between real instants`)
+        return run
+      })
     })
   }
 

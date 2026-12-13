@@ -7,4 +7,5 @@ it("a run finishing before it starts is refused and a forward run stands (spec/a
     assert.isTrue(runRecordProblem({ startedAt: 2000, finishedAt: 1000 }) !== undefined)
     assert.isTrue(runRecordProblem({ startedAt: -1, finishedAt: 1000 }) !== undefined)
     assert.isTrue(runRecordProblem({ startedAt: 1000.5, finishedAt: 2000 }) !== undefined)
+    assert.isTrue(runRecordProblem({ startedAt: 9007199254740992, finishedAt: 9007199254740993 }) !== undefined)
 })
