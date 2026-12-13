@@ -1,0 +1,23 @@
+// spec/browser/paymentControl.md, "Direct guidance and an agent handoff have distinct inputs"
+import { assert, it } from "@effect/vitest"
+import { evaluatePaymentControl } from "../src/payment-control.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const decision = evaluatePaymentControl({
+      control: { ref: "btn-pay", tag: "button", type: "submit", label: "Continue", formIndex: 1 },
+      pageElements: [{ ref: "btn-pay", tag: "button", type: "submit", label: "Continue", formIndex: 1 }],
+      pageText: "",
+      guidance: {
+        controlPresent: true, controlKind: "GuideButton", ownViewsOnlyOnward: false,
+        narrowMoneyWords: false, narrowSectionWords: false, narrowSubmits: true,
+        narrowSendWords: false, narrowOwnCode: false, ownNamePresent: true, rawReadable: true, handedMoneyForRef: false,
+      },
+      agentHandoff: { fromAgent: true, convertedToPerson: true, pressOrFollow: true, floorMoney: true, handedControlRef: " btn-pay " },
+      currentObservation: true, optInAnswered: true, moneyAnswerCurrent: false,
+    } as never)
+    assert.strictEqual(decision.consequence, "GuideMoney")
+    assert.strictEqual(decision.handoff, "AskMoney")
+    assert.isFalse(decision.agentMayPress)
+  })
+})
