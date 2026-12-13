@@ -56,14 +56,25 @@ let activeFactory: AsyncContextStorageFactory = hostAsyncContextStorageFactory()
 let generation = 0
 
 function storageClass(factory: AsyncContextStorageFactory): object | null {
-  const prototype: unknown = Object.getPrototypeOf(factory<unknown>())
-  return typeof prototype === "object" && prototype !== null && prototype !== Object.prototype ? prototype : null
+  let made: unknown
+  try {
+    made = factory<unknown>()
+  } catch {
+    return null
+  }
+  if (typeof made !== "object" || made === null) return null
+  const storage = made as Partial<AsyncContextStorage<unknown>>
+  if (typeof storage.getStore !== "function" || typeof storage.run !== "function") return null
+  const prototype: unknown = Object.getPrototypeOf(made)
+  return typeof prototype === "object" && prototype !== null && prototype !== Object.prototype ? prototype : made
 }
 
 export function registerAsyncContextStorageFactory(factory: AsyncContextStorageFactory): void {
   if (factory === activeFactory) return
+  const offered = storageClass(factory)
+  if (offered === null) return
   const active = activeFactory === refusingStorage ? null : storageClass(activeFactory)
-  if (active !== null && storageClass(factory) === active) return
+  if (active !== null && offered === active) return
   activeFactory = factory
   generation += 1
 }

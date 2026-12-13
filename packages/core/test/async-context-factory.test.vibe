@@ -1,0 +1,11 @@
+// spec/core/asyncContext.md, "Story: Keep concurrent turn context isolated"
+import { assert, it } from "@effect/vitest"
+import { createAsyncContextStorage, registerAsyncContextStorageFactory } from "../src/utils/async-context-storage.vibe"
+
+it.effect("a factory making no storage does not replace the working one (spec/core/asyncContext.md, 'Story: Keep concurrent turn context isolated')", () =>
+  effect {
+    registerAsyncContextStorageFactory((() => null) as never)
+    registerAsyncContextStorageFactory((() => { throw new Error("no storage") }) as never)
+    const storage = createAsyncContextStorage<string>()
+    assert.strictEqual(storage.run("turn", () => storage.getStore()), "turn")
+  })
