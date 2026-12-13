@@ -69,7 +69,16 @@ function readInfoText(info: Record<string, unknown>, key: string): string | unde
   return trimmed === "" ? undefined : trimmed
 }
 
-function normalizeMetadata(raw: unknown): PdfDocumentMetadata {
+function metadataInstant(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined
+  const pdf = /^D:(\d{4})(\d{2})(\d{2})(\d{2})?(\d{2})?(\d{2})?/u.exec(value)
+  const parsed = pdf === null
+    ? Date.parse(value)
+    : Date.UTC(Number(pdf[1]), Number(pdf[2]) - 1, Number(pdf[3]), Number(pdf[4] ?? 0), Number(pdf[5] ?? 0), Number(pdf[6] ?? 0))
+  return Number.isFinite(parsed) ? parsed : undefined
+}
+
+export function normalizeMetadata(raw: unknown): PdfDocumentMetadata {
   if (typeof raw !== "object" || raw === null || !("info" in raw)) return {}
   const infoValue = (raw as { readonly info?: unknown }).info
   if (typeof infoValue !== "object" || infoValue === null) return {}
@@ -81,7 +90,10 @@ function normalizeMetadata(raw: unknown): PdfDocumentMetadata {
   const creator = readInfoText(info, "Creator")
   const producer = readInfoText(info, "Producer")
   const creationDate = readInfoText(info, "CreationDate")
-  const modificationDate = readInfoText(info, "ModDate")
+  const statedModification = readInfoText(info, "ModDate")
+  const createdAt = metadataInstant(creationDate)
+  const modifiedAt = metadataInstant(statedModification)
+  const modificationDate = createdAt !== undefined && modifiedAt !== undefined && modifiedAt < createdAt ? undefined : statedModification
   const pdfFormatVersion = readInfoText(info, "PDFFormatVersion")
   return {
     ...(title !== undefined ? { title } : {}),

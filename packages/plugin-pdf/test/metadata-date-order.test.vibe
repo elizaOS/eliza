@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeMetadata } from "../src/index.vibe"
+
+it.effect("a modification date before creation is dropped, a later one kept", effect () => {
+  try Effect.try(() => {
+    const impossible = normalizeMetadata({ info: {
+      Creator: "Eliza Fixture", Producer: "Eliza PDF Builder",
+      CreationDate: "D:20261213100000Z", ModDate: "D:20261201100000Z",
+    } })
+    assert.strictEqual(impossible.creationDate, "D:20261213100000Z")
+    assert.isUndefined(impossible.modificationDate)
+    const ordered = normalizeMetadata({ info: {
+      CreationDate: "2026-12-01T10:00:00Z", ModDate: "2026-12-13T10:00:00Z",
+    } })
+    assert.strictEqual(ordered.modificationDate, "2026-12-13T10:00:00Z")
+  })
+})
