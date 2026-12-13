@@ -6,4 +6,6 @@ it.effect("a blank explicit reference does not hide the recorded full output (sp
   effect {
     const trimmed = trimActionResultForPromptState({ success: true, text: "done", data: { fullOutputPath: "full.txt" } } as never, { text: "  " })
     assert.strictEqual(trimmed.text, "done\n\nFull output: full.txt")
+    const untyped = trimActionResultForPromptState({ success: true, text: "done", data: { fullOutputPath: "full.txt" } } as never, { text: 42 } as never)
+    assert.strictEqual(untyped.text, "done\n\nFull output: full.txt")
   })
