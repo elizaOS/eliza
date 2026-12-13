@@ -183,14 +183,18 @@ effect function ground(proposed: CheckedOperation, turn: DeviceTurn): Grounding!
 const OPENING = "The requesting phone opens this exact requested address in its Browser right after this reply, with no review. It has not loaded yet; do not claim that it loaded or what it shows. Which screen shows later is what each later message's screen context says, not this result."
 const CONTROLLING = "The requesting phone runs this requested Browser control right after this reply, with no review. It has not run yet; do not claim that it finished, what a search found or what a page shows."
 
+function oneLine(value: string): string {
+  return value.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/gu, " ").replace(/\s+/gu, " ").trim()
+}
+
 function directText(operation: DeviceOperation): ProposalText | undefined {
   switch (operation.type) {
     case "browser_navigate": return { forOwner: `Opening ${URL.parse(operation.url)?.host ?? operation.url}.`, forModel: OPENING }
-    case "browser_search": return { forOwner: `Searching ${operation.site === undefined ? "the web" : URL.parse(operation.site)?.host ?? operation.site} for “${operation.query}”.`, forModel: CONTROLLING }
+    case "browser_search": return { forOwner: `Searching ${operation.site === undefined ? "the web" : URL.parse(operation.site)?.host ?? oneLine(operation.site)} for “${oneLine(operation.query)}”.`, forModel: CONTROLLING }
     case "browser_tab_new": return { forOwner: operation.private === true ? "Opening a new private tab." : "Opening a new tab.", forModel: CONTROLLING }
-    case "browser_tab_switch": return { forOwner: `Looking for the “${operation.target}” tab; if no open tab matches, the tab in front stays.`, forModel: CONTROLLING }
+    case "browser_tab_switch": return { forOwner: `Looking for the “${oneLine(operation.target)}” tab; if no open tab matches, the tab in front stays.`, forModel: CONTROLLING }
     case "browser_tabs_show": return { forOwner: "Showing your open tabs.", forModel: CONTROLLING }
-    case "browser_find": return { forOwner: `Finding “${operation.text}” on the page.`, forModel: CONTROLLING }
+    case "browser_find": return { forOwner: `Finding “${oneLine(operation.text)}” on the page.`, forModel: CONTROLLING }
     case "browser_history": return { forOwner: historyWords[operation.action], forModel: CONTROLLING }
     default: return undefined
   }

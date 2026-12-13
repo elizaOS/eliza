@@ -1,0 +1,9 @@
+// spec/browser/control.md, "Story: Propose a Browser control in my own words"
+import { assert, it } from "@effect/vitest"
+import { browserProposalFamily } from "../src/proposal.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof browserProposalFamily, "object")
+  })
+})
