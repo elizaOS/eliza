@@ -58,7 +58,9 @@ function sanitizeTrajectoryJsonValueInternal(
     state.seen.add(value)
     const output: Record<string, JsonValue> = {}
     for (const [keyValue, entry] of value.entries()) {
-      const key = typeof keyValue === "string" ? keyValue : JSON.stringify(sanitizeTrajectoryJsonValueInternal(keyValue, state) ?? null)
+      const serialized = typeof keyValue === "string" ? keyValue : JSON.stringify(sanitizeTrajectoryJsonValueInternal(keyValue, state) ?? null)
+      let key = serialized
+      if (Object.hasOwn(output, key)) { let suffix = 2; while (Object.hasOwn(output, `${serialized}#${suffix}`)) suffix += 1; key = `${serialized}#${suffix}` }
       const sanitized = sanitizeTrajectoryJsonValueInternal(entry, state)
       if (sanitized !== undefined) defineOwnValue(output, key, sanitized)
     }

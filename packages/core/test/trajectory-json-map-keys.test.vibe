@@ -6,4 +6,6 @@ it.effect("object map keys do not collapse into one entry (spec/core/services.md
   effect {
     const found = sanitizeTrajectoryJsonValue(new Map([[{ a: 1 }, "first"], [{ b: 2 }, "second"]])) as Record<string, unknown>
     assert.deepStrictEqual(Object.values(found).sort(), ["first", "second"])
+    const colliding = sanitizeTrajectoryJsonValue(new Map([[{ a: 1 }, "one"], [{ a: 1 }, "two"], [1, "num"], ["1", "str"]])) as Record<string, unknown>
+    assert.deepStrictEqual(Object.values(colliding).sort(), ["num", "one", "str", "two"])
   })
