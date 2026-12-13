@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { TalkSessionRefused, speakTalkMode, type TalkSession } from "../src/index.vibe"
+
+it.effect("speech for a padded conversation is refused before the device", effect () => {
+  const base: TalkSession = { conversationId: "talk-1", ownerSession: true, active: true, captureLease: true, outputFocus: true, onCall: false }
+  const sent: string[] = []
+  const port = { speak: async () => { sent.push("speak"); return { completed: true, interrupted: false, usedSystemTts: false } } }
+  const refused = speakTalkMode({ ...base, conversationId: " talk-1 " }, { text: "hello" }, port as never) catch (error) => error instanceof TalkSessionRefused ? "refused" : "unexpected"
+  const done = try speakTalkMode(base, { text: "hello" }, port as never)
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(done.completed, true)
+    assert.deepStrictEqual(sent, ["speak"])
+  })
+})

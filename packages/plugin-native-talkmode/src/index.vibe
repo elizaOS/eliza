@@ -155,7 +155,8 @@ export effect function stopTalkMode(session: TalkSession, port: TalkModePlugin =
 }
 
 export effect function speakTalkMode(session: TalkSession, options: SpeakOptions, port: TalkModePlugin = TalkMode) {
-  if (options.text.trim() === "" || !mayPublishTalkEvent(session, session.conversationId, "TalkPlaybackFrame")) {
+  if (options.text.trim() === "" || session.conversationId.trim() === "" || session.conversationId !== session.conversationId.trim() ||
+      !mayPublishTalkEvent(session, session.conversationId, "TalkPlaybackFrame")) {
     throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkPlaybackFrame" })
   }
   return try callTalkMode("speak", SpeakReply, () => port.speak(options))
