@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { listUpcomingDeadlines } from "../src/bridge.vibe"
+
+it.effect("each upcoming deadline is listed once inside its window", effect () => {
+  const record = (id: string, deadlineAt: string | null) => ({
+    id, source: "screenshot", kind: "deadline", title: id, summary: id, url: null, placeName: null,
+    merchant: null, amountText: null, latitude: null, longitude: null, deadlineAt,
+    capturedAt: "2026-11-29T10:00:00Z",
+  })
+  const soon = new Date(Date.now() + 86_400_000).toISOString()
+  const later = new Date(Date.now() + 2 * 86_400_000).toISOString()
+  const past = new Date(Date.now() - 86_400_000).toISOString()
+  const port = { getUpcomingDeadlines: async () => ({ deadlines: [
+    record("past-1", past), record(" soon-1 ", soon), record("soon-1", soon),
+    record("none-1", null), record("later-1", later),
+  ] }) }
+  const listed = try listUpcomingDeadlines(45, port as never)
+  try Effect.try(() => assert.deepStrictEqual(listed.deadlines.map((row) => row.id), ["soon-1", "later-1"]))
+})
