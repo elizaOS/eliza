@@ -9,10 +9,14 @@ const WORLD_1 = "00000000-0000-0000-0000-000000000010" as UUID
 const ROOM_1 = "00000000-0000-0000-0000-000000000020" as UUID
 const ENTITY_1 = "00000000-0000-0000-0000-000000000030" as UUID
 const ENTITY_2 = "00000000-0000-0000-0000-000000000031" as UUID
+const WORLD_3 = "00000000-0000-0000-0000-000000000012" as UUID
+const ROOM_3 = "00000000-0000-0000-0000-000000000022" as UUID
 const COMP_1 = "00000000-0000-0000-0000-000000000040" as UUID
 const MEM_1 = "00000000-0000-0000-0000-000000000050" as UUID
 const MEM_2 = "00000000-0000-0000-0000-000000000051" as UUID
 const TASK_1 = "00000000-0000-0000-0000-000000000060" as UUID
+
+
 
 effect function tempDbPath(fileName: string) {
   const fs = try FileSystem.FileSystem
@@ -20,6 +24,7 @@ effect function tempDbPath(fileName: string) {
   const folder = try fs.makeTempDirectoryScoped()
   return path.join(folder, fileName)
 }
+
 
 it.effect(`Reopen my agent's SQLite database in the owning runtime (spec/sqlite/index.md, "Story: Reopen my agent's SQLite database in the owning runtime")`, effect () => {
   provide NodeServices.layer {
@@ -161,6 +166,37 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
         assert.strictEqual((await reopened.getMemoriesByIds([MEM_1, MEM_2])).length, 2)
         assert.deepStrictEqual((await reopened.getCaches<{ seq: number }>(["cursor"])).get("cursor"), { seq: 2 })
       }), orDie(tryPromise(() => reopened.close())))
+    })
+  }
+})
+
+it.effect(`upsertMemories keeps the memory row columns in step with the moved scope (spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions")`, effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const databasePath = try tempDbPath("upsert-memories-scope.sqlite")
+
+      const adapter = try openSqliteAdapter({ path: databasePath, agentId: AGENT_A })
+      try ensuring(tryPromise(async () => {
+        await adapter.createMemories([
+          { tableName: "messages", memory: { id: MEM_1, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, content: { text: "moved memory" }, createdAt: 10 } },
+        ])
+        assert.strictEqual((await adapter.getMemories({ tableName: "messages", roomId: ROOM_1 })).length, 1)
+        assert.strictEqual((await adapter.getMemories({ tableName: "messages", roomId: ROOM_3 })).length, 0)
+
+        await adapter.upsertMemories([
+          { tableName: "messages", memory: { id: MEM_1, agentId: AGENT_A, entityId: ENTITY_2, roomId: ROOM_3, worldId: WORLD_3, content: { text: "moved memory" }, createdAt: 99 } },
+        ])
+        const moved = await adapter.getMemories({ tableName: "messages", roomId: ROOM_3 })
+        assert.strictEqual(moved.length, 1)
+        assert.strictEqual(moved[0]?.id, MEM_1)
+        assert.strictEqual(moved[0]?.roomId, ROOM_3)
+        assert.strictEqual(moved[0]?.entityId, ENTITY_2)
+        assert.strictEqual(moved[0]?.worldId, WORLD_3)
+        assert.strictEqual((await adapter.getMemories({ tableName: "messages", roomId: ROOM_1 })).length, 0)
+        assert.strictEqual((await adapter.getMemoriesByIds([MEM_1], "messages"))[0]?.roomId, ROOM_3)
+        assert.strictEqual((await adapter.getMemories({ tableName: "messages", roomId: ROOM_3, start: 50 })).length, 1)
+        assert.strictEqual((await adapter.getMemories({ tableName: "messages", roomId: ROOM_3, end: 50 })).length, 0)
+      }), orDie(tryPromise(() => adapter.close())))
     })
   }
 })
