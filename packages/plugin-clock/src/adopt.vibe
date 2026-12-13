@@ -17,7 +17,7 @@ export const emptyClock: KeptClock = { alarms: noAlarms, timers: noTimers, world
 const Count = Schema.Number.check(Schema.isFinite())
 const Instant = Schema.optionalKey(Schema.NullOr(Count))
 const EarlierAlarm = Schema.Struct({
-  hour: Count, minute: Count, daysMask: Schema.optionalKey(Count), label: Schema.optionalKey(Schema.String), sound: Schema.optionalKey(Schema.String),
+  hour: Schema.Union([Count, Schema.String]), minute: Schema.Union([Count, Schema.String]), daysMask: Schema.optionalKey(Count), label: Schema.optionalKey(Schema.String), sound: Schema.optionalKey(Schema.String),
   vibrate: Schema.optionalKey(Schema.Boolean), enabled: Schema.optionalKey(Schema.Boolean), snoozeMinutes: Schema.optionalKey(Count),
   phase: Schema.optionalKey(Schema.String), fireAtMs: Instant, snoozeUntilMs: Instant, missed: Schema.optionalKey(Schema.Boolean), revision: Schema.optionalKey(Count),
 })
@@ -52,8 +52,10 @@ function present<A>(rows: readonly unknown[] | undefined, read: (row: unknown) =
 
 function adoptAlarm(row: EarlierAlarm, id: number, at: Moment): Alarm {
   const enabled = row.enabled ?? true
-  const hour = whole(row.hour, 0, 23, 0)
-  const minute = whole(row.minute, 0, 59, 0)
+  const named = (value: number | string) =>
+    typeof value === "string" ? (value.trim() === "" ? undefined : Number(value.trim())) : value
+  const hour = whole(named(row.hour), 0, 23, 0)
+  const minute = whole(named(row.minute), 0, 59, 0)
   const daysMask = whole(row.daysMask, 0, 127, 0)
   const snoozeUntil = whole(row.snoozeUntilMs, 0, Number.MAX_SAFE_INTEGER, 0)
   const phase = !enabled ? "Idle" : row.phase === "ringing" ? "Ringing" : row.phase === "snoozed" && snoozeUntil > 0 ? "Snoozed" : "Idle"
