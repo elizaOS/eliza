@@ -1,0 +1,10 @@
+// spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"
+import { assert, it } from "@effect/vitest"
+import { bodyOf } from "../src/client/answer.vibe"
+
+it.effect("a BOM does not make a JSON answer unreadable (spec/cloud/client.md, 'Story: Tell an account that needs attention from a failing service')", () =>
+  effect {
+    const answer = (text: string) => ({ headers: { get: () => null }, text: async () => text, arrayBuffer: async () => new ArrayBuffer(0) })
+    assert.deepStrictEqual(try promise(() => bodyOf(answer("\uFEFF{\"ok\":true}") as never)), { ok: true })
+    assert.deepStrictEqual(try promise(() => bodyOf(answer("{\"ok\":true}") as never)), { ok: true })
+  })
