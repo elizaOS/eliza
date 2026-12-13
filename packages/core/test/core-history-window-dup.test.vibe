@@ -1,0 +1,11 @@
+// spec/core/context.md, "Story: Keep a long conversation within reach on a host with no reviewer"
+import { assert, it } from "@effect/vitest"
+import { windowHistory } from "../src/runtime/history-window.vibe"
+
+it.effect("one history id is windowed once (spec/core/context.md, 'Story: Keep a long conversation within reach on a host with no reviewer')", () =>
+  effect {
+    const source = (id: string, text: string) => ({ id, fromUser: true, text })
+    const window = windowHistory([source("a", "alpha"), source("a", "alpha again"), source("b", "beta")], "alpha")
+    assert.deepStrictEqual(window.shown.map((row) => row.id), ["a", "b"])
+    assert.strictEqual(window.shown[0]?.text, "alpha")
+  })

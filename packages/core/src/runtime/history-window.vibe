@@ -105,7 +105,13 @@ function readPositions(sources: readonly HistorySource[], read: HistoryRead): { 
   return valid ? { positions, count: readCount } : { positions: sources.map((_, index) => index), count: sources.length }
 }
 
-export function windowHistory<S extends HistorySource>(sources: readonly S[], request: string, read: HistoryRead = {}): HistoryWindow<S> {
+export function windowHistory<S extends HistorySource>(given: readonly S[], request: string, read: HistoryRead = {}): HistoryWindow<S> {
+  const seenIds = new Set<string>()
+  const sources = given.filter((source) => {
+    if (seenIds.has(source.id)) return false
+    seenIds.add(source.id)
+    return true
+  })
   const prior = validReview(sources, read.previous)
   const earlier = read.earlier !== undefined && Number.isSafeInteger(read.earlier) && read.earlier > 0 ? read.earlier : 0
   const within = readPositions(sources, read)
