@@ -7,7 +7,7 @@ import { withCargoLock } from "../targets/shared.ts";
 import { polyglotTestNames } from "../testing/check.ts";
 import { rustTestModule } from "../testing/rust-lex.ts";
 import { parseJunitXml, type ParsedJunitTestCase } from "../testing/junit.ts";
-import { fileCitations, findCodeBraceBlockEnd, readRawCargoPackageName, scanRustTestFns } from "../util.ts";
+import { citationKey, fileCitations, findCodeBraceBlockEnd, readRawCargoPackageName, scanRustTestFns } from "../util.ts";
 import { gradleTarget, type QaStory } from "./stories.ts";
 
 export type QaRunnerId = "vitest" | "cargo" | "pytest" | "foundry" | "swift" | "gradle";
@@ -432,7 +432,7 @@ function storyCitationLines(
   const linesByStory = new Map<string, number[]>();
   for (const story of selectedStories) linesByStory.set(story.id, []);
   for (const row of rows) {
-    const matched = targetToStoryIds.get(`${row.spec}\0${row.heading}`);
+    const matched = targetToStoryIds.get(citationKey(row));
     if (!matched?.length) continue;
     const colon = row.at.lastIndexOf(":");
     const lineNum = colon > 0 ? Number.parseInt(row.at.slice(colon + 1), 10) : NaN;

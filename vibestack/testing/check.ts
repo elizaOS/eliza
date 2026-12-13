@@ -117,7 +117,7 @@ function specBelongsTo(checking: string, dir: string, specDir: string): (file: s
 
 function staticAnalysisKey(checking: string, dir: string, root: string, specs: Spec[], codeFiles: readonly string[], scripts: Record<string, string>): string {
   const specDir = loadConfig(checking).spec.dir;
-  const hash = createHash("sha256").update(JSON.stringify(["static-tests-v4", dir, specDir, "companions"]));
+  const hash = createHash("sha256").update(JSON.stringify(["static-tests-v5", dir, specDir, "companions"]));
   let hasDrivers = false;
   for (const file of codeFiles) {
     if (file.startsWith("test/drivers/")) hasDrivers = true;
@@ -971,7 +971,7 @@ function polyglotCacheSig(
   workspaceMembers: readonly string[],
 ): string {
   const hash = createHash("sha256");
-  hash.update(JSON.stringify(["polyglot-static-v3", specDir, ownerCfg.lang, ownerCfg.drivers, workspaceMembers]));
+  hash.update(JSON.stringify(["polyglot-static-v4", specDir, ownerCfg.lang, ownerCfg.drivers, workspaceMembers]));
   for (const file of codeFiles) {
     const abs = path.join(ownerRoot, file);
     hash.update(`${file}\0${fileStampText(abs) ?? fileDigest(abs)}\0`);

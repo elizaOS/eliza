@@ -6,7 +6,7 @@ import { isPrototype, readStoryMarkup, type StoryBinding, type StoryMarkup } fro
 import { isRecord, loadConfig, ownerConfigFor } from "../config.ts";
 import { readPnpmWorkspaceDirs } from "../emulate/registry.ts";
 import { heading, isKind, isStd, readSpecs, specFiles, type Rule, type Spec } from "../parse.ts";
-import { citations, citationTargets, codeDirOf, codeDirs, companions, isTestFile, jvmSource, owner, parseTomlStringArray, scanRustTestFns, UNREAD, workspacePackages, type Citation } from "../util.ts";
+import { citationKey, citations, citationTargets, codeDirOf, codeDirs, companions, isTestFile, jvmSource, owner, parseTomlStringArray, scanRustTestFns, UNREAD, workspacePackages, type Citation } from "../util.ts";
 
 export { readPnpmWorkspaceDirs };
 
@@ -318,7 +318,7 @@ function indexCitations(rows: readonly Citation[]): Map<string, Set<string>> {
   for (const row of rows) {
     const colon = row.at.lastIndexOf(":");
     const file = (colon > 0 ? row.at.slice(0, colon) : row.at).replaceAll("\\", "/");
-    const key = `${row.spec}\0${row.heading}`;
+    const key = citationKey(row);
     let files = byTarget.get(key);
     if (!files) {
       files = new Set();
@@ -461,7 +461,7 @@ export function classifyCitations(rows: readonly Citation[], dirs?: readonly str
         const evidence = polyglotTestCitationLines(absolute, local, specDir);
         matchesTest = (_, line) => evidence.has(line);
       } else {
-        const key = (c: Citation) => c.at.slice(c.at.lastIndexOf(":")) + "\0" + c.spec + "\0" + c.heading;
+        const key = (c: Citation) => c.at.slice(c.at.lastIndexOf(":")) + "\0" + citationKey(c);
         const evidence = new Set(typeScriptTestCitations(absolute, local, specDir).map(key));
         matchesTest = (row) => evidence.has(key(row));
       }
@@ -483,6 +483,17 @@ export function attachCitationsToStories(
   const { byModule, drivers } = conformanceFiles(root, baseStories);
   const { source, cases, active, flows, support } = classifyCitations(rows, dirs, root, drivers);
   const indices = [source, cases, active, flows, support].map(indexCitations);
+  const aliases = new Map<string, Set<string>>();
+  if (rows.some((row) => row.literalHeading)) {
+    const targets = new Set(baseStories.flatMap((story) => story.citationHeadings.map((name) => story.spec + "\0" + name)));
+    for (const row of rows) {
+      if (!row.literalHeading || targets.has(citationKey(row))) continue;
+      const key = row.spec + "\0" + row.heading;
+      const spellings = aliases.get(key) ?? new Set<string>();
+      spellings.add(row.literalHeading);
+      aliases.set(key, spellings);
+    }
+  }
   const links = new Map<string, StoryBinding[]>();
   for (const mark of markup.bindings) {
     const list = links.get(mark.id) ?? [];
@@ -490,7 +501,9 @@ export function attachCitationsToStories(
     links.set(mark.id, list);
   }
   return baseStories.map((story) => {
-    const targets = story.citationHeadings.map((name) => story.spec + "\0" + name);
+    const citationHeadings = aliases.size ? story.citationHeadings.flatMap((name) =>
+      [name, ...aliases.get(story.spec + "\0" + name) ?? []]) : story.citationHeadings;
+    const targets = citationHeadings.map((name) => story.spec + "\0" + name);
     const [srcFiles, testFiles, journeyFiles, qaFiles, supportFiles] = indices.map((index) => {
       const files = new Set<string>();
       for (const key of targets) for (const file of index.get(key) ?? []) files.add(file);
@@ -500,6 +513,7 @@ export function attachCitationsToStories(
     const files = [...new Set(bindings.map((mark) => mark.file))].sort();
     return {
       ...story,
+      citationHeadings,
       bindings,
       ...byModule.get(story.specName) ?? { driverFiles: [], traceFiles: [] },
       prototypeFiles: files.filter(isPrototype),

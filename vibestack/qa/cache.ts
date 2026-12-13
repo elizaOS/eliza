@@ -2297,7 +2297,7 @@ function loadSpecStoriesCached(
 
 function scanCitationsCached(root: string, dirs: readonly string[], memo: QaFingerprintMemo): Citation[] {
   const specDir = loadConfig(root).spec.dir;
-  const citationsSpecDir = "links-v4:" + specDir;
+  const citationsSpecDir = "links-v5:" + specDir;
   const disk = memo.disk;
   const rows: Citation[] = [];
 

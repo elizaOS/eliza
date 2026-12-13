@@ -8,7 +8,7 @@ import { readSpecs } from "../parse.ts";
 import { redactStringSecrets } from "../redact.ts";
 import { escapeRegex, localBin } from "../run.ts";
 import { SUBDIR_VITEST_CONFIG_NAMES, VITEST_CONFIG_NAMES, scriptTests, type ScriptRegistration } from "../testing/typescript-evidence.ts";
-import { citations, fileCitationSpans, missingCitations, pool, shellQuote, tokenize, tsApi } from "../util.ts";
+import { citationHeading, citationKey, citations, citationTargets, fileCitationSpans, missingCitations, pool, shellQuote, tokenize, tsApi } from "../util.ts";
 import {
   clearQaCache,
   computeStoryFingerprint,
@@ -330,7 +330,7 @@ export function resolveSurgicalTestFilter(
   }
 
   for (const { citation: row, start, end } of citations) {
-    const matchedStoryIds = storyIdsByTarget.get(`${row.spec}\0${row.heading}`);
+    const matchedStoryIds = storyIdsByTarget.get(citationKey(row));
     if (!matchedStoryIds?.length) continue;
 
     const targetBlock = blocks.findLast((block) => block.start <= start && end <= block.end);
@@ -960,6 +960,7 @@ export async function runQaCommand(
           status: receipt.status, branch: receipt.branch, recordedAt: receipt.recordedAt, manual: !!receipt.manual,
         } } : {}) };
       };
+      const targets = citationTargets(specs);
       const stories = selected.map((story) => ({
         qa: verification(story),
         id: story.id, line: story.line, owner: story.owner ?? ".",
@@ -970,8 +971,8 @@ export async function runQaCommand(
         imports: story.importedSpecs, bindings: story.bindings, srcFiles: story.srcFiles, journeyFiles: story.journeyFiles,
         testFiles: story.testFiles, qaFiles: story.qaFiles, supportFiles: story.supportFiles,
         driverFiles: story.driverFiles, traceFiles: story.traceFiles,
-        citations: rows.filter((row) => row.spec === story.spec && story.citationHeadings.includes(row.heading))
-          .map(({ at, heading }) => ({ at, heading })),
+        citations: rows.filter((row) => row.spec === story.spec && story.citationHeadings.includes(citationHeading(row)))
+          .map((row) => ({ at: row.at, heading: citationHeading(row, targets) })),
       }));
       const summary = {
         total: stories.length, linked: stories.filter((story) => story.links === "linked").length,
