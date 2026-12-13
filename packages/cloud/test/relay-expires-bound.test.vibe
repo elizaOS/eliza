@@ -1,0 +1,11 @@
+// spec/cloud/services/speechRelay.md, "The wire is version 1 with 16 kHz mono PCM16 and bounded frames"
+import { assert, it } from "@effect/vitest"
+import { decodeServerFrame, encodeWireFrame } from "../src/client/relay-codec.vibe"
+
+it.effect("an expiry past the frame bound is refused both ways (spec/cloud/services/speechRelay.md, 'The wire is version 1 with 16 kHz mono PCM16 and bounded frames')", () =>
+  effect {
+    const huge = "x".repeat(100000)
+    assert.strictEqual(encodeWireFrame({ kind: "extended", expiresAt: huge }), undefined)
+    assert.strictEqual(decodeServerFrame(JSON.stringify({ t: "extended", expiresAt: huge })), undefined)
+    assert.deepStrictEqual(decodeServerFrame(JSON.stringify({ t: "extended", expiresAt: "2026-11-19T00:00:00Z" })), { kind: "extended", expiresAt: "2026-11-19T00:00:00Z" })
+  })

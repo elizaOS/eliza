@@ -78,11 +78,20 @@ export function encodeClientFrame(frame: ClientFrame): WireData | undefined {
   return sent(writeDevice(deviceWireOf(frame)), frame.kind === "audio")
 }
 
+const maxExpiresAtChars = 128
+const expiryFits = (expiresAt: string): boolean => expiresAt.length <= maxExpiresAtChars
+
 export function decodeServerFrame(data: WireData): WireServerFrame | undefined {
   const wire = readRelay(numbersOf(data), isBinary(data))
   switch (wire.kind) {
-    case "Ready": return { kind: "ready", expiresAt: textOf(wire.expiresAt) }
-    case "Extended": return { kind: "extended", expiresAt: textOf(wire.expiresAt) }
+    case "Ready": {
+      const expiresAt = textOf(wire.expiresAt)
+      return expiryFits(expiresAt) ? { kind: "ready", expiresAt } : undefined
+    }
+    case "Extended": {
+      const expiresAt = textOf(wire.expiresAt)
+      return expiryFits(expiresAt) ? { kind: "extended", expiresAt } : undefined
+    }
     case "Stt": return { kind: "stt", event: wire.event, transcript: textOf(wire.transcript) }
     case "Prepared": return { kind: "prepared", id: textOf(wire.id) }
     case "Flushed": return { kind: "flushed", id: textOf(wire.id) }
@@ -115,6 +124,7 @@ function relayWireOf(frame: WireServerFrame): RelayWire {
 }
 
 export function encodeWireFrame(frame: WireServerFrame): WireData | undefined {
+  if ((frame.kind === "ready" || frame.kind === "extended") && !expiryFits(frame.expiresAt)) return undefined
   return sent(writeRelay(relayWireOf(frame)), frame.kind === "audio")
 }
 
