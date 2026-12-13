@@ -94,7 +94,7 @@ const commandMap: Readonly<Record<string, SlackSlashCommand>> = {
 }
 
 export function parseSlackSlashCommand(raw: string): SlackSlashCommand {
-  const normalized = raw.trim().replace(/^\/+/, "").toLowerCase()
+  const normalized = raw.normalize("NFKC").trim().replace(/^\/+/, "").split(/\s+/u)[0]?.toLowerCase() ?? ""
   return commandMap[normalized] ?? "SlackCmdUnknown"
 }
 
