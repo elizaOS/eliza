@@ -193,11 +193,50 @@ export interface TranscriptSummary {
 
 export const TRANSCRIPT_PREVIEW_CHARS = 160
 
+function readProp(
+  target: unknown,
+  key: string,
+): { ok: true; value: unknown } | { ok: false } {
+  if (target === null || typeof target !== "object") return { ok: false }
+  try {
+    return { ok: true, value: (target as Record<string, unknown>)[key] }
+  } catch {
+    return { ok: false }
+  }
+}
+
+function safeIsArray(value: unknown): boolean {
+  if (value === null || typeof value !== "object") return false
+  try {
+    return Array.isArray(value)
+  } catch {
+    return false
+  }
+}
+
+function safeString(value: unknown): string {
+  if (typeof value === "string") return value
+  try {
+    return String(value)
+  } catch {
+    return ""
+  }
+}
+
+function nonBlankString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
 export function transcriptSpeakerCount(
   segments: ReadonlyArray<TranscriptSegment>,
 ): number {
   const labels = new Set<string>()
-  for (const s of segments) if (s.speakerLabel) labels.add(s.speakerLabel)
+  for (const s of segments) {
+    const label = nonBlankString(s.speakerLabel)
+    if (label) labels.add(label)
+  }
   return labels.size
 }
 
@@ -205,7 +244,10 @@ export function transcriptDurationMs(
   segments: ReadonlyArray<TranscriptSegment>,
 ): number {
   let max = 0
-  for (const s of segments) if (s.endMs > max) max = s.endMs
+  for (const s of segments) {
+    const endMs = s.endMs
+    if (Number.isFinite(endMs) && endMs > max) max = endMs
+  }
   return max
 }
 
@@ -216,7 +258,8 @@ export function transcriptPlainText(
     .map((s) => {
       const text = s.text.trim()
       if (!text) return ""
-      return s.speakerLabel ? `${s.speakerLabel}: ${text}` : text
+      const label = nonBlankString(s.speakerLabel)
+      return label ? `${label}: ${text}` : text
     })
     .filter((line) => line.length > 0)
     .join("\n")
@@ -249,29 +292,29 @@ effect function transcriptKnowledgeFragments(
   }
 
   const fragments: TranscriptKnowledgeFragment[] = []
-  let group: TranscriptSegment[] = []
+  let groupSegmentIds: string[] = []
+  let groupSpeakerLabelSet = new Set<string>()
+  let groupStartMs = Number.POSITIVE_INFINITY
+  let groupEndMs = Number.NEGATIVE_INFINITY
   let lines: string[] = []
   let charCount = 0
 
   const flush = (): void => {
-    if (group.length === 0) return
-    const speakerLabels = [
-      ...new Set(
-        group
-          .map((segment) => segment.speakerLabel)
-          .filter((label): label is string => Boolean(label)),
-      ),
-    ]
+    if (groupSegmentIds.length === 0) return
+    const speakerLabels = [...groupSpeakerLabelSet]
     fragments.push({
       text: lines.join("\n"),
       metadata: {
-        segmentIds: group.map((segment) => segment.id),
-        startMs: Math.min(...group.map((segment) => segment.startMs)),
-        endMs: Math.max(...group.map((segment) => segment.endMs)),
+        segmentIds: groupSegmentIds,
+        startMs: groupStartMs,
+        endMs: groupEndMs,
         ...(speakerLabels.length > 0 ? { speakerLabels } : {}),
       },
     })
-    group = []
+    groupSegmentIds = []
+    groupSpeakerLabelSet = new Set<string>()
+    groupStartMs = Number.POSITIVE_INFINITY
+    groupEndMs = Number.NEGATIVE_INFINITY
     lines = []
     charCount = 0
   }
@@ -279,28 +322,33 @@ effect function transcriptKnowledgeFragments(
   for (const segment of segments) {
     const text = segment.text.trim()
     if (!text) continue
-    if (!segment.id) {
+    const id = segment.id
+    if (typeof id !== "string" || id.trim().length === 0) {
       throw new MissingSegmentId({
         message: "transcriptKnowledgeFragments: a non-empty segment is missing a stable id",
       })
     }
+    const startMs = segment.startMs
+    const endMs = segment.endMs
     if (
-      !Number.isFinite(segment.startMs)
-      || !Number.isFinite(segment.endMs)
-      || segment.startMs < 0
-      || segment.endMs < segment.startMs
+      !Number.isFinite(startMs)
+      || !Number.isFinite(endMs)
+      || startMs < 0
+      || endMs < startMs
     ) {
       throw new InvalidSegmentTiming({
-        message: `transcriptKnowledgeFragments: segment ${segment.id} has invalid timing`,
+        message: `transcriptKnowledgeFragments: segment ${id} has invalid timing`,
       })
     }
 
-    const line = segment.speakerLabel
-      ? `${segment.speakerLabel}: ${text}`
-      : text
+    const speakerLabel = nonBlankString(segment.speakerLabel)
+    const line = speakerLabel ? `${speakerLabel}: ${text}` : text
     const addedChars = line.length + (lines.length > 0 ? 1 : 0)
-    if (group.length > 0 && charCount + addedChars > maxChars) flush()
-    group.push(segment)
+    if (groupSegmentIds.length > 0 && charCount + addedChars > maxChars) flush()
+    groupSegmentIds.push(id)
+    if (speakerLabel) groupSpeakerLabelSet.add(speakerLabel)
+    if (startMs < groupStartMs) groupStartMs = startMs
+    if (endMs > groupEndMs) groupEndMs = endMs
     lines.push(line)
     charCount += line.length + (lines.length > 1 ? 1 : 0)
   }
@@ -347,10 +395,11 @@ export const transcriptPreviewOrThrow = thrown(transcriptPreview)
 function summarizeMeetingMeta(
   metadata: Record<string, unknown> | undefined,
 ): TranscriptSummaryMeetingMeta {
-  const platform = typeof metadata?.platform === "string" ? metadata.platform : undefined
-  const participants = metadata?.participants
-  const participantCount = Array.isArray(participants)
-    ? participants.length
+  const platform = nonBlankString(stringProp(metadata, "platform"))
+  const participantsProp = readProp(metadata, "participants")
+  const participants = participantsProp.ok ? participantsProp.value : undefined
+  const participantCount = safeIsArray(participants)
+    ? (participants as unknown[]).length
     : 0
   return platform === undefined
     ? { participantCount }
@@ -361,27 +410,27 @@ function recordProp(
   metadata: Record<string, unknown> | undefined,
   key: string,
 ): Record<string, unknown> | undefined {
-  const value = metadata?.[key]
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
+  const prop = readProp(metadata, key)
+  if (!prop.ok || !prop.value || typeof prop.value !== "object" || safeIsArray(prop.value)) {
     return undefined
   }
-  return value as Record<string, unknown>
+  return prop.value as Record<string, unknown>
 }
 
 function stringProp(
   metadata: Record<string, unknown> | undefined,
   key: string,
 ): string | undefined {
-  const value = metadata?.[key]
-  return typeof value === "string" ? value : undefined
+  const prop = readProp(metadata, key)
+  return prop.ok && typeof prop.value === "string" ? prop.value : undefined
 }
 
 function booleanProp(
   metadata: Record<string, unknown> | undefined,
   key: string,
 ): boolean | undefined {
-  const value = metadata?.[key]
-  return typeof value === "boolean" ? value : undefined
+  const prop = readProp(metadata, key)
+  return prop.ok && typeof prop.value === "boolean" ? prop.value : undefined
 }
 
 function enumProp<const Values extends readonly string[]>(
@@ -397,10 +446,8 @@ function sharingState(
   key: keyof TranscriptCaptureSharingState,
 ): TranscriptSharingState | undefined {
   const flatKey = key === "sourceAudio" ? "sourceAudioSharingState" : `${key}SharingState`
-  return enumProp(
-    stringProp(metadata, flatKey) ?? stringProp(sharing, key),
-    TRANSCRIPT_SHARING_STATES,
-  )
+  return enumProp(stringProp(metadata, flatKey), TRANSCRIPT_SHARING_STATES)
+    ?? enumProp(stringProp(sharing, key), TRANSCRIPT_SHARING_STATES)
 }
 
 const SHARING_KEYS = [
@@ -421,33 +468,24 @@ export function transcriptCapturePrivacyState(
   const retention = recordProp(metadata, "retention")
   const sharing = recordProp(metadata, "sharing")
 
-  const captureMode = enumProp(
-    stringProp(metadata, "captureMode") ?? stringProp(capture, "mode"),
-    TRANSCRIPT_CAPTURE_MODES,
-  )
-  const consentState = enumProp(
-    stringProp(metadata, "consentState") ?? stringProp(consent, "state"),
-    TRANSCRIPT_CONSENT_STATES,
-  )
-  const policyState = enumProp(
-    stringProp(metadata, "policyState") ?? stringProp(policy, "state"),
-    TRANSCRIPT_POLICY_STATES,
-  )
-  const permissionState = enumProp(
-    stringProp(metadata, "permissionState") ?? stringProp(permission, "state"),
-    TRANSCRIPT_PERMISSION_STATES,
-  )
+  const captureMode = enumProp(stringProp(metadata, "captureMode"), TRANSCRIPT_CAPTURE_MODES)
+    ?? enumProp(stringProp(capture, "mode"), TRANSCRIPT_CAPTURE_MODES)
+  const consentState = enumProp(stringProp(metadata, "consentState"), TRANSCRIPT_CONSENT_STATES)
+    ?? enumProp(stringProp(consent, "state"), TRANSCRIPT_CONSENT_STATES)
+  const policyState = enumProp(stringProp(metadata, "policyState"), TRANSCRIPT_POLICY_STATES)
+    ?? enumProp(stringProp(policy, "state"), TRANSCRIPT_POLICY_STATES)
+  const permissionState = enumProp(stringProp(metadata, "permissionState"), TRANSCRIPT_PERMISSION_STATES)
+    ?? enumProp(stringProp(permission, "state"), TRANSCRIPT_PERMISSION_STATES)
   const sourceAudioDeleted = booleanProp(metadata, "sourceAudioDeleted")
     ?? booleanProp(retention, "sourceAudioDeleted")
     ?? false
-  const explicitRetentionState = enumProp(
-    stringProp(metadata, "retentionState") ?? stringProp(retention, "state"),
-    TRANSCRIPT_RETENTION_STATES,
-  )
+  const explicitRetentionState = enumProp(stringProp(metadata, "retentionState"), TRANSCRIPT_RETENTION_STATES)
+    ?? enumProp(stringProp(retention, "state"), TRANSCRIPT_RETENTION_STATES)
+  const hasAudioUrl = nonBlankString(transcript.audioUrl) !== undefined
   const retentionState = explicitRetentionState
     ?? (sourceAudioDeleted
       ? "audio_deleted_transcript_retained"
-      : transcript.audioUrl
+      : hasAudioUrl
       ? "audio_retained"
       : undefined)
 
@@ -487,10 +525,11 @@ effect function summarizeTranscript(transcript: Transcript) {
     status: transcript.status,
     source: transcript.source,
     preview: try transcriptPreview(transcript.segments),
-    hasAudio: Boolean(transcript.audioUrl),
+    hasAudio: nonBlankString(transcript.audioUrl) !== undefined,
     ...(transcript.source === "meeting"
       ? { meeting: summarizeMeetingMeta(transcript.metadata) }
       : {}),
+    ...(transcript.redacted === true ? { redacted: true } : {}),
   }
   return summary
 }
@@ -522,8 +561,10 @@ export function activeWordIndex(
   let hi = words.length - 1
   let found = -1
   while (lo <= hi) {
-    const mid = (lo + hi) >> 1
-    if (words[mid].startMs <= ms) {
+    const mid = lo + ((hi - lo) >>> 1)
+    const entry = words[mid]
+    const startMsProp = readProp(entry, "startMs")
+    if (startMsProp.ok && typeof startMsProp.value === "number" && startMsProp.value <= ms) {
       found = mid
       lo = mid + 1
     } else {
@@ -564,41 +605,61 @@ effect function validateAsrWordTimings(
 
   const violations: WordTimingViolation[] = []
   let prevEndMs = 0
-  words.forEach((w, index) => {
-    const word = w.text
-    if (typeof word !== "string" || word.trim().length === 0) {
-      violations.push({ index, word: String(word), reason: "empty word text" })
+  for (let index = 0; index < words.length; index += 1) {
+    if (!(index in words)) {
+      violations.push({ index, word: "", reason: "missing or invalid word entry" })
+      continue
     }
-    if (!Number.isFinite(w.startMs) || !Number.isFinite(w.endMs)) {
+    const w = words[index]
+    if (w === null || typeof w !== "object") {
+      violations.push({ index, word: "", reason: "missing or invalid word entry" })
+      continue
+    }
+    const textProp = readProp(w, "text")
+    const rawWord = textProp.ok ? textProp.value : undefined
+    const word = safeString(rawWord)
+    if (typeof rawWord !== "string" || rawWord.trim().length === 0) {
+      violations.push({ index, word, reason: "empty word text" })
+    }
+    const startProp = readProp(w, "startMs")
+    const endProp = readProp(w, "endMs")
+    const startMs = startProp.ok ? startProp.value : undefined
+    const endMs = endProp.ok ? endProp.value : undefined
+    if (
+      typeof startMs !== "number"
+      || typeof endMs !== "number"
+      || !Number.isFinite(startMs)
+      || !Number.isFinite(endMs)
+    ) {
       violations.push({ index, word, reason: "non-finite timing" })
-      return
+      continue
     }
-    if (w.startMs < -toleranceMs) {
-      violations.push({ index, word, reason: `startMs ${w.startMs} < 0` })
+    if (startMs < -toleranceMs) {
+      violations.push({ index, word, reason: `startMs ${startMs} < 0` })
     }
-    if (w.endMs < w.startMs - toleranceMs) {
+    if (endMs < startMs - toleranceMs) {
       violations.push({
         index,
         word,
-        reason: `endMs ${w.endMs} precedes startMs ${w.startMs}`,
+        reason: `endMs ${endMs} precedes startMs ${startMs}`,
       })
     }
-    if (w.startMs < prevEndMs - toleranceMs) {
+    if (startMs < prevEndMs - toleranceMs) {
       violations.push({
         index,
         word,
-        reason: `startMs ${w.startMs} overlaps previous end ${prevEndMs}`,
+        reason: `startMs ${startMs} overlaps previous end ${prevEndMs}`,
       })
     }
-    if (audioDurationMs > 0 && w.endMs > audioDurationMs + toleranceMs) {
+    if (audioDurationMs > 0 && endMs > audioDurationMs + toleranceMs) {
       violations.push({
         index,
         word,
-        reason: `endMs ${w.endMs} exceeds audio duration ${audioDurationMs}`,
+        reason: `endMs ${endMs} exceeds audio duration ${audioDurationMs}`,
       })
     }
-    prevEndMs = Math.max(prevEndMs, w.endMs)
-  })
+    prevEndMs = Math.max(prevEndMs, endMs)
+  }
   const validation: WordTimingValidation = { ok: violations.length === 0, violations }
   return validation
 }

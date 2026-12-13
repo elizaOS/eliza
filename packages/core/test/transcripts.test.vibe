@@ -1,0 +1,326 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  summarizeTranscriptOrThrow,
+  type Transcript,
+  transcriptCapturePrivacyState,
+  transcriptDurationMs,
+  transcriptKnowledgeFragmentsOrThrow,
+  transcriptPlainText,
+  type TranscriptSegment,
+  transcriptSpeakerCount,
+  type TranscriptWord,
+  validateAsrWordTimingsOrThrow,
+} from "../src/transcripts.vibe"
+
+module edge {
+  import type { TranscriptSegment, TranscriptWord } from "../src/transcripts.vibe"
+
+  /** @throws {never} */
+  export function catchSyncError(fn: () => unknown): unknown {
+    try {
+      fn()
+      return undefined
+    } catch (error) {
+      return error
+    }
+  }
+
+  /** @throws {never} */
+  export function makeRevokedProxy(): Record<string, unknown> {
+    const { proxy, revoke } = Proxy.revocable<Record<string, unknown>>({ ok: true }, {})
+    revoke()
+    return proxy
+  }
+
+  /** @throws {never} */
+  export function makeThrowingMetadataHost(): Record<string, unknown> {
+    const meta: Record<string, unknown> = {
+      consent: { state: "denied" },
+    }
+    Object.defineProperty(meta, "consentState", {
+      enumerable: true,
+      get() {
+        throw new Error("metadata getter must not crash privacy extraction")
+      },
+    })
+    return meta
+  }
+
+  /** @throws {never} */
+  export function makeSingleReadFlippingSegment(): {
+    segment: TranscriptSegment
+    counts: Record<string, number>
+  } {
+    const counts: Record<string, number> = {
+      id: 0,
+      text: 0,
+      startMs: 0,
+      endMs: 0,
+      speakerLabel: 0,
+    }
+    const seg: Record<string, unknown> = { words: [] }
+    Object.defineProperty(seg, "id", {
+      enumerable: true,
+      get() {
+        counts.id += 1
+        return counts.id === 1 ? "seg-once" : ""
+      },
+    })
+    Object.defineProperty(seg, "text", {
+      enumerable: true,
+      get() {
+        counts.text += 1
+        return counts.text === 1 ? "hello" : ""
+      },
+    })
+    Object.defineProperty(seg, "startMs", {
+      enumerable: true,
+      get() {
+        counts.startMs += 1
+        return counts.startMs === 1 ? 100 : -999
+      },
+    })
+    Object.defineProperty(seg, "endMs", {
+      enumerable: true,
+      get() {
+        counts.endMs += 1
+        return counts.endMs === 1 ? 400 : Number.NaN
+      },
+    })
+    Object.defineProperty(seg, "speakerLabel", {
+      enumerable: true,
+      get() {
+        counts.speakerLabel += 1
+        return counts.speakerLabel === 1 ? " Alice " : "Tampered"
+      },
+    })
+    return { segment: seg as unknown as TranscriptSegment, counts }
+  }
+
+  /** @throws {never} */
+  export function makeSparseWords(valid: TranscriptWord): TranscriptWord[] {
+    const words = new Array<TranscriptWord>(2)
+    words[1] = valid
+    return words
+  }
+
+  /** @throws {never} */
+  export function makeSingleReadFlippingWord(): {
+    word: TranscriptWord
+    counts: Record<string, number>
+  } {
+    const counts: Record<string, number> = {
+      text: 0,
+      startMs: 0,
+      endMs: 0,
+    }
+    const w: Record<string, unknown> = {}
+    Object.defineProperty(w, "text", {
+      enumerable: true,
+      get() {
+        counts.text += 1
+        return counts.text === 1 ? "hello" : ""
+      },
+    })
+    Object.defineProperty(w, "startMs", {
+      enumerable: true,
+      get() {
+        counts.startMs += 1
+        return counts.startMs === 1 ? 100 : -500
+      },
+    })
+    Object.defineProperty(w, "endMs", {
+      enumerable: true,
+      get() {
+        counts.endMs += 1
+        return counts.endMs === 1 ? 250 : 50
+      },
+    })
+    return { word: w as unknown as TranscriptWord, counts }
+  }
+}
+
+import {
+  catchSyncError,
+  makeRevokedProxy,
+  makeSingleReadFlippingSegment,
+  makeSingleReadFlippingWord,
+  makeSparseWords,
+  makeThrowingMetadataHost,
+} from edge
+
+function makeSegment(
+  id: string,
+  text: string,
+  startMs: number,
+  endMs: number,
+  speakerLabel?: string,
+): TranscriptSegment {
+  return {
+    id,
+    text,
+    startMs,
+    endMs,
+    words: [],
+    ...(speakerLabel !== undefined ? { speakerLabel } : {}),
+  }
+}
+
+function makeTranscript(overrides?: Partial<Transcript>): Transcript {
+  return {
+    id: "tr-1",
+    title: "Weekly Sync",
+    createdAt: 1700000000000,
+    durationMs: 5000,
+    segments: [makeSegment("s1", "Hello team", 0, 1000, "Alice")],
+    source: "meeting",
+    scope: "owner-private",
+    status: "ready",
+    speakerCount: 1,
+    ...overrides,
+  }
+}
+
+describe("transcripts hardening (spec/core/protocols.md)", () => {
+  it("preserves redacted flag, ignores blank audioUrl, and tolerates hostile meeting metadata in summarizeTranscript", () => {
+    const redactedSummary = summarizeTranscriptOrThrow(
+      makeTranscript({
+        redacted: true,
+        audioUrl: "   ",
+        metadata: { platform: "zoom", participants: ["u1", "u2"] },
+      }),
+    )
+    assert.strictEqual(redactedSummary.redacted, true)
+    assert.strictEqual(redactedSummary.hasAudio, false)
+    assert.deepStrictEqual(redactedSummary.meeting, { platform: "zoom", participantCount: 2 })
+
+    const normalSummary = summarizeTranscriptOrThrow(
+      makeTranscript({
+        audioUrl: "https://example.com/audio.wav",
+        metadata: makeRevokedProxy(),
+      }),
+    )
+    assert.strictEqual(Object.hasOwn(normalSummary, "redacted"), false)
+    assert.strictEqual(normalSummary.hasAudio, true)
+    assert.deepStrictEqual(normalSummary.meeting, { participantCount: 0 })
+  })
+
+  it("falls back to valid nested privacy state when flat keys are invalid and tolerates throwing/revoked metadata", () => {
+    const state = transcriptCapturePrivacyState(
+      makeTranscript({
+        audioUrl: "   ",
+        metadata: {
+          captureMode: "legacy_invalid",
+          capture: { mode: "local_mic" },
+          consentState: "",
+          consent: { state: "denied" },
+          policyState: "bogus",
+          policy: { state: "org_blocked" },
+          permissionState: "invalid",
+          permission: { state: "revoked" },
+          retentionState: "invalid",
+          retention: { state: "delete_pending" },
+          transcriptSharingState: "invalid",
+          sourceAudioSharingState: "invalid",
+          sharing: { transcript: "restricted", sourceAudio: "disabled" },
+        },
+      }),
+    )
+    assert.strictEqual(state.captureMode, "local_mic")
+    assert.strictEqual(state.consentState, "denied")
+    assert.strictEqual(state.policyState, "org_blocked")
+    assert.strictEqual(state.permissionState, "revoked")
+    assert.strictEqual(state.retentionState, "delete_pending")
+    assert.deepStrictEqual(state.sharing, { transcript: "restricted", sourceAudio: "disabled" })
+    assert.strictEqual(state.hasExplicitState, true)
+
+    const throwingState = transcriptCapturePrivacyState(
+      makeTranscript({
+        audioUrl: "   ",
+        metadata: makeThrowingMetadataHost(),
+      }),
+    )
+    assert.strictEqual(throwingState.consentState, "denied")
+    assert.strictEqual(throwingState.retentionState, undefined)
+    assert.strictEqual(throwingState.hasExplicitState, true)
+
+    const revokedState = transcriptCapturePrivacyState(
+      makeTranscript({
+        audioUrl: undefined,
+        metadata: makeRevokedProxy(),
+      }),
+    )
+    assert.strictEqual(revokedState.hasExplicitState, false)
+    assert.strictEqual(revokedState.sourceAudioDeleted, false)
+  })
+
+  it("ignores non-finite endMs in transcriptDurationMs and normalizes whitespace speaker labels", () => {
+    const segments: TranscriptSegment[] = [
+      makeSegment("s1", "Hello", 0, 1200, "   "),
+      makeSegment("s2", "World", 1200, Number.POSITIVE_INFINITY, "Alice"),
+      makeSegment("s3", "Again", 1500, 2500, " Alice "),
+    ]
+    assert.strictEqual(transcriptDurationMs(segments), 2500)
+    assert.strictEqual(transcriptSpeakerCount(segments), 1)
+    assert.strictEqual(transcriptPlainText(segments), "Hello\nAlice: World\nAlice: Again")
+  })
+
+  it("rejects whitespace-only segment ids, normalizes speaker labels, and single-reads segment getters in transcriptKnowledgeFragments", () => {
+    const blankIdErr = catchSyncError(() =>
+      transcriptKnowledgeFragmentsOrThrow([makeSegment("   ", "valid text", 0, 100)]),
+    )
+    assert.strictEqual(blankIdErr instanceof Error, true)
+
+    const flipping = makeSingleReadFlippingSegment()
+    const blankSpeakerSeg = makeSegment("s-blank", "second line", 500, 700, "   ")
+    const fragments = transcriptKnowledgeFragmentsOrThrow([flipping.segment, blankSpeakerSeg])
+    assert.strictEqual(fragments.length, 1)
+    assert.strictEqual(fragments[0].text, "Alice: hello\nsecond line")
+    assert.deepStrictEqual(fragments[0].metadata, {
+      segmentIds: ["seg-once", "s-blank"],
+      startMs: 100,
+      endMs: 700,
+      speakerLabels: ["Alice"],
+    })
+    for (const [key, count] of Object.entries(flipping.counts)) {
+      assert.strictEqual(count, 1, `expected single read for segment.${key}, got ${count}`)
+    }
+  })
+
+  it("detects sparse holes and null entries, stringifies violation words, and single-reads word getters in validateAsrWordTimings", () => {
+    const sparseResult = validateAsrWordTimingsOrThrow(
+      makeSparseWords({ text: "ok", startMs: 0, endMs: 100 }),
+      500,
+    )
+    assert.strictEqual(sparseResult.ok, false)
+    assert.strictEqual(sparseResult.violations.length, 1)
+    assert.strictEqual(sparseResult.violations[0].index, 0)
+
+    const nonStringResult = validateAsrWordTimingsOrThrow(
+      [
+        {
+          text: 42 as unknown as string,
+          startMs: -50,
+          endMs: 10,
+        },
+        null as unknown as TranscriptWord,
+      ],
+      500,
+    )
+    assert.strictEqual(nonStringResult.ok, false)
+    assert.strictEqual(nonStringResult.violations.length, 4)
+    for (const violation of nonStringResult.violations) {
+      assert.strictEqual(typeof violation.word, "string")
+    }
+    assert.strictEqual(nonStringResult.violations[1].word, "42")
+
+    const flipping = makeSingleReadFlippingWord()
+    const singleReadResult = validateAsrWordTimingsOrThrow([flipping.word], 500)
+    assert.strictEqual(singleReadResult.ok, true)
+    assert.strictEqual(singleReadResult.violations.length, 0)
+    for (const [key, count] of Object.entries(flipping.counts)) {
+      assert.strictEqual(count, 1, `expected single read for word.${key}, got ${count}`)
+    }
+  })
+})
