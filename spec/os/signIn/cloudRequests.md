@@ -130,11 +130,11 @@ refuses that key on its mail routes (`spec/cloud/identity/requestAuth.md`,
 device routes the cloud's client lists as `Mail` (`spec/cloud/client.md`):
 Google status, accounts, and browser connect initiation (`connect/initiate`),
 the Gmail reads (triage, search, read, history, thread, capabilities, drafts,
-draft and attachment), and the calendar list, feed and event read. These carry
+draft and attachment), the calendar list, feed and event read, and Drive
+reads, including file downloads and exports. These carry
 the lease's access token after one shared refresh when necessary
-(`./credential.md`). Native Google connect, disconnect, mail operations and
-calendar event writes are not mail routes: native connect and disconnecting
-take the device key, and mail operations and calendar event writes take the
+(`./credential.md`). Native Google connect and disconnect take the device
+key. Mail operations, calendar event writes and Drive changes take the
 account session.
 A device with an active key and no lease gets `MailLeaseUpgradeRequired`.
 The native bridge returns `mail-lease-upgrade-required` before it sends the
@@ -191,7 +191,7 @@ pure def lawAHostMailReadIsAMailRouteRead(readPath: List[str], readFields: List[
 ### A request is sent only to the deployment origin, admitted by the gate, with headers its route admits
 
 The page's headers pass unchanged when each is one its device route admits
-(the client's base headers, and `Idempotency-Key` or `If-Match` where the
+(the client's base headers, and `Idempotency-Key`, `If-Match` or `Range` where the
 route lists it), `Accept`, or `If-None-Match` on a read (the shell compares names without
 case); `Authorization`
 from the page, a cookie or any other header refuses the request, and

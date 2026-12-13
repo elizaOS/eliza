@@ -3,7 +3,7 @@
 Custody of the device key the cloud issues (`spec/cloud/nativeClients/deviceKeys.md`:
 connect, token, ack, renew, self-revoke; keys of the registration's lifetime,
 renewed only through the lease), of the device lease that signs this device
-in to mail and calendar (a `DeviceLease` session family of
+in for Gmail, calendar and Drive reads (a `DeviceLease` session family of
 `spec/cloud/identity/sessions.md`, bound to the active key) and of the one
 in-memory account session. The sign-in flow (`./flow.md`) runs the exchange.
 Lease secrets, codes, PKCE verifiers and session tokens stay in the Java
@@ -212,7 +212,7 @@ pure def sometimesSignedOutByCloud(s: DeviceCredential): bool = s.custody == Sig
 
 ### The lease belongs to the active key, and its access token lives at most a quarter hour, in memory only
 
-The lease is the device's only credential for mail and calendar
+The lease is the device's only credential for Gmail, calendar and Drive reads
 (`./cloudRequests.md`); the agent never holds it. Its refresh secret stays
 valid for the idle lifetime the cloud gives (`refreshExpiresAt`, ninety days
 after its last rotation), with no absolute cap, and its access token for at
