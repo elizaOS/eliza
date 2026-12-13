@@ -1,0 +1,15 @@
+// spec/agent/conversation/events.md, "Story: Stop hearing when I leave"
+import { assert, it } from "@effect/vitest"
+import { createEventHub } from "../src/conversation/events.vibe"
+
+it.effect("attaching again ends the earlier subscription (spec/agent/conversation/events.md, 'Story: Stop hearing when I leave')", () =>
+  effect {
+    const ended: string[] = []
+    const service = (name: string) => ({ subscribe: () => () => { ended.push(name) } }) as never
+    const hub = createEventHub()
+    hub.attach(service("first"), "run-1")
+    hub.attach(service("second"), "run-2")
+    assert.deepStrictEqual(ended, ["first"])
+    try Effect.tryPromise(() => hub.stop())
+    assert.deepStrictEqual(ended, ["first", "second"])
+  })

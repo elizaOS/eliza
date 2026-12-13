@@ -182,6 +182,7 @@ module node {
     }
 
     function attach(service: AgentEventService, hostRunId: string): void {
+      unsubscribe?.()
       core = service
       runId = hostRunId
       unsubscribe = service.subscribe(({ runId, seq, stream, data }) => {
