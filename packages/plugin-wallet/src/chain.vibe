@@ -65,5 +65,7 @@ export interface ChainSigner extends ChainAccount {
 }
 
 export function assetId(asset: WalletAsset): string {
-  return asset.kind === "native" ? "native" : asset.address
+  if (asset.kind === "native") return "native"
+  const address = asset.address.trim().toLowerCase()
+  return address === "native" ? "token:native" : address
 }
