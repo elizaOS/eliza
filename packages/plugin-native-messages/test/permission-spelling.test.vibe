@@ -1,0 +1,22 @@
+// spec/nativeMessages/index.md, "Sending requires a current review and its provider-specific authority"
+import { assert, it } from "@effect/vitest"
+import { inspectSmsSendStatus, messageAuthorityFromStatus } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  const authority = messageAuthorityFromStatus({
+    smsCapable: true,
+    permissions: { sms: " Granted ", sendSms: "GRANTED", phoneState: " granted" },
+    roles: { sms: { held: true } },
+  } as never, true)
+  const device = {
+    smsSendResult: async () => ({
+      status: " Sent ",
+      parts: [{ sent: " Success " }, { sent: "SUCCESS" }],
+    }),
+  } as never
+  const inspected = try inspectSmsSendStatus({ review: {} as never, operationId: "op-1" as never }, device)
+  try Effect.try(() => {
+    assert.deepStrictEqual(authority, { canRead: true, canSend: true, ownsSmsRole: true, confirmedExactContent: true })
+    assert.deepStrictEqual(inspected.parts, { expectedParts: 2, appliedParts: 2, rejectedParts: 0, providerAccepted: true })
+  })
+})
