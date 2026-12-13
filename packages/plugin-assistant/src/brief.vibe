@@ -43,11 +43,21 @@ effect function daysOf(period: BriefPeriod, now: number, zone: string) {
   return { from, until, startAt: try startOfDay(from, zone), endAt: try startOfDay(until, zone) } as const
 }
 
-const decodeHidden = Schema.decodeUnknownOption(Schema.Struct({ sections: Schema.Array(Schema.Literals(sectionNames)) }))
+const decodeHidden = Schema.decodeUnknownOption(Schema.Struct({ sections: Schema.Array(Schema.Unknown) }))
+
+export function sanitizeHiddenSections(sections: readonly unknown[]): Section[] {
+  const known: Section[] = []
+  for (const entry of sections) {
+    if (typeof entry !== "string") continue
+    const name = entry.trim().toLowerCase()
+    if (isSection(name) && !known.includes(name)) known.push(name)
+  }
+  return known
+}
 const hiddenKey = "brief-hidden"
 
 effect function hiddenSections() {
-  return new Set<Section>((try readRecord(hiddenKey, decodeHidden))?.sections ?? [])
+  return new Set<Section>(sanitizeHiddenSections((try readRecord(hiddenKey, decodeHidden))?.sections ?? []))
 }
 
 const unchecked = (title: string) => `# ${title}\nThis could not be read; say it was not checked, and tell the rest.`

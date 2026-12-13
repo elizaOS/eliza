@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { sanitizeHiddenSections } from "../src/brief.vibe"
+
+it.effect("stored hidden sections keep the known names past stray entries", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(sanitizeHiddenSections([" Todos ", "calendar", "todos", "bogus", 42, null]), ["todos", "calendar"])
+    assert.deepStrictEqual(sanitizeHiddenSections([]), [])
+  })
+})
