@@ -1,0 +1,194 @@
+// spec/core/entities.md, "Component visibility uses current source identity and trusted roles"; spec/core/entities.md, "Story: Show only components from authorized sources"; spec/core/index.md, "Compatibility translates asynchronous results without losing failures"; spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { Cause, Exit } from "effect"
+import { foreign } from "../src/edge.vibe"
+import {
+  createUniqueUuid,
+  createUniqueUuidOrThrow,
+  resolveTrustedComponentSourceIdsPromise,
+  withVisibleComponentsPromise,
+} from "../src/entities.vibe"
+import type { Component, Entity, World } from "../src/types/environment.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+import { InvalidUuidSource } from "../src/utils/uuid.vibe"
+
+const AGENT_ID = "11111111-1111-4111-8111-111111111111" as UUID
+const OWNER_ID = "22222222-2222-4222-8222-222222222222" as UUID
+const ENTITY_ID = "33333333-3333-4333-8333-333333333333" as UUID
+const AUTHOR_ID = "44444444-4444-4444-8444-444444444444" as UUID
+const FAIL_SOURCE = "55555555-5555-4555-8555-555555555555" as UUID
+const SLOW_SOURCE = "66666666-6666-4666-8666-666666666666" as UUID
+const ROOM_ID = "77777777-7777-4777-8777-777777777777" as UUID
+const WORLD_ID = "88888888-8888-4888-8888-888888888888" as UUID
+
+function makeComponent(id: string, sourceEntityId: UUID): Component {
+  return {
+    id: id as UUID,
+    entityId: ENTITY_ID,
+    agentId: AGENT_ID,
+    roomId: ROOM_ID,
+    worldId: WORLD_ID,
+    sourceEntityId,
+    type: "note",
+    createdAt: 1,
+    data: { note: id },
+  }
+}
+
+function assertInvalidUuidExit(exit: Exit.Exit<unknown, unknown>): void {
+  assert.isTrue(Exit.isFailure(exit))
+  if (Exit.isFailure(exit)) {
+    const failure = Cause.findErrorOption(exit.cause)
+    assert.strictEqual(failure._tag, "Some")
+    if (failure._tag === "Some") {
+      assert.isTrue(failure.value instanceof InvalidUuidSource)
+    }
+  }
+}
+
+function assertTypeError(fn: () => unknown): void {
+  let caught: unknown
+  try {
+    fn()
+  } catch (error) {
+    caught = error
+  }
+  assert.isTrue(caught instanceof TypeError)
+}
+
+it.live('resolveTrustedComponentSourceIds interrupts in-flight sibling role resolutions instead of leaking detached fibers when a peer fails (spec/core/entities.md, "Component visibility uses current source identity and trusted roles"; spec/core/index.md, "Compatibility translates asynchronous results without losing failures")', () =>
+  effect {
+    const slowStarted = Promise.withResolvers<void>()
+    const slowGate = Promise.withResolvers<void>()
+    let relationshipsCalls = 0
+    let ownerLookupCalls = 0
+
+    const runtime = {
+      agentId: AGENT_ID,
+      getSetting: () => undefined,
+      reportError: () => {},
+      getService: () => null,
+      getEntityById: async (id: UUID) => {
+        if (id === SLOW_SOURCE) {
+          slowStarted.resolve()
+          await slowGate.promise
+          return { id: SLOW_SOURCE, names: ["Slow"], agentId: AGENT_ID, metadata: {} }
+        }
+        if (id === FAIL_SOURCE) {
+          await slowStarted.promise
+          throw new Error("entity lookup failed")
+        }
+        if (id === OWNER_ID) {
+          ownerLookupCalls += 1
+        }
+        return null
+      },
+      getRelationships: async () => {
+        relationshipsCalls += 1
+        return []
+      },
+    } as unknown as IAgentRuntime
+
+    const world = {
+      id: WORLD_ID,
+      agentId: AGENT_ID,
+      metadata: { ownership: { ownerId: OWNER_ID } },
+    } as unknown as World
+
+    const components = [
+      makeComponent("comp-slow", SLOW_SOURCE),
+      makeComponent("comp-fail", FAIL_SOURCE),
+    ]
+
+    const outcome = try Effect.exit(
+      foreign(() => resolveTrustedComponentSourceIdsPromise(runtime, world, components)),
+    )
+    assert.isTrue(Exit.isFailure(outcome))
+
+    slowGate.resolve()
+    try Effect.sleep("25 millis")
+
+    assert.strictEqual(relationshipsCalls, 0)
+    assert.strictEqual(ownerLookupCalls, 0)
+  })
+
+it.live('withVisibleComponents and resolveTrustedComponentSourceIds reject empty or whitespace sourceEntityId matches while preserving authorized components (spec/core/entities.md, "Story: Show only components from authorized sources")', () =>
+  effect {
+    const roleLookupIds: string[] = []
+    const runtime = {
+      agentId: "" as UUID,
+      getSetting: () => undefined,
+      reportError: () => {},
+      getService: () => null,
+      getEntityById: async (id: UUID) => {
+        roleLookupIds.push(id)
+        return null
+      },
+      getRelationships: async () => [],
+    } as unknown as IAgentRuntime
+
+    const world = {
+      id: WORLD_ID,
+      agentId: AGENT_ID,
+      metadata: {
+        ownership: { ownerId: OWNER_ID },
+        roles: { [OWNER_ID]: "OWNER" },
+      },
+    } as unknown as World
+
+    const entity: Entity = {
+      id: ENTITY_ID,
+      names: ["Target"],
+      agentId: AGENT_ID,
+      components: [
+        makeComponent("comp-empty", "" as UUID),
+        makeComponent("comp-blank", "   " as UUID),
+        makeComponent("comp-missing", undefined as unknown as UUID),
+        makeComponent("comp-owner", OWNER_ID),
+      ],
+    }
+
+    const visibleForEmpty = try foreign(() =>
+      withVisibleComponentsPromise(runtime, world, entity, "" as UUID),
+    )
+    assert.deepStrictEqual(
+      (visibleForEmpty.components ?? []).map((component) => component.id),
+      ["comp-owner"],
+    )
+
+    const visibleForUndefined = try foreign(() =>
+      withVisibleComponentsPromise(runtime, world, entity, undefined as unknown as UUID),
+    )
+    assert.deepStrictEqual(
+      (visibleForUndefined.components ?? []).map((component) => component.id),
+      ["comp-owner"],
+    )
+
+    assert.isFalse(roleLookupIds.includes("   "))
+    assert.isFalse(roleLookupIds.includes(""))
+  })
+
+it('createUniqueUuid rejects non-string or blank baseUserId and missing or blank runtime.agentId instead of synthesizing colliding UUIDs (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  const validRuntime = { agentId: AGENT_ID } as unknown as IAgentRuntime
+  const blankRuntime = { agentId: "" as UUID } as unknown as IAgentRuntime
+  const missingRuntime = { agentId: undefined as unknown as UUID } as unknown as IAgentRuntime
+
+  assertInvalidUuidExit(runSyncExit(createUniqueUuid(validRuntime, "")))
+  assertInvalidUuidExit(runSyncExit(createUniqueUuid(validRuntime, "   ")))
+  assertInvalidUuidExit(runSyncExit(createUniqueUuid(validRuntime, undefined as unknown as string)))
+  assertInvalidUuidExit(runSyncExit(createUniqueUuid(validRuntime, null as unknown as string)))
+  assertInvalidUuidExit(runSyncExit(createUniqueUuid(blankRuntime, "")))
+  assertInvalidUuidExit(runSyncExit(createUniqueUuid(blankRuntime, AUTHOR_ID)))
+  assertInvalidUuidExit(runSyncExit(createUniqueUuid(missingRuntime, undefined as unknown as string)))
+  assertInvalidUuidExit(runSyncExit(createUniqueUuid(missingRuntime, AUTHOR_ID)))
+
+  assertTypeError(() => createUniqueUuidOrThrow(validRuntime, ""))
+  assertTypeError(() => createUniqueUuidOrThrow(validRuntime, undefined as unknown as string))
+  assertTypeError(() => createUniqueUuidOrThrow(blankRuntime, AUTHOR_ID))
+
+  assert.strictEqual(createUniqueUuidOrThrow(validRuntime, AGENT_ID), AGENT_ID)
+  const derived = createUniqueUuidOrThrow(validRuntime, AUTHOR_ID)
+  assert.notStrictEqual(derived, AUTHOR_ID)
+  assert.notStrictEqual(derived, AGENT_ID)
+})

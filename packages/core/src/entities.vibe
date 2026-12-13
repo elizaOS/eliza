@@ -1,4 +1,4 @@
-// spec/core/entities.md, "Component visibility uses current source identity and trusted roles"
+// spec/core/entities.md, "Component visibility uses current source identity and trusted roles"; spec/core/entities.md, "Story: Show only components from authorized sources"; spec/core/index.md, "Compatibility translates asynchronous results without losing failures"; spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 import { isAdminRank } from "./access-control/role-primitives.vibe"
 import { failingAs, promised, thrown } from "./edge.vibe"
 import { resolveEntityRole, type RolesWorldMetadata } from "./roles.vibe"
@@ -6,6 +6,11 @@ import type { Entity, World } from "./types/environment.vibe"
 import type { UUID } from "./types/primitives.vibe"
 import type { IAgentRuntime } from "./types/runtime.vibe"
 import { stringToUuid } from "./utils/string-to-uuid.vibe"
+import { InvalidUuidSource } from "./utils/uuid.vibe"
+
+function isNonEmptyId(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0
+}
 
 effect function resolveTrustedComponentSourceIds(
   runtime: IAgentRuntime,
@@ -17,18 +22,18 @@ effect function resolveTrustedComponentSourceIds(
 
   const sourceIds = new Set<string>()
   for (const component of components) {
-    if (component.sourceEntityId) {
+    if (isNonEmptyId(component.sourceEntityId)) {
       sourceIds.add(component.sourceEntityId)
     }
   }
   if (sourceIds.size === 0) return trusted
 
   const metadata = (world.metadata ?? {}) as RolesWorldMetadata
-  const resolutions = []
-  for (const sourceEntityId of sourceIds) {
-    resolutions.push(Fiber.join(fork.detached trustIfAdmin(runtime, world, metadata, sourceEntityId, trusted)))
-  }
-  try.all resolutions
+  try Effect.forEach(
+    sourceIds,
+    (sourceEntityId) => trustIfAdmin(runtime, world, metadata, sourceEntityId, trusted),
+    { concurrency: "unbounded", discard: true },
+  )
   return trusted
 }
 
@@ -54,15 +59,12 @@ function visibleComponents(
   trustedSourceIds: Set<string>,
 ): NonNullable<Entity["components"]> {
   return (entity.components ?? []).filter((component) => {
-    if (component.sourceEntityId === messageEntityId) return true
-    if (entity.id && component.sourceEntityId === entity.id) return true
-    if (
-      component.sourceEntityId
-      && trustedSourceIds.has(component.sourceEntityId)
-    ) {
-      return true
-    }
-    if (component.sourceEntityId === agentId) return true
+    const sourceEntityId = component.sourceEntityId
+    if (!isNonEmptyId(sourceEntityId)) return false
+    if (isNonEmptyId(messageEntityId) && sourceEntityId === messageEntityId) return true
+    if (isNonEmptyId(entity.id) && sourceEntityId === entity.id) return true
+    if (trustedSourceIds.has(sourceEntityId)) return true
+    if (isNonEmptyId(agentId) && sourceEntityId === agentId) return true
     return false
   })
 }
@@ -98,10 +100,17 @@ export effect function createUniqueUuid(
   runtime: IAgentRuntime,
   baseUserId: UUID | string,
 ) {
-  if (baseUserId === runtime.agentId) {
-    return runtime.agentId
+  const agentId = runtime?.agentId
+  if (!isNonEmptyId(agentId)) {
+    throw new InvalidUuidSource({ message: "runtime.agentId must be a non-empty string" })
   }
-  return try stringToUuid(`${baseUserId}:${runtime.agentId}`)
+  if (!isNonEmptyId(baseUserId)) {
+    throw new InvalidUuidSource({ message: "baseUserId must be a non-empty string" })
+  }
+  if (baseUserId === agentId) {
+    return agentId
+  }
+  return try stringToUuid(`${baseUserId}:${agentId}`)
 }
 
 export const createUniqueUuidOrThrow = thrown(failingAs(TypeError, createUniqueUuid))
