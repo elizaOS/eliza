@@ -6,4 +6,6 @@ it.effect("a padded lowercase decision still marks a response payload (spec/core
   effect {
     assert.strictEqual(extractAssistantReplyText(JSON.stringify({ shouldRespond: " respond ", replyText: "hi" })), "hi")
     assert.strictEqual(extractAssistantReplyText(JSON.stringify({ shouldRespond: "RESPOND", replyText: "hey" })), "hey")
+    assert.strictEqual(extractAssistantReplyText(JSON.stringify({ shouldRespond: " ignore ", replyText: "hi" })), null)
+    assert.strictEqual(extractAssistantReplyText(JSON.stringify({ shouldRespond: " stop ", replyText: "hi" })), null)
   })

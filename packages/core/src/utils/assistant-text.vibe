@@ -126,9 +126,9 @@ function isResponseHandlerPayload(
   const shouldRespond = typeof value.shouldRespond === "string" ? value.shouldRespond.trim().toUpperCase() : value.shouldRespond
   return (
     typeof value.replyText === "string"
+    && shouldRespond !== "IGNORE"
+    && shouldRespond !== "STOP"
     && (shouldRespond === "RESPOND"
-      || shouldRespond === "IGNORE"
-      || shouldRespond === "STOP"
       || Array.isArray(value.contexts)
       || Array.isArray(value.intents)
       || Array.isArray(value.threadOps)
