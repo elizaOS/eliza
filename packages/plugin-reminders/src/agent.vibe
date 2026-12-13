@@ -259,7 +259,8 @@ export function remindersRoutes(book: Book, runtime?: IAgentRuntime): LocalRoute
       return list === undefined ? missing("reminder_list_not_found") : try withSnapshot(book, 200, { list })
     }) },
     { method: "DELETE", path: `${lists}/{id}`, query: [{ key: "mode", accepts: { kind: "pattern", pattern: "reassign|cascade" } }], handler: (input) => answer(book, effect {
-      const removal = input.query.get("mode") === "cascade" || text(bodyOf(input), "mode") === "cascade" ? "cascade" : "reassign"
+      const namedMode = (value: string | undefined) => value?.trim().toLowerCase()
+      const removal = namedMode(input.query.get("mode")) === "cascade" || namedMode(text(bodyOf(input), "mode")) === "cascade" ? "cascade" : "reassign"
       const { removed, followed } = try deleteListFollowing(book, idOf(input), removal)
       if (!followed) return conflict("scheduled_task_kept")
       return removed === undefined ? missing("reminder_list_not_found") : try withSnapshot(book, 200, { list: removed })

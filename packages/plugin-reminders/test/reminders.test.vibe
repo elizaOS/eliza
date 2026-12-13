@@ -254,6 +254,18 @@ it.effect("Keep my reminder lists on the agent: a dated reminder's one task foll
     first: { listKept: true, title: "Send the draft", newTask: true, oldTaskStatus: "Dismissed", newTaskStatus: "Scheduled", trigger: { kind: "once", atIso: "2026-12-02T14:00:00.000Z" } },
     second: { taskKept: true, status: "Scheduled" },
   }))
+  const casedCascade = try tryPromise(async () => {
+    const tripsList = await phone.call("POST", "/api/reminders/lists", { name: "Trips" })
+    const tripsId = (tripsList.body.list as { readonly id: string }).id
+    const packed = itemOf(await phone.call("POST", "/api/reminders/items", { title: "Pack bags", listId: tripsId, dueDate: "2026-12-03", dueMinute: 9 * 60, alertMinutes: 0 }))
+    const removed = await phone.call("DELETE", "/api/reminders/lists/" + tripsId + "?mode=Cascade")
+    return {
+      status: removed.status,
+      itemKept: snapshotOf(removed).items.some((entry) => entry.id === packed.id),
+      listKept: snapshotOf(removed).lists.some((entry) => entry.id === tripsId),
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(casedCascade, { status: 200, itemKept: false, listKept: false }))
 })
 
 it.effect("A reminder keeps one task when its due time moves from a skipped hour to a repeated hour (spec/reminders/lists.md, \"A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder\")", () => effect {
