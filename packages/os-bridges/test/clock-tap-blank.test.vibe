@@ -1,0 +1,10 @@
+// spec/clock/index.md, "Story: Hear and prioritize ringing alerts"
+import { assert, it } from "@effect/vitest"
+import { clockAlertsClient } from "../src/bridges/clock-alerts.vibe"
+
+it.effect("a tap whose token is only spaces is no tap the client can consume (spec/clock/index.md, 'Story: Hear and prioritize ringing alerts')", () =>
+  effect {
+    const plugin = { pendingTap: async () => ({ token: " ", kind: "alarm", remoteId: "a1" }) }
+    const outcome = try promise(() => clockAlertsClient(plugin as never).pendingTap().then(() => "read", () => "refused"))
+    assert.strictEqual(outcome, "refused")
+  })
