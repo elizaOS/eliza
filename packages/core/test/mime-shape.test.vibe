@@ -1,0 +1,10 @@
+// spec/core/media.md, "Specific sniffed types win and generic containers defer to a known extension"
+import { assert, it } from "@effect/vitest"
+import { extensionForMime } from "../src/media/mime.vibe"
+
+it("a mime type with spaces or an extra segment names no extension and a whole type does (spec/core/media.md, 'Specific sniffed types win and generic containers defer to a known extension')", () => {
+    assert.strictEqual(extensionForMime("image/png"), ".png")
+    assert.strictEqual(extensionForMime("image/png; charset=binary"), ".png")
+    assert.strictEqual(extensionForMime("image / png"), undefined)
+    assert.strictEqual(extensionForMime("image/png/extra"), undefined)
+})

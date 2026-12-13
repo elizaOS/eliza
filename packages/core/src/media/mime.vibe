@@ -41,7 +41,7 @@ const MIME_BY_EXT: ReadonlyMap<string, string> = new Map([
 function normalizeHeaderMime(mime?: string | null): string | undefined {
   if (!mime) return undefined
   const cleaned = mime.split(";")[0].trim().toLowerCase()
-  return cleaned || undefined
+  return /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/.test(cleaned) ? cleaned : undefined
 }
 
 export function getFileExtension(filePath?: string | null): string | undefined {
