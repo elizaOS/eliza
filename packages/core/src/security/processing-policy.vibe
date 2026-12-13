@@ -132,7 +132,13 @@ export effect function bindProcessingPolicy(
   runtime: object,
   policy: ProcessingPolicy,
 ) {
-  if (Object.hasOwn(runtime, processingPolicyKey)) {
+  if (typeof runtime !== "object" || runtime === null) {
+    throw new ElizaError("A processing policy runtime target must be an object", {
+      code: "PROCESSING_POLICY_INVALID",
+      severity: "fatal",
+    })
+  }
+  if (processingPolicyKey in runtime) {
     throw new ElizaError("A processing policy is already bound", {
       code: "PROCESSING_POLICY_ALREADY_BOUND",
       severity: "fatal",
@@ -155,29 +161,55 @@ export effect function bindProcessingPolicy(
 export function processingPolicyFor(
   runtime: object,
 ): ProcessingPolicy | undefined {
+  if (typeof runtime !== "object" || runtime === null) return undefined
   const policy = (runtime as { [processingPolicyKey]?: unknown })[
     processingPolicyKey
   ]
   return policy === undefined ? undefined : (policy as ProcessingPolicy)
 }
 
-function isDecision(value: unknown): value is ProcessingDecision {
-  if (typeof value !== "object" || value === null) return false
-  const decision = value as Record<string, unknown>
-  if (decision.allow === true) {
-    return (
-      typeof decision.receiptId === "string"
-      && decision.receiptId.length > 0
-      && typeof decision.policyRevision === "string"
-      && decision.policyRevision.length > 0
-    )
+function parseDecision(value: unknown): ProcessingDecision | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return undefined
   }
-  return (
-    decision.allow === false
-    && typeof decision.code === "string"
-    && (decision.policyRevision === null
-      || typeof decision.policyRevision === "string")
-  )
+  const decision = value as Record<string, unknown>
+  const allow = decision.allow
+  if (allow === true) {
+    const receiptId = decision.receiptId
+    const policyRevision = decision.policyRevision
+    if (
+      typeof receiptId === "string"
+      && receiptId.trim().length > 0
+      && typeof policyRevision === "string"
+      && policyRevision.trim().length > 0
+    ) {
+      return Object.freeze({ allow: true, receiptId, policyRevision })
+    }
+    return undefined
+  }
+  if (allow === false) {
+    const code = decision.code
+    const policyRevision = decision.policyRevision
+    if (
+      typeof code === "string"
+      && (policyRevision === null || typeof policyRevision === "string")
+    ) {
+      return Object.freeze({ allow: false, code, policyRevision })
+    }
+  }
+  return undefined
+}
+
+function hasValidDeclaredEgress(
+  egress: readonly string[] | undefined,
+): egress is readonly string[] {
+  if (!Array.isArray(egress)) return false
+  for (let index = 0; index < egress.length; index += 1) {
+    if (!(index in egress)) return false
+    const entry: unknown = egress[index]
+    if (typeof entry !== "string" || entry.trim().length === 0) return false
+  }
+  return true
 }
 
 type AdmissionInput =
@@ -240,25 +272,34 @@ export effect function admitProcessing(
   let request: ProcessingRequest
   if (input.kind === "model_attempt") {
     const { modality } = input.model
-    if (modality === undefined) throw deny("modality_unknown")
-    request = {
+    if (typeof modality !== "string" || modality.trim().length === 0) {
+      throw deny("modality_unknown")
+    }
+    request = Object.freeze({
       ...scope,
       kind: input.kind,
-      model: { ...input.model, modality },
-    }
+      model: Object.freeze({ ...input.model, modality }),
+    })
   } else {
     const { egress } = input.action
-    if (!Array.isArray(egress)) throw deny("destination_undeclared")
-    request = {
+    if (!hasValidDeclaredEgress(egress)) throw deny("destination_undeclared")
+    request = Object.freeze({
       ...scope,
       kind: input.kind,
-      action: { name: input.action.name, egress: [...egress] },
-    }
+      action: Object.freeze({
+        name: input.action.name,
+        egress: Object.freeze([...egress]),
+      }),
+    })
   }
-  const decision: unknown = foreign(() => policy.decide(Object.freeze(request))) catch effect (failure) => {
+  const rawDecision: unknown = foreign(() => policy.decide(request)) catch effect (failure) => {
     throw deny("policy_unavailable", { cause: failure.cause })
   }
-  if (!isDecision(decision)) throw deny("decision_malformed")
+  const decision = try Effect.try({
+    try: () => parseDecision(rawDecision),
+    catch: () => deny("decision_malformed"),
+  })
+  if (!decision) throw deny("decision_malformed")
   if (!decision.allow) {
     throw deny("policy_denied", {
       policyCode: decision.code,

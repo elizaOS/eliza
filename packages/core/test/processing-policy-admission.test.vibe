@@ -1,0 +1,343 @@
+// spec/core/processingPolicy.md, "Story: Bind a host processing policy once"; spec/core/processingPolicy.md, "Each runtime has at most one immutable policy binding"; spec/core/processingPolicy.md, "A processing request is admitted only by a valid host decision"
+import { assert, it } from "@effect/vitest"
+import { createCharacter } from "../src/character.vibe"
+import { Foreign } from "../src/edge.vibe"
+import { ElizaError } from "../src/errors.vibe"
+import { AgentRuntime } from "../src/runtime.vibe"
+import { settleActionHandler } from "../src/runtime/action-handler-settlement.vibe"
+import type { ProcessingModality } from "../src/runtime/model-modality.vibe"
+import {
+  admitProcessing,
+  bindProcessingPolicy,
+  PROCESSING_POLICY_DENIED,
+  ProcessingPolicyDeniedError,
+  processingPolicyFor,
+  type ProcessingDecision,
+  type ProcessingPolicy,
+  type ProcessingRequest,
+} from "../src/security/processing-policy.vibe"
+import { readActionFailureProvenance } from "../src/types/action-failure.vibe"
+import type { Action } from "../src/types/components.vibe"
+import { ModelType } from "../src/types/model.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+import { host, scratch } from "./support/kernel.vibe"
+import { SqliteAdapter, SqliteStore } from "./support/sqlite-adapter.ts"
+
+module raw {
+  /** @throws {never} */
+  export function makeThrowingAllowDecision(): unknown {
+    return {
+      get allow(): boolean {
+        throw new Error("getter exploded")
+      },
+      receiptId: "rcpt-boom",
+      policyRevision: "rev-1",
+    }
+  }
+}
+import { makeThrowingAllowDecision } from raw
+
+function makeAction(
+  name: string,
+  egress: readonly string[] | undefined,
+): Action {
+  return {
+    name,
+    description: "test action",
+    egress: egress as string[] | undefined,
+    validate: async () => true,
+    handler: async () => ({ success: true }),
+  }
+}
+
+effect function createPolicyRuntime(
+  name: string,
+  processingPolicy: ProcessingPolicy,
+) {
+  return try Effect.try({
+    try: () =>
+      new AgentRuntime({
+        character: createCharacter({ name }),
+        processingPolicy,
+      }),
+    catch: (cause) => new Foreign({ cause }),
+  })
+}
+
+it.live('bindProcessingPolicy rejects rebinding on prototype-chained runtime wrappers and non-object targets (spec/core/processingPolicy.md, "Each runtime has at most one immutable policy binding")', () =>
+  effect {
+    const hostPolicy: ProcessingPolicy = {
+      decide: () => ({
+        allow: false,
+        code: "HOST_DENIED",
+        policyRevision: "rev-host",
+      }),
+    }
+    const bypassPolicy: ProcessingPolicy = {
+      decide: () => ({
+        allow: true,
+        receiptId: "forged-receipt",
+        policyRevision: "rev-bypass",
+      }),
+    }
+
+    const runtime = try createPolicyRuntime("PolicyWrapperAgent", hostPolicy)
+    const wrapped = Object.create(runtime) as IAgentRuntime
+    assert.strictEqual(processingPolicyFor(wrapped), hostPolicy)
+
+    const rebindResult = try result(bindProcessingPolicy(wrapped, bypassPolicy))
+    assert.isTrue(Result.isFailure(rebindResult))
+    if (Result.isFailure(rebindResult)) {
+      assert.instanceOf(rebindResult.failure, ElizaError)
+      assert.strictEqual(
+        (rebindResult.failure as ElizaError).code,
+        "PROCESSING_POLICY_ALREADY_BOUND",
+      )
+    }
+    assert.strictEqual(processingPolicyFor(wrapped), hostPolicy)
+
+    let invokeCalls = 0
+    const settled = try settleActionHandler({
+      runtime: wrapped,
+      action: makeAction("WRAPPED_WRITE", ["workspace"]),
+      invoke: async () => {
+        invokeCalls += 1
+        return { success: true }
+      },
+    })
+    assert.strictEqual(settled.success, false)
+    assert.strictEqual(invokeCalls, 0)
+    assert.strictEqual(
+      readActionFailureProvenance(settled)?.code,
+      PROCESSING_POLICY_DENIED,
+    )
+
+    const invalidTarget = try result(
+      bindProcessingPolicy(null as unknown as object, hostPolicy),
+    )
+    assert.isTrue(Result.isFailure(invalidTarget))
+    if (Result.isFailure(invalidTarget)) {
+      assert.instanceOf(invalidTarget.failure, ElizaError)
+      assert.strictEqual(
+        (invalidTarget.failure as ElizaError).code,
+        "PROCESSING_POLICY_INVALID",
+      )
+    }
+    assert.strictEqual(
+      processingPolicyFor(null as unknown as object),
+      undefined,
+    )
+  },
+)
+
+it.live('AgentRuntime.useModel rejects whitespace-only approval receipts/revisions, array-shaped decisions, and throwing getters while reading decision fields once (spec/core/processingPolicy.md, "A processing request is admitted only by a valid host decision")', () =>
+  scoped(effect {
+    const dir = try scratch("eliza-processing-policy")
+    const store = try Effect.try({
+      try: () => new SqliteStore(`${dir}/core.sqlite`),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    let nextDecision: unknown = {
+      allow: true,
+      receiptId: "rcpt-init",
+      policyRevision: "rev-1",
+    }
+    let capturedRequest: ProcessingRequest | undefined
+    const policy: ProcessingPolicy = {
+      decide: (request) => {
+        capturedRequest = request
+        return nextDecision as ProcessingDecision
+      },
+    }
+    const runtime = try acquireRelease(
+      Effect.try({
+        try: () => {
+          const instance = new AgentRuntime({
+            character: createCharacter({ name: "PolicyModelAgent" }),
+            processingPolicy: policy,
+          })
+          instance.registerDatabaseAdapter(new SqliteAdapter(store, "policy"))
+          return instance
+        },
+        catch: (cause) => new Foreign({ cause }),
+      }),
+      (instance) =>
+        effect {
+          try exit(host(() => instance.stop()))
+          try exit(host(() => instance.close()))
+        },
+    )
+    try host(async () => {
+      await runtime.initialize({ skipMigrations: true })
+      let handlerCalls = 0
+      runtime.registerModel(
+        ModelType.TEXT_SMALL,
+        async () => {
+          handlerCalls += 1
+          return "model-response"
+        },
+        "test-provider",
+      )
+
+      const malformedCases: unknown[] = [
+        { allow: true, receiptId: "   ", policyRevision: "rev-1" },
+        { allow: true, receiptId: "rcpt-1", policyRevision: " \t\n " },
+        Object.assign([], {
+          allow: true,
+          receiptId: "rcpt-arr",
+          policyRevision: "rev-1",
+        }),
+        makeThrowingAllowDecision(),
+      ]
+
+      for (const candidate of malformedCases) {
+        nextDecision = candidate
+        let caught: unknown
+        try {
+          await runtime.useModel(ModelType.TEXT_SMALL, { prompt: "hello" })
+        } catch (err) {
+          caught = err
+        }
+        assert.instanceOf(caught, ProcessingPolicyDeniedError)
+        assert.strictEqual(
+          (caught as ProcessingPolicyDeniedError).reason,
+          "decision_malformed",
+        )
+      }
+      assert.strictEqual(handlerCalls, 0)
+
+      let allowReads = 0
+      nextDecision = {
+        get allow() {
+          allowReads += 1
+          return allowReads === 1
+        },
+        receiptId: "rcpt-once",
+        policyRevision: "rev-once",
+      }
+      const singleReadResponse = await runtime.useModel(ModelType.TEXT_SMALL, {
+        prompt: "single read check",
+      })
+      assert.strictEqual(singleReadResponse, "model-response")
+      assert.strictEqual(allowReads, 1)
+      assert.strictEqual(handlerCalls, 1)
+      assert.isDefined(capturedRequest)
+      assert.isTrue(Object.isFrozen(capturedRequest))
+      if (capturedRequest?.kind === "model_attempt") {
+        assert.isTrue(Object.isFrozen(capturedRequest.model))
+      }
+
+      nextDecision = { allow: false, code: "", policyRevision: null }
+      let emptyCodeDenied: unknown
+      try {
+        await runtime.useModel(ModelType.TEXT_SMALL, { prompt: "denied" })
+      } catch (err) {
+        emptyCodeDenied = err
+      }
+      assert.instanceOf(emptyCodeDenied, ProcessingPolicyDeniedError)
+      assert.strictEqual(
+        (emptyCodeDenied as ProcessingPolicyDeniedError).reason,
+        "policy_denied",
+      )
+      assert.strictEqual(
+        (emptyCodeDenied as ProcessingPolicyDeniedError).policyCode,
+        "",
+      )
+      assert.strictEqual(handlerCalls, 1)
+    })
+  }),
+)
+
+it.live('admitProcessing and settleActionHandler reject blank, non-string, or sparse action egress and blank model modality while deeply freezing requests (spec/core/processingPolicy.md, "A processing request is admitted only by a valid host decision")', () =>
+  effect {
+    let decideCalls = 0
+    let lastActionRequest: ProcessingRequest | undefined
+    const policy: ProcessingPolicy = {
+      decide: (request) => {
+        decideCalls += 1
+        lastActionRequest = request
+        return {
+          allow: true,
+          receiptId: "rcpt-action-1",
+          policyRevision: "rev-action-1",
+        }
+      },
+    }
+    const runtime = try createPolicyRuntime("PolicyActionAgent", policy)
+
+    const sparseEgress = new Array(1) as string[]
+    const invalidEgressCases: Array<readonly string[]> = [
+      [""],
+      ["   "],
+      [undefined as unknown as string],
+      ["workspace", "  "],
+      sparseEgress,
+    ]
+    let handlerCalls = 0
+    for (const egress of invalidEgressCases) {
+      const settled = try settleActionHandler({
+        runtime,
+        action: makeAction("INVALID_EGRESS_ACTION", egress),
+        invoke: async () => {
+          handlerCalls += 1
+          return { success: true }
+        },
+      })
+      assert.strictEqual(settled.success, false)
+      assert.strictEqual(
+        readActionFailureProvenance(settled)?.code,
+        PROCESSING_POLICY_DENIED,
+      )
+      const err = settled.data?.error
+      assert.instanceOf(err, ProcessingPolicyDeniedError)
+      assert.strictEqual(
+        (err as ProcessingPolicyDeniedError).reason,
+        "destination_undeclared",
+      )
+    }
+    assert.strictEqual(decideCalls, 0)
+    assert.strictEqual(handlerCalls, 0)
+
+    const blankModality = try result(
+      admitProcessing(policy, runtime.agentId, {
+        kind: "model_attempt",
+        model: {
+          modelType: ModelType.TEXT_SMALL,
+          requestedModelType: ModelType.TEXT_SMALL,
+          modality: "   " as ProcessingModality,
+          provider: "test-provider",
+          handler: () => "x",
+          attempt: 1,
+          reason: "primary",
+        },
+      }),
+    )
+    assert.isTrue(Result.isFailure(blankModality))
+    if (Result.isFailure(blankModality)) {
+      assert.instanceOf(blankModality.failure, ProcessingPolicyDeniedError)
+      assert.strictEqual(
+        (blankModality.failure as ProcessingPolicyDeniedError).reason,
+        "modality_unknown",
+      )
+    }
+    assert.strictEqual(decideCalls, 0)
+
+    const emptyEgressSettled = try settleActionHandler({
+      runtime,
+      action: makeAction("LOCAL_ONLY_ACTION", []),
+      invoke: async () => {
+        handlerCalls += 1
+        return { success: true }
+      },
+    })
+    assert.strictEqual(emptyEgressSettled.success, true)
+    assert.strictEqual(decideCalls, 1)
+    assert.strictEqual(handlerCalls, 1)
+    assert.isDefined(lastActionRequest)
+    assert.isTrue(Object.isFrozen(lastActionRequest))
+    if (lastActionRequest?.kind === "action_effect") {
+      assert.isTrue(Object.isFrozen(lastActionRequest.action))
+      assert.isTrue(Object.isFrozen(lastActionRequest.action.egress))
+    }
+  },
+)
