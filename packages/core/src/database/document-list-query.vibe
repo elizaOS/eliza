@@ -1175,7 +1175,7 @@ effect function validateDocumentListQueryParams(
       ["timeRangeEnd", params.timeRangeEnd],
     ] as const
   ) {
-    if (value !== undefined && !Number.isSafeInteger(value)) {
+    if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) {
       throw paginationError(`Document list ${name} must be a safe integer`, {
         [name]: value,
       })
@@ -1196,9 +1196,11 @@ effect function validateDocumentListQueryParams(
     || params.tags?.some(
       (tag) =>
         typeof tag !== "string"
-        || tag.length === 0
+        || tag.trim() === ""
+        || tag !== tag.trim()
         || tag.length > DOCUMENT_LIST_MAX_TAG_LENGTH,
     )
+    || new Set(params.tags ?? []).size !== (params.tags?.length ?? 0)
   ) {
     throw paginationError("Document list tags exceed the supported bounds", {
       tagCount: params.tags?.length,

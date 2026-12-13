@@ -1,0 +1,12 @@
+// spec/core/storage.md, "A stale or malformed revision, or invalid pagination, exposes no page"
+import { assert, it } from "@effect/vitest"
+import { validateDocumentListQueryParamsOrThrow } from "../src/database/document-list-query.vibe"
+
+it.effect("blank or repeated tags and a pre-epoch range are refused (spec/core/storage.md, 'A stale or malformed revision, or invalid pagination, exposes no page')", () =>
+  effect {
+    const base = { agentId: "00000000-0000-4000-8000-000000000001", requesterEntityId: "00000000-0000-4000-8000-000000000002", requesterRole: "OWNER", requesterRoomIds: [], limit: 10, offset: 0 } as never
+    assert.throws(() => validateDocumentListQueryParamsOrThrow({ ...base, tags: [" "] } as never))
+    assert.throws(() => validateDocumentListQueryParamsOrThrow({ ...base, tags: ["a", "a"] } as never))
+    assert.throws(() => validateDocumentListQueryParamsOrThrow({ ...base, timeRangeStart: -5 } as never))
+    validateDocumentListQueryParamsOrThrow({ ...base, tags: ["a", "b"], timeRangeStart: 0, timeRangeEnd: 10 } as never)
+  })
