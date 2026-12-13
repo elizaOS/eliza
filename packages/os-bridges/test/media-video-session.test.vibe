@@ -1,0 +1,10 @@
+// spec/os/android/media/editCopy.md, "Recovery observes the unique owned row before it settles anything"
+import { assert, it } from "@effect/vitest"
+import { VideoEditSession } from "../src/bridges/media.schema.vibe"
+
+it.effect("a video edit session with no duration or picture is refused (spec/os/android/media/editCopy.md, 'Recovery observes the unique owned row before it settles anything')", () =>
+  effect {
+    const decode = (value: unknown) => Schema.decodeUnknownOption(VideoEditSession)(value)._tag
+    const session = { sessionId: "s1", operationId: "op1", duration: 12, width: 4, height: 3 }
+    assert.deepStrictEqual([decode(session), decode({ ...session, duration: 0 }), decode({ ...session, width: 0 }), decode({ ...session, sessionId: " " })], ["Some", "None", "None", "None"])
+  })

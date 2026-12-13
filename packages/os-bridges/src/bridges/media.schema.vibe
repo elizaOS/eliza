@@ -159,7 +159,13 @@ export const EditReceipt = Schema.Struct({
   revision: Schema.optionalKey(MediaRevision),
   message: Schema.optionalKey(Schema.String),
 })
-export const VideoEditSession = Schema.Struct({ sessionId: EditSessionId, operationId: EditOperationId, duration: Size, width: Count, height: Count })
+export const VideoEditSession = Schema.Struct({
+  sessionId: EditSessionId,
+  operationId: EditOperationId,
+  duration: Schema.Finite.check(Schema.isGreaterThan(0)),
+  width: Schema.Int.check(Schema.isGreaterThan(0)),
+  height: Schema.Int.check(Schema.isGreaterThan(0)),
+}).check(Schema.makeFilter((session) => session.sessionId.trim() !== "" && session.operationId.trim() !== ""))
 
 export const SelectedDocument = Schema.Struct({
   status: Schema.Literals(["selected", "renamed-reselect", "unavailable", "unsupported", "failed"]),
