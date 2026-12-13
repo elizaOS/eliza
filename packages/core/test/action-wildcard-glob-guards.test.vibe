@@ -1,0 +1,106 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { matchActionWildcardParts } from "../src/runtime/action-wildcard-glob.vibe"
+
+module wildcardCases {
+  /** @throws {never} */
+  export function makeSparseWildcard(length: number): readonly string[] {
+    return new Array<string>(length)
+  }
+
+  /** @throws {never} */
+  export function makeSparseWithInheritedIndex(value: string): readonly string[] {
+    const arr = new Array<string>(1)
+    Object.setPrototypeOf(arr, { 0: value })
+    return arr
+  }
+
+  /** @throws {never} */
+  export function makeArrayLike(length: number): readonly string[] {
+    return { length } as unknown as readonly string[]
+  }
+}
+import {
+  makeArrayLike,
+  makeSparseWildcard,
+  makeSparseWithInheritedIndex,
+} from wildcardCases
+
+it.effect(
+  'matchActionWildcardParts fails closed on non-array array-likes, sparse arrays, inherited indices, and nullish part entries (spec/core/execution.md, "Story: Settle an action before publishing its callback")',
+  () => effect {
+    assert.strictEqual(matchActionWildcardParts(makeArrayLike(2), "DELETE_DATABASE"), false)
+    assert.strictEqual(matchActionWildcardParts(makeSparseWildcard(2), "DELETE_DATABASE"), false)
+    assert.strictEqual(matchActionWildcardParts(makeSparseWildcard(1), ""), false)
+    assert.strictEqual(
+      matchActionWildcardParts(makeSparseWithInheritedIndex("SEND_MESSAGE"), "SEND_MESSAGE"),
+      false,
+    )
+    assert.strictEqual(
+      matchActionWildcardParts([null, null] as unknown as readonly string[], "DELETE_DATABASE"),
+      false,
+    )
+    assert.strictEqual(
+      matchActionWildcardParts([undefined] as unknown as readonly string[], ""),
+      false,
+    )
+    assert.strictEqual(
+      matchActionWildcardParts(["SEND_", undefined, "_NOW"] as unknown as readonly string[], "SEND_MAIL_NOW"),
+      false,
+    )
+  },
+)
+
+it.effect(
+  'matchActionWildcardParts rejects non-string part entries and non-string action names without coercing or throwing TypeError (spec/core/execution.md, "Story: Settle an action before publishing its callback")',
+  () => effect {
+    assert.strictEqual(
+      matchActionWildcardParts([123, "_MAIL"] as unknown as readonly string[], "123_MAIL"),
+      false,
+    )
+    assert.strictEqual(
+      matchActionWildcardParts(["SEND_", 42, "_MAIL"] as unknown as readonly string[], "SEND_42_MAIL"),
+      false,
+    )
+    assert.strictEqual(
+      matchActionWildcardParts([true] as unknown as readonly string[], "true"),
+      false,
+    )
+    assert.strictEqual(
+      matchActionWildcardParts(null as unknown as readonly string[], "SEND_MAIL"),
+      false,
+    )
+    assert.strictEqual(
+      matchActionWildcardParts(undefined as unknown as readonly string[], "SEND_MAIL"),
+      false,
+    )
+    assert.strictEqual(
+      matchActionWildcardParts(["SEND_MAIL"], null as unknown as string),
+      false,
+    )
+    assert.strictEqual(
+      matchActionWildcardParts(["", ""], null as unknown as string),
+      false,
+    )
+    assert.strictEqual(
+      matchActionWildcardParts(["SEND_", ""], 123 as unknown as string),
+      false,
+    )
+  },
+)
+
+it.effect(
+  'matchActionWildcardParts preserves exact, wildcard, prefix/suffix, and non-overlapping segment matching for valid string arrays (spec/core/execution.md, "Story: Settle an action before publishing its callback")',
+  () => effect {
+    assert.strictEqual(matchActionWildcardParts([], "SEND_MAIL"), false)
+    assert.strictEqual(matchActionWildcardParts(["SEND_MAIL"], "SEND_MAIL"), true)
+    assert.strictEqual(matchActionWildcardParts(["SEND_MAIL"], "SEND_MAIL_NOW"), false)
+    assert.strictEqual(matchActionWildcardParts(["", ""], "ANY_ACTION"), true)
+    assert.strictEqual(matchActionWildcardParts(["SEND_", ""], "SEND_MAIL"), true)
+    assert.strictEqual(matchActionWildcardParts(["", "_MAIL"], "SEND_MAIL"), true)
+    assert.strictEqual(matchActionWildcardParts(["a", "b", "c"], "aXXbYYc"), true)
+    assert.strictEqual(matchActionWildcardParts(["a", "", "b"], "aXYZb"), true)
+    assert.strictEqual(matchActionWildcardParts(["ab", "bc"], "abc"), false)
+    assert.strictEqual(matchActionWildcardParts(["ab", "bc"], "abbc"), true)
+  },
+)

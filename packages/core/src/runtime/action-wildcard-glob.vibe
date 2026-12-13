@@ -3,10 +3,18 @@ export function matchActionWildcardParts(
   parts: readonly string[],
   name: string,
 ): boolean {
-  if (parts.length === 0) return false
+  if (!Array.isArray(parts) || typeof name !== "string" || parts.length === 0) {
+    return false
+  }
 
-  const first = parts[0] ?? ""
-  const last = parts[parts.length - 1] ?? ""
+  for (let index = 0; index < parts.length; index += 1) {
+    if (!Object.hasOwn(parts, index) || typeof parts[index] !== "string") {
+      return false
+    }
+  }
+
+  const first = parts[0]
+  const last = parts[parts.length - 1]
   let pos = 0
 
   if (first) {
@@ -15,7 +23,7 @@ export function matchActionWildcardParts(
   }
 
   for (let index = 1; index < parts.length - 1; index += 1) {
-    const literal = parts[index] ?? ""
+    const literal = parts[index]
     if (!literal) continue
     const found = name.indexOf(literal, pos)
     if (found === -1) return false
