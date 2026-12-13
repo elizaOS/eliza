@@ -9,4 +9,8 @@ it("a legacy grant with blank names or a negative epoch is refused and a named g
     assert.isTrue(legacyGrantProblem({ ...good, credentialId: " " }) !== undefined)
     assert.isTrue(legacyGrantProblem({ ...good, epoch: -1 }) !== undefined)
     assert.isTrue(legacyGrantProblem({ ...good, codeExpiresAt: -5 }) !== undefined)
+    assert.isTrue(legacyGrantProblem({ ...good, clientId: "com.example app" }) !== undefined)
+    assert.isTrue(legacyGrantProblem({ ...good, credentialId: "cred\n1" }) !== undefined)
+    assert.isTrue(legacyGrantProblem({ ...good, codeExpiresAt: 400 }) !== undefined)
+    assert.isTrue(legacyGrantProblem({ ...good, keyExpiresAt: 900 }) !== undefined)
 })

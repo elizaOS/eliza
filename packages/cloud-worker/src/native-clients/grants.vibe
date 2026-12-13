@@ -34,10 +34,11 @@ const phases: Readonly<Record<(typeof Legacy.Type)["legacyDeviceGrant"]["phase"]
 }
 
 export function legacyGrantProblem(old: { clientId: string; credentialId: string; codeExpiresAt: number; keyExpiresAt: number; epoch: number; observedAt: number }): string | undefined {
-  const named = (value: string) => value.trim() !== "" && value.length <= 256
+  const named = (value: string) => value.trim() !== "" && value.length <= 256 && !/[\s\u0000-\u001f\u007f]/u.test(value)
   const instant = (value: number) => Number.isSafeInteger(value) && value >= 0
   return named(old.clientId) && named(old.credentialId) && instant(old.codeExpiresAt) &&
-    instant(old.keyExpiresAt) && instant(old.epoch) && instant(old.observedAt)
+    instant(old.keyExpiresAt) && instant(old.epoch) && instant(old.observedAt) &&
+    old.observedAt <= old.codeExpiresAt && old.codeExpiresAt <= old.keyExpiresAt
     ? undefined : "the legacy grant names no client, credential, epoch or instant that can stand"
 }
 
