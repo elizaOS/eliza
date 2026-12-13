@@ -1,0 +1,18 @@
+import { assert, it } from "@effect/vitest"
+import { editPrompt, type AutomationRow } from "../src/automations.vibe"
+
+it.effect("a prompt edit into nothing is refused", effect () => {
+  const row: AutomationRow = {
+    kind: "prompt", label: "scheduled prompt", id: "prompt-1", name: "Morning brief", on: true,
+    schedule: { kind: "cron", expression: "0 8 * * *", timeZone: "UTC" }, timeZone: "UTC", revision: 1, lastRan: "never",
+  }
+  const blankName = try editPrompt({} as never, row, { name: "   " })
+  const blankInstructions = try editPrompt({} as never, row, { instructions: "" })
+  const realName = try editPrompt({} as never, row, { name: "Evening brief" })
+  try Effect.try(() => {
+    assert.strictEqual(blankName.applied, false)
+    assert.strictEqual(blankName.code, "AUTOMATION_EDIT_BLANK")
+    assert.strictEqual(blankInstructions.code, "AUTOMATION_EDIT_BLANK")
+    assert.notStrictEqual(realName.code, "AUTOMATION_EDIT_BLANK")
+  })
+})

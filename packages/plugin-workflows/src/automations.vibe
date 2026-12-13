@@ -188,6 +188,10 @@ export function normalizePromptCron(cron: string | undefined): string | undefine
 export effect function editPrompt(runtime: IAgentRuntime, row: AutomationRow, change: PromptEdit): AutomationChange!! {
   const refused = (code: string, text: string): AutomationChange => ({ applied: false, code, text: `${text} Nothing was changed.`, version: "" })
   if (row.kind === "task") return refused("AUTOMATION_CHANGE_IN_VIEW", `“${row.name}” is a ${row.label}, which chat cannot change here; change it in Workflows.`)
+  if ((change.name !== undefined && change.name.trim() === "") ||
+      (change.instructions !== undefined && change.instructions.trim() === "")) {
+    return refused("AUTOMATION_EDIT_BLANK", `“${row.name}” cannot be edited into a blank name or instruction.`)
+  }
   const prompts = promptsOf(runtime)
   if (prompts === undefined) return refused("AUTOMATION_UNAVAILABLE", "Scheduled prompts are unavailable on this agent.")
   const expression = normalizePromptCron(change.cron)
