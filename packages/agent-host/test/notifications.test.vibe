@@ -345,6 +345,8 @@ it.effect('Canonical privacy screen fails closed on OTPs, PINs, credentials, fin
     { payload: { id: "cred-zw", packageName: "com.example.mail", title: "Alert", text: "Pass\u200bword reset link" }, expected: "credential" },
     { payload: { id: "fin-1", packageName: "com.chase.sig.android", title: "Account", text: "Statement available" }, expected: "financial" },
     { payload: { id: "fin-2", packageName: "com.example.mail", title: "Alert", text: "Unauthorized charge on your credit card" }, expected: "financial" },
+    { payload: { id: "fin-3", packageName: "com.example.mail", title: "Alert", text: "Payment approved for 4111111111111111 today" }, expected: "financial" },
+    { payload: { id: "fin-4", packageName: "com.example.mail", title: "Alert", text: "Transfer to DE89370400440532013000 received" }, expected: "financial" },
     { payload: { id: "sec-1", packageName: "com.example.chat", title: "Sam", text: "Lunch tomorrow", visibility: "secret" }, expected: "visibility_secret" },
     { payload: { id: "lock-1", packageName: "com.example.chat", title: "Sam", text: "Lunch tomorrow", visibility: "private", deviceLocked: true }, expected: "visibility_private_locked" },
     { payload: { id: "boot-1", packageName: "com.example.chat", title: "Sam", text: "Lunch tomorrow", userUnlocked: false }, expected: "user_locked" },
@@ -388,6 +390,12 @@ it.effect('Canonical privacy screen fails closed on OTPs, PINs, credentials, fin
     title: "Table ready",
     text: "Your confirmation expires in 15min.",
   })
+  const benignOrder = try summarizeNotice(agent, {
+    id: "clear-4",
+    packageName: "com.example.delivery",
+    title: "Order update",
+    text: "Order 4111111111111112 shipped.",
+  })
   try Effect.try(() => {
     assert.strictEqual((benignFlight.body as NotificationSummaryResult).redacted, false)
     assert.strictEqual((benignFlight.body as NotificationSummaryResult).sensitivity, "clear")
@@ -395,6 +403,8 @@ it.effect('Canonical privacy screen fails closed on OTPs, PINs, credentials, fin
     assert.strictEqual((benignParcel.body as NotificationSummaryResult).sensitivity, "clear")
     assert.strictEqual((benignWindow.body as NotificationSummaryResult).redacted, false)
     assert.strictEqual((benignWindow.body as NotificationSummaryResult).sensitivity, "clear")
+    assert.strictEqual((benignOrder.body as NotificationSummaryResult).redacted, false)
+    assert.strictEqual((benignOrder.body as NotificationSummaryResult).sensitivity, "clear")
   })
 }, 120_000)
 

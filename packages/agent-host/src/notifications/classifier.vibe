@@ -168,6 +168,8 @@ const financialPackageSegmentPattern =
   /(?:^|\.)(?:bank|banking|wallet|pay|payments|venmo|paypal|cashapp|zelle|coinbase|brokerage|creditunion|crypto|ledger|metamask|phantom|stripe)(?:\.|$)/i
 const financialContentPattern =
   /\b(?:wire\s+transfer|ach\s+transfer|bank\s+account|routing\s+number|account\s+balance|available\s+balance|card\s+ending\s+in|credit\s+card|debit\s+card|cvv|cvc|social\s+security|ssn|tax\s+return|direct\s+deposit|fraud\s+alert|unauthorized\s+charge|card\s+declined|pin\s+changed|atm\s+withdrawal|crypto\s+transfer|wallet\s+seed)\b|\b\d{3}-\d{2}-\d{4}\b|\b(?:\d{4}[-\s]){3}\d{4}\b/i
+const unspacedCardPattern = /(?<!\d)[2-6]\d{12,18}(?!\d)/g
+const ibanPattern = /(?<![A-Za-z0-9])[A-Za-z]{2}\d{2}[A-Za-z0-9]{11,30}(?![A-Za-z0-9])/g
 
 const promotionsPattern = /\b(?:sale|promo|promotion|discount|coupon|deal|deals|offer|offers|off\s+today|free\s+shipping|limited\s+time|flash\s+sale|save\s+\d+%)\b/i
 const newsPattern = /\b(?:breaking|headline|newsletter|digest|briefing|report|article|editorial|news)\b/i
@@ -229,6 +231,38 @@ function isFinancialPackage(normalizedPackage: string): boolean {
   return normalizedPackage !== "" && (financialPackages.has(normalizedPackage) || financialPackageSegmentPattern.test(normalizedPackage))
 }
 
+function hasUnspacedCardNumber(text: string): boolean {
+  for (const match of text.matchAll(unspacedCardPattern)) {
+    const digits = match[0]
+    let sum = 0
+    for (let index = 0; index < digits.length; index += 1) {
+      let digit = Number(digits[digits.length - 1 - index])
+      if (index % 2 === 1) {
+        digit *= 2
+        if (digit > 9) digit -= 9
+      }
+      sum += digit
+    }
+    if (sum % 10 === 0) return true
+  }
+  return false
+}
+
+function hasIban(text: string): boolean {
+  for (const match of text.matchAll(ibanPattern)) {
+    const candidate = match[0].toUpperCase()
+    if (candidate.length < 15 || candidate.length > 34) continue
+    const rearranged = candidate.slice(4) + candidate.slice(0, 4)
+    let remainder = 0
+    for (const ch of rearranged) {
+      const digits = ch >= "A" && ch <= "Z" ? String(ch.charCodeAt(0) - 55) : ch
+      for (const digit of digits) remainder = (remainder * 10 + Number(digit)) % 97
+    }
+    if (remainder === 1) return true
+  }
+  return false
+}
+
 function replaceAsciiControlChars(text: string): string {
   let out = ""
   for (let index = 0; index < text.length; index++) {
@@ -255,7 +289,7 @@ function classifyContentSensitivity(packageName: string, fields: readonly string
   if (isCredentialPackage(normalizedPackage) || credentialContentPattern.test(combinedStripped) || credentialContentPattern.test(combinedSpaced)) {
     return "SensitivityCredential"
   }
-  if (isFinancialPackage(normalizedPackage) || financialContentPattern.test(combinedStripped) || financialContentPattern.test(combinedSpaced)) {
+  if (isFinancialPackage(normalizedPackage) || financialContentPattern.test(combinedStripped) || financialContentPattern.test(combinedSpaced) || hasUnspacedCardNumber(combinedStripped) || hasIban(combinedStripped)) {
     return "SensitivityFinancial"
   }
   return "SensitivityClear"
