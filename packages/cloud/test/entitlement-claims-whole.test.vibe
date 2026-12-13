@@ -8,5 +8,6 @@ it("a blank subject, a repeated service and an impossible expiry are not claims 
     assert.strictEqual(entitlementClaimsOf({ ...claims, sub: "   " }), undefined)
     assert.strictEqual(entitlementClaimsOf({ ...claims, services: ["maps", "maps"] }), undefined)
     assert.strictEqual(entitlementClaimsOf({ ...claims, exp: 9999999999999 }), undefined)
+    assert.strictEqual(entitlementClaimsOf({ ...claims, ver: 2 }), undefined)
     assert.isTrue(entitlementClaimsOf({ ...claims, ver: 99 }) !== undefined)
 })

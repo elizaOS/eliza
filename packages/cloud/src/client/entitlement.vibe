@@ -107,7 +107,7 @@ const readClaims = Schema.decodeUnknownOption(Claims)
 
 export function entitlementClaimsOf(body: unknown): EntitlementClaims | undefined {
   const read = readClaims(body)
-  return read._tag === "Some" ? read.value : undefined
+  return read._tag === "Some" && read.value.ver >= entitlementVersion ? read.value : undefined
 }
 const readKeys = Schema.decodeUnknownOption(Schema.Struct({ keys: Schema.Array(entitlementKeySchema).check(Schema.isMaxLength(maxEntitlementKeys)) }))
 
