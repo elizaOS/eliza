@@ -19,7 +19,8 @@ export interface BundleEntryInput {
 export const agentCliModule = cliModulePath(import.meta.url)
 
 export function bundleEntrySource({ plugins, productPlugin, cli = agentCliModule }: BundleEntryInput): string {
-  const packages = [...new Set(productPlugin === undefined ? plugins : [...plugins, productPlugin])]
+  const listed = [...new Set(plugins)]
+  const packages = productPlugin === undefined ? listed : [...listed.filter((name) => name !== productPlugin), productPlugin]
   const imports = packages.map((name, index) => `import * as plugin${index} from ${JSON.stringify(name)}`)
   const entries = packages.map((name, index) =>
     `  { packageName: ${JSON.stringify(name)}, plugin: plugin${index}.default ?? plugin${index}.plugin },`)

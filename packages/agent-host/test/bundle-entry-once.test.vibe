@@ -7,4 +7,8 @@ it("a plugin listed twice or as product is imported and entered once (spec/agent
     assert.strictEqual(source.split("plugin0").length - 1, 2)
     assert.isFalse(source.includes("plugin1"))
     assert.isTrue(source.includes("productPlugin"))
+    const mixed = bundleEntrySource({ plugins: ["@elizaos/plugin-a", "@elizaos/plugin-b"], productPlugin: "@elizaos/plugin-a", cli: "./cli.js" })
+    assert.strictEqual(mixed.split("@elizaos/plugin-a").length - 1, 3)
+    assert.isTrue(mixed.indexOf("@elizaos/plugin-b") < mixed.indexOf("packageName: \"@elizaos/plugin-a\""))
+    assert.isTrue(mixed.includes("productPlugin: \"@elizaos/plugin-a\""))
 })
