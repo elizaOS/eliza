@@ -6,5 +6,6 @@ it("a claim timed with after or when is heard and a denied claim is not (spec/ag
     assert.isTrue(claimsWork("I opened it after lunch."))
     assert.isTrue(claimsWork("I created the note when you asked."))
     assert.isFalse(claimsWork("I have not opened it yet."))
+    assert.isFalse(claimsWork("If I opened it, you would see the note."))
     assert.strictEqual(sendClaimOf("I sent it after lunch."), "ClaimsSent")
 })
