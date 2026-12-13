@@ -7,5 +7,8 @@ it.effect("regression", effect () => {
     assert.deepStrictEqual(repoOf("git@github.com:owner/repo.git"), { owner: "owner", name: "repo" })
     assert.deepStrictEqual(repoOf("https://github.com/owner/repo"), { owner: "owner", name: "repo" })
     assert.strictEqual(repoOf("git@gitlab.com:owner/repo.git"), undefined)
+    assert.deepStrictEqual(repoOf("ssh://git@github.com/owner/repo.git"), { owner: "owner", name: "repo" })
+    assert.deepStrictEqual(repoOf("ssh://git@github.com:22/owner/repo.git"), { owner: "owner", name: "repo" })
+    assert.strictEqual(repoOf("ssh://git@gitlab.com/owner/repo.git"), undefined)
   })
 })
