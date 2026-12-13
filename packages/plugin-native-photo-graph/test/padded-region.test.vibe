@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { armPhotoGraphRegion, currentPhotoGraphIndex, disarmPhotoGraphRegion, photoGraphMachine } from "../src/index.vibe"
+
+it.effect("a region armed past padding disarms by its plain id", effect () => {
+  provide photoGraphMachine() {
+    try armPhotoGraphRegion(" spot-1 ")
+    const armed = try currentPhotoGraphIndex()
+    try disarmPhotoGraphRegion("spot-1")
+    const disarmed = try currentPhotoGraphIndex()
+    try Effect.try(() => {
+      assert.deepStrictEqual(armed.monitoredRegions, ["spot-1"])
+      assert.deepStrictEqual(disarmed.monitoredRegions, [])
+    })
+  }
+})

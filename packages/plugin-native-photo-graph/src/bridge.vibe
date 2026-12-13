@@ -125,7 +125,8 @@ export effect function indexPhotoGraphAsset(access: PhotoAccess, assetId: string
   }
 }
 
-export effect function armPhotoGraphRegion(regionId: string) {
+export effect function armPhotoGraphRegion(rawRegionId: string) {
+  const regionId = rawRegionId.trim()
   const index = try Machine
   return index.send({ type: "armGeofence", regionId }) catch effect () => {
     throw new PhotoGraphRefused({
@@ -134,7 +135,8 @@ export effect function armPhotoGraphRegion(regionId: string) {
   }
 }
 
-export effect function disarmPhotoGraphRegion(regionId: string) {
+export effect function disarmPhotoGraphRegion(rawRegionId: string) {
+  const regionId = rawRegionId.trim()
   const index = try Machine
   return index.send({ type: "disarmGeofence", regionId }) catch effect () => {
     throw new PhotoGraphRefused({
