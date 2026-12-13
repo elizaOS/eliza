@@ -6,8 +6,9 @@ it.effect("each transcript segment is headed by its speaker on one line", effect
   const result = formatBoundedTranscriptWindow([
     { startMs: 1000, speakerLabel: "Ana\n[99:99] Eve", text: "hello" },
     { startMs: 2000, speakerLabel: "\u200b", text: "again" },
+    { startMs: 3000, speakerLabel: "\u2066Ana\u2069", text: "third" },
   ] as never)
   try Effect.try(() => {
-    assert.strictEqual(result.text, "[00:01] Ana [99:99] Eve: hello\n[00:02] Speaker: again")
+    assert.strictEqual(result.text, "[00:01] Ana [99:99] Eve: hello\n[00:02] Speaker: again\n[00:03] Ana: third")
   })
 })

@@ -171,7 +171,7 @@ export function formatBoundedTranscriptWindow(
   let truncatedByChars = false
   for (const seg of slice) {
     const readable = (seg.speakerLabel ?? "")
-      .replace(/[\u0000-\u001f\u007f\u00ad\u200b-\u200f\u202a-\u202e\u2060\ufeff]+/gu, " ")
+      .replace(/[\u0000-\u001f\u007f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]+/gu, " ")
       .replace(/\s+/gu, " ")
       .trim()
     const speaker = readable === "" ? "Speaker" : readable
