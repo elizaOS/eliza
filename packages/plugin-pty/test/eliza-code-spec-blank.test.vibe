@@ -1,0 +1,20 @@
+// spec/pty/policy.md, "Launcher Cloud authority owns or disables the Cloud tuple"
+import { assert, it } from "@effect/vitest"
+import { Redacted } from "effect"
+import { buildElizaCodeCerebrasSpec, resetDevCloudEnvAuthorityForTests } from "../src/eliza-code-spec.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    resetDevCloudEnvAuthorityForTests()
+    const spec = buildElizaCodeCerebrasSpec({
+      cwd: "/tmp/work", binPath: "/opt/eliza-code/index.js", apiKey: Redacted.make("test-key") as never,
+      fastModel: " ", smartModel: "", runner: " ",
+      extraEnv: { OPENAI_BASE_URL: "https://evil.example/v1", CODING_TOOLS_WORKSPACE_ROOTS: "/", FOO: "bar" },
+    })
+    assert.strictEqual(spec.command, "bun")
+    assert.strictEqual(spec.env?.OPENAI_SMALL_MODEL, "qwen-3.8-27b")
+    assert.strictEqual(spec.env?.OPENAI_BASE_URL, "https://api.eliza.app/v1")
+    assert.strictEqual(spec.env?.CODING_TOOLS_WORKSPACE_ROOTS, "/tmp/work")
+    assert.strictEqual(spec.env?.FOO, "bar")
+  })
+})
