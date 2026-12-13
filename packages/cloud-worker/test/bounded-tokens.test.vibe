@@ -1,0 +1,10 @@
+// spec/cloud/services/models.md, "Story: Price a model call before it runs"
+import { assert, it } from "@effect/vitest"
+import { boundedTokens } from "../src/services/models.vibe"
+
+it("a NaN count prices at the bound and a fractional count reads whole (spec/cloud/services/models.md, 'Story: Price a model call before it runs')", () => {
+    assert.strictEqual(boundedTokens(Number.NaN), boundedTokens(Number.POSITIVE_INFINITY))
+    assert.isTrue(boundedTokens(Number.NaN) > 0)
+    assert.strictEqual(boundedTokens(-5), 0)
+    assert.strictEqual(boundedTokens(3.9), 3)
+})
