@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { findNextOpenTag, REASONING_TAG_ALTERNATION, stripSelfClosingTags } from "../src/utils/reasoning-tags.vibe"
+
+it.effect("a quoted angle bracket does not end or unclose a reasoning tag (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    const text = '<think title="a>b<c" />hi'
+    assert.strictEqual(findNextOpenTag(text, 0, REASONING_TAG_ALTERNATION)?.end, text.indexOf("hi"))
+    assert.strictEqual(stripSelfClosingTags(text, REASONING_TAG_ALTERNATION), "hi")
+    assert.strictEqual(stripSelfClosingTags("<think />hi", REASONING_TAG_ALTERNATION), "hi")
+  })

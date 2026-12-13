@@ -57,7 +57,7 @@ function openTagEnd(
   let last = ""
   for (let cursor = headEnd; cursor < text.length; cursor++) {
     const ch = text[cursor] as string
-    if (ch === "<") break
+    if (ch === "<" && quote === undefined) break
     if (quote !== undefined) {
       if (ch === quote) quote = undefined
     } else if (ch === ">") {
