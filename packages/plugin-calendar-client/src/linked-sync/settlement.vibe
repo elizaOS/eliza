@@ -34,6 +34,14 @@ const view = (state: SyncSettlement): CalendarWatchChannel => {
   return { channel, pending, last, failures, lease }
 }
 
+export function keptLeasedAt(raw: unknown): number | null {
+  return typeof raw === "number" && Number.isFinite(raw) && raw >= 0 ? raw : null
+}
+
+export function watchLeaseExpired(leasedAt: number | null, leaseMs: number, now: number): boolean {
+  return leasedAt !== null && (!Number.isFinite(leaseMs) || leaseMs <= 0 || now - leasedAt >= leaseMs || leasedAt > now + leaseMs)
+}
+
 export effect function calendarWatchChannel(ports: CalendarWatchPorts) {
   const slot = `calendar-watch-channel:v1:${ports.channelId}`
   const serialize = (try Semaphore.make(1)).withPermits(1)
@@ -43,7 +51,7 @@ export effect function calendarWatchChannel(ports: CalendarWatchPorts) {
     if (before === null || before === undefined) return { before: null, document: { version: 1, channelId: ports.channelId, state: initial, leasedAt: null } }
     const raw = before as Partial<WatchDocument>
     if (typeof before !== "object" || raw.version !== 1 || raw.channelId !== ports.channelId) throw unavailable()
-    return { before, document: { version: 1, channelId: ports.channelId, state: try mapError(decodeState(raw.state), unavailable), leasedAt: typeof raw.leasedAt === "number" && Number.isFinite(raw.leasedAt) && raw.leasedAt >= 0 ? raw.leasedAt : null } }
+    return { before, document: { version: 1, channelId: ports.channelId, state: try mapError(decodeState(raw.state), unavailable), leasedAt: keptLeasedAt(raw.leasedAt) } }
   }
 
   effect function step(change: (document: WatchDocument, now: number) => { events: readonly Event[]; leasedAt: number | null } | undefined): WatchDocument!CalendarWatchUnavailable {
@@ -60,8 +68,7 @@ export effect function calendarWatchChannel(ports: CalendarWatchPorts) {
   }
 
   const expired = (document: WatchDocument, now: number) =>
-    canExpireLease(document.state) && document.leasedAt !== null
-    && (!Number.isFinite(ports.leaseMs) || ports.leaseMs <= 0 || now - document.leasedAt >= ports.leaseMs)
+    canExpireLease(document.state) && watchLeaseExpired(document.leasedAt, ports.leaseMs, now)
 
   effect function settle(attempt: number, succeeded: boolean): CalendarWatchAttemptOutcome!CalendarWatchUnavailable {
     const after = try serialize(step((document) => document.state.watch.inFlight.includes(attempt)
