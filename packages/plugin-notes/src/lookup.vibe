@@ -55,12 +55,18 @@ function queryMatches(notes: readonly StickyNote[], value: string): Indexed[] {
 export function lookupMatches(notes: readonly StickyNote[], selector: NoteSelector | "read-text", value: string): Indexed[] {
   const target = normalizedLookup(value)
   if (target === "") return []
-  if (selector === "read-text") {
-    return notes.flatMap((note, index) => normalizedLookup(searchable(note)).includes(target) ? [{ index, note }] : [])
-  }
-  return selector === "title"
-    ? notes.flatMap((note, index) => normalizedLookup(note.title) === target ? [{ index, note }] : [])
-    : queryMatches(notes, value)
+  const matches = selector === "read-text"
+    ? notes.flatMap((note, index) => normalizedLookup(searchable(note)).includes(target) ? [{ index, note }] : [])
+    : selector === "title"
+      ? notes.flatMap((note, index) => normalizedLookup(note.title) === target ? [{ index, note }] : [])
+      : queryMatches(notes, value)
+  const seenContent = new Set<string>()
+  return matches.filter(({ note }) => {
+    const key = noteContentKey(note)
+    if (seenContent.has(key)) return false
+    seenContent.add(key)
+    return true
+  })
 }
 
 function textDataKey(note: StickyNote): string {

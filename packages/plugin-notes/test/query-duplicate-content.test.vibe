@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { lookupMatches } from "../src/lookup.vibe"
+
+it.effect("identical note copies match once", effect () => {
+  const notes = [
+    { id: "note-1", title: "Plan", body: "walk the dog", color: "yellow" },
+    { id: "note-2", title: "Plan", body: "walk the dog", color: "yellow" },
+    { id: "note-3", title: "Plan", body: "feed the cat", color: "yellow" },
+  ]
+  const matches = lookupMatches(notes as never, "query", "plan")
+  try Effect.try(() => assert.deepStrictEqual(matches.map((match) => match.note.id), ["note-1", "note-3"]))
+})
