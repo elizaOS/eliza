@@ -7,4 +7,8 @@ it.effect("a cased allowlist policy still allowlists, and a cased open policy st
     assert.isTrue(isDiscordDmSenderAllowed({ dmPolicy: "Allowlist", dmAllowFrom: ["42"] } as never, "42"))
     assert.isFalse(isDiscordDmSenderAllowed({ dmPolicy: "Allowlist", dmAllowFrom: ["42"] } as never, "43"))
     assert.isTrue(isDiscordDmSenderAllowed({ dmPolicy: " OPEN " } as never, "43"))
+    assert.isFalse(isDiscordDmSenderAllowed({ dmPolicy: true } as never, "43"))
+    assert.isFalse(isDiscordDmSenderAllowed({ dmPolicy: 123 } as never, "43"))
+    assert.isTrue(isDiscordDmSenderAllowed({ dmPolicy: 123, ownerDiscordUserId: "42" } as never, "42"))
+    assert.isTrue(isDiscordDmSenderAllowed({} as never, "43"))
   })
