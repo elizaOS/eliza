@@ -45,6 +45,36 @@ function boundedNumber(value: unknown, fallback: number, minimum: number, maximu
   return typeof value === "number" && Number.isFinite(value) && value >= minimum && value <= maximum ? value : fallback
 }
 
+function cronReads(value: unknown): value is string {
+  if (typeof value !== "string") return false
+  const fields = value.trim().split(/\s+/)
+  if (fields.length !== 5) return false
+  const ranges: ReadonlyArray<readonly [number, number]> = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]]
+  return fields.every((field, index) => {
+    const range = ranges[index] as readonly [number, number]
+    return field.split(",").every((part) => {
+      const match = /^(\*|\d+(?:-\d+)?)(?:\/(\d+))?$/.exec(part)
+      if (match === null) return false
+      if (match[2] !== undefined && Number(match[2]) < 1) return false
+      if (match[1] === "*") return true
+      const bounds = (match[1] as string).split("-").map(Number)
+      const low = bounds[0] as number
+      const high = bounds[1]
+      return low >= range[0] && low <= range[1] && (high === undefined || (high >= low && high <= range[1]))
+    })
+  })
+}
+
+function timezoneReads(value: unknown): value is string {
+  if (typeof value !== "string" || value.trim() === "") return false
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: value.trim() })
+    return true
+  } catch {
+    return false
+  }
+}
+
 function deepMergeConfig(
   defaults: InboxTriageConfig,
   overrides: Partial<InboxTriageConfig>,
@@ -54,9 +84,9 @@ function deepMergeConfig(
   return {
     ...defaults,
     enabled: typeof overrides.enabled === "boolean" ? overrides.enabled : defaults.enabled,
-    triageCron: typeof overrides.triageCron === "string" && overrides.triageCron.trim() !== "" ? overrides.triageCron.trim() : defaults.triageCron,
-    digestCron: typeof overrides.digestCron === "string" && overrides.digestCron.trim() !== "" ? overrides.digestCron.trim() : defaults.digestCron,
-    digestTimezone: typeof overrides.digestTimezone === "string" && overrides.digestTimezone.trim() !== "" ? overrides.digestTimezone.trim() : defaults.digestTimezone,
+    triageCron: cronReads(overrides.triageCron) ? overrides.triageCron.trim() : defaults.triageCron,
+    digestCron: cronReads(overrides.digestCron) ? overrides.digestCron.trim() : defaults.digestCron,
+    digestTimezone: timezoneReads(overrides.digestTimezone) ? overrides.digestTimezone.trim() : defaults.digestTimezone,
     channels: cleanStringList(overrides.channels, defaults.channels),
     prioritySenders: cleanStringList(overrides.prioritySenders, defaults.prioritySenders),
     priorityChannels: cleanStringList(overrides.priorityChannels, defaults.priorityChannels),
