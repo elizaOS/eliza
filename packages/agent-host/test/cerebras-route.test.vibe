@@ -1,0 +1,11 @@
+// spec/agent/models/binding.md, "A rate limit holds the account for the provider's whole retry time, and for at most 4 s on a Cerebras own-key endpoint"
+import { assert, it } from "@effect/vitest"
+import { onCerebras } from "../src/models/binding.vibe"
+
+it("an HTTPS Cerebras host is read past a trailing dot and HTTP or credentialed URLs are not (spec/agent/models/binding.md, 'A rate limit holds the account for the provider's whole retry time, and for at most 4 s on a Cerebras own-key endpoint')", () => {
+    assert.isTrue(onCerebras("https://api.cerebras.ai/v1"))
+    assert.isTrue(onCerebras("https://api.cerebras.ai./v1"))
+    assert.isFalse(onCerebras("http://api.cerebras.ai/v1"))
+    assert.isFalse(onCerebras("https://user:pass@api.cerebras.ai/v1"))
+    assert.isFalse(onCerebras("https://cerebras.ai.evil.example/v1"))
+})
