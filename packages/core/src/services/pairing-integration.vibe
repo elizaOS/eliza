@@ -108,7 +108,11 @@ export function buildPairingReplyMessage(params: {
   code: string
   idLabel?: string
 }): string {
-  const { channel, senderId, code, idLabel = "userId" } = params
+  const { channel, senderId, code } = params
+  const idLabel =
+    params.idLabel && params.idLabel.trim() !== ""
+      ? params.idLabel
+      : getPairingIdLabel(channel)
 
   const lines = [
     "Access not configured.",
