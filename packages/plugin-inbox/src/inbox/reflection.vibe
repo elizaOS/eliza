@@ -10,8 +10,8 @@ function readReasoning(value: unknown): string {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : "No reasoning provided"
 }
 
-function promptLine(value: string): string {
-  const flat = value.replace(/[\r\n\u2028\u2029]+/g, " ").trim()
+export function promptLine(value: string): string {
+  const flat = value.replace(/[\r\n\u2028\u2029\u0085\u000b\u000c]+/g, " ").trim()
   return flat.length > 0 ? flat : "(empty)"
 }
 
