@@ -176,7 +176,8 @@ export effect function fetchInboxItems(args: {
   readonly capped: readonly InboxPlatform[]
 }!! {
   const sinceMs = args.since ? Date.parse(args.since) : Number.NaN
-  const probeLimit = args.limit !== undefined ? args.limit + 1 : undefined
+  const limit = args.limit !== undefined && Number.isSafeInteger(args.limit) && args.limit > 0 ? args.limit : undefined
+  const probeLimit = limit !== undefined ? limit + 1 : undefined
 
   const settled = try Effect.forEach(args.platforms, (platform) => effect {
     const fetcher = bindingsFor(args.runtime).fetchers[platform]
@@ -197,8 +198,8 @@ export effect function fetchInboxItems(args: {
           return !Number.isFinite(ts) || ts >= sinceMs
         })
       : [...fetched]
-    const wasCapped = args.limit !== undefined && filtered.length > args.limit
-    const items = wasCapped && args.limit !== undefined ? filtered.slice(0, args.limit) : filtered
+    const wasCapped = limit !== undefined && filtered.length > limit
+    const items = wasCapped && limit !== undefined ? filtered.slice(0, limit) : filtered
     return { platform, ok: true as const, items, wasCapped }
   }, { concurrency: "unbounded" })
 
