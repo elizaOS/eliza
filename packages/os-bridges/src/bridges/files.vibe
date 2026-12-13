@@ -32,7 +32,12 @@ schema TrashItem { id: string; name: string; origin: string; directory: boolean;
 schema UnreadableTrashItem { id: Schema.NonEmptyString; name: string; unreadable: true }
 schema Row { path: string; status: "copied" | "moved" | "unchanged" | "trashed" | "restored" | "changed" | "missing" | "invalid" | "failed"; to?: string }
 const Answer = Schema.Struct(answered)
-const Volumes = Schema.Struct({ ...answered, volumes: Schema.optionalKey(Schema.Array(Volume)) })
+const Volumes = Schema.Struct({ ...answered, volumes: Schema.optionalKey(Schema.Array(Volume)) }).check(Schema.makeFilter((reply) => {
+  const volumes = reply.volumes ?? []
+  return (reply.status !== "ready" || reply.volumes !== undefined)
+    && volumes.filter((volume) => volume.primary).length <= 1
+    && volumes.every((volume) => volume.id.trim() !== "" && volume.name.trim() !== "" && volume.free <= volume.total)
+}))
 const Listing = Schema.Struct({ ...answered, entries: Schema.optionalKey(Schema.Array(Entry)), truncated: Schema.optionalKey(Schema.Boolean) })
 const Category = Schema.Struct({ ...answered, entries: Schema.optionalKey(Schema.Array(Entry)), count: Schema.optionalKey(Schema.Int), bytes: Schema.optionalKey(Schema.Int), truncated: Schema.optionalKey(Schema.Boolean), folders: Schema.optionalKey(Schema.Array(Folder)) })
 const Reviewed = Schema.Struct({ ...answered, reviewed: Schema.optionalKey(Schema.Array(Schema.String)) })

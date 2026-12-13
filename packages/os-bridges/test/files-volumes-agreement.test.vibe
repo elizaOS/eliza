@@ -1,0 +1,14 @@
+// spec/os/android/files/storage.md, "A row answers copied, moved or trashed only for an admitted row whose own write was acknowledged"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { filesClient } from "../src/bridges/files.vibe"
+
+it.effect("volumes with more free than total or two primaries are refused (spec/os/android/files/storage.md, 'A row answers copied, moved or trashed only for an admitted row whose own write was acknowledged')", () =>
+  effect {
+    const clientOf = (volumes: unknown) => filesClient({ storageState: async () => ({ status: "ready", volumes }) } as never)
+    const ok = try promise(() => clientOf([{ id: "main", name: "Internal", primary: true, free: 40, total: 100 }]).storageState())
+    assert.strictEqual(ok.volumes?.length, 1)
+    const over = try flip(tryPromise(() => clientOf([{ id: "main", name: "Internal", primary: true, free: 300, total: 100 }]).storageState()))
+    const two = try flip(tryPromise(() => clientOf([{ id: "a", name: "A", primary: true, free: 1, total: 2 }, { id: "b", name: "B", primary: true, free: 1, total: 2 }]).storageState()))
+    assert.deepStrictEqual([over.cause instanceof MalformedReply, two.cause instanceof MalformedReply], [true, true])
+  })
