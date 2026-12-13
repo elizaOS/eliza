@@ -254,6 +254,9 @@ export function handleCloudTextLarge(runtime: IAgentRuntime, params: GenerateTex
 export function handleCloudTextEmbedding(runtime: IAgentRuntime, params: TextEmbeddingParams | string | null): Promise<number[]> {
   return runPromise(effect {
     const text = params === null ? "" : typeof params === "string" ? params : params.text
+    if (!/[\p{L}\p{N}]/u.test(text)) {
+      throw new CloudModelFailed({ stage: "embedding", status: 400, detail: "Cloud embedding requires text that renders." })
+    }
     const embedKey = readCloudEmbeddingKey(runtime)
     const access = try requireCloudAccess(runtime, embedKey)
     const overrideUrl = readCloudTextSetting(runtime, "ELIZAOS_CLOUD_EMBEDDING_URL")
