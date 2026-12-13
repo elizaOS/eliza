@@ -69,9 +69,11 @@ function wordsOf(text: string): Set<string> {
 
 export function nearMissTodos(list: Todos, target: string): readonly Todo[] {
   const askedWords = wordsOf(target)
+  if (askedWords.size === 0) return []
   const matches: Todo[] = []
   for (const item of list.todos) {
     const itemWords = wordsOf(item.content)
+    if (itemWords.size === 0) continue
     let shared = 0
     for (const token of askedWords) {
       if (itemWords.has(token)) shared += 1

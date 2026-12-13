@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { nearMissTodos } from "../src/index.vibe"
+
+it.effect("a blank target offers no near misses, a named one still does", effect () => {
+  const list = {
+    todos: [
+      { todoId: 1, content: "   ", todoStatus: "TodoPending", completedAt: 0 },
+      { todoId: 2, content: "buy oat milk", todoStatus: "TodoPending", completedAt: 0 },
+    ],
+  }
+  try Effect.try(() => {
+    assert.deepStrictEqual(nearMissTodos(list as never, "   "), [])
+    assert.deepStrictEqual(nearMissTodos(list as never, "buy milk").map((todo) => todo.todoId), [2])
+  })
+})
