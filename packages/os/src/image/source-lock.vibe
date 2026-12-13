@@ -448,11 +448,13 @@ export effect function verifyDeviceSource(options: VerifySourceOptions) {
   return try verifySource(input)
 }
 export function boardConfigurationPath(releaseConfig: string): string | undefined {
-  return /^[a-z0-9_]+$/.test(releaseConfig) ? `build/release/flag_values/${releaseConfig}/RELEASE_BOARD_API_LEVEL.textproto` : undefined
+  const named = releaseConfig.trim().toLowerCase()
+  return /^[a-z0-9][a-z0-9_-]*$/.test(named) ? `build/release/flag_values/${named}/RELEASE_BOARD_API_LEVEL.textproto` : undefined
 }
 
 export function vendorManifestPath(codename: string): string | undefined {
-  return /^[a-z0-9_]+$/.test(codename) ? `vendor/google_devices/${codename}/vintf/vendor/manifest.xml` : undefined
+  const named = codename.trim().toLowerCase()
+  return /^[a-z0-9][a-z0-9_-]*$/.test(named) ? `vendor/google_devices/${named}/vintf/vendor/manifest.xml` : undefined
 }
 
 export effect function assertStockVendorApi(options: VerifySourceOptions) {

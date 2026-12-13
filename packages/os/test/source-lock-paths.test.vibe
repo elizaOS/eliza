@@ -1,0 +1,10 @@
+// spec/os/image/sourceLock.md, "Story: Build only from the source I pinned"
+import { assert, it } from "@effect/vitest"
+import { boardConfigurationPath, vendorManifestPath } from "../src/image/source-lock.vibe"
+
+it("a hyphenated or cased codename names its path, and a traversal names none (spec/os/image/sourceLock.md, 'Story: Build only from the source I pinned')", () => {
+    assert.strictEqual(vendorManifestPath(" Pixel-8 "), "vendor/google_devices/pixel-8/vintf/vendor/manifest.xml")
+    assert.strictEqual(boardConfigurationPath("Trunk-Staging"), "build/release/flag_values/trunk-staging/RELEASE_BOARD_API_LEVEL.textproto")
+    assert.strictEqual(vendorManifestPath("../pixel"), undefined)
+    assert.strictEqual(boardConfigurationPath("-staging"), undefined)
+})
