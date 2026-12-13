@@ -1,0 +1,9 @@
+// spec/agent/voice/session.md, "A report is posted at most twice, the second 1,500 ms after a lost or missing answer, and its outcomes stay distinct"
+import { assert, it } from "@effect/vitest"
+import { heardBody } from "../src/voice/heuristics.vibe"
+
+it.effect("a padded heard text is posted as its words (spec/agent/voice/session.md, 'A report is posted at most twice, the second 1,500 ms after a lost or missing answer, and its outcomes stay distinct')", () =>
+  effect {
+    assert.deepStrictEqual(heardBody("  Call   Alex\nnow "), { heardText: "Call Alex now" })
+    assert.deepStrictEqual(heardBody("   "), { nothingHeard: true })
+  })

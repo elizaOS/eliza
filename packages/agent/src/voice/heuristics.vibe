@@ -211,7 +211,8 @@ export function heardPath(conversationId: string, messageId: string): string {
 export type { HeardBody }
 
 export function heardBody(heardText: string): HeardBody {
-  return heardText.trim().length > 0 ? { heardText } : { nothingHeard: true }
+  const text = heardText.replace(/\s+/g, " ").trim()
+  return text.length > 0 ? { heardText: text } : { nothingHeard: true }
 }
 
 const decodeRecorded = Schema.decodeUnknownOption(Schema.Struct({
