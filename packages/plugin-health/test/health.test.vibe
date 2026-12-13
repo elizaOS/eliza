@@ -497,5 +497,4 @@ describe("Health connectors, interval summaries, and screen-time classification 
       assert.strictEqual(decoded.observations[0].kind, "ScreenInterval")
     })
   })
-
 })
