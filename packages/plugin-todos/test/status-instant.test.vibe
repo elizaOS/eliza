@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { createTodoItem, listTodos, makeMemoryTodoStoreLayer, setTodoItemStatus, TodoMutationRejected } from "../src/index.vibe"
+
+it.effect("a status change at no whole instant is refused", effect () => {
+  provide makeMemoryTodoStoreLayer() {
+    try createTodoItem("owner-a", "k1", "Buy milk")
+    const refused = setTodoItemStatus("owner-a", "k2", "Buy milk", 0, "TodoCompleted", 1.5) catch (error) =>
+      error instanceof TodoMutationRejected ? "refused" : "unexpected"
+    try setTodoItemStatus("owner-a", "k3", "Buy milk", 0, "TodoCompleted", 1000)
+    const rows = try listTodos("owner-a", { tag: "EveryTodo" })
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.deepStrictEqual(rows.map((row) => row.value.todoStatus), ["TodoCompleted"])
+    })
+  }
+})
