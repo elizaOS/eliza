@@ -19,12 +19,16 @@ export function signalAccountId(aci: string): string {
   return `${aci}:signal`
 }
 
+export function signalMemorySeed(namespace: string, chat: string, id: string | number): string {
+  return JSON.stringify([namespace, "message", chat, id])
+}
+
 export function registerSignalAccountConnector(runtime: IAgentRuntime, account: SignalAccount, accountId: string): void {
   const namespace = `signal:${accountId}`
 
   function memoryOf(message: SignalMessage): Memory {
     return {
-      id: createUniqueUuid(runtime, JSON.stringify([namespace, "message", message.chat, message.id])),
+      id: createUniqueUuid(runtime, signalMemorySeed(namespace, message.chat, message.id)),
       entityId: message.out ? runtime.agentId : createUniqueUuid(runtime, JSON.stringify([namespace, "sender", message.senderId])),
       roomId: createUniqueUuid(runtime, JSON.stringify([namespace, "chat", message.chat])),
       agentId: runtime.agentId,

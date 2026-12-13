@@ -1,9 +1,10 @@
 // spec/signal/agent.md, "Bounded reads run only while signed in and change nothing"
 import { assert, it } from "@effect/vitest"
-import { signalAccountId } from "../src/account/connector.vibe"
+import { signalMemorySeed } from "../src/account/connector.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof signalAccountId, "function")
+    assert.notStrictEqual(signalMemorySeed("signal:a", "a:b", "c"), signalMemorySeed("signal:a", "a", "b:c"))
+    assert.strictEqual(signalMemorySeed("signal:a", "chat", "1"), signalMemorySeed("signal:a", "chat", "1"))
   })
 })
