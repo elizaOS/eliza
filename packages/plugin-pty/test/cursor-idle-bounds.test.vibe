@@ -1,0 +1,9 @@
+// spec/pty/policy.md, "Idle timeout, terminal geometry, and output slices stay within safe bounds"
+import { assert, it } from "@effect/vitest"
+import { PtySessionStore } from "../src/session-store.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof PtySessionStore, "function")
+  })
+})

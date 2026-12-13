@@ -541,7 +541,7 @@ module node {
     readBoundedOutput(sessionId: string, opts: BoundedOutputOptions = {}): BoundedOutputResult | undefined {
       const session = this.sessions.get(sessionId)
       if (!session) return undefined
-      const requestedCursor = opts.cursor ?? 0
+      const requestedCursor = opts.cursor !== undefined && Number.isFinite(opts.cursor) && opts.cursor > 0 ? Math.floor(opts.cursor) : 0
       const clampedCursor = Math.max(0, Math.min(requestedCursor, session.totalOutputChars))
       const sliceIndex = Math.max(0, clampedCursor - session.bufferStartOffset)
       const delta = session.outputBuffer.slice(sliceIndex)
@@ -579,7 +579,7 @@ module node {
       const startCursor = session.totalOutputChars
       const written = this.write(sessionId, input, by)
       const waitMs = clampWaitMs(Math.floor(opts.waitMs ?? 1_500))
-      const idleMs = Math.max(10, Math.min(waitMs, opts.idleMs ?? 200))
+      const idleMs = Math.max(10, Math.min(waitMs, opts.idleMs !== undefined && Number.isFinite(opts.idleMs) && opts.idleMs > 0 ? opts.idleMs : 200))
       const readDelta = () => {
         const live = this.sessions.get(sessionId)
         if (!live) return ""
