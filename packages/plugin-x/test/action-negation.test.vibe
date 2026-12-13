@@ -5,6 +5,8 @@ import { parseActionResponseFromText } from "../src/limits-and-text.vibe"
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.deepStrictEqual(parseActionResponseFromText("do not [LIKE] this"), { like: false, retweet: false, quote: false, reply: false })
-    assert.deepStrictEqual(parseActionResponseFromText("[LIKE] and [REPLY]"), { like: true, retweet: false, quote: false, reply: true })
+    assert.deepStrictEqual(parseActionResponseFromText("don’t [LIKE] this"), { like: false, retweet: false, quote: false, reply: false })
+    assert.deepStrictEqual(parseActionResponseFromText("do not under any circumstances [LIKE] this"), { like: false, retweet: false, quote: false, reply: false })
+    assert.deepStrictEqual(parseActionResponseFromText("do not wait. [LIKE] and [REPLY]"), { like: true, retweet: false, quote: false, reply: true })
   })
 })

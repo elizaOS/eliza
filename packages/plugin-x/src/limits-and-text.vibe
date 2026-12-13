@@ -252,12 +252,13 @@ export function isDuplicateTweetText(candidate: string, recentPosts: readonly st
 }
 
 export function parseActionResponseFromText(text: string): ActionResponse {
-  const upper = text.toUpperCase()
+  const upper = text.toUpperCase().replaceAll("\u2019", "'")
   const asked = (marker: string) => {
     let at = upper.indexOf(marker)
     while (at >= 0) {
-      const before = upper.slice(Math.max(0, at - 24), at)
-      if (!/(?:\bNOT\b|\bNEVER\b|\bNO\b|\bDON'T\b|\bDO NOT\b|\bAVOID\b)[^.!?]*$/.test(before)) return true
+      const sentenceStart = Math.max(upper.lastIndexOf(".", at - 1), upper.lastIndexOf("!", at - 1), upper.lastIndexOf("?", at - 1)) + 1
+      const before = upper.slice(sentenceStart, at)
+      if (!/(?:\bNOT\b|\bNEVER\b|\bNO\b|\bDON'T\b|\bDO NOT\b|\bAVOID\b)/.test(before)) return true
       at = upper.indexOf(marker, at + marker.length)
     }
     return false
