@@ -1,0 +1,11 @@
+// spec/kinds/agent.md, "An action is offered in contexts to callers of a least role, and does what its effects name"
+import { assert, it } from "@effect/vitest"
+import { snake } from "../src/kinds/action.vibe"
+
+it.effect("an acronym stays one word in snake case (spec/kinds/agent.md, 'An action is offered in contexts to callers of a least role, and does what its effects name')", () =>
+  effect {
+    assert.strictEqual(snake("HTTPServer"), "http_server")
+    assert.strictEqual(snake("ChatRoom"), "chat_room")
+    assert.strictEqual(snake("already_snake"), "already_snake")
+    assert.strictEqual(snake("MCP"), "mcp")
+  })
