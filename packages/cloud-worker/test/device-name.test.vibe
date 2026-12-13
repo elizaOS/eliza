@@ -1,0 +1,10 @@
+// spec/cloud/nativeClients/deviceKeys.md, "Story: Sign a device in and keep its key"
+import { assert, it } from "@effect/vitest"
+import { deviceName } from "../src/native-clients/device-keys.vibe"
+
+it("a name joined with emoji joiners is kept whole and its spacing is read once (spec/cloud/nativeClients/deviceKeys.md, 'Story: Sign a device in and keep its key')", () => {
+    assert.strictEqual(deviceName("  My   Phone  "), "My Phone")
+    assert.strictEqual(deviceName("Family \u{1f468}\u200d\u{1f469}\u200d\u{1f467}"), "Family \u{1f468}\u200d\u{1f469}\u200d\u{1f467}")
+    assert.strictEqual(deviceName("a".repeat(81)), null)
+    assert.strictEqual(deviceName("bad\u202ename"), null)
+})

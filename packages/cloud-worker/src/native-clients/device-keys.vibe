@@ -85,8 +85,9 @@ function iso(at: number): string { return new Date(at).toISOString() }
 
 export function deviceName(raw: string | undefined): string | null {
   if (raw === undefined) return null
-  const name = raw.trim()
-  return name.length >= 1 && name.length <= 80 && !/[\p{Cc}\p{Cf}]/u.test(name) ? name : null
+  const name = raw.trim().replace(/\s+/g, " ")
+  const controls = [...name].some((character) => /[\p{Cc}\p{Cf}]/u.test(character) && character !== "\u200c" && character !== "\u200d")
+  return name.isWellFormed() && [...name].length >= 1 && [...name].length <= 80 && !controls ? name : null
 }
 
 function bindingOf(registration: Registration): ClientBinding {
