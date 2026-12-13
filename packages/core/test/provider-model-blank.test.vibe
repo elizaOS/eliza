@@ -1,0 +1,11 @@
+// spec/core/models.md, "Story: Dispatch a complete admitted request"
+import { assert, it } from "@effect/vitest"
+import { resolveProviderModelString } from "../src/runtime/model-policy.vibe"
+
+it.effect("a blank model name falls through to the next source (spec/core/models.md, 'Story: Dispatch a complete admitted request')", () =>
+  effect {
+    const runtime = { getSetting: () => "  " } as never
+    assert.strictEqual(resolveProviderModelString(runtime, "TEXT_SMALL", "  ", " model-x "), "model-x")
+    assert.strictEqual(resolveProviderModelString(runtime, "TEXT_SMALL", " model-y ", "  "), "model-y")
+    assert.strictEqual(resolveProviderModelString(runtime, "TEXT_SMALL", "  ", "  "), "TEXT_SMALL")
+  })
