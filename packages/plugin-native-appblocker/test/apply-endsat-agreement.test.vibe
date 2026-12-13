@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { AppBlockSelectionRefused, applyAppBlock } from "../src/index.vibe"
+
+it.effect("an apply reply whose end disagrees with the block asked is refused", effect () => {
+  const status = {
+    status: "inactive", available: true, active: false, platform: "android", engine: "usage-stats-overlay",
+    capabilities: { canSelectApps: true, canBlockApps: true, canScheduleTimedBlocks: true, canUnblockEarly: true, requiresFamilyControls: false, requiresUsageAccess: true, requiresOverlay: true },
+    blockedCount: 0, blockedPackageNames: [], endsAt: null, permissionStatus: "granted", canRequest: false, canOpenSettings: false, settingsTarget: null,
+  }
+  let reply: Record<string, unknown> = { success: true, endsAt: null, blockedCount: 1 }
+  const port = { getStatus: async () => status, blockApps: async () => reply }
+  const refused = applyAppBlock({ packageNames: ["com.example.social"], durationMinutes: 30 }, port as never) catch (error) => error instanceof AppBlockSelectionRefused ? "refused" : "unexpected"
+  reply = { success: true, endsAt: new Date(Date.now() + 30 * 60000).toISOString(), blockedCount: 1 }
+  const applied = try applyAppBlock({ packageNames: ["com.example.social"], durationMinutes: 30 }, port as never)
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(applied.blockedCount, 1)
+  })
+})

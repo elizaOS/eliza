@@ -127,9 +127,20 @@ export effect function applyAppBlock(options: Parameters<AppBlockerPlugin["block
   }
   const interval: AppBlockInterval = options.durationMinutes == null ? { tag: "IndefiniteAppBlock" } : { tag: "TimedAppBlock", deadline: nowMs + delta }
   if (!mayStartAppBlock(engine, grant, { installedIds, pickedTokens }, interval, nowMs)) throw new AppBlockSelectionRefused()
-  return try nativeReply("ElizaAppBlocker", "blockApps", BlockResult, () => port.blockApps({
+  const reply = try nativeReply("ElizaAppBlocker", "blockApps", BlockResult, () => port.blockApps({
     packageNames: installedIds, appTokens: pickedTokens, durationMinutes: options.durationMinutes ?? null,
   }))
+  if (reply.success) {
+    const endsAt = reply.endsAt === null ? null : Date.parse(reply.endsAt.trim())
+    const expiresAt = reply.expiresAt === undefined ? undefined : Date.parse(reply.expiresAt.trim())
+    const timed = options.durationMinutes != null
+    if ((timed && (endsAt === null || !Number.isSafeInteger(endsAt) || endsAt <= nowMs)) ||
+        (!timed && endsAt !== null) ||
+        (expiresAt !== undefined && (!Number.isSafeInteger(expiresAt) || expiresAt !== endsAt))) {
+      throw new AppBlockSelectionRefused()
+    }
+  }
+  return reply
 }
 
 export effect function unblockApps(port: AppBlockerPlugin = AppBlocker) {
