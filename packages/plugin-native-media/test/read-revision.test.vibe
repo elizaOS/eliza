@@ -1,0 +1,21 @@
+import { assert, it } from "@effect/vitest"
+import { MediaSelectionRefused, readReviewedMedia } from "../src/index.vibe"
+
+it.effect("a read returning a different revision than reviewed is refused", effect () => {
+  const fence = { itemId: "photo42", userScope: "owner", volumeId: "primary", providerRevision: 3, accessEpoch: 7 }
+  const deviceFor = (revision: string) => ({
+    libraryAccess: async () => ({ scope: "full", images: "full", videos: "full" }),
+    readPermitted: async () => ({
+      id: "photo42", kind: "image", width: 1200, height: 800,
+      date: 1700000000000, size: 123456, revision,
+    }),
+  })
+  const input = { id: "photo42", revision: "rev-3", reviewed: fence, observed: { ...fence } }
+  const refused = readReviewedMedia(input as never, deviceFor("rev-9") as never) catch (error) =>
+    error instanceof MediaSelectionRefused ? "refused" : "unexpected"
+  const read = try readReviewedMedia(input as never, deviceFor("rev-3") as never)
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(read.revision, "rev-3")
+  })
+})
