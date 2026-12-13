@@ -16,13 +16,13 @@ it.effect(`A calendar value the cache declines to drop is not reported removed a
   const outcome = store.remove("claim-1") catch () => "refused"
   assert.strictEqual(outcome, "refused")
   assert.strictEqual(try store.get("claim-1"), "executing")
-  assert.deepStrictEqual([...(try store.keys)], ["claim-1"])
+  assert.deepStrictEqual(rows.get("calendar:kv-index"), ["claim-1"])
   const cleared = store.clear catch () => "refused"
   assert.strictEqual(cleared, "refused")
-  assert.deepStrictEqual([...(try store.keys)], ["claim-1"])
+  assert.deepStrictEqual(rows.get("calendar:kv-index"), ["claim-1"])
   refuseDelete = false
   try store.remove("claim-1")
   assert.strictEqual(try store.get("claim-1"), undefined)
-  assert.deepStrictEqual([...(try store.keys)], [])
+  assert.deepStrictEqual(rows.get("calendar:kv-index"), [])
   try store.remove("missing")
 })
