@@ -46,6 +46,14 @@ function preflightHeaders(origin: string | undefined, settings: EnvironmentProfi
   return { ...cors, "access-control-allow-methods": allowedMethods.join(", "), "access-control-allow-headers": allowedRequestHeaders.join(", "), "access-control-max-age": "600" }
 }
 
+export function declaredLengthProblem(header: string | undefined, limit: number): string | undefined {
+  if (!Number.isSafeInteger(limit) || limit < 0) return "the route body limit cannot bound a request"
+  if (header === undefined) return undefined
+  if (!/^(0|[1-9]\d*)$/.test(header)) return "the declared content length is not a whole byte count"
+  const declared = Number(header)
+  return Number.isSafeInteger(declared) && declared <= limit ? undefined : "the declared content length exceeds the route limit"
+}
+
 function routeOffered(settings: EnvironmentProfile, route: Route): boolean {
   if (route.area === undefined) return true
   if (!routeOpen(settings.capabilities.map((offered) => capabilityOf[offered]), gateOf(route.area))) return false
@@ -103,8 +111,7 @@ effect function dispatch(routes: ReadonlyArray<Route>, options: TransportOptions
   if (compute === undefined && route.ingressPerMinute !== undefined) try admit({ subject: Option.getOrElse(request.remoteAddress, () => "unknown"), scope: `ingress-${route.path}`, limit: route.ingressPerMinute, widthMs: minute })
   const offered = routeOffered(deployment.settings, route)
   const limit = route.maxBodyBytes ?? defaultMaxBodyBytes
-  const declared = Number(request.headers["content-length"] ?? "0")
-  if (offered && (!Number.isSafeInteger(declared) || declared > limit)) throw refused("ContentTooLarge")
+  if (offered && declaredLengthProblem(request.headers["content-length"], limit) !== undefined) throw refused("ContentTooLarge")
   const authorization = request.headers.authorization
   const compatibleResponse = effect {
     if (offered && compatibility !== undefined) return try compatibility(route)

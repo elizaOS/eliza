@@ -1,0 +1,12 @@
+// spec/cloud/deployment.md, "Story: Answer only the deployment's own callers"
+import { assert, it } from "@effect/vitest"
+import { declaredLengthProblem } from "../src/http/transport.vibe"
+
+it("a negative, hex or padded declared length and a NaN route limit are refused (spec/cloud/deployment.md, 'Story: Answer only the deployment's own callers')", () => {
+    assert.strictEqual(declaredLengthProblem(undefined, 100), undefined)
+    assert.strictEqual(declaredLengthProblem("100", 100), undefined)
+    assert.isTrue(declaredLengthProblem("-1", 100) !== undefined)
+    assert.isTrue(declaredLengthProblem("0x10", 100) !== undefined)
+    assert.isTrue(declaredLengthProblem(" 10", 100) !== undefined)
+    assert.isTrue(declaredLengthProblem("10", Number.NaN) !== undefined)
+})
