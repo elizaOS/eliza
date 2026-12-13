@@ -1074,13 +1074,14 @@ module node {
     async updateLogs(logs: Array<{ id: Core.UUID; updates: Partial<Core.Log> }>): Promise<void> {
       const db = this.openDb()
       const read = db.prepare("SELECT data FROM eliza_logs WHERE id = ?")
-      const write = db.prepare("UPDATE eliza_logs SET data = ? WHERE id = ?")
+      const write = db.prepare("UPDATE eliza_logs SET entity_id = ?, room_id = ?, type = ?, created_at = ?, data = ? WHERE id = ?")
       for (const entry of logs) {
         const row = read.get(entry.id)
         if (!row) continue
         const cur = decodeJson<Omit<Core.Log, "createdAt"> & { createdAt: string }>(row.data)
         const iso = entry.updates.createdAt ? entry.updates.createdAt.toISOString() : cur.createdAt
-        write.run(JSON.stringify({ ...cur, ...entry.updates, id: entry.id, createdAt: iso }), entry.id)
+        const merged = { ...cur, ...entry.updates, id: entry.id, createdAt: iso, entityId: entry.updates.entityId ?? cur.entityId, roomId: entry.updates.roomId ?? cur.roomId, type: entry.updates.type ?? cur.type }
+        write.run(merged.entityId, merged.roomId, merged.type, Date.parse(iso), JSON.stringify(merged), entry.id)
       }
     }
 
