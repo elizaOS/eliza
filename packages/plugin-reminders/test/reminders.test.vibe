@@ -319,7 +319,7 @@ it.effect("Ask in chat: REMINDERS_MANAGE writes with a receipt, reads without on
   }))
 })
 
-it.effect("REMINDERS_MANAGE refuses an unknown list on create and toggles only the exact matching subtask (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\"; spec/reminders/lists.md, \"A change the agent makes carries an applied receipt for the reminder or list it changed, and a list or a search carries none\")", () => effect {
+it.effect("REMINDERS_MANAGE refuses an unknown list on create, toggles only the exact matching subtask, and refuses an ambiguous list name (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\"; spec/reminders/lists.md, \"A change the agent makes carries an applied receipt for the reminder or list it changed, and a list or a search carries none\")", () => effect {
   const dir = scratch()
   const scheduled = scheduler()
   const phone = phoneOver(dir, scheduled.port)
@@ -333,11 +333,24 @@ it.effect("REMINDERS_MANAGE refuses an unknown list on create and toggles only t
     await run({ op: "add_subtask", title: "Shop", subtaskTitle: "Milk" })
     const toggled = await run({ op: "toggle_subtask", title: "Shop", subtaskTitle: "Milk" })
     const subtasks = ((toggled.data as { readonly item?: ReminderItem })?.item?.subtasks ?? []).map((sub) => ({ title: sub.title, done: sub.done }))
+    await run({ op: "create_list", name: "Home" })
+    await run({ op: "create_list", name: "Home" })
+    const beforeAmbiguous = await run({ op: "list_reminders" })
+    const homeIds = ((beforeAmbiguous.data as { readonly lists: readonly { readonly id: string; readonly name: string }[] }).lists).filter((list) => list.name === "Home").map((list) => list.id)
+    const ambiguousCreate = await run({ op: "create", title: "Water plants", listName: "Home" })
+    const ambiguousQuery = await run({ op: "query", listName: "Home" })
+    const ambiguousListDelete = await run({ op: "delete_list", listName: "Home" })
+    const listsAfter = await run({ op: "list_reminders" })
     return {
       missingList: { success: missingList.success, text: missingList.text, receipts: missingList.effectReceipts },
       afterMissingCount: ((afterMissing.data as { readonly items: readonly ReminderItem[] }).items).length,
       created: created.success,
       toggled: { success: toggled.success, subtasks },
+      ambiguousCreate: { success: ambiguousCreate.success, textMatches: ambiguousCreate.text === `More than one list matches "Home". Name it by id: ${homeIds.map((id) => `"Home" (${id})`).join(", ")}.` },
+      ambiguousQuery: { success: ambiguousQuery.success },
+      ambiguousListDelete: { success: ambiguousListDelete.success, textMatches: ambiguousListDelete.text === `More than one list matches "Home". Name it by id: ${homeIds.map((id) => `"Home" (${id})`).join(", ")}.` },
+      homeListsAfter: ((listsAfter.data as { readonly lists: readonly { readonly name: string }[] }).lists).filter((list) => list.name === "Home").length,
+      titlesAfter: ((listsAfter.data as { readonly items: readonly ReminderItem[] }).items).map((item) => item.title).sort(),
     }
   })
   try Effect.try(() => assert.deepStrictEqual(said, {
@@ -351,6 +364,11 @@ it.effect("REMINDERS_MANAGE refuses an unknown list on create and toggles only t
         { title: "Milk", done: true },
       ],
     },
+    ambiguousCreate: { success: false, textMatches: true },
+    ambiguousQuery: { success: false },
+    ambiguousListDelete: { success: false, textMatches: true },
+    homeListsAfter: 2,
+    titlesAfter: ["Shop"],
   }))
 })
 
