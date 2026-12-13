@@ -191,12 +191,12 @@ export function parseMailtoUnsubscribe(value: string): { readonly recipient: str
   let body: string | null = null
   for (const [fieldName, fieldValue] of params) {
     const lower = fieldName.toLowerCase()
-    if (lower === "subject" && fieldValue !== "") {
+    if (lower === "subject" && fieldValue !== "" && subject === null) {
       const safeSubject = sanitizeHeaderValue(fieldValue)
       if (safeSubject === null) return null
       if (safeSubject !== "") subject = safeSubject
     }
-    if (lower === "body" && fieldValue.trim() !== "") {
+    if (lower === "body" && fieldValue.trim() !== "" && body === null) {
       if (fieldValue.includes("\0")) return null
       body = fieldValue
     }

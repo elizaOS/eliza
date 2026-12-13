@@ -1,0 +1,10 @@
+// spec/inbox/unsubscribe.md, "RFC 8058 one-click POST requires HTTPS and an exact one-click header, and cleartext HTTP downgrades to GET"
+import { assert, it } from "@effect/vitest"
+import { parseMailtoUnsubscribe } from "../src/inbox/unsubscribe.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(parseMailtoUnsubscribe("mailto:leave@example.com?subject=first&subject=second&body=a&body=b")?.subject, "first")
+    assert.strictEqual(parseMailtoUnsubscribe("mailto:leave@example.com?subject=first&subject=second&body=a&body=b")?.body, "a")
+  })
+})
