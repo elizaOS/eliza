@@ -143,9 +143,12 @@ export function makeDatabaseGraphStoreLayer(adapter: GraphCacheAdapter, cacheKey
 }
 
 export effect function resolveIdentity(tenant: string, source: string, identity: string) {
-  if (tenant === "" || source === "" || identity === "") return undefined
-  const graph = try (try GraphStore).snapshot(tenant)
-  const matching = findIdentity(graph.identities, tenant, source, identity)
+  const cleanTenant = tenant.trim()
+  const cleanSource = source.trim().toLowerCase()
+  const cleanIdentity = identity.trim().toLowerCase()
+  if (cleanTenant === "" || cleanSource === "" || cleanIdentity === "") return undefined
+  const graph = try (try GraphStore).snapshot(cleanTenant)
+  const matching = findIdentity(graph.identities, cleanTenant, cleanSource, cleanIdentity)
   return matching.length === 1 ? matching[0] : undefined
 }
 
@@ -167,7 +170,14 @@ export effect function addGraphRelationship(edge: GraphEdge) {
 
 export effect function recordGraphIdentity(claim: GraphIdentity) {
   const store = try GraphStore
-  return try store.mutate({ type: "recordIdentity", claim })
+  const folded = {
+    ...claim,
+    tenant: claim.tenant.trim(),
+    entity: claim.entity.trim(),
+    identitySource: claim.identitySource.trim().toLowerCase(),
+    identityValue: claim.identityValue.trim().toLowerCase(),
+  }
+  return try store.mutate({ type: "recordIdentity", claim: folded })
 }
 
 export effect function mergeEntities(tenant: string, targetId: string, sourceIds: readonly string[]) {
