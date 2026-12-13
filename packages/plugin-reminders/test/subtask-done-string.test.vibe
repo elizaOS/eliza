@@ -5,5 +5,7 @@ import { subtasksOf } from "../src/manage.vibe"
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(subtasksOf([{ title: "pack", done: "true" }])?.[0]?.done, true)
+    assert.strictEqual(subtasksOf([{ title: "pack", done: " TRUE " }])?.[0]?.done, true)
+    assert.strictEqual(subtasksOf([{ title: "pack", done: "false" }])?.[0]?.done, false)
   })
 })

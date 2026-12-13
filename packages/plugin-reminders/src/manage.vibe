@@ -123,7 +123,7 @@ export function subtasksOf(value: unknown): ReminderSubtask[] | undefined {
     if (typeof entry !== "object" || entry === null) return []
     const row = paramsOf(entry)
     const title = text(row, "title")
-    const doneText = text(row, "done")?.toLowerCase()
+    const doneText = text(row, "done")?.trim().toLowerCase()
     const done = flag(row, "done") ?? (doneText === undefined ? false : ["true", "yes", "on", "1"].includes(doneText))
     return title === undefined || title.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() === "" ? [] : [{ id: text(row, "id") ?? newId("sub"), title, done }]
   })
