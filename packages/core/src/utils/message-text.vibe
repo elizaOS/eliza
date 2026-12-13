@@ -68,7 +68,7 @@ export function normalizeUserMessageText(
 
 export function hasDocumentAugmentationEnvelope(text: unknown): boolean {
   if (typeof text !== "string") return false
-  return text.trimStart().startsWith(DOCUMENT_AUGMENTATION_PREFIX)
+  return text.trimStart().toLowerCase().startsWith(DOCUMENT_AUGMENTATION_PREFIX.toLowerCase())
 }
 
 export function stripAugmentationForPersistence<

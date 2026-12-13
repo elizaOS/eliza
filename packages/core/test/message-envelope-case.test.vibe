@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { extractUserText, hasDocumentAugmentationEnvelope } from "../src/utils/message-text.vibe"
+
+it.effect("a lower-case envelope opening still wraps the user request it carries (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    const wrapped = "answer the user request using the contextual documents below. <user_request>hello</user_request>"
+    assert.isTrue(hasDocumentAugmentationEnvelope(wrapped))
+    assert.strictEqual(extractUserText(wrapped), "hello")
+  })
