@@ -84,7 +84,7 @@ export interface RecognizedMapsCard {
 }
 
 export function recognizedMapsCards(text: string): readonly RecognizedMapsCard[] {
-  const lines = text.split(/\r?\n/)
+  const lines = text.split(/\r\n|\r|\n/)
   const found: RecognizedMapsCard[] = []
   let fence: Fence | undefined
   for (let index = 0; index < lines.length; index++) {
@@ -105,7 +105,7 @@ export function recognizedMapsCards(text: string): readonly RecognizedMapsCard[]
 export function withoutMapsCards(text: string): string {
   const cards = recognizedMapsCards(text)
   if (cards.length === 0) return text
-  const lines = text.split(/\r?\n/)
+  const lines = text.split(/\r\n|\r|\n/)
   const hidden = new Set(cards.flatMap(({ start, end }) => [start, start + 1, end]))
   return lines.filter((_, index) => !hidden.has(index)).join("\n").replace(/\n{3,}/g, "\n\n").trim()
 }

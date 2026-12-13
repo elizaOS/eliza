@@ -1,0 +1,16 @@
+// spec/maps/attribution.md, "Only the reply to the latest request, for the current view, is shown"
+import { assert, it } from "@effect/vitest"
+import { recognizedMapsCards, serializeMapsCard, withoutMapsCards } from "../src/cards.vibe"
+
+it.effect("a maps card written with CR line endings is recognized", effect () => {
+  const card = {
+    kind: "place",
+    place: { name: "Cafe", latitude: 1, longitude: 2, provider: "test", providerPlaceId: "p1", categories: [] },
+    attribution: null,
+  } as never
+  const text = `before\r${serializeMapsCard(card).replace(/\n/g, "\r")}\rafter`
+  try Effect.try(() => {
+    assert.strictEqual(recognizedMapsCards(text).length, 1)
+    assert.strictEqual(withoutMapsCards(text), "before\n\nafter")
+  })
+})
