@@ -29,6 +29,29 @@ export function failureOf(failure: TelegramAccountFailure): Failure {
   }
 }
 
+export function dedupedChatPage<T extends { readonly chat: string }>(shown: readonly T[], page: readonly T[], cursor: string): T[] {
+  const seen = new Set<string>()
+  const chats = page.filter((chat) => {
+    const key = chat.chat.trim()
+    if (key === "" || seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+  const base = cursor === "" ? [] : shown
+  const known = new Set(base.map((chat) => chat.chat.trim()))
+  return [...base, ...chats.filter((chat) => !known.has(chat.chat.trim()))]
+}
+
+export function dedupedFolders<T extends { readonly id: unknown }>(page: readonly T[]): T[] {
+  const seen = new Set<string>()
+  return page.filter((folder) => {
+    const key = String(folder.id).trim()
+    if (key === "" || seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
 export effect function chatListScreen(client: TelegramAccountClient, limit = 25): ChatListScreen!! {
   const kept = try Ref.make(initial)
   const machine = try machineOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
@@ -52,25 +75,8 @@ export effect function chatListScreen(client: TelegramAccountClient, limit = 25)
       }
       return
     }
-    const seenChats = new Set<string>()
-    const chats = page.chats.filter((chat) => {
-      const key = chat.chat.trim()
-      if (key === "" || seenChats.has(key)) return false
-      seenChats.add(key)
-      return true
-    })
-    try Ref.update(rows, (shown) => {
-      const base = effect.cursor === "" ? [] : shown
-      const known = new Set(base.map((chat) => chat.chat.trim()))
-      return [...base, ...chats.filter((chat) => !known.has(chat.chat.trim()))]
-    })
-    const seenFolders = new Set<string>()
-    try Ref.set(folders, page.folders.filter((folder) => {
-      const key = String(folder.id).trim()
-      if (key === "" || seenFolders.has(key)) return false
-      seenFolders.add(key)
-      return true
-    }))
+    try Ref.update(rows, (shown) => dedupedChatPage(shown, page.chats, effect.cursor))
+    try Ref.set(folders, dedupedFolders(page.folders))
   }
 
   effect function mute(moved: Listed, effect: Extract<ListEffect, { tag: "SetMute" }>): void!! {

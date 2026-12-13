@@ -1,9 +1,12 @@
 // spec/telegram/chats.md, "Story: Browse and search my Telegram chats"
 import { assert, it } from "@effect/vitest"
-import { chatListScreen } from "../src/chat-list.vibe"
+import { chatListScreen, dedupedChatPage, dedupedFolders } from "../src/chat-list.vibe"
 
-it.effect("regression", effect () => {
-  try Effect.try(() => {
+it("a page repeating a chat or folder lists each once, and a cursor page repeats none shown", () => {
+    const first = dedupedChatPage([], [{ chat: "a" }, { chat: "a" }, { chat: " b " }, { chat: "" }], "")
+    assert.deepStrictEqual(first.map((chat) => chat.chat), ["a", " b "])
+    const second = dedupedChatPage(first, [{ chat: "a" }, { chat: "c" }], "cursor-1")
+    assert.deepStrictEqual(second.map((chat) => chat.chat), ["a", " b ", "c"])
+    assert.deepStrictEqual(dedupedFolders([{ id: 1 }, { id: "1" }, { id: 2 }, { id: "" }]).map((folder) => folder.id), [1, 2])
     assert.strictEqual(typeof chatListScreen, "function")
-  })
 })
