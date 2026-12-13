@@ -1,0 +1,10 @@
+// spec/agent/views.md, "A saved Notes editor requires a supported claim and an exact mounted-editor result"
+import { assert, it } from "@effect/vitest"
+import { makeViewHost } from "../src/views/host.vibe"
+
+it.effect("a blank or padded note id prepares nothing (spec/agent/views.md, 'A saved Notes editor requires a supported claim and an exact mounted-editor result')", () =>
+  effect {
+    const host = try makeViewHost({ publish: () => Effect.void, receivers: () => 1, onRendererClosed: () => {} } as never)
+    assert.strictEqual(try host.showSavedNote("r1", "c1", "   "), undefined)
+    assert.strictEqual(try host.showSavedNote("r2", "c1", " note-a "), undefined)
+  })

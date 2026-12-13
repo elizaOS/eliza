@@ -200,7 +200,7 @@ export effect function makeViewHost(port: ViewFeedPort, newId: () => string = ne
     show: (requestId: string, clientId: string, target: string) =>
       navigation({ type: "showView", requestId, clientId, target }, requestId, clientId),
     showSavedNote: (requestId: string, clientId: string, noteId: string) =>
-      noteId === "" ? Effect.succeed(undefined)
+      noteId.trim() === "" || noteId.trim() !== noteId ? Effect.succeed(undefined)
         : navigation({ type: "prepareNavigation", requestId, clientId, viewId: "notes" }, requestId, clientId, noteId),
     claim: effect (binding: RequestBinding, targetProtocol?: "saved-note-v1") => {
       const entry = waiting.get(binding.requestId)
