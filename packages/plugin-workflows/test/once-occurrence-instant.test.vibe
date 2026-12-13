@@ -7,6 +7,8 @@ it.effect("a one-off occurrence needs a whole finite instant", effect () => {
   try Effect.try(() => {
     assert.strictEqual(nextOccurrence({ kind: "once", at: Number.POSITIVE_INFINITY }, now, () => undefined), undefined)
     assert.strictEqual(nextOccurrence({ kind: "once", at: now + 0.5 }, now, () => undefined), undefined)
+    assert.strictEqual(nextOccurrence({ kind: "once", at: 8_640_000_000_000_001 }, now, () => undefined), undefined)
+    assert.deepStrictEqual(occurrencesOn({ kind: "once", at: 8_640_000_000_000_001 }, "2026-01-01", "UTC", () => undefined).times, [])
     assert.strictEqual(nextOccurrence({ kind: "once", at: now + 1000 }, now, () => undefined), now + 1000)
     assert.deepStrictEqual(occurrencesOn({ kind: "once", at: now + 0.5 }, "2026-01-01", "UTC", () => undefined).times, [])
   })
