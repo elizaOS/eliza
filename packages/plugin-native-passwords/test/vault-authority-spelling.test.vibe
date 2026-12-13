@@ -8,5 +8,7 @@ it.effect("regression", effect () => {
     assert.strictEqual(vaultAuthorityFromStatus({ ...base, unlockRemainingMs: Number.POSITIVE_INFINITY } as never, { appOwner: true }).freshUnlock, false)
     assert.strictEqual(vaultAuthorityFromStatus({ ...base, custody: " Device_Unlocked " } as never, { appOwner: true }).freshUnlock, true)
     assert.strictEqual(vaultAuthorityFromStatus({ ...base, unlockRemainingMs: 5000 } as never, { appOwner: true }).freshUnlock, true)
+    assert.strictEqual(vaultAuthorityFromStatus({ ...base, unlockRemainingMs: 1e15 } as never, { appOwner: true }).freshUnlock, false)
+    assert.strictEqual(vaultAuthorityFromStatus({ ...base, custody: "device unlocked" } as never, { appOwner: true }).freshUnlock, true)
   })
 })
