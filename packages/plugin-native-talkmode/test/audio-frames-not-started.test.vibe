@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { startTalkAudioFrames, TalkSessionRefused, type TalkSession } from "../src/index.vibe"
+
+it.effect("an audio-frame reply that did not start is refused, a started one returns", effect () => {
+  const session: TalkSession = { conversationId: "talk-1", ownerSession: true, active: true, captureLease: true, outputFocus: true, onCall: false }
+  const portFor = (started: boolean) => ({
+    startAudioFrames: async () => ({ started, ...(started ? { sampleRate: 16000, frameSamples: 320 } : { error: "microphone unavailable" }) }),
+  })
+  const refused = startTalkAudioFrames(session, undefined, portFor(false) as never) catch (error) =>
+    error instanceof TalkSessionRefused ? "refused" : "unexpected"
+  const started = try startTalkAudioFrames(session, undefined, portFor(true) as never)
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(started.started, true)
+  })
+})

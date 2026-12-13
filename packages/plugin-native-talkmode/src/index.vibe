@@ -171,7 +171,9 @@ export effect function startTalkAudioFrames(session: TalkSession, options?: Audi
   if (options?.frameMs !== undefined && (!Number.isSafeInteger(options.frameMs) || options.frameMs < 10 || options.frameMs > 200)) {
     throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkAudioFrame" })
   }
-  return try callTalkMode("startAudioFrames", AudioFrameReply, () => port.startAudioFrames(options))
+  const reply = try callTalkMode("startAudioFrames", AudioFrameReply, () => port.startAudioFrames(options))
+  if (!reply.started) throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkAudioFrame" })
+  return reply
 }
 
 export effect function stopTalkAudioFrames(port: TalkModePlugin = TalkMode) {
