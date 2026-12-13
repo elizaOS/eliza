@@ -1,0 +1,9 @@
+// spec/agent/deviceActions/surfaces.md, "A Photos proposal names only the item open in the viewer or library IDs the phone returned"
+import { assert, it } from "@effect/vitest"
+import { photoItemsProblem } from "../src/device-actions/photos-view.vibe"
+
+it("a proposal naming one library id twice or with a blank revision is refused (spec/agent/deviceActions/surfaces.md, 'A Photos proposal names only the item open in the viewer or library IDs the phone returned')", () => {
+    assert.strictEqual(photoItemsProblem([{ id: "photo-1", revision: "rev-1" }, { id: "photo-2" }]), undefined)
+    assert.isTrue(photoItemsProblem([{ id: "photo-1" }, { id: "photo-1", revision: "rev-2" }]) !== undefined)
+    assert.isTrue(photoItemsProblem([{ id: "photo-1", revision: " " }]) !== undefined)
+})

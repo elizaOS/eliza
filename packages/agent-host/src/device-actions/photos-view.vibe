@@ -90,8 +90,21 @@ function returnedRevisions(read: EarlierRequest): readonly NamedItem[] {
   }
 }
 
+export function photoItemsProblem(items: ReadonlyArray<{ readonly id: string; readonly revision?: string }>): string | undefined {
+  const seen = new Map<string, string | undefined>()
+  for (const item of items) {
+    if (item.id.trim() === "" || item.id.trim() !== item.id || seen.has(item.id)) return "the proposal names one photo twice"
+    if (item.revision !== undefined && (item.revision.trim() === "" || item.revision.trim() !== item.revision)) {
+      return "the proposal names a photo revision that cannot stand"
+    }
+    seen.set(item.id, item.revision)
+  }
+  return undefined
+}
+
 function returned(items: readonly NamedItem[], known: readonly NamedItem[]): boolean {
-  return items.every(({ id, revision }) => known.some((seen) => seen.id === id && (revision === undefined || seen.revision === revision)))
+  return photoItemsProblem(items) === undefined &&
+    items.every(({ id, revision }) => known.some((seen) => seen.id === id && (revision === undefined || seen.revision === revision)))
 }
 
 type Refusal = Extract<Grounding, { readonly kind: "Refused" | "Coached" }>
