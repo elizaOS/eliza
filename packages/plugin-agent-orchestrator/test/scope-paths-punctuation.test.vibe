@@ -1,0 +1,10 @@
+// spec/agentOrchestrator/index.md, "Story: Plan lanes that do not collide"
+import { assert, it } from "@effect/vitest"
+import { extractScopePaths } from "../src/routing.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(extractScopePaths("edit ./src/foo.ts, then packages/bar/."), ["packages/bar", "src/foo.ts"])
+    assert.deepStrictEqual(extractScopePaths("src/foo.ts and src/foo.ts"), ["src/foo.ts"])
+  })
+})
