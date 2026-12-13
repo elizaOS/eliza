@@ -1,0 +1,20 @@
+// spec/calendar/availability.md, "Expand recurrence before projecting availability"
+import { assert, it } from "@effect/vitest"
+import { expandDocumentCalendar } from "../src/availability/recurrence.vibe"
+
+it.effect("a document calendar expansion stays inside its maximum", effect () => {
+  const rows = [
+    { id: "a", begin: 1000, end: 2000 },
+    { id: "b", begin: 3000, end: 4000 },
+  ]
+  const expanded = expandDocumentCalendar(
+    rows as never,
+    { start: "1970-01-01T00:00:00Z", end: "1970-01-02T00:00:00Z" },
+    1,
+  )
+  try Effect.try(() => {
+    assert.strictEqual(expanded?.rows.length, 1)
+    assert.strictEqual(expanded?.rows[0]?.id, "a")
+    assert.strictEqual(expanded?.truncated, true)
+  })
+})

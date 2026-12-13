@@ -103,7 +103,8 @@ export function expandDocumentCalendar(rows: readonly CalendarRow[], window: { r
     found.push(...series.rows)
   }
   found.sort((left, right) => left.begin - right.begin || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
-  return { rows: found.slice(0, rangeCap), truncated: rangeCapped(truncated, found.length) }
+  const cap = Number.isFinite(maximum) ? Math.max(0, Math.min(rangeCap, Math.floor(maximum))) : rangeCap
+  return { rows: found.slice(0, cap), truncated: truncated || found.length > cap }
 }
 
 export function documentAvailability(rows: readonly CalendarRow[], window: { readonly start: string; readonly end: string }): ReadAnswer {
