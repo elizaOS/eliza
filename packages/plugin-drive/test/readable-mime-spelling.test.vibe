@@ -1,0 +1,11 @@
+// spec/drive/index.md, "DRIVE_READ, DRIVE_EDIT, DRIVE_ORGANIZE, DRIVE_SHARE and the Drive providers are offered to the owner alone in general and drive contexts"
+import { assert, it } from "@effect/vitest"
+import { isReadableTextMime } from "../src/agent/read-actions.vibe"
+
+it.effect("a Drive text file reads past its mime spelling", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(isReadableTextMime(" Text/Plain; charset=utf-8 "), true)
+    assert.strictEqual(isReadableTextMime("APPLICATION/JSON"), true)
+    assert.strictEqual(isReadableTextMime("application/pdf"), false)
+  })
+})

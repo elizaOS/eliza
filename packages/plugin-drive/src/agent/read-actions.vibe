@@ -86,7 +86,8 @@ function parseCorpora(value: string | undefined): DriveListFilter["corpora"] {
   return value === "user" || value === "drive" || value === "allDrives" ? value : undefined
 }
 
-function isReadableTextMime(mimeType: string): boolean {
+export function isReadableTextMime(rawMimeType: string): boolean {
+  const mimeType = rawMimeType.split(";")[0]?.trim().toLowerCase() ?? ""
   return mimeType.startsWith("text/")
     || mimeType === "application/json"
     || mimeType === "application/xml"
