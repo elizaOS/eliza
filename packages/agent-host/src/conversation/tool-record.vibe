@@ -330,7 +330,7 @@ function scrubValue(value: RecordedValue, text: string, notice: string): Recorde
 export function toolRecordHolds(stored: unknown, text: string): boolean {
   const decoded = decodeRecord(stored)
   if (decoded._tag !== "Some") return false
-  if (decoded.value.steps.some(({ args }) => (storedArgs(args) ?? []).some(([name, value]) => copies(name, text) || valueHolds(value, text)))) return true
+  if (decoded.value.steps.some(({ action, args }) => copies(action, text) || (storedArgs(args) ?? []).some(([name, value]) => copies(name, text) || valueHolds(value, text)))) return true
   return (decoded.value.transcript ?? []).some((exchange) =>
     (exchange.content !== null && copies(exchange.content, text))
     || exchange.toolCalls.some((call) => copies(call.id, text) || copies(call.name, text) || argsHold(call.arguments, text))
@@ -356,7 +356,7 @@ export function scrubToolRecord(stored: unknown, text: string, notice: string): 
   }))
   return {
     steps: decoded.value.steps.map(({ action, args, outcome }) => ({
-      action,
+      action: withoutCopies(action, text, notice),
       args: (storedArgs(args) ?? []).map(([key, value]): RecordedArgument => [withoutCopies(key, text, notice), scrubValue(value, text, notice)]),
       outcome,
     })),
