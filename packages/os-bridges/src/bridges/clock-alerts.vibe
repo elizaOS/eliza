@@ -1,6 +1,6 @@
 // spec/clock/index.md, "Story: Hear and prioritize ringing alerts"; spec/os/android/bridge.md, "Story: Report a device change only as Android confirmed it"
-import { decoded, nativeCall, nativeReply, settled } from "./bridge.vibe"
-import type { ClockAlertsAccess, ClockAlertsClient, ClockAlertsPlugin, ClockAlertTap } from "./definitions/clock-alerts.ts"
+import { decoded, MalformedReply, nativeCall, nativeReply, settled } from "./bridge.vibe"
+import type { ClockAlertsAccess, ClockAlertsClient, ClockAlertsPlugin, ClockAlertsProjection, ClockAlertTap } from "./definitions/clock-alerts.ts"
 
 export type * from "./definitions/clock-alerts.ts"
 
@@ -33,9 +33,26 @@ effect function openAccess(name: string, plugin: ClockAlertsPlugin, access: Cloc
   return try nativeCall(name, "requestPermissions", () => plugin.requestPermissions({ permissions: ["notifications"] }))
 }
 
+function projectionAgrees(projection: ClockAlertsProjection): boolean {
+  const ids = projection.alerts.map((alert) => alert.id)
+  const remote = projection.alerts.map((alert) => alert.remoteId)
+  const known = projection.known.map((record) => `${record.kind}:${record.remoteId}`)
+  return new Set(ids).size === ids.length && new Set(remote).size === remote.length && new Set(known).size === known.length
+    && projection.known.every((record) => record.remoteId.trim() !== "")
+    && projection.alerts.every((alert) =>
+      Number.isSafeInteger(alert.id) && alert.remoteId.trim() !== "" && alert.title.trim() !== ""
+      && Number.isSafeInteger(alert.at) && alert.at >= 0
+      && (alert.kind === "timer" || (Number.isSafeInteger(alert.hour) && alert.hour >= 0 && alert.hour <= 23
+        && Number.isSafeInteger(alert.minute) && alert.minute >= 0 && alert.minute <= 59
+        && Number.isSafeInteger(alert.daysMask) && alert.daysMask >= 0 && alert.daysMask <= 127
+        && alert.zone.trim() !== "")))
+}
+
 export function clockAlertsClient(plugin: ClockAlertsPlugin = clockAlertsPlugin(), name = "ElizaClockAlerts"): ClockAlertsClient {
   return {
-    reconcile: (projection) => settled(nativeReply(name, "reconcile", Delivery, () => plugin.reconcile(projection))),
+    reconcile: (projection) => projectionAgrees(projection)
+      ? settled(nativeReply(name, "reconcile", Delivery, () => plugin.reconcile(projection)))
+      : Promise.reject(new MalformedReply({ plugin: name, method: "reconcile", issue: "The clock projection does not agree with itself" })),
     pendingTap: () => settled(pendingTap(name, plugin)),
     consumeTap: (token) => settled(nativeCall(name, "consumeTap", () => plugin.consumeTap({ token }))).then(() => undefined),
     openAccess: (access) => settled(openAccess(name, plugin, access)).then(() => undefined),

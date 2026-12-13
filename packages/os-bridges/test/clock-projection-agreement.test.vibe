@@ -1,0 +1,16 @@
+// spec/clock/index.md, "Story: Hear and prioritize ringing alerts"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { clockAlertsClient } from "../src/bridges/clock-alerts.vibe"
+
+it.effect("a projection naming one alert twice or an impossible hour never reaches the device (spec/clock/index.md, 'Story: Hear and prioritize ringing alerts')", () =>
+  effect {
+    let sent = 0
+    const client = clockAlertsClient({ reconcile: async () => { sent += 1; return { notificationsEnabled: true, exact: true } } } as never)
+    const alarm = { kind: "alarm", id: 1, remoteId: "a1", at: 1000, ringing: false, title: "Wake", vibrate: true, snoozed: false, hour: 7, minute: 0, daysMask: 62, zone: "Asia/Jakarta" }
+    const ok = try promise(() => client.reconcile({ alerts: [alarm], known: [{ kind: "alarm", remoteId: "a1" }], ready: true } as never))
+    assert.strictEqual(ok.exact, true)
+    const dup = try flip(tryPromise(() => client.reconcile({ alerts: [alarm, { ...alarm, id: 2 }], known: [], ready: true } as never)))
+    const hour = try flip(tryPromise(() => client.reconcile({ alerts: [{ ...alarm, hour: 24 }], known: [], ready: true } as never)))
+    assert.deepStrictEqual([dup.cause instanceof MalformedReply, hour.cause instanceof MalformedReply, sent], [true, true, 1])
+  })
