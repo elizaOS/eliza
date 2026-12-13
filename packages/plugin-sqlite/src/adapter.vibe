@@ -998,7 +998,11 @@ module node {
     }
 
     async getTasksByIds(taskIds: Core.UUID[]): Promise<Core.Task[]> {
-      return this.selectJsonByIds<Core.Task>("eliza_tasks", taskIds)
+      if (taskIds.length === 0) return []
+      return this.openDb()
+        .prepare(`SELECT data FROM eliza_tasks WHERE agent_id = ? AND id IN (${qMarks(taskIds.length)})`)
+        .all(this.agentId, ...taskIds)
+        .map((row) => decodeJson<Core.Task>(row.data))
     }
 
     async getTasksByName(name: string): Promise<Core.Task[]> {
