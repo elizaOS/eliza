@@ -7,4 +7,10 @@ it("a grapheme longer than the limit is cut at the limit and chunks stay within 
     const chunks = chunkTextOrThrow(family.repeat(4), 5)
     assert.isTrue(chunks.length > 1)
     assert.isTrue(chunks.every((chunk) => chunk.length <= 5))
+    assert.strictEqual(chunks.join(""), family.repeat(4))
+    for (const limit of [1, 3]) {
+      const small = chunkTextOrThrow(family.repeat(2), limit)
+      assert.isTrue(small.every((chunk) => chunk.length <= limit))
+      assert.strictEqual(small.join(""), family.repeat(2))
+    }
 })
