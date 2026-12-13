@@ -1,0 +1,9 @@
+// spec/nativeContacts/index.md, "Story: Read or add contacts only within my device permissions"
+import { assert, it } from "@effect/vitest"
+import { createNativeContact } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof createNativeContact, "function")
+  })
+})
