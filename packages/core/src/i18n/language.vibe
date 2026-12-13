@@ -23,7 +23,11 @@ const UI_LANGUAGE_BY_TAG = new Map<string, UiLanguage>([
 export function normalizeLanguage(input: unknown): UiLanguage {
   if (typeof input !== "string") return DEFAULT_UI_LANGUAGE
   const trimmed = input.trim()
-  return UI_LANGUAGE_BY_TAG.get(trimmed)
-    ?? UI_LANGUAGE_BY_TAG.get(trimmed.toLowerCase().split(/[-_]/u, 1)[0])
-    ?? DEFAULT_UI_LANGUAGE
+  const exact = UI_LANGUAGE_BY_TAG.get(trimmed)
+  if (exact !== undefined) return exact
+  const parts = trimmed.toLowerCase().split(/[-_]/u).filter(Boolean)
+  if (parts[0] === "zh") {
+    return parts.some((part) => part === "hant" || part === "tw" || part === "hk" || part === "mo") ? DEFAULT_UI_LANGUAGE : "zh-CN"
+  }
+  return UI_LANGUAGE_BY_TAG.get(parts[0] ?? "") ?? DEFAULT_UI_LANGUAGE
 }
