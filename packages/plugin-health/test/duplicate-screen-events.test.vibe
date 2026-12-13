@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { screenBreakdown } from "../src/signals.vibe"
+
+it.effect("a recorded screen event repeated counts once", effect () => {
+  const event = { subjectId: "owner", sourceId: "phone", fromMs: 1000, untilMs: 4000, foreground: true }
+  const breakdown = screenBreakdown("owner", { fromMs: 0, untilMs: 10000 }, [event, { ...event }] as never)
+  try Effect.try(() => {
+    assert.strictEqual(breakdown.signalCounts.ForegroundUse, 1)
+    assert.strictEqual(breakdown.activeMs, 3000)
+    assert.deepStrictEqual(breakdown.sources, ["phone"])
+  })
+})
