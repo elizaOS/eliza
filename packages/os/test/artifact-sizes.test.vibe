@@ -1,0 +1,10 @@
+// spec/os/image/signing.md, "The release record binds the target files, the signed outputs and the certificates by digest and carries no key material"
+import { assert, it } from "@effect/vitest"
+import { artifactSizeProblem } from "../src/image/signing-record.vibe"
+
+it("a zero-size artifact or unpaired payload digest is refused and sized artifacts are bound (spec/os/image/signing.md, 'The release record binds the target files, the signed outputs and the certificates by digest and carries no key material')", () => {
+    const record = { artifacts: { signedTargetFiles: { sizeBytes: 10 }, ota: { sizeBytes: 20, incrementalFrom: null } }, payload: { sha256: "a".repeat(64), sizeBytes: 5 } }
+    assert.strictEqual(artifactSizeProblem(record), undefined)
+    assert.isTrue(artifactSizeProblem({ ...record, artifacts: { ...record.artifacts, ota: { sizeBytes: 0, incrementalFrom: null } } }) !== undefined)
+    assert.isTrue(artifactSizeProblem({ ...record, payload: { sha256: "a".repeat(64) } }) !== undefined)
+})

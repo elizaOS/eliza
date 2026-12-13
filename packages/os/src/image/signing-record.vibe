@@ -248,6 +248,15 @@ export effect function qualificationGateProblems(review: GateReview) {
   return { problems, gates: gateOrder.map((name) => gateNames[name]) }
 }
 
+export function artifactSizeProblem(record: {
+  readonly artifacts: { readonly signedTargetFiles: { readonly sizeBytes?: number }; readonly ota: { readonly sizeBytes?: number; readonly incrementalFrom: { readonly sizeBytes?: number } | null } }
+  readonly payload: { readonly sha256?: string; readonly sizeBytes?: number }
+}): string | undefined {
+  const sizes = [record.artifacts.signedTargetFiles.sizeBytes, record.artifacts.ota.sizeBytes, record.artifacts.ota.incrementalFrom?.sizeBytes, record.payload.sizeBytes]
+  if (sizes.some((size) => size !== undefined && (!Number.isSafeInteger(size) || size <= 0))) return "The release record binds an artifact of no size"
+  return (record.payload.sha256 === undefined) === (record.payload.sizeBytes === undefined) ? undefined : "The release record binds a payload digest without its size, or a size without its digest"
+}
+
 function recordProblems(observed: ReleaseRecord, channel: ReleaseChannel, use: "history" | "release"): string[] {
   const problems = [...observed.problems]
   if (observed.product !== channel.product || observed.device !== channel.device || observed.channel !== channel.name) problems.push("The release belongs to another channel, product, or device")
@@ -273,6 +282,8 @@ function recordProblems(observed: ReleaseRecord, channel: ReleaseChannel, use: "
   }
   if (new Set(boot.rollbackIndexes.map((point) => point.location)).size !== boot.rollbackIndexes.length ||
       boot.rollbackIndexes.some((point) => point.index.length === 20 && point.index > "18446744073709551615")) problems.push("The release has invalid verified-boot rollback indexes")
+  const sizeProblem = artifactSizeProblem(observed)
+  if (sizeProblem !== undefined) problems.push(sizeProblem)
   const { ota } = observed.artifacts
   if ((ota.type === "incremental") !== (ota.incrementalFrom !== null)) problems.push("The OTA type and source target files disagree")
   if (observed.payload.metadata["post-build"] !== observed.build.fingerprint || observed.payload.metadata["post-timestamp"] !== observed.build.dateUtc) {
