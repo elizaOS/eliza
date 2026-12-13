@@ -1,0 +1,10 @@
+// spec/cloud/deployment.md, "Story: Answer only the deployment's own callers"
+import { assert, it } from "@effect/vitest"
+import { preflightProblem } from "../src/http/transport.vibe"
+
+it("a preflight for an unallowed method or header is refused and an allowed one is answered (spec/cloud/deployment.md, 'Story: Answer only the deployment's own callers')", () => {
+    assert.strictEqual(preflightProblem("POST", "content-type, authorization", ["GET", "POST"], ["content-type", "authorization"]), undefined)
+    assert.strictEqual(preflightProblem("GET", undefined, ["GET"], []), undefined)
+    assert.isTrue(preflightProblem("DELETE", undefined, ["GET", "POST"], []) !== undefined)
+    assert.isTrue(preflightProblem("POST", "x-evil", ["POST"], ["content-type"]) !== undefined)
+})

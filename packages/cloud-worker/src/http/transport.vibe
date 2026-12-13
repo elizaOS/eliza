@@ -46,6 +46,14 @@ function preflightHeaders(origin: string | undefined, settings: EnvironmentProfi
   return { ...cors, "access-control-allow-methods": allowedMethods.join(", "), "access-control-allow-headers": allowedRequestHeaders.join(", "), "access-control-max-age": "600" }
 }
 
+export function preflightProblem(method: string | undefined, headers: string | undefined, methods: readonly string[], allowedHeaders: readonly string[]): string | undefined {
+  if (method === undefined || !methods.includes(method)) return "the preflight names no allowed method"
+  if (headers === undefined) return undefined
+  const allowed = new Set(allowedHeaders.map((header) => header.toLowerCase()))
+  const named = headers.split(",").map((header) => header.trim().toLowerCase())
+  return named.some((header) => header === "" || !allowed.has(header)) ? "the preflight names a header that is not allowed" : undefined
+}
+
 function routeOffered(settings: EnvironmentProfile, route: Route): boolean {
   if (route.area === undefined) return true
   if (!routeOpen(settings.capabilities.map((offered) => capabilityOf[offered]), gateOf(route.area))) return false
@@ -197,7 +205,10 @@ export effect function respond(routes: ReadonlyArray<Route>, options: TransportO
   const given = request.headers["x-request-id"]
   const requestId = given !== undefined && requestIdPattern.test(given) ? given : newId()
   const origin = request.headers.origin
-  const response = request.method === "OPTIONS" && request.headers["access-control-request-method"] !== undefined
+  const preflight = request.method === "OPTIONS" && request.headers["access-control-request-method"] !== undefined
+  const response = preflight && preflightProblem(request.headers["access-control-request-method"], request.headers["access-control-request-headers"], allowedMethods, allowedRequestHeaders) !== undefined
+    ? HttpServerResponse.empty({ status: 403, headers: corsHeaders(origin, deployment.settings) })
+    : preflight
     ? HttpServerResponse.empty({ status: 204, headers: preflightHeaders(origin, deployment.settings) })
     : HttpServerResponse.setHeaders(
         dispatch(routes, options, requestId, now) catch effect (failure) => refusalResponse(failure.refusal, try Clock.currentTimeMillis),
