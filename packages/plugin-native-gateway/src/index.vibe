@@ -130,8 +130,21 @@ export effect function receiveGatewayEvent(input: unknown) {
   }
 }
 
+function namedGateways(reply: { readonly gateways: readonly { readonly stableId: string; readonly name: string }[]; readonly status: string }) {
+  return {
+    ...reply,
+    gateways: reply.gateways.map((gateway) => {
+      const name = [...gateway.name].map((character) => {
+        const code = character.charCodeAt(0)
+        return code < 32 || code === 127 ? " " : character
+      }).join("").replace(/\s+/gu, " ").trim()
+      return { ...gateway, name: name === "" ? gateway.stableId.trim() : name }
+    }),
+  }
+}
+
 export effect function discoverGateways(options?: GatewayDiscoveryOptions, port: GatewayPlugin = Gateway) {
-  return try nativeReply("Gateway", "startDiscovery", DiscoveryResultSchema, () => port.startDiscovery(options))
+  return namedGateways(try nativeReply("Gateway", "startDiscovery", DiscoveryResultSchema, () => port.startDiscovery(options)))
 }
 
 export effect function stopGatewayDiscovery(port: GatewayPlugin = Gateway) {
@@ -139,7 +152,7 @@ export effect function stopGatewayDiscovery(port: GatewayPlugin = Gateway) {
 }
 
 export effect function listDiscoveredGateways(port: GatewayPlugin = Gateway) {
-  return try nativeReply("Gateway", "getDiscoveredGateways", DiscoveryResultSchema, () => port.getDiscoveredGateways())
+  return namedGateways(try nativeReply("Gateway", "getDiscoveredGateways", DiscoveryResultSchema, () => port.getDiscoveredGateways()))
 }
 
 export effect function observeGatewayEvents(
