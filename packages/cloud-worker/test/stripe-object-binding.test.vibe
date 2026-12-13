@@ -1,0 +1,9 @@
+// spec/cloud/billing/subscriptionCommands.md, "Story: Change or cancel my plan without paying twice"
+import { assert, it } from "@effect/vitest"
+import { stripeObjectProblem } from "../src/providers/stripe.vibe"
+
+it("an answer naming another object or not showing it ended is refused and the ended object is read (spec/cloud/billing/subscriptionCommands.md, 'Story: Change or cancel my plan without paying twice')", () => {
+    assert.strictEqual(stripeObjectProblem({ id: "sub_1", status: "canceled" }, "sub_1", "canceled"), undefined)
+    assert.isTrue(stripeObjectProblem({ id: "sub_2", status: "canceled" }, "sub_1", "canceled") !== undefined)
+    assert.isTrue(stripeObjectProblem({ id: "cs_1", status: "open" }, "cs_1", "expired") !== undefined)
+})

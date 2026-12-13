@@ -297,8 +297,20 @@ export effect function findCheckoutSession(customerId: string, commandId: string
   return (try listCheckoutSessions(customerId, call)).find((session) => session.metadata?.commandId === commandId && session.customer === customerId)
 }
 
+export function stripeObjectProblem(
+  object: { readonly id: string; readonly status?: string | null },
+  expectedId: string,
+  endedStatus: string,
+): string | undefined {
+  if (object.id !== expectedId) return "the provider answer names another object"
+  return object.status === endedStatus ? undefined : "the provider answer does not show the object ended"
+}
+
 export effect function expireCheckoutSession(sessionId: string, mutation: StripeMutation): StripeCheckoutSession!StripeFailure!StripeContext {
-  return try read(StripeCheckoutSession, { method: "POST", path: `/v1/checkout/sessions/${id(sessionId)}/expire`, params: [], ...mutation })
+  const path = `/v1/checkout/sessions/${id(sessionId)}/expire`
+  const session = try read(StripeCheckoutSession, { method: "POST", path, params: [], ...mutation })
+  if (stripeObjectProblem(session, sessionId, "expired") !== undefined) throw new StripeInvalidResponse({ path, status: 200 })
+  return session
 }
 
 export effect function listSubscriptions(customerId: string, call: StripeRead): ReadonlyArray<StripeSubscription>!StripeFailure!StripeContext {
@@ -310,7 +322,10 @@ export effect function retrieveSubscription(subscriptionId: string, call: Stripe
 }
 
 export effect function cancelSubscriptionNow(subscriptionId: string, call: StripeRead): StripeSubscription!StripeFailure!StripeContext {
-  return try read(StripeSubscription, { method: "DELETE", path: `/v1/subscriptions/${id(subscriptionId)}`, params: [], timeout: call.timeout })
+  const path = `/v1/subscriptions/${id(subscriptionId)}`
+  const subscription = try read(StripeSubscription, { method: "DELETE", path, params: [], timeout: call.timeout })
+  if (stripeObjectProblem(subscription, subscriptionId, "canceled") !== undefined) throw new StripeInvalidResponse({ path, status: 200 })
+  return subscription
 }
 
 export schema StripePlanBinding {
