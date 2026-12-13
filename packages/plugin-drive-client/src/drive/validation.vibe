@@ -42,8 +42,8 @@ export function escapeDriveQueryLiteral(value: string): string {
 }
 
 const visibleDriveValue = (value: string | undefined): string | undefined => {
-  const clean = value?.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim()
-  return clean === undefined || clean === "" ? undefined : clean
+  const clean = value?.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff\u0600\u1160\u2800\u3164\uffa0\ufff9-\ufffb\u{e0000}-\u{e007f}]/gu, "").trim()
+  return clean === undefined || clean === "" ? undefined : value!.trim()
 }
 
 export function buildDriveQuery(filter: DriveListFilter): string {
