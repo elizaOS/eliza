@@ -288,10 +288,22 @@ effect function lockedConfiguration(): string!(ProviderMissing | ProviderFailed)
   return configuration.id
 }
 
+export function portalReturnProblem(value: string): string | undefined {
+  if (/[\s\u0000-\u001f\u007f\\]/.test(value)) return "the portal return address is not written whole"
+  try {
+    const url = new URL(value)
+    if (url.protocol !== "https:" || url.username !== "" || url.password !== "" || url.hash !== "" || url.port === "0") return "the portal return is not at a public https address"
+    return url.hostname === "" ? "the portal return is not at a public https address" : undefined
+  } catch {
+    return "the portal return is not at a public https address"
+  }
+}
+
 effect function openPortal(organizationId: string): { readonly url: string }!(StoreFailure | RowCorrupt | ProviderMissing | ProviderFailed | Refused)!(Store | Deployment | HttpClient.HttpClient) {
   const subscription = try pinned(organizationId)
   if (!portalAllowed(subscription, true)) throw refused("BillingStateConflict")
   const deployment = try Deployment
+  if (portalReturnProblem(deployment.settings.web) !== undefined) throw new ProviderFailed({ path: "/v1/billing_portal/sessions", status: 200 })
   const configuration = try lockedConfiguration()
   const session = try provider({
     method: "POST",
