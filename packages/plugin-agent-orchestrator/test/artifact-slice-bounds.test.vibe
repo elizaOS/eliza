@@ -5,8 +5,14 @@ import { readOutputArtifactSlice, storeOutputArtifact } from "../src/optimizatio
 it.effect("a stored artifact slices by whole readable lines", effect () => {
   const artifact = storeOutputArtifact("a\nb\nc")
   const slice = readOutputArtifactSlice(artifact.ref, Number.NaN, Number.NaN)
+  const past = readOutputArtifactSlice(artifact.ref, Number.POSITIVE_INFINITY, 200)
+  const before = readOutputArtifactSlice(artifact.ref, Number.NEGATIVE_INFINITY, 200)
   try Effect.try(() => {
     assert.strictEqual(slice.text, "a\nb\nc")
     assert.strictEqual(slice.nextOffset, 3)
+    assert.strictEqual(past.text, "")
+    assert.strictEqual(past.nextOffset, 3)
+    assert.strictEqual(before.text, "a\nb\nc")
+    assert.strictEqual(before.nextOffset, 3)
   })
 })
