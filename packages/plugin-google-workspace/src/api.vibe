@@ -117,12 +117,17 @@ export effect function queryWorkspace(
   )
 }
 
+function pathSegment(value: string): string {
+  const trimmed = value.trim()
+  return trimmed === "." || trimmed === ".." ? trimmed.replaceAll(".", "%2E") : encodeURIComponent(trimmed)
+}
+
 export effect function gmailReadMessage(
   principal: WorkspacePrincipal,
   messageId: string,
   endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
 ) {
-  const url = `${endpoints.gmailBaseUrl}/gmail/v1/users/me/messages/${encodeURIComponent(messageId)}`
+  const url = `${endpoints.gmailBaseUrl}/gmail/v1/users/me/messages/${pathSegment(messageId)}`
   return try authorizedWorkspaceRequest(principal, ["GmailRead"], "gmail", (token) =>
     googleAuthorized(HttpClientRequest.get(url), token).pipe(HttpClientRequest.acceptJson),
   )
@@ -186,7 +191,7 @@ export effect function calendarCreateEvent(
   event: CalendarEventCreateInput,
   endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
 ) {
-  const url = `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events`
+  const url = `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${pathSegment(calendarId)}/events`
   const payload = {
     summary: event.summary,
     ...(event.description === undefined ? {} : { description: event.description }),
@@ -240,7 +245,7 @@ export effect function driveReadFile(
   fileId: string,
   endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
 ) {
-  const url = `${endpoints.driveBaseUrl}/drive/v3/files/${encodeURIComponent(fileId)}`
+  const url = `${endpoints.driveBaseUrl}/drive/v3/files/${pathSegment(fileId)}`
   return try authorizedWorkspaceRequest(principal, ["DriveRead"], "drive", (token) =>
     googleAuthorized(HttpClientRequest.get(url, { urlParams: { alt: "media" } }), token),
     true,
