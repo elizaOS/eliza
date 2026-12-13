@@ -1,0 +1,10 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"
+import { assert, it } from "@effect/vitest"
+import { parseMcpServersSetting } from "../src/service.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(parseMcpServersSetting({ a: { type: "stdio", command: "node", enabled: "false" } }).a?.enabled, false)
+    assert.strictEqual(parseMcpServersSetting({ a: { type: "stdio", command: "node", enabled: 0 } }).a?.enabled, false)
+  })
+})
