@@ -807,6 +807,13 @@ export function cloneModelRequestGraph<T>(value: T): T {
   const seen = new WeakMap<object, unknown>()
   const clone = (candidate: unknown): unknown => {
     if (candidate === null || typeof candidate !== "object") return candidate
+    if (
+      ArrayBuffer.isView(candidate)
+      || candidate instanceof ArrayBuffer
+      || BufferUtils.isBuffer(candidate)
+    ) {
+      return candidate
+    }
     const existing = seen.get(candidate)
     if (existing !== undefined) return existing
     if (Array.isArray(candidate)) {
@@ -1304,7 +1311,7 @@ effect function prepareModelParams(run: DispatchRun, attempt: Attempt) {
 }
 
 effect function substituteSecretsFor(session: SecretSwapSession, value: unknown, promptOnly: boolean) {
-  if (!promptOnly) return try substituteSecretsInValue(session, value, { authoredFields: ["tools", "responseSchema"], conversationFields: ["messages", "prompt", "system", "promptSegments"] })
+  if (!promptOnly) return try substituteSecretsInValue(session, value, { authoredFields: ["tools", "responseSchema", "questions"], conversationFields: ["messages", "prompt", "system", "promptSegments", "state"] })
   if (!isPlainObject(value)) return value
   if (typeof value.prompt === "string") {
     value.prompt = try substituteSecretText(session, value.prompt)
