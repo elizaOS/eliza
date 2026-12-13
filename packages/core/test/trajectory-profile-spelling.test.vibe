@@ -1,0 +1,8 @@
+// spec/core/trajectories.md, "Trajectory persistence follows the existing precedence order"
+import { assert, it } from "@effect/vitest"
+import { resolveTrajectoryGate } from "../src/runtime/trajectory-gate.vibe"
+
+it("a production profile written padded and an enabled logging switch are read (spec/core/trajectories.md, 'Trajectory persistence follows the existing precedence order')", () => {
+    assert.deepStrictEqual(resolveTrajectoryGate({ NODE_ENV: " Production " }), { enabled: false, reason: "production-opt-in" })
+    assert.deepStrictEqual(resolveTrajectoryGate({ ELIZA_TRAJECTORY_LOGGING: "enabled" }), { enabled: true, reason: "explicit-logging" })
+})
