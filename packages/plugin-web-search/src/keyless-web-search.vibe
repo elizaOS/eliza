@@ -368,7 +368,15 @@ module node {
     if (options.fullContent !== undefined && typeof options.fullContent !== "boolean") {
       throw new Error("Boolean full content policy required")
     }
-    const distinctCount = new Set(urls).size
+    const distinctCount = new Set(urls.map((value) => {
+      try {
+        const parsed = new URL(value)
+        parsed.hash = ""
+        return parsed.href
+      } catch {
+        return value
+      }
+    })).size
     if (urls.length < 1 || urls.length > 2 || distinctCount !== urls.length) {
       throw new Error("One or two distinct public article URLs are required")
     }

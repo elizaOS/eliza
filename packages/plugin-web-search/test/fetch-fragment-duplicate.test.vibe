@@ -1,0 +1,23 @@
+// spec/webSearch/edge.md, "Public article fetch validates canonical public URLs and batch bounds before dispatch"
+import { assert, it } from "@effect/vitest"
+import { fetchKeylessWebTransport } from "../src/keyless-web-search.vibe"
+
+it.effect("one article under two fragments is not fetched twice", effect () => {
+  let dispatched = 0
+  const fetchImpl = async () => { dispatched += 1; throw new Error("must not dispatch") }
+  const refused = try tryPromise(async () => {
+    try {
+      await fetchKeylessWebTransport(
+        ["https://example.com/a#one", "https://example.com/a#two"],
+        { fetchImpl: fetchImpl as never },
+      )
+      return "dispatched"
+    } catch {
+      return "refused"
+    }
+  })
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(dispatched, 0)
+  })
+})
