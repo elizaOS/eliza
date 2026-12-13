@@ -7,5 +7,7 @@ it.effect("regression", effect () => {
     assert.strictEqual(safariActionIdOf(" action-1 "), "action-1")
     assert.strictEqual(safariActionIdOf("\u200b"), undefined)
     assert.strictEqual(safariActionIdOf("   "), undefined)
+    assert.strictEqual(safariActionIdOf("\u3164"), undefined)
+    assert.strictEqual(safariActionIdOf("\u200baction-1\u200b"), "action-1")
   })
 })
