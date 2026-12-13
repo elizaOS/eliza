@@ -1,0 +1,11 @@
+// spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"
+import { assert, it } from "@effect/vitest"
+import { inferenceCache } from "../src/services/inference-cache.vibe"
+
+it("a blank deployment or policy and a padded token open no cache (spec/cloud/deployment.md, 'Story: Serve the deployment from a Worker')", () => {
+    const env = { INFERENCE_CACHE_URL: "https://cache.example.com", INFERENCE_CACHE_TOKEN: "token-1" }
+    assert.isTrue(inferenceCache(env, "production", "policy-1") !== undefined)
+    assert.strictEqual(inferenceCache(env, "  ", "policy-1"), undefined)
+    assert.strictEqual(inferenceCache(env, "production", ""), undefined)
+    assert.strictEqual(inferenceCache({ ...env, INFERENCE_CACHE_TOKEN: " token-1 " }, "production", "policy-1"), undefined)
+})
