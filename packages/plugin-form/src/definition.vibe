@@ -88,6 +88,7 @@ effect function collectControls(
   out: NormalizedFormField[],
   seen: Set<string>,
 ): void!InvalidFormDefinition {
+  const siblingNames = new Set(controls.map((control) => splitPathParts(control.name).join(".")))
   for (const control of controls) {
     const rawParts = splitPathParts(control.name)
     const segments = [...prefix, ...rawParts]
@@ -98,7 +99,10 @@ effect function collectControls(
     seen.add(path)
     const normalizedDeps: string[] = [...parentDeps]
     for (const dep of control.dependsOn ?? []) {
-      const depPath = try normalizeControlPath([dep])
+      const plain = dep.trim()
+      const depPath = prefix.length > 0 && siblingNames.has(plain)
+        ? try normalizeControlPath([...prefix, plain])
+        : try normalizeControlPath([dep])
       if (!normalizedDeps.includes(depPath)) normalizedDeps.push(depPath)
     }
     if (control.children !== undefined && control.children.length > 0) {

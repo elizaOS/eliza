@@ -1,0 +1,20 @@
+// spec/form/index.md, "Composite controls normalize nested field paths and require an acyclic dependency graph"
+import { assert, it } from "@effect/vitest"
+import { resolveFormDefinition } from "../src/definition.vibe"
+
+it.effect('Resolve a composite child dependency naming a sibling field (spec/form/index.md, Composite controls normalize nested field paths)', effect () => {
+  const resolved = try resolveFormDefinition({
+    formId: "intake",
+    controls: [
+      { name: "country" },
+      { name: "address", children: [
+        { name: "zip", dependsOn: ["city", "country"] },
+        { name: "city" },
+      ] },
+    ],
+  })
+  try Effect.try(() => {
+    assert.deepStrictEqual(resolved.fieldMap.get("address.zip")?.dependsOn, ["address.city", "country"])
+    assert.ok(resolved.order.indexOf("address.city") < resolved.order.indexOf("address.zip"))
+  })
+})
