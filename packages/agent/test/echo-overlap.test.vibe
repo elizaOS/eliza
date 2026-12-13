@@ -1,0 +1,11 @@
+// spec/agent/voice/session.md, "Filler, sound annotations and the assistant's own echo are never a turn"
+import { assert, it } from "@effect/vitest"
+import { overlapPercent } from "../src/voice/echo-filter.ts"
+
+it("an overlap past the words heard, below none, or not finite reads within bounds (spec/agent/voice/session.md, 'Filler, sound annotations and the assistant's own echo are never a turn')", () => {
+    assert.strictEqual(overlapPercent(1, 4), 25)
+    assert.strictEqual(overlapPercent(5, 4), 100)
+    assert.strictEqual(overlapPercent(-1, 4), 0)
+    assert.strictEqual(overlapPercent(Number.NaN, 4), 0)
+    assert.strictEqual(overlapPercent(1, 0), 0)
+})
