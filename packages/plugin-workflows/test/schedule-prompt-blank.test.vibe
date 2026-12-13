@@ -1,0 +1,13 @@
+// spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"
+import { assert, it } from "@effect/vitest"
+import { schedulePrompt } from "../src/automations.vibe"
+
+it.effect("no prompt is scheduled with a blank name or instruction", effect () => {
+  const refused = try schedulePrompt({} as never, {
+    name: "   ", instructions: "", cron: "0 9 * * *", timeZone: "UTC", deliveryConversationId: "room-1",
+  } as never)
+  try Effect.try(() => {
+    assert.strictEqual(refused.kind, "refused")
+    assert.strictEqual(refused.kind === "refused" ? refused.code : "", "AUTOMATION_NOT_CREATED")
+  })
+})

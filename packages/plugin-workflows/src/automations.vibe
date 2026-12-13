@@ -246,6 +246,9 @@ function sameSchedule(saved: SavedTrigger, current: SavedTrigger): boolean {
 }
 
 export effect function schedulePrompt(runtime: IAgentRuntime, draft: PromptDraft): ScheduledPrompt!! {
+  if (draft.name.trim() === "" || draft.instructions.trim() === "" || draft.timeZone.trim() === "") {
+    return { kind: "refused", code: "AUTOMATION_NOT_CREATED", text: "The scheduled prompt was not created: its name, instructions, and time zone must each name something. Nothing was created." }
+  }
   const prompts = promptsOf(runtime)
   if (prompts === undefined) return { kind: "refused", code: "AUTOMATION_UNAVAILABLE", text: "Scheduled prompts are unavailable on this agent. Nothing was created." }
   const expression = draft.cron.trim().replace(/\s+/g, " ")
@@ -253,7 +256,7 @@ export effect function schedulePrompt(runtime: IAgentRuntime, draft: PromptDraft
     return { kind: "refused", code: "AUTOMATION_SCHEDULE_INVALID", text: `“${draft.cron}” is not a five-field cron expression (minute hour day-of-month month day-of-week). Nothing was created.` }
   }
   const written = (tryPromise(() => prompts.create({
-    displayName: draft.name, instructions: draft.instructions, timezone: draft.timeZone, timing: { kind: "cron", expression },
+    displayName: draft.name.trim(), instructions: draft.instructions.trim(), timezone: draft.timeZone.trim(), timing: { kind: "cron", expression },
     deliveryConversationId: draft.deliveryConversationId,
     ...(draft.program === undefined ? {} : { program: draft.program }),
   })) catch () => undefined)
