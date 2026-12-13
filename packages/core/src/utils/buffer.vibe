@@ -105,6 +105,7 @@ export function isBuffer(obj: unknown): obj is BufferLike {
 }
 
 export function alloc(size: number): BufferLike {
+  if (!Number.isSafeInteger(size) || size < 0) throw new RangeError("buffer size must be a non-negative safe integer")
   return new Uint8Array(size)
 }
 

@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { alloc } from "../src/utils/buffer.vibe"
+
+it.effect("a fractional or unreadable buffer size is refused, not rounded (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(alloc(3).length, 3)
+    assert.throws(() => alloc(1.5))
+    assert.throws(() => alloc(Number.NaN))
+    assert.throws(() => alloc(-1))
+  })
