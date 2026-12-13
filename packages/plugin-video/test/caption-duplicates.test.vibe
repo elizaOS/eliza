@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeCaptionText } from "../src/index.vibe"
+
+it.effect("a rolling caption line repeated across cues is kept once", effect () => {
+  const vtt = ["WEBVTT", "", "00:00:01.000 --> 00:00:02.000", "Hello there", "", "00:00:02.000 --> 00:00:03.000", "Hello there", "", "00:00:03.000 --> 00:00:04.000", "General Kenobi", ""].join("\n")
+  try Effect.try(() => assert.strictEqual(normalizeCaptionText(vtt), "Hello there General Kenobi"))
+})
