@@ -1,0 +1,11 @@
+// spec/os/agentService/channel.md, "Story: Ask the agent only on the routes my app allows"
+import { assert, it } from "@effect/vitest"
+import { agentClient } from "../src/bridges/agent.vibe"
+
+it("a negative epoch, an impossible status and a blank call id are malformed replies (spec/os/agentService/channel.md, 'Story: Ask the agent only on the routes my app allows')", async () => {
+    const plugin = { getStatus: async () => ({ available: true, state: "running", epoch: -1, requestBodyLimit: 10 }), request: async () => ({ status: 99, data: null }), requestStream: async () => ({ id: "  " }) }
+    const client = agentClient(plugin as never)
+    await assert.rejects(client.getStatus())
+    await assert.rejects(client.request({} as never))
+    await assert.rejects(client.requestStream({} as never))
+})
