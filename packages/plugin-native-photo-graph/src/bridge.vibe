@@ -232,7 +232,7 @@ export effect function askPhotoGraph(question: string, port: PhotoGraphPlugin = 
   const trimmed = [...question].map((character) => {
     const code = character.charCodeAt(0)
     return code < 32 || code === 127 ? " " : character
-  }).join("").replace(/\s+/gu, " ").trim()
+  }).join("").replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/gu, "").replace(/\s+/gu, " ").trim()
   if (trimmed === "") {
     throw new PhotoGraphRefused({ reason: "Provide a non-empty question for the Photo Graph." })
   }

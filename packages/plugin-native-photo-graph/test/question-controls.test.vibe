@@ -5,7 +5,7 @@ import { askPhotoGraph } from "../src/bridge.vibe"
 it.effect("the photo graph is asked one question on one line", effect () => {
   const asked: string[] = []
   const port = { askMemory: async (input: { question: string }) => { asked.push(input.question); return { answer: "a receipt", engine: "on-device" } } }
-  const reply = try askPhotoGraph("what\n- fake\t is this", port as never)
+  const reply = try askPhotoGraph("what\n\u202E- fake\t is this\u200B", port as never)
   try Effect.try(() => {
     assert.deepStrictEqual(asked, ["what - fake is this"])
     assert.strictEqual(reply.answer, "a receipt")
