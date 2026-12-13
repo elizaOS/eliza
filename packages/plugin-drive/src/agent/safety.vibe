@@ -19,7 +19,8 @@ export function utf8ByteLength(text: string): number {
   return encoder.encode(text).length
 }
 
-export function truncateUtf8(text: string, maxBytes = DRIVE_MAX_TEXT_BYTES): { readonly text: string; readonly truncated: boolean } {
+export function truncateUtf8(text: string, rawMaxBytes = DRIVE_MAX_TEXT_BYTES): { readonly text: string; readonly truncated: boolean } {
+  const maxBytes = Number.isFinite(rawMaxBytes) ? Math.floor(rawMaxBytes) : DRIVE_MAX_TEXT_BYTES
   if (maxBytes <= 0) return { text: "", truncated: text.length > 0 }
   const bytes = encoder.encode(text)
   if (bytes.length <= maxBytes) return { text, truncated: false }
