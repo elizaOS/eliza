@@ -144,7 +144,7 @@ function applied(change: Change, saves: Saves): boolean {
   return current !== undefined && JSON.stringify(current) === JSON.stringify(change.result)
 }
 
-function savedPlaceReceipt(
+export function savedPlaceReceipt(
   kind: "save" | "remove",
   commit: string,
   id: string,
@@ -240,7 +240,7 @@ export function agentSaves(store: AgentSavedPlaceStore) {
       const commit = mutationId()
       const next: Saves = { ...saves, savedPlaces: saves.savedPlaces.filter((saved) => saved.id !== cleanId) }
       if (!(try store.write(ownerEntityId.trim(), revision, JSON.stringify(next)))) continue
-      return { removed, receipt: savedPlaceReceipt("remove", commit, id, null, committedAt) }
+      return { removed, receipt: savedPlaceReceipt("remove", commit, cleanId, null, committedAt) }
     }
     throw storage("Saved-place persistence remained contended.")
   }

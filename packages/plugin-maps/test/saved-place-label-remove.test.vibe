@@ -1,9 +1,11 @@
 // spec/maps/savedPlaces.md, "A save under a known key repeats its first outcome, and only a new change writes"
 import { assert, it } from "@effect/vitest"
-import { agentSaves } from "../src/saves.vibe"
+import { savedPlaceReceipt } from "../src/saves.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof agentSaves, "function")
+    const receipt = savedPlaceReceipt("remove", "commit-1", "abc", null, "2026-01-01T00:00:00.000Z")
+    assert.strictEqual(receipt.resource.id, "abc")
+    assert.strictEqual(receipt.operation, "maps.saved-place.remove")
   })
 })
