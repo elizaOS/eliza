@@ -4,8 +4,13 @@ import { chunkText } from "../src/retrieval.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    const chunks = chunkText("doc-1", "alpha beta gamma", { maxChars: Number.NaN, overlapChars: Number.POSITIVE_INFINITY })
-    assert.strictEqual(chunks.length, 1)
-    assert.strictEqual(chunks[0]?.text, "alpha beta gamma")
+    const doc = "alpha beta gamma delta ".repeat(80)
+    const chunks = chunkText("doc-1", doc, { maxChars: Number.NaN, overlapChars: Number.POSITIVE_INFINITY })
+    const fallback = chunkText("doc-1", doc)
+    assert.isTrue(chunks.length > 1)
+    assert.isTrue(chunks.every((chunk) => chunk.text.length <= 600))
+    assert.deepStrictEqual(chunks.map((chunk) => chunk.text), fallback.map((chunk) => chunk.text))
+    const huge = chunkText("doc-1", doc, { maxChars: 1e308 })
+    assert.strictEqual(huge.length, 1)
   })
 })
