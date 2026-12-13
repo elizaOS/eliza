@@ -1,0 +1,485 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"; spec/core/authorization.md, "Trusted ownership and deliberate grants determine resolved roles"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  authorizeManageServerDestination,
+  ChannelType,
+  ElizaError,
+  type IAgentRuntime,
+  type MessageConnectorManageServerDestination,
+  type Room,
+  ServiceType,
+  type UUID,
+  type World,
+} from "../src/index.vibe"
+
+const AGENT_ID = "00000000-0000-0000-0000-000000000001" as UUID
+const OTHER_AGENT_ID = "00000000-0000-0000-0000-000000000099" as UUID
+const WORLD_ID = "00000000-0000-0000-0000-000000000010" as UUID
+const OTHER_WORLD_ID = "00000000-0000-0000-0000-000000000011" as UUID
+const MESSAGE_SERVER_ID = "00000000-0000-0000-0000-000000000020" as UUID
+const ROOM_ID = "00000000-0000-0000-0000-000000000030" as UUID
+const SECOND_ROOM_ID = "00000000-0000-0000-0000-000000000031" as UUID
+const ADMIN_ENTITY_ID = "00000000-0000-0000-0000-000000000040" as UUID
+const OWNER_ENTITY_ID = "00000000-0000-0000-0000-000000000041" as UUID
+const USER_ENTITY_ID = "00000000-0000-0000-0000-000000000042" as UUID
+
+function makeDestination(
+  overrides: Partial<MessageConnectorManageServerDestination> = {},
+): MessageConnectorManageServerDestination {
+  return {
+    source: "discord",
+    accountId: "acct-main",
+    serverId: "guild-1",
+    messageServerId: MESSAGE_SERVER_ID,
+    destinationWorldId: WORLD_ID,
+    target: {
+      source: "discord",
+      accountId: "acct-main",
+      serverId: "guild-1",
+      channelId: "chan-1",
+    },
+    ...overrides,
+  }
+}
+
+function makeWorld(overrides: Partial<World> = {}): World {
+  return {
+    id: WORLD_ID,
+    agentId: AGENT_ID,
+    messageServerId: MESSAGE_SERVER_ID,
+    metadata: {
+      roles: {
+        [ADMIN_ENTITY_ID]: "ADMIN",
+        [OWNER_ENTITY_ID]: "OWNER",
+        [USER_ENTITY_ID]: "MEMBER",
+      },
+      roleSources: {
+        [ADMIN_ENTITY_ID]: "manual",
+        [OWNER_ENTITY_ID]: "manual",
+        [USER_ENTITY_ID]: "manual",
+      },
+    },
+    ...overrides,
+  }
+}
+
+function makeRoom(overrides: Partial<Room> = {}): Room {
+  return {
+    id: ROOM_ID,
+    agentId: AGENT_ID,
+    worldId: WORLD_ID,
+    source: "discord",
+    type: ChannelType.GROUP,
+    serverId: "guild-1",
+    messageServerId: MESSAGE_SERVER_ID,
+    ...overrides,
+  }
+}
+
+interface MockRuntimeOptions {
+  agentId?: UUID
+  world?: World | null
+  rooms?: Room[]
+  participantRooms?: Record<string, UUID[]>
+  verifiedCluster?: UUID[]
+  onGetWorld?: () => void
+  onGetRooms?: () => void
+  onGetRoomsForParticipant?: () => void
+}
+
+function makeRuntime(options: MockRuntimeOptions = {}): {
+  runtime: IAgentRuntime
+  getWorldCalls: () => number
+  getRoomsForParticipantCalls: () => number
+} {
+  let worldCalls = 0
+  let participantCalls = 0
+  const agentId = "agentId" in options ? options.agentId : AGENT_ID
+  const world = "world" in options ? options.world : makeWorld()
+  const rooms = options.rooms ?? [makeRoom()]
+  const participantRooms = options.participantRooms ?? {
+    [AGENT_ID]: [ROOM_ID],
+    [ADMIN_ENTITY_ID]: [ROOM_ID],
+    [OWNER_ENTITY_ID]: [ROOM_ID],
+    [USER_ENTITY_ID]: [ROOM_ID],
+  }
+  const verifiedCluster = options.verifiedCluster
+
+  const runtime = {
+    agentId,
+    getSetting: () => null,
+    reportError: () => {},
+    getWorld: async () => {
+      worldCalls += 1
+      options.onGetWorld?.()
+      return world
+    },
+    getRooms: async () => {
+      options.onGetRooms?.()
+      return rooms
+    },
+    getRoomsForParticipant: async (entityId: UUID) => {
+      participantCalls += 1
+      options.onGetRoomsForParticipant?.()
+      return participantRooms[entityId] ?? []
+    },
+    getEntityById: async () => null,
+    getRelationships: async () => [],
+    getService: (serviceType: string) => {
+      if (serviceType === ServiceType.PRINCIPAL && verifiedCluster) {
+        return {
+          getCluster: async (_agentId: UUID, requestedId: UUID) => ({
+            agentId,
+            canonicalPrincipalId: verifiedCluster[0] ?? requestedId,
+            principalIds: verifiedCluster,
+            generation: 1,
+          }),
+          resolveCanonicalPrincipal: async (_agentId: UUID, requestedId: UUID) => ({
+            agentId,
+            requestedPrincipalId: requestedId,
+            canonicalPrincipalId: verifiedCluster[0] ?? requestedId,
+            generation: 1,
+          }),
+          evaluateOwnerBinding: async () => ({
+            decision: "unbound",
+          }),
+        }
+      }
+      return null
+    },
+  } as unknown as IAgentRuntime
+
+  return {
+    runtime,
+    getWorldCalls: () => worldCalls,
+    getRoomsForParticipantCalls: () => participantCalls,
+  }
+}
+
+async function expectElizaErrorCode(
+  action: () => Promise<unknown>,
+  expectedCode: string,
+): Promise<ElizaError> {
+  try {
+    await action()
+  } catch (error) {
+    assert.instanceOf(error, ElizaError)
+    assert.strictEqual(error.code, expectedCode)
+    return error
+  }
+  assert.fail(`Expected ElizaError(${expectedCode})`)
+}
+
+describe('authorizeManageServerDestination fail-closed binding and cluster role resolution (spec/core/messaging.md, "Story: Dispatch through a selected connector account"; spec/core/authorization.md, "Trusted ownership and deliberate grants determine resolved roles")', () => {
+  it("rejects undefined/blank/padded binding identifiers, mismatched world.id, invalid destination, and invalid requesterEntityId", async () => {
+    const unboundMessageServerRuntime = makeRuntime({
+      world: makeWorld({ messageServerId: undefined }),
+      rooms: [makeRoom({ messageServerId: undefined })],
+    })
+    await expectElizaErrorCode(
+      () =>
+        authorizeManageServerDestination(
+          unboundMessageServerRuntime.runtime,
+          ADMIN_ENTITY_ID,
+          makeDestination({ messageServerId: undefined as unknown as UUID }),
+        ),
+      "MANAGE_SERVER_DESTINATION_UNBOUND",
+    )
+    assert.strictEqual(unboundMessageServerRuntime.getWorldCalls(), 0)
+
+    const emptyServerIdRuntime = makeRuntime({
+      rooms: [makeRoom({ serverId: "" })],
+    })
+    await expectElizaErrorCode(
+      () =>
+        authorizeManageServerDestination(
+          emptyServerIdRuntime.runtime,
+          ADMIN_ENTITY_ID,
+          makeDestination({ serverId: "", target: { source: "discord", accountId: "acct-main", serverId: "" } }),
+        ),
+      "MANAGE_SERVER_DESTINATION_UNBOUND",
+    )
+    assert.strictEqual(emptyServerIdRuntime.getWorldCalls(), 0)
+
+    const undefinedServerIdRuntime = makeRuntime({
+      rooms: [makeRoom({ serverId: undefined })],
+    })
+    await expectElizaErrorCode(
+      () =>
+        authorizeManageServerDestination(
+          undefinedServerIdRuntime.runtime,
+          ADMIN_ENTITY_ID,
+          makeDestination({ serverId: undefined as unknown as string }),
+        ),
+      "MANAGE_SERVER_DESTINATION_UNBOUND",
+    )
+
+    const paddedFields: Array<Partial<MessageConnectorManageServerDestination>> = [
+      { source: " discord " },
+      { accountId: "   " },
+      { accountId: " acct-main" },
+      { serverId: "guild-1 " },
+      { messageServerId: ` ${MESSAGE_SERVER_ID}` as UUID },
+      { destinationWorldId: `${WORLD_ID} ` as UUID },
+    ]
+    for (const override of paddedFields) {
+      const env = makeRuntime()
+      await expectElizaErrorCode(
+        () => authorizeManageServerDestination(env.runtime, ADMIN_ENTITY_ID, makeDestination(override)),
+        "MANAGE_SERVER_DESTINATION_UNBOUND",
+      )
+      assert.strictEqual(env.getWorldCalls(), 0)
+    }
+
+    const nullDestinationEnv = makeRuntime()
+    await expectElizaErrorCode(
+      () =>
+        authorizeManageServerDestination(
+          nullDestinationEnv.runtime,
+          ADMIN_ENTITY_ID,
+          null as unknown as MessageConnectorManageServerDestination,
+        ),
+      "MANAGE_SERVER_DESTINATION_UNBOUND",
+    )
+    assert.strictEqual(nullDestinationEnv.getWorldCalls(), 0)
+
+    const wrongWorldIdEnv = makeRuntime({
+      world: makeWorld({ id: OTHER_WORLD_ID }),
+      rooms: [makeRoom({ worldId: OTHER_WORLD_ID })],
+    })
+    await expectElizaErrorCode(
+      () => authorizeManageServerDestination(wrongWorldIdEnv.runtime, ADMIN_ENTITY_ID, makeDestination()),
+      "MANAGE_SERVER_DESTINATION_UNBOUND",
+    )
+
+    const badAgentIdEnv = makeRuntime({
+      agentId: "" as UUID,
+      world: makeWorld({ agentId: "" as UUID }),
+      rooms: [makeRoom({ agentId: "" as UUID })],
+    })
+    await expectElizaErrorCode(
+      () => authorizeManageServerDestination(badAgentIdEnv.runtime, ADMIN_ENTITY_ID, makeDestination()),
+      "MANAGE_SERVER_DESTINATION_UNBOUND",
+    )
+
+    const badRequesterEnv = makeRuntime({
+      participantRooms: {
+        [AGENT_ID]: [ROOM_ID],
+        "": [ROOM_ID],
+      },
+      world: makeWorld({
+        metadata: {
+          roles: { "": "OWNER" },
+          roleSources: { "": "manual" },
+        },
+      }),
+    })
+    await expectElizaErrorCode(
+      () => authorizeManageServerDestination(badRequesterEnv.runtime, "" as UUID, makeDestination()),
+      "MANAGE_SERVER_DESTINATION_NOT_AUTHORIZED",
+    )
+    assert.strictEqual(badRequesterEnv.getRoomsForParticipantCalls(), 0)
+  })
+
+  it("rejects mismatched or prototype-spoofed target bindings and excludes cross-agent or invalid-id rooms", async () => {
+    const inheritedTarget = Object.create({
+      source: "discord",
+      accountId: "acct-main",
+      serverId: "guild-1",
+    }) as MessageConnectorManageServerDestination["target"]
+
+    const invalidTargets: Array<MessageConnectorManageServerDestination["target"]> = [
+      undefined as unknown as MessageConnectorManageServerDestination["target"],
+      null as unknown as MessageConnectorManageServerDestination["target"],
+      [] as unknown as MessageConnectorManageServerDestination["target"],
+      { source: "slack", accountId: "acct-main", serverId: "guild-1" },
+      { source: "discord", accountId: "acct-other", serverId: "guild-1" },
+      { source: "discord", accountId: "", serverId: "guild-1" },
+      { source: "discord", accountId: "acct-main", serverId: "guild-other" },
+      { source: "discord", accountId: "acct-main", serverId: "" },
+      inheritedTarget,
+    ]
+
+    for (const target of invalidTargets) {
+      const env = makeRuntime()
+      await expectElizaErrorCode(
+        () => authorizeManageServerDestination(env.runtime, ADMIN_ENTITY_ID, makeDestination({ target })),
+        "MANAGE_SERVER_DESTINATION_UNBOUND",
+      )
+      assert.strictEqual(env.getWorldCalls(), 0)
+    }
+
+    const crossAgentRoomEnv = makeRuntime({
+      rooms: [makeRoom({ agentId: OTHER_AGENT_ID })],
+    })
+    await expectElizaErrorCode(
+      () => authorizeManageServerDestination(crossAgentRoomEnv.runtime, ADMIN_ENTITY_ID, makeDestination()),
+      "MANAGE_SERVER_DESTINATION_UNBOUND",
+    )
+
+    const malformedRoomAgentEnv = makeRuntime({
+      rooms: [makeRoom({ agentId: "" as UUID })],
+    })
+    await expectElizaErrorCode(
+      () => authorizeManageServerDestination(malformedRoomAgentEnv.runtime, ADMIN_ENTITY_ID, makeDestination()),
+      "MANAGE_SERVER_DESTINATION_UNBOUND",
+    )
+
+    const blankRoomIdEnv = makeRuntime({
+      rooms: [makeRoom({ id: "" as UUID }), makeRoom({ id: ` ${ROOM_ID}` as UUID })],
+      participantRooms: {
+        [AGENT_ID]: ["" as UUID, ` ${ROOM_ID}` as UUID],
+        [ADMIN_ENTITY_ID]: ["" as UUID, ` ${ROOM_ID}` as UUID],
+      },
+    })
+    await expectElizaErrorCode(
+      () => authorizeManageServerDestination(blankRoomIdEnv.runtime, ADMIN_ENTITY_ID, makeDestination()),
+      "MANAGE_SERVER_DESTINATION_UNBOUND",
+    )
+  })
+
+  it("snapshots destination and target once to block TOCTOU mutation and double-read getter tampering", async () => {
+    const postCheckTarget = {
+      source: "discord",
+      accountId: "acct-main",
+      serverId: "guild-1",
+      channelId: "chan-1",
+    }
+    const postCheckDestination = makeDestination({ target: postCheckTarget })
+    const postCheckEnv = makeRuntime({
+      onGetRoomsForParticipant: () => {
+        postCheckDestination.serverId = "guild-hijacked"
+        postCheckDestination.accountId = "acct-hijacked"
+        postCheckTarget.serverId = "guild-hijacked"
+        postCheckTarget.accountId = "acct-hijacked"
+      },
+    })
+    const postCheckAuthorized = await authorizeManageServerDestination(
+      postCheckEnv.runtime,
+      ADMIN_ENTITY_ID,
+      postCheckDestination,
+    )
+    assert.strictEqual(postCheckAuthorized.serverId, "guild-1")
+    assert.strictEqual(postCheckAuthorized.accountId, "acct-main")
+    assert.strictEqual(postCheckAuthorized.target.serverId, "guild-1")
+    assert.strictEqual(postCheckAuthorized.target.accountId, "acct-main")
+    assert.notStrictEqual(postCheckAuthorized.target, postCheckTarget)
+
+    const mutableTarget = {
+      source: "discord",
+      accountId: "acct-main",
+      serverId: "guild-1",
+      channelId: "chan-1",
+    }
+    const mutableDestination = makeDestination({ target: mutableTarget })
+    const env = makeRuntime({
+      onGetWorld: () => {
+        mutableDestination.serverId = "guild-evil"
+        mutableDestination.accountId = "acct-evil"
+        mutableTarget.serverId = "guild-evil"
+        mutableTarget.accountId = "acct-evil"
+      },
+      onGetRooms: () => {
+        mutableDestination.source = "telegram"
+        mutableTarget.source = "telegram"
+      },
+    })
+
+    const authorized = await authorizeManageServerDestination(env.runtime, ADMIN_ENTITY_ID, mutableDestination)
+    assert.strictEqual(authorized.source, "discord")
+    assert.strictEqual(authorized.accountId, "acct-main")
+    assert.strictEqual(authorized.serverId, "guild-1")
+    assert.strictEqual(authorized.target.source, "discord")
+    assert.strictEqual(authorized.target.accountId, "acct-main")
+    assert.strictEqual(authorized.target.serverId, "guild-1")
+    assert.notStrictEqual(authorized.target, mutableTarget)
+
+    let serverIdReads = 0
+    let targetReads = 0
+    const getterDestination = {
+      source: "discord",
+      accountId: "acct-main",
+      messageServerId: MESSAGE_SERVER_ID,
+      destinationWorldId: WORLD_ID,
+      get serverId() {
+        serverIdReads += 1
+        return serverIdReads === 1 ? "guild-1" : "guild-hijacked"
+      },
+      get target() {
+        targetReads += 1
+        return {
+          source: "discord",
+          accountId: "acct-main",
+          serverId: "guild-1",
+        }
+      },
+    } as unknown as MessageConnectorManageServerDestination
+
+    const getterEnv = makeRuntime()
+    const getterAuthorized = await authorizeManageServerDestination(
+      getterEnv.runtime,
+      ADMIN_ENTITY_ID,
+      getterDestination,
+    )
+    assert.strictEqual(serverIdReads, 1)
+    assert.strictEqual(targetReads, 1)
+    assert.strictEqual(getterAuthorized.serverId, "guild-1")
+  })
+
+  it("preserves OWNER over ADMIN across verified identity clusters and keeps valid controls green", async () => {
+    const clusterEnv = makeRuntime({
+      rooms: [makeRoom({ id: ROOM_ID }), makeRoom({ id: SECOND_ROOM_ID })],
+      participantRooms: {
+        [AGENT_ID]: [ROOM_ID, SECOND_ROOM_ID],
+        [ADMIN_ENTITY_ID]: [ROOM_ID],
+        [OWNER_ENTITY_ID]: [SECOND_ROOM_ID],
+      },
+      verifiedCluster: [ADMIN_ENTITY_ID, OWNER_ENTITY_ID],
+    })
+
+    const ownerAuth = await authorizeManageServerDestination(
+      clusterEnv.runtime,
+      ADMIN_ENTITY_ID,
+      makeDestination(),
+    )
+    assert.strictEqual(ownerAuth.role, "OWNER")
+    assert.strictEqual(ownerAuth.requesterEntityId, ADMIN_ENTITY_ID)
+    assert.strictEqual(ownerAuth.authorizedEntityId, OWNER_ENTITY_ID)
+    assert.deepStrictEqual(ownerAuth.bindingRoomIds, [SECOND_ROOM_ID])
+
+    const ownerWithoutRoomEnv = makeRuntime({
+      rooms: [makeRoom({ id: ROOM_ID, agentId: undefined })],
+      participantRooms: {
+        [AGENT_ID]: [ROOM_ID],
+        [ADMIN_ENTITY_ID]: [ROOM_ID],
+        [OWNER_ENTITY_ID]: [],
+      },
+      verifiedCluster: [ADMIN_ENTITY_ID, OWNER_ENTITY_ID],
+    })
+    const adminAuth = await authorizeManageServerDestination(
+      ownerWithoutRoomEnv.runtime,
+      ADMIN_ENTITY_ID,
+      makeDestination({ target: { source: "discord" } }),
+    )
+    assert.strictEqual(adminAuth.role, "ADMIN")
+    assert.strictEqual(adminAuth.authorizedEntityId, ADMIN_ENTITY_ID)
+    assert.deepStrictEqual(adminAuth.bindingRoomIds, [ROOM_ID])
+
+    const userEnv = makeRuntime()
+    await expectElizaErrorCode(
+      () => authorizeManageServerDestination(userEnv.runtime, USER_ENTITY_ID, makeDestination()),
+      "MANAGE_SERVER_DESTINATION_NOT_AUTHORIZED",
+    )
+
+    const unsharedEnv = makeRuntime({
+      participantRooms: {
+        [AGENT_ID]: [ROOM_ID],
+        [ADMIN_ENTITY_ID]: [SECOND_ROOM_ID],
+      },
+    })
+    await expectElizaErrorCode(
+      () => authorizeManageServerDestination(unsharedEnv.runtime, ADMIN_ENTITY_ID, makeDestination()),
+      "MANAGE_SERVER_DESTINATION_NOT_AUTHORIZED",
+    )
+  })
+})

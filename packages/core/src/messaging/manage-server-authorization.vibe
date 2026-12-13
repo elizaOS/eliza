@@ -3,17 +3,30 @@ import { foreign, promised, type Foreign } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
 import { getVerifiedRelatedEntityIds, invalidateRelatedEntityIds } from "../identity-clusters.vibe"
 import { hasAtLeastRole, type RolesWorldMetadata, resolveEntityRole } from "../roles.vibe"
+import type { TargetInfo } from "../types/messaging.vibe"
 import type { UUID } from "../types/primitives.vibe"
 import type {
   IAgentRuntime,
   MessageConnectorManageServerAuthorization,
   MessageConnectorManageServerDestination,
 } from "../types/runtime.vibe"
+import { isObjectRecord } from "../utils/type-guards.vibe"
+
+interface DestinationDenialContext {
+  source?: unknown
+  accountId?: unknown
+  serverId?: unknown
+  destinationWorldId?: unknown
+}
+
+function isCanonicalId(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.trim() === value
+}
 
 function denial(
   code: string,
   message: string,
-  destination: MessageConnectorManageServerDestination,
+  destination: DestinationDenialContext,
 ): ElizaError {
   return new ElizaError(message, {
     code,
@@ -26,80 +39,224 @@ function denial(
   })
 }
 
+function snapshotDestination(
+  raw: unknown,
+):
+  | { ok: true; destination: MessageConnectorManageServerDestination }
+  | { ok: false; context: DestinationDenialContext } {
+  if (!isObjectRecord(raw)) {
+    return { ok: false, context: {} }
+  }
+  const source = raw.source
+  const accountId = raw.accountId
+  const serverId = raw.serverId
+  const messageServerId = raw.messageServerId
+  const destinationWorldId = raw.destinationWorldId
+  const rawTarget = raw.target
+  const context: DestinationDenialContext = {
+    source,
+    accountId,
+    serverId,
+    destinationWorldId,
+  }
+
+  if (
+    !isCanonicalId(source)
+    || !isCanonicalId(accountId)
+    || !isCanonicalId(serverId)
+    || !isCanonicalId(messageServerId)
+    || !isCanonicalId(destinationWorldId)
+    || !isObjectRecord(rawTarget)
+  ) {
+    return { ok: false, context }
+  }
+
+  const targetSnapshot = { ...rawTarget }
+  const targetSource = targetSnapshot.source
+  const targetServerId = targetSnapshot.serverId
+  const targetAccountId = targetSnapshot.accountId
+  if (
+    targetSource !== source
+    || (targetServerId !== undefined && targetServerId !== serverId)
+    || (targetAccountId !== undefined && targetAccountId !== accountId)
+  ) {
+    return { ok: false, context }
+  }
+
+  return {
+    ok: true,
+    destination: {
+      source,
+      accountId,
+      serverId,
+      messageServerId: messageServerId as UUID,
+      destinationWorldId: destinationWorldId as UUID,
+      target: targetSnapshot as unknown as TargetInfo,
+    },
+  }
+}
+
 effect function authorizeManageServerDestination(
   runtime: IAgentRuntime,
   requesterEntityId: UUID,
   destination: MessageConnectorManageServerDestination,
 ): MessageConnectorManageServerAuthorization!(ElizaError | Foreign) {
-  const world = try foreign(() => runtime.getWorld(destination.destinationWorldId))
+  const snapshot = snapshotDestination(destination)
+  const agentId = runtime.agentId
+  if (!snapshot.ok || !isCanonicalId(agentId)) {
+    throw denial(
+      "MANAGE_SERVER_DESTINATION_UNBOUND",
+      "The requested server is not bound to a durable world for this agent.",
+      snapshot.ok ? snapshot.destination : snapshot.context,
+    )
+  }
+  const boundDestination = snapshot.destination
+
+  const world = try foreign(() => runtime.getWorld(boundDestination.destinationWorldId))
   if (
-    !world
-    || world.agentId !== runtime.agentId
-    || world.messageServerId !== destination.messageServerId
+    !isObjectRecord(world)
+    || world.id !== boundDestination.destinationWorldId
+    || world.agentId !== agentId
+    || world.messageServerId !== boundDestination.messageServerId
   ) {
     throw denial(
       "MANAGE_SERVER_DESTINATION_UNBOUND",
       "The requested server is not bound to a durable world for this agent.",
-      destination,
+      boundDestination,
     )
   }
-  const serverRooms = (try foreign(() => runtime.getRooms(world.id))).filter(
-    (room) =>
-      room.worldId === world.id
-      && room.source === destination.source
-      && room.serverId === destination.serverId
-      && room.messageServerId === destination.messageServerId,
-  )
-  if (serverRooms.length === 0) {
+
+  const rawRooms = try foreign(() => runtime.getRooms(boundDestination.destinationWorldId))
+  const destinationRoomIds = new Set<UUID>()
+  if (Array.isArray(rawRooms)) {
+    for (let index = 0; index < rawRooms.length; index += 1) {
+      const room = rawRooms[index]
+      if (!isObjectRecord(room)) continue
+      const roomId = room.id
+      const roomAgentId = room.agentId
+      if (
+        !isCanonicalId(roomId)
+        || room.worldId !== boundDestination.destinationWorldId
+        || (roomAgentId !== undefined && roomAgentId !== agentId)
+        || room.source !== boundDestination.source
+        || room.serverId !== boundDestination.serverId
+        || room.messageServerId !== boundDestination.messageServerId
+      ) {
+        continue
+      }
+      destinationRoomIds.add(roomId as UUID)
+    }
+  }
+  if (destinationRoomIds.size === 0) {
     throw denial(
       "MANAGE_SERVER_DESTINATION_UNBOUND",
       "The requested server has no exact persisted room binding.",
-      destination,
+      boundDestination,
+    )
+  }
+
+  if (!isCanonicalId(requesterEntityId)) {
+    throw denial(
+      "MANAGE_SERVER_DESTINATION_NOT_AUTHORIZED",
+      "The verified requester is not an ADMIN or OWNER member of the requested server world.",
+      boundDestination,
     )
   }
 
   invalidateRelatedEntityIds(runtime, requesterEntityId)
-  const requesterEntityIds = try getVerifiedRelatedEntityIds(runtime, requesterEntityId)
+  const rawRequesterEntityIds = try getVerifiedRelatedEntityIds(runtime, requesterEntityId)
+  const requesterEntityIds: UUID[] = []
+  const seenRequesterEntityIds = new Set<string>()
+  if (Array.isArray(rawRequesterEntityIds)) {
+    for (let index = 0; index < rawRequesterEntityIds.length; index += 1) {
+      const id = rawRequesterEntityIds[index]
+      if (!isCanonicalId(id) || seenRequesterEntityIds.has(id)) continue
+      seenRequesterEntityIds.add(id)
+      requesterEntityIds.push(id as UUID)
+    }
+  }
+  if (!seenRequesterEntityIds.has(requesterEntityId)) {
+    throw denial(
+      "MANAGE_SERVER_DESTINATION_NOT_AUTHORIZED",
+      "The verified requester is not an ADMIN or OWNER member of the requested server world.",
+      boundDestination,
+    )
+  }
+
   const [requesterRoomLists, agentRoomIds] = try.all [
     forEach(
       requesterEntityIds,
       (entityId) => foreign(() => runtime.getRoomsForParticipant(entityId)),
       { concurrency: "unbounded" },
     ),
-    foreign(() => runtime.getRoomsForParticipant(runtime.agentId)),
+    foreign(() => runtime.getRoomsForParticipant(agentId)),
   ]
-  const agentRooms = new Set(agentRoomIds)
-  const destinationRoomIds = new Set(serverRooms.map((room) => room.id))
+  const agentRooms = new Set<UUID>()
+  if (Array.isArray(agentRoomIds)) {
+    for (let index = 0; index < agentRoomIds.length; index += 1) {
+      const roomId = agentRoomIds[index]
+      if (isCanonicalId(roomId)) agentRooms.add(roomId as UUID)
+    }
+  }
 
+  const rawWorldMetadata = world.metadata
+  const worldMetadata = isObjectRecord(rawWorldMetadata)
+    ? (rawWorldMetadata as RolesWorldMetadata)
+    : undefined
+  let adminAuthorization: MessageConnectorManageServerAuthorization | undefined
   for (let index = 0; index < requesterEntityIds.length; index += 1) {
     const entityId = requesterEntityIds[index]
     if (!entityId) continue
-    const sharedDestinationRoomIds = Array.from(
-      new Set(requesterRoomLists[index] ?? []),
-    ).filter(
-      (roomId) => agentRooms.has(roomId) && destinationRoomIds.has(roomId),
-    )
+    const memberRoomIds = requesterRoomLists[index]
+    if (!Array.isArray(memberRoomIds)) continue
+    const sharedDestinationRoomIds: UUID[] = []
+    const seenRoomIds = new Set<string>()
+    for (let roomIndex = 0; roomIndex < memberRoomIds.length; roomIndex += 1) {
+      const roomId = memberRoomIds[roomIndex]
+      if (
+        !isCanonicalId(roomId)
+        || seenRoomIds.has(roomId)
+        || !agentRooms.has(roomId as UUID)
+        || !destinationRoomIds.has(roomId as UUID)
+      ) {
+        continue
+      }
+      seenRoomIds.add(roomId)
+      sharedDestinationRoomIds.push(roomId as UUID)
+    }
     if (sharedDestinationRoomIds.length === 0) continue
     const role = try resolveEntityRole(
       runtime,
       world,
-      world.metadata as RolesWorldMetadata | undefined,
+      worldMetadata,
       entityId,
     )
     if (!hasAtLeastRole(role, "ADMIN")) continue
-    return {
-      ...destination,
+    const resolvedRole: "ADMIN" | "OWNER" = role === "OWNER" ? "OWNER" : "ADMIN"
+    const authorization: MessageConnectorManageServerAuthorization = {
+      ...boundDestination,
+      target: { ...boundDestination.target },
       requesterEntityId,
       authorizedEntityId: entityId,
-      role: role === "OWNER" ? "OWNER" : "ADMIN",
+      role: resolvedRole,
       bindingRoomIds: sharedDestinationRoomIds,
     }
+    if (resolvedRole === "OWNER") {
+      return authorization
+    }
+    if (!adminAuthorization) {
+      adminAuthorization = authorization
+    }
+  }
+
+  if (adminAuthorization) {
+    return adminAuthorization
   }
 
   throw denial(
     "MANAGE_SERVER_DESTINATION_NOT_AUTHORIZED",
     "The verified requester is not an ADMIN or OWNER member of the requested server world.",
-    destination,
+    boundDestination,
   )
 }
 
