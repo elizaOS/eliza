@@ -147,7 +147,12 @@ export effect function getStatus(port: WebsiteBlockerPlugin = WebsiteBlocker) {
   const inForce = activeWebsiteWindow(websiteWindow(status.endsAt), nowMs)
   const active = status.active && inForce
   const normalizedStatus = status.status === "active" && !active ? "inactive" : status.status
-  return { ...status, active, status: normalizedStatus }
+  const domains = (sites: readonly string[]) => [...new Set(sites.map(normalizeDomain))].filter((domain) => domain !== "")
+  return {
+    ...status, active, status: normalizedStatus,
+    websites: domains(status.websites), requestedWebsites: domains(status.requestedWebsites),
+    blockedWebsites: domains(status.blockedWebsites), allowedWebsites: domains(status.allowedWebsites),
+  }
 }
 
 export effect function applyWebsiteBlock(options: { domains: readonly string[]; durationMinutes?: number }, port: WebsiteBlockerPlugin = WebsiteBlocker) {
