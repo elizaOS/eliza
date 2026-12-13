@@ -1,0 +1,213 @@
+// spec/core/authorization.md, "Trusted ownership and deliberate grants determine resolved roles"
+import { assert, it } from "@effect/vitest"
+import { foreign, thrownValue } from "../src/edge.vibe"
+import { isElizaError } from "../src/errors.vibe"
+import { resolveOwnerEntityIdPromise } from "../src/owner-entity.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+const AGENT_ID = "11111111-1111-4111-8111-111111111111" as UUID
+const ROOM_BAD_WORLD = "22222222-2222-4222-8222-222222222222" as UUID
+const ROOM_NUM_WORLD = "33333333-3333-4333-8333-333333333333" as UUID
+const ROOM_INHERITED_WORLD = "44444444-4444-4444-8444-444444444444" as UUID
+const ROOM_VALID = "55555555-5555-4555-8555-555555555555" as UUID
+const WORLD_INHERITED_OWNER = "66666666-6666-4666-8666-666666666666" as UUID
+const WORLD_VALID = "77777777-7777-4777-8777-777777777777" as UUID
+const ATTACKER_OWNER_ID = "88888888-8888-4888-8888-888888888888" as UUID
+const LEGIT_OWNER_ID = "99999999-9999-4999-8999-999999999999" as UUID
+
+module ownerEntityMocks {
+  import type { UUID } from "../src/types/primitives.vibe"
+  import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+  export interface MockOwnerRuntimeConfig {
+    agentId: UUID
+    roomsResult: unknown
+    roomsById?: Record<string, unknown>
+    worldsById?: Record<string, unknown>
+    onGetRoom?: (roomId: unknown) => void
+    onGetWorld?: (worldId: unknown) => void
+  }
+
+  /** @throws {never} */
+  export function makeOwnerRuntime(config: MockOwnerRuntimeConfig): IAgentRuntime {
+    return ({
+      agentId: config.agentId,
+      getSetting: () => undefined,
+      getRoomsForParticipant: async () => config.roomsResult,
+      getRoom: async (roomId: unknown) => {
+        config.onGetRoom?.(roomId)
+        if (typeof roomId !== "string" || !config.roomsById) return null
+        return Object.hasOwn(config.roomsById, roomId) ? config.roomsById[roomId] : null
+      },
+      getWorld: async (worldId: unknown) => {
+        config.onGetWorld?.(worldId)
+        if (typeof worldId !== "string" || !config.worldsById) return null
+        return Object.hasOwn(config.worldsById, worldId) ? config.worldsById[worldId] : null
+      },
+    } as unknown) as IAgentRuntime
+  }
+
+  /** @throws {never} */
+  export function makeSparseMixedRoomList(validRoomId: UUID): unknown[] {
+    const list = new Array<unknown>(6)
+    list[0] = ""
+    list[1] = "   "
+    list[2] = null
+    list[3] = 42
+    list[5] = validRoomId
+    return list
+  }
+
+  /** @throws {never} */
+  export function makeInheritedMetadataWorld(worldId: UUID, ownerId: UUID): Record<string, unknown> {
+    const world = Object.create({
+      metadata: { ownership: { ownerId } },
+    }) as Record<string, unknown>
+    world.id = worldId
+    return world
+  }
+
+  /** @throws {never} */
+  export function makeInheritedOwnershipWorld(worldId: UUID, ownerId: UUID): Record<string, unknown> {
+    const metadata = Object.create({
+      ownership: { ownerId },
+    }) as Record<string, unknown>
+    return { id: worldId, metadata }
+  }
+
+  /** @throws {never} */
+  export function makeInheritedOwnerIdWorld(worldId: UUID, ownerId: UUID): Record<string, unknown> {
+    const ownership = Object.create({ ownerId }) as Record<string, unknown>
+    return { id: worldId, metadata: { ownership } }
+  }
+
+  /** @throws {never} */
+  export function makeNullProtoWorld(worldId: UUID, ownerId: UUID): Record<string, unknown> {
+    const ownership = Object.create(null) as Record<string, unknown>
+    ownership.ownerId = ownerId
+    const metadata = Object.create(null) as Record<string, unknown>
+    metadata.ownership = ownership
+    return { id: worldId, metadata }
+  }
+
+  /** @throws {never} */
+  export function makeInheritedWorldIdRoom(roomId: UUID, worldId: UUID): Record<string, unknown> {
+    const room = Object.create({ worldId }) as Record<string, unknown>
+    room.id = roomId
+    return room
+  }
+}
+import {
+  makeInheritedMetadataWorld,
+  makeInheritedOwnerIdWorld,
+  makeInheritedOwnershipWorld,
+  makeInheritedWorldIdRoom,
+  makeNullProtoWorld,
+  makeOwnerRuntime,
+  makeSparseMixedRoomList,
+} from ownerEntityMocks
+
+it.effect(
+  'resolveOwnerEntityId rejects non-array room lists and skips sparse, blank, or non-string room IDs (spec/core/authorization.md, "Trusted ownership and deliberate grants determine resolved roles")',
+  () => effect {
+    const stringCalls: unknown[] = []
+    const stringRuntime = makeOwnerRuntime({
+      agentId: AGENT_ID,
+      roomsResult: "room-1",
+      onGetRoom: (id) => {
+        stringCalls.push(id)
+      },
+    })
+    const stringExit = try Effect.exit(
+      foreign(() => resolveOwnerEntityIdPromise(stringRuntime)),
+    )
+    assert.strictEqual(Exit.isFailure(stringExit), true)
+    assert.strictEqual(stringCalls.length, 0)
+    if (Exit.isFailure(stringExit)) {
+      const err = thrownValue(Cause.squash(stringExit.cause))
+      assert.strictEqual(isElizaError(err), true)
+      if (isElizaError(err)) {
+        assert.strictEqual(err.code, "OWNER_ENTITY_LOOKUP_FAILED")
+        assert.strictEqual(err.context?.phase, "rooms")
+      }
+    }
+
+    const mixedCalls: unknown[] = []
+    const mixedRuntime = makeOwnerRuntime({
+      agentId: AGENT_ID,
+      roomsResult: makeSparseMixedRoomList(ROOM_VALID),
+      roomsById: {
+        [ROOM_VALID]: { id: ROOM_VALID, worldId: WORLD_VALID },
+      },
+      worldsById: {
+        [WORLD_VALID]: { id: WORLD_VALID, metadata: { ownership: { ownerId: LEGIT_OWNER_ID } } },
+      },
+      onGetRoom: (id) => {
+        mixedCalls.push(id)
+      },
+    })
+    const resolved = try foreign(() => resolveOwnerEntityIdPromise(mixedRuntime))
+    assert.strictEqual(resolved, LEGIT_OWNER_ID)
+    assert.deepStrictEqual(mixedCalls, [ROOM_VALID])
+  },
+)
+
+it.effect(
+  'resolveOwnerEntityId ignores prototype-inherited metadata, ownership, and ownerId properties while accepting plain and null-prototype records (spec/core/authorization.md, "Trusted ownership and deliberate grants determine resolved roles")',
+  () => effect {
+    const inheritedWorlds = [
+      makeInheritedMetadataWorld(WORLD_INHERITED_OWNER, ATTACKER_OWNER_ID),
+      makeInheritedOwnershipWorld(WORLD_INHERITED_OWNER, ATTACKER_OWNER_ID),
+      makeInheritedOwnerIdWorld(WORLD_INHERITED_OWNER, ATTACKER_OWNER_ID),
+    ]
+    for (const badWorld of inheritedWorlds) {
+      const runtime = makeOwnerRuntime({
+        agentId: AGENT_ID,
+        roomsResult: [ROOM_BAD_WORLD, ROOM_VALID],
+        roomsById: {
+          [ROOM_BAD_WORLD]: { id: ROOM_BAD_WORLD, worldId: WORLD_INHERITED_OWNER },
+          [ROOM_VALID]: { id: ROOM_VALID, worldId: WORLD_VALID },
+        },
+        worldsById: {
+          [WORLD_INHERITED_OWNER]: badWorld,
+          [WORLD_VALID]: makeNullProtoWorld(WORLD_VALID, LEGIT_OWNER_ID),
+        },
+      })
+      const ownerId = try foreign(() => resolveOwnerEntityIdPromise(runtime))
+      assert.strictEqual(ownerId, LEGIT_OWNER_ID)
+    }
+  },
+)
+
+it.effect(
+  'resolveOwnerEntityId ignores blank, non-string, and inherited room.worldId values without issuing bogus getWorld queries (spec/core/authorization.md, "Trusted ownership and deliberate grants determine resolved roles")',
+  () => effect {
+    const worldCalls: unknown[] = []
+    const runtime = makeOwnerRuntime({
+      agentId: AGENT_ID,
+      roomsResult: [ROOM_BAD_WORLD, ROOM_NUM_WORLD, ROOM_INHERITED_WORLD, ROOM_VALID],
+      roomsById: {
+        [ROOM_BAD_WORLD]: { id: ROOM_BAD_WORLD, worldId: "   " },
+        [ROOM_NUM_WORLD]: { id: ROOM_NUM_WORLD, worldId: 12345 },
+        [ROOM_INHERITED_WORLD]: makeInheritedWorldIdRoom(ROOM_INHERITED_WORLD, WORLD_INHERITED_OWNER),
+        [ROOM_VALID]: { id: ROOM_VALID, worldId: WORLD_VALID },
+      },
+      worldsById: {
+        [WORLD_INHERITED_OWNER]: {
+          id: WORLD_INHERITED_OWNER,
+          metadata: { ownership: { ownerId: ATTACKER_OWNER_ID } },
+        },
+        [WORLD_VALID]: {
+          id: WORLD_VALID,
+          metadata: { ownership: { ownerId: LEGIT_OWNER_ID } },
+        },
+      },
+      onGetWorld: (worldId) => {
+        worldCalls.push(worldId)
+      },
+    })
+    const ownerId = try foreign(() => resolveOwnerEntityIdPromise(runtime))
+    assert.strictEqual(ownerId, LEGIT_OWNER_ID)
+    assert.deepStrictEqual(worldCalls, [WORLD_VALID])
+  },
+)

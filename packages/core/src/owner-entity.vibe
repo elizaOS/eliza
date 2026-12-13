@@ -1,13 +1,25 @@
 // spec/core/authorization.md, "Trusted ownership and deliberate grants determine resolved roles"
 import { failingAs, type Foreign, foreign, promised, thrown, thrownValue } from "./edge.vibe"
-import { ElizaError } from "./errors.vibe"
+import { ElizaError, isElizaError } from "./errors.vibe"
 import { deterministicOwnerEntityId, hasConfiguredCanonicalOwner, resolveOwnerEntityIdOrDefault } from "./roles.vibe"
 import type { UUID } from "./types/primitives.vibe"
 import type { IAgentRuntime } from "./types/runtime.vibe"
+import { isObjectRecord, isPlainObject } from "./utils/type-guards.vibe"
 import { validateUuid } from "./utils/uuid.vibe"
 
-type WorldMetadataShape = {
-  ownership?: { ownerId?: string }
+function readOwnNonBlankString(target: unknown, key: string): string | null {
+  if (!isObjectRecord(target) || !Object.hasOwn(target, key)) return null
+  const value = target[key]
+  return typeof value === "string" && value.trim().length > 0 ? value : null
+}
+
+function readOwnWorldOwnerId(world: unknown): UUID | null {
+  if (!isObjectRecord(world) || !Object.hasOwn(world, "metadata")) return null
+  const metadata = world.metadata
+  if (!isPlainObject(metadata) || !Object.hasOwn(metadata, "ownership")) return null
+  const ownership = metadata.ownership
+  if (!isPlainObject(ownership) || !Object.hasOwn(ownership, "ownerId")) return null
+  return validateUuid(ownership.ownerId)
 }
 
 effect function resolveFallbackOwnerEntityId(runtime: Pick<IAgentRuntime, "agentId">) {
@@ -25,27 +37,45 @@ effect function resolveOwnerEntityId(runtime: IAgentRuntime) {
   let roomId: string | undefined
   let worldId: string | undefined
   const scan = effect {
-    const roomIds = try foreign(() => runtime.getRoomsForParticipant(runtime.agentId))
-    for (const candidateRoomId of roomIds) {
+    const rawRoomIds: unknown = try foreign(() => runtime.getRoomsForParticipant(runtime.agentId))
+    if (!Array.isArray(rawRoomIds)) {
+      throw new ElizaError("Owner identity lookup failed; restore storage access and retry.", {
+        code: "OWNER_ENTITY_LOOKUP_FAILED",
+        cause: new TypeError("Expected getRoomsForParticipant to return an array of room IDs"),
+        context: { agentId: runtime.agentId, phase, roomId, worldId },
+        severity: "ephemeral",
+      })
+    }
+    const seenRoomIds = new Set<string>()
+    for (let index = 0; index < rawRoomIds.length; index += 1) {
+      if (!Object.hasOwn(rawRoomIds, index)) continue
+      const candidateRoomId = rawRoomIds[index]
+      if (typeof candidateRoomId !== "string" || candidateRoomId.trim().length === 0) continue
+      if (seenRoomIds.has(candidateRoomId)) continue
+      seenRoomIds.add(candidateRoomId)
       phase = "room"
       roomId = candidateRoomId
       worldId = undefined
-      const room = try foreign(() => runtime.getRoom(candidateRoomId))
-      if (!room?.worldId) continue
+      const room = try foreign(() => runtime.getRoom(candidateRoomId as UUID))
+      const candidateWorldId = readOwnNonBlankString(room, "worldId")
+      if (!candidateWorldId) continue
       phase = "world"
-      worldId = room.worldId
-      const world = try foreign(() => runtime.getWorld(room.worldId as UUID))
-      const metadata = (world?.metadata ?? {}) as WorldMetadataShape
-      const candidateOwnerId = validateUuid(metadata.ownership?.ownerId)
+      worldId = candidateWorldId
+      const world = try foreign(() => runtime.getWorld(candidateWorldId as UUID))
+      const candidateOwnerId = readOwnWorldOwnerId(world)
       if (candidateOwnerId) return candidateOwnerId
     }
     return null
   }
   const worldOwnerId = try Effect.catchCause(scan, (cause): never!(Foreign | ElizaError)! => {
     if (Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause)
+    const squashed = thrownValue(Cause.squash(cause))
+    if (isElizaError(squashed) && squashed.code === "OWNER_ENTITY_LOOKUP_FAILED") {
+      return Effect.fail(squashed)
+    }
     return Effect.fail(new ElizaError("Owner identity lookup failed; restore storage access and retry.", {
       code: "OWNER_ENTITY_LOOKUP_FAILED",
-      cause: thrownValue(Cause.squash(cause)),
+      cause: squashed,
       context: { agentId: runtime.agentId, phase, roomId, worldId },
       severity: "ephemeral",
     }))
