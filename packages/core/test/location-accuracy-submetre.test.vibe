@@ -1,0 +1,9 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { formatLocationText } from "../src/utils/channel-utils.vibe"
+
+it.effect("a sub-metre accuracy is not reported as exact (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(formatLocationText({ latitude: 1, longitude: 2, accuracy: 0.4 }).includes("±<1m"), true)
+    assert.strictEqual(formatLocationText({ latitude: 1, longitude: 2, accuracy: 12 }).includes("±12m"), true)
+  })

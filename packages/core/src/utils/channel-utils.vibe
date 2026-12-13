@@ -340,7 +340,7 @@ function formatAccuracy(accuracy?: number): string {
   ) {
     return ""
   }
-  return ` ±${Math.round(accuracy)}m`
+  return accuracy > 0 && accuracy < 0.5 ? " ±<1m" : ` ±${Math.round(accuracy)}m`
 }
 
 function formatCoords(latitude: number, longitude: number): string {
