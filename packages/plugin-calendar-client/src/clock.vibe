@@ -113,11 +113,13 @@ export interface ZoneSources {
 }
 
 export function requestTimeZone(sources: ZoneSources): string {
-  return knownTimeZone(sources.explicit) ? sources.explicit : createTimeZone(sources)
+  const explicit = sources.explicit?.trim()
+  return knownTimeZone(explicit) ? explicit : createTimeZone(sources)
 }
 
 export function createTimeZone(sources: Omit<ZoneSources, "explicit">): string {
-  return knownTimeZone(sources.client) ? sources.client : sources.owner
+  const client = sources.client?.trim()
+  return knownTimeZone(client) ? client : sources.owner.trim()
 }
 
 export function displayWallTime(instant: string, timeZone: string): (ZonedDateParts & { readonly offsetMinutes: number }) | undefined {

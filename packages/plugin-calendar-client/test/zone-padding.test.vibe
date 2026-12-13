@@ -1,0 +1,11 @@
+// spec/calendar/readClock.md, "A request's zone is the stated zone, else the client's zone, else the owner's"
+import { assert, it } from "@effect/vitest"
+import { createTimeZone, requestTimeZone } from "../src/clock.vibe"
+
+it.effect("a stated zone named past padding is the request zone", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(requestTimeZone({ explicit: " Asia/Jakarta ", owner: "Europe/London" }), "Asia/Jakarta")
+    assert.strictEqual(createTimeZone({ client: " Asia/Jakarta ", owner: "Europe/London" }), "Asia/Jakarta")
+    assert.strictEqual(requestTimeZone({ explicit: "Nowhere/Special", owner: " Europe/London " }), "Europe/London")
+  })
+})
