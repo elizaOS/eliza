@@ -9,4 +9,7 @@ it("a cased currency and interval are read, and a negative amount is no amount (
     assert.strictEqual(observed.currency, "Usd")
     assert.strictEqual(observed.interval, "OneMonth")
     assert.strictEqual(providerPriceOf({ ...price, unit_amount: -5 } as never, product as never, { priceId: "price_1", productId: "prod_1" }).amountCents, -1)
+    const bare = providerPriceOf({ ...price, recurring: {} } as never, product as never, { priceId: "price_1", productId: "prod_1" })
+    assert.strictEqual(bare.interval, "OtherInterval")
+    assert.strictEqual(bare.usage, "Metered")
 })
