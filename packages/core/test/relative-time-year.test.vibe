@@ -1,0 +1,8 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { formatTimestamp } from "../src/utils/time-format.vibe"
+
+it.effect("a timestamp from another year names that year (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(formatTimestamp(0).includes("1970"), true)
+  })
