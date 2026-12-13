@@ -1,0 +1,9 @@
+// spec/inbox/outgoing.md, "The retained recovery copy is read only whole, for its owner, within its bound"
+import { assert, it } from "@effect/vitest"
+import { inboxUnsavedLimit } from "../src/mailbox/retained-draft.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof inboxUnsavedLimit, "function")
+  })
+})

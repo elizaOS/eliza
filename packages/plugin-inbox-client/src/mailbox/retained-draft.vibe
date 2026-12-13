@@ -35,6 +35,7 @@ export const inboxUnsavedLimit: number = retainedLimit
 export error RetainedNeedsRecovery
 
 export effect function readInboxUnsaved(raw: string, owner: string): InboxUnsaved!RetainedNeedsRecovery {
+  if (owner.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() === "") throw new RetainedNeedsRecovery()
   const bytes = utf8Length(raw)
   if (bytes > retainedLimit) throw new RetainedNeedsRecovery()
   const decoded = decodeRetained(raw)
