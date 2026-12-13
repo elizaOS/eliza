@@ -170,8 +170,8 @@ export function formatBoundedTranscriptWindow(
   let includedCount = 0
   let truncatedByChars = false
   for (const seg of slice) {
-    const speaker = seg.speakerLabel?.trim() || "Speaker"
-    const line = `[${formatMs(seg.startMs)}] ${speaker}: ${seg.text}`
+    const speaker = seg.speakerLabel?.replace(/\s+/g, " ").trim() || "Speaker"
+    const line = `[${formatMs(seg.startMs)}] ${speaker}: ${seg.text.replace(/\s+/g, " ").trim()}`
     const extra = lines.length > 0 ? line.length + 1 : line.length
     if (chars + extra > window.maxChars) {
       if (lines.length === 0) {
@@ -202,7 +202,7 @@ export function formatBoundedTranscriptWindow(
 }
 
 function formatMs(ms: number): string {
-  const safe = Math.max(0, Math.floor(ms / 1000))
+  const safe = Number.isFinite(ms) ? Math.max(0, Math.floor(ms / 1000)) : 0
   const mins = Math.floor(safe / 60)
   const secs = safe % 60
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`

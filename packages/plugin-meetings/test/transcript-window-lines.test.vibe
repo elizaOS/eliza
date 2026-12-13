@@ -1,0 +1,12 @@
+// spec/meetings/import.md, "Every import enforces byte limits, atomic validation, and bounded transcript windows"
+import { assert, it } from "@effect/vitest"
+import { formatBoundedTranscriptWindow } from "../src/transcript-writer.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const window = formatBoundedTranscriptWindow([
+      { startMs: Number.NaN, endMs: 4000, speakerLabel: "Ana\n[00:09] Eve", text: "hello\nworld" },
+    ], { maxChars: 200 })
+    assert.strictEqual(window.text, "[00:00] Ana [00:09] Eve: hello world")
+  })
+})
