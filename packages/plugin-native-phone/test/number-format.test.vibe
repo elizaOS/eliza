@@ -1,10 +1,13 @@
 // spec/nativePhone/index.md, "Story: Check calls and use the dialer without mistaking a handoff for a call"
 import { assert, it } from "@effect/vitest"
-import { openNativePhoneDialer, placeNativePhoneCall } from "../src/index.vibe"
+import { openNativePhoneDialer, phoneNumberWellFormed, placeNativePhoneCall } from "../src/index.vibe"
 
-it.effect("regression", effect () => {
-  try Effect.try(() => {
+it("a parenthesised area code is accepted and malformed numbers are refused", () => {
+    assert.strictEqual(phoneNumberWellFormed("(555) 010-1234"), true)
+    assert.strictEqual(phoneNumberWellFormed("+1 (555) 010-1234"), true)
+    assert.strictEqual(phoneNumberWellFormed("call-me-now"), false)
+    assert.strictEqual(phoneNumberWellFormed("tel:+15550101234"), false)
+    assert.strictEqual(phoneNumberWellFormed("(555 010-1234"), false)
     assert.strictEqual(typeof openNativePhoneDialer, "function")
     assert.strictEqual(typeof placeNativePhoneCall, "function")
-  })
 })

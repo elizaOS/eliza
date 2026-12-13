@@ -50,10 +50,10 @@ export effect function readNativePhoneStatus(
   return try authorizePhoneOperation(device, options, "PhoneStatus")
 }
 
-function phoneNumberWellFormed(number: string): boolean {
+export function phoneNumberWellFormed(number: string): boolean {
   const trimmed = number.trim()
   const digits = trimmed.replace(/\D/g, "")
-  return /^\+?[0-9][0-9 .()-]*$/.test(trimmed) && digits.length >= 3 && digits.length <= 15
+  return /^\+?\(?[0-9][0-9 .()-]*$/.test(trimmed) && digits.length >= 3 && digits.length <= 15 && (!trimmed.startsWith("(") || trimmed.includes(")"))
 }
 
 export effect function openNativePhoneDialer(
