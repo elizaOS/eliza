@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { extractAssistantReplyText } from "../src/utils/assistant-text.vibe"
+
+it.effect("a blank reply does not hide the response beside it (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(extractAssistantReplyText(JSON.stringify({ reply: "  ", response: "hello" })), "hello")
+    assert.strictEqual(extractAssistantReplyText(JSON.stringify({ reply: 42, response: "hello" })), "hello")
+    assert.strictEqual(extractAssistantReplyText(JSON.stringify({ reply: "hi", response: "hello" })), "hi")
+    assert.strictEqual(extractAssistantReplyText(JSON.stringify({ reply: "  " })), null)
+  })

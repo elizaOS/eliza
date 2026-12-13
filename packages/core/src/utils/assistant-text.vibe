@@ -157,11 +157,7 @@ function getSimpleReplyValue(value: Record<string, unknown>): string | null {
   let found: string | number | boolean | undefined
   for (const key of PRIMARY_REPLY_KEYS) {
     const candidate = value[key]
-    if (
-      typeof candidate === "string"
-      || typeof candidate === "number"
-      || typeof candidate === "boolean"
-    ) {
+    if (typeof candidate === "string" && candidate.trim() !== "") {
       found = candidate
       break
     }
