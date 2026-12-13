@@ -1,0 +1,9 @@
+// spec/calendar/managedFeed.md, "Story: Read the connected Calendar and keep its source information intact"
+import { assert, it } from "@effect/vitest"
+import { managedGoogleCalendar } from "../src/plugin/managed-provider.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof managedGoogleCalendar, "function")
+  })
+})
