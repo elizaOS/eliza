@@ -1,0 +1,20 @@
+import { assert, it } from "@effect/vitest"
+import { AppBlockSelectionRefused, unblockApps } from "../src/index.vibe"
+
+it.effect("an unblock reply that did not unblock is refused, a successful one returns", effect () => {
+  const status = {
+    status: "inactive", available: true, active: false, platform: "android", engine: "usage-stats-overlay",
+    capabilities: { canSelectApps: true, canBlockApps: true, canScheduleTimedBlocks: true, canUnblockEarly: true, requiresFamilyControls: false, requiresUsageAccess: true, requiresOverlay: true },
+    blockedCount: 0, blockedPackageNames: [], endsAt: null, permissionStatus: "granted", canRequest: false, canOpenSettings: false, settingsTarget: null,
+  }
+  let reply = { success: false, error: "still blocked" }
+  const port = { getStatus: async () => status, unblockApps: async () => reply }
+  const refused = unblockApps(port as never) catch (error) =>
+    error instanceof AppBlockSelectionRefused ? "refused" : "unexpected"
+  reply = { success: true, error: undefined as never }
+  const unblocked = try unblockApps(port as never)
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(unblocked.success, true)
+  })
+})

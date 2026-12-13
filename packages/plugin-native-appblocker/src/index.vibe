@@ -139,7 +139,9 @@ export effect function unblockApps(port: AppBlockerPlugin = AppBlocker) {
   if (!hasAppBlockGrant(engine, grant) || (status.active && !status.capabilities.canUnblockEarly)) {
     throw new AppBlockSelectionRefused()
   }
-  return try nativeReply("ElizaAppBlocker", "unblockApps", UnblockResult, () => port.unblockApps())
+  const reply = try nativeReply("ElizaAppBlocker", "unblockApps", UnblockResult, () => port.unblockApps())
+  if (!reply.success) throw new AppBlockSelectionRefused()
+  return reply
 }
 
 export effect function selectApps(port: AppBlockerPlugin = AppBlocker) {
