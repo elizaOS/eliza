@@ -9,5 +9,6 @@ it.effect("a shared note is headed by its title on one readable line", effect ()
       { title: "Trip notes", text: "Trip notes\n\nPack." },
     )
     assert.strictEqual(noteShareText({ title: "\u200b", body: "Pack." } as never).title, "Note")
+    assert.strictEqual(noteShareText({ title: "\u2066Note\u2069", body: "Pack." } as never).title, "Note")
   })
 })

@@ -245,7 +245,7 @@ function stringField(data: JsonObject, key: string): string {
 
 export function noteShareText(note: StickyNote): NoteShareText {
   const readable = note.title
-    .replace(/[\u0000-\u001f\u007f\u00ad\u200b-\u200f\u202a-\u202e\u2060\ufeff]+/gu, " ")
+    .replace(/[\u0000-\u001f\u007f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]+/gu, " ")
     .replace(/\s+/gu, " ")
     .trim()
   const title = readable === "" ? "Note" : readable
