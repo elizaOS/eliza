@@ -9,5 +9,8 @@ it.effect("a quota error whose cause chain loops still answers", effect () => {
     first.cause = second
     assert.strictEqual(isQuotaError(first), false)
     assert.strictEqual(isQuotaError({ cause: { name: "QuotaExceededError" } }), true)
+    let deep: { cause?: unknown } = { name: "QuotaExceededError" } as never
+    for (let i = 0; i < 5000; i += 1) deep = { cause: deep }
+    assert.strictEqual(isQuotaError(deep), true)
   })
 })
