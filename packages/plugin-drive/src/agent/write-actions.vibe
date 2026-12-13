@@ -19,7 +19,22 @@ import {
 
 type DriveOutcome = Handled<readonly []> | Refused | Asked
 
-const givenText = (value: MaybeText): string | undefined => (value.tag === "SomeText" ? value.given.trim() || undefined : undefined)
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name no Drive title, name or account:
+// trim() alone let a title or name made only of them pass the empty
+// refusal and create or rename to invisible text. Only an all-blank
+// value reads as unset; a visible value is returned unmutated apart
+// from trimming the ends.
+function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+export const givenText = (value: MaybeText): string | undefined => (value.tag === "SomeText" ? visibleText(value.given) : undefined)
 const givenTexts = (value: MaybeTexts): readonly string[] | undefined => (value.tag === "SomeTexts" ? value.given : undefined)
 const givenFlag = (value: MaybeFlag): boolean | undefined => (value.tag === "SomeFlag" ? value.given : undefined)
 
@@ -135,7 +150,7 @@ export const driveEditAction = defineAction(driveEdit, {
     CreateDoc: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
       const folderId = givenText(asked.folderId)
       if (folderId !== undefined && !isValidDriveId(folderId)) return invalidIdRefusal("folderId")
-      if (asked.title.trim() === "") return { refused: "title must not be empty." }
+      if (visibleText(asked.title) === undefined) return { refused: "title must not be empty." }
       const initialText = givenText(asked.initialText)
       const accountId = givenText(asked.accountId)
       const gate = await gateDriveWrite(runtime, message, state, "OpMake", accountId, {
@@ -163,7 +178,7 @@ export const driveEditAction = defineAction(driveEdit, {
     CreateSheet: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
       const folderId = givenText(asked.folderId)
       if (folderId !== undefined && !isValidDriveId(folderId)) return invalidIdRefusal("folderId")
-      if (asked.title.trim() === "") return { refused: "title must not be empty." }
+      if (visibleText(asked.title) === undefined) return { refused: "title must not be empty." }
       const sheetTitles = givenTexts(asked.sheetTitles)
       const accountId = givenText(asked.accountId)
       const gate = await gateDriveWrite(runtime, message, state, "OpMake", accountId, {
@@ -176,7 +191,7 @@ export const driveEditAction = defineAction(driveEdit, {
           name: asked.title, mimeType: DRIVE_MIME_TYPES.sheet, ...(folderId ? { parents: [folderId] } : {}),
         }, scope)
         if (sheetTitles && sheetTitles.length > 0) {
-          const requests = sheetTitles.filter((t) => t.trim() !== "").map((t) => buildSheetAddTab(t.trim()))
+          const requests = sheetTitles.flatMap((t) => { const title = visibleText(t); return title === undefined ? [] : [buildSheetAddTab(title)] })
           if (requests.length > 0) try gate.client.batchUpdateSheet(created.id, requests, scope)
         }
         return created
@@ -189,7 +204,7 @@ export const driveEditAction = defineAction(driveEdit, {
     CreateSlide: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
       const folderId = givenText(asked.folderId)
       if (folderId !== undefined && !isValidDriveId(folderId)) return invalidIdRefusal("folderId")
-      if (asked.title.trim() === "") return { refused: "title must not be empty." }
+      if (visibleText(asked.title) === undefined) return { refused: "title must not be empty." }
       const accountId = givenText(asked.accountId)
       const gate = await gateDriveWrite(runtime, message, state, "OpMake", accountId, {
         operation: "create_slide", highRisk: false, targetLabel: asked.title.trim(), summary: `Create Google Slides deck "${sanitizeDriveLabel(asked.title)}"`,
@@ -315,7 +330,7 @@ export const driveOrganizeAction = defineAction(driveOrganize, {
     CreateFolder: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
       const parentId = givenText(asked.parentId)
       if (parentId !== undefined && !isValidDriveId(parentId)) return invalidIdRefusal("parentId")
-      if (asked.name.trim() === "") return { refused: "Folder name must not be empty." }
+      if (visibleText(asked.name) === undefined) return { refused: "Folder name must not be empty." }
       const accountId = givenText(asked.accountId)
       const gate = await gateDriveWrite(runtime, message, state, "OpMake", accountId, {
         operation: "create_folder", highRisk: false, targetLabel: asked.name.trim(), summary: `Create folder "${sanitizeDriveLabel(asked.name)}"`,
@@ -332,7 +347,7 @@ export const driveOrganizeAction = defineAction(driveOrganize, {
     UploadFile: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
       const parentId = givenText(asked.parentId)
       if (parentId !== undefined && !isValidDriveId(parentId)) return invalidIdRefusal("parentId")
-      if (asked.name.trim() === "") return { refused: "File name must not be empty." }
+      if (visibleText(asked.name) === undefined) return { refused: "File name must not be empty." }
       if (asked.mimeType.trim() === "") return { refused: "mimeType must not be empty." }
       const byteLength = base64ByteLength(asked.contentBase64)
       if (chooseDriveUploadMode(byteLength) !== "multipart") {
@@ -381,7 +396,7 @@ export const driveOrganizeAction = defineAction(driveOrganize, {
 
     RenameFile: async (asked, { runtime, message, state }): Promise<DriveOutcome> => {
       if (!isValidDriveId(asked.fileId)) return invalidIdRefusal("fileId")
-      if (asked.name.trim() === "") return { refused: "New file name must not be empty." }
+      if (visibleText(asked.name) === undefined) return { refused: "New file name must not be empty." }
       const accountId = givenText(asked.accountId)
       const gate = await gateDriveWrite(runtime, message, state, "OpChange", accountId, {
         operation: "rename_file", highRisk: false, fileId: asked.fileId, targetLabel: asked.name.trim(),

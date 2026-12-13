@@ -1,0 +1,12 @@
+// spec/drive/index.md, "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval"
+import { assert, it } from "@effect/vitest"
+import { givenText } from "../src/agent/write-actions.vibe"
+
+it.effect('a blank-rendering Drive text input reads as unset (spec/drive/index.md, "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(givenText({ tag: "SomeText", given: "\u200b" }), undefined)
+    assert.strictEqual(givenText({ tag: "SomeText", given: "\u1160" }), undefined)
+    assert.strictEqual(givenText({ tag: "SomeText", given: " Q4 Plan " }), "Q4 Plan")
+  })
+})
+
