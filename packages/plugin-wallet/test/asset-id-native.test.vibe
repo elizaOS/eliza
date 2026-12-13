@@ -7,5 +7,6 @@ it.effect("regression", effect () => {
     assert.strictEqual(assetId({ kind: "native" }), "native")
     assert.notStrictEqual(assetId({ kind: "token", address: "native" }), assetId({ kind: "native" }))
     assert.strictEqual(assetId({ kind: "token", address: "0xabc" }), "token:0xabc")
+    assert.strictEqual(assetId({ kind: "token", address: "0xABC" }), assetId({ kind: "token", address: "0xabc" }))
   })
 })
