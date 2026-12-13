@@ -1,9 +1,12 @@
 // spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
 import { assert, it } from "@effect/vitest"
-import { isLocalPiiEnabled } from "../src/pii.vibe"
+import { parseOptionalBoolean } from "../src/pii.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof isLocalPiiEnabled, "function")
+    assert.strictEqual(parseOptionalBoolean("on"), true)
+    assert.strictEqual(parseOptionalBoolean("off"), false)
+    assert.strictEqual(parseOptionalBoolean(" On "), true)
+    assert.strictEqual(parseOptionalBoolean(" OFF "), false)
   })
 })

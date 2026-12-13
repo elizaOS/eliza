@@ -51,7 +51,7 @@ export interface LocalPiiController {
 const DEFAULT_NER_THRESHOLD = 0.35
 const DEFAULT_SCAN_MODE: PiiScanMode = "recall_first"
 
-function parseOptionalBoolean(value: unknown): boolean | undefined {
+export function parseOptionalBoolean(value: unknown): boolean | undefined {
   if (typeof value === "boolean") return value
   if (typeof value !== "string") return undefined
   const normalized = value.trim().toLowerCase()
