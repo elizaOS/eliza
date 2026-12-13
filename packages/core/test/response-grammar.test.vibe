@@ -1,0 +1,245 @@
+// spec/core/grammar.md, "Story: Compile model input schemas to portable grammar classes"; spec/core/grammar.md, "Portable escaping preserves literal members and range structure"; spec/core/actionPlanning.md, "An object parameter with no declared properties accepts any keys, and one with declared properties accepts no others unless it says so"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  buildPlannerActionGrammarStrictOrThrow,
+  buildPlannerParamsSkeletonOrThrow,
+  buildResponseGrammarOrThrow,
+  clearResponseGrammarCache,
+} from "../src/runtime/response-grammar.vibe"
+
+function ruleMap(grammar: string): Map<string, string> {
+  const rules = new Map<string, string>()
+  for (const line of grammar.split("\n")) {
+    const separator = line.indexOf(" ::= ")
+    if (separator === -1) continue
+    rules.set(line.slice(0, separator), line.slice(separator + 5))
+  }
+  return rules
+}
+
+describe("response-grammar compiler correctness", () => {
+  it("applies regex quantifiers only to the final character of a literal run instead of the whole prefix", () => {
+    clearResponseGrammarCache()
+    const result = buildPlannerActionGrammarStrictOrThrow([
+      {
+        name: "FETCH_URL",
+        parameters: [
+          {
+            name: "url",
+            description: "Target URL",
+            required: true,
+            schema: { type: "string", pattern: "^https?://example\\.com$" },
+          },
+          {
+            name: "code",
+            description: "Code",
+            required: true,
+            schema: { type: "string", pattern: "^ab+$" },
+          },
+          {
+            name: "tag",
+            description: "Tag",
+            required: true,
+            schema: { type: "string", pattern: "^foo{3}$" },
+          },
+        ],
+      },
+    ])
+    assert.isNotNull(result)
+    const rules = ruleMap(result!.grammar)
+
+    const urlRule = rules.get("paramsofaction-FETCH-URL-p-url") ?? ""
+    assert.isTrue(urlRule.includes('"http" "s"?'), urlRule)
+    assert.isFalse(urlRule.includes('"https"?'), urlRule)
+
+    const codeRule = rules.get("paramsofaction-FETCH-URL-p-code") ?? ""
+    assert.isTrue(codeRule.includes('"a" "b"+'), codeRule)
+    assert.isFalse(codeRule.includes('"ab"+'), codeRule)
+
+    const tagRule = rules.get("paramsofaction-FETCH-URL-p-tag") ?? ""
+    assert.isTrue(tagRule.includes('"fo" "o" "o" "o"'), tagRule)
+    assert.isFalse(tagRule.includes('"foo" "foo" "foo"'), tagRule)
+  })
+
+  it("falls back to general jsonstring on inverted character ranges and lone surrogate escapes while keeping valid classes portable", () => {
+    clearResponseGrammarCache()
+    const result = buildPlannerActionGrammarStrictOrThrow([
+      {
+        name: "CHECK_PATTERN",
+        parameters: [
+          {
+            name: "inverted",
+            description: "Inverted ASCII range",
+            required: true,
+            schema: { type: "string", pattern: "^[z-a]+$" },
+          },
+          {
+            name: "invertedControl",
+            description: "Inverted range crossing control/quote chars",
+            required: true,
+            schema: { type: "string", pattern: "^[\\x7f-\\x20]+$" },
+          },
+          {
+            name: "surrogate",
+            description: "Lone surrogate escape",
+            required: true,
+            schema: { type: "string", pattern: "^[\\uD800]+$" },
+          },
+          {
+            name: "validSlug",
+            description: "Valid portable slug class",
+            required: true,
+            schema: { type: "string", pattern: "^[\\w-]+$" },
+          },
+        ],
+      },
+    ])
+    assert.isNotNull(result)
+    const rules = ruleMap(result!.grammar)
+
+    assert.strictEqual(rules.get("paramsofaction-CHECK-PATTERN-p-inverted"), '"\\"inverted\\":" jsonstring')
+    assert.strictEqual(rules.get("paramsofaction-CHECK-PATTERN-p-invertedControl"), '"\\"invertedControl\\":" jsonstring')
+    assert.strictEqual(rules.get("paramsofaction-CHECK-PATTERN-p-surrogate"), '"\\"surrogate\\":" jsonstring')
+    assert.isTrue(
+      (rules.get("paramsofaction-CHECK-PATTERN-p-validSlug") ?? "").includes("[A-Za-z0-9_\\x2d]+"),
+      rules.get("paramsofaction-CHECK-PATTERN-p-validSlug"),
+    )
+  })
+
+  it("disambiguates colliding sanitized action and parameter rule names and deduplicates duplicate actions", () => {
+    clearResponseGrammarCache()
+    const result = buildPlannerActionGrammarStrictOrThrow([
+      {
+        name: "SEND_MESSAGE",
+        parameters: [
+          { name: "user_id", description: "User ID string", required: true, schema: { type: "string" } },
+          { name: "user-id", description: "Numeric user ID", required: true, schema: { type: "integer" } },
+        ],
+      },
+      {
+        name: "SEND-MESSAGE",
+        parameters: [
+          { name: "email", description: "Email address", required: true, schema: { type: "string" } },
+        ],
+      },
+    ])
+    assert.isNotNull(result)
+    const rules = ruleMap(result!.grammar)
+
+    const rootBranches = (rules.get("root") ?? "").split(" | ")
+    assert.strictEqual(rootBranches.length, 2)
+    assert.notStrictEqual(rootBranches[0], rootBranches[1])
+
+    const callBodies = rootBranches.map((branch) => rules.get(branch) ?? "")
+    assert.isTrue(callBodies.some((body) => body.includes('\\"SEND_MESSAGE\\"')), result!.grammar)
+    assert.isTrue(callBodies.some((body) => body.includes('\\"SEND-MESSAGE\\"')), result!.grammar)
+
+    const sendUnderscoreCall = callBodies.find((body) => body.includes('\\"SEND_MESSAGE\\"')) ?? ""
+    const paramsRuleName = sendUnderscoreCall.split(" ").find((token) => token.startsWith("paramsofaction-")) ?? ""
+    const paramsBody = rules.get(paramsRuleName) ?? ""
+    const propRuleNames = paramsBody.split(" ").filter((token) => token.startsWith(`${paramsRuleName}-p-`))
+    assert.strictEqual(propRuleNames.length, 2)
+    assert.notStrictEqual(propRuleNames[0], propRuleNames[1])
+    assert.strictEqual(rules.get(propRuleNames[0]), '"\\"user_id\\":" jsonstring')
+    assert.strictEqual(rules.get(propRuleNames[1]), '"\\"user-id\\":" jsonnumber')
+
+    const deduped = buildPlannerActionGrammarStrictOrThrow([
+      {
+        name: "SEARCH",
+        parameters: [{ name: "oldKey", description: "Old", required: true, schema: { type: "string" } }],
+      },
+      {
+        name: "SEARCH",
+        parameters: [{ name: "newKey", description: "New", required: true, schema: { type: "boolean" } }],
+      },
+    ])
+    assert.isNotNull(deduped)
+    const dedupedRules = ruleMap(deduped!.grammar)
+    assert.strictEqual(dedupedRules.get("root"), "callofaction-SEARCH")
+    assert.isFalse(deduped!.grammar.includes("oldKey"), deduped!.grammar)
+    assert.isTrue(deduped!.grammar.includes('\\"newKey\\"'), deduped!.grammar)
+  })
+
+  it("emits jsonobject for open-ended object schemas and {} only for closed empty objects", () => {
+    clearResponseGrammarCache()
+    const result = buildPlannerActionGrammarStrictOrThrow([
+      {
+        name: "OPEN_ACTION",
+        allowAdditionalParameters: true,
+        parameters: [],
+      },
+      {
+        name: "CLOSED_ACTION",
+        allowAdditionalParameters: false,
+        parameters: [],
+      },
+      {
+        name: "MIXED_PARAMS",
+        parameters: [
+          { name: "openPayload", description: "Arbitrary object", required: true, schema: { type: "object" } },
+          {
+            name: "closedPayload",
+            description: "Closed empty object",
+            required: true,
+            schema: { type: "object", additionalProperties: false },
+          },
+        ],
+      },
+    ])
+    assert.isNotNull(result)
+    const rules = ruleMap(result!.grammar)
+
+    assert.strictEqual(rules.get("paramsofaction-OPEN-ACTION"), "jsonobject")
+    assert.strictEqual(rules.get("paramsofaction-CLOSED-ACTION"), '"{}"')
+    assert.strictEqual(rules.get("paramsofaction-MIXED-PARAMS-p-openPayload"), '"\\"openPayload\\":" jsonobject')
+    assert.strictEqual(rules.get("paramsofaction-MIXED-PARAMS-p-closedPayload"), '"\\"closedPayload\\":" "{}"')
+  })
+
+  it.effect("escapes control characters and quotes in JSON keys across strict grammar, response grammar, and params skeleton", () => effect {
+    clearResponseGrammarCache()
+    const controlKey = 'line1\n"line2"\\tab\t'
+    const strict = buildPlannerActionGrammarStrictOrThrow([
+      {
+        name: "ESCAPE_TEST",
+        parameters: [
+          { name: controlKey, description: "Key with control chars", required: true, schema: { type: "string" } },
+        ],
+      },
+    ])
+    assert.isNotNull(strict)
+    const strictRules = ruleMap(strict!.grammar)
+    const expectedJsonKey = JSON.stringify(controlKey)
+    const propRule = strictRules.get("paramsofaction-ESCAPE-TEST-p-line1-line2-tab-") ?? ""
+    assert.isTrue(propRule.includes("\\\\n"), propRule)
+    assert.isTrue(propRule.includes("\\\\t"), propRule)
+    assert.isFalse(propRule.includes("\n"), propRule)
+
+    const skeleton = buildPlannerParamsSkeletonOrThrow({
+      name: "ESCAPE_TEST",
+      parameters: [
+        { name: controlKey, description: "Key with control chars", required: true, schema: { type: "string" } },
+      ],
+    })
+    assert.strictEqual(skeleton.spans[0]?.kind, "literal")
+    const assembledParamsJson = `${skeleton.spans[0]?.value}"ok"${skeleton.spans[2]?.value}`
+    const parsedParams = try Effect.try(() => JSON.parse(assembledParamsJson) as Record<string, unknown>)
+    assert.deepStrictEqual(parsedParams, { [controlKey]: "ok" })
+
+    const stage1 = buildResponseGrammarOrThrow(
+      {
+        actions: [],
+        responseHandlerFields: [
+          { name: controlKey, priority: 1, schema: { type: "boolean" } },
+          { name: "ok", priority: 2, schema: { type: "boolean" } },
+        ],
+      },
+      { contexts: ["general"] },
+    )
+    const firstLiteral = stage1.responseSkeleton.spans[0]
+    assert.strictEqual(firstLiteral?.kind, "literal")
+    assert.strictEqual(firstLiteral?.value, `{${expectedJsonKey}:`)
+    const assembledStage1Json = `${firstLiteral?.value}true${stage1.responseSkeleton.spans[2]?.value}false}`
+    const parsedStage1 = try Effect.try(() => JSON.parse(assembledStage1Json) as Record<string, unknown>)
+    assert.deepStrictEqual(parsedStage1, { [controlKey]: true, ok: false })
+  })
+})

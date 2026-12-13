@@ -354,6 +354,7 @@ function parseSimpleRegexAtom(
   }
 
   const start = state.index
+  let lastCharStart = start
   while (state.index < state.end) {
     const current = state.source[state.index]
     if (
@@ -376,10 +377,20 @@ function parseSimpleRegexAtom(
     }
     if (stopAtParen && current === ")") break
     if (current === "|") break
-    state.index += 1
+    const cp = state.source.codePointAt(state.index)
+    if (cp === undefined || (cp >= 0xd800 && cp <= 0xdfff)) return null
+    lastCharStart = state.index
+    state.index += cp > 0xffff ? 2 : 1
   }
 
   if (state.index === start) return null
+  const next = state.index < state.end ? state.source[state.index] : undefined
+  if (
+    lastCharStart > start
+    && (next === "?" || next === "*" || next === "+" || next === "{")
+  ) {
+    state.index = lastCharStart
+  }
   return { kind: "literal", value: state.source.slice(start, state.index) }
 }
 
@@ -423,6 +434,9 @@ function parseSimpleRegexClass(
       state.index += 1
       const rangeEnd = parseSimpleRegexClassUnit(state)
       if (rangeEnd?.single) {
+        const rangeStartCode = literal.value.codePointAt(0) ?? 0
+        const rangeEndCode = rangeEnd.value.codePointAt(0) ?? 0
+        if (rangeStartCode > rangeEndCode) return null
         content += `${escapeGbnfClassChar(literal.value)}-${
           escapeGbnfClassChar(
             rangeEnd.value,
@@ -452,22 +466,30 @@ type SimpleRegexClassUnit =
 function parseSimpleRegexClassUnit(
   state: SimpleRegexParserState,
 ): SimpleRegexClassUnit | null {
+  if (state.index >= state.end) return null
   const ch = state.source[state.index]
-  if (ch === undefined || ch === "]") return null
+  if (ch === "]") return null
 
   if (ch === "\\") return parseSimpleRegexEscapeUnit(state)
 
-  state.index += 1
-  return { value: ch, single: true }
+  const cp = state.source.codePointAt(state.index)
+  if (cp === undefined || (cp >= 0xd800 && cp <= 0xdfff)) return null
+  const step = cp > 0xffff ? 2 : 1
+  const value = state.source.slice(state.index, state.index + step)
+  state.index += step
+  return { value, single: true }
 }
 
 function parseSimpleRegexEscapeUnit(
   state: SimpleRegexParserState,
 ): SimpleRegexClassUnit | null {
   state.index += 1
-  const escaped = state.source[state.index]
-  if (escaped === undefined || state.index >= state.end) return null
-  state.index += 1
+  if (state.index >= state.end) return null
+  const cp = state.source.codePointAt(state.index)
+  if (cp === undefined || (cp >= 0xd800 && cp <= 0xdfff)) return null
+  const step = cp > 0xffff ? 2 : 1
+  const escaped = state.source.slice(state.index, state.index + step)
+  state.index += step
   switch (escaped) {
     case "d":
       return { value: "0-9", single: false, jsonEscaped: false }
@@ -505,7 +527,7 @@ function parseSimpleRegexHexUnit(
   const raw = state.source.slice(state.index, state.index + digits)
   if (!/^[0-9A-Fa-f]+$/.test(raw)) return null
   const code = Number.parseInt(raw, 16)
-  if (!Number.isFinite(code)) return null
+  if (!Number.isFinite(code) || (code >= 0xd800 && code <= 0xdfff)) return null
   state.index += digits
   return { value: String.fromCodePoint(code), single: true }
 }
@@ -675,6 +697,7 @@ function escapeGbnfClassChar(value: string): string {
 
 class GbnfBuilder {
   private rules = new Map<string, string>()
+  private reservedNames = new Set<string>(Object.keys(GBNF_RULE_BODIES))
   private rootParts: string[] = []
 
   root(parts: string[]): this {
@@ -682,7 +705,25 @@ class GbnfBuilder {
     return this
   }
 
+  reserveRuleName(preferred: string): string {
+    if (!this.reservedNames.has(preferred) && !this.rules.has(preferred)) {
+      this.reservedNames.add(preferred)
+      return preferred
+    }
+    let suffix = 2
+    while (
+      this.reservedNames.has(`${preferred}-${suffix}`)
+      || this.rules.has(`${preferred}-${suffix}`)
+    ) {
+      suffix += 1
+    }
+    const unique = `${preferred}-${suffix}`
+    this.reservedNames.add(unique)
+    return unique
+  }
+
   rule(name: string, body: string): this {
+    this.reservedNames.add(name)
     if (!this.rules.has(name)) this.rules.set(name, body)
     return this
   }
@@ -870,14 +911,14 @@ effect function buildResponseGrammar(
   if (!firstField) {
     throw new ResponseHandlerFieldsMissing({ message: "buildResponseGrammar requires response-handler fields" })
   }
-  const open = `{"${firstField.name}":`
+  const open = `{${JSON.stringify(firstField.name)}:`
   spans.push({ kind: "literal", value: open })
   rootParts.push(gbnfLiteral(open))
 
   for (let i = 0; i < fields.length; i += 1) {
     const field = fields[i]
     if (i > 0) {
-      const glue = `,"${field.name}":`
+      const glue = `,${JSON.stringify(field.name)}:`
       spans.push({ kind: "literal", value: glue })
       rootParts.push(gbnfLiteral(glue))
     }
@@ -998,13 +1039,14 @@ effect function plannerGrammarInput(
     Pick<Action, "name" | "parameters" | "allowAdditionalParameters">
   >,
 ) {
-  const descriptors: PlannerActionDescriptor[] = []
+  const descriptorByName = new Map<string, PlannerActionDescriptor>()
   for (const action of actions) {
     const descriptor = try actionToPlannerDescriptor(action)
-    if (descriptor.name.length > 0) descriptors.push(descriptor)
+    if (descriptor.name.length > 0) descriptorByName.set(descriptor.name, descriptor)
   }
-  if (descriptors.length === 0) return null
-  const names = Array.from(new Set(descriptors.map((d) => d.name))).sort()
+  if (descriptorByName.size === 0) return null
+  const descriptors = Array.from(descriptorByName.values())
+  const names = descriptors.map((d) => d.name).sort()
   const actionSchemas: Record<string, JSONSchema> = {}
   for (const d of descriptors) actionSchemas[d.name] = d.parametersSchema
 
@@ -1108,9 +1150,9 @@ effect function buildPlannerActionGrammarStrict(
   for (const descriptor of sortedDescriptors) {
     const fullName = descriptor.name
     const sanitized = sanitizeGbnfRuleName(fullName)
-    const paramsRuleName = `paramsofaction-${sanitized}`
+    const paramsRuleName = builder.reserveRuleName(`paramsofaction-${sanitized}`)
     emitActionParamsRule(builder, paramsRuleName, descriptor.parametersSchema)
-    const branchRuleName = `callofaction-${sanitized}`
+    const branchRuleName = builder.reserveRuleName(`callofaction-${sanitized}`)
     const branchBody = [
       gbnfLiteral(`{"action":${JSON.stringify(fullName)}`),
       gbnfLiteral(",\"parameters\":"),
@@ -1165,7 +1207,12 @@ function emitObjectRule(
   const required = new Set(requiredList)
   const propertyNames = Object.keys(properties)
   if (propertyNames.length === 0) {
-    builder.rule(ruleName, gbnfLiteral("{}"))
+    if ((schema as { additionalProperties?: unknown }).additionalProperties === false) {
+      builder.rule(ruleName, gbnfLiteral("{}"))
+    } else {
+      builder.useShared("jsonobject")
+      builder.rule(ruleName, "jsonobject")
+    }
     return
   }
 
@@ -1175,7 +1222,7 @@ function emitObjectRule(
   const propertyTokens: Record<string, string> = {}
   for (const key of propertyNames) {
     const sanitizedKey = sanitizeGbnfRuleName(key)
-    const propertyRuleName = `${ruleName}-p-${sanitizedKey}`
+    const propertyRuleName = builder.reserveRuleName(`${ruleName}-p-${sanitizedKey}`)
     const contextRuleName = `${ruleName}-${sanitizedKey}`
     const valueExpr = propertyValueGbnf(
       builder,
@@ -1185,7 +1232,7 @@ function emitObjectRule(
     )
     builder.rule(
       propertyRuleName,
-      [gbnfLiteral(`"${escapeJsonKey(key)}":`), valueExpr].join(" "),
+      [gbnfLiteral(`${JSON.stringify(key)}:`), valueExpr].join(" "),
     )
     propertyTokens[key] = propertyRuleName
   }
@@ -1302,7 +1349,7 @@ function propertyValueGbnf(
     const maximum = (propSchema as { maximum?: number }).maximum
 
     if (typeof minimum === "number" || typeof maximum === "number") {
-      const boundedRuleName = `${contextRuleName}-bounded`
+      const boundedRuleName = builder.reserveRuleName(`${contextRuleName}-bounded`)
       return buildBoundedNumberRule(builder, boundedRuleName, propSchema)
     }
     builder.useShared("jsonnumber")
@@ -1332,7 +1379,7 @@ function propertyValueGbnf(
       && depth < MAX_NESTED_OBJECT_DEPTH
       && schemaHasDeclaredProperties(items as JSONSchema)
     ) {
-      const itemRuleName = `${contextRuleName}-item`
+      const itemRuleName = builder.reserveRuleName(`${contextRuleName}-item`)
       emitObjectRule(builder, itemRuleName, items as JSONSchema, depth + 1)
       builder.useShared("ws")
       return `"[" ws ( ${itemRuleName} ( ws "," ws ${itemRuleName} )* )? ws "]"`
@@ -1340,14 +1387,23 @@ function propertyValueGbnf(
     builder.useShared("jsonarray")
     return "jsonarray"
   }
-  if (
-    type === "object"
-    && depth < MAX_NESTED_OBJECT_DEPTH
-    && schemaHasDeclaredProperties(propSchema)
-  ) {
-    const objRuleName = `${contextRuleName}-obj`
-    emitObjectRule(builder, objRuleName, propSchema, depth + 1)
-    return objRuleName
+  if (type === "object") {
+    if (
+      depth < MAX_NESTED_OBJECT_DEPTH
+      && schemaHasDeclaredProperties(propSchema)
+    ) {
+      const objRuleName = builder.reserveRuleName(`${contextRuleName}-obj`)
+      emitObjectRule(builder, objRuleName, propSchema, depth + 1)
+      return objRuleName
+    }
+    if (
+      !schemaHasDeclaredProperties(propSchema)
+      && (propSchema as { additionalProperties?: unknown }).additionalProperties === false
+    ) {
+      return gbnfLiteral("{}")
+    }
+    builder.useShared("jsonobject")
+    return "jsonobject"
   }
 
   builder.useShared("jsonvalue")
@@ -1364,10 +1420,6 @@ function schemaHasDeclaredProperties(schema: JSONSchema): boolean {
   )
 }
 
-function escapeJsonKey(key: string): string {
-  return key.replace(/\\/g, "\\\\").replace(/"/g, "\\\"")
-}
-
 effect function buildPlannerParamsSkeleton(
   action: Pick<Action, "name" | "parameters" | "allowAdditionalParameters">,
 ) {
@@ -1381,7 +1433,7 @@ effect function buildPlannerParamsSkeleton(
   }
   const enumDigest: string[] = []
   keys.forEach((key, index) => {
-    const glue = index === 0 ? `{"${key}":` : `,"${key}":`
+    const glue = index === 0 ? `{${JSON.stringify(key)}:` : `,${JSON.stringify(key)}:`
     spans.push({ kind: "literal", value: glue })
     const propSchema = properties[key]
     const type = (propSchema as { type?: unknown }).type
