@@ -1,0 +1,16 @@
+// spec/computerUse/observation.md, "Bounded observation window enforces history and retained-image ceilings while tracking saved tokens"
+import { assert, it } from "@effect/vitest"
+import { blockGridFromImage, coalesceDirtyBlocks } from "../src/scene.vibe"
+
+it.effect("a block grid uses whole dimensions and readable dirty blocks", effect () => {
+  const img = { width: 8, height: 8, channels: 1, data: new Uint8Array(64) }
+  try Effect.try(() => {
+    assert.strictEqual(blockGridFromImage(img, Number.NaN, 2.5).cols, 4)
+    assert.strictEqual(blockGridFromImage(img, Number.NaN, 2.5).rows, 2)
+    assert.deepStrictEqual(coalesceDirtyBlocks([
+      { col: 0, row: 0, x: Number.NaN, y: 0, width: 4, height: 4, distance: 9 },
+      { col: 1, row: 0, x: 4, y: 2, width: 4, height: 4, distance: 9 },
+    ]), { x: 4, y: 2, width: 4, height: 4 })
+    assert.strictEqual(coalesceDirtyBlocks([{ col: 0, row: 0, x: Number.NaN, y: 0, width: 4, height: 4, distance: 9 }]), null)
+  })
+})

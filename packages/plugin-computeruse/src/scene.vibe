@@ -191,8 +191,9 @@ export function hamming(left: bigint, right: bigint): number {
 }
 
 export function blockGridFromImage(img: RawImage, cols = 4, rows = 4): BlockGrid {
-  const safeCols = Math.max(1, cols)
-  const safeRows = Math.max(1, rows)
+  const dimension = (value: number): number => Number.isFinite(value) ? Math.min(64, Math.max(1, Math.floor(value))) : 4
+  const safeCols = dimension(cols)
+  const safeRows = dimension(rows)
   const blockWidth = Math.max(1, Math.floor(img.width / safeCols))
   const blockHeight = Math.max(1, Math.floor(img.height / safeRows))
   const hashes: bigint[] = []
@@ -241,12 +242,13 @@ export function coalesceDirtyBlocks(blocks: readonly DirtyBlock[]): { readonly x
   let maxX = Number.NEGATIVE_INFINITY
   let maxY = Number.NEGATIVE_INFINITY
   for (const b of blocks) {
+    if (![b.x, b.y, b.width, b.height].every((value) => Number.isFinite(value)) || b.width < 0 || b.height < 0) continue
     minX = Math.min(minX, b.x)
     minY = Math.min(minY, b.y)
     maxX = Math.max(maxX, b.x + b.width)
     maxY = Math.max(maxY, b.y + b.height)
   }
-  return { x: minX, y: minY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY) }
+  return Number.isFinite(minX) ? { x: minX, y: minY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY) } : null
 }
 
 export interface ScreenState {
