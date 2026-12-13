@@ -111,7 +111,7 @@ export interface LanePlan {
 }
 
 export function extractScopePaths(text: string): readonly string[] {
-  const matches = text.match(/\b(?:src|packages|spec|test|apps)\/[A-Za-z0-9_./-]+\b/gu) ?? []
+  const matches = text.normalize("NFKC").match(/\b(?:src|packages|spec|test|apps)\/[A-Za-z0-9_./-]+\b/gu) ?? []
   return [...new Set(matches)].sort()
 }
 

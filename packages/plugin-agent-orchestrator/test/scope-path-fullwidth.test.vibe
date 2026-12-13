@@ -1,0 +1,9 @@
+// spec/agentOrchestrator/lanesAndRouting.md, "Multi-lane wave execution prevents scope collisions and enforces concurrency and budget caps"
+import { assert, it } from "@effect/vitest"
+import { extractScopePaths } from "../src/routing.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(extractScopePaths("edit ｓｒｃ/foo.ts"), ["src/foo.ts"])
+  })
+})
