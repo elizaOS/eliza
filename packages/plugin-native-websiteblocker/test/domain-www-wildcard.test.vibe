@@ -11,5 +11,7 @@ it.effect("regression", effect () => {
     assert.strictEqual(matchesDomain("example.com", "*.example.com"), false)
     assert.strictEqual(matchesDomain("news.example.com", "*.example.com", "IncludeSubdomains"), true)
     assert.strictEqual(matchesDomain("notexample.com", "www.example.com"), false)
+    assert.strictEqual(matchesDomain("anything.com", "*.com", "IncludeSubdomains"), false)
+    assert.strictEqual(matchesDomain("example.com", "com", "IncludeSubdomains"), false)
   })
 })

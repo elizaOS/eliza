@@ -125,7 +125,7 @@ export function classifyDomainRelation(candidateDomain: string, ruleDomain: stri
   const candidate = normalizeDomain(candidateDomain)
   const wildcard = ruleDomain.trim().toLowerCase().startsWith("*.")
   const rule = normalizeDomain(wildcard ? ruleDomain.trim().slice(2) : ruleDomain)
-  if (candidate === "" || rule === "" || candidate.startsWith("*.")) return "DomainUnrelated"
+  if (candidate === "" || rule === "" || !rule.includes(".") || candidate.startsWith("*.")) return "DomainUnrelated"
   if (wildcard) return candidate !== rule && candidate.endsWith(`.${rule}`) ? "ProperSubdomain" : "DomainUnrelated"
   if (candidate === rule) return "SameDomain"
   if (candidate.endsWith(`.${rule}`)) return "ProperSubdomain"
