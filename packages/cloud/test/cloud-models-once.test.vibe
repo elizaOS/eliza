@@ -1,0 +1,12 @@
+// spec/cloud/client.md, "Story: Use the cloud from the device as configured"
+import { assert, it } from "@effect/vitest"
+import { createCloudClient } from "../src/client/client.vibe"
+
+it.effect("a model list naming one model twice is refused (spec/cloud/client.md, 'Story: Use the cloud from the device as configured')", () =>
+  effect {
+    const clientOf = (data: unknown) => createCloudClient({ baseUrl: "https://api.example.com", credential: () => undefined, fetch: (async () => new Response(JSON.stringify({ object: "list", data }), { headers: { "content-type": "application/json" } })) as never })
+    const model = (id: string) => ({ id, object: "model", owned_by: "eliza" })
+    const kept = try promise(() => clientOf([model("a"), model("b")]).models().then((list) => list.data.length, () => -1))
+    const dup = try promise(() => clientOf([model("a"), model("a")]).models().then(() => "read", () => "refused"))
+    assert.deepStrictEqual([kept, dup], [2, "refused"])
+  })

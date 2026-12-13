@@ -70,7 +70,7 @@ schema EntitlementToken { entitlement: string }
 const Models = Schema.Struct({
   object: Schema.Literal("list"),
   data: Schema.Array(Schema.Struct({ id: Schema.String, object: Schema.Literal("model"), owned_by: Schema.String }))
-})
+}).check(Schema.makeFilter((list) => new Set(list.data.map((model) => model.id)).size === list.data.length))
 export type ModelList = typeof Models.Type
 export type CloudModel = ModelList["data"][number]
 
