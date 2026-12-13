@@ -261,7 +261,18 @@ function waitsForThePhone(result: ActionResult): boolean {
 
 export function repeatedPhoneAnswer(reply: string, results: readonly ActionResult[], earlierAnswers: readonly string[]): Ungrounded | undefined {
   const waiting = results.find(waitsForThePhone)
-  const repeated = earlierAnswers.find((answer) => answer.trim() !== "" && reply.includes(answer.trim()))
+  const repeated = earlierAnswers.find((answer) => {
+    const said = answer.trim()
+    if (said === "") return false
+    let at = reply.indexOf(said)
+    while (at >= 0) {
+      const before = at === 0 ? "" : reply[at - 1] ?? ""
+      const after = reply[at + said.length] ?? ""
+      if (!/[\p{L}\p{N}]/u.test(before) && !/[\p{L}\p{N}]/u.test(after)) return true
+      at = reply.indexOf(said, at + 1)
+    }
+    return false
+  })
   if (!answerRepeatsTheOld(waiting !== undefined, repeated !== undefined)) return undefined
   return {
     note: "The phone has not run this message's request yet, and the reply repeats an earlier answer the phone gave, which may no longer hold. Say only that you are doing it now; the phone's own answer follows your reply.",

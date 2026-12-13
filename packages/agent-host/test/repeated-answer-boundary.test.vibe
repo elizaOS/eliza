@@ -1,0 +1,11 @@
+// spec/agent/conversation/planning.md, "A reply that repeats an earlier answer of the phone while this message's request still waits for the phone is asked for again, and the request's own words are the last resort"
+import { assert, it } from "@effect/vitest"
+import { repeatedPhoneAnswer } from "../src/conversation/clock.vibe"
+
+it.effect("a substring inside another word is not a repeated answer (spec/agent/conversation/planning.md, 'A reply that repeats an earlier answer of the phone while this message's request still waits for the phone is asked for again, and the request's own words are the last resort')", () =>
+  effect {
+    const waiting = [{ success: true, text: "pending", userFacingText: "Checking now.", data: { directRequest: true, state: "pending" } }] as never
+    assert.strictEqual(repeatedPhoneAnswer("Nothing is scheduled today.", waiting, ["No"]), undefined)
+    assert.strictEqual(repeatedPhoneAnswer("No. Nothing is scheduled today.", waiting, ["No"])?.fixed, "Checking now.")
+    assert.strictEqual(repeatedPhoneAnswer("Your calendar is clear.", waiting, ["Your calendar is clear."])?.fixed, "Checking now.")
+  })
