@@ -210,6 +210,7 @@ export effect function observeTalkAudio(session: () => TalkSession, forward: Eve
   const id = session().conversationId
   let retired = false
   let lastFrameIndex = -1
+  let lastFrameTimestamp = -1
   uninterruptible {
     return try acquireRelease(tryPromise(() => port.addListener("audioFrame", (raw) => {
       if (retired || !mayPublishTalkEvent(session(), id, "TalkAudioFrame")) return
@@ -219,8 +220,9 @@ export effect function observeTalkAudio(session: () => TalkSession, forward: Eve
       if (frame.pcm16 === "" || frame.samples <= 0 || frame.sampleRate <= 0 ||
           frame.frameIndex < 0 || !Number.isFinite(frame.timestamp) || frame.timestamp < 0 ||
           !Number.isFinite(frame.rms) || frame.rms < 0 || frame.rms > 1) return
-      if (frame.frameIndex <= lastFrameIndex) return
+      if (frame.frameIndex <= lastFrameIndex && frame.timestamp <= lastFrameTimestamp) return
       lastFrameIndex = frame.frameIndex
+      lastFrameTimestamp = frame.timestamp
       forward(frame)
     })), (listener) => effect {
       retired = true

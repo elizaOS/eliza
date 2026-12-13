@@ -1,18 +1,21 @@
+// spec/nativeTalkmode/index.md, "Capture and playback callbacks belong to the current conversation"
 import { assert, it } from "@effect/vitest"
 import { observeTalkAudio, type TalkModeAudioFrameEvent, type TalkSession } from "../src/index.vibe"
 
-it.effect("an audio frame at an index already passed is dropped", effect () => {
+it.effect("an audio frame at an index already passed is dropped, a restarted capture still flows (spec/nativeTalkmode/index.md, \"Capture and playback callbacks belong to the current conversation\")", effect () => {
   const session: TalkSession = { conversationId: "talk-1", ownerSession: true, active: true, captureLease: true, outputFocus: true, onCall: false }
   const seen: TalkModeAudioFrameEvent[] = []
   let handler: ((event: TalkModeAudioFrameEvent) => void) | undefined
   const port = { addListener: async (_name: string, listener: (event: TalkModeAudioFrameEvent) => void) => { handler = listener; return { remove: async () => {} } } }
-  const frame = (frameIndex: number) => ({ pcm16: "AAAA", sampleRate: 16000, channels: 1 as const, samples: 320, rms: 0.25, timestamp: 1000 + frameIndex, frameIndex })
+  const frame = (frameIndex: number, timestamp: number) => ({ pcm16: "AAAA", sampleRate: 16000, channels: 1 as const, samples: 320, rms: 0.25, timestamp, frameIndex })
   try scoped(effect {
     try observeTalkAudio(() => session, (event) => { seen.push(event) }, port as never)
-    handler?.(frame(5))
-    handler?.(frame(4))
-    handler?.(frame(5))
-    handler?.(frame(6))
+    handler?.(frame(5, 1000))
+    handler?.(frame(4, 980))
+    handler?.(frame(5, 1000))
+    handler?.(frame(6, 1020))
+    handler?.(frame(0, 5000))
+    handler?.(frame(1, 5020))
   })
-  try Effect.try(() => assert.deepStrictEqual(seen.map((event) => event.frameIndex), [5, 6]))
+  try Effect.try(() => assert.deepStrictEqual(seen.map((event) => event.frameIndex), [5, 6, 0, 1]))
 })
