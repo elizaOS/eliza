@@ -1,0 +1,12 @@
+// spec/core/hooks.md, "Each phase dispatch captures the current handler identities"
+import { assert, it } from "@effect/vitest"
+import { resolvePipelineHookSpec, sortPipelineHooksByPosition } from "../src/types/pipeline-hooks.vibe"
+
+it.effect("a non-finite hook position ranks as zero and the id reads plainly (spec/core/hooks.md, 'Each phase dispatch captures the current handler identities')", () =>
+  effect {
+    const resolved = resolvePipelineHookSpec({ id: " audit ", phase: "pre_model", position: Number.NaN, handler: async () => undefined } as never)
+    assert.strictEqual(resolved.id, "audit")
+    assert.strictEqual(resolved.position, 0)
+    const sorted = sortPipelineHooksByPosition([{ ...resolved, id: "b", position: Number.POSITIVE_INFINITY }, { ...resolved, id: "a", position: -1 }])
+    assert.deepStrictEqual(sorted.map((hook) => hook.id), ["a", "b"])
+  })

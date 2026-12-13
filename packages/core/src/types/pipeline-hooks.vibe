@@ -220,9 +220,8 @@ export type ResolvedPipelineHook = {
 export function sortPipelineHooksByPosition(
   hooks: ReadonlyArray<ResolvedPipelineHook>,
 ): ResolvedPipelineHook[] {
-  return [...hooks].sort(
-    (a, b) => a.position - b.position || a.id.localeCompare(b.id),
-  )
+  const rank = (hook: ResolvedPipelineHook) => Number.isFinite(hook.position) ? hook.position : 0
+  return [...hooks].sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id))
 }
 
 export function resolvePipelineHookSpec(
@@ -230,9 +229,9 @@ export function resolvePipelineHookSpec(
 ): ResolvedPipelineHook {
   const phase = spec.phase
   return {
-    id: spec.id,
+    id: spec.id.trim(),
     phase,
-    position: spec.position ?? 0,
+    position: typeof spec.position === "number" && Number.isFinite(spec.position) ? spec.position : 0,
     schedule: spec.schedule ?? defaultPipelineHookSchedule(phase),
     mutatesPrimary: spec.mutatesPrimary ?? defaultPipelineHookMutatesPrimary(phase),
     handler: spec.handler,
