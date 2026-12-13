@@ -33,7 +33,8 @@ const backendName = { CloudBackend: "cloud", OwnKeyBackend: "own-key", NoBackend
 function lastFailure(last: LastCloudFailure) {
   if (last.tag === "NoCloudFailure") return {}
   const { failure, at } = last
-  return { lastCloudFailure: { kind: failureName(failure), at, ...(failure.tag === "LimitReached" ? { retryAt: failure.retryAt } : {}) } }
+  const retryAt = failure.tag === "LimitReached" && Number.isSafeInteger(failure.retryAt) && failure.retryAt >= 0 ? failure.retryAt : undefined
+  return { lastCloudFailure: { kind: failureName(failure), at, ...(retryAt === undefined ? {} : { retryAt }) } }
 }
 
 export function statusRoutes(view: StatusView): LocalRoute[] {

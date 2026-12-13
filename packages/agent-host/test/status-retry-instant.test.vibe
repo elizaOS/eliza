@@ -1,0 +1,12 @@
+// spec/agent/models/binding.md, "Each refusal is one account state, and the last failure records its kind and time without text"
+import { assert, it } from "@effect/vitest"
+import { statusRoutes, type BindingState } from "../src/host/status.vibe"
+
+it("a limit failure with no real retry instant reports none (spec/agent/models/binding.md, 'Each refusal is one account state, and the last failure records its kind and time without text')", async () => {
+    const backend = { tag: "CloudBackend", baseUrl: "https://cloud.example", baseUrlShape: "HttpsOrigin", smallModel: "s", largeModel: "l", imageModel: "s" } as const
+    const limited = { tag: "LimitReached", retryAt: Number.NaN } as const
+    const binding: BindingState = { accountState: { tag: "Failing", failure: limited }, lastCloudFailure: { tag: "CloudFailedAt", failure: limited, at: 40 } }
+    const route = statusRoutes({ agentId: "a", name: "Ada", serverInstanceId: "i", backend, embeddings: "none", state: () => "running", binding: () => binding, now: () => 45 })[0]
+    const answer = await route.handler({ parameters: new Map(), query: new Map(), headers: new Map(), body: undefined, signal: new AbortController().signal })
+    assert.deepStrictEqual((answer as { body: Record<string, unknown> }).body.lastCloudFailure, { kind: "limit_reached", at: 40 })
+})
