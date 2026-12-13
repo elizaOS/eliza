@@ -7,4 +7,6 @@ it.effect("a padded or cased origin is still that origin (spec/os/voice/invocati
     assert.strictEqual(parseAssistantInvocation({ assistant: true, invocation: " Listener " }), "listener")
     assert.strictEqual(parseAssistantInvocation({ assistant: true, invocation: "SYSTEM" }), "system")
     assert.strictEqual(parseAssistantInvocation({ assistant: true, invocation: "toString" }), "assist")
+    assert.strictEqual(parseAssistantInvocation({ assistant: true, invocation: "constructor" }), "assist")
+    assert.strictEqual(parseAssistantInvocation({ assistant: true, invocation: "hasOwnProperty" }), "assist")
   })

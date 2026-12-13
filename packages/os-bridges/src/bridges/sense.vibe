@@ -95,7 +95,7 @@ export function parseAssistantInvocation(raw: unknown): AssistantInvocation {
   const value = fields(raw)
   if (value.assistant !== true) return null
   const invocation = typeof value.invocation === "string" ? value.invocation.trim().toLowerCase() : ""
-  return VOICE_ORIGIN[invocation] !== undefined ? invocation as AssistantInvocation : "assist"
+  return Object.hasOwn(VOICE_ORIGIN, invocation) ? invocation as AssistantInvocation : "assist"
 }
 
 export function parseInvocationUnlocked(raw: unknown): boolean {
