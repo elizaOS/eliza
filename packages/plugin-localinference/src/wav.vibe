@@ -22,6 +22,9 @@ module pure {
       if (body + size > bytes.byteLength) return undefined
       if (ascii(bytes, at, "fmt ") && size >= 16) {
         format = { encoding: view.getUint16(body, true), channels: view.getUint16(body + 2, true), sampleRate: view.getUint32(body + 4, true), bits: view.getUint16(body + 14, true) }
+        const blockAlign = view.getUint16(body + 12, true)
+        const byteRate = view.getUint32(body + 8, true)
+        if (blockAlign !== format.channels * Math.ceil(format.bits / 8) || byteRate !== format.sampleRate * blockAlign) return undefined
       } else if (ascii(bytes, at, "data")) {
         if (format === undefined || format.encoding !== 1 || format.channels !== 1 || format.bits !== 16 || format.sampleRate === 0) return undefined
         const samples = new Float32Array(Math.floor(size / 2))
