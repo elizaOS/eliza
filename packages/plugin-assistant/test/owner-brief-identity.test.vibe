@@ -14,9 +14,11 @@ it.effect("regression", effect () => {
     },
   }) {
     const ranked = try rankOwnerEntries(" owner ", entries, "urgent", 10)
+    const rankedPadded = try rankOwnerEntries("\u200bowner", entries, "urgent", 10)
     const blank = rankOwnerEntries("\u200b", entries, "urgent", 10) catch (error) => error instanceof BriefUnavailable ? "refused" : "other"
     try Effect.try(() => {
       assert.deepStrictEqual(ranked.map((entry) => entry.title), ["First"])
+      assert.deepStrictEqual(rankedPadded.map((entry) => entry.title), ["First"])
       assert.strictEqual(blank, "refused")
     })
   }

@@ -24,17 +24,18 @@ export service PriorityModel {
 
 const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
 function visibleText(value: string): string {
-  const trimmed = value.trim()
-  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : ""
+  return value.replace(BLANK_RENDERING, "").trim()
 }
 
 export effect function ownerBrief(request: BriefRequest) {
-  if (visibleText(request.briefOwner) === "" || !Number.isSafeInteger(request.startsAt) || !Number.isSafeInteger(request.endsAt) || request.startsAt >= request.endsAt) {
+  const briefOwner = visibleText(request.briefOwner)
+  if (briefOwner === "" || !Number.isSafeInteger(request.startsAt) || !Number.isSafeInteger(request.endsAt) || request.startsAt >= request.endsAt) {
     throw new BriefUnavailable({ reason: "invalid owner or brief interval" })
   }
+  const normalized = { ...request, briefOwner }
   const source = try BriefSources
-  const entries = try source.read(request)
-  const included = new Set(eligibleBriefItems(entries.map((entry) => entry.item), request))
+  const entries = try source.read(normalized)
+  const included = new Set(eligibleBriefItems(entries.map((entry) => entry.item), normalized))
   const seen = new Set<BriefItem>()
   return entries.filter(({ item }) => {
     if (!included.has(item) || seen.has(item)) return false
