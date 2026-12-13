@@ -47,18 +47,12 @@ export function mergeStrongerFactMetadata(
     const keptEvidence = Array.isArray(keptMetadata?.extractionEvidenceIds)
       ? keptMetadata.extractionEvidenceIds
       : []
-    const keptIds = [
-      ...new Set(
-        keptEvidence.filter((id): id is string => typeof id === "string" && id.trim() !== ""),
-      ),
-    ]
-    const evidenceIds = [
-      ...new Set(
-        [...keptIds, ...incomingEvidence].filter(
-          (id): id is string => typeof id === "string" && id.trim() !== "",
-        ),
-      ),
-    ]
+    const readableIds = (ids: readonly unknown[]) => ids
+      .filter((id): id is string => typeof id === "string")
+      .map((id) => id.trim())
+      .filter((id) => id !== "")
+    const keptIds = [...new Set(readableIds(keptEvidence))]
+    const evidenceIds = [...new Set([...keptIds, ...readableIds(incomingEvidence)])]
     if (evidenceIds.length !== keptIds.length) {
       upgrades.extractionEvidenceIds = evidenceIds
     }

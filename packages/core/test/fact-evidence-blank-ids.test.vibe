@@ -7,4 +7,6 @@ it.effect("a blank evidence id is not merged as evidence (spec/core/execution.md
     const existing = { metadata: { extractionEvidenceIds: ["ev1"] } } as never
     const incoming = { metadata: { extractionEvidenceIds: ["", "  "] } } as never
     assert.strictEqual(mergeStrongerFactMetadata(existing, incoming), null)
+    const padded = { metadata: { extractionEvidenceIds: [" ev1 "] } } as never
+    assert.strictEqual(mergeStrongerFactMetadata(existing, padded), null)
   })
