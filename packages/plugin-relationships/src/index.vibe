@@ -266,6 +266,14 @@ export function visibleText(value: string | undefined): string | undefined {
   return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
 }
 
+// An identifier is the value looked up, so blank-rendering characters
+// inside it are stripped, not just checked: "id\u200b1" names the same
+// identifier as "id1", and an all-blank id names none.
+export function visibleId(value: string | undefined): string | undefined {
+  const cleaned = visibleText(value)?.replace(BLANK_RENDERING, "").trim()
+  return cleaned ? cleaned : undefined
+}
+
 function tenantOf(runtime: IAgentRuntime): string {
   const configured = runtime.getSetting?.("ELIZA_TENANT_ID")
   return typeof configured === "string" && configured.trim() !== "" ? configured.trim() : runtime.agentId
@@ -309,17 +317,18 @@ export const relationshipsAction = defineAction(relationshipsActionInstance, {
       }),
     AddRelationship: (input, tools) =>
       withTenantGraph(tools.runtime, async (service, tenant) => {
-        if (visibleText(input.relation) === undefined) return { refused: "Relationship label must not be blank." }
+        const relation = visibleId(input.relation)
+        if (relation === undefined) return { refused: "Relationship label must not be blank." }
         try {
           const graph = await service.addRelationship({
             edgeSpace: tenant,
             fromId: input.fromId,
             toId: input.toId,
-            relation: input.relation,
+            relation,
           })
           return {
             filed: [] as const,
-            text: `Recorded relationship ${input.fromId} -[${input.relation}]-> ${input.toId}.`,
+            text: `Recorded relationship ${input.fromId} -[${relation}]-> ${input.toId}.`,
             data: { revision: graph.revision },
           }
         } catch {
@@ -329,8 +338,8 @@ export const relationshipsAction = defineAction(relationshipsActionInstance, {
     ListRelationships: (input, tools) =>
       withTenantGraph(tools.runtime, async (service, tenant) => {
         const edges = await service.listRelationships(tenant)
-        const filterId = input.entityId.tag === "SomeText" ? visibleText(input.entityId.given) ?? "" : ""
-        const filtered = filterId === "" ? edges : edges.filter((e) => e.fromId === filterId || e.toId === filterId)
+        const filterId = input.entityId.tag === "SomeText" ? visibleId(input.entityId.given) ?? "" : ""
+        const filtered = filterId === "" ? edges : edges.filter((e) => visibleId(e.fromId) === filterId || visibleId(e.toId) === filterId)
         const lines = filtered.map((e) => `- ${e.fromId} -[${e.relation}]-> ${e.toId}`)
         return {
           filed: [] as const,

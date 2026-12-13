@@ -1,6 +1,6 @@
 // spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them"
 import { assert, it } from "@effect/vitest"
-import { visibleText } from "../src/index.vibe"
+import { visibleId, visibleText } from "../src/index.vibe"
 
 it.effect('a blank-rendering entity filter reads as unspecified (spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them")', effect () => {
   try Effect.try(() => {
@@ -8,5 +8,6 @@ it.effect('a blank-rendering entity filter reads as unspecified (spec/relationsh
     assert.strictEqual(visibleText("\u1160"), undefined)
     assert.strictEqual(visibleText("\u0600"), undefined)
     assert.strictEqual(visibleText(" visible "), "visible")
+    assert.strictEqual(visibleId("entity-1\u200b"), "entity-1")
   })
 })
