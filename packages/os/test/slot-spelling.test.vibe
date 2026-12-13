@@ -1,0 +1,10 @@
+// spec/os/update/operator.md, "An update starts only from booted Android running the installed build on a known slot, enforcing, with a known verified boot state"
+import { assert, it } from "@effect/vitest"
+import { slotArgument, slotOf } from "../src/image/ota-device.vibe"
+
+it("a slot written padded or in capitals is still that slot (spec/os/update/operator.md, 'An update starts only from booted Android running the installed build on a known slot, enforcing, with a known verified boot state')", () => {
+    assert.strictEqual(slotOf(" _A "), "SlotA")
+    assert.strictEqual(slotOf("_B"), "SlotB")
+    assert.strictEqual(slotArgument(slotOf(" b ")), "b")
+    assert.strictEqual(slotOf("c"), "NoSlot")
+})
