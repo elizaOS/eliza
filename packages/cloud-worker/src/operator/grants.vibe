@@ -28,12 +28,20 @@ effect function termOf(flags: OperatorFlags): Term!OperatorUsageInvalid {
   return days === undefined ? defaultTerm : { tag: "TermDays", days }
 }
 
-effect function expiryOf(flags: OperatorFlags): (number | undefined)!OperatorUsageInvalid {
+export function grantExpiryProblem(text: string, now: number): string | undefined {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z$/.exec(text)
+  if (match === null) return "--expires-at must be a date and time such as 2027-01-31T00:00:00Z"
+  const at = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), Number(match[4]), Number(match[5]), Number(match[6]))
+  if (new Date(at).toISOString() !== `${text.slice(0, 19)}.000Z`) return "--expires-at must be a real date and time"
+  return at > now ? undefined : "--expires-at must be in the future"
+}
+
+effect function expiryOf(flags: OperatorFlags, now: number): (number | undefined)!OperatorUsageInvalid {
   const text = flags.values("expires-at")[0]
   if (text === undefined) return undefined
-  const at = Date.parse(text)
-  if (Number.isNaN(at)) throw new OperatorUsageInvalid({ problem: "--expires-at must be a date and time such as 2027-01-31T00:00:00Z" })
-  return at
+  const problem = grantExpiryProblem(text, now)
+  if (problem !== undefined) throw new OperatorUsageInvalid({ problem })
+  return Date.parse(text)
 }
 
 effect function mint(tx: Tx, flags: OperatorFlags, now: number) {
@@ -44,7 +52,7 @@ effect function mint(tx: Tx, flags: OperatorFlags, now: number) {
     term: try termOf(flags),
     requiresNoPaidPlan: sponsored || flags.has("requires-no-paid-plan"),
     maxRedemptions: (try wholeFlag(flags, "max-redemptions")) ?? 1,
-    expiresAt: try expiryOf(flags),
+    expiresAt: try expiryOf(flags, now),
     count: Number(try flags.required("count"))
   }
   if (sponsored && !sponsoredTermsFit(request.planKey, request.term, request.maxRedemptions, request.requiresNoPaidPlan))

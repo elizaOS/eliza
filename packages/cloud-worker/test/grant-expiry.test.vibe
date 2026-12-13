@@ -1,0 +1,10 @@
+// spec/cloud/billing/grantCodes.md, "A minted code names a family, a paid plan, a term of whole days or life, a redemption limit and an optional expiry"
+import { assert, it } from "@effect/vitest"
+import { grantExpiryProblem } from "../src/operator/grants.vibe"
+
+it("an impossible, loose or past expiry is refused and a written future expiry is minted (spec/cloud/billing/grantCodes.md, 'A minted code names a family, a paid plan, a term of whole days or life, a redemption limit and an optional expiry')", () => {
+    assert.strictEqual(grantExpiryProblem("2027-01-31T00:00:00Z", 1730000000000), undefined)
+    assert.isTrue(grantExpiryProblem("2027-02-31T00:00:00Z", 1730000000000) !== undefined)
+    assert.isTrue(grantExpiryProblem("Jan 1 2027", 1730000000000) !== undefined)
+    assert.isTrue(grantExpiryProblem("2020-01-01T00:00:00Z", 1730000000000) !== undefined)
+})
