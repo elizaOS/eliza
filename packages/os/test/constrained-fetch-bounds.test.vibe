@@ -1,0 +1,11 @@
+// spec/os/image/product.md, "Story: Enroll my product's update channel"
+import { assert, it } from "@effect/vitest"
+import { constrainedFetchProblem } from "../src/release/channel.vibe"
+
+it("a NaN size bound or a non-positive time bound is refused and real bounds stand (spec/os/image/product.md, 'Story: Enroll my product's update channel')", () => {
+    assert.strictEqual(constrainedFetchProblem(1024, 15000), undefined)
+    assert.isTrue(constrainedFetchProblem(Number.NaN, 15000) !== undefined)
+    assert.isTrue(constrainedFetchProblem(-1, 15000) !== undefined)
+    assert.isTrue(constrainedFetchProblem(1024, 0) !== undefined)
+    assert.isTrue(constrainedFetchProblem(1024, Number.NaN) !== undefined)
+})

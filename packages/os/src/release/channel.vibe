@@ -50,6 +50,12 @@ module node {
     })
   }
 
+  export function constrainedFetchProblem(maxBytes: number, timeoutMs: number): string | undefined {
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) return "the update fetch size bound is not a whole number of bytes"
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) return "the update fetch time bound is not a whole number of milliseconds"
+    return undefined
+  }
+
   export async function fetchConstrained(
     initialUrl: string,
     checkUrl: (url: string) => readonly string[],
@@ -61,6 +67,8 @@ module node {
     },
   ): Promise<FetchResult> {
     const timeoutMs = options.timeoutMs ?? 15_000
+    const boundProblem = constrainedFetchProblem(options.maxBytes, timeoutMs)
+    if (boundProblem !== undefined) throw new Error(boundProblem)
     let currentUrl = initialUrl
     for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects += 1) {
       const urlProblems = checkUrl(currentUrl)
@@ -98,7 +106,8 @@ module node {
     throw new Error("Redirect limit exceeded")
   }
 }
-import { fetchConstrained } from node
+import { constrainedFetchProblem, fetchConstrained } from node
+export { constrainedFetchProblem }
 
 export interface VerifyApkChannelOptions {
   readonly manifestUrl: string
