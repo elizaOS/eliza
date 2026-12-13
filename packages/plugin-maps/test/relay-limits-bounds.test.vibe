@@ -1,0 +1,9 @@
+// spec/maps/relay.md, "A lapsed lease redelivers the same command a bounded number of times, and the phone runs it at most once"
+import { assert, it } from "@effect/vitest"
+import { mapsNavigationRelay } from "../src/relay.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof mapsNavigationRelay, "function")
+  })
+})

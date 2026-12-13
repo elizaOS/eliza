@@ -104,7 +104,15 @@ const statesFor: Record<DeviceNavigationOperation["kind"], readonly MapsDeviceNa
 const unreached = () => new DeviceNavigationFailure({ code: "MAPS_DEVICE_UNAVAILABLE", message: "The phone navigation request did not complete. Check the phone before trying again." })
 const idle: RelayReply = { protocol: 1, request: null }
 
-export effect function mapsNavigationRelay(limits: RelayLimits = defaultLimits) {
+export effect function mapsNavigationRelay(givenLimits: RelayLimits = defaultLimits) {
+  const bounded = (value: number, fallback: number) => Number.isFinite(value) && value > 0 ? value : fallback
+  const limits: RelayLimits = {
+    leaseMs: bounded(givenLimits.leaseMs, defaultLimits.leaseMs),
+    commandMs: bounded(givenLimits.commandMs, defaultLimits.commandMs),
+    liveMs: bounded(givenLimits.liveMs, defaultLimits.liveMs),
+    idleMs: bounded(givenLimits.idleMs, defaultLimits.idleMs),
+    pollMs: bounded(givenLimits.pollMs, defaultLimits.pollMs),
+  }
   const scopes = new Map<string, Scope>()
   const serialize = (try Semaphore.make(1)).withPermits(1)
 
