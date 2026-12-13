@@ -11,5 +11,8 @@ it.effect("a negative chain amount is written whole and a bare decimal point is 
     assert.strictEqual(atomicOf("1.", 2), "100")
     assert.strictEqual(atomicOf("+1.5", 2), "150")
     assert.strictEqual(atomicOf(".", 2), undefined)
+    assert.strictEqual(atomicOf(shownUnits("-123", 2), 2), "-123")
+    assert.strictEqual(atomicOf("-0.05", 2), "-5")
+    assert.strictEqual(atomicOf("-0", 2), "0")
   })
 })
