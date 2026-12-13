@@ -234,12 +234,13 @@ export function normalizeGeneratedGmailReplyDraftBody(value: string): string | n
   const withoutFences = withoutThink.replace(/^```[a-z0-9_-]*\s*/i, "").replace(/\s*```$/i, "").trim()
   const withoutSubject = withoutFences.replace(/^subject:\s*.+\n+/i, "")
   const normalized = withoutSubject.replace(/\r\n/g, "\n").replace(/^["'`]+|["'`]+$/g, "").replace(/\n{3,}/g, "\n\n").trim()
-  return /[\p{L}\p{N}]/u.test(normalized) ? normalized : null
+  return normalized.replace(/[\s\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}]/gu, "") !== "" ? normalized : null
 }
 
 export function buildGmailReplyPreviewLines(bodyText: string): string[] {
-  const lines = bodyText.split("\n").map((line) => line.trim()).filter((line) => /[\p{L}\p{N}]/u.test(line)).slice(0, 3)
-  return lines.length > 0 ? lines : [bodyText.trim()].filter((line) => /[\p{L}\p{N}]/u.test(line))
+  const renders = (line: string) => line.replace(/[\s\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}]/gu, "") !== ""
+  const lines = bodyText.split("\n").map((line) => line.trim()).filter(renders).slice(0, 3)
+  return lines.length > 0 ? lines : [bodyText.trim()].filter(renders)
 }
 
 export effect function createGmailMessageId(agentId: string, side: string, grantId: string, externalMessageId: string): string!! {
