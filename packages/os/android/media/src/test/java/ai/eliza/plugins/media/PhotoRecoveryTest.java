@@ -114,7 +114,7 @@ public final class PhotoRecoveryTest {
     ShadowLooper.idleMainLooper();
   }
 
-  // spec/os/android/media/isolatedPdf.md, "Only the reply to the current page ticket can replace the displayed pixels"
+  // spec/os/android/media/isolatedPdf.md, "The viewer starts only for the exact handoff URI"; spec/os/android/media/isolatedPdf.md, "Only the reply to the current page ticket can replace the displayed pixels"
   @Test public void latePdfRepliesCannotCancelTheCurrentPage() throws Exception {
     Application app = RuntimeEnvironment.getApplication();
     Library provider = Robolectric.setupContentProvider(Library.class, "media");
@@ -124,7 +124,14 @@ public final class PhotoRecoveryTest {
     var renderer = new Messenger(new Handler(Looper.getMainLooper()));
     var host = Shadows.shadowOf(app);
     host.setComponentNameAndServiceForBindService(new ComponentName(app, IsolatedPdfRenderService.class), renderer.getBinder());
-    try (var activity = Robolectric.buildActivity(Viewer.class, new Intent(Intent.ACTION_VIEW, source)).setup()) {
+    try (var activity = Robolectric.buildActivity(Viewer.class, new Intent(Intent.ACTION_VIEW, source))) {
+      for (Uri invalid : new Uri[] {source.buildUpon().scheme("file").build(),
+          source.buildUpon().authority("other").build(), Uri.withAppendedPath(source, "extra")}) {
+        try (var refused = Robolectric.buildActivity(Viewer.class, new Intent(Intent.ACTION_VIEW, invalid)).setup()) {
+          assertTrue(host.getBoundServiceConnections().isEmpty());
+        }
+      }
+      activity.setup();
       ShadowLooper.idleMainLooper();
       Message old = ShadowMessenger.getLastMessageSent();
       activity.pause().stop().restart().start().resume();
@@ -142,12 +149,29 @@ public final class PhotoRecoveryTest {
       }
       ArrayList<View> controls = new ArrayList<>();
       activity.get().getWindow().getDecorView().findViewsWithText(controls, "Next page", View.FIND_VIEWS_WITH_TEXT);
-      assertTrue(controls.get(0).isEnabled());
-      controls.get(0).performClick();
+      View advance = controls.get(0);
+      assertTrue(advance.isEnabled());
+      activity.pause().stop();
+      boolean enabledWhileStopped = advance.isEnabled();
+      activity.restart().start().resume();
+      boolean enabledWhileOpening = advance.isEnabled();
+      advance.performClick();
+      ShadowLooper.idleMainLooper();
+      Message reopened = ShadowMessenger.getLastMessageSent();
+      assertEquals("Next enabled while stopped=" + enabledWhileStopped + ", opening=" + enabledWhileOpening,
+          0, reopened.getData().getInt("page"));
+      assertFalse(enabledWhileStopped);
+      assertFalse(enabledWhileOpening);
+      assertNotEquals(current.getData().getString("request"), reopened.getData().getString("request"));
+      try (var pixels = SharedMemory.create("reopened", 4)) {
+        reply(reopened, pixels);
+      }
+      assertTrue(advance.isEnabled());
+      advance.performClick();
       Message next = ShadowMessenger.getLastMessageSent();
       assertEquals(1, next.getData().getInt("page"));
       reply(next, Uri.EMPTY);
-      assertEquals(unbound + 1, host.getUnboundServiceConnections().size());
+      assertEquals(unbound + 2, host.getUnboundServiceConnections().size());
     } finally {
       handoff.cleanup();
     }

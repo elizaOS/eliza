@@ -116,7 +116,7 @@ public abstract class IsolatedPdfViewerActivity extends Activity {
     previous.setText("Previous page");
     style(previous);
     previous.setOnClickListener(v -> {
-      if (pending == null && page > 0) {
+      if (v.isEnabled()) {
         page--;
         request();
       }
@@ -125,7 +125,7 @@ public abstract class IsolatedPdfViewerActivity extends Activity {
     next.setText("Next page");
     style(next);
     next.setOnClickListener(v -> {
-      if (pending == null && page + 1 < pages) {
+      if (v.isEnabled()) {
         page++;
         request();
       }
@@ -134,7 +134,7 @@ public abstract class IsolatedPdfViewerActivity extends Activity {
     controls.addView(next, new LinearLayout.LayoutParams(0, -2, 1));
     root.addView(controls);
     setContentView(root);
-    buttons(false);
+    updateButtons();
     if (source == null || !"content".equals(source.getScheme()) || !admits(source)) {
       source = null;
       status.setText(refusedSourceMessage());
@@ -183,7 +183,8 @@ public abstract class IsolatedPdfViewerActivity extends Activity {
     button.setBackgroundTintList(ColorStateList.valueOf(accentColor()));
   }
 
-  private void buttons(boolean ready) {
+  private void updateButtons() {
+    boolean ready = displayed != null && pending == null;
     previous.setEnabled(ready && page > 0);
     next.setEnabled(ready && page + 1 < pages);
   }
@@ -192,7 +193,7 @@ public abstract class IsolatedPdfViewerActivity extends Activity {
     if (!started || remote == null || pending != null)
       return;
     pending = UUID.randomUUID().toString();
-    buttons(false);
+    updateButtons();
     status.setText("Rendering page " + (page + 1) + "…");
     main.postDelayed(timeout, PdfPageLimits.VIEWER_TIMEOUT_MS);
     try (ParcelFileDescriptor descriptor = getContentResolver().openFileDescriptor(source, "r")) {
@@ -245,7 +246,7 @@ public abstract class IsolatedPdfViewerActivity extends Activity {
       pages = count;
       pending = null;
       status.setText("Page " + (page + 1) + " of " + pages + " · isolated viewer");
-      buttons(true);
+      updateButtons();
     } catch (Exception | OutOfMemoryError error) {
       if (current)
         fail("PDF page could not be displayed within viewer limits.");
@@ -270,9 +271,9 @@ public abstract class IsolatedPdfViewerActivity extends Activity {
   private void fail(String text) {
     pending = null;
     main.removeCallbacks(timeout);
-    buttons(false);
     status.setText(text == null ? "PDF unavailable" : text);
     clearImage();
+    updateButtons();
     disconnect();
   }
 
@@ -295,6 +296,7 @@ public abstract class IsolatedPdfViewerActivity extends Activity {
     main.removeCallbacks(timeout);
     disconnect();
     clearImage();
+    updateButtons();
     super.onStop();
   }
 
