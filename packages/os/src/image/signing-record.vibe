@@ -251,7 +251,7 @@ export effect function qualificationGateProblems(review: GateReview) {
 export function payloadPropertyProblem(properties: Readonly<Record<string, string>> | undefined, metadata: Readonly<Record<string, string>>): string | undefined {
   for (const values of [properties ?? {}, metadata]) {
     for (const value of Object.values(values)) {
-      if (value.length > 4096 || /[\u0000-\u0008\u000b-\u001f\u007f]/.test(value)) return "The release record carries a payload property value that does not read whole"
+      if (value.length > 4096 || /[\u0000-\u001f\u007f]/.test(value)) return "The release record carries a payload property value that does not read whole"
     }
   }
   return undefined
