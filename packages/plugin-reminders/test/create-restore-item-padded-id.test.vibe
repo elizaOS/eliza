@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { createItem, emptyReminders, restoreItem } from "../src/document.vibe"
+
+it.effect("creating and restoring a reminder named past padding store it under the named id once", effect () => {
+  const now = Date.UTC(2026, 11, 13, 12, 0)
+  const made = createItem(emptyReminders(now), now, { id: "item-1", title: "Call" })
+  const recreated = createItem(made.next!, now, { id: " item-1 ", title: "Call Sam" })
+  const restored = restoreItem(recreated.next!, now, { ...recreated.value, id: " item-1 ", title: "Call" })
+  try Effect.try(() => {
+    assert.strictEqual(recreated.value.id, "item-1")
+    assert.strictEqual(recreated.next?.items.length, 1)
+    assert.strictEqual(recreated.next?.items[0]?.title, "Call Sam")
+    assert.strictEqual(restored.value.id, "item-1")
+    assert.strictEqual(restored.next?.items.length, 1)
+    assert.strictEqual(restored.next?.items[0]?.title, "Call")
+  })
+})

@@ -262,7 +262,7 @@ function subtasksOf(subtasks: readonly ReminderSubtask[]): ReminderSubtask[] {
 export function createItem(document: RemindersSnapshot, now: number, input: NewItem): Changed<ReminderItem> {
   const dueDate = input.dueDate != null && parseCivilDate(input.dueDate) !== undefined ? input.dueDate.trim() : null
   const item: ReminderItem = {
-    id: input.id,
+    id: input.id.trim(),
     listId: knownList(document, input.listId) ?? defaultListId,
     title: capped(input.title.trim(), 240),
     notes: capped((input.notes ?? "").trim(), 2000),
@@ -282,7 +282,7 @@ export function createItem(document: RemindersSnapshot, now: number, input: NewI
     createdAtMs: now,
     updatedAtMs: now,
   }
-  return { next: saved(document, now, { items: [...document.items.filter((entry) => entry.id !== item.id), item] }), value: item }
+  return { next: saved(document, now, { items: [...document.items.filter((entry) => entry.id.trim() !== item.id), item] }), value: item }
 }
 
 export type ItemPatch = Partial<Omit<ReminderItem, "id" | "createdAtMs" | "revision" | "updatedAtMs" | "history">>
@@ -366,9 +366,10 @@ export function deleteItem(document: RemindersSnapshot, now: number, id: string)
 }
 
 export function restoreItem(document: RemindersSnapshot, now: number, prior: ReminderItem): Changed<ReminderItem> {
-  const current = document.items.find((entry) => entry.id === prior.id)
+  const id = prior.id.trim()
+  const current = id === "" ? undefined : document.items.find((entry) => entry.id.trim() === id)
   const restored: ReminderItem = {
-    ...prior, listId: knownList(document, prior.listId) ?? defaultListId, agentTaskId: current?.agentTaskId ?? null,
+    ...prior, id, listId: knownList(document, prior.listId) ?? defaultListId, agentTaskId: current?.agentTaskId ?? null,
     revision: Math.max(prior.revision, current?.revision ?? 0) + 1, updatedAtMs: now,
   }
   const items = current === undefined ? [...document.items, restored] : document.items.map((entry) => entry === current ? restored : entry)
