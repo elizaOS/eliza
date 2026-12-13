@@ -2,8 +2,18 @@
 import { assert, it } from "@effect/vitest"
 import { MeetingEventEmitter } from "../src/events.vibe"
 
-it.effect("regression", effect () => {
-  try Effect.try(() => {
-    assert.strictEqual(typeof MeetingEventEmitter, "function")
-  })
+it("a queued transcript merges without repeating confirmed segments", () => {
+    const sent: Array<{ confirmed: Array<{ text: string }> }> = []
+    let now = 10000
+    const runtime = { services: new Map([["connector-setup", [{ broadcastWs: (data: never) => { sent.push(data) } }]]]) } as never
+    const emitter = new MeetingEventEmitter(runtime, () => now)
+    const segment = (startMs: number, text: string) => ({ startMs, endMs: startMs + 100, text })
+    const event = (confirmed: Array<{ startMs: number; endMs: number; text: string }>) => ({ type: "meeting-transcript", sessionId: "s1", confirmed }) as never
+    emitter.emitTranscript(event([segment(0, "one")]))
+    now = 10100
+    emitter.emitTranscript(event([segment(0, "one"), segment(100, "two")]))
+    now = 10200
+    emitter.emitTranscript(event([segment(100, "two"), segment(200, "three"), segment(200, "three")]))
+    emitter.dispose("s1")
+    assert.deepStrictEqual(sent.map((entry) => entry.confirmed.map((part) => part.text)), [["one"], ["one", "two", "three"]])
 })
