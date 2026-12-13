@@ -56,12 +56,15 @@ const units: Readonly<Record<string, readonly [string, string]>> = { DAILY: ["da
 export function repeatText(recurrence: ReadonlyArray<string>, recurring: boolean): string {
   const rules = recurrence.filter((rule) => rule.startsWith("RRULE:"))
   if (rules.length !== 1) return recurring || recurrence.length > 0 ? "Repeats" : ""
-  const parts = new Map((rules[0] ?? "").slice(6).split(";").map((part) => part.split("=") as [string, string]))
-  const frequency = parts.get("FREQ") ?? ""
+  const parts = new Map((rules[0] ?? "").slice(6).split(";").map((part) => {
+    const [key, ...rest] = part.split("=")
+    return [(key ?? "").trim().toUpperCase(), rest.join("=")] as [string, string]
+  }))
+  const frequency = (parts.get("FREQ") ?? "").trim().toUpperCase()
   const unit = Object.hasOwn(units, frequency) ? units[frequency] : undefined
   const interval = Number(parts.get("INTERVAL") ?? 1)
   if (!unit || !Number.isInteger(interval) || interval < 1) return "Repeats"
-  const days = parts.get("BYDAY")?.split(",") ?? []
+  const days = [...new Set((parts.get("BYDAY")?.split(",") ?? []).map((day) => day.trim().toUpperCase()).filter((day) => day !== ""))]
   if (frequency === "WEEKLY" && days.length > 0 && days.every((day) => Object.hasOwn(weekdays, day))) {
     if (interval === 1 && days.join(",") === "MO,TU,WE,TH,FR") return "Repeats every weekday"
     return `${interval === 1 ? "Repeats weekly" : `Repeats every ${interval} weeks`} on ${days.map((day) => weekdays[day]).join(", ")}`
