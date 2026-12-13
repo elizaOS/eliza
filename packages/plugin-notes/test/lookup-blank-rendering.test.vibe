@@ -4,6 +4,8 @@ import { lookupMatches } from "../src/lookup.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.deepStrictEqual(lookupMatches([], "query", "\u200b"), [])
+    const notes = [{ id: "n1", title: "Shopping", body: "milk" }] as never
+    assert.deepStrictEqual(lookupMatches(notes, "query", "\u200b"), [])
+    assert.isTrue(lookupMatches(notes, "title", "Shopping").length > 0)
   })
 })
