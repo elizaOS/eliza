@@ -122,8 +122,11 @@ function timeFloor(now: number): number {
 
 export function exactNumbers(read: KeptNumbers): KeptNumbers | undefined {
   const exact = Number.isSafeInteger(read.last) && read.last > 0
-    && read.numbers.every(([, id, begin]) => Number.isSafeInteger(id) && id > 0 && id <= read.last && (begin === undefined || Number.isFinite(begin)))
-    && (read.seen ?? []).every(([, begin]) => Number.isFinite(begin))
+    && read.numbers.every(([name, id, begin]) => name.trim() !== "" && Number.isSafeInteger(id) && id > 0 && id <= read.last && (begin === undefined || Number.isFinite(begin)))
+    && new Set(read.numbers.map(([name]) => name)).size === read.numbers.length
+    && new Set(read.numbers.map(([, id]) => id)).size === read.numbers.length
+    && (read.seen ?? []).every(([name, begin]) => name.trim() !== "" && Number.isFinite(begin))
+    && new Set((read.seen ?? []).map(([name]) => name)).size === (read.seen ?? []).length
   return exact ? read : undefined
 }
 

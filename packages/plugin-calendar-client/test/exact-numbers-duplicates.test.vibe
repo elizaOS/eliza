@@ -1,0 +1,11 @@
+// spec/calendar/screen/index.md, "Rows shown are for the day the calendar is anchored to, from a source it may read"
+import { assert, it } from "@effect/vitest"
+import { exactNumbers } from "../src/screen/rows.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(exactNumbers({ last: 10, numbers: [["a", 1], ["a", 2]] }), undefined)
+    assert.strictEqual(exactNumbers({ last: 10, numbers: [["a", 1], ["b", 1]] }), undefined)
+    assert.ok(exactNumbers({ last: 10, numbers: [["a", 1], ["b", 2]] }) !== undefined)
+  })
+})
