@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { readNativeLocale } from "../src/index.vibe"
+
+it.effect("an unreadable native locale falls back", effect () => {
+  let locale = "not a locale!!"
+  const device = { getLocaleInfo: async () => ({ locale, hour24: true }) }
+  const fallen = try readNativeLocale(device as never, { fallbackLocale: "id-ID", fallbackHour24: true })
+  locale = "en-US"
+  const native = try readNativeLocale(device as never)
+  try Effect.try(() => {
+    assert.strictEqual(fallen.locale, "id-ID")
+    assert.strictEqual(fallen.source, "web-fallback")
+    assert.strictEqual(native.locale, "en-US")
+    assert.strictEqual(native.source, "native")
+  })
+})

@@ -22,6 +22,17 @@ effect function requireSystemSurface(authority: SystemAuthority, operation: Syst
   }
 }
 
+function readableLocale(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (!/^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})*$/u.test(trimmed)) return undefined
+  try {
+    return Intl.getCanonicalLocales(trimmed.replace(/_/gu, "-"))[0]
+  } catch {
+    return undefined
+  }
+}
+
 effect function webLocaleFallback(options: { readonly fallbackLocale?: string; readonly fallbackHour24?: boolean }): NativeLocaleResult!! {
   const detected = Effect.try(() => {
     const resolved = Intl.DateTimeFormat().resolvedOptions()
@@ -31,7 +42,7 @@ effect function webLocaleFallback(options: { readonly fallbackLocale?: string; r
     }
   }) catch () => ({ locale: "en-US", hour24: false })
   return {
-    locale: options.fallbackLocale ?? detected.locale,
+    locale: readableLocale(options.fallbackLocale) ?? detected.locale,
     hour24: options.fallbackHour24 ?? detected.hour24,
     source: "web-fallback",
     nativeAvailable: false,
@@ -49,8 +60,12 @@ export effect function readNativeLocale(
   if (native === undefined) {
     return try webLocaleFallback(options)
   }
+  const locale = readableLocale(native.locale)
+  if (locale === undefined) {
+    return try webLocaleFallback(options)
+  }
   return {
-    locale: native.locale,
+    locale,
     hour24: native.hour24,
     source: "native",
     nativeAvailable: true,
