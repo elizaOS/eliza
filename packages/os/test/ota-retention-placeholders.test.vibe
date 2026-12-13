@@ -9,4 +9,5 @@ it("an embedded placeholder is counted and a padded release-keys fingerprint is 
     assert.strictEqual(placeholders({ description: "TODO", build: { id: "abc" } }), 0)
     assert.strictEqual(buildKeys("brand/a/b:14/1/1:user/release-keys "), "ReleaseKeys")
     assert.strictEqual(buildKeys("brand/a/b:14/1/1:user/test-keys"), "TestKeys")
+    assert.strictEqual(buildKeys("brand/a/b:14/1/1:USER/RELEASE-KEYS"), "DevKeys")
 })

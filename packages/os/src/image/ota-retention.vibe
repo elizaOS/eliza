@@ -43,7 +43,7 @@ export function placeholders(value: unknown): number {
 }
 
 export function buildKeys(fingerprint: string): BuildKeys {
-  const named = fingerprint.trim().toLowerCase()
+  const named = fingerprint.trim()
   return named.endsWith(":user/release-keys") ? "ReleaseKeys" : named.endsWith("/test-keys") ? "TestKeys" : "DevKeys"
 }
 
