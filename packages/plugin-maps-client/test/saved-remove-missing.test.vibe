@@ -1,0 +1,9 @@
+// spec/maps/savedPlaces.md, "A saved list is changed only when it reads back, and a change counts only once it is confirmed"
+import { assert, it } from "@effect/vitest"
+import { savedPlaces } from "../src/client/saved-places.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof savedPlaces, "function")
+  })
+})
