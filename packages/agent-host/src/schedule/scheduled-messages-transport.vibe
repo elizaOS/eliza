@@ -35,6 +35,17 @@ module node {
     ).digest("hex")
   }
 
+  export function scheduledTextsProblem(texts: ReadonlyArray<{ readonly kind: string; readonly direction: string; readonly date: number; readonly body: string }>, window: ScheduledMessagesWindow): string | undefined {
+    if (!(window.startAt < window.endAt)) return "the scheduled window does not run forward"
+    const seen = new Set<string>()
+    for (const text of texts) {
+      const key = JSON.stringify([text.kind, text.direction, text.date, text.body])
+      if (seen.has(key)) return "a scheduled message is read twice"
+      seen.add(key)
+    }
+    return undefined
+  }
+
   async function exchange(
     socket: Socket, secret: string, window: ScheduledMessagesWindow,
     current: () => Promise<boolean>, disconnected: Promise<false>, signal: AbortSignal,
@@ -72,7 +83,7 @@ module node {
         socket.write(JSON.stringify({ check: checks, active }) + "\n")
         if (!active) return unavailable
       } else {
-        if (checks < 2 || reply.kind !== "Read" ||
+        if (checks < 2 || reply.kind !== "Read" || scheduledTextsProblem(reply.texts, window) !== undefined ||
             !reply.texts.every(({ date }) => date >= window.startAt && date < window.endAt)) return unavailable
         return reply
       }
@@ -98,4 +109,4 @@ module node {
   }
 }
 
-export { socketScheduledMessagesReader, type ScheduledMessagesEndpoint } from node
+export { scheduledTextsProblem, socketScheduledMessagesReader, type ScheduledMessagesEndpoint } from node

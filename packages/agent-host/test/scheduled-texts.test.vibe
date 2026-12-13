@@ -1,0 +1,10 @@
+// spec/agent/host/launch.md, "A scheduled Messages read uses a private launch exchange and rechecks its live grant"
+import { assert, it } from "@effect/vitest"
+import { scheduledTextsProblem } from "../src/schedule/scheduled-messages-transport.vibe"
+
+it("a repeated message or a backwards window is refused and distinct messages stand (spec/agent/host/launch.md, 'A scheduled Messages read uses a private launch exchange and rechecks its live grant')", () => {
+    const text = { kind: "SMS", direction: "INCOMING", date: 5, body: "hi" }
+    assert.strictEqual(scheduledTextsProblem([text], { startAt: 0, endAt: 10 }), undefined)
+    assert.isTrue(scheduledTextsProblem([text, text], { startAt: 0, endAt: 10 }) !== undefined)
+    assert.isTrue(scheduledTextsProblem([text], { startAt: 10, endAt: 10 }) !== undefined)
+})
