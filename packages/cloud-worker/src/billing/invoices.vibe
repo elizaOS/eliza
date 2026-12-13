@@ -261,7 +261,8 @@ function portalLocked(configuration: PortalConfigurationRead, livemode: boolean)
 export function portalPageProblem(cursor: string | undefined, ids: ReadonlyArray<string>, hasMore: boolean): string | undefined {
   if (ids.some((id) => id === "")) return "the provider page names no configuration"
   if (new Set(ids).size !== ids.length) return "the provider page names one configuration twice"
-  if (hasMore && (ids.length === 0 || ids.at(-1) === cursor)) return "the provider page cannot advance"
+  if (cursor !== undefined && ids.includes(cursor)) return "the provider page cannot advance"
+  if (hasMore && ids.length === 0) return "the provider page cannot advance"
   return undefined
 }
 
