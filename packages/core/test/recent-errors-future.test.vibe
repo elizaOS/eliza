@@ -7,4 +7,7 @@ it.effect("a future-dated error is not a recent error (spec/core/diagnostics.md,
     const runtime = { getRecentReportedErrors: () => [{ scope: "x", code: "FUTURE", message: "later", at: Date.now() + 600000 }], redactSecrets: (s: string) => s }
     const found = try promise(() => recentErrorsProvider.get(runtime as never, {} as never))
     assert.strictEqual(found.text, "")
+    const skewed = { getRecentReportedErrors: () => [{ scope: "x", code: "SKEW", message: "just now", at: Date.now() + 1000 }], redactSecrets: (s: string) => s }
+    const shown = try promise(() => recentErrorsProvider.get(skewed as never, {} as never))
+    assert.strictEqual(shown.text.includes("SKEW"), true)
   })
