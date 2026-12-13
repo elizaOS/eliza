@@ -1,0 +1,25 @@
+// spec/cloud/nativeClients/registry.md, "Story: Admit only a registered native client"
+import { assert, it } from "@effect/vitest"
+import { decodeRegistration } from "../../src/native-clients/registry.vibe"
+
+const registration = (credentialTtlMs: number) => ({
+  clientId: "com.example.app",
+  environment: "production",
+  displayName: "Example",
+  androidPackage: "com.example.app",
+  certFingerprints: [Array.from({ length: 32 }, () => "AB").join(":")],
+  signInReturn: "https://example.com/sign-in",
+  billingReturn: "https://example.com/billing",
+  credentialTtlMs,
+  nativeGoogle: false,
+  enabled: true,
+})
+
+it.effect("a native client registers only with a credential lifetime that runs forward (spec/cloud/nativeClients/registry.md, 'Story: Admit only a registered native client')", effect () => {
+  for (const credentialTtlMs of [0, -1]) {
+    const refused = try decodeRegistration(registration(credentialTtlMs)) catch effect () => undefined
+    assert.isUndefined(refused)
+  }
+  const admitted = try decodeRegistration(registration(3_600_000))
+  assert.strictEqual(admitted.credentialTtl, 3_600_000)
+})

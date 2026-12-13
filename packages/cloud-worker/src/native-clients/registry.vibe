@@ -26,7 +26,7 @@ const RegistrationFieldsSchema = Schema.Struct({
   signInReturn: ReturnText,
   billingReturn: ReturnText,
   connectReturn: Schema.optionalKey(ReturnText),
-  credentialTtlMs: Schema.Int,
+  credentialTtlMs: Schema.Int.check(Schema.isGreaterThan(0)),
   nativeGoogle: Schema.Boolean,
   enabled: Schema.Boolean
 })
