@@ -7,4 +7,6 @@ it("a padded tab id and a blank selector are refused and a written command stand
   expect(parseCommand(command("1", "#save")).command.id).toBe("1");
   expect(() => parseCommand(command("001", "#save"))).toThrow();
   expect(() => parseCommand(command("1", " "))).toThrow();
+  expect(() => parseCommand(command("1", 42))).toThrow();
+  expect(parseCommand({ type: "command", id: "req-2", command: { subaction: "list" } }).command.subaction).toBe("list");
 });

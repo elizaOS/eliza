@@ -109,9 +109,9 @@ export function parseCommand(value) {
     ["click", "fill", "select", "scroll", "follow"].includes(
       String(command.subaction),
     ) &&
-    typeof command.selector !== "string" ||
-    command.selector.trim() === "" ||
-    command.selector.length > 4096
+    (typeof command.selector !== "string" ||
+      command.selector.trim() === "" ||
+      command.selector.length > 4096)
   )
     throw new BridgeError(
       "INVALID_REQUEST",
