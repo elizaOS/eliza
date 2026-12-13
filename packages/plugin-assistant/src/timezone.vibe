@@ -94,7 +94,7 @@ export effect function timezoneState(key: string) {
 
 export effect function recordTravel(startAt: number, endAt: number, named: string) {
   const zone = resolveZone(named)
-  if (zone === undefined || endAt <= startAt) return false
+  if (zone === undefined || !Number.isFinite(startAt) || !Number.isFinite(endAt) || endAt <= startAt) return false
   try keepTrip({ startAt, endAt, zone })
   return true
 }
