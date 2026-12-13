@@ -1,0 +1,10 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { mergeStrongerFactMetadata } from "../src/runtime/fact-write-dedupe.vibe"
+
+it.effect("a blank evidence id is not merged as evidence (spec/core/execution.md, 'Story: Settle an action before publishing its callback')", () =>
+  effect {
+    const existing = { metadata: { extractionEvidenceIds: ["ev1"] } } as never
+    const incoming = { metadata: { extractionEvidenceIds: ["", "  "] } } as never
+    assert.strictEqual(mergeStrongerFactMetadata(existing, incoming), null)
+  })
