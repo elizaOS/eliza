@@ -9,7 +9,12 @@ import { mayReturnVaultPayload, mayUseVault, type VaultAction, type VaultAuthori
 
 export const ElizaPasswords = passwordsPlugin()
 
-export error VaultOperationRefused { operation: VaultAction; reason: "authority" | "plaintext-payload" }
+export error VaultOperationRefused { operation: VaultAction; reason: "authority" | "plaintext-payload" | "blank-entry-id" }
+
+export function vaultEntryId(id: string): string | undefined {
+  const trimmed = id.trim()
+  return trimmed === "" ? undefined : trimmed
+}
 
 export function vaultAuthorityFromStatus(
   status: PasswordsStatus,
@@ -81,7 +86,8 @@ export effect function removeVaultEntry(
     expectedRevisionMatches: options.expectedRevision === options.currentRevision,
   })
   try requireVaultAuthority(authority, "RemoveVaultEntry")
-  const entryId = options.id.trim()
+  const entryId = vaultEntryId(options.id)
+  if (entryId === undefined) throw new VaultOperationRefused({ operation: "RemoveVaultEntry", reason: "blank-entry-id" })
   try tryPromise(() => device.remove(entryId, options.expectedRevision))
   return { removed: true as const, id: entryId, revision: options.expectedRevision }
 }
@@ -120,14 +126,18 @@ export effect function revealVaultPassword(
   options: VaultAffordanceRequest,
   device: PasswordsClient = createPasswordsClient(),
 ) {
-  return try runNativeAffordance("OpenNativeReveal", options, device, () => device.reveal(options.id.trim(), options.expectedRevision))
+  const entryId = vaultEntryId(options.id)
+  if (entryId === undefined) throw new VaultOperationRefused({ operation: "OpenNativeReveal", reason: "blank-entry-id" })
+  return try runNativeAffordance("OpenNativeReveal", options, device, () => device.reveal(entryId, options.expectedRevision))
 }
 
 export effect function copyVaultPassword(
   options: VaultAffordanceRequest,
   device: PasswordsClient = createPasswordsClient(),
 ) {
-  return try runNativeAffordance("OpenNativeCopy", options, device, () => device.copy(options.id.trim(), options.expectedRevision))
+  const entryId = vaultEntryId(options.id)
+  if (entryId === undefined) throw new VaultOperationRefused({ operation: "OpenNativeCopy", reason: "blank-entry-id" })
+  return try runNativeAffordance("OpenNativeCopy", options, device, () => device.copy(entryId, options.expectedRevision))
 }
 
 export effect function openVaultAutofillSettings(

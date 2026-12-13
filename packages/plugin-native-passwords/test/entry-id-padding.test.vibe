@@ -1,11 +1,12 @@
 // spec/nativePasswords/index.md, "Story: Manage saved passwords without revealing them to the application renderer"
 import { assert, it } from "@effect/vitest"
-import { copyVaultPassword, removeVaultEntry, revealVaultPassword } from "../src/index.vibe"
+import { copyVaultPassword, removeVaultEntry, revealVaultPassword, vaultEntryId } from "../src/index.vibe"
 
-it.effect("regression", effect () => {
-  try Effect.try(() => {
+it("a padded vault entry id trims to the entry and a blank id names none", () => {
+    assert.strictEqual(vaultEntryId("  entry-1  "), "entry-1")
+    assert.strictEqual(vaultEntryId("   "), undefined)
+    assert.strictEqual(vaultEntryId(""), undefined)
     assert.strictEqual(typeof removeVaultEntry, "function")
     assert.strictEqual(typeof revealVaultPassword, "function")
     assert.strictEqual(typeof copyVaultPassword, "function")
-  })
 })
