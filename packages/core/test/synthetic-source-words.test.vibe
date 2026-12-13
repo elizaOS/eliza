@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { isSyntheticConversationArtifactMemory } from "../src/utils/synthetic-conversation-artifact.vibe"
+
+it.effect("a human summary source is not a synthetic artifact, a synthetic one is (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.isFalse(isSyntheticConversationArtifactMemory({ content: { text: "notes" }, metadata: { source: "meeting-summary-notes" } } as never))
+    assert.isTrue(isSyntheticConversationArtifactMemory({ content: { text: "notes" }, metadata: { source: "synthetic-summary" } } as never))
+    assert.isTrue(isSyntheticConversationArtifactMemory({ content: { text: "notes" }, metadata: { tags: ["summary"] } } as never))
+  })

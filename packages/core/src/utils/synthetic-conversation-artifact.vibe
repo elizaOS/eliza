@@ -1,7 +1,11 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 import type { Memory } from "../types/memory.vibe"
 
-const SYNTHETIC_SOURCE_RE = /\b(?:compaction|compactor|synthetic|summary)\b/i
+function isSyntheticSource(value: string): boolean {
+  const tokens = value.toLowerCase().split(/[^a-z]+/).filter(Boolean)
+  if (tokens.length === 1) return ["compaction", "compactor", "synthetic", "summary"].includes(tokens[0])
+  return tokens.some((token) => token === "compaction" || token === "compactor" || token === "synthetic") || tokens.join(" ") === "conversation summary"
+}
 const SYNTHETIC_MARKER_RE = /^\[(?:conversation|system)\s+(?:summary|hybrid-ledger|state)(?:\s+\[[^\]]+\])?\]/i
 
 export function isSyntheticConversationArtifactText(text: string): boolean {
@@ -24,8 +28,8 @@ export function isSyntheticConversationArtifactMemory(
     : []
   const text = typeof memory.content.text === "string" ? memory.content.text : ""
   return (
-    SYNTHETIC_SOURCE_RE.test(source)
-    || tags.some((tag) => SYNTHETIC_SOURCE_RE.test(tag))
+    isSyntheticSource(source)
+    || tags.some((tag) => isSyntheticSource(tag))
     || isSyntheticConversationArtifactText(text)
   )
 }
