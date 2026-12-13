@@ -107,8 +107,8 @@ export function canSearchInBrowser(options?: SearchOptions): boolean {
       name === "limit" ||
       name === "includeAnswer" ||
       (name === "offset" && value === 0) ||
-      ((name === "type" || name === "topic") && value === "general") ||
-      (name === "searchDepth" && value === "basic") ||
+      ((name === "type" || name === "topic") && typeof value === "string" && value.trim().toLowerCase() === "general") ||
+      (name === "searchDepth" && typeof value === "string" && value.trim().toLowerCase() === "basic") ||
       (name === "includeImages" && value === false),
   )
 }

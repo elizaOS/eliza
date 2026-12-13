@@ -1,0 +1,11 @@
+// spec/webSearch/index.md, "Selection binds the destination before issuing the query"
+import { assert, it } from "@effect/vitest"
+import { canSearchInBrowser } from "../src/browser-search.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(canSearchInBrowser({ type: "General" } as never), true)
+    assert.strictEqual(canSearchInBrowser({ searchDepth: " Basic " } as never), true)
+    assert.strictEqual(canSearchInBrowser({ type: "news" } as never), false)
+  })
+})
