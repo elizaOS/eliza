@@ -72,7 +72,8 @@ type ActivityOutcome =
 
 effect function reserveDossier(kind: string, fromOwner: boolean) {
   try upgradeDossier()
-  const signal: ActivityKind = kind === "foreground" || kind === "unlock" ? activityKinds[kind] : "OtherActivity"
+  const spelled = kind.trim().toLowerCase()
+  const signal: ActivityKind = spelled === "foreground" || spelled === "unlock" ? activityKinds[spelled] : "OtherActivity"
   provide stored(dossierKey) {
     const dossier = try Machine
     const { state, epoch } = try caughtUp(dossier)
@@ -107,7 +108,7 @@ type LocalRoute = NonNullable<AgentPlugin["routes"]>[number]
 const decodeControl = Schema.decodeUnknownOption(Schema.Struct({
   on: Schema.Boolean, boundaryMinute: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: dayMinutes - 1 })), reopened: Schema.optionalKey(Schema.Boolean),
 }), strict)
-const decodeActivity = Schema.decodeUnknownOption(Schema.Struct({ kind: Schema.Literals(["foreground", "unlock", "other"]) }), strict)
+const decodeActivity = Schema.decodeUnknownOption(Schema.Struct({ kind: Schema.String.check(Schema.isMaxLength(32)) }), strict)
 
 export function dossierRoutes(agent: () => IAgentRuntime | undefined): LocalRoute[] {
   const writer = Semaphore.makeUnsafe(1)

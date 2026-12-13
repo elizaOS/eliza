@@ -1,0 +1,17 @@
+// spec/assistant/scheduledDossiers.md, "Only the owner's own foreground or unlock activity is admitted, once per owner day"
+import { assert, it } from "@effect/vitest"
+import { ownerActivity, setDossier } from "../src/dossier.vibe"
+import { ports, portsLayer } from "./support/ports.vibe"
+
+it.effect("regression", effect () => {
+  const seen = ports()
+  seen.answers.push("Your day: nothing scheduled.")
+  provide portsLayer(seen) {
+    try setDossier(true, 360, false)
+    const unlocked = try ownerActivity(" Unlock ", true)
+    try Effect.try(() => {
+      assert.strictEqual(unlocked.kind, "fired")
+      assert.strictEqual(seen.presented.length, 1)
+    })
+  }
+})
