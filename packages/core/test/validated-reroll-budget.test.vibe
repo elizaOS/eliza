@@ -8,4 +8,9 @@ it.effect("a negative or fractional reroll budget falls back to the default (spe
     const runtime = { useModel: async () => { calls += 1; return calls < 3 ? "not json" : "{\"ok\":true}" }, getSetting: () => undefined }
     const found = try promise(() => callModelWithValidationPromise(runtime as never, { modelType: "TEXT_LARGE", params: {}, schema: { type: "object" }, maxRerolls: -1 } as never))
     assert.strictEqual(found.attempts, 3)
+    let cappedCalls = 0
+    const cappedRuntime = { useModel: async () => { cappedCalls += 1; return "not json" }, getSetting: () => undefined }
+    const capped = try promise(() => callModelWithValidationPromise(cappedRuntime as never, { modelType: "TEXT_LARGE", params: {}, schema: { type: "object" }, maxRerolls: 10 ** 15 } as never)) catch () => "refused"
+    assert.strictEqual(capped, "refused")
+    assert.strictEqual(cappedCalls, 11)
   })

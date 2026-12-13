@@ -137,7 +137,7 @@ effect function callModelWithValidation(
 ): CallModelWithValidationResult!(SchemaValidationFailedError | Foreign) {
   const validate = shouldValidate(runtime, options)
   const requestedBudget = typeof options.maxRerolls === "number" && Number.isSafeInteger(options.maxRerolls) && options.maxRerolls >= 0
-    ? options.maxRerolls
+    ? Math.min(options.maxRerolls, 10)
     : DEFAULT_REMOTE_REROLL_BUDGET
   const ceiling = rerollBudgetCeilingFromSetting(runtime)
   const effectiveBudget = ceiling !== undefined
