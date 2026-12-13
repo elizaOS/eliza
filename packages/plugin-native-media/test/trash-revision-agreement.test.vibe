@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { MediaSelectionRefused, trashReviewedMedia } from "../src/index.vibe"
+
+it.effect("a trash receipt at another revision is refused", effect () => {
+  const fence = { itemId: "photo42", userScope: "owner", volumeId: "primary", providerRevision: 3, accessEpoch: 7 }
+  let receipt = { id: "photo42", kind: "image", width: 1200, height: 800, date: 1700000000000, size: 123456, revision: "rev-9", trashed: true, status: "trashed" }
+  const device = {
+    libraryAccess: async () => ({ scope: "full", images: "full", videos: "full" }),
+    setTrashed: async () => receipt,
+  }
+  const input = { reviewed: fence, observed: { ...fence }, item: { id: "photo42", revision: "rev-3" } }
+  const refused = trashReviewedMedia(input as never, device as never) catch (error) => error instanceof MediaSelectionRefused ? "refused" : "unexpected"
+  receipt = { ...receipt, revision: "rev-3" }
+  const trashed = try trashReviewedMedia(input as never, device as never)
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(trashed.revision, "rev-3")
+  })
+})
