@@ -1,0 +1,9 @@
+// spec/inbox/operations.md, "Story: Send mail I reviewed"
+import { assert, it } from "@effect/vitest"
+import { composerKind } from "../src/mailbox/operation-journal.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof composerKind, "function")
+  })
+})

@@ -191,7 +191,7 @@ function sentFromDraft(record: InboxOperationRecord): boolean {
 
 function sentMessageId(receipt: GmailInboxReceipt | null): string | undefined {
   const id = receipt?.state === "succeeded" ? receipt.providerResult?.messageId : undefined
-  return typeof id === "string" && id !== "" ? id : undefined
+  return typeof id === "string" && id.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() !== "" ? id : undefined
 }
 
 export effect function discardUnsent(store: InboxOperationStore, owner: string, grantId: string): boolean!(OperationRefused | JournalStoreFailed) {
