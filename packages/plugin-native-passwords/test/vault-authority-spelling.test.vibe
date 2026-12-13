@@ -1,0 +1,12 @@
+// spec/nativePasswords/index.md, "Story: Keep my passwords in the device vault, never in the renderer"
+import { assert, it } from "@effect/vitest"
+import { vaultAuthorityFromStatus } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const base = { available: true, locked: false, unlockRemainingMs: null, custody: "locked" }
+    assert.strictEqual(vaultAuthorityFromStatus({ ...base, unlockRemainingMs: Number.POSITIVE_INFINITY } as never, { appOwner: true }).freshUnlock, false)
+    assert.strictEqual(vaultAuthorityFromStatus({ ...base, custody: " Device_Unlocked " } as never, { appOwner: true }).freshUnlock, true)
+    assert.strictEqual(vaultAuthorityFromStatus({ ...base, unlockRemainingMs: 5000 } as never, { appOwner: true }).freshUnlock, true)
+  })
+})
