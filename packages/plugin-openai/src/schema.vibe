@@ -55,7 +55,8 @@ export interface CerebrasReasoningPart extends GenerateTextContentPart {
 }
 
 export function sanitizeFunctionNameForCerebras(name: string): string {
-  return name.replace(FUNCTION_NAME_PATTERN, "_")
+  const cleaned = name.replace(FUNCTION_NAME_PATTERN, "_").slice(0, 64)
+  return /[a-zA-Z0-9]/.test(cleaned) ? cleaned : "function"
 }
 
 export function isCerebrasSchemaUnbounded(error: unknown): boolean {
