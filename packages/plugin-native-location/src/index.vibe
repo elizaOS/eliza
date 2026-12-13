@@ -92,6 +92,10 @@ export effect function receiveLocationWatchEvent(input: unknown) {
 }
 
 export effect function readCurrentDeviceLocation(client: LocationClient, options?: LocationOptions) {
+  const requestedMaxAgeMs = options?.maxAge ?? 0
+  if (!Number.isSafeInteger(requestedMaxAgeMs) || requestedMaxAgeMs < 0) {
+    throw new NativeLocationRejected()
+  }
   const reading = try tryPromise(() => client.getCurrentPosition(options))
   if (reading.kind !== "fix") return reading
   const permission = try tryPromise(() => client.checkPermissions())

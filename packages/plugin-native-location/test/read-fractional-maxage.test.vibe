@@ -1,0 +1,20 @@
+import { assert, it } from "@effect/vitest"
+import { NativeLocationRejected, readCurrentDeviceLocation } from "../src/index.vibe"
+
+it.effect("a read with an unreadable cache age is refused before the device", effect () => {
+  const asked: string[] = []
+  const client = {
+    getCurrentPosition: async () => {
+      asked.push("position")
+      return { kind: "fix", source: "fresh", precise: true, coords: { latitude: 37.7749, longitude: -122.4194, accuracy: 8, timestamp: Date.now() } }
+    },
+    checkPermissions: async () => ({ location: "granted", accuracy: "precise" }),
+  }
+  const refused = readCurrentDeviceLocation(client as never, { maxAge: 1.5 }) catch (error) => error instanceof NativeLocationRejected ? "refused" : "unexpected"
+  const read = try readCurrentDeviceLocation(client as never, { maxAge: 5000 })
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(read.kind, "fix")
+    assert.deepStrictEqual(asked, ["position"])
+  })
+})
