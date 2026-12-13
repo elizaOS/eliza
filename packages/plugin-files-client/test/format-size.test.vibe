@@ -1,0 +1,13 @@
+// spec/files/screen/shared.md, "A file has a number, a name, a revision that changes whenever the file does, a kind, its size, and the storage volume it is on"
+import { assert, it } from "@effect/vitest"
+import { formatSize } from "../src/storage/model.vibe"
+
+it.effect("a file size is written in a unit it fits", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(formatSize(1048575), "1 MB")
+    assert.strictEqual(formatSize(1.5), "2 B")
+    assert.strictEqual(formatSize(1023.6), "1 KB")
+    assert.strictEqual(formatSize(1536), "1.5 KB")
+    assert.strictEqual(formatSize(-1), "")
+  })
+})
