@@ -13,7 +13,10 @@ export interface DriveFakeState {
   readonly docRevisions: Map<string, string>;
   readonly slideRevisions: Map<string, string>;
   readonly uploads: Map<string, { readonly totalBytes: number; readonly name: string; readonly mimeType: string; uploadedBytes: number }>;
-  exportTooLarge: boolean;
+  exportTooLarge?: "provider" | "body";
+  downloadLocation?: string;
+  uploadLocation?: string;
+  probeLocation?: string;
   abuseFileId: string | null;
   onBeforeReply?: (request: FakeRequest) => void | Promise<void>;
   rateLimitOnce: boolean;
@@ -50,7 +53,6 @@ export function createDriveFakeState(): DriveFakeState {
     docRevisions: new Map([["doc_1", "rev_1"]]),
     slideRevisions: new Map([["slide_1", "prev_1"]]),
     uploads: new Map(),
-    exportTooLarge: false,
     abuseFileId: null,
     rateLimitOnce: false
   };
@@ -111,7 +113,7 @@ export function mountGoogleDrive(state: DriveFakeState, originOf: () => string):
         const mimeType = String(request.headers["x-upload-content-type"] ?? "application/octet-stream");
         const name = typeof body.name === "string" ? body.name : "upload.bin";
         state.uploads.set(sid, { totalBytes, name, mimeType, uploadedBytes: 0 });
-        return { status: 200, headers: { location: `${base}/upload-sessions/${sid}` }, body: {} };
+        return { status: 200, headers: { location: state.uploadLocation ?? `${base}/upload-sessions/${sid}` }, body: {} };
       }
       const id = `uploaded_${state.files.size + 1}`;
       const record = { id, name: "uploaded.txt", mimeType: "text/plain", headRevisionId: "urev_1" };
@@ -135,6 +137,7 @@ export function mountGoogleDrive(state: DriveFakeState, originOf: () => string):
       if (sess === undefined) return { status: 404, body: { error: { code: 404 } } };
       const range = String(request.headers["content-range"] ?? "");
       if (range.startsWith("bytes */")) {
+        if (state.probeLocation) return { status: 308, headers: { location: state.probeLocation } };
         return { status: 308, headers: sess.uploadedBytes > 0 ? { range: `bytes=0-${sess.uploadedBytes - 1}` } : {} };
       }
       const matched = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(range);
@@ -152,10 +155,10 @@ export function mountGoogleDrive(state: DriveFakeState, originOf: () => string):
     }
     const exportMatch = /^\/drive\/v3\/files\/([^/]+)\/export$/.exec(path);
     if (request.method === "GET" && exportMatch !== null) {
-      if (state.exportTooLarge) {
+      if (state.exportTooLarge === "provider") {
         return { status: 403, body: { error: { code: 403, errors: [{ reason: "exportSizeLimitExceeded" }] } } };
       }
-      return { status: 200, headers: { "content-type": request.query.get("mimeType") ?? "application/pdf" }, body: "%PDF-exported" };
+      return { status: 200, headers: { "content-type": request.query.get("mimeType") ?? "application/pdf" }, body: state.exportTooLarge === "body" ? "x".repeat(10 * 1024 * 1024 + 1) : "%PDF-exported" };
     }
     const downloadLro = /^\/drive\/v3\/files\/([^/]+)\/download$/.exec(path);
     if (request.method === "POST" && downloadLro !== null) {
@@ -164,6 +167,7 @@ export function mountGoogleDrive(state: DriveFakeState, originOf: () => string):
     }
     const downloadFetch = /^\/downloads\/([^/]+)$/.exec(path);
     if (request.method === "GET" && downloadFetch !== null) {
+      if (state.downloadLocation && !request.query.has("media")) return { status: 302, headers: { location: state.downloadLocation } };
       return { status: 200, headers: { "content-type": "application/pdf" }, body: "%PDF-large-lro" };
     }
     const copyMatch = /^\/drive\/v3\/files\/([^/]+)\/copy$/.exec(path);

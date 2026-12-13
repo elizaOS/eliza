@@ -14,11 +14,13 @@ import {
   resumableChunkQuantum,
   sheetReadAllowed,
   sheetWritePayloadFits,
+  transferAuthorization,
   trashRequestOutcome,
   uploadModeFor,
   validDriveId,
   validResumableChunk,
   type DownloadActor,
+  type DriveTransfer,
   type ExportMime,
   type OutboundOrigin,
   type PermissionRole,
@@ -454,10 +456,11 @@ function isLoopbackHost(hostname: string): boolean {
 export effect function resolveGoogleServiceBase(apiUrl: string, service: GoogleApiService): string!Refused {
   if (!URL.canParse(apiUrl)) throw refused("ProviderUnavailable")
   const configured = new URL(apiUrl)
+  if (configured.username || configured.password || configured.search || configured.hash) throw refused("ProviderUnavailable")
   const loopback = isLoopbackHost(configured.hostname) && (configured.protocol === "http:" || configured.protocol === "https:")
   const base = loopback
     ? apiUrl.replace(/\/+$/, "")
-    : configured.protocol === "https:" && configured.hostname.toLowerCase() === "www.googleapis.com"
+    : configured.protocol === "https:" && configured.origin === "https://www.googleapis.com"
       ? service === "drive" ? "https://www.googleapis.com"
         : service === "docs" ? "https://docs.googleapis.com"
           : service === "sheets" ? "https://sheets.googleapis.com"
@@ -475,29 +478,23 @@ export effect function resolveGoogleServiceBase(apiUrl: string, service: GoogleA
   return base
 }
 
-export effect function assertAllowedGoogleFetchUrl(apiUrl: string, targetUrl: string, mode: "bearer" | "signed" = "signed"): URL!Refused {
-  if (!URL.canParse(apiUrl) || !URL.canParse(targetUrl)) throw refused("ProviderInvalidResponse")
-  const configured = new URL(apiUrl)
+export effect function driveTransferTarget(apiUrl: string, targetUrl: string, transfer: DriveTransfer) {
+  const base = try resolveGoogleServiceBase(apiUrl, "drive")
+  const configured = new URL(base)
+  if (!URL.canParse(targetUrl)) throw refused("ProviderInvalidResponse")
   const target = new URL(targetUrl)
-  if (target.username !== "" || target.password !== "") throw refused("ProviderInvalidResponse")
-  if (isLoopbackHost(configured.hostname) && target.origin === configured.origin) return target
-  if (target.protocol !== "https:") throw refused("ProviderInvalidResponse")
-  const host = target.hostname.toLowerCase().replace(/\.+$/, "")
-  const apiHost = host === "www.googleapis.com" || host === "storage.googleapis.com"
-  if (mode === "bearer") {
-    if (!apiHost) throw refused("ProviderInvalidResponse")
-    return target
+  if (target.protocol !== configured.protocol || target.username || target.password || target.hash || target.searchParams.has("access_token") || target.searchParams.has("oauth_token")) {
+    throw refused("ProviderInvalidResponse")
   }
-  const signedHost = apiHost || host === "drive.usercontent.google.com" || host.endsWith(".googleusercontent.com")
-  if (!signedHost) throw refused("ProviderInvalidResponse")
-  return target
-}
-
-export function shouldAttachGoogleBearer(apiUrl: string, target: URL): boolean {
-  if (!URL.canParse(apiUrl)) return false
-  const configured = new URL(apiUrl)
-  if (isLoopbackHost(configured.hostname) && target.origin === configured.origin) return true
-  if (target.protocol !== "https:") return false
-  const host = target.hostname.toLowerCase().replace(/\.+$/, "")
-  return host === "www.googleapis.com" || host === "storage.googleapis.com"
+  const loopback = isLoopbackHost(configured.hostname)
+  const origin: OutboundOrigin = loopback
+    ? target.origin === configured.origin && target.pathname.startsWith(configured.pathname.replace(/\/+$/, "") + "/")
+      ? "LoopbackEmulatorOrigin" : "UntrustedOrigin"
+    : target.origin === configured.origin ? "GoogleDriveOrigin"
+      : target.protocol === "https:" && !target.port && (target.hostname === "storage.googleapis.com" ||
+        target.hostname === "drive.usercontent.google.com" || /^(?:[a-z0-9-]+\.)+googleusercontent\.com$/.test(target.hostname))
+        ? "GoogleMediaOrigin" : "UntrustedOrigin"
+  const authorization = transferAuthorization(origin, transfer)
+  if (authorization === "TransferDenied") throw refused("ProviderInvalidResponse")
+  return { url: target, authorization }
 }
