@@ -158,8 +158,21 @@ effect function decode<T>(schema: Schema.ConstraintDecoder<T>, answer: Answer, b
   return read.value
 }
 
+export function snapshotPeriodProblem(snapshot: BillingSnapshot): string | undefined {
+  const subscription = snapshot.subscription
+  if (subscription !== null && subscription.periodStart >= subscription.periodEnd) return "the subscription period runs backward"
+  const grant = snapshot.grant
+  if (grant !== null && grant.effectiveUntil !== null && grant.effectiveFrom >= grant.effectiveUntil) return "the grant term runs backward"
+  const allowance = snapshot.allowance
+  if (allowance !== null && allowance.periodStart >= allowance.resetsAt) return "the allowance period runs backward"
+  return undefined
+}
+
 export effect function snapshotFromResponse(body: unknown): BillingSnapshot!CloudError {
-  return (try decode(Schema.Struct({ data: billingSnapshotSchema }), "snapshot", body)).data
+  const snapshot = (try decode(Schema.Struct({ data: billingSnapshotSchema }), "snapshot", body)).data
+  const problem = snapshotPeriodProblem(snapshot)
+  if (problem !== undefined) throw unreadable("snapshot", problem)
+  return snapshot
 }
 
 export effect function commandFromResponse(body: unknown): SubscriptionCommand!CloudError {

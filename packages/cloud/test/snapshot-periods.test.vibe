@@ -1,0 +1,10 @@
+// spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"
+import { assert, it } from "@effect/vitest"
+import { snapshotPeriodProblem } from "../src/client/views.vibe"
+
+it("a period running backward is refused and forward periods are read (spec/cloud/client.md, 'Story: Tell an account that needs attention from a failing service')", () => {
+    const snapshot = { subscription: { periodStart: 1000, periodEnd: 2000 }, grant: { effectiveFrom: 1000, effectiveUntil: 2000 }, allowance: { periodStart: 1000, resetsAt: 2000 } }
+    assert.strictEqual(snapshotPeriodProblem(snapshot as never), undefined)
+    assert.isTrue(snapshotPeriodProblem({ ...snapshot, subscription: { periodStart: 2000, periodEnd: 1000 } } as never) !== undefined)
+    assert.isTrue(snapshotPeriodProblem({ ...snapshot, allowance: { periodStart: 2000, resetsAt: 1000 } } as never) !== undefined)
+})
