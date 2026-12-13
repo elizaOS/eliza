@@ -1,0 +1,12 @@
+// spec/goals/index.md, "Only the owner's goals are returned in the selected status group"
+import { assert, it } from "@effect/vitest"
+import { parseFilter } from "../src/routes.vibe"
+
+it.effect('a blank-rendering goal filter reads as unset (spec/goals/index.md, "Only the owner\'s goals are returned in the selected status group")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(parseFilter("\u200b"), "AllGoals")
+    assert.strictEqual(parseFilter("\u1160"), "AllGoals")
+    assert.strictEqual(parseFilter(" active "), "ActiveGoals")
+    assert.strictEqual(parseFilter("bogus"), undefined)
+  })
+})

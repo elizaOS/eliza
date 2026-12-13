@@ -50,9 +50,24 @@ const filterAliases: Readonly<Record<string, GoalViewFilter>> = {
 
 const refused = (status: number, code: string, error: string): GoalRouteReply => ({ status, body: { code, error } })
 
-function parseFilter(raw: string | undefined): GoalViewFilter | undefined {
-  if (raw === undefined || raw.trim() === "") return "AllGoals"
-  return Object.hasOwn(filterAliases, raw.trim()) ? filterAliases[raw.trim()] : undefined
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name no goal filter: trim() alone let a
+// filter made only of them refuse as invalid instead of reading as
+// unset like an empty one. Only an all-blank value reads as unset; a
+// visible value is returned unmutated apart from trimming the ends.
+function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+export function parseFilter(raw: string | undefined): GoalViewFilter | undefined {
+  const filter = visibleText(raw)
+  if (filter === undefined) return "AllGoals"
+  return Object.hasOwn(filterAliases, filter) ? filterAliases[filter] : undefined
 }
 
 export function goalRoutes(resolveContext: () => Promise<GoalRouteContext | undefined>): readonly GoalRoute[] {
