@@ -134,11 +134,13 @@ function namedGateways(reply: { readonly gateways: readonly { readonly stableId:
   return {
     ...reply,
     gateways: reply.gateways.map((gateway) => {
-      const name = [...gateway.name].map((character) => {
+      const clean = (value: string) => [...value].map((character) => {
         const code = character.charCodeAt(0)
         return code < 32 || code === 127 ? " " : character
-      }).join("").replace(/\s+/gu, " ").trim()
-      return { ...gateway, name: name === "" ? gateway.stableId.trim() : name }
+      }).join("").replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/gu, "").replace(/\s+/gu, " ").trim()
+      const name = clean(gateway.name)
+      const fallback = clean(gateway.stableId)
+      return { ...gateway, name: name === "" ? (fallback === "" ? "Gateway" : fallback) : name }
     }),
   }
 }

@@ -8,8 +8,9 @@ it.effect("a discovered gateway is listed under a name on one line", effect () =
     startDiscovery: async () => ({ status: "done", gateways: [
       { ...gateway, name: "Home\n- fake" },
       { ...gateway, stableId: "gw-2", name: "  " },
+      { ...gateway, stableId: " \u200B ", name: "\u202E" },
     ] }),
   }
   const found = try discoverGateways(undefined, port as never)
-  try Effect.try(() => assert.deepStrictEqual(found.gateways.map((entry) => entry.name), ["Home - fake", "gw-2"]))
+  try Effect.try(() => assert.deepStrictEqual(found.gateways.map((entry) => entry.name), ["Home - fake", "gw-2", "Gateway"]))
 })
