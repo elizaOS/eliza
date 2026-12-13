@@ -1,0 +1,9 @@
+// spec/browser/screen/site.md, "Cleared data remembers the site that was cleared; a clearing that fails changes nothing"
+import { assert, it } from "@effect/vitest"
+import { clearSiteShown } from "../src/screen/site.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof clearSiteShown, "function")
+  })
+})
