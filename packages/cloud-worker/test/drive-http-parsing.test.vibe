@@ -1,0 +1,13 @@
+// spec/cloud/services/google/drive.md, "HTTP 429 and transient 503 responses back off exponentially up to a bounded retry limit"
+import { assert, it } from "@effect/vitest"
+import { decodeBase64Strict, parseResumableRangeEnd, retryAfterMsOf } from "../src/services/google/drive-http.vibe"
+
+it("non-canonical base64, non-decimal retry delays and a range past the upload are refused (spec/cloud/services/google/drive.md, 'HTTP 429 and transient 503 responses back off exponentially up to a bounded retry limit')", () => {
+    assert.deepStrictEqual(decodeBase64Strict("AA=="), new Uint8Array([0]))
+    assert.strictEqual(decodeBase64Strict("AB=="), undefined)
+    assert.strictEqual(retryAfterMsOf("2", 1000, 500), 3000)
+    assert.strictEqual(retryAfterMsOf("1e2", 1000, 500), 1500)
+    assert.strictEqual(retryAfterMsOf("0x10", 1000, 500), 1500)
+    assert.strictEqual(parseResumableRangeEnd("bytes=0-9", 0, 10), 10)
+    assert.strictEqual(parseResumableRangeEnd("bytes=0-999", 5, 10), 5)
+})
