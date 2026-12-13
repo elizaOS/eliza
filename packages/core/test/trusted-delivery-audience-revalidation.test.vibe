@@ -286,7 +286,7 @@ it.live('revalidateOwnerExclusiveDisclosure and authorizeOwnerExclusiveDisclosur
         now + 7_000,
       )
       assert.strictEqual(expiredValidDecision.allowed, true)
-      assert.strictEqual(expiredApiRevalidateCalls, 1)
+      assert.strictEqual(expiredApiRevalidateCalls, 2)
     } finally {
       endExpiredRevokedTurn()
     }
@@ -670,5 +670,86 @@ it.live('searchCanonicalConversationMemories fails closed when an unexpired auth
         vi.useRealTimers()
       }
     })
+  }),
+)
+
+it.live('revalidateOwnerExclusiveDisclosure fails closed when an authenticated_owner_api principal is revoked or swapped during getParticipantsForRoom (spec/core/trustedAudience.md, "Renewal rechecks lease identity and audience after the authority await")', () =>
+  host(async () => {
+    const now = 1_700_000_000_000
+
+    let livePrincipal: TrustedApiPrincipal | null = {
+      kind: "owner_session",
+      principalId: "session-owner-1",
+    }
+    let mutatePrincipalDuringParticipants: (() => void) | undefined
+    const raceRuntime = makeRuntime({
+      onGetParticipants: async () => {
+        if (mutatePrincipalDuringParticipants) {
+          const hook = mutatePrincipalDuringParticipants
+          mutatePrincipalDuringParticipants = undefined
+          hook()
+        }
+        return [OWNER_ID, AGENT_ID]
+      },
+    })
+
+    const revokedMidAwaitMsg = makeMessage({
+      id: stringToUuid("api-revoked-during-participants"),
+    })
+    await attestAuthenticatedApiDeliveryAudience(
+      raceRuntime,
+      revokedMidAwaitMsg,
+      { kind: "owner_session", principalId: "session-owner-1" },
+      {
+        nowMs: now,
+        ttlMs: 300_000,
+        revalidatePrincipal: async () => livePrincipal,
+      },
+    )
+    mutatePrincipalDuringParticipants = () => {
+      livePrincipal = null
+    }
+    const revokedMidAwaitDecision = await revalidateOwnerExclusiveDisclosure(
+      raceRuntime,
+      revokedMidAwaitMsg,
+      now + 1_000,
+    )
+    assert.strictEqual(revokedMidAwaitDecision.allowed, false)
+    if (!revokedMidAwaitDecision.allowed) {
+      assert.strictEqual(revokedMidAwaitDecision.reason, "audience_changed")
+    }
+
+    livePrincipal = {
+      kind: "owner_session",
+      principalId: "session-owner-1",
+    }
+    const swappedMidAwaitMsg = makeMessage({
+      id: stringToUuid("api-swapped-during-participants"),
+    })
+    await attestAuthenticatedApiDeliveryAudience(
+      raceRuntime,
+      swappedMidAwaitMsg,
+      { kind: "owner_session", principalId: "session-owner-1" },
+      {
+        nowMs: now,
+        ttlMs: 300_000,
+        revalidatePrincipal: async () => livePrincipal,
+      },
+    )
+    mutatePrincipalDuringParticipants = () => {
+      livePrincipal = {
+        kind: "owner_session",
+        principalId: "session-owner-2",
+      }
+    }
+    const swappedMidAwaitDecision = await revalidateOwnerExclusiveDisclosure(
+      raceRuntime,
+      swappedMidAwaitMsg,
+      now + 2_000,
+    )
+    assert.strictEqual(swappedMidAwaitDecision.allowed, false)
+    if (!swappedMidAwaitDecision.allowed) {
+      assert.strictEqual(swappedMidAwaitDecision.reason, "audience_changed")
+    }
   }),
 )

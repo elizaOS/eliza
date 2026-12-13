@@ -954,11 +954,29 @@ export effect function revalidateOwnerExclusiveDisclosure(
         audience: allowed.audience,
       } satisfies OwnerExclusiveDisclosureDecision
     }
-    const latestBinding = verifyBoundRecord(runtime, message, allowed.audience, {
+    let latestBinding = verifyBoundRecord(runtime, message, allowed.audience, {
       revalidateApiPrincipal,
       apiPrincipal: attestedApiPrincipal,
     })
     if (!latestBinding.ok) return latestBinding.decision
+    if (
+      allowed.audience.provenance === "authenticated_owner_api"
+      && revalidateApiPrincipal !== undefined
+    ) {
+      const postAwaitPrincipal = try foreign(() => revalidateApiPrincipal())
+      if (!sameOwnerApiPrincipal(attestedApiPrincipal, postAwaitPrincipal)) {
+        return {
+          allowed: false,
+          reason: "audience_changed",
+          audience: latestBinding.record.audience,
+        } satisfies OwnerExclusiveDisclosureDecision
+      }
+      latestBinding = verifyBoundRecord(runtime, message, allowed.audience, {
+        revalidateApiPrincipal,
+        apiPrincipal: attestedApiPrincipal,
+      })
+      if (!latestBinding.ok) return latestBinding.decision
+    }
     const postCheckNowMs = nowMs ?? Date.now()
     return decisionFromAudience(
       message,
