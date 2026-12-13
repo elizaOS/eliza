@@ -8,12 +8,22 @@ it.effect("an archive naming one path in two cases is refused", effect () => {
     { path: "Docs/Report.txt", bytes },
     { path: "docs/report.txt", bytes },
   ]) catch () => "refused"
+  const decomposed = fileArchive([
+    { path: "caf\u00e9.txt", bytes },
+    { path: "cafe\u0301.txt", bytes },
+  ]) catch () => "refused"
+  const folded = fileArchive([
+    { path: "STRASSE.txt", bytes },
+    { path: "stra\u00dfe.txt", bytes },
+  ]) catch () => "refused"
   const distinct = try fileArchive([
     { path: "Docs/Report.txt", bytes },
     { path: "Docs/Other.txt", bytes },
   ])
   try Effect.try(() => {
     assert.strictEqual(outcome, "refused")
+    assert.strictEqual(decomposed, "refused")
+    assert.strictEqual(folded, "refused")
     assert.strictEqual(distinct.type, "application/zip")
   })
 })

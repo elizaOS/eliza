@@ -38,7 +38,7 @@ export effect function fileArchive(files: readonly ArchiveFile[]): Blob!ArchiveR
   let offset = 0, centralSize = 0
   for (const file of files) {
     const path = file.path.endsWith("/") ? file.path.slice(0, -1) : file.path
-    const key = path.split("/").map((part) => part.replace(/[. ]+$/u, "").toLowerCase()).join("/")
+    const key = path.split("/").map((part) => part.replace(/[. ]+$/u, "").normalize("NFC").toLowerCase().replace(/ß/gu, "ss").replace(/ς/gu, "σ")).join("/")
     if (!safePath(path) || paths.has(key)) throw refused("unsafe-path")
     paths.add(key)
     const name = new TextEncoder().encode(file.path)
