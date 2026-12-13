@@ -288,7 +288,7 @@ import {
 import { cleanForChat, truncateTail } from "./optimization.vibe"
 import { captureGitBaseline, captureWorkspaceChangeSet, type GitBaselineSnapshot } from "./workspace.vibe"
 import { buildGoalPrompt, CompletionEnvelope, parseCompletionEnvelope, redactCodingMemoryText, reviewDiff } from "./verification.vibe"
-import { taskServiceForRuntime, type OrchestratorTaskService } from "./tasks-service.vibe"
+import { taskAcceptsTurn, taskServiceForRuntime, type OrchestratorTaskService } from "./tasks-service.vibe"
 
 export const ACP_SUBPROCESS_SERVICE_TYPE = "ACP_SUBPROCESS_SERVICE"
 
@@ -722,11 +722,11 @@ export class AcpService extends Service {
     return this.getAvailableAgents()
   }
 
-  private taskTarget(opts: Pick<SpawnOptions, "taskId" | "metadata">) {
+  private taskTarget(opts: Pick<SpawnOptions, "taskId" | "metadata" | "workdir">) {
     const tasks = taskServiceForRuntime(this.runtime)
     const task = opts.taskId ? tasks?.getTask(opts.taskId)?.task : undefined
     if (this.runtime && opts.metadata?.managedTask === true && (!task || task.lifecycle.generation !== opts.metadata.taskGeneration)) return undefined
-    if (task && (task.paused || task.status === "validating" || TERMINAL_TASK_STATUSES.has(task.status))) return undefined
+    if (task && !taskAcceptsTurn(task, opts.workdir)) return undefined
     return { tasks, task }
   }
 

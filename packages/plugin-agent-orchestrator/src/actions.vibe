@@ -298,12 +298,12 @@ export function looksLikePersonalLifeOpsTask(text: string): boolean {
   return /\b(?:add|create|make|open|save|set)\s+(?:an?\s+)?(?:to-?do|task|reminder|note|alarm|grocery)\b/u.test(lower)
 }
 
-async function resolveActionWorkdir(runtime: IAgentRuntime, bag: Bag, fallbackSlug: string): Promise<string | undefined> {
-  const requested = strParam(bag, "workdir")
+async function resolveActionWorkdir(runtime: IAgentRuntime, bag: Bag, fallbackSlug: string, boundWorkdir?: string): Promise<string | undefined> {
+  const requested = strParam(bag, "workdir") ?? boundWorkdir
   const roots = await runPromise(effect { return workspaceRoots(runtime) catch () => undefined })
   if (!roots?.length) return undefined
   if (requested) {
-    return runPromise(effect { return resolveAllowedWorkdir(requested, roots, true) catch () => undefined })
+    return runPromise(effect { return resolveAllowedWorkdir(requested, roots, boundWorkdir === undefined) catch () => undefined })
   }
   return runPromise(effect { return ensureTaskWorkdir(fallbackSlug, roots[0]) catch () => undefined })
 }
@@ -631,8 +631,10 @@ async function handleSpawnAgent(
   if (existing && TERMINAL_TASK_STATUSES.has(existing.task.status)) {
     return failResult("spawn_agent", "TASK_TERMINAL", `Task ${existing.task.id} is ${existing.task.status}; reopen or restart it before spawning work.`)
   }
-  const workdir = await resolveActionWorkdir(runtime, { ...bag, workdir: strParam(bag, "workdir") ?? existing?.task.boundWorkdir }, taskText.slice(0, 40))
+  const boundWorkdir = existing?.task.boundWorkdir
+  const workdir = await resolveActionWorkdir(runtime, bag, taskText.slice(0, 40), boundWorkdir)
   if (!workdir) return failResult("spawn_agent", "WORKDIR_FORBIDDEN", "Requested workdir is outside allowed workspace roots.")
+  if (boundWorkdir !== undefined && workdir !== boundWorkdir) return failResult("spawn_agent", "TASK_WORKDIR_MISMATCH", "Use the task's original workspace or start a new task.")
   const label = strParam(bag, "label") ?? pickSubAgentName(acp.listSessions().map((s) => s.label))
   const doc = existing ?? tasks?.createTask({ title: taskText.slice(0, 80), goal: taskText, workdir, roomId: message.roomId, ownerUserId: message.entityId })
   if (tasks && !doc) return failResult("spawn_agent", "TASK_STORE_FAILED", "Could not save the task. No session started.")

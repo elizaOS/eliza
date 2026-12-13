@@ -459,6 +459,13 @@ it.effect('Durable 9-status task lifecycle enforces coordinator authority, bound
   const reloaded = (try Effect.try(() => new FileTaskStore(`${storeDir}/tasks.json`))).getDocument(taskId)
   assert.ok(reloaded)
   const evidence = reloaded.task.metadata.acceptanceEvidence
+  const redirected = writeTempFile(storeDir, "redirected.json", JSON.stringify([{ ...reloaded, task: { ...reloaded.task, boundWorkdir: "/tmp/other" } }]))
+  const restored = new OrchestratorTaskService(undefined, try Effect.try(() => new FileTaskStore(redirected)))
+  assert.deepStrictEqual([restored.getTask(taskId)?.task.status, restored.acceptanceEvidence(taskId, 1)], ["done", undefined])
+  writeTempFile(storeDir, "redirected.json", JSON.stringify([{ ...reviewing, task: { ...reviewing.task, boundWorkdir: "/tmp/other" } }]))
+  const pendingReview = new OrchestratorTaskService(undefined, try Effect.try(() => new FileTaskStore(redirected)))
+  const wrongReview = try Effect.flip(pendingReview.autoValidateTaskEffect(taskId, review))
+  assert.strictEqual(wrongReview.code, "TASK_WORKDIR_MISMATCH")
   writeTempFile(storeDir, "interrupted.json", JSON.stringify([{ ...reviewing, task: { ...reviewing.task, metadata: { ...reviewing.task.metadata, acceptanceEvidence: evidence } } }]))
   const interrupted = new OrchestratorTaskService(undefined, try Effect.try(() => new FileTaskStore(`${storeDir}/interrupted.json`)))
   const orphan = interrupted.acceptanceEvidence(taskId, reviewing.task.lifecycle.generation)
@@ -472,6 +479,8 @@ it.effect('Durable 9-status task lifecycle enforces coordinator authority, bound
   assert.strictEqual(interrupted.acceptanceEvidence(taskId, 1), undefined)
   const reopened = try tasks.reopenTaskEffect(taskId)
   const staleEvidence = tasks.acceptanceEvidence(taskId, reopened.task.lifecycle.generation)
+  const misplaced = tasks.attachSession(taskId, { id: "elsewhere", agentType: "pi-agent", label: "Cora", status: "ready", workdir: "/tmp/other" })
+  assert.strictEqual(misplaced, undefined)
   const newSession = tasks.attachSession(taskId, { id: "coord-2", agentType: "pi-agent", label: "Cora", status: "ready", workdir: "/tmp/w" })
   const priorCoordinator = tasks.reportSessionCompletion(taskId, "coord-1", "old answer") catch () => undefined
   const archived = try tasks.archiveTaskEffect(taskId)
@@ -846,6 +855,12 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
     const taskId = original.id
     const reopened = try tryPromise(() => tasksAction.handler(launched, makeMessage("reopen"), undefined, { parameters: { action: "reopen", taskId } }))
     assert.strictEqual(reopened.success, true)
+    const other = initTempGitRepo(makeTempDir("other-project-", realPath(dir)))
+    const misplaced = try tryPromise(() => tasksAction.handler(launched, makeMessage("finish"), undefined, {
+      parameters: { action: "spawn_agent", taskId, task: "lane-reopen", workdir: other },
+    }))
+    assert.deepStrictEqual([misplaced.success, misplaced.error, durable.getTask(taskId)?.task.status, resumed.listSessions().length, workspaceGit(other, "status", "--porcelain")],
+      [false, "TASK_WORKDIR_MISMATCH", "open", 0, ""])
     const next = try tryPromise(() => tasksAction.handler(launched, makeMessage("finish"), undefined, { parameters: { action: "spawn_agent", taskId, task: "lane-reopen" } }))
     const checked = durable.getTask(taskId)!.task
     assert.deepStrictEqual([next.success, next.promptData?.taskStatus, checked.status, checked.lifecycle.generation, checked.completionCoordinatorSessionId],
@@ -1831,6 +1846,9 @@ it.effect('A spawned coding session that ends its turn reports its completion in
   assert.ok(cutOffTask)
   const shortTurn = try tasks.runDurableTurn(turnAcp, cutOffTask.task.id, "cut off", workdir)
   assert.deepStrictEqual([shortTurn.status, tasks.getTask(cutOffTask.task.id)?.task.status], ["failed", "active"])
+  const redirected = tasks.runDurableTurn(turnAcp, cutOffTask.task.id, "retry", makeTempDir("other-project-")) catch () => undefined
+  assert.deepStrictEqual([redirected, turnAcp.listSessions().length, tasks.getTask(cutOffTask.task.id)?.task.completionCoordinatorSessionId],
+    [undefined, 1, shortTurn.sessionId])
   const spawnRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("build auth"), undefined, {
     parameters: { action: "spawn_agent", task: "Implement OAuth callback", requestedBackend: "pi-agent", providerRoute: "cerebras-fast", workdir },
   }))
