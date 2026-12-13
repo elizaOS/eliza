@@ -140,12 +140,22 @@ export const EntitlementSettings = Schema.Struct({
   keyId: Identifier,
   signingKeyEnv: SecretName,
   publicKeys: Schema.NonEmptyArray(EntitlementKey).check(Schema.isMaxLength(16)),
-});
+}).check(Schema.makeFilter((settings: {
+  readonly keyId: string
+  readonly publicKeys: ReadonlyArray<{ readonly kid: string }>
+}) =>
+  new Set(settings.publicKeys.map((key) => key.kid)).size === settings.publicKeys.length &&
+  settings.publicKeys.some((key) => key.kid === settings.keyId)));
 
 export const SealingSettings = Schema.Struct({
   currentKeyId: Identifier,
   keys: Schema.NonEmptyArray(Schema.Struct({ keyId: Identifier, env: SecretName })),
-});
+}).check(Schema.makeFilter((settings: {
+  readonly currentKeyId: string
+  readonly keys: ReadonlyArray<{ readonly keyId: string }>
+}) =>
+  new Set(settings.keys.map((key) => key.keyId)).size === settings.keys.length &&
+  settings.keys.some((key) => key.keyId === settings.currentKeyId)));
 
 export const EnvironmentProfile = Schema.Struct({
   name: text(80),
