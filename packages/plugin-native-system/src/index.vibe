@@ -84,8 +84,11 @@ export effect function launchNativeApp(
   device: SystemClient = System,
 ) {
   try requireSystemSurface(authority, "LaunchNativeApp")
-  try tryPromise(() => device.launchApp(target))
-  return { target, handoff: isSystemHandoff("LaunchNativeApp") }
+  const packageName = target.packageName.trim()
+  if (packageName === "") throw new SystemSurfaceRefused({ operation: "LaunchNativeApp", authority })
+  const named = { ...target, packageName }
+  try tryPromise(() => device.launchApp(named))
+  return { target: named, handoff: isSystemHandoff("LaunchNativeApp") }
 }
 
 export effect function readNativeDeviceFacts(

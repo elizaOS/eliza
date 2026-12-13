@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { SystemSurfaceRefused, launchNativeApp, type SystemAuthority } from "../src/index.vibe"
+
+it.effect("launching past padding launches the named app, a blank package is refused", effect () => {
+  const authority: SystemAuthority = { registered: true, foregroundOwner: true, capabilityAllowed: true, confirmedReset: true }
+  const launched: string[] = []
+  const device = { launchApp: async ({ packageName }: { packageName: string }) => { launched.push(packageName) } }
+  const blank = launchNativeApp({ packageName: "   " }, authority, device as never) catch (error) =>
+    error instanceof SystemSurfaceRefused ? "refused" : "unexpected"
+  const result = try launchNativeApp({ packageName: " com.example.app " }, authority, device as never)
+  try Effect.try(() => {
+    assert.strictEqual(blank, "refused")
+    assert.deepStrictEqual(launched, ["com.example.app"])
+    assert.strictEqual(result.target.packageName, "com.example.app")
+  })
+})
