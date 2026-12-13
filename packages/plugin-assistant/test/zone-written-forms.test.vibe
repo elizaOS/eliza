@@ -1,0 +1,11 @@
+// spec/assistant/timezone.md, "Story: Run my day on my own clock"
+import { assert, it } from "@effect/vitest"
+import { resolveZone } from "../src/timezone.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(resolveZone("(EST)"), "America/New_York")
+    assert.strictEqual(resolveZone("E.S.T."), "America/New_York")
+    assert.strictEqual(resolveZone("ＥＳＴ"), "America/New_York")
+  })
+})
