@@ -1,0 +1,11 @@
+// spec/os/image/product.md, "Story: Enroll my product's update channel"
+import { assert, it } from "@effect/vitest"
+import { validateApkIndexManifest } from "../src/release/manifest.vibe"
+
+it("two variants naming one package digest are refused and distinct variants are read (spec/os/image/product.md, 'Story: Enroll my product's update channel')", () => {
+    const digest = "a".repeat(64)
+    const entry = (variant: string, sha256: string) => ({ schema: "eliza-update/v1", variant, versionCode: 2, versionName: "2.0", apkUrl: "https://example.com/app.apk", sha256, sizeBytes: 10, signerSha256: digest })
+    const policy = { allowedHosts: ["example.com"], pinnedSignerSha256: digest }
+    assert.isFalse(validateApkIndexManifest({ schema: "eliza-update/index-v1", variants: { phone: entry("phone", digest), tablet: entry("tablet", digest) } }, policy).ok)
+    assert.isTrue(validateApkIndexManifest({ schema: "eliza-update/index-v1", variants: { phone: entry("phone", digest), tablet: entry("tablet", "b".repeat(64)) } }, policy).ok)
+})

@@ -236,11 +236,15 @@ export function validateApkIndexManifest(
     return { ok: false, problems }
   }
   const variants: Record<string, ApkReleaseManifest> = {}
+  const digestOwners = new Map<string, string>()
   for (const [key, entry] of Object.entries(raw.variants)) {
     const verdict = validateApkReleaseManifest(entry, { ...policy, expectedVariant: key })
     if (!verdict.ok) {
       problems.push(...verdict.problems.map((problem) => `variants.${key}: ${problem}`))
     } else {
+      const owner = digestOwners.get(verdict.value.sha256)
+      if (owner !== undefined) problems.push(`variants.${key}: sha256 duplicates variants.${owner}`)
+      else digestOwners.set(verdict.value.sha256, key)
       variants[key] = verdict.value
     }
   }
