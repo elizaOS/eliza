@@ -1,0 +1,15 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
+import { assert, it } from "@effect/vitest"
+import { parseMcpServersSetting } from "../src/service.vibe"
+
+it('a blank-rendering MCP command or url configures no server (spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider")', () => {
+  const servers = parseMcpServersSetting({
+    blankCommand: { type: "stdio", command: "\u200b\u1160" },
+    blankUrl: { type: "http", url: "\u2800\uFFA0" },
+    paddedCommand: { type: "stdio", command: " npx " },
+    paddedUrl: { type: "http", url: " https://example.com/mcp " },
+  })
+  assert.deepStrictEqual(Object.keys(servers).sort(), ["paddedCommand", "paddedUrl"])
+  assert.strictEqual(servers.paddedCommand?.transport === "StdioTransport" ? servers.paddedCommand.command : undefined, "npx")
+  assert.strictEqual(servers.paddedUrl?.transport === "HttpTransport" ? servers.paddedUrl.url : undefined, "https://example.com/mcp")
+})

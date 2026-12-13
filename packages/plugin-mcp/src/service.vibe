@@ -37,12 +37,26 @@ interface ManagedServerEntry {
   lastError?: string
 }
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name no command or URL: trim() alone let a
+// stdio command or http url made only of them through as a configured
+// server that could only fail to connect.
+// Only an all-blank value reads as unset; a visible value is returned
+// unmutated apart from trimming the ends.
+function visibleText(value: string): string {
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : ""
+}
+
 function parseServerConfig(raw: unknown): McpServerConfig | undefined {
   if (!isSchemaNode(raw)) return undefined
   const enabled = typeof raw.enabled === "boolean" ? raw.enabled : true
   const serverEpoch = typeof raw.serverEpoch === "number" && Number.isSafeInteger(raw.serverEpoch) && raw.serverEpoch > 0 ? raw.serverEpoch : 1
   if (raw.transport === "StdioTransport" || raw.type === "stdio") {
-    if (typeof raw.command !== "string" || raw.command.trim() === "") return undefined
+    if (typeof raw.command !== "string" || visibleText(raw.command) === "") return undefined
     const args = Array.isArray(raw.args) && raw.args.every((item): item is string => typeof item === "string") ? raw.args : []
     const env: Record<string, string> = {}
     if (isSchemaNode(raw.env)) {
@@ -50,11 +64,11 @@ function parseServerConfig(raw: unknown): McpServerConfig | undefined {
         if (typeof v === "string") env[k] = v
       }
     }
-    return { transport: "StdioTransport", command: raw.command, args, env, enabled, serverEpoch }
+    return { transport: "StdioTransport", command: visibleText(raw.command), args, env, enabled, serverEpoch }
   }
   if (raw.transport === "HttpTransport" || raw.type === "http" || raw.type === "streamable-http") {
-    if (typeof raw.url !== "string" || raw.url.trim() === "") return undefined
-    return { transport: "HttpTransport", url: raw.url, enabled, serverEpoch }
+    if (typeof raw.url !== "string" || visibleText(raw.url) === "") return undefined
+    return { transport: "HttpTransport", url: visibleText(raw.url), enabled, serverEpoch }
   }
   return undefined
 }
