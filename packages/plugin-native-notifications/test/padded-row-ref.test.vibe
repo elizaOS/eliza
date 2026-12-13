@@ -1,0 +1,23 @@
+import { assert, it } from "@effect/vitest"
+import { actOnMirroredNotification } from "../src/index.vibe"
+
+it.effect("acting on a row named past padding reaches the device trimmed", effect () => {
+  const sent: string[] = []
+  const device = {
+    mirrorStatus: async () => ({ enabled: true, accessGranted: true, connected: true, paused: false, apps: [] }),
+    open: async (ref: { id: string; revision: string }) => { sent.push(`${ref.id}:${ref.revision}`) },
+    dismiss: async (ref: { id: string; revision: string }) => { sent.push(`${ref.id}:${ref.revision}`) },
+  }
+  const row = {
+    id: " notice-1 ", revision: " rev-1 ", source: "external", appLabel: "ChatApp",
+    title: "Message", text: "Hi", at: 1700000000000, clearable: true, canOpen: true,
+  }
+  const opened = try actOnMirroredNotification(
+    { row: row as never, action: "open", context: { unlocked: true, foreground: true } },
+    device as never,
+  )
+  try Effect.try(() => {
+    assert.deepStrictEqual(sent, ["notice-1:rev-1"])
+    assert.strictEqual(opened.row.id, "notice-1")
+  })
+})
