@@ -7,7 +7,10 @@ import { BridgeError } from "./protocol.mjs";
 
 const optionalText = (value, max) =>
   value === undefined ||
-  (typeof value === "string" && value.trim() !== "" && value.length <= max);
+  (typeof value === "string" &&
+    value.trim() !== "" &&
+    value.length <= max &&
+    !/[\p{Cc}\p{Cf}]/u.test(value));
 const actionSentence = (value) =>
   typeof value === "string" &&
   value.trim() &&
@@ -16,7 +19,7 @@ const actionSentence = (value) =>
     ? value
     : undefined;
 /** Label words and offer answers are trusted host data, never model or page text. */
-function validLabel(g) {
+export function validLabel(g) {
   if (
     !optionalText(g.detail, 300) ||
     (g.tone !== undefined &&
