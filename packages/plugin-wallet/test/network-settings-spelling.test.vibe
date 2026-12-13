@@ -1,0 +1,14 @@
+// spec/wallet/index.md, "The payment must fit each budget before it spends"
+import { assert, it } from "@effect/vitest"
+import { networkPlan, spendCaps } from "../src/networks.vibe"
+
+it.effect("spend caps and a chain id are read past setting spelling", effect () => {
+  try Effect.try(() => {
+    const caps = spendCaps((key) => key.endsWith("_MAX_REQUEST_ATOMIC") ? " 00100 " : "", "EvmWallet")
+    assert.strictEqual(caps?.globalRequest, "100")
+    const plan = networkPlan((key) => key === "WALLET_EVM_RPC_URL" ? " https://rpc.example " : key === "WALLET_EVM_CHAIN_ID" ? " 01 " : key === "WALLET_EVM_TOKENS" ? "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48" : "", "EvmWallet")
+    assert.strictEqual(plan?.chainId, "1")
+    assert.strictEqual(plan?.label, "Ethereum")
+    assert.strictEqual(plan?.tokens.length, 5)
+  })
+})
