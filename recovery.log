@@ -722,3 +722,39 @@ spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intend
 b874125403. All 167 reviewed changes and 104 linked coding stories retained. A linkage trace is separate from executed QA.
 cec0debb94. Upstream VibeStack #475. A real two-owner regression found six simultaneous external commands before the fix. Cold and warm runs now passed within the existing cap, with all child processes closed and no new warm launches. All 11 conformance tests passed.
 Six Android commands timed out at 673d866ac4. Direct reset probes returned correct state. Scheduler coverage is separate from demonstrating the loaded OS run on the port.
+
+Review 15 · December 12, 2026
+December 12, 2026 · The coding-agent branch has a corrected workspace boundary and active-session reporting. A user can reopen a task in its own project. A different allowed project cannot receive the work or certify its result. A closed response pipe and an unrecognized reply now stop the turn. An active agent can report progress without exposing its text or tool arguments to progress subscribers.
+The queued worker and owner cancellation changes share one dispatch path. The queue keeps the lane assignment. An owner’s signal reaches a running prompt and stays out of future queue admissions. The previous implementation could leave both workers occupied after both had finished. An explicit session cancellation or a file edit during review can no longer earn an approval. The stale result consumes one verification attempt. Archiving clears queue entries and stops the remaining workers.
+Cloud images · The regression from findings 10.6 and 10.7 reappeared on develop. An empty buffer became a third image in a two-image request. The combined journey covers URLs, JPEG and PNG bytes, a nonzero byte offset, an invalid media type and empty input. Both variants passed 24 tests and their scoped story runs. The byte-only test uses distinct bytes to avoid matching another request.
+Shared tooling · The six OS conformance drivers passed on the downstream scheduling change. Two tooling journeys and 109 focused tests passed on the 0.4.6 integration. Upstream #480 passed 26 hosted checks with three skipped and merged. The four citation cases and lint passed again on the downstream port. The prior release’s separate local verification ran into a five-second remote client confirmation failure. No limit or verification gate changed.
+The complete orchestrator package passed all 82 tests on c862075d91. The five affected stories were executed and recorded. The split preserves all 69 assertion blocks. VibeStack #479 merged after 25 checks passed and two skipped. A scan of upstream main at acad742 found no Eliza references in tracked paths or contents.
+Integration review · b2e5c1c5ba includes the native Android journeys and the coding-agent corrections. The pending review covers 467 entries in 80 files. The added Drive export refusal affects many rules indirectly. The review index records the changes for inspection. It does not establish formal acceptance.
+Open gates · The 321-task recovery result applied to 6136054b76. Subsequent revisions require their own checks. The two promotions also depend on a reviewed staging migration. The migration stopped before database access because the environment lacks a migrator URL and database CA. A linked story is a coverage reference. Only a successful run proves execution.
+
+15.1 · Restoring a task could move its work into a different repository · f27451b104
+The native reproduction wrote reopened.ts in the second project and marked the original task done. A separate durable retry admitted a second coordinator. Both failed the new expectations before the change. The revised orchestrator passed 81 tests including restored history.
+15.2 · A silent ACP process could strand a worker after closing its response stream · d9d4250080
+The closed-pipe fixture reached its two-second test deadline on ee281d7d44. Handling EOF immediately hid exit code 42 in another case. The final run covered both failures, a wrong reply ID, invalid JSON-RPC, cancellation and a process that resisted closing.
+15.3 · A reopened PDF accepted page changes before its new image was ready · 0a2a51a74f
+The JVM reproduction requested page 1 instead of page 0. The five media tests and the selected OS story passed after the change. The journey also rejects a wrong URI scheme, another authority and an extra path segment. Physical-device coverage remains open.
+15.4 · Delayed CSS notifications could trigger a second reload · e3e24f1a92
+The delayed notification failed before VibeStack #476. Its branch passed all 49 verification tasks. The downstream Vite and conformance journeys both passed after the 0.4.6 adoption.
+15.5 · A cold deployment test could fail before loading the app · e36a43e59b
+Both the default project and a renamed scaffold failed with a missing theme.css export. The two workerd tests and renamed CLI test passed after the change. Cold QA ran all three files for four stories. Linux CI exposed a second problem with a package-relative executable. After correcting it, 25 checks passed, two skipped and #479 merged.
+15.6 · Internal lifecycle re-exports broke full verification · 555744287f
+The earlier full run stopped on TaskLifecycle. The corresponding Knip and lint run, orchestrator typecheck and 81 tests passed with the unused exports removed.
+15.7 · Progress from a working ACP agent never reached the watchdog · 5a1b50e4a0
+The real child-process journey expected three updates and received none. It now sees the tool update and two message chunks. The watchdog clears stale activity, ignores another session and receives no tool payload.
+15.8 · The last queued lane could finish without anyone checking the result · 64b42d8275
+The real two-lane reproduction stayed active with two occupied slots. The corrected two- and three-lane runs each recorded one decision and released both slots. With a cancelled lane the task did not receive a partial verdict.
+15.9 · An owner could cancel a tool call while its coding process kept running · 1f4c04c9e5
+Two owner cancellation cases failed before the fix. All 17 action and process journeys passed on the isolated edit including cancellation at readiness, a hanging worker and evaluator handoff. Combined checks are tracked separately.
+15.10 · A path ending in a backslash could consume the next story citation · 0abea0a667
+Four focused regressions passed upstream. They cover literal path siblings, quoted titles, exact source spans and running one sibling without the other. The upstream check passed, including the template model and proofs.
+15.11 · A passing verdict could outlive the session or the files it reviewed · 3083aed974
+The native journey previously reported done and executionSucceeded after cancellation. In the corrected run neither cancellation nor an edit produced a decision. A fresh review of the edited task passed. This uses the existing failed-validation transition and consumes a verification attempt.
+15.12 · Archived tasks could keep the last available worker · a31dbb7bc0
+The real archive action returned success while one slot remained held. The fixed path released the slot. The lifecycle journey exercises task cancellation before archive and a subsequent cancellation with no current session after reopen.
+15.13 · A long ACP journey could time out after its earlier assertions passed · c862075d91
+Before separation, the package passed 80 of 81 tests. The two separated tests ran in 24.5 and 27.9 seconds. The complete package then passed 82 of 82, and five affected stories ran again successfully. This improves diagnostic isolation. These observations are not a controlled speed comparison.
