@@ -1067,6 +1067,14 @@ effect function validateDocumentFragmentQueryParams(
       context: { documentId: params.documentId },
     })
   }
+  for (const [name, value] of [["roomId", params.roomId], ["worldId", params.worldId], ["entityId", params.entityId]] as const) {
+    if (value !== undefined && !isUuid(value)) {
+      throw new ElizaError(`Document fragment ${name} is invalid`, {
+        code: "DOCUMENT_FRAGMENT_QUERY_INVALID",
+        context: { [name]: value },
+      })
+    }
+  }
   if (params.embedding === undefined) {
     if (params.matchThreshold !== undefined) {
       throw new ElizaError(

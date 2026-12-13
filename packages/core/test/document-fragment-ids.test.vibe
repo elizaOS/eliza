@@ -1,0 +1,12 @@
+// spec/core/storage.md, "A stale or malformed revision, or invalid pagination, exposes no page"
+import { assert, it } from "@effect/vitest"
+import { validateDocumentFragmentQueryParamsOrThrow } from "../src/database/document-list-query.vibe"
+
+it.effect("a fragment query naming a malformed room, world or entity is refused (spec/core/storage.md, 'A stale or malformed revision, or invalid pagination, exposes no page')", () =>
+  effect {
+    const base = { agentId: "00000000-0000-4000-8000-000000000001", requesterEntityId: "00000000-0000-4000-8000-000000000002", requesterRole: "OWNER", requesterRoomIds: [], limit: 10 } as never
+    assert.throws(() => validateDocumentFragmentQueryParamsOrThrow({ ...base, roomId: "   " } as never))
+    assert.throws(() => validateDocumentFragmentQueryParamsOrThrow({ ...base, worldId: "world-1" } as never))
+    assert.throws(() => validateDocumentFragmentQueryParamsOrThrow({ ...base, entityId: " 00000000-0000-4000-8000-000000000003 " } as never))
+    validateDocumentFragmentQueryParamsOrThrow({ ...base, roomId: "00000000-0000-4000-8000-000000000003" } as never)
+  })
