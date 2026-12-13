@@ -1,0 +1,11 @@
+// spec/agentOrchestrator/lanesAndRouting.md, "Lanes run only when their dependencies and scope allow"
+import { assert, it } from "@effect/vitest"
+import { createDeterministicLanePlan } from "../src/routing.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(createDeterministicLanePlan({ parts: ["a"], maxParallel: Number.NaN }).maxParallel, 3)
+    assert.strictEqual(createDeterministicLanePlan({ parts: ["a"], maxParallel: 2.9 }).maxParallel, 2)
+    assert.strictEqual(createDeterministicLanePlan({ parts: ["a"], maxParallel: 99 }).maxParallel, 8)
+  })
+})
