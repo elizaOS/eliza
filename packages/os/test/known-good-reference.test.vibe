@@ -1,0 +1,12 @@
+// spec/os/image/signing.md, "A channel is distributable only with a retained known-good release, release keys, and the signed-update, interrupted-update, compatible-rollback and stock-recovery drills all passed"
+import { assert, it } from "@effect/vitest"
+import { channelDistributionProblems } from "../src/image/signing-record.vibe"
+
+it("a traversal record or padded fingerprint is not retained known-good, and a plain record is (spec/os/image/signing.md, 'A channel is distributable only with a retained known-good release, release keys, and the signed-update, interrupted-update, compatible-rollback and stock-recovery drills all passed')", () => {
+    const channel = (recordFile: string, buildFingerprint: string) => ({ drills: { signedUpdate: "passed", interruptedUpdate: "passed", compatibleRollback: "passed", stockRecovery: "passed" }, recovery: { knownGoodRelease: { buildFingerprint, recordFile, otaSha256: "a".repeat(64) } } })
+    const fingerprint = "brand/product/device:13/TP1A/1:user/release-keys"
+    assert.deepStrictEqual(channelDistributionProblems(channel("records/known-good.json", fingerprint)), [])
+    assert.isTrue(channelDistributionProblems(channel("../secret.json", fingerprint)).includes("No known-good release is retained"))
+    assert.isTrue(channelDistributionProblems(channel("/records/known-good.json", fingerprint)).includes("No known-good release is retained"))
+    assert.isTrue(channelDistributionProblems(channel("records/known-good.json", ` ${fingerprint} `)).includes("No known-good release is retained"))
+})

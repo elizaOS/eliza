@@ -167,10 +167,21 @@ function drill(raw: unknown): DrillResult {
   return raw === "passed" ? "DrillPassed" : raw === "failed" ? "DrillFailed" : "DrillNotRun"
 }
 
+function knownGoodReference(value: unknown): value is string {
+  return typeof value === "string" && value.length <= 1024 &&
+    /^(?:[A-Za-z0-9_@.+-]+\/)*[A-Za-z0-9_@.+-]+$/.test(value) &&
+    value.split("/").every((part) => part !== "." && part !== "..")
+}
+
+function knownGoodFingerprint(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= 4096 &&
+    value.trim() === value && !/[\u0000-\u001f\u007f]/.test(value)
+}
+
 export function channelDistributionProblems(input: unknown, testKeys: boolean = false) {
   const channel = object(input)
   const recovery = object(object(channel.recovery).knownGoodRelease)
-  const knownGood: KnownGood = typeof recovery.buildFingerprint === "string" && typeof recovery.recordFile === "string" && recovery.recordFile !== "" &&
+  const knownGood: KnownGood = knownGoodFingerprint(recovery.buildFingerprint) && knownGoodReference(recovery.recordFile) &&
     placeholders(recovery.buildFingerprint) === 0 && placeholders(recovery.recordFile) === 0
     ? { tag: "KnownGoodRelease", buildFingerprint: recovery.buildFingerprint, updatePackage: parseDigest(recovery.otaSha256) } : { tag: "NoKnownGood" }
   const results = object(channel.drills)
