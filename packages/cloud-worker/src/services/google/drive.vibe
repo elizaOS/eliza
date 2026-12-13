@@ -427,7 +427,10 @@ effect function exportRoute(context: RouteContext) {
   const sourceMime = typeof meta.mimeType === "string" ? meta.mimeType : ""
   try assertExportPair(sourceMime, targetMime, 0)
   const params = new URLSearchParams({ mimeType: targetMime })
-  const exported = try driveBinary(grant.accessToken, `/drive/v3/files/${fileId}/export?${params}`, { maxBytes: workspaceExportMaxBytes })
+  const exported = driveBinary(grant.accessToken, `/drive/v3/files/${fileId}/export?${params}`, { maxBytes: workspaceExportMaxBytes }) catch effect (failure) => {
+    if (failure.refusal.code === "ContentTooLarge") try assertExportPair(sourceMime, targetMime, workspaceExportMaxBytes + 1)
+    throw failure
+  }
   try assertExportPair(sourceMime, targetMime, exported.bytes.byteLength)
   try requireActiveDriveGrant(grant, "google.drive.read")
   const digest = bytesDigest(exported.bytes)

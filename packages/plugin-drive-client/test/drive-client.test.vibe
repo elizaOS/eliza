@@ -205,7 +205,7 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
       const method = options.method ?? "GET"
       calls.push({ method, path, ...(options.body === undefined ? {} : { body: options.body }) })
       if (path.startsWith("/api/v1/eliza/google/drive/files/file_123/export")) {
-        throw new DriveProtocolFailed({ code: "http", status: 413, errorCode: "content_too_large", reason: "" })
+        throw new DriveProtocolFailed({ code: "http", status: 413, errorCode: "content_too_large", reason: "export_size_limit_exceeded" })
       }
       if (path === "/api/v1/eliza/google/drive/files/file_123/download" && method === "POST") {
         return { fileId: "file_123", mimeType: DRIVE_MIME_TYPES.pdf, size: 12_000_000, dataBase64: "JVBERi0=", sha256: "a".repeat(64) }

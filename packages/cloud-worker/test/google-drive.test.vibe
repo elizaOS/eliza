@@ -149,7 +149,7 @@ describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
       assert.strictEqual(abuseConfirmed.status, 200)
       assert.strictEqual(badExport.status, 400)
       assert.strictEqual(goodExport.status, 200)
-      assert.strictEqual(bigExport.status, 413)
+      assert.deepStrictEqual([bigExport.status, (bigExport.body as { readonly reason?: string }).reason], [413, "export_size_limit_exceeded"])
       assert.strictEqual(lroDownload.status, 200)
       const downloadReq = drive.requests.find((r) => r.path === "/drive/v3/files/doc_1/download")
       assert.notInclude(downloadReq?.query ?? "", "supportsAllDrives")

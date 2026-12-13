@@ -387,15 +387,11 @@ function driveAccountAndReadMethods(call: DriveCall) {
     if (options.sourceMimeType !== undefined && !isExportPairSupported(options.sourceMimeType, target)) {
       throw new DriveValidationFailed({ field: "mimeType", detail: `Unsupported export MIME ${target} for ${options.sourceMimeType}` })
     }
-    const payload = try mapError(call(`${driveBase}/files/${id}/export${query({
+    const raw = try decoded(DriveExportPayloadWire, try call(`${driveBase}/files/${id}/export${query({
       ...scopeQuery(scope),
       mimeType: target,
       sourceMimeType: options.sourceMimeType,
-    })}`, { method: "GET" }), error =>
-      error instanceof DriveProtocolFailed && error.status === 413
-        ? new DriveProtocolFailed({ code: "http", status: 413, errorCode: error.errorCode, reason: "export_size_limit_exceeded" })
-        : error)
-    const raw = try decoded(DriveExportPayloadWire, payload)
+    })}`, { method: "GET" }))
     return {
       fileId: raw.fileId,
       sourceMimeType: raw.sourceMimeType ?? null,

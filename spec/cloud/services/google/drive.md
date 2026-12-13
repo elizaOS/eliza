@@ -72,9 +72,11 @@ refuse a live bare device key on a read with `403 access_denied` and
 `device_key_not_allowed`. On a write they refuse that key with
 `401 authentication_required` and `credential_unknown`, and a live device
 lease with `403 access_denied` without a reason.
-When `expectedAccountId` is named and differs from the active grant's Google
-subject, the cloud refuses with `403 access_denied` reason
-`google_account_changed` before checking the requested capability.
+Once the caller is admitted, when `expectedAccountId` is named and differs
+from an Active grant's Google subject, the cloud refuses with
+`403 access_denied` reason `google_account_changed` before checking the
+requested capability. A grant that is not Active gets its own connection
+refusal instead.
 Outbound Google API calls reach only the deployment's
 allowlisted Google origins (`www.googleapis.com`, `docs.googleapis.com`,
 `sheets.googleapis.com`, `slides.googleapis.com`, or loopback emulator), always
@@ -296,7 +298,8 @@ text, Markdown, HTML or ODT; Sheets to XLSX, PDF, CSV or TSV; Slides to PPTX,
 PDF or plain text; Drawings to PNG, JPEG, SVG or PDF. Any unsupported pair is
 refused `400 invalid_request`. Google enforces a hard 10 MiB output limit on
 `files.export` (`exportSizeLimitExceeded`, which `Range` cannot bypass); any
-`files.export` exceeding 10 MiB is refused `413 content_too_large` so the
+`files.export` exceeding 10 MiB is refused `413 content_too_large` with reason
+`export_size_limit_exceeded` so the
 caller can fall back to Google's long-running `POST /drive/v3/files/{id}/download`
 (`files.download`, returning a 24-hour `downloadUri` fetched server-side under
 `{ redirect: "error" }`).
@@ -315,7 +318,7 @@ pure def exportMimeAllowed(src: WorkspaceMime, target: ExportMime): bool = match
 }
 pure def exportOutcome(src: WorkspaceMime, target: ExportMime, outputBytes: int): ExportOutcome =
   if (not(exportMimeAllowed(src, target))) ExportRefused({ refusal: refuse(InvalidRequest) })
-  else if (outputBytes < 0 or outputBytes > workspaceExportMaxBytes) ExportRefused({ refusal: refuse(ContentTooLarge) })
+  else if (outputBytes < 0 or outputBytes > workspaceExportMaxBytes) ExportRefused({ refusal: refuseFor(ContentTooLarge, ExportSizeLimitExceeded) })
   else ExportServed
 pure val outputBytesValues = Set(-1, 0, 1024, 10485760, 10485761)
 pure def lawExportTargetMustMatchWorkspaceType(src: WorkspaceMime, target: ExportMime, outputBytes: int): bool =
@@ -626,7 +629,9 @@ pure def lawPermanentWipeRequiresOwnerConfirmation(req: TrashRequest): bool =
 
 `permissions.create` and `permissions.update` enforce target-field alignment:
 `user` and `group` require an `emailAddress`, `domain` requires a `domain`, and
-`anyone` requires neither and is always marked public. Granting `anyone`
+`anyone` requires neither and is always marked public. `anyone` cannot take
+the `organizer` or `fileOrganizer` role; such a request returns
+`400 invalid_request`. Granting `anyone`
 (public link) or sharing to an external recipient always requires explicit
 owner confirmation. An otherwise valid public or external share without
 confirmation is refused with `403 access_denied`.
