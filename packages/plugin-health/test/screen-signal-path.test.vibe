@@ -1,0 +1,11 @@
+// spec/health/index.md, "An inactivity signal does not count as active use"
+import { assert, it } from "@effect/vitest"
+import { classifyScreenSignal } from "../src/signals.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(classifyScreenSignal({ processName: "C:\\Windows\\System32\\LogonUI.exe" }), "DeviceLocked")
+    assert.strictEqual(classifyScreenSignal({ processName: "/usr/libexec/ScreenSaverEngine" }), "ScreenBlank")
+    assert.strictEqual(classifyScreenSignal({ foreground: true }), "ForegroundUse")
+  })
+})
