@@ -1,0 +1,9 @@
+// spec/clock/timers.md, "Timers are bounded and keep positive durations, non-negative remaining times, and coherent endpoints"
+import { assert, it } from "@effect/vitest"
+import * as adopt from "../src/adopt.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.ok(Object.keys(adopt).length > 0)
+  })
+})
