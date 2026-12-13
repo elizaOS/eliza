@@ -1,0 +1,11 @@
+// spec/agent/conversation/planning.md, "An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended"
+import { assert, it } from "@effect/vitest"
+import { recordedTurn, toolRecordOf } from "../src/conversation/tool-record.vibe"
+
+it.effect("a cue parameter does not overwrite the recorded cue (spec/agent/conversation/planning.md, 'An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended')", () =>
+  effect {
+    const step = { action: "NOTES_CREATE", cue: "Creating the note", params: { cue: "user value", title: "List" }, result: { success: true }, shown: [], outcomes: [{ outcome: "Applied", identity: { tag: "RequestAttempt", key: "NOTES_CREATE" } }], response: 0 }
+    const record = toolRecordOf([step] as never)
+    assert.deepStrictEqual(record?.steps[0]?.args, [["cue", "Creating the note"], ["title", "List"]])
+    assert.deepStrictEqual(recordedTurn(record, false, "reply-1")[0]?.toolCalls?.[0]?.arguments, { cue: "Creating the note", title: "List" })
+  })

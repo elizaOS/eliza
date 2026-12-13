@@ -214,7 +214,7 @@ export function toolRecordOf(steps: readonly PlannedStep[], transcript?: readonl
   const kept = steps.slice(0, recordedSteps(steps.length))
   return {
     steps: kept.map(({ action, cue, params, outcomes, result }) => ({
-      action, args: [[cueName, cutCue(plainOf(cue))], ...argsOf(params)], outcome: recordedOutcome(outcomes.map(({ outcome }) => outcome), (result.effectReceipts ?? []).length > 0),
+      action, args: [[cueName, cutCue(plainOf(cue))], ...argsOf(params).filter(([name]) => name !== cueName)], outcome: recordedOutcome(outcomes.map(({ outcome }) => outcome), (result.effectReceipts ?? []).length > 0),
     })),
     more: steps.length - kept.length,
     ...(hasTranscript ? { transcript: boundedTranscript(transcript) } : {}),
