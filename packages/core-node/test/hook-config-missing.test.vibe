@@ -1,0 +1,11 @@
+// spec/core/hookService.md, "Eligibility returns every failure in source order and caches successful binary probes"
+import { assert, it } from "@effect/vitest"
+import { HookService } from "../src/services/hook.vibe"
+
+it.effect("a config requirement with no config is unmet, as is a NaN value (spec/core/hookService.md, 'Eligibility returns every failure in source order and caches successful binary probes')", () =>
+  effect {
+    const hooks = new HookService()
+    assert.isFalse(hooks.checkRequirements({ config: ["feature.enabled"] }).eligible)
+    assert.isFalse(hooks.checkRequirements({ config: ["feature.enabled"] }, { feature: { enabled: Number.NaN } }).eligible)
+    assert.isTrue(hooks.checkRequirements({ config: ["feature.enabled"] }, { feature: { enabled: true } }).eligible)
+  })

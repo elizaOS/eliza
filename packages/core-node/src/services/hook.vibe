@@ -370,7 +370,7 @@ export class HookService extends Service implements IHookService {
       }
     }
 
-    if (requirements.config && requirements.config.length > 0 && config) {
+    if (requirements.config && requirements.config.length > 0) {
       for (const configPath of requirements.config) {
         const value = this.resolveConfigPath(config, configPath)
         if (!this.isTruthy(value)) {
@@ -410,7 +410,7 @@ export class HookService extends Service implements IHookService {
       return value
     }
     if (typeof value === "number") {
-      return value !== 0
+      return Number.isFinite(value) && value !== 0
     }
     if (typeof value === "string") {
       return value.trim().length > 0
