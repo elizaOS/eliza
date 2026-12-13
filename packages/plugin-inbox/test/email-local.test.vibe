@@ -1,0 +1,12 @@
+// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+import { assert, it } from "@effect/vitest"
+import { extractAsciiEmailAddress, isSafeHeaderEmailAddress } from "../src/inbox/email-address.vibe"
+
+it.effect("regression", effect () => {
+  const apostrophe = extractAsciiEmailAddress("From O'Brien <o'brien@example.com>")
+  const bang = extractAsciiEmailAddress("user!name@example.com wrote")
+  const safe = isSafeHeaderEmailAddress("o'brien@example.com")
+  try Effect.try(() => {
+    assert.deepStrictEqual([apostrophe, bang, safe], ["o'brien@example.com", "user!name@example.com", true])
+  })
+})
