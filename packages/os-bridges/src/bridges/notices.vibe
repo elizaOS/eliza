@@ -192,7 +192,13 @@ const Tap = Schema.Record(Schema.String, Schema.Unknown)
 schema Channel { id: string; name: string; importance: number; blocked: boolean; groupBlocked: boolean }
 schema Delivery { appEnabled: boolean; permissionGranted: boolean; interruption: "all" | "priority" | "alarms" | "none" | "unknown"; channels: Channel[]; scope: string }
 schema MirrorApp { packageName: string; label: string; preview: boolean; available: boolean }
-schema Mirror { revision: string; enabled: boolean; accessGranted: boolean; connected: boolean; paused: boolean; history: boolean; historyUnavailable: boolean; apps: MirrorApp[] }
+const Mirror = Schema.Struct({
+  revision: Schema.String, enabled: Schema.Boolean, accessGranted: Schema.Boolean, connected: Schema.Boolean,
+  paused: Schema.Boolean, history: Schema.Boolean, historyUnavailable: Schema.Boolean, apps: Schema.Array(MirrorApp),
+}).check(Schema.makeFilter((reply) =>
+  reply.revision.trim() !== ""
+  && !(reply.history && reply.historyUnavailable)
+  && reply.apps.every((app) => app.packageName.trim() !== "" && app.label.trim() !== "")))
 schema Choice { packageName: string; label: string }
 schema Choices { apps: Choice[] }
 schema HistoryRow { id: string; appLabel: string; at: number; state: string }

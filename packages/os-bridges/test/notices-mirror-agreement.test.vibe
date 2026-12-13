@@ -1,0 +1,15 @@
+// spec/os/android/notificationMirror.md, "Story: Mirror only the notifications I allowed"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { noticesClient } from "../src/bridges/notices.vibe"
+
+it.effect("a mirror whose history is both kept and unavailable is refused (spec/os/android/notificationMirror.md, 'Story: Mirror only the notifications I allowed')", () =>
+  effect {
+    const mirrorOf = (extra: Record<string, unknown>) => ({ revision: "r1", enabled: true, accessGranted: true, connected: true, paused: false, history: true, historyUnavailable: false, apps: [{ packageName: "chat.example", label: "Chat", preview: true, available: true }], ...extra })
+    const clientOf = (reply: unknown) => noticesClient({ plugin: { crossAppStatus: async () => reply } as never })
+    const ok = try promise(() => clientOf(mirrorOf({})).mirrorStatus())
+    assert.strictEqual(ok.revision, "r1")
+    const both = try flip(tryPromise(() => clientOf(mirrorOf({ historyUnavailable: true })).mirrorStatus()))
+    const blank = try flip(tryPromise(() => clientOf(mirrorOf({ revision: " " })).mirrorStatus()))
+    assert.deepStrictEqual([both.cause instanceof MalformedReply, blank.cause instanceof MalformedReply], [true, true])
+  })
