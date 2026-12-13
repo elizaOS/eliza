@@ -223,12 +223,17 @@ export effect function migrateDeployment(file: string, environment: CloudEnviron
   }
 }
 
+export function seedSectionProblem(sections: Readonly<Record<string, unknown>>): string | undefined {
+  return Object.keys(sections).length === 0 ? "the seed names no section" : undefined
+}
+
 export effect function applySeed(file: string) {
   if ((try Deployment).environment !== "staging") throw new SeedInvalid({ problem: "a seed is applied only in staging" })
   const fs = try FileSystem.FileSystem
   const text = fs.readFileString(file) catch effect () => { throw new SeedInvalid({ problem: `cannot read ${file}` }) }
   const parsed = try Effect.try({ try: () => JSON.parse(text) as unknown, catch: () => new SeedInvalid({ problem: `${file} is not JSON` }) })
   const sections = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Unknown))(parsed) catch effect () => { throw new SeedInvalid({ problem: `${file} is not an object of seed sections` }) }
+  if (seedSectionProblem(sections) !== undefined) throw new SeedInvalid({ problem: "the seed names no section" })
   const table = seedTable()
   const work: Array<{ readonly handler: SeedHandler; readonly entries: unknown }> = []
   for (const [section, entries] of Object.entries(sections)) {
