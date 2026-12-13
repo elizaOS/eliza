@@ -90,6 +90,11 @@ export effect function scheduleTaskWake(
     throw new InvalidWakeDelay({ delaySeconds })
   }
   const reply = try nativeReply("ElizaTasks", "scheduleNext", ScheduleResult, () => port.scheduleNext(options))
+  const earliest = reply.earliestBeginAtMs
+  if ((reply.scheduled && (earliest === null || !Number.isSafeInteger(earliest) || earliest < nowMs)) ||
+      (!reply.scheduled && earliest !== null)) {
+    throw new TaskScheduleRefused({ reason: "Platform schedule reply disagrees with itself." })
+  }
   const alsoProcessing = options?.alsoProcessing === true && reply.processingScheduled !== false
   const schedule = scheduler.send({
     type: "scheduleNext",
