@@ -1,0 +1,11 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { validateMessageInteractionResponseOrThrow } from "../src/messaging/interaction-sessions.vibe"
+
+it.effect("a required text answer of spaces is refused (spec/core/messaging.md, 'Story: Dispatch through a selected connector account')", () =>
+  effect {
+    const schema = { fields: [{ name: "note", type: "text", required: true }], additionalFields: false } as never
+    assert.deepStrictEqual(validateMessageInteractionResponseOrThrow({ note: "hi" }, schema), { note: "hi" })
+    assert.throws(() => validateMessageInteractionResponseOrThrow({ note: "   " }, schema))
+    assert.throws(() => validateMessageInteractionResponseOrThrow({ note: "" }, schema))
+  })

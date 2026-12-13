@@ -542,6 +542,16 @@ effect function validateMessageInteractionResponse(
       )
     }
     if (
+      field.required
+      && typeof responseValue === "string"
+      && responseValue.trim() === ""
+    ) {
+      throw sessionError(
+        "INVALID_MESSAGE_INTERACTION_RESPONSE",
+        `${field.name} must not be blank.`,
+      )
+    }
+    if (
       typeof responseValue === "string"
       && field.maxBytes !== undefined
       && utf8ByteLength(responseValue) > field.maxBytes
