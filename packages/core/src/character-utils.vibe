@@ -63,14 +63,15 @@ export function addCharacterPlugin(
   character: Character,
   pluginName: string,
 ): Character {
+  const name = pluginName.trim()
   const plugins = character.plugins ?? []
-  if (plugins.includes(pluginName)) {
+  if (name === "" || plugins.some((plugin) => plugin.trim() === name)) {
     return character
   }
 
   return {
     ...character,
-    plugins: [...plugins, pluginName],
+    plugins: [...plugins, name],
   }
 }
 
@@ -79,10 +80,11 @@ export function removeCharacterPlugin(
   pluginName: string,
 ): Character {
   const plugins = character.plugins ?? []
+  const name = pluginName.trim()
 
   return {
     ...character,
-    plugins: plugins.filter((p) => p !== pluginName),
+    plugins: plugins.filter((p) => p.trim() !== name),
   }
 }
 
@@ -90,7 +92,8 @@ export function hasCharacterPlugin(
   character: Character,
   pluginName: string,
 ): boolean {
-  return character.plugins?.includes(pluginName) ?? false
+  const name = pluginName.trim()
+  return name !== "" && (character.plugins?.some((plugin) => plugin.trim() === name) ?? false)
 }
 
 export function getModelProvider(character: Character): string | null {

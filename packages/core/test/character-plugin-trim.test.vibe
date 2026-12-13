@@ -1,0 +1,13 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { addCharacterPlugin, hasCharacterPlugin, removeCharacterPlugin } from "../src/character-utils.vibe"
+
+it.effect("a character plugin is named once past padding (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    const added = addCharacterPlugin({} as never, "  plugin-a  ")
+    assert.deepStrictEqual(added.plugins, ["plugin-a"])
+    assert.strictEqual(addCharacterPlugin(added, "plugin-a"), added)
+    assert.isTrue(hasCharacterPlugin(added, " plugin-a "))
+    assert.deepStrictEqual(removeCharacterPlugin(added, " plugin-a ").plugins, [])
+    assert.deepStrictEqual(addCharacterPlugin(added, "   ").plugins, ["plugin-a"])
+  })
