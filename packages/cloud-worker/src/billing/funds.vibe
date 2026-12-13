@@ -50,7 +50,7 @@ export interface CreditRequest {
 export type CreditFailure = FundsFailure | OrganizationUnknown | InvalidCreditRequest | IdempotencyConflict
 
 export effect function addCreditsIn(tx: Tx, input: CreditRequest, now: number): CreditsAdded!CreditFailure {
-  if (!input.requestKey.trim() || !Number.isSafeInteger(input.amount) || input.amount < 1) throw new InvalidCreditRequest()
+  if (!input.organizationId.trim() || !input.requestKey.trim() || !Number.isSafeInteger(input.amount) || input.amount < 1) throw new InvalidCreditRequest()
   const organization = try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [input.organizationId])
   if (organization.length === 0) throw new OrganizationUnknown({ organizationId: input.organizationId })
   const done = try tx.query("SELECT amount FROM credit_entries WHERE organization_id = $1 AND kind = 'add' AND request_key = $2", [input.organizationId, input.requestKey])

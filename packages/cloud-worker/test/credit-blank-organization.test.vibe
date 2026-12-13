@@ -1,0 +1,10 @@
+// spec/cloud/billing/funds.md, "Story: Spend only money the account has"
+import { assert, it } from "@effect/vitest"
+import { addCreditsIn } from "../src/billing/funds.vibe"
+
+it.effect("a credit naming no organization is refused before the store is touched (spec/cloud/billing/funds.md, 'Story: Spend only money the account has')", () =>
+  effect {
+    const tx = { query: () => { throw new Error("store touched") } }
+    const refused = addCreditsIn(tx as never, { organizationId: "  ", amount: 10, requestKey: "k" }, 1) catch (failure) => failure._tag
+    assert.strictEqual(refused, "InvalidCreditRequest")
+  })
