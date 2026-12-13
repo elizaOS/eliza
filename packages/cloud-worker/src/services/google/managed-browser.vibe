@@ -108,7 +108,8 @@ effect function callbackUrl() {
 }
 
 export function capabilitiesProblem(capabilities: readonly string[]): string | undefined {
-  return capabilities.length > 0 && new Set(capabilities).size === capabilities.length
+  const named = capabilities.map((capability) => capability.trim())
+  return named.length > 0 && named.every((capability) => capability !== "") && new Set(named).size === named.length
     ? undefined : "the connection names no capability, or names one twice"
 }
 

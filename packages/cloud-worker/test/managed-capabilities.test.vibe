@@ -6,4 +6,6 @@ it("an empty or repeated capability list is refused and a named list stands (spe
     assert.strictEqual(capabilitiesProblem(["google.gmail.read"]), undefined)
     assert.isTrue(capabilitiesProblem([]) !== undefined)
     assert.isTrue(capabilitiesProblem(["google.gmail.read", "google.gmail.read"]) !== undefined)
+    assert.isTrue(capabilitiesProblem([" "]) !== undefined)
+    assert.isTrue(capabilitiesProblem(["google.gmail.read", " google.gmail.read "]) !== undefined)
 })
