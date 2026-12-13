@@ -191,6 +191,8 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
     mimeType: DRIVE_MIME_TYPES.doc,
     starred: false,
     trashed: false,
+    size: "",
+    quotaBytesUsed: "-5",
     headRevisionId: "rev_1",
   }
   const transport: ManagedDriveTransport = {
@@ -241,7 +243,7 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
         }
       }
       if (path === "/api/v1/eliza/google/drive/files" && method === "POST") {
-        return { file: { ...sampleFile, id: "shortcut_1", mimeType: DRIVE_MIME_TYPES.shortcut, shortcutDetails: { targetId: "file_123", targetMimeType: null } } }
+        return { file: { ...sampleFile, id: "shortcut_1", size: "12", mimeType: DRIVE_MIME_TYPES.shortcut, shortcutDetails: { targetId: "file_123", targetMimeType: null } } }
       }
       return { ok: true }
     },
@@ -250,6 +252,8 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
   const client = managedDriveClient(transport)
   const listed = try client.listFiles({ parentId: "folder_1", pageSize: 10 }, { grantId: "conn-1" })
   assert.equal(listed.files.length, 1)
+  assert.equal(listed.files[0]?.size, null)
+  assert.equal(listed.files[0]?.quotaBytesUsed, null)
   assert.include(calls[0]?.path ?? "", "parentId=folder_1")
   assert.include(calls[0]?.path ?? "", "pageSize=10")
 
@@ -281,6 +285,7 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
 
   const shortcut = try client.createShortcut({ name: "Shortcut", targetId: "file_123" }, { grantId: "conn-1" })
   assert.equal(shortcut.mimeType, DRIVE_MIME_TYPES.shortcut)
+  assert.equal(shortcut.size, 12)
 
   const badId = Effect.flip(client.getFile("../evil")) catch () => null
   assert.equal(badId?._tag, "DriveValidationFailed")
