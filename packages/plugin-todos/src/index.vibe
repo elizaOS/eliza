@@ -294,9 +294,21 @@ function getService(runtime: IAgentRuntime): TodosService | undefined {
   return runtimeTodoServices.get(runtime)
 }
 
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// NEL, control or format controls) name no owner: trim() alone lets a
+// value made only of them through as a configured ELIZA_OWNER_ID, scoping
+// the to-do list to a blank owner instead of falling back to the agent id
+// (and colliding with any other blank-owner list). Only an all-blank value
+// reads as unset; a visible value is returned unmutated apart from
+// trimming the ends.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
 function ownerOf(runtime: IAgentRuntime): string {
   const configured = runtime.getSetting?.("ELIZA_OWNER_ID")
-  return typeof configured === "string" && configured.trim() !== "" ? configured.trim() : runtime.agentId
+  if (typeof configured !== "string") return runtime.agentId
+  const trimmed = configured.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : runtime.agentId
 }
 
 async function withOwnerTodos<R>(

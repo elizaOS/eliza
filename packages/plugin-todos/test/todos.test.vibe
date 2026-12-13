@@ -205,3 +205,25 @@ it.effect(`Keep symbols significant in to-do text matching (spec/assistant/todos
     assert.strictEqual(normalizeTodoText("Upgrade to C#11"), normalizeTodoText("Upgrade to C 11"))
   })
 })
+
+it.effect(`A blank-rendering ELIZA_OWNER_ID scopes to-dos to the agent, not a blank owner (spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status")`, effect () => {
+  const runtime = makeRuntime("\u200b\u1160")
+  const service = new TodosService(runtime)
+  const msg: Memory = {
+    id: "00000000-0000-0000-0000-000000000699" as UUID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text: "add milk" },
+  }
+  try tryPromise(async () => {
+    const created = await todosAction.handler(runtime, msg, undefined, {
+      parameters: { action: "create", content: "Buy oat milk" },
+    })
+    assert.isTrue(created?.success)
+    const agentRows = await service.list(AGENT_ID)
+    const blankRows = await service.list("\u200b\u1160")
+    assert.strictEqual(agentRows.length, 1)
+    assert.strictEqual(agentRows[0]?.value.content, "Buy oat milk")
+    assert.strictEqual(blankRows.length, 0)
+  })
+})
