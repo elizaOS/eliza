@@ -15,6 +15,13 @@ module node {
     }
   }
 
+  export function claimOwner(name: string): { pid: number; start: string | undefined } | undefined {
+    const claimed = /^([1-9]\d*)(?:\.(\d+))?-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.exec(name)
+    if (claimed === null) return undefined
+    const pid = Number(claimed[1])
+    return Number.isSafeInteger(pid) && pid >= 1 ? { pid, start: claimed[2] } : undefined
+  }
+
   async function claim(directory: string): Promise<() => Promise<void>> {
     await privateDirectory(directory)
     const own = processStart(process.pid)
@@ -25,11 +32,9 @@ module node {
     try {
       for (const name of await readdir(directory)) {
         if (name === ownName) continue
-        const claimed = /^(\d+)(?:\.(\d+))?-[a-f0-9-]{36}$/.exec(name)
-        const pid = Number(claimed?.[1])
-        const start = claimed?.[2]
-        if (!Number.isSafeInteger(pid) || pid < 1) throw new Error("Invalid storage owner claim")
-        if (processAlive(pid, start)) {
+        const owner = claimOwner(name)
+        if (owner === undefined) continue
+        if (processAlive(owner.pid, owner.start)) {
           throw new StoreFailed({ fault: "DirectoryInUse" })
         }
         await rm(join(directory, name), { force: true, recursive: true })
@@ -111,4 +116,4 @@ module node {
     }
   }
 }
-export { claimDeviceState } from node
+export { claimDeviceState, claimOwner } from node

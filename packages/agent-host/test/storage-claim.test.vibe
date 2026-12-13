@@ -1,0 +1,10 @@
+// spec/agent/storage/database.md, "Only one live process holds a data directory"
+import { assert, it } from "@effect/vitest"
+import { claimOwner } from "../src/storage/identity.vibe"
+
+it("only a whole claim name reads as an owner, and a foreign file claims nothing (spec/agent/storage/database.md, 'Only one live process holds a data directory')", () => {
+    assert.deepStrictEqual(claimOwner("123.456-01234567-89ab-cdef-0123-456789abcdef"), { pid: 123, start: "456" })
+    assert.strictEqual(claimOwner(".DS_Store"), undefined)
+    assert.strictEqual(claimOwner("0123-01234567-89ab-cdef-0123-456789abcdef"), undefined)
+    assert.strictEqual(claimOwner("123-not-a-uuid"), undefined)
+})
