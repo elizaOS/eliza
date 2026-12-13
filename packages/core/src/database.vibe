@@ -11,6 +11,11 @@ effect function validateNonNegativePagination(
   operation: string,
   params: PaginationParams,
 ): void!InvalidPagination {
+  if (params === null || typeof params !== "object" || Array.isArray(params)) {
+    throw new InvalidPagination({
+      message: `${operation} pagination params must be an object`,
+    })
+  }
   for (const field of ["limit", "offset"] as const) {
     const value = params[field]
     if (value !== undefined && (!Number.isSafeInteger(value) || !validPagination(value, value))) {
@@ -43,9 +48,15 @@ export function compareMemoryIds(left: string, right: string): number {
   return 0
 }
 
+function validTaskCreatedAt(value: unknown): number | bigint | undefined {
+  if (typeof value === "bigint") return value
+  if (typeof value === "number" && Number.isFinite(value)) return value
+  return undefined
+}
+
 export function compareTasksForQuery(left: Task, right: Task): number {
-  const leftCreatedAt = left.createdAt
-  const rightCreatedAt = right.createdAt
+  const leftCreatedAt = validTaskCreatedAt(left.createdAt)
+  const rightCreatedAt = validTaskCreatedAt(right.createdAt)
   if (leftCreatedAt === undefined && rightCreatedAt !== undefined) return 1
   if (leftCreatedAt !== undefined && rightCreatedAt === undefined) return -1
   if (leftCreatedAt !== undefined && rightCreatedAt !== undefined) {
@@ -163,8 +174,8 @@ module edge {
       params: DocumentDirectGrantUpdateParams,
     ): Promise<DocumentMutationResult>
 
-    /** @throws {ElizaError} */
-    compareAndSwapWorldMetadata(
+    /** @throws {never} */
+    async compareAndSwapWorldMetadata(
       params: WorldMetadataCompareAndSwapParams,
     ): Promise<WorldMetadataMutationResult> {
       throw new ElizaError(
@@ -541,8 +552,8 @@ module edge {
       entries: Array<{ key: string; value: T }>,
     ): Promise<boolean>
     abstract deleteCaches(keys: string[]): Promise<boolean>
-    /** @throws {ElizaError} */
-    compareAndSetCache<T>(
+    /** @throws {never} */
+    async compareAndSetCache<T>(
       _key: string,
       _expected: unknown,
       _replacement: T,
@@ -609,99 +620,99 @@ module edge {
       )
     }
 
-    /** @throws {Error} */
-    listConnectorAccounts(
+    /** @throws {never} */
+    async listConnectorAccounts(
       _params?: ListConnectorAccountsParams,
     ): Promise<ConnectorAccountRecord[]> {
       this.unsupportedConnectorAccountStorage()
     }
 
-    /** @throws {Error} */
-    getConnectorAccount(
+    /** @throws {never} */
+    async getConnectorAccount(
       _params: GetConnectorAccountParams,
     ): Promise<ConnectorAccountRecord | null> {
       this.unsupportedConnectorAccountStorage()
     }
 
-    /** @throws {Error} */
-    upsertConnectorAccount(
+    /** @throws {never} */
+    async upsertConnectorAccount(
       _params: UpsertConnectorAccountParams,
     ): Promise<ConnectorAccountRecord> {
       this.unsupportedConnectorAccountStorage()
     }
 
-    /** @throws {Error} */
-    deleteConnectorAccount(
+    /** @throws {never} */
+    async deleteConnectorAccount(
       _params: DeleteConnectorAccountParams,
     ): Promise<boolean> {
       this.unsupportedConnectorAccountStorage()
     }
 
-    /** @throws {Error} */
-    setConnectorAccountCredentialRef(
+    /** @throws {never} */
+    async setConnectorAccountCredentialRef(
       _params: SetConnectorAccountCredentialRefParams,
     ): Promise<ConnectorAccountCredentialRefRecord> {
       this.unsupportedConnectorAccountStorage()
     }
 
-    /** @throws {Error} */
-    getConnectorAccountCredentialRef(
+    /** @throws {never} */
+    async getConnectorAccountCredentialRef(
       _params: GetConnectorAccountCredentialRefParams,
     ): Promise<ConnectorAccountCredentialRefRecord | null> {
       this.unsupportedConnectorAccountStorage()
     }
 
-    /** @throws {Error} */
-    listConnectorAccountCredentialRefs(
+    /** @throws {never} */
+    async listConnectorAccountCredentialRefs(
       _params: ListConnectorAccountCredentialRefsParams,
     ): Promise<ConnectorAccountCredentialRefRecord[]> {
       this.unsupportedConnectorAccountStorage()
     }
 
-    /** @throws {Error} */
-    deleteConnectorAccountCredentialRefs(
+    /** @throws {never} */
+    async deleteConnectorAccountCredentialRefs(
       _params: DeleteConnectorAccountCredentialRefsParams,
     ): Promise<number> {
       this.unsupportedConnectorAccountStorage()
     }
 
-    /** @throws {Error} */
-    appendConnectorAccountAuditEvent(
+    /** @throws {never} */
+    async appendConnectorAccountAuditEvent(
       _params: AppendConnectorAccountAuditEventParams,
     ): Promise<ConnectorAccountAuditEventRecord> {
       this.unsupportedConnectorAccountStorage()
     }
 
-    /** @throws {Error} */
-    createOAuthFlowState(
+    /** @throws {never} */
+    async createOAuthFlowState(
       _params: CreateOAuthFlowStateParams,
     ): Promise<OAuthFlowRecord> {
       this.unsupportedConnectorAccountStorage()
     }
 
-    /** @throws {Error} */
-    consumeOAuthFlowState(
+    /** @throws {never} */
+    async consumeOAuthFlowState(
       _params: ConsumeOAuthFlowStateParams,
     ): Promise<OAuthFlowRecord | null> {
       this.unsupportedConnectorAccountStorage()
     }
 
-    /** @throws {Error} */
-    getOAuthFlowState(
+    /** @throws {never} */
+    async getOAuthFlowState(
       _params: GetOAuthFlowStateParams,
     ): Promise<OAuthFlowRecord | null> {
       this.unsupportedConnectorAccountStorage()
     }
 
-    /** @throws {Error} */
-    updateOAuthFlowState(
+    /** @throws {never} */
+    async updateOAuthFlowState(
       _params: UpdateOAuthFlowStateParams,
     ): Promise<OAuthFlowRecord | null> {
       this.unsupportedConnectorAccountStorage()
     }
 
-    /** @throws {Error} */
-    deleteOAuthFlowState(_params: DeleteOAuthFlowStateParams): Promise<boolean> {
+    /** @throws {never} */
+    async deleteOAuthFlowState(_params: DeleteOAuthFlowStateParams): Promise<boolean> {
       this.unsupportedConnectorAccountStorage()
     }
   }

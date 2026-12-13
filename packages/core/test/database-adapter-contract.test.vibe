@@ -1,0 +1,208 @@
+// spec/core/storage.md, "Story: Preserve storage compatibility without hiding unsupported operations"; spec/core/storage.md, "A stale or malformed revision, or invalid pagination, exposes no page"; spec/core/index.md, "Compatibility translates asynchronous results without losing failures"
+import { assert, it } from "@effect/vitest"
+import { Cause, Exit } from "effect"
+import {
+  compareTasksForQuery,
+  DatabaseAdapter,
+  InvalidPagination,
+  validateQueryEntitiesPagination,
+  validateQueryEntitiesPaginationOrThrow,
+  validateTaskQueryPagination,
+  validateTaskQueryPaginationOrThrow,
+} from "../src/database.vibe"
+import { isElizaError } from "../src/errors.vibe"
+import type { IDatabaseAdapter } from "../src/types/database.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+import type { Task } from "../src/types/task.vibe"
+
+function createBareAdapter(): IDatabaseAdapter {
+  const adapter = Object.create(DatabaseAdapter.prototype) as IDatabaseAdapter
+  Object.defineProperty(adapter, "constructor", {
+    value: { name: "BareDatabaseAdapter" },
+  })
+  return adapter
+}
+
+function makeTask(id: string, createdAt: unknown): Task {
+  return {
+    id: id as UUID,
+    name: `task-${id}`,
+    createdAt: createdAt as Task["createdAt"],
+  }
+}
+
+async function assertRejectsWithoutSyncThrow(invoke: () => Promise<unknown>): Promise<unknown> {
+  let threwSync = false
+  let pending: Promise<unknown> | undefined
+  try {
+    pending = invoke()
+  } catch {
+    threwSync = true
+  }
+  assert.isFalse(threwSync)
+  assert.isTrue(pending instanceof Promise)
+  let didReject = false
+  let rejected: unknown
+  try {
+    await pending
+  } catch (error) {
+    didReject = true
+    rejected = error
+  }
+  assert.isTrue(didReject)
+  return rejected
+}
+
+function assertRangeError(fn: () => unknown): void {
+  let caught: unknown
+  try {
+    fn()
+  } catch (error) {
+    caught = error
+  }
+  assert.isTrue(caught instanceof RangeError)
+}
+
+it('compareTasksForQuery preserves strict weak ordering across NaN, non-finite, and bigint createdAt values (spec/core/storage.md, "Story: Preserve storage compatibility without hiding unsupported operations")', () => {
+  const high = makeTask("00000000-0000-0000-0000-00000000000a", 200)
+  const nanTask = makeTask("00000000-0000-0000-0000-00000000000b", Number.NaN)
+  const low = makeTask("00000000-0000-0000-0000-00000000000c", 100n)
+  const infTask = makeTask("00000000-0000-0000-0000-00000000000d", Number.POSITIVE_INFINITY)
+  const negInfTask = makeTask("00000000-0000-0000-0000-00000000000e", Number.NEGATIVE_INFINITY)
+
+  assert.strictEqual(compareTasksForQuery(high, nanTask), -1)
+  assert.strictEqual(compareTasksForQuery(nanTask, low), 1)
+  assert.strictEqual(compareTasksForQuery(low, high), -1)
+  assert.strictEqual(compareTasksForQuery(infTask, high), 1)
+  assert.strictEqual(compareTasksForQuery(negInfTask, low), 1)
+
+  const permutations = [
+    [high, nanTask, low],
+    [high, low, nanTask],
+    [nanTask, high, low],
+    [nanTask, low, high],
+    [low, high, nanTask],
+    [low, nanTask, high],
+  ]
+  for (const order of permutations) {
+    const sortedIds = [...order].sort(compareTasksForQuery).map((task) => task.id)
+    assert.deepStrictEqual(sortedIds, [low.id, high.id, nanTask.id])
+  }
+})
+
+it('compareTasksForQuery sorts null createdAt after valid timestamps alongside undefined (spec/core/storage.md, "Story: Preserve storage compatibility without hiding unsupported operations")', () => {
+  const nullTask = makeTask("00000000-0000-0000-0000-00000000000z", null)
+  const epochTask = makeTask("00000000-0000-0000-0000-00000000000b", 100)
+  const undefTask = makeTask("00000000-0000-0000-0000-00000000000a", undefined)
+  const zeroTask = makeTask("00000000-0000-0000-0000-00000000000m", 0)
+
+  assert.strictEqual(compareTasksForQuery(nullTask, epochTask), 1)
+  assert.strictEqual(compareTasksForQuery(epochTask, nullTask), -1)
+  assert.strictEqual(compareTasksForQuery(nullTask, zeroTask), 1)
+  assert.strictEqual(compareTasksForQuery(nullTask, undefTask), 1)
+  assert.strictEqual(compareTasksForQuery(undefTask, nullTask), -1)
+})
+
+it('DatabaseAdapter fail-closed CAS defaults reject asynchronously instead of throwing synchronously (spec/core/storage.md, "Story: Preserve storage compatibility without hiding unsupported operations"; spec/core/index.md, "Compatibility translates asynchronous results without losing failures")', async () => {
+  const adapter = createBareAdapter()
+  const worldId = "00000000-0000-0000-0000-000000000111" as UUID
+  assert.isDefined(adapter.compareAndSwapMemoryPublication)
+  assert.isDefined(adapter.compareAndSwapWorldMetadata)
+
+  const pubErr = await assertRejectsWithoutSyncThrow(() =>
+    adapter.compareAndSwapMemoryPublication!({} as never),
+  )
+  assert.isTrue(isElizaError(pubErr))
+  if (isElizaError(pubErr)) {
+    assert.strictEqual(pubErr.code, "CONTENT_CONTINUITY_ATOMIC_PUBLICATION_UNSUPPORTED")
+  }
+
+  const worldErr = await assertRejectsWithoutSyncThrow(() =>
+    adapter.compareAndSwapWorldMetadata!({ worldId } as never),
+  )
+  assert.isTrue(isElizaError(worldErr))
+  if (isElizaError(worldErr)) {
+    assert.strictEqual(worldErr.code, "WORLD_METADATA_CAS_CAPABILITY_REQUIRED")
+    assert.strictEqual(worldErr.context?.adapter, "BareDatabaseAdapter")
+    assert.strictEqual(worldErr.context?.worldId, worldId)
+  }
+
+  const cacheErr = await assertRejectsWithoutSyncThrow(() =>
+    adapter.compareAndSetCache("cache-key", "old", "new"),
+  )
+  assert.isTrue(isElizaError(cacheErr))
+  if (isElizaError(cacheErr)) {
+    assert.strictEqual(cacheErr.code, "CACHE_CAS_CAPABILITY_REQUIRED")
+  }
+
+  const settled = await Promise.allSettled([
+    adapter.compareAndSwapMemoryPublication!({} as never),
+    adapter.compareAndSwapWorldMetadata!({ worldId } as never),
+    adapter.compareAndSetCache("cache-key", "old", "new"),
+  ])
+  assert.deepStrictEqual(
+    settled.map((entry) => entry.status),
+    ["rejected", "rejected", "rejected"],
+  )
+})
+
+it('DatabaseAdapter unsupported connector account and OAuth flow methods reject asynchronously instead of throwing synchronously (spec/core/storage.md, "Story: Preserve storage compatibility without hiding unsupported operations"; spec/core/index.md, "Compatibility translates asynchronous results without losing failures")', async () => {
+  const adapter = createBareAdapter()
+  const invocations: Array<() => Promise<unknown>> = [
+    () => adapter.listConnectorAccounts(),
+    () => adapter.getConnectorAccount({} as never),
+    () => adapter.upsertConnectorAccount({} as never),
+    () => adapter.deleteConnectorAccount({} as never),
+    () => adapter.setConnectorAccountCredentialRef({} as never),
+    () => adapter.getConnectorAccountCredentialRef({} as never),
+    () => adapter.listConnectorAccountCredentialRefs({} as never),
+    () => adapter.deleteConnectorAccountCredentialRefs({} as never),
+    () => adapter.appendConnectorAccountAuditEvent({} as never),
+    () => adapter.createOAuthFlowState({} as never),
+    () => adapter.consumeOAuthFlowState({} as never),
+    () => adapter.getOAuthFlowState({} as never),
+    () => adapter.updateOAuthFlowState({} as never),
+    () => adapter.deleteOAuthFlowState({} as never),
+  ]
+
+  for (const invoke of invocations) {
+    const error = await assertRejectsWithoutSyncThrow(invoke)
+    assert.isTrue(error instanceof Error)
+    if (error instanceof Error) {
+      assert.strictEqual(error.message, "Database adapter does not support connector account storage")
+    }
+  }
+})
+
+it.effect('pagination validators fail with typed InvalidPagination on null, primitive, and array params instead of throwing TypeError or accepting arrays (spec/core/storage.md, "A stale or malformed revision, or invalid pagination, exposes no page")', () =>
+  effect {
+    for (const invalidParams of [null, undefined, "10", 42, []] as unknown[]) {
+      const entityExit = try Effect.exit(validateQueryEntitiesPagination(invalidParams as never))
+      assert.isTrue(Exit.isFailure(entityExit))
+      if (Exit.isFailure(entityExit)) {
+        const failure = Cause.findErrorOption(entityExit.cause)
+        assert.strictEqual(failure._tag, "Some")
+        if (failure._tag === "Some") {
+          assert.isTrue(failure.value instanceof InvalidPagination)
+        }
+      }
+
+      const taskExit = try Effect.exit(validateTaskQueryPagination(invalidParams as never))
+      assert.isTrue(Exit.isFailure(taskExit))
+      if (Exit.isFailure(taskExit)) {
+        const failure = Cause.findErrorOption(taskExit.cause)
+        assert.strictEqual(failure._tag, "Some")
+        if (failure._tag === "Some") {
+          assert.isTrue(failure.value instanceof InvalidPagination)
+        }
+      }
+
+      assertRangeError(() => validateQueryEntitiesPaginationOrThrow(invalidParams as never))
+      assertRangeError(() => validateTaskQueryPaginationOrThrow(invalidParams as never))
+    }
+
+    try validateQueryEntitiesPagination({ limit: 0, offset: 10 })
+    try validateTaskQueryPagination({ limit: 25, offset: 0 })
+    assertRangeError(() => validateQueryEntitiesPaginationOrThrow({ limit: -1 }))
+    assertRangeError(() => validateTaskQueryPaginationOrThrow({ offset: 1.5 }))
+  })
