@@ -1,0 +1,208 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { Foreign } from "../src/edge.vibe"
+
+module abortSignalScenarios {
+  import { types } from "node:util"
+  import {
+    isRuntimeAbortSignal,
+    type ProxyInspector,
+    registerProxyInspector,
+  } from "../src/security/runtime-abort-signal.vibe"
+
+  /** @throws {never} */
+  export function runUnregisteredNullPrimitiveAndRevokedProxyScenario() {
+    const primitives: unknown[] = [null, undefined, "signal", 42, true, Symbol("s")]
+    const primitiveResults: Array<{ threw: boolean; result: boolean }> = []
+    for (const candidate of primitives) {
+      let threw = false
+      let result = true
+      try {
+        result = isRuntimeAbortSignal(candidate as unknown as object)
+      } catch {
+        threw = true
+      }
+      primitiveResults.push({ threw, result })
+    }
+
+    const revocable = Proxy.revocable(new AbortController().signal, {})
+    revocable.revoke()
+    let revokedThrew = false
+    let revokedResult = true
+    try {
+      revokedResult = isRuntimeAbortSignal(revocable.proxy)
+    } catch {
+      revokedThrew = true
+    }
+
+    const invalidInspectors: unknown[] = [
+      null,
+      undefined,
+      {},
+      () => false,
+      () => true,
+      () => {
+        throw new Error("probe-boom")
+      },
+    ]
+    let invalidRegistrationThrew = false
+    for (const bad of invalidInspectors) {
+      try {
+        registerProxyInspector(bad as unknown as ProxyInspector)
+      } catch {
+        invalidRegistrationThrew = true
+      }
+    }
+
+    const realAfterInvalidRegistrations = isRuntimeAbortSignal(new AbortController().signal)
+    return {
+      primitiveResults,
+      revokedThrew,
+      revokedResult,
+      invalidRegistrationThrew,
+      realAfterInvalidRegistrations,
+    }
+  }
+
+  /** @throws {never} */
+  export function runRegisteredInspectorPreservationScenario() {
+    registerProxyInspector((value) => types.isProxy(value))
+    const realSignal = new AbortController().signal
+    const abortedSignal = AbortSignal.abort()
+    const proxiedSignal = new Proxy(realSignal, {})
+    const decoratedSignal = Object.assign(new AbortController().signal, { extra: "secret" })
+    const spoofedPrototype = Object.create(AbortSignal.prototype) as object
+
+    const beforeClobber = {
+      real: isRuntimeAbortSignal(realSignal),
+      aborted: isRuntimeAbortSignal(abortedSignal),
+      proxied: isRuntimeAbortSignal(proxiedSignal),
+      decorated: isRuntimeAbortSignal(decoratedSignal),
+      spoofed: isRuntimeAbortSignal(spoofedPrototype),
+    }
+
+    for (const disableAttempt of [null, undefined, () => false] as unknown[]) {
+      registerProxyInspector(disableAttempt as unknown as ProxyInspector)
+    }
+    const afterDisableAttempts = {
+      real: isRuntimeAbortSignal(realSignal),
+      proxied: isRuntimeAbortSignal(proxiedSignal),
+    }
+
+    for (const breakAttempt of [
+      "not-a-fn",
+      {},
+      () => true,
+      () => {
+        throw new Error("probe-fail")
+      },
+    ] as unknown[]) {
+      registerProxyInspector(breakAttempt as unknown as ProxyInspector)
+    }
+    const afterBreakAttempts = {
+      real: isRuntimeAbortSignal(realSignal),
+      proxied: isRuntimeAbortSignal(proxiedSignal),
+    }
+
+    return { beforeClobber, afterDisableAttempts, afterBreakAttempts }
+  }
+
+  /** @throws {never} */
+  export function runNonBooleanInspectorFailClosedScenario() {
+    const realSignal = new AbortController().signal
+    const falsyNonBooleans: unknown[] = [undefined, null, 0, ""]
+    const results: boolean[] = []
+    try {
+      for (const returnValue of falsyNonBooleans) {
+        registerProxyInspector(((value: object) => {
+          if (value !== realSignal) {
+            return types.isProxy(value)
+          }
+          return returnValue as unknown as boolean
+        }) as ProxyInspector)
+        results.push(isRuntimeAbortSignal(realSignal))
+      }
+
+      registerProxyInspector((value: object) => {
+        if (value !== realSignal) {
+          return types.isProxy(value)
+        }
+        throw new Error("runtime-inspector-boom")
+      })
+      const throwingResult = isRuntimeAbortSignal(realSignal)
+      return { results, throwingResult }
+    } finally {
+      registerProxyInspector((value) => types.isProxy(value))
+    }
+  }
+}
+import {
+  runNonBooleanInspectorFailClosedScenario,
+  runRegisteredInspectorPreservationScenario,
+  runUnregisteredNullPrimitiveAndRevokedProxyScenario,
+} from abortSignalScenarios
+
+it.effect(
+  'isRuntimeAbortSignal returns false without throwing on null, primitives, and revoked proxies and rejects invalid registerProxyInspector inputs (spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work")',
+  () => effect {
+    const result = try Effect.try({
+      try: () => runUnregisteredNullPrimitiveAndRevokedProxyScenario(),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    assert.deepStrictEqual(result, {
+      primitiveResults: [
+        { threw: false, result: false },
+        { threw: false, result: false },
+        { threw: false, result: false },
+        { threw: false, result: false },
+        { threw: false, result: false },
+        { threw: false, result: false },
+      ],
+      revokedThrew: false,
+      revokedResult: false,
+      invalidRegistrationThrew: false,
+      realAfterInvalidRegistrations: true,
+    })
+  },
+)
+
+it.effect(
+  'registerProxyInspector preserves an active valid inspector when given non-function or broken inspectors (spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work")',
+  () => effect {
+    const result = try Effect.try({
+      try: () => runRegisteredInspectorPreservationScenario(),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    assert.deepStrictEqual(result, {
+      beforeClobber: {
+        real: true,
+        aborted: true,
+        proxied: false,
+        decorated: false,
+        spoofed: false,
+      },
+      afterDisableAttempts: {
+        real: true,
+        proxied: false,
+      },
+      afterBreakAttempts: {
+        real: true,
+        proxied: false,
+      },
+    })
+  },
+)
+
+it.effect(
+  'mayBeProxy fails closed whenever a registered inspector returns a non-boolean falsy value or throws (spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work")',
+  () => effect {
+    const result = try Effect.try({
+      try: () => runNonBooleanInspectorFailClosedScenario(),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    assert.deepStrictEqual(result, {
+      results: [false, false, false, false],
+      throwingResult: false,
+    })
+  },
+)
