@@ -6,6 +6,8 @@ it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(normalizeWorkspacePath("notes.txt:stream"), undefined)
     assert.strictEqual(normalizeWorkspacePath("CON/report.txt"), undefined)
+    assert.strictEqual(normalizeWorkspacePath("CONIN$/report.txt"), undefined)
+    assert.strictEqual(normalizeWorkspacePath("conout$/report.txt"), undefined)
     assert.strictEqual(normalizeWorkspacePath("notes/report.txt"), "notes/report.txt")
   })
 })
