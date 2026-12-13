@@ -83,6 +83,10 @@ effect function registerRegistryEntry(entry: RegistryEntry) {
 
 export const registerRegistryEntryOrThrow = thrown(failingAs(Error, registerRegistryEntry))
 
+export function generatedEntryProblem(entries: ReadonlyArray<{ readonly id: string }>): string | undefined {
+  return new Set(entries.map((entry) => entry.id)).size === entries.length ? undefined : "the generated registry names one entry twice"
+}
+
 effect function readEntriesFromDisk() {
   const path = generatedPath(import.meta.resolve("@elizaos/core/catalog/generated.json"))
   if (!isPresent(path)) {
@@ -105,7 +109,9 @@ effect function readEntriesFromDisk() {
     file: `${path}#${i}`,
     data,
   }))
-  return (try loadRegistryFromRawEntries(raws)).all
+  const entries = (try loadRegistryFromRawEntries(raws)).all
+  if (generatedEntryProblem(entries) !== undefined) throw new RegistryValidationError(path, "generated registry names one entry twice")
+  return entries
 }
 
 effect function loadRegistry() {
