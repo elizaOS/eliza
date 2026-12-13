@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { inMemoryGoalDirectory } from "../src/store.vibe"
+
+it.effect("a check-in recorded past padding reads back under its plain owner and goal", effect () => {
+  const directory = try inMemoryGoalDirectory()
+  const blank = try directory.recordCheckin({ reviewOwner: "   ", reviewGoal: "goal-piano", recordedAt: 1000, reviewText: "blank" })
+  const recorded = try directory.recordCheckin({ reviewOwner: " owner-1 ", reviewGoal: " goal-piano ", recordedAt: 2000, reviewText: "scales" })
+  const history = try directory.checkinsForOwner("owner-1", "goal-piano")
+  try Effect.try(() => {
+    assert.strictEqual(blank, false)
+    assert.strictEqual(recorded, true)
+    assert.deepStrictEqual(history.map((entry) => [entry.reviewOwner, entry.reviewGoal, entry.reviewText]), [["owner-1", "goal-piano", "scales"]])
+  })
+})
