@@ -145,11 +145,6 @@ it.effect("Read whole model responses with formal and compact fences (spec/core/
   const compactPayloads = [
     '```json{"ok":true}```',
     '```json["sample"]```',
-    '```json-12```',
-    '```jsonfalse```',
-    '```jsontrue\n```',
-    '```JSON-12\n```',
-    '```json42\n```',
     '```json {\n"ok":true\n}\n```',
     '```json{\n"ok":true\n}\n```',
     '```json\n{\n"ok":true\n}```',
@@ -190,6 +185,18 @@ it.effect("Read whole model responses with formal and compact fences (spec/core/
     toon: toonPayloads.map(parseToonKeyValue),
     inlineJson: jsonFenceBody('```json {"ok": true} ```'),
     unlabeled: jsonFenceBody('```\n{"ok": true}\n```'),
+    prefixJson5: unwrapWholeCodeFence('```json5{"ok":true}```', ["json"]).compactBody,
+    prefixJavaScript: unwrapWholeCodeFence('```javaScript{"ok":true}```', ["java"])
+      .compactBody,
+    exactJson5: unwrapWholeCodeFence('```json5{"ok":true}```', ["json", "json5"])
+      .compactBody,
+    exactJavaScript: unwrapWholeCodeFence('```javaScript{"ok":true}```', [
+      "javascript",
+    ]).compactBody,
+    exactJava: unwrapWholeCodeFence('```java{"ok":true}```', ["java"]).compactBody,
+    attachedScalars: ['```json-12```', '```jsonfalse```', '```json42\n```'].map(
+      parseJsonModelOutput,
+    ),
   }, {
     tildeUnwrap: '{"ok": true}',
     attrUnwrap: '{"ok": true}',
@@ -200,7 +207,7 @@ it.effect("Read whole model responses with formal and compact fences (spec/core/
     modelTilde: { ok: true },
     modelAttr: { ok: true },
     runtimeAttr: { ok: true },
-    compact: [{ ok: true }, ["sample"], -12, false, true, -12, 42, { ok: true }, { ok: true }, { ok: true }, { sample: "```" }],
+    compact: [{ ok: true }, ["sample"], { ok: true }, { ok: true }, { ok: true }, { sample: "```" }],
     compactSiblings: null,
     mixedResponse: null,
     refusedFormalLabel: null,
@@ -212,5 +219,11 @@ it.effect("Read whole model responses with formal and compact fences (spec/core/
     toon: [{ title: "Sample", count: "2" }, { title: "Sample", count: "2" }, { caption: "```" }],
     inlineJson: '{"ok": true}',
     unlabeled: '{"ok": true}',
+    prefixJson5: undefined,
+    prefixJavaScript: undefined,
+    exactJson5: '{"ok":true}',
+    exactJavaScript: '{"ok":true}',
+    exactJava: '{"ok":true}',
+    attachedScalars: [null, null, null],
   })
 })
