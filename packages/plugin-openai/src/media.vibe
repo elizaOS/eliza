@@ -215,10 +215,11 @@ export function handleImageGeneration(
     if (parsed.data.length === 0) {
       throw new OpenAiFailure({ reason: "OpenAI API returned no images.", retryable: false })
     }
-    const mimeType = `image/${parsed.output_format ?? "png"}`
+    const format = (parsed.output_format ?? "png").trim().toLowerCase()
+    const mimeType = `image/${format === "jpeg" || format === "jpg" ? "jpeg" : format === "webp" ? "webp" : "png"}`
     const results: ExtendedImageGenerationResult[] = []
     for (const item of parsed.data) {
-      if (item.url !== undefined && item.url.length > 0) {
+      if (item.url !== undefined && item.url.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").trim().length > 0) {
         results.push({
           url: item.url,
           ...(item.revised_prompt !== undefined ? { revisedPrompt: item.revised_prompt } : {}),
