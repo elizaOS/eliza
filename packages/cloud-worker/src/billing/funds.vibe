@@ -49,8 +49,16 @@ export interface CreditRequest {
 
 export type CreditFailure = FundsFailure | OrganizationUnknown | InvalidCreditRequest | IdempotencyConflict
 
-export effect function addCreditsIn(tx: Tx, input: CreditRequest, now: number): CreditsAdded!CreditFailure {
-  if (!input.requestKey.trim() || !Number.isSafeInteger(input.amount) || input.amount < 1) throw new InvalidCreditRequest()
+export function creditRequestOf(input: CreditRequest, now: number): CreditRequest | undefined {
+  const organizationId = input.organizationId.trim()
+  const requestKey = input.requestKey.trim()
+  if (organizationId === "" || requestKey === "" || /[\p{Cc}\p{Cf}]/u.test(organizationId) || /[\p{Cc}\p{Cf}]/u.test(requestKey) || !Number.isSafeInteger(input.amount) || input.amount < 1 || !Number.isSafeInteger(now) || now < 0) return undefined
+  return { organizationId, amount: input.amount, requestKey }
+}
+
+export effect function addCreditsIn(tx: Tx, asked: CreditRequest, now: number): CreditsAdded!CreditFailure {
+  const input = creditRequestOf(asked, now)
+  if (input === undefined) throw new InvalidCreditRequest()
   const organization = try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [input.organizationId])
   if (organization.length === 0) throw new OrganizationUnknown({ organizationId: input.organizationId })
   const done = try tx.query("SELECT amount FROM credit_entries WHERE organization_id = $1 AND kind = 'add' AND request_key = $2", [input.organizationId, input.requestKey])
