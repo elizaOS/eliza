@@ -1,0 +1,10 @@
+// spec/core/diagnostics.md, "A structured failure retains its identity and an unclassified one gets a code"
+import { assert, it } from "@effect/vitest"
+import { toElizaError } from "../src/errors.vibe"
+
+it.effect("a blank fallback code still classifies the failure (spec/core/diagnostics.md, 'A structured failure retains its identity and an unclassified one gets a code')", () =>
+  effect {
+    assert.strictEqual(toElizaError(new Error("boom"), "  ").code, "UNCLASSIFIED")
+    assert.strictEqual(toElizaError(new Error("boom"), " BOOM ").code, "BOOM")
+    assert.strictEqual(toElizaError(new Error("boom")).code, "UNCLASSIFIED")
+  })

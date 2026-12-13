@@ -66,7 +66,7 @@ export function toElizaError(
 ): ElizaError {
   if (value instanceof ElizaError) return value
   return new ElizaError(formatError(value), {
-    code: fallbackCode,
+    code: fallbackCode.trim() || "UNCLASSIFIED",
     cause: value,
   })
 }
