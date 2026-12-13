@@ -149,7 +149,8 @@ export effect function resolveIdentity(tenant: string, source: string, identity:
   return matching.length === 1 ? matching[0] : undefined
 }
 
-export effect function readRelationships(tenant: string) {
+export effect function readRelationships(rawTenant: string) {
+  const tenant = rawTenant.trim()
   if (tenant === "") return []
   const graph = try (try GraphStore).snapshot(tenant)
   return graphFor(graph.edges, graph.entities, tenant)
