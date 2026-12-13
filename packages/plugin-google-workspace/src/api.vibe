@@ -205,13 +205,17 @@ export function calendarUpdateProblem(
   patch: { readonly summary?: string; readonly description?: string; readonly startIso?: string; readonly endIso?: string },
   existing?: { readonly startMs?: number; readonly endMs?: number },
 ): boolean {
-  const startMs = patch.startIso === undefined ? existing?.startMs : Date.parse(patch.startIso)
-  const endMs = patch.endIso === undefined ? existing?.endMs : Date.parse(patch.endIso)
+  const renders = (value: string) => value.replace(/[\s\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}]/gu, "") !== ""
+  const patchedStart = patch.startIso === undefined ? undefined : Date.parse(patch.startIso)
+  const patchedEnd = patch.endIso === undefined ? undefined : Date.parse(patch.endIso)
+  const startMs = patchedStart ?? existing?.startMs
+  const endMs = patchedEnd ?? existing?.endMs
   return (patch.summary === undefined && patch.description === undefined && patch.startIso === undefined && patch.endIso === undefined)
-    || (patch.summary !== undefined && !/[\p{L}\p{N}]/u.test(patch.summary))
-    || (startMs !== undefined && !Number.isFinite(startMs))
-    || (endMs !== undefined && !Number.isFinite(endMs))
-    || (startMs !== undefined && endMs !== undefined && endMs <= startMs)
+    || (patch.summary !== undefined && !renders(patch.summary))
+    || (patch.description !== undefined && patch.description !== "" && !renders(patch.description))
+    || (patchedStart !== undefined && !Number.isFinite(patchedStart))
+    || (patchedEnd !== undefined && !Number.isFinite(patchedEnd))
+    || (startMs !== undefined && endMs !== undefined && Number.isFinite(startMs) && Number.isFinite(endMs) && endMs <= startMs)
 }
 
 export effect function calendarUpdateEvent(
@@ -228,10 +232,11 @@ export effect function calendarUpdateEvent(
       googleAuthorized(HttpClientRequest.get(url), token).pipe(HttpClientRequest.acceptJson),
     )
     const record = typeof current === "object" && current !== null ? current as Record<string, unknown> : {}
-    const instantOf = (value: unknown): number => {
+    const instantOf = (value: unknown): number | undefined => {
       const fields = typeof value === "object" && value !== null ? value as Record<string, unknown> : {}
-      const text = typeof fields.dateTime === "string" ? fields.dateTime : typeof fields.date === "string" ? fields.date : ""
-      return Date.parse(text)
+      if (typeof fields.dateTime !== "string") return undefined
+      const parsed = Date.parse(fields.dateTime)
+      return Number.isFinite(parsed) ? parsed : undefined
     }
     existing = { startMs: instantOf(record.start), endMs: instantOf(record.end) }
   }
