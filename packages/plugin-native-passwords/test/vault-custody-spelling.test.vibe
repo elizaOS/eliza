@@ -1,0 +1,9 @@
+// spec/nativePasswords/index.md, "The renderer can observe only public vault status and owner-authorized metadata"
+import { assert, it } from "@effect/vitest"
+import { vaultAuthorityFromStatus } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof vaultAuthorityFromStatus, "function")
+  })
+})

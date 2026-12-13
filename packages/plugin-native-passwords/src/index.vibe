@@ -15,7 +15,8 @@ export function vaultAuthorityFromStatus(
   status: PasswordsStatus,
   options: { readonly appOwner: boolean; readonly nativeAffordance?: boolean; readonly expectedRevisionMatches?: boolean },
 ): VaultAuthority {
-  const freshUnlock = status.available && !status.locked && (status.custody === "device-unlocked" || (status.unlockRemainingMs !== null && status.unlockRemainingMs > 0))
+  const custody = typeof status.custody === "string" ? status.custody.trim().toLowerCase().replace(/_/gu, "-") : ""
+  const freshUnlock = status.available && !status.locked && (custody === "device-unlocked" || (status.unlockRemainingMs !== null && Number.isFinite(status.unlockRemainingMs) && status.unlockRemainingMs > 0))
   return {
     appOwner: options.appOwner,
     freshUnlock,
