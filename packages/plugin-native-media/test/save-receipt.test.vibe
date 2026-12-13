@@ -1,0 +1,15 @@
+// spec/nativeMedia/index.md, "Media bytes and mutations need the same selection fence as the review"
+import { assert, it } from "@effect/vitest"
+import { saveReviewedEdit } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  const fence = { itemId: "photo42", userScope: "owner", volumeId: "primary", providerRevision: 3, accessEpoch: 7 }
+  const device = {
+    libraryAccess: async () => ({ scope: "full", images: "full", videos: "full" }),
+    saveEdit: async () => ({ status: "failed", operationId: "op-1", id: "photo42", replaced: false, revision: "rev-4" }),
+  } as never
+  const outcome = saveReviewedEdit({ reviewed: fence, observed: { ...fence }, edit: { sessionId: "sess-1", rotation: 0, filter: "none" } as never }, device) catch (error) => error.operation
+  try Effect.try(() => {
+    assert.strictEqual(outcome, "SaveEditCopy")
+  })
+})
