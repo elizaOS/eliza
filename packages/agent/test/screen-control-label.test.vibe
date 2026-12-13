@@ -1,0 +1,11 @@
+// spec/agent/deviceActions/operations.md, "A screen press or fill acts on the one control its label names, at once only when that control is not consequential or answers the question in front as the owner's words chose, and never on a review card"
+import { assert, it } from "@effect/vitest"
+import { chooseScreenControl } from "../src/device-actions/operation-schemas/screen.vibe"
+
+it("a blank label chooses nothing and a label without its accent still names its control (spec/agent/deviceActions/operations.md, 'A screen press or fill acts on the one control its label names, at once only when that control is not consequential or answers the question in front as the owner's words chose, and never on a review card')", () => {
+    const controls = [{ label: "Café", role: "button" }, { label: "Cancel", role: "button" }]
+    assert.deepStrictEqual(chooseScreenControl(controls, "  ", false), { kind: "none", nearest: [] })
+    const found = chooseScreenControl(controls, "cafe", false)
+    assert.strictEqual(found.kind, "one")
+    if (found.kind === "one") assert.strictEqual(found.control.label, "Café")
+})
