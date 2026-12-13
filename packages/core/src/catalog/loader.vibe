@@ -162,6 +162,11 @@ export function mergeWithRuntime(
     if (overlayById.has(overlay.id)) throw new Error(`duplicate runtime overlay for catalog entry "${overlay.id}"`)
     overlayById.set(overlay.id, overlay)
   }
+  const entryIds = new Set<string>()
+  for (const entry of entries) {
+    if (entryIds.has(entry.id)) throw new Error(`duplicate catalog entry "${entry.id}"`)
+    entryIds.add(entry.id)
+  }
   return entries.map((entry) => {
     const overlay = overlayById.get(entry.id) ?? defaultOverlay(entry.id)
     return { ...entry, ...overlay }

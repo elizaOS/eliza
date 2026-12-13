@@ -7,4 +7,5 @@ it("two runtime overlays for one catalog entry are refused and one overlay merge
     const overlay = { id: "a", enabled: true, configured: true, isActive: true, validationErrors: [], validationWarnings: [] } as never
     assert.strictEqual(mergeWithRuntime([entry], [overlay])[0]?.enabled, true)
     assert.throws(() => mergeWithRuntime([entry], [overlay, overlay]))
+    assert.throws(() => mergeWithRuntime([entry, entry], [overlay]))
 })
