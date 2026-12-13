@@ -1,9 +1,10 @@
 // spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"
 import { assert, it } from "@effect/vitest"
-import { signalAccountRoutes } from "../src/account/routes.vibe"
+import { reactEmojiValid } from "../src/account/routes.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof signalAccountRoutes, "function")
+    assert.isTrue(reactEmojiValid("👍"))
+    for (const blank of ["\u200b", "\u0000", "\u00ad", "\ufe0f", " "]) assert.isFalse(reactEmojiValid(blank), JSON.stringify(blank))
   })
 })

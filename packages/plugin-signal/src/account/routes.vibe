@@ -86,7 +86,9 @@ schema DisappearingBody { readonly seconds: SignalDisappearingTimerWire }
 const SendBody = Schema.Struct({ chat: SignalChatIdWire, text: Schema.optionalKey(OptionalMessageText), key: OptionalKey, attachmentIds: OptionalAttachments })
 const ReplyBody = Schema.Struct({ chat: SignalChatIdWire, replyTo: Positive, text: Schema.optionalKey(OptionalMessageText), key: OptionalKey, attachmentIds: OptionalAttachments })
 schema ForwardBody { readonly fromChat: SignalChatIdWire; readonly toChat: SignalChatIdWire; readonly message: Positive }
-const ReactBody = Schema.Struct({ chat: SignalChatIdWire, message: Positive, emoji: Schema.String.check(Schema.isMaxLength(16), Schema.isPattern(/[^\s\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/u)) })
+export const reactEmojiPattern = /[^\s\u0000-\u001f\u007f\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]/u
+export function reactEmojiValid(emoji: string): boolean { return emoji.length > 0 && emoji.length <= 16 && reactEmojiPattern.test(emoji) }
+const ReactBody = Schema.Struct({ chat: SignalChatIdWire, message: Positive, emoji: Schema.String.check(Schema.isMaxLength(16), Schema.isPattern(reactEmojiPattern)) })
 schema EditBody { readonly chat: SignalChatIdWire; readonly message: Positive; readonly text: NonEmptyText }
 schema DeleteBody { readonly chat: SignalChatIdWire; readonly message: Positive; readonly forEveryone: boolean }
 schema ReadBody { readonly chat: SignalChatIdWire; readonly upTo: Positive }
