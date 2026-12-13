@@ -4,6 +4,13 @@ import { advanceStep } from "../src/client/guidance.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof advanceStep, "function")
+    const hold = { index: 0, cleared: 0 }
+    const route = { geometry: [{ latitude: 0, longitude: 0 }, { latitude: 0, longitude: 0.01 }], steps: [
+      { coordinate: { latitude: 0, longitude: 0 } }, { coordinate: { latitude: 0, longitude: 0.01 } },
+    ] } as never
+    const progress = { alongMeters: 0, maneuverAlongMeters: [0, 1000] }
+    assert.deepStrictEqual(advanceStep(hold, route, progress, { coordinate: { latitude: 0, longitude: 0 }, accuracyMeters: Number.NaN }, true), hold)
+    assert.deepStrictEqual(advanceStep(hold, route, progress, { coordinate: { latitude: 0, longitude: 0 }, accuracyMeters: -1 }, true), hold)
+    assert.isTrue(advanceStep(hold, route, progress, { coordinate: { latitude: 0, longitude: 0 }, accuracyMeters: 5 }, true).index > 0)
   })
 })
