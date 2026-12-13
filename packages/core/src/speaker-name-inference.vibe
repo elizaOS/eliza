@@ -213,7 +213,14 @@ effect function groupCandidates(
     if (!candidate.sources.includes(item.source)) {
       candidate.sources.push(item.source)
     }
-    candidate.provenance.push({
+    const already = candidate.provenance.some((kept) =>
+      kept.source === item.source
+      && kept.confidence === item.confidence
+      && (kept.evidenceId ?? "") === (item.evidenceId ?? "")
+      && (kept.entityId ?? "") === (item.entityId ?? "")
+      && (kept.profileId ?? "") === (item.profileId ?? "")
+      && (kept.observedAt ?? "") === (item.observedAt ?? ""))
+    if (!already) candidate.provenance.push({
       source: item.source,
       confidence: item.confidence,
       ...(item.evidenceId ? { evidenceId: item.evidenceId } : {}),
