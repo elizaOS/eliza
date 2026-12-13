@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { parseTarget } from "../src/index.vibe"
+
+it.effect("a t-<id> reference names its to-do, t-0 names none", effect () => {
+  const state = { todos: [{ todoId: 7, content: "Buy milk" }] } as never
+  try Effect.try(() => {
+    assert.deepStrictEqual(parseTarget("t-007", state), { content: "Buy milk", todoId: 7 })
+    assert.deepStrictEqual(parseTarget("t-7", state), { content: "Buy milk", todoId: 7 })
+    assert.deepStrictEqual(parseTarget("t-9", state), { content: "t-9", todoId: 9 })
+    assert.deepStrictEqual(parseTarget("t-0", state), { content: "t-0", todoId: 0 })
+  })
+})

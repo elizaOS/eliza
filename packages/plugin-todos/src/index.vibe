@@ -197,12 +197,15 @@ export effect function confirmClearTodos(ownerId: string, key: string, affirmed:
   return try store.mutate(ownerId, { type: "confirmClear", key, affirmed })
 }
 
-function parseTarget(target: string, state: Todos): { readonly content: string; readonly todoId: number } {
+export function parseTarget(target: string, state: Todos): { readonly content: string; readonly todoId: number } {
   const trimmed = target.trim()
   const refMatch = /^t-(\d+)$/u.exec(trimmed)
   if (refMatch) {
     const parsed = Number(refMatch[1])
-    if (Number.isSafeInteger(parsed) && parsed > 0) return { content: `t-${parsed}`, todoId: parsed }
+    if (Number.isSafeInteger(parsed) && parsed > 0) {
+      const named = state.todos.find((todo) => todo.todoId === parsed)
+      return { content: named?.content ?? `t-${parsed}`, todoId: parsed }
+    }
   }
   const normalized = normalizeTodoText(trimmed)
   const looseMatches = [...new Set(state.todos.filter((t) => normalizeTodoText(t.content) === normalized).map((t) => t.content))]
