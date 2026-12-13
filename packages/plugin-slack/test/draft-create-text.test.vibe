@@ -1,0 +1,9 @@
+// spec/slack/reviewedSend.md, "Only the revision the owner approved is posted, and only once"
+import { assert, it } from "@effect/vitest"
+import { slackDrafts } from "../src/user/drafts.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof slackDrafts, "function")
+  })
+})

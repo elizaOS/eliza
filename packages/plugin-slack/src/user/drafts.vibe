@@ -88,6 +88,8 @@ export function slackDrafts(workspaces: SlackWorkspaces, changed: (draft: SlackD
 
   return {
     create: effect (request) => {
+      if (request.text.trim() === "") throw new SlackDraftRefused({ code: "SLACK_DRAFT_EMPTY", message: "A Slack message needs text." })
+      if (slackMessageTooLong(request.text)) throw new SlackDraftRefused({ code: "SLACK_DRAFT_TOO_LONG", message: "A Slack message over 40,000 characters cannot be posted." })
       const id = freshDraftId()
       const machine = try reviewedModel()
       const draft: Draft = { request, machine, text: request.text }
