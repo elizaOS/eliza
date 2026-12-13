@@ -8,7 +8,7 @@ the class says what credential it needs:
 | Public | anyone; no credential is read | health, public service document, plans, entitlement keys, sign-in starts, return pages |
 | Signature | anyone; the route verifies the provider's signature | the payment provider's webhook |
 | Key or Session | a live device key or session | inference (with `/models`), speech, maps, Google native connect and disconnect, billing reads (invoices too), checkout start and confirm, redeem, account read, referrals, self-revoke |
-| Mail | a live session or device lease, never a device key | Google status, accounts, browser connect initiation, Gmail reads, calendar reads, Drive reads including downloads |
+| Mail | a live session or device lease, never a device key | Google status, accounts, browser connect initiation, Gmail reads, calendar reads, Drive reads including downloads and exports |
 | Session | a live session | sign-in methods, factors, step-up send, app-auth connect, Gmail operations, calendar writes, Drive mutations including Docs, Sheets and Slides edits |
 | Fresh | a live session signed in or stepped up within 60 minutes | cancel, undo, upgrade, downgrade, payment continuation, portal |
 | Step-up | a live session with a second factor within 5 minutes | unlink a method, change factors |

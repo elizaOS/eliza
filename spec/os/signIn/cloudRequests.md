@@ -195,7 +195,7 @@ pure def lawAHostMailReadIsAMailRouteRead(readPath: List[str], readFields: List[
 ### A request is sent only to the deployment origin, admitted by the gate, with headers its route admits
 
 The page's headers pass unchanged when each is one its device route admits
-(the client's base headers, and `Idempotency-Key` or `If-Match` where the
+(the client's base headers, and `Idempotency-Key`, `If-Match` or `Range` where the
 route lists it), `Accept`, or `If-None-Match` on a read (the shell compares names without
 case); `Authorization`
 from the page, a cookie or any other header refuses the request, and
