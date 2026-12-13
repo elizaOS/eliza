@@ -1,0 +1,14 @@
+// spec/assistant/timezone.md, "Story: Run my day on my own clock"
+import { assert, it } from "@effect/vitest"
+import { resolveZone } from "../src/timezone.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(resolveZone("WIB"), "Asia/Jakarta")
+    assert.strictEqual(resolveZone("wita time"), "Asia/Makassar")
+    assert.strictEqual(resolveZone("WIT"), "Asia/Jayapura")
+    assert.strictEqual(resolveZone("JST"), "Asia/Tokyo")
+    assert.strictEqual(resolveZone("CET"), "Europe/Berlin")
+    assert.strictEqual(resolveZone("Asia/Jakarta"), "Asia/Jakarta")
+  })
+})
