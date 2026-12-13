@@ -157,7 +157,7 @@ module node {
   }
 
   async function file(path: string): Promise<string | undefined> {
-    for (const candidate of [path, `${path}.js`, join(path, "index.js")]) {
+    for (const candidate of [path, `${path}.js`, `${path}.cjs`, `${path}.mjs`, join(path, "index.js"), join(path, "index.cjs"), join(path, "index.mjs")]) {
       try {
         if ((await lstat(candidate)).isFile()) return await realpath(candidate)
       } catch {
@@ -285,8 +285,10 @@ module node {
       const listed: Record<string, string> = {}
       const all = [...input.entries.map((entry) => ({ path: entry.path, from: entry.from as string | undefined, text: undefined as string | undefined })),
         ...Object.entries(input.generated).map(([path, text]) => ({ path, from: undefined, text }))]
+      const folded = new Set<string>()
       for (const entry of all.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)) {
-        if (!validRelativePath(entry.path) || entry.path in listed) return refuse("Invalid worker file name")
+        if (!validRelativePath(entry.path) || entry.path in listed || entry.path === "manifest.json" || entry.path === "files.sha256" || folded.has(entry.path.toLowerCase())) return refuse("Invalid worker file name")
+        folded.add(entry.path.toLowerCase())
         await mkdir(dirname(join(output, entry.path)), { recursive: true })
         if (entry.from !== undefined) {
           const info = await lstat(entry.from)
