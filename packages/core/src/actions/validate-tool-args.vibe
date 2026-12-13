@@ -317,8 +317,7 @@ export function validateSchema(
     case "integer":
       if (
         typeof value !== "number"
-        || !Number.isFinite(value)
-        || !Number.isInteger(value)
+        || !Number.isSafeInteger(value)
       ) {
         errors.push(
           `Argument '${formatPath(path)}' expected integer, got ${describeType(value)}`,

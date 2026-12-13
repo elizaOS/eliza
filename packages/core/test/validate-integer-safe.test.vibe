@@ -1,0 +1,11 @@
+// spec/core/actionPlanning.md, "Story: Plan and execute tool calls"
+import { assert, it } from "@effect/vitest"
+import { validateSchema } from "../src/actions/validate-tool-args.vibe"
+
+it.effect("an integer past safe counting is not a valid argument (spec/core/actionPlanning.md, 'Story: Plan and execute tool calls')", () =>
+  effect {
+    const errors: string[] = []
+    validateSchema({ type: "integer" }, 1e20, "n", errors)
+    validateSchema({ type: "integer" }, 42, "n", errors)
+    assert.strictEqual(errors.length, 1)
+  })
