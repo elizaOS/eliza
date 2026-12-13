@@ -1,0 +1,10 @@
+// spec/core/packageExports.md, "Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions"
+import { assert, it } from "@effect/vitest"
+import { sanitizeSpeechText } from "../src/spoken-text.vibe"
+
+it.effect("reference links and footnotes are markup, not speech (spec/core/packageExports.md, 'Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions')", () =>
+  effect {
+    assert.strictEqual(sanitizeSpeechText("Read [the guide][g] today.[^1]\n\n[g]: https://example.com/guide"), "Read the guide today.")
+    assert.strictEqual(sanitizeSpeechText("See [the guide][] now.\n\n[the guide]: https://example.com"), "See the guide now.")
+    assert.strictEqual(sanitizeSpeechText("Read [the guide](https://example.com) today."), "Read the guide today.")
+  })
