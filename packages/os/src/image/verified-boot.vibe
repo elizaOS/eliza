@@ -67,7 +67,7 @@ const MOUNT_OWNERS: ReadonlyMap<string, string> = new Map([
 ])
 
 export function fstabAvbProblem(content: string): string | undefined {
-  return content.split("\n").some((line) => (line.match(/,avb=/g) ?? []).length > 1)
+  return content.split("\n").some((line) => !line.trimStart().startsWith("#") && (line.match(/(?:^|[\s,])avb=/g) ?? []).length > 1)
     ? "an fstab line names its AVB owner twice" : undefined
 }
 

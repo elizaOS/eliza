@@ -5,4 +5,6 @@ import { fstabAvbProblem } from "../src/image/verified-boot.vibe"
 it("a line naming its AVB owner twice is refused and a single flag stands (spec/os/image/product.md, 'Story: Compose my product from a pinned device profile')", () => {
     assert.strictEqual(fstabAvbProblem("/dev/block/by-name/system /system ext4 ro,avb=vbmeta wait"), undefined)
     assert.isTrue(fstabAvbProblem("/dev/block/by-name/system /system ext4 ro,avb=vbmeta,avb=vbmeta wait") !== undefined)
+    assert.isTrue(fstabAvbProblem("/dev/block/by-name/system /system ext4 avb=vbmeta,avb=vbmeta_system wait") !== undefined)
+    assert.strictEqual(fstabAvbProblem("# avb=vbmeta,avb=vbmeta_system\n/dev/block/by-name/system /system ext4 ro,avb=vbmeta wait"), undefined)
 })
