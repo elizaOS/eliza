@@ -79,13 +79,36 @@ effect function run<A>(operation: TrustOperation, options: unknown, output: Sche
   return try mapError(Schema.decodeUnknownEffect(output)(result), (cause) => new TrustBuildFailed({ operation, cause }))
 }
 
+const named = (value: string | undefined) => value !== undefined && /\S/.test(value) && !/[\p{Cc}\p{Cf}]/u.test(value)
+
+export function trustOptionsProblem(options: ComposeTrustOptions | BuildAndroidTrustOptions): string | undefined {
+  if ("hostPolicy" in options) {
+    const policy = options.hostPolicy
+    if (!named(options.sharedSource) || !named(options.cacheDirectory)) return "compose needs a shared source and cache directory"
+    if (options.testDirectory !== undefined && !named(options.testDirectory)) return "test directory names nothing"
+    if (!named(policy.product) || !named(policy.package) || !named(policy.cohortDomain)) return "host policy names no product, package or cohort"
+    if (policy.schema === 2 && (!named(policy.runtimeInventoryHeader) || new Set(policy.runtimeExcludedAgentDirectories).size !== policy.runtimeExcludedAgentDirectories.length || policy.runtimeExcludedAgentDirectories.some((entry) => !named(entry)))) return "host policy runtime inventory does not read whole"
+    return undefined
+  }
+  const toolchain = options.toolchain
+  if (!named(options.source) || !named(options.output)) return "build needs a source and output"
+  if (!named(toolchain.go) || !named(toolchain.ndk) || !named(toolchain.target) || !named(toolchain.javaPackage)) return "toolchain names no go, ndk, target or java package"
+  if (!Number.isSafeInteger(toolchain.androidApi) || toolchain.androidApi < 21 || toolchain.androidApi > 100) return "android api cannot exist"
+  if (options.env !== undefined && Object.keys(options.env).some((key) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key))) return "environment names a variable that cannot exist"
+  return undefined
+}
+
 export effect function composeTrustSource(options: ComposeTrustOptions): ComposedTrustSource!TrustBuildFailed {
+  const problem = trustOptionsProblem(options)
+  if (problem !== undefined) throw new TrustBuildFailed({ operation: "composeTrustSource", cause: problem })
   const policy = options.hostPolicy
   const hostPolicy = policy.schema === 2 ? { ...policy, runtimeExcludedAgentDirectories: [...policy.runtimeExcludedAgentDirectories] } : { ...policy }
   return try run("composeTrustSource", { ...options, hostPolicy }, ComposedTrustSource)
 }
 
 export effect function buildAndroidTrust(options: BuildAndroidTrustOptions): string!TrustBuildFailed {
+  const problem = trustOptionsProblem(options)
+  if (problem !== undefined) throw new TrustBuildFailed({ operation: "buildAndroidTrust", cause: problem })
   const env = options.env === undefined ? undefined : { ...options.env }
   return try run("buildAndroidTrust", { ...options, toolchain: { ...options.toolchain }, env }, Schema.String)
 }

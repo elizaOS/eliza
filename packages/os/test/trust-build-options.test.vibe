@@ -1,0 +1,12 @@
+// spec/os/appUpdate/admission.md, "Story: Install an app update only when every authority allows it"
+import { assert, it } from "@effect/vitest"
+import { trustOptionsProblem } from "../src/app-update/trust-build.vibe"
+
+it("blank inputs, a fractional android api and an impossible env name are refused before the script runs (spec/os/appUpdate/admission.md, 'Story: Install an app update only when every authority allows it')", () => {
+    const build = { source: "src", output: "out", ldflags: "", toolchain: { go: "go", ndk: "ndk", target: "arm64", androidApi: 35, javaPackage: "ai.eliza" } }
+    assert.strictEqual(trustOptionsProblem(build as never), undefined)
+    assert.isTrue(trustOptionsProblem({ ...build, source: "  " } as never) !== undefined)
+    assert.isTrue(trustOptionsProblem({ ...build, toolchain: { ...build.toolchain, androidApi: 35.5 } } as never) !== undefined)
+    assert.isTrue(trustOptionsProblem({ ...build, env: { "1BAD": "x" } } as never) !== undefined)
+    assert.isTrue(trustOptionsProblem({ sharedSource: "s", cacheDirectory: "c", hostPolicy: { schema: 3, product: " ", package: "ai.eliza", cohortDomain: "example.com" } } as never) !== undefined)
+})
