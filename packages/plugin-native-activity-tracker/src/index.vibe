@@ -54,16 +54,21 @@ function collectorLine(observation: ActivityObservation): CollectorLine {
       idleMs: Math.round(observation.idleSeconds * 1000),
     }
   }
+  const bundleId = observation.bundleId.trim()
+  if (bundleId === "" || [...bundleId].some((character) => {
+    const code = character.charCodeAt(0)
+    return code < 32 || code === 127
+  })) return { tag: "MalformedLine" }
   if (observation.event === "activate") return {
     tag: "Activated",
     observedAtMs: rounded,
-    bundleId: observation.bundleId,
+    bundleId,
     appName: observation.appName,
   }
   return {
     tag: "Deactivated",
     deactivatedAtMs: rounded,
-    closedBundleId: observation.bundleId,
+    closedBundleId: bundleId,
     closedAppName: observation.appName,
   }
 }
@@ -124,7 +129,7 @@ export effect function parseCollectorLine(line: string, generation: number) {
   }
   const value = decoded.value
   return mayPublishCollectorLine(current, generation, collectorLine(value))
-    ? Option.some(value)
+    ? Option.some(value.event === "hid_idle" ? value : { ...value, bundleId: value.bundleId.trim() })
     : Option.none<ActivityObservation>()
 }
 

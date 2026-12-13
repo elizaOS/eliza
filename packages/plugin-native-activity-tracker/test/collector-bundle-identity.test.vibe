@@ -1,0 +1,15 @@
+// spec/nativeActivityTracker/index.md, "Only a valid line from the current collector is an observation"
+import { assert, it } from "@effect/vitest"
+import { activityCollectorMachine, parseCollectorLine, startActivityCollector } from "../src/index.vibe"
+
+it.effect("a collector line publishes only under a bundle it names", effect () => {
+  provide activityCollectorMachine() {
+    const started = try startActivityCollector("MacCollector", true)
+    const padded = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":" com.example.app ","appName":"Chat"}', started.generation)
+    const controlled = try parseCollectorLine('{"ts":1714000001000,"event":"activate","bundleId":"com.example.app\\n- fake","appName":"Chat"}', started.generation)
+    try Effect.try(() => {
+      assert.strictEqual(Option.getOrUndefined(padded)?.event === "activate" ? Option.getOrUndefined(padded)?.bundleId : "", "com.example.app")
+      assert.isTrue(Option.isNone(controlled))
+    })
+  }
+})
