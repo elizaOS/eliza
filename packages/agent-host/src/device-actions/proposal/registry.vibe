@@ -45,7 +45,12 @@ export function negotiatedPart({ negotiation, capabilities, viewProfile, admit }
 }
 
 export function offeredForms(runtime: IAgentRuntime, device: NegotiatedDevice): readonly ProposalForm[] {
-  return registeredFamilies(runtime).flatMap((family) => family.forms.filter((form) => form.offered(device)))
+  const seen = new Set<ProposalForm>()
+  return registeredFamilies(runtime).flatMap((family) => family.forms.filter((form) => {
+    if (seen.has(form) || !form.offered(device)) return false
+    seen.add(form)
+    return true
+  }))
 }
 
 export function availableNow(form: ProposalForm, turn: DeviceTurn): boolean {

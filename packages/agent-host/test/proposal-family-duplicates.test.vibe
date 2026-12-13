@@ -1,0 +1,11 @@
+// spec/agent/deviceActions/index.md, "Each wire type belongs to at most one proposal family, and a family offers forms only of its own types"
+import { assert, it } from "@effect/vitest"
+import { offeredForms, registerDeviceProposalFamily } from "../src/device-actions/proposal/registry.vibe"
+
+it.effect("the same form listed twice is offered once (spec/agent/deviceActions/index.md, 'Each wire type belongs to at most one proposal family, and a family offers forms only of its own types')", () =>
+  effect {
+    const form = { types: ["a"], offered: () => true }
+    const runtime = {} as never
+    try registerDeviceProposalFamily(runtime, { name: "f", types: ["a"], forms: [form, form] } as never)
+    assert.strictEqual(offeredForms(runtime, {} as never).length, 1)
+  })
