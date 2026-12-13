@@ -70,7 +70,7 @@ function wellFormedPrefix(text: string, units: number): string {
 }
 
 effect function contentParts(written: string, allowBlank: boolean): { title: string; body: string }!NotesRefused {
-  const content = written.toWellFormed()
+  const content = written.toWellFormed().replace(/^(?:[^\S\n]*\n)+/u, "")
   if (content.trim() === "" && !allowBlank) throw refused("NOTES_VALIDATION_FAILED", "content must not be empty.")
   const first = Math.max(0, content.search(/\S/u))
   const newline = content.indexOf("\n", first)
