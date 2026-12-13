@@ -1,0 +1,11 @@
+// spec/agent/voice/session.md, "A barge-in is confirmed only by an accepted transcript or a 700 ms hold"
+import { assert, it } from "@effect/vitest"
+import { parseVoiceTranscriptEnvelope } from "../src/voice/live-session.vibe"
+
+it("a transcript under a blank session or padded turn names no turn (spec/agent/voice/session.md, 'A barge-in is confirmed only by an accepted transcript or a 700 ms hold')", () => {
+    const envelope = (sessionId: string, turnId: string) => ({ type: "event", event: { type: "agent_event", stream: "voice-transcript", payload: { type: "voice-transcript", sessionId, turnId, phase: "final", text: " hello " } } })
+    assert.deepStrictEqual(parseVoiceTranscriptEnvelope(envelope("s1", "t1"), "s1"), { kind: "final", turnId: "t1", text: "hello" })
+    assert.strictEqual(parseVoiceTranscriptEnvelope(envelope("", "t1"), ""), undefined)
+    assert.strictEqual(parseVoiceTranscriptEnvelope(envelope("s1", " t1 "), "s1"), undefined)
+    assert.strictEqual(parseVoiceTranscriptEnvelope(envelope("s1", "t1"), "s2"), undefined)
+})
