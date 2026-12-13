@@ -35,9 +35,14 @@ export const MAX_OS_OTA_BYTES = 12 * 1024 * 1024 * 1024
 export const MAX_MANIFEST_BYTES = 65_536
 
 const HEX64 = /^[0-9a-f]{64}$/
-const APK_SCHEMA = /^[a-z][a-z0-9-]*-update\/v1$/
-const APK_INDEX_SCHEMA = /^[a-z][a-z0-9-]*-update\/index-v1$/
-const VARIANT = /^[a-z0-9][a-z0-9._-]{0,63}$/
+const APK_SCHEMA = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*-update\/v1$/
+const APK_INDEX_SCHEMA = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*-update\/index-v1$/
+const VARIANT = /^[a-z0-9](?:[a-z0-9_-]|\.(?=[a-z0-9])){0,63}$/
+
+export function manifestNameProblem(variant: string, schema: string): string | undefined {
+  if (!VARIANT.test(variant)) return "variant is not written whole"
+  return APK_SCHEMA.test(schema) || APK_INDEX_SCHEMA.test(schema) ? undefined : "schema is not written whole"
+}
 const TOKEN = /^[a-z][a-z0-9_]*$/
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "10.0.2.2"])
 
