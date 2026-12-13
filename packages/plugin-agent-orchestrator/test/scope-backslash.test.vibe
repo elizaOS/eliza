@@ -1,0 +1,11 @@
+// spec/agentOrchestrator/lanesAndRouting.md, "Multi-lane wave execution prevents scope collisions and enforces concurrency and budget caps"
+import { assert, it } from "@effect/vitest"
+import { extractScopePaths, scopeSetsOverlap } from "../src/routing.vibe"
+
+it.effect("a lane scope written with backslashes is seen", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(extractScopePaths("edit packages\\a\\src\\x.ts now"), ["packages/a/src/x.ts"])
+    assert.strictEqual(scopeSetsOverlap(["packages\\a"], ["packages/a/src"]), true)
+    assert.strictEqual(scopeSetsOverlap(["packages\\a"], ["packages/b"]), false)
+  })
+})
