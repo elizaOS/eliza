@@ -4,6 +4,7 @@ import { instantProblem } from "../src/schedule/scheduled-task-routes.vibe"
 
 it("a rolled-over or non-ISO instant is refused and a real ISO instant stands (spec/agent/schedule/scheduledTasks.md, 'Story: Answer a scheduled task from my list')", () => {
     assert.strictEqual(instantProblem("2026-01-01T10:00:00Z"), undefined)
+    assert.strictEqual(instantProblem("0099-01-01T00:00:00Z"), undefined)
     assert.strictEqual(instantProblem("2026-01-01T10:00:00+07:00"), undefined)
     assert.isTrue(instantProblem("2026-02-30T00:00:00Z") !== undefined)
     assert.isTrue(instantProblem("2026-01-01T24:00:00Z") !== undefined)

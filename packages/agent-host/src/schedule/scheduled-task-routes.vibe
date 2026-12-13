@@ -97,7 +97,9 @@ export function instantProblem(iso: string): string | undefined {
   const [, year, month, day, hour, minute, second = "0"] = match
   const at = Date.parse(iso)
   if (!Number.isFinite(at)) return "the instant cannot exist"
-  const written = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute), Number(second)))
+  const written = new Date(0)
+  written.setUTCFullYear(Number(year), Number(month) - 1, Number(day))
+  written.setUTCHours(Number(hour), Number(minute), Number(second), 0)
   const same = written.getUTCFullYear() === Number(year) && written.getUTCMonth() === Number(month) - 1 &&
     written.getUTCDate() === Number(day) && written.getUTCHours() === Number(hour) &&
     written.getUTCMinutes() === Number(minute) && written.getUTCSeconds() === Number(second)
