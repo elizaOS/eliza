@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { screenBreakdown } from "../src/signals.vibe"
+
+it.effect("a breakdown for a padded owner counts that owner's events", effect () => {
+  const window = { fromMs: 0, untilMs: 10_000 }
+  const events = [
+    { subjectId: "owner-1", sourceId: "phone", fromMs: 1000, untilMs: 4000, foreground: true },
+    { subjectId: "other", sourceId: "phone", fromMs: 1000, untilMs: 9000, foreground: true },
+  ]
+  const breakdown = screenBreakdown(" owner-1 ", window as never, events as never)
+  try Effect.try(() => {
+    assert.strictEqual(breakdown.ownerId, "owner-1")
+    assert.strictEqual(breakdown.activeMs, 3000)
+  })
+})
