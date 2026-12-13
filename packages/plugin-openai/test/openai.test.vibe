@@ -476,8 +476,8 @@ it('Cerebras routing, base URL isolation, capability gating, reasoning replay, s
   )
 
   // A base URL or model setting of only blank-rendering characters names
-  // no endpoint or model: it reads as unset instead of being sent as-is,
-  // and blank-rendering characters mixed into a URL are stripped.
+  // no endpoint or model: it reads as unset instead of being sent as-is.
+  // A visible value is not rewritten.
   for (const blank of ["\u200b", "\u2800", "\u0085", "\u0007", "\uFFF9", "\u{13430}"]) {
     assert.strictEqual(
       resolveOpenAIBaseURL((k) => ({ OPENAI_BASE_URL: blank }[k]), () => false),
@@ -487,7 +487,7 @@ it('Cerebras routing, base URL isolation, capability gating, reasoning replay, s
   }
   assert.strictEqual(
     resolveOpenAIBaseURL((k) => ({ OPENAI_BASE_URL: "https://proxy.example.com\u0007/v1\u200b" }[k]), () => false),
-    "https://proxy.example.com/v1",
+    "https://proxy.example.com\u0007/v1\u200b",
   )
   // Internal whitespace in a visible value is preserved; only the ends
   // are trimmed, so a spaced model name is not silently rewritten.
