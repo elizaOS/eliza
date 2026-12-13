@@ -111,6 +111,7 @@ export schema WalletRequestRow {
   readonly symbol: string
   readonly recipient: string
   readonly amount: string
+  readonly service: string
   readonly asker: "owner" | "agent"
 }
 

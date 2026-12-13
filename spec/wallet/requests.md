@@ -16,7 +16,7 @@ so a question about the wallet needs no earlier wallet turn.
 
 A request names the wallet family and exact chain, the resolved sender, the asset with
 the symbol its chain gave when it was asked, the recipient and the amount
-in the asset's own units. Before asking the desk, the shell chooses the original account for an omitted
+in the asset's own units, and the service its spend is scoped to. Before asking the desk, the shell chooses the original account for an omitted
 sender and verifies that an explicitly requested sender is held by the
 wallet, sending the resolved non-empty address; the desk model accepts both a
 resolved address and the legacy `PrimaryAccount` form.
@@ -27,14 +27,14 @@ eight waiting requests, of which the agent's are at most four, so an agent
 cannot bury the owner's own. Waiting changes nothing about a request: the
 review the owner later opens is of these terms and no others.
 
-The desk is kept on the device under `requests`, and every write begins with the line `wallet-requests-v3`. A desk kept under the line `wallet-requests-v2`, from before chains were kept, is read as it was, with every waiting request on no recorded chain. A desk kept without a line, from before senders were kept, is read the same way, with every waiting request also on the original account. Either is rewritten under the current line when the desk next changes, and no waiting request is dropped on the way. Anything else kept there, another line, a `wallet-requests-v2` desk whose requests already record a chain or lack a sender, an unmarked desk whose requests already identify a sender or chain, or text that is not a desk, is never read as a desk and never written over: the wallet opens as unavailable, holds no requests and offers no actions. A wallet from before the current line reads a desk under it the same way, so going back to it closes the wallet and loses no request.
+The desk is kept on the device under `requests`, and every write begins with the line `wallet-requests-v4`. A desk kept under the line `wallet-requests-v3`, from before services were kept, is read as it was, with every waiting request on the default service. A desk kept under the line `wallet-requests-v2`, from before chains were kept, is read as it was, with every waiting request on no recorded chain and on the default service. A desk kept without a line, from before senders were kept, is read the same way, with every waiting request also on the original account and on the default service. Either is rewritten under the current line when the desk next changes, and no waiting request is dropped on the way. Anything else kept there, another line, a `wallet-requests-v3` desk whose requests already record a service, a `wallet-requests-v2` desk whose requests already record a chain or lack a sender, an unmarked desk whose requests already identify a sender, chain or service, or text that is not a desk, is never read as a desk and never written over: the wallet opens as unavailable, holds no requests and offers no actions. A wallet from before the current line reads a desk under it the same way, so going back to it closes the wallet and loses no request.
 
 ```quint
 import wallet as W from "./index"
 type Asker = OwnerAsks | AgentAsks
 type RequestAccount = PrimaryAccount | ExactAccount({ address: str })
 type RequestChain = LegacyChain | RequestedChain({ chainId: str })
-type TransferRequest = { id: int, family: W::WalletFamily, chain: RequestChain, sender: RequestAccount, assetId: str, symbol: str, recipient: str, amount: str, asker: Asker }
+type TransferRequest = { id: int, family: W::WalletFamily, chain: RequestChain, sender: RequestAccount, assetId: str, symbol: str, recipient: str, amount: str, service: str, asker: Asker }
 type Desk = { waiting: List[TransferRequest], issued: int }
 pure val initial: Desk = { waiting: List(), issued: 0 }
 pure val deskRoom = 8
@@ -53,23 +53,24 @@ pure def requestChainValid(chain: RequestChain): bool = match chain {
   | LegacyChain => true
   | RequestedChain(held) => held.chainId != ""
 }
-pure def canAsk(d: Desk, family: W::WalletFamily, chainId: str, sender: RequestAccount, assetId: str, symbol: str, recipient: str, amount: str, asker: Asker): bool =
+pure def canAsk(d: Desk, family: W::WalletFamily, chainId: str, sender: RequestAccount, assetId: str, symbol: str, recipient: str, amount: str, service: str, asker: Asker): bool =
   d.waiting.length() < deskRoom and (asker == OwnerAsks or agentWaiting(d) < agentRoom) and
-    chainId != "" and requestAccountValid(sender) and assetId != "" and symbol != "" and recipient != "" and amount != ""
-pure def ask(d: Desk, family: W::WalletFamily, chainId: str, sender: RequestAccount, assetId: str, symbol: str, recipient: str, amount: str, asker: Asker): Desk =
-  { waiting: d.waiting.append({ id: d.issued + 1, family: family, chain: RequestedChain({ chainId: chainId }), sender: sender, assetId: assetId, symbol: symbol, recipient: recipient, amount: amount, asker: asker }), issued: d.issued + 1 }
+    chainId != "" and requestAccountValid(sender) and assetId != "" and symbol != "" and recipient != "" and amount != "" and service != ""
+pure def ask(d: Desk, family: W::WalletFamily, chainId: str, sender: RequestAccount, assetId: str, symbol: str, recipient: str, amount: str, service: str, asker: Asker): Desk =
+  { waiting: d.waiting.append({ id: d.issued + 1, family: family, chain: RequestedChain({ chainId: chainId }), sender: sender, assetId: assetId, symbol: symbol, recipient: recipient, amount: amount, service: service, asker: asker }), issued: d.issued + 1 }
 pure val chainIdValues = Set("", "1", "11155111")
 pure val senderValues = Set(PrimaryAccount).union(Set(ExactAccount({ address: "" }))).union(Set(ExactAccount({ address: "0xC3" })))
 pure val assetIdValues = Set("", "native")
 pure val symbolValues = Set("", "ETH")
 pure val recipientValues = Set("", "0xB2")
 pure val amountValues = Set("", "1.5")
+pure val serviceValues = Set("", "default", "paidapi")
 pure val idValues = Set(0, 1, 2, 3)
 pure def alwaysEveryWaitingRequestWasIssued(d: Desk): bool =
   d.issued >= 0 and d.waiting.every(request => request.id >= 1 and request.id <= d.issued)
 pure def alwaysTheDeskHasRoomForEight(d: Desk): bool = d.waiting.length() <= deskRoom
 pure def alwaysWaitingTermsAreComplete(d: Desk): bool =
-  d.waiting.every(request => requestChainValid(request.chain) and requestAccountValid(request.sender) and request.assetId != "" and request.symbol != "" and request.recipient != "" and request.amount != "")
+  d.waiting.every(request => requestChainValid(request.chain) and requestAccountValid(request.sender) and request.assetId != "" and request.symbol != "" and request.recipient != "" and request.amount != "" and request.service != "")
 pure def stepAWaitingRequestKeepsItsTerms(before: Desk, after: Desk): bool =
   before.waiting.every(request => not(isWaiting(after, request.id)) or after.waiting.includes(request))
 pure def sometimesARequestWaits(d: Desk): bool = d.waiting.length() > 0
@@ -108,7 +109,7 @@ pure def stepOnlyADecisionRemovesARequest(before: Desk, via: str, after: Desk): 
   before.waiting.every(request => isWaiting(after, request.id) or via == "decideRequest")
 pure def stepNumbersAreNeverReused(before: Desk, after: Desk): bool = after.issued >= before.issued
 pure def sometimesADecidedRequestLeaves(d: Desk): bool = d.issued > 0 and d.waiting.length() == 0
-pure val eval_witness_sometimesADecidedRequestLeaves = (("ask", W::EvmWallet, "1", ExactAccount({ address: "0xC3" }), "native", "ETH", "0xB2", "1.5", OwnerAsks), ("decideRequest", 1, true))
+pure val eval_witness_sometimesADecidedRequestLeaves = (("ask", W::EvmWallet, "1", ExactAccount({ address: "0xC3" }), "native", "ETH", "0xB2", "1.5", "default", OwnerAsks), ("decideRequest", 1, true))
 ```
 
 ### WALLET reads the owner's wallet and asks for a transfer

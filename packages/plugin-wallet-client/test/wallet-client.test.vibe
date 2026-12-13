@@ -78,7 +78,7 @@ it.effect(`Call every wallet HTTP route with typed decoding and surface refusals
     }
     if (req.url === `https://agent.local${walletPaths.requests}` && req.method === "POST") {
       return HttpClientResponse.fromWeb(req, jsonResponse({
-        id: 1, family: "evm", account: "0xA1", asset: "native", symbol: "ETH", recipient: "0xB2", amount: "0.1", asker: "owner",
+        id: 1, family: "evm", account: "0xA1", asset: "native", symbol: "ETH", recipient: "0xB2", amount: "0.1", service: "inference", asker: "owner",
       }, 200))
     }
     if (req.url === `https://agent.local${walletPaths.review(1)}`) {

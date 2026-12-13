@@ -29,7 +29,7 @@ function holdingLines(held: WalletHoldings, status: WalletStatus): string[] {
 }
 
 function requestLine(request: WalletRequestRow): string {
-  return `- #${request.id}: send ${request.amount} ${request.symbol} to ${request.recipient} (${request.family}), asked by ${request.asker === "agent" ? "the agent" : "the owner"}`
+  return `- #${request.id}: send ${request.amount} ${request.symbol} to ${request.recipient} (${request.family}), service ${request.service}, asked by ${request.asker === "agent" ? "the agent" : "the owner"}`
 }
 
 function operationLine(operation: WalletOperation): string {
