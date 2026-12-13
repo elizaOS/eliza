@@ -1,0 +1,27 @@
+// spec/core/unicode.md, "Story: Preserve Unicode in provider requests and diagnostics"
+import { assert, it } from "@effect/vitest"
+import { truncateToCompleteSentence } from "../src/utils.vibe"
+
+it.effect("sentence truncation stays inside its bound for invalid limits (spec/core/unicode.md, \"Story: Preserve Unicode in provider requests and diagnostics\")", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(truncateToCompleteSentence("hi", Number.NaN), "")
+    assert.strictEqual(
+      truncateToCompleteSentence("One. Two. Three.", Number.NaN),
+      "",
+    )
+    assert.strictEqual(truncateToCompleteSentence("hello world", 0), "")
+    assert.strictEqual(truncateToCompleteSentence("hello world", -5), "")
+    assert.strictEqual(
+      truncateToCompleteSentence("Hello world. More", Number.POSITIVE_INFINITY),
+      "Hello world. More",
+    )
+    assert.strictEqual(
+      truncateToCompleteSentence("Hello world. More text", 10),
+      "Hello...",
+    )
+    assert.strictEqual(
+      truncateToCompleteSentence("Hello world. More text", 13),
+      "Hello world.",
+    )
+  })
+})
