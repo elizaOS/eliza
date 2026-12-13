@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { selectGeofenceCandidates } from "../src/bridge.vibe"
+
+it.effect("selection floors a fractional cap and defaults an unreadable one", effect () => {
+  const places = [1, 2, 3, 4].map((index) => ({
+    id: `spot-${index}`, latitude: 37 + index / 100, longitude: -122,
+  }))
+  try Effect.try(() => {
+    assert.deepStrictEqual(selectGeofenceCandidates(places as never, 2.5).map((place) => place.id), ["spot-1", "spot-2"])
+    assert.strictEqual(selectGeofenceCandidates(places as never, Number.NaN).length, 4)
+  })
+})

@@ -105,7 +105,8 @@ export function selectGeofenceCandidates<
     uniqueIds.add(id)
     eligible.push(place)
   }
-  const budget = geofenceBudgetCount(eligible.length, configuredCap)
+  const wholeCap = Number.isFinite(configuredCap) ? Math.floor(configuredCap) : 18
+  const budget = geofenceBudgetCount(eligible.length, wholeCap)
   return eligible.slice(0, budget)
 }
 
