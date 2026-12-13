@@ -182,7 +182,7 @@ export function telegramAccountRoutes(account: TelegramAccount, agent: TelegramA
       query: [{ key: "filter", accepts: { kind: "any" } }, { key: "folder", accepts: { kind: "any" } }, { key: "query", accepts: { kind: "any" } }, { key: "cursor", accepts: { kind: "any" } }, { key: "limit", accepts: { kind: "any" } }],
       handler: (input) => answer(effect {
         const filterText = queryText(input, "filter")
-        const filter = filterText === "" ? "all" : (Schema.decodeUnknownEffect(FilterWire)(filterText.toLowerCase()) catch effect () => { throw invalid("filter") })
+        const filter = filterText.trim() === "" ? "all" : (Schema.decodeUnknownEffect(FilterWire)(filterText.trim().toLowerCase()) catch effect () => { throw invalid("filter") })
         const folderText = queryText(input, "folder")
         const folderId = folderText === "" ? 0 : Number(folderText)
         if (filter === "folder" && (!Number.isSafeInteger(folderId) || folderId <= 0)) throw invalid("folder")
