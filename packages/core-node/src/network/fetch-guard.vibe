@@ -87,6 +87,13 @@ module node {
 import { isNodeLikeRuntime, platformFetch, withoutHeaders } from node
 
 const DEFAULT_MAX_REDIRECTS = 3
+const MAX_REDIRECTS = 20
+
+export function redirectLimitOf(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.min(MAX_REDIRECTS, Math.max(0, Math.floor(value)))
+    : DEFAULT_MAX_REDIRECTS
+}
 
 const CROSS_ORIGIN_STRIPPED_HEADERS = [
   "authorization",
@@ -322,10 +329,7 @@ export effect function fetchWithSsrfGuard(params: GuardedFetchOptions) {
     })
   }
 
-  const maxRedirects = typeof params.maxRedirects === "number"
-      && Number.isFinite(params.maxRedirects)
-    ? Math.max(0, Math.floor(params.maxRedirects))
-    : DEFAULT_MAX_REDIRECTS
+  const maxRedirects = redirectLimitOf(params.maxRedirects)
 
   const guard = try guardSignal(params.timeoutMs, params.signal)
   const route = { params, fetcher, lookupFn, pinnedFetch, maxRedirects, signal: guard.signal }

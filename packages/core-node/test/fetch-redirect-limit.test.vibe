@@ -1,0 +1,11 @@
+// spec/core/media.md, "Fetching requires a screened endpoint and finishing requires complete bounded bytes"
+import { assert, it } from "@effect/vitest"
+import { redirectLimitOf } from "../src/network/fetch-guard.vibe"
+
+it("a redirect limit past twenty is held at twenty and a named limit stands (spec/core/media.md, 'Fetching requires a screened endpoint and finishing requires complete bounded bytes')", () => {
+    assert.strictEqual(redirectLimitOf(undefined), 3)
+    assert.strictEqual(redirectLimitOf(5), 5)
+    assert.strictEqual(redirectLimitOf(1_000_000_000), 20)
+    assert.strictEqual(redirectLimitOf(-2), 0)
+    assert.strictEqual(redirectLimitOf(Number.NaN), 3)
+})
