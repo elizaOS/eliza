@@ -1,0 +1,10 @@
+// spec/cloud/index.md, "A streamed answer sends complete OpenAI frames and settles the same hold"
+import { assert, it } from "@effect/vitest"
+import { chunkFrame, errorFrame } from "../src/services/sse.ts"
+
+it.effect("a newline in the payload cannot forge a second frame (spec/cloud/index.md, 'A streamed answer sends complete OpenAI frames and settles the same hold')", () =>
+  effect {
+    assert.strictEqual(chunkFrame("{\"a\":1}"), "data: {\"a\":1}\n\n")
+    assert.strictEqual(chunkFrame("{\"a\":1}\n\ndata: evil"), "data: {\"a\":1}\ndata: \ndata: data: evil\n\n")
+    assert.strictEqual(errorFrame("{\n\"error\":\"x\"\n}"), "data: {\ndata: \"error\":\"x\"\ndata: }\n\n")
+  })
