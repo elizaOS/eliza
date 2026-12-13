@@ -17,6 +17,16 @@ module node {
   })), { onExcessProperty: "error" })
   const capability = "calendar.agenda-read.v1"
 
+  export function agendaWindow(date: string, timeZone: string): { readonly start: string; readonly end: string } | undefined {
+    const named = date.trim()
+    const zone = timeZone.trim()
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(named) || zone === "") return undefined
+    const wallDay = Date.parse(`${named}T00:00:00.000Z`)
+    if (!Number.isFinite(wallDay) || new Date(wallDay).toISOString().slice(0, 10) !== named) return undefined
+    try { new Intl.DateTimeFormat("en-US", { timeZone: zone }) } catch { return undefined }
+    return { start: new Date(firstOfLocalDay(wallDay, zone)).toISOString(), end: new Date(firstOfLocalDay(wallDay + day, zone)).toISOString() }
+  }
+
   export function agendaOffer(runtime: AgentRuntime): TurnOffer {
     return async (turn: DeviceTurn) => {
       const { message, signal } = turn
@@ -30,12 +40,13 @@ module node {
       const enrolled = await Effect.runPromise(enrollment(runtime.adapter))
       if (!enrolled.bridge.devices.some(({ id, capabilities }) => id === turn.by.connector && capabilities.includes(capability))) return undefined
       const { date, timeZone } = observation.calendarDay
-      const wallDay = Date.parse(`${date}T00:00:00.000Z`)
+      const window = agendaWindow(date, timeZone)
+      if (window === undefined) return undefined
       const operation: AgendaOperation = {
         type: "read_calendar_range", calendarIds: [calendarAgendaSource.sourceId],
-        start: new Date(firstOfLocalDay(wallDay, timeZone)).toISOString(),
-        end: new Date(firstOfLocalDay(wallDay + day, timeZone)).toISOString(),
-        timeZone, maximumEvents: 200,
+        start: window.start,
+        end: window.end,
+        timeZone: timeZone.trim(), maximumEvents: 200,
       }
       const checked = validate(operation, turn.negotiation, "AgendaBinding")
       if (checked === undefined) return undefined
@@ -61,4 +72,4 @@ module node {
   }
 }
 
-export { agendaOffer } from node
+export { agendaOffer, agendaWindow } from node

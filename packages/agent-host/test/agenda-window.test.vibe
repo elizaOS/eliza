@@ -1,0 +1,10 @@
+// spec/agent/deviceActions/operations.md, "A proposal is valid only when its shape, its need and its binding all hold"
+import { assert, it } from "@effect/vitest"
+import { agendaWindow } from "../src/device-actions/agenda.vibe"
+
+it("a day that does not exist and a zone that does not exist offer no agenda window (spec/agent/deviceActions/operations.md, 'A proposal is valid only when its shape, its need and its binding all hold')", () => {
+    assert.deepStrictEqual(agendaWindow("2026-12-13", "UTC"), { start: "2026-12-13T00:00:00.000Z", end: "2026-12-14T00:00:00.000Z" })
+    assert.strictEqual(agendaWindow("2026-02-30", "UTC"), undefined)
+    assert.strictEqual(agendaWindow("2026-12-13", "Not/AZone"), undefined)
+    assert.strictEqual(agendaWindow("13/12/2026", "UTC"), undefined)
+})
