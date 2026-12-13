@@ -66,8 +66,9 @@ effect function navigated(owner: MapsScreenOwner, operation: DeviceNavigationOpe
   }
   if (operation.kind === "reroute") {
     const here = (try Atlas).snapshot().here
-    const ageMs = here === undefined ? 0 : (try Clock.currentTimeMillis) - here.taken
-    try told(owner, { type: "agentReroute", precise: here !== undefined && !here.approximate, ageMs, accuracy: here?.accuracy ?? 0 }, "No guidance is running to reroute.")
+    const ageMs = here === undefined ? 0 : Math.max(0, (try Clock.currentTimeMillis) - here.taken)
+    const accuracy = here !== undefined && Number.isFinite(here.accuracy) && here.accuracy > 0 ? here.accuracy : 0
+    try told(owner, { type: "agentReroute", precise: here !== undefined && !here.approximate && accuracy > 0, ageMs, accuracy }, "No guidance is running to reroute.")
     return { state: "navigating" }
   }
   try told(owner, { type: "agentStop" }, "No guidance is running to stop.")

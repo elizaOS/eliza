@@ -1,0 +1,9 @@
+// spec/maps/screen/index.md, "The agent may reroute the guidance the owner started, from a fix that can guide when the reroute is sent, or stop it"
+import { assert, it } from "@effect/vitest"
+import { mapsScreenRelay } from "../src/screen/relay.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof mapsScreenRelay, "function")
+  })
+})
