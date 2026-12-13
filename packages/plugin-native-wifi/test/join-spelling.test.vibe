@@ -1,0 +1,18 @@
+// spec/nativeWifi/index.md, "A confirmed join names the same network and Android's observed link"
+import { assert, it } from "@effect/vitest"
+import { joinNativeWifi, openNativeWifiPanel } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  const panelDevice = { openInternetPanel: async () => " Opened " } as never
+  const panel = try openNativeWifiPanel("HomeNet", panelDevice)
+  const joinDevice = {
+    getCapabilities: async () => ({ approvedJoin: true, internetPanel: true }),
+    addNetworkWithApproval: async () => ({ status: " Connected " }),
+    getConnectivity: async () => ({ ssid: "HomeNet", validated: true, captivePortal: false }),
+  } as never
+  const joined = try joinNativeWifi({ ssid: "HomeNet" } as never, joinDevice)
+  try Effect.try(() => {
+    assert.strictEqual(panel.report.awaitingApproval, true)
+    assert.strictEqual(joined.report.observed.tag, "WifiLink")
+  })
+})
