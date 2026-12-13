@@ -1,0 +1,21 @@
+import { assert, it } from "@effect/vitest"
+import { getStatus } from "../src/index.vibe"
+
+it.effect("a block in force reads active, an unavailable device does not", effect () => {
+  const base = {
+    available: true, active: true, platform: "android", engine: "usage-stats-overlay",
+    capabilities: { canSelectApps: true, canBlockApps: true, canScheduleTimedBlocks: true, canUnblockEarly: true, requiresFamilyControls: false, requiresUsageAccess: true, requiresOverlay: true },
+    blockedCount: 1, blockedPackageNames: ["com.example.social"], endsAt: null, permissionStatus: "granted", canRequest: false, canOpenSettings: false, settingsTarget: null,
+  }
+  let reply: Record<string, unknown> = { ...base, status: "inactive" }
+  const port = { getStatus: async () => reply }
+  const inForce = try getStatus(port as never)
+  reply = { ...base, status: "unavailable", available: false }
+  const unavailable = try getStatus(port as never)
+  try Effect.try(() => {
+    assert.strictEqual(inForce.status, "active")
+    assert.strictEqual(inForce.active, true)
+    assert.strictEqual(unavailable.status, "unavailable")
+    assert.strictEqual(unavailable.active, false)
+  })
+})
