@@ -41,12 +41,17 @@ module node {
   const healthRoute = { method: "GET", path: "/api/health" } as const satisfies Route
   const builtin: RouteOrigin = { tag: "Builtin" }
 
-  function location(target: string) {
-    const at = target.indexOf("?")
-    const segments = (at < 0 ? target : target.slice(0, at)).split("/").slice(1)
-    const query = new Map(new URLSearchParams(at < 0 ? "" : target.slice(at + 1).replaceAll("+", "%2B")))
+  export function routeLocation(target: string) {
+    const bare = target.split("#", 1)[0] ?? ""
+    const at = bare.indexOf("?")
+    const segments = (at < 0 ? bare : bare.slice(0, at)).split("/").slice(1).map((segment) => { try { return decodeURIComponent(segment) } catch { return segment } })
+    const query = new Map<string, string>()
+    for (const [key, value] of new URLSearchParams(at < 0 ? "" : bare.slice(at + 1).replaceAll("+", "%2B"))) {
+      if (!query.has(key)) query.set(key, value)
+    }
     return { segments, query }
   }
+  const location = routeLocation
 
   function declared(route: LocalRoute): RouteOrigin {
     return { tag: "FromPlugin", declared: "public" in route && route.public === true ? "Public" : "RootOnly" }
@@ -120,4 +125,4 @@ module node {
   }
 }
 
-export { createRouter, pluginRouteListAccepted, registerCallerRoute, type AgentRouter } from node
+export { createRouter, pluginRouteListAccepted, registerCallerRoute, routeLocation, type AgentRouter } from node

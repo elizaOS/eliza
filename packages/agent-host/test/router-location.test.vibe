@@ -1,0 +1,10 @@
+// spec/agent/access/routes.md, "A list is loaded whole or not at all"
+import { assert, it } from "@effect/vitest"
+import { routeLocation } from "../src/access/router.vibe"
+
+it("a fragment names no segment and a repeated query key keeps its first value (spec/agent/access/routes.md, 'A list is loaded whole or not at all')", () => {
+    const found = routeLocation("/items/a%20b?a=1&a=2&b=x+y#frag")
+    assert.deepStrictEqual(found.segments, ["items", "a b"])
+    assert.strictEqual(found.query.get("a"), "1")
+    assert.strictEqual(found.query.get("b"), "x+y")
+})
