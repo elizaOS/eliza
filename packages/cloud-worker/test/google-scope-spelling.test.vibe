@@ -1,0 +1,10 @@
+// spec/cloud/services/google/connection.md, "Each capability asks for its scopes from one table, and a grant's capabilities come from its granted scopes alone"
+import { assert, it } from "@effect/vitest"
+import { holds, knownScopes, sideOf } from "../src/services/google/grant-access.vibe"
+
+it("a scope granted by its short or padded name still grants its capability (spec/cloud/services/google/connection.md, 'Each capability asks for its scopes from one table, and a grant's capabilities come from its granted scopes alone')", () => {
+    assert.deepStrictEqual(knownScopes([" gmail.readonly "]), ["ScopeGmailReadonly"])
+    assert.isTrue(holds(["https://www.googleapis.com/auth/gmail.readonly/"], "google.gmail.triage"))
+    assert.strictEqual(sideOf(" Owner "), "OwnerSide")
+    assert.strictEqual(sideOf("other"), "OtherSide")
+})

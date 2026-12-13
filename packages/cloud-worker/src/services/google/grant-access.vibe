@@ -108,7 +108,12 @@ export function scopesRequested(capabilities: ReadonlyArray<CapabilityKind>): Re
 }
 
 export function knownScopes(granted: ReadonlyArray<string>): Array<GoogleScope> {
-  return allScopes.filter((scope) => granted.includes(scopeName(scope)))
+  const given = new Set(granted.map((scope) => scope.trim().toLowerCase().replace(/\/$/, "")))
+  return allScopes.filter((scope) => {
+    const name = scopeName(scope).toLowerCase()
+    const short = name.replace(auth, "")
+    return given.has(name) || given.has(short) || given.has(`auth/${short}`)
+  })
 }
 
 export function holds(granted: ReadonlyArray<string>, capability: GoogleCapability): boolean {
@@ -120,11 +125,11 @@ export function capabilitiesOf(granted: ReadonlyArray<string>): ReadonlyArray<Go
 }
 
 export function sideOf(side: string | null | undefined): Side {
-  return side === null || side === undefined || side === "owner" ? "OwnerSide" : "OtherSide"
+  return side === null || side === undefined || side.trim().toLowerCase() === "owner" ? "OwnerSide" : "OtherSide"
 }
 
 export function atTime(state: Connection, time: number): Connection {
-  return time > state.now ? elapse(state, time - state.now) : state
+  return Number.isFinite(time) && time > state.now ? elapse(state, time - state.now) : state
 }
 
 effect function applyTimed(state: Connection, timed: Timed): Connection!ConnectionRejected {
