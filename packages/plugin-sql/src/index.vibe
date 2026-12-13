@@ -130,6 +130,12 @@ export const CORE_SCHEMA_MIGRATION: SqlMigration = {
   sql: SQL_CORE_SCHEMA_SQL,
 }
 
+export function tenantTablesProblem(tables: readonly string[]): string | undefined {
+  const folded = tables.map((table) => table.toLowerCase())
+  return tables.some((table) => table.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]/gu, "").trim() === "")
+    || new Set(folded).size !== folded.length ? "tenant tables must each be named once" : undefined
+}
+
 export effect function prepareSqlClient(
   client: SqlQueryClient,
   tenantTables: readonly string[],
@@ -137,8 +143,7 @@ export effect function prepareSqlClient(
   ensureVectorExtension = true,
 ) {
   const normalizedTenantTables = tenantTables.map((table) => table.trim())
-  if (normalizedTenantTables.some((table) => table.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "") === "")
-    || new Set(normalizedTenantTables).size !== normalizedTenantTables.length) {
+  if (tenantTablesProblem(normalizedTenantTables) !== undefined) {
     throw new SqlMigrationFailed({ reason: "tenant tables must each be named once" })
   }
   return try tryPromise({

@@ -1,9 +1,12 @@
 // spec/sql/index.md, "Story: Attach a SQL adapter only after its schema is ready"
 import { assert, it } from "@effect/vitest"
-import { prepareSqlClient } from "../src/index.vibe"
+import { tenantTablesProblem } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof prepareSqlClient, "function")
+    assert.isTrue(tenantTablesProblem(["users", " users "].map((table) => table.trim())) !== undefined)
+    assert.isTrue(tenantTablesProblem(["Users", "users"]) !== undefined)
+    assert.isTrue(tenantTablesProblem(["\u200b"]) !== undefined)
+    assert.strictEqual(tenantTablesProblem(["users", "grants"]), undefined)
   })
 })
