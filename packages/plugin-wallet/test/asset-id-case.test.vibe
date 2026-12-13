@@ -7,5 +7,8 @@ it.effect("one token asset has one id however its address case is written", effe
     assert.strictEqual(assetId({ kind: "token", address: " 0xAbC " }), "0xabc")
     assert.strictEqual(assetId({ kind: "token", address: "0xabc" }), "0xabc")
     assert.notStrictEqual(assetId({ kind: "token", address: "native" }), assetId({ kind: "native" }))
+    assert.notStrictEqual(assetId({ kind: "token", address: "token:native" }), assetId({ kind: "token", address: "native" }))
+    assert.strictEqual(assetId({ kind: "token", address: "AbC" }), "AbC")
+    assert.notStrictEqual(assetId({ kind: "token", address: "AbC" }), assetId({ kind: "token", address: "aBc" }))
   })
 })
