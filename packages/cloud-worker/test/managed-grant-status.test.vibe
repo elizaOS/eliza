@@ -1,0 +1,10 @@
+// spec/cloud/nativeClients/deviceKeys.md, "Story: Sign a device in and keep its key"
+import { assert, it } from "@effect/vitest"
+import { managedGrantStatusProblem } from "../src/services/google/managed-grants.vibe"
+
+it("a Google token answer at NaN or a fractional status is refused and real statuses stand (spec/cloud/nativeClients/deviceKeys.md, 'Story: Sign a device in and keep its key')", () => {
+    assert.strictEqual(managedGrantStatusProblem(200), undefined)
+    assert.strictEqual(managedGrantStatusProblem(400), undefined)
+    assert.isTrue(managedGrantStatusProblem(Number.NaN) !== undefined)
+    assert.isTrue(managedGrantStatusProblem(200.5) !== undefined)
+})

@@ -46,6 +46,10 @@ effect function identityOf(google: GoogleProfile, reply: typeof ServerCodeReply.
   return { subject: info.id, email: info.verified_email === true ? named(info.email)?.toLowerCase() : undefined, displayName: named(info.name) } satisfies GrantIdentity
 }
 
+export function managedGrantStatusProblem(status: number): string | undefined {
+  return Number.isSafeInteger(status) && status >= 100 && status <= 599 ? undefined : "the Google token answer has no real HTTP status"
+}
+
 export type ManagedCode =
   | { readonly kind: "browser"; readonly code: string; readonly verifier: string; readonly redirect: string }
   | { readonly kind: "native"; readonly code: string; readonly expectedSubject: string | undefined }
@@ -62,6 +66,7 @@ export effect function redeemManagedCode(google: GoogleProfile, request: Managed
     form.set("code_verifier", request.verifier)
   }
   const answer = try tokenForm(google.tokenUrl, form)
+  if (managedGrantStatusProblem(answer.status) !== undefined) return unlinked("google_unavailable")
   if (answer.status >= 400 && answer.status < 500) return unlinked("google_code_rejected")
   if (answer.status < 200 || answer.status >= 300) return unlinked("google_unavailable")
   const reply = Option.getOrUndefined(Schema.decodeUnknownOption(ServerCodeReply)(answer.body))
