@@ -133,15 +133,21 @@ export function screenSignalIsActive(signal: ScreenSignal): boolean {
   return countsAsScreenUse(signal)
 }
 
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+function visibleText(value: string): string {
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : ""
+}
+
 export function screenEventToObservation(event: RecordedScreenEvent): HealthObservation | undefined {
   const signal = classifyScreenSignal(event)
   if (!countsAsScreenUse(signal)) return undefined
   if (!Number.isSafeInteger(event.fromMs) || !Number.isSafeInteger(event.untilMs)) return undefined
   const span: HealthWindow = { fromMs: event.fromMs, untilMs: event.untilMs }
-  if (!validHealthWindow(span) || event.subjectId.trim() === "" || event.sourceId.trim() === "") return undefined
+  if (!validHealthWindow(span) || visibleText(event.subjectId) === "" || visibleText(event.sourceId) === "") return undefined
   return {
-    subjectId: event.subjectId.trim(),
-    sourceId: event.sourceId.trim(),
+    subjectId: visibleText(event.subjectId),
+    sourceId: visibleText(event.sourceId),
     kind: "ScreenInterval",
     span,
   }
@@ -159,7 +165,7 @@ export function screenBreakdown(
     InactivityPlaceholder: 0,
     UnconfirmedUse: 0,
   }
-  if (ownerId === "" || !validHealthWindow(window)) {
+  if (visibleText(ownerId) === "" || !validHealthWindow(window)) {
     return { ownerId, window, activeMs: 0, activeObservations: [], signalCounts: counts, excludedCount: 0, sources: [] }
   }
   const activeCandidates: HealthObservation[] = []
@@ -172,8 +178,8 @@ export function screenBreakdown(
     const signal = classifyScreenSignal(event)
     counts[signal] += 1
     if (countsAsScreenUse(signal)) {
-      if (event.sourceId.trim() !== "") {
-        activeCandidates.push({ subjectId: event.subjectId, sourceId: event.sourceId.trim(), kind: "ScreenInterval", span })
+      if (visibleText(event.sourceId) !== "") {
+        activeCandidates.push({ subjectId: event.subjectId, sourceId: visibleText(event.sourceId), kind: "ScreenInterval", span })
       }
     } else {
       excludedCount += 1

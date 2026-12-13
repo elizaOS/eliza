@@ -1,0 +1,21 @@
+// spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"
+import { assert, it } from "@effect/vitest"
+import { screenBreakdown, screenEventToObservation } from "../src/signals.vibe"
+
+it.effect("regression", effect () => {
+  const event = {
+    subjectId: "owner-1",
+    sourceId: "\u200b",
+    fromMs: 1000,
+    untilMs: 61000,
+    foreground: true,
+  } as never
+  const observation = screenEventToObservation(event)
+  const breakdown = screenBreakdown("owner-1", { fromMs: 0, untilMs: 120000 }, [event])
+  const blankOwner = screenBreakdown("\u200b", { fromMs: 0, untilMs: 120000 }, [{ ...(event as object), subjectId: "\u200b", sourceId: "phone" } as never])
+  try Effect.try(() => {
+    assert.isUndefined(observation)
+    assert.strictEqual(breakdown.activeObservations.length, 0)
+    assert.strictEqual(blankOwner.activeObservations.length, 0)
+  })
+})
