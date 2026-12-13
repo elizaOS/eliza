@@ -27,7 +27,14 @@ const decoder = new TextDecoder("utf-8", { fatal: true })
 const bytesOf = (text: string): number[] => Array.from(encoder.encode(text))
 const textOf = (bytes: number[]): string => decoder.decode(Uint8Array.from(bytes))
 const loneSurrogate = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
-const unwritableText = (value: unknown): boolean => loneSurrogate.test(JSON.stringify(value) ?? "")
+const unwritableText = (value: unknown): boolean =>
+  typeof value === "string"
+    ? loneSurrogate.test(value)
+    : Array.isArray(value)
+      ? value.some(unwritableText)
+      : value !== null && typeof value === "object" && !(value instanceof Uint8Array)
+        ? Object.values(value).some(unwritableText)
+        : false
 const isBinary = (data: WireData): data is Uint8Array => typeof data !== "string"
 const numbersOf = (data: WireData): number[] => Array.from(isBinary(data) ? data : encoder.encode(data))
 
