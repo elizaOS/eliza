@@ -5,5 +5,7 @@ import { nextAlarmAt } from "../src/time.vibe"
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(nextAlarmAt(25, 0, 0, 1000, "UTC"), 1000 + 86_400_000)
+    assert.isTrue(Number.isFinite(nextAlarmAt(9, 0, 0, Number.NaN, "UTC")))
+    assert.isTrue(Number.isFinite(nextAlarmAt(9, 0, 0, Number.POSITIVE_INFINITY, "UTC")))
   })
 })
