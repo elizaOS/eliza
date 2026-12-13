@@ -1,0 +1,10 @@
+// spec/cloud/billing/subscriptions.md, "Story: Read my invoices and open the billing portal"
+import { assert, it } from "@effect/vitest"
+import { portalConfigurationOwned } from "../src/billing/invoices.vibe"
+
+it("a configuration of the other mode is not owned and one of this mode is (spec/cloud/billing/subscriptions.md, 'Story: Read my invoices and open the billing portal')", () => {
+    const config = (livemode: boolean) => ({ livemode, metadata: { cloud_portal_configuration: "subscription-v1" } })
+    assert.isTrue(portalConfigurationOwned(config(true), true))
+    assert.isFalse(portalConfigurationOwned(config(false), true))
+    assert.isFalse(portalConfigurationOwned({ livemode: true, metadata: null }, true))
+})
