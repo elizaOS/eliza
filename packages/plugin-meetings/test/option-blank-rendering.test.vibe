@@ -5,5 +5,6 @@ import { optionString } from "../src/actions.vibe"
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(optionString({ meetingUrl: "\u200b" }, "meetingUrl"), null)
+    assert.strictEqual(optionString({ meetingUrl: "\u200bhttps://example.com" }, "meetingUrl"), "https://example.com")
   })
 })
