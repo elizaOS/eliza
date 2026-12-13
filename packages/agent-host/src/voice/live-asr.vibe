@@ -73,8 +73,9 @@ const decodeBody = Schema.decodeUnknownOption(Schema.Struct({
   soFar: Schema.optionalKey(Schema.Literal(true)),
 }))
 
-export function liveRequestProblem(frames: number, edges: number): string | undefined {
+export function liveRequestProblem(frames: number, edges: number, encodedBytes = 0): string | undefined {
   return Number.isSafeInteger(frames) && frames >= 0 && frames <= 1024 && Number.isSafeInteger(edges) && edges >= 0 && edges <= 64
+    && Number.isSafeInteger(encodedBytes) && encodedBytes >= 0 && encodedBytes <= maxRequestBytes
     ? undefined : "a live request names too many frames or edges"
 }
 
@@ -241,7 +242,7 @@ export function liveAsrRoutes(runtime: AgentRuntime, now: () => number = Date.no
         if (input === undefined) return refused(400, "The body must be {sessionId, roomId?, frames?, vad?, close?, soFar?}")
         const sessionId = input.sessionId.trim()
         if (!sessionId || sessionId.length > maxSessionIdCharacters) return refused(400, "sessionId must be a non-empty string of at most 128 characters")
-        if (liveRequestProblem((input.frames ?? []).length, (input.vad ?? []).length) !== undefined) return refused(400, "A live request names too many frames or edges")
+        if (liveRequestProblem((input.frames ?? []).length, (input.vad ?? []).length, (input.frames ?? []).reduce((sum, frame) => sum + frame.pcm16.length, 0)) !== undefined) return refused(400, "A live request names too many frames or edges")
         const pcm: Uint8Array[] = []
         for (const frame of input.frames ?? []) {
           const bytes = pcmOf(frame)
