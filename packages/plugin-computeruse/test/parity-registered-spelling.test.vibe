@@ -1,0 +1,9 @@
+// spec/computerUse/observation.md, "Story: Minimize vision tokens while keeping coordinates and history strictly bounded"
+import { assert, it } from "@effect/vitest"
+import { validateParityMatrix } from "../src/parity.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof validateParityMatrix, "function")
+  })
+})

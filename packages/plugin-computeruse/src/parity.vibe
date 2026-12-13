@@ -56,10 +56,10 @@ export interface ParityValidationResult {
 }
 
 export function validateParityMatrix(registeredActionNames: readonly string[]): ParityValidationResult {
-  const registered = new Set(registeredActionNames)
+  const registered = new Set(registeredActionNames.map((name) => name.trim().toLowerCase()))
   const problems: ParityValidationProblem[] = []
   for (const cap of PARITY_MATRIX) {
-    if ((cap.status === "have" || cap.status === "partial") && cap.elizaVerb && !registered.has(cap.elizaVerb)) {
+    if ((cap.status === "have" || cap.status === "partial") && cap.elizaVerb && !registered.has(cap.elizaVerb.trim().toLowerCase())) {
       problems.push({ capabilityId: cap.id, message: `Missing registered action "${cap.elizaVerb}"` })
     }
   }
