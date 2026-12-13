@@ -1,0 +1,10 @@
+// spec/agent/voice/clientAudio.md, "Cloud speech goes in pieces, a short first one and none larger than one request"
+import { assert, it } from "@effect/vitest"
+import { planCloudSpeechChunks } from "../src/voice/speech-pieces.vibe"
+
+it.effect("No. and U.S. do not end the first piece (spec/agent/voice/clientAudio.md, 'Cloud speech goes in pieces, a short first one and none larger than one request')", () =>
+  effect {
+    const lead = "Your ticket is item No. 5 in the U.S. queue and it is ready for pickup at the front desk today."
+    const pieces = try planCloudSpeechChunks(`${lead} ${"Bring your receipt and identification with you when you come to collect it from us. ".repeat(6)}`)
+    assert.strictEqual(pieces[0], lead)
+  })
