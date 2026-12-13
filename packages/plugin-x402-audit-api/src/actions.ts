@@ -24,10 +24,110 @@ function createActionResponse(text: string, action: string): any {
   };
 }
 
+// ============================================================================
+// User Approval Token System
+// ============================================================================
+// Nonce-based single-use approval tokens bound to toolName + amountUsd + expiresAt
+// Tokens are issued by user-facing UI/runtime, NOT settable by LLM in options/state
+
+interface ApprovalToken {
+  nonce: string;
+  toolName: string;
+  amountUsd: number;
+  expiresAt: number; // epoch ms
+  consumed: boolean;
+}
+
+// In-memory store for demo; production should use persistent storage
+const approvalTokenStore = new Map<string, ApprovalToken>();
+
 /**
- * Validates input against zod schema and enforces x402 payment constraints
+ * Generate a cryptographically random nonce
+ */
+function generateNonce(): string {
+  const array = new Uint8Array(16);
+  crypto.getRandomValues(array);
+  return Array.from(array, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Create a user approval token for a specific tool and amount
+ * This should ONLY be called by user-facing code (UI, CLI, runtime) after explicit user consent
+ * @param toolName - Exact tool name (e.g., "query", "security-scan")
+ * @param amountUsd - Amount in USD (e.g., 0.01, 0.10)
+ * @param ttlMs - Time to live in milliseconds (default: 5 minutes)
+ * @returns Approval token object with nonce
+ */
+export function createUserApprovalToken(
+  toolName: string,
+  amountUsd: number,
+  ttlMs: number = 5 * 60 * 1000 // 5 minutes
+): { nonce: string; expiresAt: number } {
+  const nonce = generateNonce();
+  const expiresAt = Date.now() + ttlMs;
+
+  const token: ApprovalToken = {
+    nonce,
+    toolName,
+    amountUsd,
+    expiresAt,
+    consumed: false,
+  };
+
+  approvalTokenStore.set(nonce, token);
+  return { nonce, expiresAt };
+}
+
+/**
+ * Consume (validate and mark used) a user approval token
+ * @param nonce - The token nonce to consume
+ * @param expectedToolName - Tool name the token must be bound to
+ * @param expectedAmountUsd - Amount the token must be bound to
+ * @returns true if token was valid and consumed, false otherwise
+ */
+export function consumeUserApprovalToken(
+  nonce: string,
+  expectedToolName: string,
+  expectedAmountUsd: number
+): boolean {
+  const token = approvalTokenStore.get(nonce);
+  if (!token) {
+    return false;
+  }
+
+  // Check tool name binding
+  if (token.toolName !== expectedToolName) {
+    return false;
+  }
+
+  // Check amount binding
+  if (Math.abs(token.amountUsd - expectedAmountUsd) > 0.0001) {
+    return false;
+  }
+
+  // Check expiration
+  if (Date.now() > token.expiresAt) {
+    approvalTokenStore.delete(nonce);
+    return false;
+  }
+
+  // Check replay (already consumed)
+  if (token.consumed) {
+    return false;
+  }
+
+  // Mark as consumed
+  token.consumed = true;
+  // Clean up after consumption
+  approvalTokenStore.delete(nonce);
+  return true;
+}
+
+/**
+ * Validate and enforce payment constraints with user approval token
  * @returns { valid: boolean; parsedInput?: any; error?: string }
  */
+
 async function validateAndEnforcePayment(
   toolName: string,
   rawInput: any,
@@ -62,23 +162,39 @@ async function validateAndEnforcePayment(
     };
   }
 
-  // 4. Enforce confirmationRequired - REAL BLOCKING
+  // 4. Enforce confirmationRequired with USER APPROVAL TOKEN (not LLM-settable flags)
   if (X402_AUDIT_API_CONFIG.paymentConfig.confirmationRequired) {
-    // Check for explicit confirmation in options or state
-    const hasConfirmation = 
-      (options && options.confirmation === true) ||
-      (options && options.confirmed === true) ||
-      (state && state.data && state.data.confirmation === true) ||
-      (state && state.data && state.data.confirmed === true);
+    // REJECT LLM-settable flags - these cannot be used for approval
+    const hasLLMFlag = 
+      (options && (options.confirmation === true || options.confirmed === true)) ||
+      (state && state.data && (state.data.confirmation === true || state.data.confirmed === true));
     
-    if (!hasConfirmation) {
+    if (hasLLMFlag) {
       return {
         valid: false,
-        error: "Payment confirmation required for " + toolName + " ($" + toolAmountUsd.toFixed(2) + " USDC). Set options.confirmation=true or state.data.confirmation=true to proceed."
+        error: "Payment confirmation required for " + toolName + " ($" + toolAmountUsd.toFixed(2) + " USDC). LLM-settable flags (options.confirmation, options.confirmed, state.data.confirmation, state.data.confirmed) are NOT accepted. A valid user approval token must be provided via the runtime/user-facing layer."
       };
     }
     
-    console.log("[x402-audit-api] Payment confirmed for " + toolName + " ($" + toolAmountUsd.toFixed(2) + " USDC)");
+    // Check for valid user approval token in options (set by runtime after user consent)
+    const userToken = options?.userApprovalToken;
+    if (!userToken || typeof userToken !== "string") {
+      return {
+        valid: false,
+        error: "Payment confirmation required for " + toolName + " ($" + toolAmountUsd.toFixed(2) + " USDC). No user approval token provided. Token must be generated by user-facing code via createUserApprovalToken() and passed in options.userApprovalToken."
+      };
+    }
+    
+    // Consume the token (validates binding + replay protection)
+    const tokenValid = consumeUserApprovalToken(userToken, toolName, toolAmountUsd);
+    if (!tokenValid) {
+      return {
+        valid: false,
+        error: "Invalid or expired user approval token for " + toolName + " ($" + toolAmountUsd.toFixed(2) + " USDC). Token may be expired, already consumed, or bound to a different tool/amount."
+      };
+    }
+    
+    console.log("[x402-audit-api] Payment CONFIRMED via user approval token for " + toolName + " ($" + toolAmountUsd.toFixed(2) + " USDC)");
   }
 
   return { valid: true, parsedInput: parseResult.data };
@@ -310,5 +426,3 @@ export const x402AuditApiActions = [
   solanaTokenAuditAction,
   securityScanAction,
 ];
-
-export { validateAndEnforcePayment };
