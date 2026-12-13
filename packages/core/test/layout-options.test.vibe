@@ -1,0 +1,12 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { toNeutralLayoutOrThrow } from "../src/messaging/interaction-layout.vibe"
+
+it.effect("a blank or repeated option is not offered twice (spec/core/messaging.md, 'Story: Dispatch through a selected connector account')", () =>
+  effect {
+    const choice = toNeutralLayoutOrThrow({ kind: "choice", id: "c1", scope: "s", prompt: "Pick", options: [{ label: " ", value: "a" }, { label: "Go", value: "a" }, { label: "Again", value: "a" }] } as never)
+    assert.deepStrictEqual(choice.rows.flatMap((row) => row.buttons ?? []).map((button) => button.label), ["Go"])
+    assert.strictEqual(choice.needsFallback, true)
+    const form = toNeutralLayoutOrThrow({ kind: "form", id: "f1", title: "Form", submitLabel: " ", fields: [] } as never, { resolveUrl: () => "https://app.example/form" })
+    assert.strictEqual(form.rows[0]?.buttons?.[0]?.label, "Open form")
+  })

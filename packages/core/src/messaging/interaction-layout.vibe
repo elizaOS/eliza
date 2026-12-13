@@ -82,15 +82,18 @@ function optionButtons(
 ): { rows: NeutralRow[]; anyDropped: boolean } {
   let anyDropped = false
   const buttons: NeutralButton[] = []
+  const seen = new Set<string>()
   for (const o of options) {
+    const label = o.label.trim()
     const callbackData = encodeReplyCallback(o.value, {
       maxBytes: maxCallbackBytes,
     })
-    if (!callbackData) {
+    if (!callbackData || label === "" || seen.has(callbackData)) {
       anyDropped = true
       continue
     }
-    buttons.push({ label: o.label, callbackData, style: "secondary" })
+    seen.add(callbackData)
+    buttons.push({ label, callbackData, style: "secondary" })
   }
   return {
     rows: buttonRows(buttons, perRow),
@@ -121,19 +124,25 @@ effect function toNeutralLayout(
     }
     case "followups": {
       const buttons: NeutralButton[] = []
+      const seen = new Set<string>()
       for (const o of block.options) {
+        const label = o.label.trim()
+        if (label === "") continue
         if (o.kind === "navigate") {
           const url = try foreignSync(() => opts.resolveNavigateUrl?.(o.payload))
           if (url) {
-            buttons.push({ label: o.label, url, style: "secondary" })
+            if (seen.has(`url:${url}`)) continue
+            seen.add(`url:${url}`)
+            buttons.push({ label, url, style: "secondary" })
             continue
           }
         }
         const callbackData = encodeReplyCallback(o.payload, {
           maxBytes: maxCallbackBytes,
         })
-        if (callbackData) {
-          buttons.push({ label: o.label, callbackData, style: "secondary" })
+        if (callbackData && !seen.has(callbackData)) {
+          seen.add(callbackData)
+          buttons.push({ label, callbackData, style: "secondary" })
         }
       }
       return { rows: buttonRows(buttons, perRow) }
@@ -157,7 +166,7 @@ effect function toNeutralLayout(
             {
               buttons: [
                 {
-                  label: block.submitLabel ?? "Open form",
+                  label: firstNonBlankText(block.submitLabel) ?? "Open form",
                   url,
                   style: "primary",
                 },
@@ -179,8 +188,8 @@ effect function toNeutralLayout(
     case "secret": {
       const url = (try foreignSync(() => resolveUrl?.(block))) ?? block.url
       const label = block.secretKind === "oauth"
-        ? `Connect ${block.provider ?? "account"}`
-        : (block.submitLabel ?? "Provide securely")
+        ? `Connect ${firstNonBlankText(block.provider) ?? "account"}`
+        : (firstNonBlankText(block.submitLabel) ?? "Provide securely")
       return {
         text: block.reason,
         rows: url ? [{ buttons: [{ label, url, style: "primary" }] }] : [],
