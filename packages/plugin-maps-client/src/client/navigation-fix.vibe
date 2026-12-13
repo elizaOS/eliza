@@ -11,7 +11,12 @@ export function navigationFix(position: Position | undefined, now: number): Fix 
   if (position === undefined || !finiteNumber(position.timestamp) || !finiteNumber(position.accuracyMeters)) {
     return { present: false, precise: false, age: 0, accuracy: 0 }
   }
-  return { present: true, precise: position.precision === "precise", age: Math.ceil(now - position.timestamp), accuracy: Math.ceil(position.accuracyMeters) }
+  const precise = typeof position.precision === "string" && position.precision.trim().toLowerCase() === "precise"
+  return {
+    present: true, precise,
+    age: Number.isFinite(now) ? Math.max(0, Math.ceil(now - position.timestamp)) : 0,
+    accuracy: Math.max(0, Math.ceil(position.accuracyMeters)),
+  }
 }
 
 export function usableNavigationFix(position: Position | undefined, now: number): position is Position {
@@ -25,9 +30,9 @@ function watchFix(position: Position, exactCallback: boolean, now: number): Loca
     coordinateValid: finiteNumber(latitude) && finiteNumber(longitude) && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180,
     finiteAccuracy: finiteNumber(position.accuracyMeters),
     finiteTime: finiteNumber(position.timestamp),
-    reportedAccuracy: finiteNumber(position.accuracyMeters) ? Math.ceil(position.accuracyMeters) : -1,
-    age: finiteNumber(position.timestamp) ? Math.ceil(now - position.timestamp) : 0,
-    precise: position.precision === "precise",
+    reportedAccuracy: finiteNumber(position.accuracyMeters) ? Math.max(0, Math.ceil(position.accuracyMeters)) : -1,
+    age: finiteNumber(position.timestamp) && Number.isFinite(now) ? Math.max(0, Math.ceil(now - position.timestamp)) : 0,
+    precise: typeof position.precision === "string" && position.precision.trim().toLowerCase() === "precise",
   }
 }
 

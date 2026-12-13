@@ -1,0 +1,13 @@
+// spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself"
+import { assert, it } from "@effect/vitest"
+import { navigationFix } from "../src/client/navigation-fix.vibe"
+
+it.effect("a navigation fix reads past precision spelling and impossible bounds", effect () => {
+  const fix = navigationFix(
+    { timestamp: 5000, accuracyMeters: -5, precision: " Precise " } as never,
+    1000,
+  )
+  try Effect.try(() => {
+    assert.deepStrictEqual(fix, { present: true, precise: true, age: 0, accuracy: 0 })
+  })
+})
