@@ -1,0 +1,12 @@
+// spec/core/temporaryNames.md, "Every allocated name carries a never-repeated process ordinal"
+import { assert, it } from "@effect/vitest"
+import { createTemporaryNameAllocator } from "../src/utils/atomic-json.vibe"
+
+it.effect("an impossible process or clock does not enter the temporary name (spec/core/temporaryNames.md, 'Every allocated name carries a never-repeated process ordinal')", () =>
+  effect {
+    const allocator = createTemporaryNameAllocator()
+    const name = allocator.allocate("state.json", Number.NaN, -1)
+    assert.notInclude(name, "NaN")
+    assert.isTrue(/^state\.json\.tmp-\d+-\d+-1$/.test(name))
+    assert.isTrue(allocator.allocate("state.json", 42, 1000).endsWith(".tmp-42-1000-2"))
+  })
