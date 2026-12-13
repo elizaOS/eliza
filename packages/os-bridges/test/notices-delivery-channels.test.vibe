@@ -1,0 +1,15 @@
+// spec/os/android/notificationMirror.md, "Story: Mirror only the notifications I allowed"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { noticesClient } from "../src/bridges/notices.vibe"
+
+it.effect("a channel with impossible importance or no name is refused (spec/os/android/notificationMirror.md, 'Story: Mirror only the notifications I allowed')", () =>
+  effect {
+    const deliveryOf = (channel: unknown) => ({ appEnabled: true, permissionGranted: true, interruption: "all", channels: [channel], scope: "owner" })
+    const clientOf = (reply: unknown) => noticesClient({ plugin: { status: async () => reply } as never })
+    const ok = try promise(() => clientOf(deliveryOf({ id: "alerts", name: "Alerts", importance: 4, blocked: false, groupBlocked: false })).delivery())
+    assert.strictEqual(ok.channels.length, 1)
+    const impossible = try flip(tryPromise(() => clientOf(deliveryOf({ id: "alerts", name: "Alerts", importance: 9, blocked: false, groupBlocked: false })).delivery()))
+    const blank = try flip(tryPromise(() => clientOf(deliveryOf({ id: " ", name: "Alerts", importance: 4, blocked: false, groupBlocked: false })).delivery()))
+    assert.deepStrictEqual([impossible.cause instanceof MalformedReply, blank.cause instanceof MalformedReply], [true, true])
+  })
