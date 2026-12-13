@@ -1,0 +1,10 @@
+// spec/os/android/media/editCopy.md, "Recovery observes the unique owned row before it settles anything"
+import { assert, it } from "@effect/vitest"
+import { EditPreview } from "../src/bridges/media.schema.vibe"
+
+it.effect("an edit preview with no image or an edge past its bound is refused (spec/os/android/media/editCopy.md, 'Recovery observes the unique owned row before it settles anything')", () =>
+  effect {
+    const decode = (value: unknown) => Schema.decodeUnknownOption(EditPreview)(value)._tag
+    const preview = { sessionId: "s1", operationId: "op1", image: "data:image/png;base64,AA", width: 4, height: 3, reduced: false, maxEdge: 4, filter: "none" }
+    assert.deepStrictEqual([decode(preview), decode({ ...preview, width: 0 }), decode({ ...preview, image: " " }), decode({ ...preview, width: 9 })], ["Some", "None", "None", "None"])
+  })

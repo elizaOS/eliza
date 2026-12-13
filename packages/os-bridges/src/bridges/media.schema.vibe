@@ -140,17 +140,21 @@ const OwnedAlbum = Schema.Struct({
 export const AlbumList = Schema.Struct({ items: Schema.Array(OwnedAlbum).check(Schema.isMaxLength(albumCapacity)) })
 export const AlbumWritten = Schema.Struct({ status: Schema.Literals(["saved", "deleted"]), id: AlbumId, revision: AlbumRevision })
 
+const NamedText = Schema.String.check(Schema.makeFilter((value: string) => value.trim() !== ""))
+const PositiveCount = Schema.Int.check(Schema.isGreaterThan(0))
 export const EditPreview = Schema.Struct({
   sessionId: EditSessionId,
   operationId: EditOperationId,
-  image: Schema.String,
-  width: Count,
-  height: Count,
+  image: NamedText,
+  width: PositiveCount,
+  height: PositiveCount,
   reduced: Schema.Boolean,
-  maxEdge: Count,
-  filter: Schema.String,
+  maxEdge: PositiveCount,
+  filter: NamedText,
   canReplace: Schema.optionalKey(Schema.Boolean),
-})
+}).check(Schema.makeFilter((preview) =>
+  preview.sessionId.trim() !== "" && preview.operationId.trim() !== ""
+  && Math.max(preview.width, preview.height) <= preview.maxEdge))
 export const EditReceipt = Schema.Struct({
   status: Schema.Literals(["saved", "failed", "not-started", "incomplete", "stale", "unchanged", "unknown"]),
   operationId: EditOperationId,
