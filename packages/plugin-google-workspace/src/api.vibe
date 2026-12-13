@@ -253,6 +253,12 @@ export interface DriveUploadInput {
   readonly content: string
 }
 
+export function driveUploadProblem(name: string, mimeType: string): string | undefined {
+  const renders = (value: string) => value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]/gu, "").trim() !== ""
+  return renders(name) && renders(mimeType) && /^[!#$&^_.+\-0-9A-Za-z]+\/[!#$&^_.+\-0-9A-Za-z]+$/.test(mimeType)
+    ? undefined : "Drive upload needs a file name and mime type"
+}
+
 export effect function driveUploadFile(
   principal: WorkspacePrincipal,
   file: DriveUploadInput,
@@ -260,7 +266,7 @@ export effect function driveUploadFile(
 ) {
   const name = file.name.trim()
   const mimeType = file.mimeType.trim()
-  if (name.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() === "" || mimeType === "") {
+  if (driveUploadProblem(name, mimeType) !== undefined) {
     throw new Error("Drive upload needs a file name and mime type")
   }
   const boundary = "eliza_workspace_drive_boundary"
