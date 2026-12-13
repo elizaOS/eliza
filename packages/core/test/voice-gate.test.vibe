@@ -13,9 +13,9 @@ module edge {
   export interface VoiceRuntimeOptions {
     agentId: string
     character?: unknown
-    getSettingMode?: "default" | "null-proto" | "throw" | "off"
+    getSettingMode?: "default" | "null-proto" | "throw" | "throw-getter" | "off"
     useModel: (modelType: string, params: { prompt: string }) => Promise<unknown>
-    reportErrorMode?: "record" | "throw" | "missing"
+    reportErrorMode?: "record" | "throw" | "throw-getter" | "missing"
   }
 
   /** @throws {never} */
@@ -31,13 +31,31 @@ module edge {
     const runtime: Record<string, unknown> = {
       agentId: options.agentId as UUID,
       character: options.character ?? { name: "Eliza", bio: ["Helpful assistant"] },
-      getSetting,
       useModel: async (modelType: string, params: { prompt: string }) => {
         prompts.push(params.prompt)
         return options.useModel(modelType, params)
       },
     }
-    if (options.reportErrorMode !== "missing") {
+    if (options.getSettingMode === "throw-getter") {
+      Object.defineProperty(runtime, "getSetting", {
+        enumerable: true,
+        configurable: true,
+        get() {
+          throw new Error("getSetting getter exploded")
+        },
+      })
+    } else {
+      runtime.getSetting = getSetting
+    }
+    if (options.reportErrorMode === "throw-getter") {
+      Object.defineProperty(runtime, "reportError", {
+        enumerable: true,
+        configurable: true,
+        get() {
+          throw new Error("reportError getter exploded")
+        },
+      })
+    } else if (options.reportErrorMode !== "missing") {
       runtime.reportError = (scope: string, error: unknown, context?: Record<string, unknown>) => {
         reported.push({ scope, error, context })
         if (options.reportErrorMode === "throw") {
@@ -78,10 +96,17 @@ module edge {
       getCalls: () => calls,
     }
   }
+  /** @throws {never} */
+  export function makeRevokedMetadataContent(text: string): Content {
+    const { proxy, revoke } = Proxy.revocable({ escalation: true }, {})
+    revoke()
+    return { text, metadata: proxy as unknown as Content["metadata"] }
+  }
 }
 
 import {
   makeInheritedEscalationContent,
+  makeRevokedMetadataContent,
   makeThrowingEscalationGetterContent,
   makeVoiceRuntime,
 } from edge
@@ -119,17 +144,19 @@ describe('voice-gate prompt normalization and fail-safe error isolation (spec/co
 
     const blankBioCharacter = {
       name: "   ",
-      bio: "   ",
+      bio: ["   ", "\n  Calm  \n"],
       style: {
-        all: ["  ", "plainspoken"],
+        all: ["  ", "  plainspoken  "],
         chat: "   ",
       },
     } as unknown as IAgentRuntime["character"]
 
     const blankPrompt = buildVoiceGatePrompt(blankBioCharacter, "Status ok.")
     assert.include(blankPrompt, "You are the assistant.")
-    assert.notInclude(blankPrompt, "About you:")
-    assert.include(blankPrompt, "Your voice and tone:\n- plainspoken")
+    assert.include(blankPrompt, "About you:\n- Calm\n")
+    assert.notInclude(blankPrompt, "- \n")
+    assert.include(blankPrompt, "Your voice and tone:\n- plainspoken\n")
+    assert.notInclude(blankPrompt, "-   plainspoken  ")
   })
 
   it("retains original content when runtime.reportError throws or is absent on both model failure and empty output", async () => {
@@ -192,6 +219,28 @@ describe('voice-gate prompt normalization and fail-safe error isolation (spec/co
       source: "slack",
     })
     assert.strictEqual(out4, emptyContent)
+
+    const getterOnModelFail = makeVoiceRuntime({
+      agentId: "00000000-0000-0000-0000-00000000486b",
+      reportErrorMode: "throw-getter",
+      useModel: async () => {
+        throw new Error("provider down")
+      },
+    })
+    const out5 = await ensureAgentVoice(getterOnModelFail.runtime, failingContent, {
+      source: "discord",
+    })
+    assert.strictEqual(out5, failingContent)
+
+    const getterOnEmpty = makeVoiceRuntime({
+      agentId: "00000000-0000-0000-0000-00000000486c",
+      reportErrorMode: "throw-getter",
+      useModel: async () => "   ",
+    })
+    const out6 = await ensureAgentVoice(getterOnEmpty.runtime, emptyContent, {
+      source: "telegram",
+    })
+    assert.strictEqual(out6, emptyContent)
   })
 
   it("reads content.metadata.escalation only from own data properties without invoking getters or prototypes", async () => {
@@ -247,6 +296,23 @@ describe('voice-gate prompt normalization and fail-safe error isolation (spec/co
       agentId: ownEscalationRuntime.runtime.agentId,
       diagnosticOnly: true,
     })
+
+    const revokedRuntime = makeVoiceRuntime({
+      agentId: "00000000-0000-0000-0000-00000000486d",
+      reportErrorMode: "record",
+      useModel: async () => {
+        throw new Error("boom")
+      },
+    })
+    const revokedContent = makeRevokedMetadataContent("Alert 4")
+    const revokedOut = await ensureAgentVoice(revokedRuntime.runtime, revokedContent, {
+      source: "discord",
+    })
+    assert.strictEqual(revokedOut, revokedContent)
+    assert.deepStrictEqual(revokedRuntime.reported[0]?.context, {
+      source: "discord",
+      agentId: revokedRuntime.runtime.agentId,
+    })
   })
 
   it("does not throw on non-primitive or failing OUTBOUND_VOICE_REWRITE settings while honoring primitive disable flags", async () => {
@@ -273,6 +339,18 @@ describe('voice-gate prompt normalization and fail-safe error isolation (spec/co
       { source: "discord" },
     )
     assert.deepStrictEqual(out2, { text: "Voiced after setting error.", agentVoiced: true })
+
+    const throwingGetterSettingRuntime = makeVoiceRuntime({
+      agentId: "00000000-0000-0000-0000-00000000486e",
+      getSettingMode: "throw-getter",
+      useModel: async () => "Voiced after setting getter error.",
+    })
+    const out2b = await ensureAgentVoice(
+      throwingGetterSettingRuntime.runtime,
+      { text: "Original reply 2b." },
+      { source: "discord" },
+    )
+    assert.deepStrictEqual(out2b, { text: "Voiced after setting getter error.", agentVoiced: true })
 
     const disabledRuntime = makeVoiceRuntime({
       agentId: "00000000-0000-0000-0000-00000000486a",

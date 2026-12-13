@@ -38,23 +38,26 @@ function normalizePromptLines(value: unknown): string[] {
   if (!Array.isArray(value)) return []
   const lines: string[] = []
   for (const entry of value) {
-    if (typeof entry === "string" && entry.trim().length > 0) {
-      lines.push(entry)
+    if (typeof entry === "string") {
+      const trimmed = entry.trim()
+      if (trimmed.length > 0) lines.push(trimmed)
     }
   }
   return lines
 }
 
-function readOwnBooleanFlag(record: unknown, key: string): boolean {
-  if (record === null || typeof record !== "object" || Array.isArray(record)) {
-    return false
-  }
-  const descriptor = Object.getOwnPropertyDescriptor(record, key)
-  return (
-    descriptor !== undefined
-    && Object.hasOwn(descriptor, "value")
-    && descriptor.value === true
-  )
+effect function readOwnBooleanFlag(record: unknown, key: string) {
+  return foreignSync(() => {
+    if (record === null || typeof record !== "object" || Array.isArray(record)) {
+      return false
+    }
+    const descriptor = Object.getOwnPropertyDescriptor(record, key)
+    return (
+      descriptor !== undefined
+      && Object.hasOwn(descriptor, "value")
+      && descriptor.value === true
+    )
+  }) catch () => false
 }
 
 function isDisabledRewriteOverride(value: unknown): boolean {
@@ -67,8 +70,12 @@ function isDisabledRewriteOverride(value: unknown): boolean {
 }
 
 effect function readRewriteOverride(runtime: IAgentRuntime) {
-  if (typeof runtime.getSetting !== "function") return undefined
-  return foreignSync(() => runtime.getSetting("OUTBOUND_VOICE_REWRITE")) catch () => undefined
+  return foreignSync(() => {
+    const getSetting = runtime.getSetting
+    return typeof getSetting === "function"
+      ? getSetting.call(runtime, "OUTBOUND_VOICE_REWRITE")
+      : undefined
+  }) catch () => undefined
 }
 
 effect function reportVoiceGateError(
@@ -76,8 +83,12 @@ effect function reportVoiceGateError(
   error: unknown,
   diagnostic: Record<string, unknown>,
 ) {
-  if (typeof runtime.reportError !== "function") return
-  foreignSync(() => runtime.reportError("voice-gate", error, diagnostic)) catch () => undefined
+  foreignSync(() => {
+    const reportError = runtime.reportError
+    if (typeof reportError === "function") {
+      reportError.call(runtime, "voice-gate", error, diagnostic)
+    }
+  }) catch () => undefined
 }
 
 export function buildVoiceGatePrompt(
@@ -164,7 +175,7 @@ export effect function ensureAgentVoice(
     return { ...content, text: cached, agentVoiced: true }
   }
 
-  const escalationDiagnostic = readOwnBooleanFlag(content.metadata, "escalation")
+  const escalationDiagnostic = try readOwnBooleanFlag(content.metadata, "escalation")
   const diagnostic = {
     source: options.source,
     agentId: runtime.agentId,
