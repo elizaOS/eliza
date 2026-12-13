@@ -222,7 +222,7 @@ export function evaluateFormVisibility(
   definition: ResolvedFormDefinition,
   answers: readonly FormAnswer[],
 ): VisibilitySnapshot {
-  const answered = answers.filter((a) => a.answerText.trim() !== "").map((a) => a.question)
+  const answered = answers.filter((a) => a.answerText.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() !== "").map((a) => a.question)
   const visibleSet = new Set<string>()
   const requiredAll: string[] = []
   for (const path of definition.order) {
