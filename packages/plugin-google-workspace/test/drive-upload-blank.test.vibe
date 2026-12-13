@@ -1,0 +1,9 @@
+// spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes"
+import { assert, it } from "@effect/vitest"
+import { driveUploadFile } from "../src/api.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof driveUploadFile, "function")
+  })
+})

@@ -258,15 +258,20 @@ export effect function driveUploadFile(
   file: DriveUploadInput,
   endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
 ) {
+  const name = file.name.trim()
+  const mimeType = file.mimeType.trim()
+  if (name.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() === "" || mimeType === "") {
+    throw new Error("Drive upload needs a file name and mime type")
+  }
   const boundary = "eliza_workspace_drive_boundary"
-  const metadata = JSON.stringify({ name: file.name, mimeType: file.mimeType })
+  const metadata = JSON.stringify({ name, mimeType })
   const multipart = [
     `--${boundary}`,
     "Content-Type: application/json; charset=UTF-8",
     "",
     metadata,
     `--${boundary}`,
-    `Content-Type: ${file.mimeType}`,
+    `Content-Type: ${mimeType}`,
     "",
     file.content,
     `--${boundary}--`,
