@@ -1,0 +1,309 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { Foreign } from "../src/edge.vibe"
+
+module deadlineScenarios {
+  import { Cause, Effect, Exit } from "effect"
+  import { Foreign } from "../src/edge.vibe"
+  import {
+    type DeadlineOptions,
+    rejectAtDeadline,
+    resolveAtDeadline,
+    resolveAtDeadlinePromise,
+  } from "../src/utils/deadline.vibe"
+
+  async function raceWithSentinel<T>(
+    work: Promise<T>,
+    waitMs: number,
+  ): Promise<{ kind: "resolved" | "rejected" | "pending"; value?: T; error?: unknown }> {
+    const settled = Effect.promise(() =>
+      work.then(
+        (value) => ({ kind: "resolved" as const, value }),
+        (error: unknown) => ({ kind: "rejected" as const, error }),
+      ),
+    )
+    const sentinel = Effect.andThen(
+      Effect.sleep(`${waitMs} millis`),
+      Effect.succeed({ kind: "pending" as const }),
+    )
+    return Effect.runPromise(Effect.raceFirst(settled, sentinel))
+  }
+
+  /** @throws {never} */
+  export async function runTimeoutMsValidationScenario() {
+    let timeoutCalls = 0
+    const onTimeout = () => {
+      timeoutCalls += 1
+      return new Error("unexpected-timeout")
+    }
+    const neverSettling = new Promise<string>(() => undefined)
+
+    const nonFiniteResults: Array<{ resolveRangeError: boolean; rejectRangeError: boolean }> = []
+    for (const invalidMs of [Number.NaN, -50, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const r1 = await raceWithSentinel(
+        resolveAtDeadlinePromise(neverSettling, { timeoutMs: invalidMs, onTimeout }),
+        40,
+      )
+      const r2 = await raceWithSentinel(
+        rejectAtDeadline(neverSettling, { timeoutMs: invalidMs, onTimeout }),
+        40,
+      )
+      nonFiniteResults.push({
+        resolveRangeError: r1.kind === "rejected" && r1.error instanceof RangeError,
+        rejectRangeError: r2.kind === "rejected" && r2.error instanceof RangeError,
+      })
+    }
+
+    const nonNumberResults: Array<{ resolveTypeError: boolean; rejectTypeError: boolean }> = []
+    for (const nonNumberMs of ["100", null, undefined, {}]) {
+      const r1 = await raceWithSentinel(
+        resolveAtDeadlinePromise(neverSettling, {
+          timeoutMs: nonNumberMs as unknown as number,
+          onTimeout,
+        }),
+        40,
+      )
+      const r2 = await raceWithSentinel(
+        rejectAtDeadline(neverSettling, {
+          timeoutMs: nonNumberMs as unknown as number,
+          onTimeout,
+        }),
+        40,
+      )
+      nonNumberResults.push({
+        resolveTypeError: r1.kind === "rejected" && r1.error instanceof TypeError,
+        rejectTypeError: r2.kind === "rejected" && r2.error instanceof TypeError,
+      })
+    }
+
+    const timeoutCallsAfterInvalid = timeoutCalls
+    const fastValue = await resolveAtDeadlinePromise(Promise.resolve("fast"), {
+      timeoutMs: 200,
+      onTimeout: () => {
+        timeoutCalls += 1
+        return "timed-out"
+      },
+    })
+    const zeroTimedOut = await resolveAtDeadlinePromise(neverSettling, {
+      timeoutMs: 0,
+      onTimeout: () => "zero-timeout",
+    })
+    const rejectFastValue = await rejectAtDeadline(Promise.resolve("ok"), {
+      timeoutMs: 200,
+      onTimeout: () => new Error("too-late"),
+    })
+    const rejectTimeout = await raceWithSentinel(
+      rejectAtDeadline(neverSettling, {
+        timeoutMs: 5,
+        onTimeout: () => new Error("deadline-hit"),
+      }),
+      200,
+    )
+
+    return {
+      nonFiniteResults,
+      nonNumberResults,
+      timeoutCallsAfterInvalid,
+      timeoutCallsAfterFast: timeoutCalls,
+      fastValue,
+      zeroTimedOut,
+      rejectFastValue,
+      rejectTimeoutMessage:
+        rejectTimeout.kind === "rejected" && rejectTimeout.error instanceof Error
+          ? rejectTimeout.error.message
+          : null,
+    }
+  }
+
+  /** @throws {never} */
+  export async function runInvalidOptionsNoSyncThrowScenario() {
+    const outcomes: Array<{
+      resolveSyncThrew: boolean
+      resolveRejectedTypeError: boolean
+      rejectSyncThrew: boolean
+      rejectRejectedTypeError: boolean
+    }> = []
+
+    for (const badOptions of [null, undefined, "bad", 42]) {
+      const workA = Promise.reject(new Error("source-a"))
+      let resolveSyncThrew = false
+      let resolveRejectedTypeError = false
+      try {
+        const p = resolveAtDeadlinePromise(
+          workA,
+          badOptions as unknown as DeadlineOptions<string>,
+        )
+        const settled = await raceWithSentinel(p, 40)
+        resolveRejectedTypeError = settled.kind === "rejected" && settled.error instanceof TypeError
+      } catch {
+        resolveSyncThrew = true
+        workA.catch(() => undefined)
+      }
+
+      const workB = Promise.reject(new Error("source-b"))
+      let rejectSyncThrew = false
+      let rejectRejectedTypeError = false
+      try {
+        const p = rejectAtDeadline(
+          workB,
+          badOptions as unknown as DeadlineOptions<Error>,
+        )
+        const settled = await raceWithSentinel(p, 40)
+        rejectRejectedTypeError = settled.kind === "rejected" && settled.error instanceof TypeError
+      } catch {
+        rejectSyncThrew = true
+        workB.catch(() => undefined)
+      }
+
+      outcomes.push({
+        resolveSyncThrew,
+        resolveRejectedTypeError,
+        rejectSyncThrew,
+        rejectRejectedTypeError,
+      })
+    }
+
+    await Effect.runPromise(Effect.sleep("15 millis"))
+    return outcomes
+  }
+
+  /** @throws {never} */
+  export async function runOnTimeoutValidationScenario() {
+    const neverSettling = new Promise<string>(() => undefined)
+    const badResults: Array<{
+      pendingResolveTypeError: boolean
+      pendingRejectTypeError: boolean
+      settledRejectTypeError: boolean
+    }> = []
+
+    for (const badOnTimeout of [null, undefined, new Error("not-a-fn"), "fallback"]) {
+      const r1 = await raceWithSentinel(
+        resolveAtDeadlinePromise(neverSettling, {
+          timeoutMs: 500,
+          onTimeout: badOnTimeout as unknown as () => string,
+        }),
+        40,
+      )
+      const r2 = await raceWithSentinel(
+        rejectAtDeadline(neverSettling, {
+          timeoutMs: 500,
+          onTimeout: badOnTimeout as unknown as () => Error,
+        }),
+        40,
+      )
+      const r3 = await raceWithSentinel(
+        rejectAtDeadline(Promise.resolve("already-done"), {
+          timeoutMs: 500,
+          onTimeout: badOnTimeout as unknown as () => Error,
+        }),
+        40,
+      )
+      badResults.push({
+        pendingResolveTypeError: r1.kind === "rejected" && r1.error instanceof TypeError,
+        pendingRejectTypeError: r2.kind === "rejected" && r2.error instanceof TypeError,
+        settledRejectTypeError: r3.kind === "rejected" && r3.error instanceof TypeError,
+      })
+    }
+
+    const effectExit = await Effect.runPromiseExit(
+      resolveAtDeadline(neverSettling, {
+        timeoutMs: 500,
+        onTimeout: null as unknown as () => string,
+      }),
+    )
+    const squashed = Exit.isFailure(effectExit) ? Cause.squash(effectExit.cause) : undefined
+    const effectForeignTypeError = squashed instanceof Foreign && squashed.cause instanceof TypeError
+
+    class Policy implements DeadlineOptions<Error> {
+      timeoutMs = 5
+      label = "policy-expired"
+      onTimeout(): Error {
+        return new Error(this.label)
+      }
+    }
+    const policy = new Policy()
+    const policyPromise = rejectAtDeadline(neverSettling, policy)
+    ;(policy as { onTimeout: unknown }).onTimeout = null
+    const policyOutcome = await raceWithSentinel(policyPromise, 200)
+
+    return {
+      badResults,
+      effectForeignTypeError,
+      policyMessage:
+        policyOutcome.kind === "rejected" && policyOutcome.error instanceof Error
+          ? policyOutcome.error.message
+          : null,
+    }
+  }
+}
+import {
+  runInvalidOptionsNoSyncThrowScenario,
+  runOnTimeoutValidationScenario,
+  runTimeoutMsValidationScenario,
+} from deadlineScenarios
+
+it.live(
+  'resolveAtDeadlinePromise and rejectAtDeadline reject non-finite, negative, and non-number timeoutMs instead of clamping via timerDelay (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")',
+  () => effect {
+    const result = try Effect.tryPromise({
+      try: () => runTimeoutMsValidationScenario(),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    assert.deepStrictEqual(result, {
+      nonFiniteResults: [
+        { resolveRangeError: true, rejectRangeError: true },
+        { resolveRangeError: true, rejectRangeError: true },
+        { resolveRangeError: true, rejectRangeError: true },
+        { resolveRangeError: true, rejectRangeError: true },
+      ],
+      nonNumberResults: [
+        { resolveTypeError: true, rejectTypeError: true },
+        { resolveTypeError: true, rejectTypeError: true },
+        { resolveTypeError: true, rejectTypeError: true },
+        { resolveTypeError: true, rejectTypeError: true },
+      ],
+      timeoutCallsAfterInvalid: 0,
+      timeoutCallsAfterFast: 0,
+      fastValue: "fast",
+      zeroTimedOut: "zero-timeout",
+      rejectFastValue: "ok",
+      rejectTimeoutMessage: "deadline-hit",
+    })
+  },
+)
+
+it.live(
+  'resolveAtDeadlinePromise and rejectAtDeadline reject asynchronously without throwing synchronously or leaving rejected promises unhandled when options is invalid (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")',
+  () => effect {
+    const result = try Effect.tryPromise({
+      try: () => runInvalidOptionsNoSyncThrowScenario(),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    assert.deepStrictEqual(result, [
+      { resolveSyncThrew: false, resolveRejectedTypeError: true, rejectSyncThrew: false, rejectRejectedTypeError: true },
+      { resolveSyncThrew: false, resolveRejectedTypeError: true, rejectSyncThrew: false, rejectRejectedTypeError: true },
+      { resolveSyncThrew: false, resolveRejectedTypeError: true, rejectSyncThrew: false, rejectRejectedTypeError: true },
+      { resolveSyncThrew: false, resolveRejectedTypeError: true, rejectSyncThrew: false, rejectRejectedTypeError: true },
+    ])
+  },
+)
+
+it.live(
+  'resolveAtDeadline, resolveAtDeadlinePromise, and rejectAtDeadline validate onTimeout upfront and preserve method binding (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")',
+  () => effect {
+    const result = try Effect.tryPromise({
+      try: () => runOnTimeoutValidationScenario(),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    assert.deepStrictEqual(result, {
+      badResults: [
+        { pendingResolveTypeError: true, pendingRejectTypeError: true, settledRejectTypeError: true },
+        { pendingResolveTypeError: true, pendingRejectTypeError: true, settledRejectTypeError: true },
+        { pendingResolveTypeError: true, pendingRejectTypeError: true, settledRejectTypeError: true },
+        { pendingResolveTypeError: true, pendingRejectTypeError: true, settledRejectTypeError: true },
+      ],
+      effectForeignTypeError: true,
+      policyMessage: "policy-expired",
+    })
+  },
+)

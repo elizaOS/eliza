@@ -1,5 +1,5 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
-import { foreign } from "../edge.vibe"
+import { Foreign, foreign } from "../edge.vibe"
 import { unrefSleep } from "./retry.vibe"
 
 export interface DeadlineOptions<TTimeout> {
@@ -7,13 +7,50 @@ export interface DeadlineOptions<TTimeout> {
   onTimeout: () => TTimeout
 }
 
+function validateDeadlineOptions<TTimeout>(
+  options: DeadlineOptions<TTimeout>,
+): { readonly timeoutMs: number; readonly onTimeout: () => TTimeout } | TypeError | RangeError {
+  if (typeof options !== "object" || options === null) {
+    return new TypeError("Deadline options must be an object")
+  }
+  const timeoutMs = options.timeoutMs
+  if (typeof timeoutMs !== "number") {
+    return new TypeError("Deadline options.timeoutMs must be a finite non-negative number")
+  }
+  if (!Number.isFinite(timeoutMs) || timeoutMs < 0) {
+    return new RangeError("Deadline options.timeoutMs must be a finite non-negative number")
+  }
+  const onTimeout = options.onTimeout
+  if (typeof onTimeout !== "function") {
+    return new TypeError("Deadline options.onTimeout must be a function")
+  }
+  return { timeoutMs, onTimeout }
+}
+
 export effect function resolveAtDeadline<T, TTimeout>(promise: Promise<T>, options: DeadlineOptions<TTimeout>) {
-  return try Effect.raceFirst(foreign(() => promise), Effect.andThen(unrefSleep(options.timeoutMs), foreign(() => options.onTimeout())))
+  const validated = validateDeadlineOptions(options)
+  if (validated instanceof Error) {
+    observePromiseRejection(promise)
+    throw new Foreign({ cause: validated })
+  }
+  const { timeoutMs, onTimeout } = validated
+  return try Effect.raceFirst(
+    foreign(() => promise),
+    Effect.andThen(unrefSleep(timeoutMs), foreign(() => onTimeout.call(options))),
+  )
 }
 
 module edge {
+  import { Effect } from "effect"
   import { runDetached } from "../edge.vibe"
   import { resolveAtDeadline, type DeadlineOptions } from "./deadline.vibe"
+
+  /** @throws {never} */
+  export function observePromiseRejection(promise: unknown): void {
+    if (promise instanceof Promise) {
+      void promise.then(undefined, () => undefined)
+    }
+  }
 
   /** @throws {never} */
   export function resolveAtDeadlinePromise<T, TTimeout>(promise: Promise<T>, options: DeadlineOptions<TTimeout>): Promise<T | TTimeout> {
@@ -22,13 +59,26 @@ module edge {
 
   /** @throws {never} */
   export function rejectAtDeadline<T>(promise: Promise<T>, options: DeadlineOptions<Error>): Promise<T> {
-    return runDetached(resolveAtDeadline(promise, {
-      timeoutMs: options.timeoutMs,
-      onTimeout: (): never => {
-        throw options.onTimeout()
-      },
+    return runDetached(Effect.suspend(() => {
+      if (typeof options !== "object" || options === null) {
+        return resolveAtDeadline(promise, options as unknown as DeadlineOptions<never>)
+      }
+      const timeoutMs = options.timeoutMs
+      const onTimeout = options.onTimeout
+      if (typeof onTimeout !== "function") {
+        return resolveAtDeadline(promise, {
+          timeoutMs,
+          onTimeout: onTimeout as unknown as () => never,
+        })
+      }
+      return resolveAtDeadline(promise, {
+        timeoutMs,
+        onTimeout: (): never => {
+          throw onTimeout.call(options)
+        },
+      })
     }))
   }
 }
-import { rejectAtDeadline, resolveAtDeadlinePromise } from edge
+import { observePromiseRejection, rejectAtDeadline, resolveAtDeadlinePromise } from edge
 export { rejectAtDeadline, resolveAtDeadlinePromise }
