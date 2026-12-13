@@ -1,0 +1,11 @@
+// spec/os/image/provisioning.md, "Story: Make my launcher Home on first boot"
+import { assert, it } from "@effect/vitest"
+import { clockLines } from "../src/image/provisioning.vibe"
+
+it("an exported or suffixed package line still counts its clock package once (spec/os/image/provisioning.md, 'Story: Make my launcher Home on first boot')", () => {
+    assert.strictEqual(clockLines("PRODUCT_PACKAGES += DeskClock\n"), 1)
+    assert.strictEqual(clockLines("export PRODUCT_PACKAGES += DeskClock,\n"), 1)
+    assert.strictEqual(clockLines("PRODUCT_PACKAGES.debug += DeskClock # clock\n"), 1)
+    assert.strictEqual(clockLines("# PRODUCT_PACKAGES += DeskClock\nPRODUCT_PACKAGES += Other\n"), 0)
+    assert.strictEqual(clockLines("PRODUCT_PACKAGES += DeskClock DeskClock\n"), 2)
+})
