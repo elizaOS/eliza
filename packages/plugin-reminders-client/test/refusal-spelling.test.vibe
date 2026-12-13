@@ -5,5 +5,8 @@ import { refusalReason } from "../src/client.vibe"
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(refusalReason(409, "Scheduled-Task-Kept"), "taskKept")
+    assert.strictEqual(refusalReason(409, "constructor"), "stale")
+    assert.strictEqual(refusalReason(409, "CONSTRUCTOR"), "stale")
+    assert.strictEqual(refusalReason(409, "__proto__"), "stale")
   })
 })
