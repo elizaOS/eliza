@@ -115,6 +115,15 @@ export effect function receiveCollectorEvent(input: unknown) {
   }
 }
 
+function cleanObservation(value: ActivityObservation): ActivityObservation {
+  if (value.event === "hid_idle") return value
+  const clean = (text: string) => [...text].filter((character) => {
+    const code = character.charCodeAt(0)
+    return code >= 32 && code !== 127
+  }).join("").trim()
+  return { ...value, bundleId: clean(value.bundleId), appName: clean(value.appName) }
+}
+
 export effect function parseCollectorLine(line: string, generation: number) {
   const current = try currentCollectorState()
   const decoded = Schema.decodeUnknownOption(CollectorEvent)(line)
@@ -122,7 +131,7 @@ export effect function parseCollectorLine(line: string, generation: number) {
     mayPublishCollectorLine(current, generation, { tag: "MalformedLine" })
     return Option.none<ActivityObservation>()
   }
-  const value = decoded.value
+  const value = cleanObservation(decoded.value)
   return mayPublishCollectorLine(current, generation, collectorLine(value))
     ? Option.some(value)
     : Option.none<ActivityObservation>()
@@ -154,7 +163,7 @@ export effect function* observeActivity(
     for try (const line of Stream.splitLines(Stream.decodeText(child.stdout))) {
       const decoded = Schema.decodeUnknownOption(CollectorEvent)(line)
       if (Option.isNone(decoded)) continue
-      const value = decoded.value
+      const value = cleanObservation(decoded.value)
       if (mayPublishCollectorLine(state, generation, collectorLine(value))) yield value
     }
     const exitCode: number = try child.exitCode
