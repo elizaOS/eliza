@@ -1,0 +1,20 @@
+import { assert, it } from "@effect/vitest"
+import { selectApps } from "../src/index.vibe"
+
+it.effect("a cancelled selection returns no apps, a picked one returns its apps", effect () => {
+  const status = {
+    status: "inactive", available: true, active: false, platform: "android", engine: "usage-stats-overlay",
+    capabilities: { canSelectApps: true, canBlockApps: true, canScheduleTimedBlocks: true, canUnblockEarly: true, requiresFamilyControls: false, requiresUsageAccess: true, requiresOverlay: true },
+    blockedCount: 0, blockedPackageNames: [], endsAt: null, permissionStatus: "granted", canRequest: false, canOpenSettings: false, settingsTarget: null,
+  }
+  let reply = { apps: [{ packageName: "com.example.social", displayName: "Social" }], cancelled: true }
+  const port = { getStatus: async () => status, selectApps: async () => reply }
+  const cancelled = try selectApps(port as never)
+  reply = { apps: [{ packageName: "com.example.social", displayName: "Social" }], cancelled: false }
+  const picked = try selectApps(port as never)
+  try Effect.try(() => {
+    assert.strictEqual(cancelled.cancelled, true)
+    assert.deepStrictEqual(cancelled.apps, [])
+    assert.deepStrictEqual(picked.apps.map((app) => app.packageName), ["com.example.social"])
+  })
+})
