@@ -708,7 +708,7 @@ module node {
       await this.transaction(async () => {
         const db = this.openDb()
         const read = db.prepare("SELECT table_name, data FROM eliza_memories WHERE id = ?")
-        const write = db.prepare("UPDATE eliza_memories SET is_unique = ?, embedding = ?, data = ? WHERE id = ?")
+        const write = db.prepare("UPDATE eliza_memories SET entity_id = ?, room_id = ?, world_id = ?, created_at = ?, is_unique = ?, embedding = ?, data = ? WHERE id = ?")
         for (const patch of memories) {
           const row = read.get(patch.id)
           if (!row) continue
@@ -718,7 +718,7 @@ module node {
             throw new Core.ElizaError("Memory embedding dimension mismatch", { code: "SQLITE_EMBEDDING_DIMENSION" })
           }
           const finalRecord: Core.Memory = { ...merged, agentId }
-          write.run(finalRecord.unique ? 1 : 0, finalRecord.embedding ? JSON.stringify(finalRecord.embedding) : null, JSON.stringify(finalRecord), patch.id)
+          write.run(finalRecord.entityId, finalRecord.roomId, finalRecord.worldId ?? null, finalRecord.createdAt, finalRecord.unique ? 1 : 0, finalRecord.embedding ? JSON.stringify(finalRecord.embedding) : null, JSON.stringify(finalRecord), patch.id)
         }
       })
     }
