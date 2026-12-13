@@ -55,6 +55,21 @@ export interface VisibilitySnapshot {
   readonly required: string[]
 }
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name no form, title or label: trim() alone
+// let a form id made only of them resolve, and a blank-rendering title or
+// label replaced its form-id/path fallback instead of falling back to it.
+// Only an all-blank value reads as unset; a visible value is returned
+// unmutated apart from trimming the ends.
+function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 const segmentPattern = /^[A-Za-z0-9_-]+$/
 
 function splitPathParts(raw: string): string[] {
@@ -108,7 +123,7 @@ effect function collectControls(
         path,
         segments,
         parentPath,
-        label: control.label?.trim() || path,
+        label: visibleText(control.label) || path,
         required: control.required ?? false,
         requiresConfirmation: control.requiresConfirmation ?? false,
         dependsOn: normalizedDeps,
@@ -149,7 +164,7 @@ function findCycle(nodes: readonly string[], depsByNode: ReadonlyMap<string, rea
 }
 
 export effect function resolveFormDefinition(input: FormDefinitionInput): ResolvedFormDefinition!(InvalidFormDefinition | CyclicFormDependency) {
-  const formId = input.formId.trim()
+  const formId = visibleText(input.formId) ?? ""
   if (formId === "") throw new InvalidFormDefinition({ reason: "Form identifier must not be empty." })
   const ttlMs = input.ttlMs ?? 3_600_000
   if (!Number.isInteger(ttlMs) || ttlMs <= 0) {
@@ -207,8 +222,8 @@ export effect function resolveFormDefinition(input: FormDefinitionInput): Resolv
   }
   return {
     formId,
-    title: input.title?.trim() || formId,
-    description: input.description?.trim() || "",
+    title: visibleText(input.title) || formId,
+    description: visibleText(input.description) || "",
     ttlMs,
     fields,
     fieldMap,

@@ -1,0 +1,19 @@
+// spec/form/index.md, "Composite controls normalize nested field paths and require an acyclic dependency graph"
+import { assert, it } from "@effect/vitest"
+import { resolveFormDefinition } from "../src/definition.vibe"
+
+it.effect('a blank-rendering form id, title or label reads as unset (spec/form/index.md, "Composite controls normalize nested field paths and require an acyclic dependency graph")', effect () => {
+  const blankId = try exit(resolveFormDefinition({ formId: "\u200b\u1160", controls: [{ name: "name" }] }))
+  const resolved = try resolveFormDefinition({
+    formId: "intake",
+    title: "\u2800",
+    description: "\uFFA0",
+    controls: [{ name: "name", label: "\u200b" }, { name: "city", label: " City " }],
+  })
+  try Effect.try(() => {
+    assert.strictEqual(Exit.isFailure(blankId), true)
+    assert.strictEqual(resolved.title, "intake")
+    assert.strictEqual(resolved.description, "")
+    assert.deepStrictEqual(resolved.fields.map((field) => field.label), ["name", "City"])
+  })
+})
