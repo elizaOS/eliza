@@ -332,7 +332,11 @@ function mayBeCallLine(text: string): boolean {
 }
 
 function namedTool(said: string, tools: readonly ToolDefinition[]): CalledTool | undefined {
-  const byKey = new Map(tools.map((tool) => [actionNameKey(tool.name), tool]))
+  const byKey = new Map<string, ToolDefinition | undefined>()
+  for (const tool of tools) {
+    const key = actionNameKey(tool.name)
+    byKey.set(key, byKey.has(key) ? undefined : tool)
+  }
   const line = callLineOf(said)
   if (line !== undefined) {
     const tool = tools.find(({ name }) => name === line.name)

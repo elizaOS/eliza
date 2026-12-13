@@ -1,0 +1,11 @@
+// spec/agent/conversation/planning.md, "A reply that says it opened, started or created something while nothing ran in this turn is asked to do it, and a sentence that it was not done is the last resort"
+import { assert, it } from "@effect/vitest"
+import { writtenCallOf } from "../src/conversation/reply-text.vibe"
+
+it.effect("a written name folding to two offered tools runs neither (spec/agent/conversation/planning.md, 'A reply that says it opened, started or created something while nothing ran in this turn is asked to do it, and a sentence that it was not done is the last resort')", () =>
+  effect {
+    const tools = [{ name: "OPEN_APP", parameters: { type: "object", properties: {} } }, { name: "open-app", parameters: { type: "object", properties: {} } }] as never
+    const given = () => ({ anywhere: [], untrusted: [], host: [] })
+    assert.strictEqual(writtenCallOf(JSON.stringify({ action: "OPEN_APP", arguments: {} }), tools, given)?.call, undefined)
+    assert.strictEqual(writtenCallOf(JSON.stringify({ action: "OPEN_APP", arguments: {} }), [tools[0]] as never, given)?.call?.name, "OPEN_APP")
+  })
