@@ -366,7 +366,7 @@ export function extractDocPlainText(doc: DriveDocDocument): string {
 export function formatSheetValuesAsText(valueRange: DriveSheetValueRange): string {
   const oneLine = (value: string) => [...value].map((character) => {
     const code = character.charCodeAt(0)
-    return code < 32 || code === 127 ? " " : character
+    return code < 32 || (code >= 127 && code <= 159) ? " " : character
   }).join("").replace(/\s+/gu, " ").trim()
   const lines: string[] = [`Range: ${oneLine(valueRange.range)}`]
   for (const row of valueRange.values) {
