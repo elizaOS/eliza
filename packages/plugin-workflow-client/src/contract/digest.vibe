@@ -53,7 +53,8 @@ export interface DigestSourceRecord {
 export error DigestRefused { status: number; message: string; code?: string }
 
 export function isDigestNotRunStatus(status: unknown): status is DigestNotRunStatus {
-  return typeof status === "string" && (DIGEST_NOT_RUN_STATUSES as readonly string[]).includes(status)
+  return typeof status === "string" &&
+    (DIGEST_NOT_RUN_STATUSES as readonly string[]).includes(status.trim().toLowerCase())
 }
 
 const digestWrittenDay = /^\s*([+-]\d{6}|\d{4})-(\d{2})-(\d{2})(?!\d)/
