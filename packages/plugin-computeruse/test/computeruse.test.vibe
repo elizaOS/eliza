@@ -466,6 +466,19 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
         assert.deepStrictEqual(clipboardQueued, ["clipboard_read"])
         assert.strictEqual(clipboardResult.success, false)
       })
+      service.setApprovalMode("smart_approve")
+      const deniedFile = fork promise((signal) => service.executeFileAction({ action: "read", path: "/Users/test/.ssh/id_rsa" }, signal))
+      const deniedTerminal = fork promise((signal) => service.executeTerminalAction({ action: "execute", command: "rm -rf /" }, signal))
+      try yieldNow
+      const deniedQueued = service.getApprovalSnapshot().pendingApprovals.map((a) => a.command)
+      service.setApprovalMode("off")
+      const deniedFileResult = join deniedFile
+      const deniedTerminalResult = join deniedTerminal
+      try Effect.try(() => {
+        assert.deepStrictEqual(deniedQueued, [])
+        assert.strictEqual(deniedFileResult.errorCode, "blocked_path")
+        assert.strictEqual(deniedTerminalResult.errorCode, "dangerous_command")
+      })
     },
   )
 
