@@ -117,7 +117,8 @@ export function requestTimeZone(sources: ZoneSources): string {
 }
 
 export function createTimeZone(sources: Omit<ZoneSources, "explicit">): string {
-  return knownTimeZone(sources.client) ? sources.client : sources.owner
+  if (knownTimeZone(sources.client)) return sources.client
+  return knownTimeZone(sources.owner) ? sources.owner : "UTC"
 }
 
 export function displayWallTime(instant: string, timeZone: string): (ZonedDateParts & { readonly offsetMinutes: number }) | undefined {
