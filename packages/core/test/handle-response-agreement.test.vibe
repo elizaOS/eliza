@@ -1,0 +1,10 @@
+// spec/core/actionPlanning.md, "A subaction stays within its parent's authority"
+import { assert, it } from "@effect/vitest"
+import { createHandleResponseTool } from "../src/actions/to-tool.vibe"
+
+it.effect("a blank description falls back and an undeclared required field is refused (spec/core/actionPlanning.md, 'A subaction stays within its parent's authority')", () =>
+  effect {
+    assert.strictEqual((createHandleResponseTool({ description: "  " }).description ?? "").length > 0, true)
+    const outcome = (parameters: unknown) => { try { createHandleResponseTool({ parameters: parameters as never }); return "kept" } catch { return "refused" } }
+    assert.deepStrictEqual([outcome({ type: "string" }), outcome({ type: "object", properties: { a: { type: "string" } }, required: ["b"] }), outcome({ type: "object", properties: { a: { type: "string" } }, required: ["a"] })], ["refused", "refused", "kept"])
+  })

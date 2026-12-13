@@ -161,15 +161,23 @@ export function createHandleResponseTool(options?: {
   parameters?: JSONSchema
   description?: string
 }): ToolDefinition {
+  const parameters = options?.parameters ?? HANDLE_RESPONSE_SCHEMA
+  const properties = (parameters as { properties?: Record<string, unknown> }).properties ?? {}
+  const required = (parameters as { required?: unknown }).required
+  if (parameters.type !== "object"
+    || (required !== undefined && (!Array.isArray(required) || required.some((name) => typeof name !== "string" || !Object.hasOwn(properties, name))))) {
+    throw new TypeError("The handle-response parameters must be an object schema whose required fields are declared")
+  }
   return {
     name: HANDLE_RESPONSE_TOOL_NAME,
-    description: options?.description
-      ?? (options?.directMessage
+    description: options?.description?.trim()
+      ? options.description
+      : (options?.directMessage
         ? HANDLE_RESPONSE_DIRECT_DESCRIPTION
         : HANDLE_RESPONSE_DESCRIPTION),
     type: "function",
     strict: true,
-    parameters: options?.parameters ?? HANDLE_RESPONSE_SCHEMA,
+    parameters,
   }
 }
 
