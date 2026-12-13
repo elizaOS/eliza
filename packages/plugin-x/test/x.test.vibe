@@ -877,6 +877,22 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
             const realState = String(startedOauth.body.state ?? "")
             const validCb = try postCallback({ code: "real-code", state: realState })
             const replayCb = try postCallback({ code: "real-code", state: realState })
+            const originalSetCache = runtime.setCache
+            runtime.setCache = async () => false
+            const unpersistedStart = try promise(() =>
+              handleXRoute(runtime, { method: "POST", path: "/api/x/oauth/start", body: {} }),
+            )
+            runtime.setCache = originalSetCache
+            const secondStart = try promise(() =>
+              handleXRoute(runtime, { method: "POST", path: "/api/x/oauth/start", body: {} }),
+            )
+            const originalDeleteCache = runtime.deleteCache
+            runtime.deleteCache = async () => false
+            const unconsumedCb = try postCallback({
+              code: "real-code",
+              state: String(secondStart.body.state ?? ""),
+            })
+            runtime.deleteCache = originalDeleteCache
 
             const prodService = new XService(runtime)
             const ssrfProdErr = try promise(() =>
@@ -1004,6 +1020,11 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(startedOauth.status, 200)
               assert.strictEqual(validCb.status, 200)
               assert.strictEqual(replayCb.status, 400)
+              assert.strictEqual(unpersistedStart.status, 503)
+              assert.strictEqual(unpersistedStart.body.code, "X_OAUTH_FLOW_NOT_PERSISTED")
+              assert.strictEqual(secondStart.status, 200)
+              assert.strictEqual(unconsumedCb.status, 503)
+              assert.strictEqual(unconsumedCb.body.code, "X_OAUTH_FLOW_NOT_CONSUMED")
               assert.ok(ssrfProdErr instanceof Error)
               assert.strictEqual((ssrfProdErr as { code?: string }).code, "X_ENDPOINT_UNSAFE")
               assert.strictEqual(engageA.ok, true)

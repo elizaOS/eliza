@@ -95,7 +95,16 @@ export async function handleXRoute(
         codeVerifier: started.codeVerifier,
         redirectUri: started.redirectUri ?? flow.redirectUri,
       }
-      await runtime.setCache(`twitter/oauth_flow/${state}`, storedFlow)
+      if (!(await runtime.setCache(`twitter/oauth_flow/${state}`, storedFlow))) {
+        return {
+          status: 503,
+          body: {
+            ok: false,
+            code: "X_OAUTH_FLOW_NOT_PERSISTED",
+            error: "OAuth flow could not be stored; retry starting the flow.",
+          },
+        }
+      }
       return {
         status: 200,
         body: {
@@ -130,7 +139,17 @@ export async function handleXRoute(
         readonly updatedAt: number
         readonly expiresAt: number
       }>(cacheKey)
-      await runtime.deleteCache(cacheKey)
+      const consumed = await runtime.deleteCache(cacheKey)
+      if (storedFlow && !consumed && (await runtime.getCache(cacheKey))) {
+        return {
+          status: 503,
+          body: {
+            ok: false,
+            code: "X_OAUTH_FLOW_NOT_CONSUMED",
+            error: "OAuth flow could not be consumed; retry the callback.",
+          },
+        }
+      }
       if (!storedFlow || storedFlow.state !== receivedState || storedFlow.expiresAt < Date.now()) {
         return {
           status: 400,
