@@ -25,14 +25,15 @@ function exactNumber(value: string): number {
 }
 
 export function patchLevel(value: string | null | undefined): number {
-  if (value === undefined || value === null || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return 0
-  const [yearText, monthText, dayText] = value.split("-")
+  const named = value?.trim() ?? ""
+  if (!/^\d{4}-\d{1,2}-\d{1,2}$/.test(named)) return 0
+  const [yearText, monthText, dayText] = named.split("-")
   const year = Number(yearText)
   const month = Number(monthText)
   const day = Number(dayText)
   const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
   const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-  if (year === 0 || month < 1 || month > 12 || day < 1 || day > (days[month - 1] ?? 0)) return 0
+  if (year < 2000 || year > 2100 || month < 1 || month > 12 || day < 1 || day > (days[month - 1] ?? 0)) return 0
   return year * 10_000 + month * 100 + day
 }
 
