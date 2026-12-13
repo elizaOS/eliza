@@ -8,5 +8,7 @@ it.effect("a city search reads alias starts and blank queries", effect () => {
     assert.strictEqual(searchCities("bangal").some((entry) => entry.city === "Bengaluru"), true)
     assert.strictEqual(searchCities("\u200b").length, cities.length)
     assert.strictEqual(searchCities("tokyo").some((entry) => entry.city === "Tokyo"), true)
+    assert.strictEqual(searchCities("hat").some((entry) => entry.city === "New York"), false)
+    assert.strictEqual(searchCities("galore").some((entry) => entry.city === "Bengaluru"), false)
   })
 })
