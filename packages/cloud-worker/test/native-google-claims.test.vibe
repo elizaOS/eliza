@@ -1,0 +1,11 @@
+// spec/cloud/nativeClients/registry.md, "Native Google sign-in is refused as google_not_configured when Google is off, and as invalid_client when the registration does not enable it"
+import { assert, it } from "@effect/vitest"
+import { nativeGoogleIdentity } from "../src/native-google.vibe"
+
+it("an email outside its hosted domain is not authoritative, and an impossible expiry is refused (spec/cloud/nativeClients/registry.md, 'Native Google sign-in is refused as google_not_configured when Google is off, and as invalid_client when the registration does not enable it')", () => {
+    const claims = { aud: "client", sub: "subject-1", nonce: "a".repeat(64), iat: 1730000000, exp: 1730003600, email: "a@other.com", email_verified: true, hd: "example.com" }
+    assert.strictEqual(nativeGoogleIdentity(claims, "client")?.identity.email, null)
+    assert.strictEqual(nativeGoogleIdentity({ ...claims, email: "a@example.com" }, "client")?.identity.email, "a@example.com")
+    assert.strictEqual(nativeGoogleIdentity({ ...claims, exp: 9999999999999 }, "client"), undefined)
+    assert.strictEqual(nativeGoogleIdentity({ ...claims, azp: "  " }, "client"), undefined)
+})

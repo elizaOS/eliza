@@ -17,6 +17,33 @@ export interface VerifiedNativeGoogle {
   readonly expiresAt: number
 }
 
+export function nativeGoogleIdentity(claims: Readonly<Record<string, unknown>>, audience: string): VerifiedNativeGoogle | undefined {
+  const sub = claims.sub
+  const nonceValue = claims.nonce
+  const exp = claims.exp
+  const iat = claims.iat
+  if (claims.aud !== audience || typeof sub !== "string" || !subject.test(sub) ||
+      typeof nonceValue !== "string" || !nonce.test(nonceValue) ||
+      typeof exp !== "number" || !Number.isSafeInteger(exp) || exp <= 0 || exp > 4_102_444_800 ||
+      typeof iat !== "number" || !Number.isSafeInteger(iat) || iat <= 0 || iat > exp) return undefined
+  const presenter = typeof claims.azp === "string" ? claims.azp.trim() : undefined
+  if (claims.azp !== undefined && !presenter) return undefined
+  const address = typeof claims.email === "string" ? claims.email.trim().toLowerCase() : ""
+  const hosted = typeof claims.hd === "string" ? claims.hd.trim().toLowerCase() : ""
+  const domain = address.slice(address.lastIndexOf("@") + 1)
+  const authoritative = address.endsWith("@gmail.com") || (hosted !== "" && domain === hosted)
+  const local = address.slice(0, address.lastIndexOf("@"))
+  const email = claims.email_verified === true && authoritative && address.length <= 254 &&
+    !local.startsWith(".") && !local.endsWith(".") && !local.includes("..") &&
+    /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address) ? address : null
+  return {
+    identity: { provider: "google", subject: sub, email },
+    nonce: nonceValue,
+    authorizedPresenter: presenter,
+    expiresAt: exp * 1000,
+  }
+}
+
 export effect function verifyNativeGoogle(idToken: string, audience: string, keys: JWTVerifyGetKey = signingKeys): VerifiedNativeGoogle!GoogleCredentialRejected {
   const verified = try tryPromise({
     try: () => jwtVerify(idToken, keys, {
@@ -24,18 +51,7 @@ export effect function verifyNativeGoogle(idToken: string, audience: string, key
     }),
     catch: () => new GoogleCredentialRejected(),
   })
-  const claims = verified.payload
-  if (claims.aud !== audience || typeof claims.sub !== "string" || !subject.test(claims.sub) ||
-      typeof claims.nonce !== "string" || !nonce.test(claims.nonce) ||
-      typeof claims.exp !== "number" || !Number.isSafeInteger(claims.exp) || !Number.isSafeInteger(claims.iat)) throw new GoogleCredentialRejected()
-  const address = typeof claims.email === "string" ? claims.email.trim().toLowerCase() : ""
-  const authoritative = address.endsWith("@gmail.com") || (typeof claims.hd === "string" && claims.hd.length > 0)
-  const email = claims.email_verified === true && authoritative && address.length <= 254 &&
-    /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address) ? address : null
-  return {
-    identity: { provider: "google", subject: claims.sub, email },
-    nonce: claims.nonce,
-    authorizedPresenter: typeof claims.azp === "string" ? claims.azp : undefined,
-    expiresAt: claims.exp * 1000,
-  }
+  const identity = nativeGoogleIdentity(verified.payload, audience)
+  if (identity === undefined) throw new GoogleCredentialRejected()
+  return identity
 }
