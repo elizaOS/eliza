@@ -8,7 +8,7 @@ it("a negative or fractional mail score, size or byte cap is refused and real co
     assert.isTrue(Option.isSome(Schema.decodeUnknownOption(mailCardSchema)(card)))
     assert.isTrue(Option.isNone(Schema.decodeUnknownOption(mailCardSchema)({ ...card, triageScore: -1 })))
     assert.isTrue(Option.isNone(Schema.decodeUnknownOption(mailCardSchema)({ ...card, triageScore: Number.NaN })))
-    const message = { message: card, bodyText: "", attachments: [{ partId: "p", name: "f", mimeType: "text/plain", size: 10, supported: true }] }
+    const message = { message: card, bodyText: "", bodyHtmlStatus: "none", attachments: [{ partId: "p", name: "f", mimeType: "text/plain", size: 10, supported: true }] }
     assert.isTrue(Option.isSome(Schema.decodeUnknownOption(mailMessageSchema)(message)))
     assert.isTrue(Option.isNone(Schema.decodeUnknownOption(mailMessageSchema)({ ...message, attachments: [{ ...message.attachments[0], size: 1.5 }] })))
     const caps = { version: 1, from: "a@b.c", kinds: [], attachmentPolicy: { mimeTypes: [], maxBytes: 1024 } }
