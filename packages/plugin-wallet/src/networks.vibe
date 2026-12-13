@@ -55,7 +55,13 @@ function listed(text: string): string[] {
 }
 
 export function allowedRecipients(setting: Setting): readonly string[] {
-  return listed(setting("WALLET_TRANSFER_RECIPIENTS"))
+  const seen = new Set<string>()
+  return listed(setting("WALLET_TRANSFER_RECIPIENTS")).filter((entry) => {
+    const key = entry.toLowerCase()
+    if (seen.has(key) || entry.replace(/[\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}]/gu, "") === "") return false
+    seen.add(key)
+    return true
+  })
 }
 
 function validCap(raw: string, fallback: string): string | undefined {
