@@ -258,6 +258,13 @@ function portalLocked(configuration: PortalConfigurationRead, livemode: boolean)
     !features.subscription_update.enabled && features.subscription_pause?.enabled !== true
 }
 
+export function portalPageProblem(cursor: string | undefined, ids: ReadonlyArray<string>, hasMore: boolean): string | undefined {
+  if (ids.some((id) => id === "")) return "the provider page names no configuration"
+  if (new Set(ids).size !== ids.length) return "the provider page names one configuration twice"
+  if (hasMore && (ids.length === 0 || ids.at(-1) === cursor)) return "the provider page cannot advance"
+  return undefined
+}
+
 effect function ownedConfiguration(): (PortalConfigurationRead | undefined)!(ProviderMissing | ProviderFailed)!(Deployment | HttpClient.HttpClient) {
   let cursor: string | undefined = undefined
   let more = true
@@ -267,6 +274,7 @@ effect function ownedConfiguration(): (PortalConfigurationRead | undefined)!(Pro
       path: "/v1/billing_portal/configurations",
       params: [["active", "true"], ["limit", "100"], ...(cursor === undefined ? [] : [["starting_after", cursor] as const])]
     }, PortalConfigurations)
+    if (portalPageProblem(cursor, page.data.map((configuration: PortalConfigurationRead) => configuration.id), page.has_more) !== undefined) throw new ProviderFailed({ path: "/v1/billing_portal/configurations", status: 200 })
     const owned = page.data.find((configuration: PortalConfigurationRead) => configuration.metadata?.[portalConfigurationKey] === portalConfigurationVersion)
     if (owned !== undefined) return owned
     const last = page.data.at(-1)
