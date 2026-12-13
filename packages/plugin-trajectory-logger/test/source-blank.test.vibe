@@ -1,9 +1,12 @@
 // spec/trajectoryLogger/index.md, "Story: Inspect the phases of an agent turn"
 import { assert, it } from "@effect/vitest"
-import { TrajectoryLoggerService } from "../src/index.vibe"
+import { trajectorySourceOf } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof TrajectoryLoggerService, "function")
+    assert.strictEqual(trajectorySourceOf(" runtime "), "runtime")
+    assert.strictEqual(trajectorySourceOf("---"), undefined)
+    assert.strictEqual(trajectorySourceOf("🎉"), undefined)
+    assert.strictEqual(trajectorySourceOf(undefined), undefined)
   })
 })

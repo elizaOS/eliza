@@ -149,6 +149,10 @@ interface MutableTrajectory {
 
 const runtimeLoggers = new WeakMap<IAgentRuntime, TrajectoryLoggerService>()
 
+export function trajectorySourceOf(source: string | undefined): string | undefined {
+  return source !== undefined && /[\p{L}\p{N}]/u.test(source) ? source.trim() : undefined
+}
+
 export class TrajectoryLoggerService extends Service {
   static override serviceType = ServiceType.TRAJECTORIES
   capabilityDescription = "Captures in-flight and completed agent trajectories in a bounded ring buffer with phase inspection routes"
@@ -266,8 +270,9 @@ export class TrajectoryLoggerService extends Service {
     if (!ok) return ""
     const item = this.activeMap.get(trajectoryId)
     if (item) {
-      if (options?.source && /[\p{L}\p{N}]/u.test(options.source)) {
-        this.activeMap.set(trajectoryId, { ...item, source: options.source.trim(), metadata: { ...(options.metadata ?? {}) } })
+      const source = trajectorySourceOf(options?.source)
+      if (source !== undefined) {
+        this.activeMap.set(trajectoryId, { ...item, source, metadata: { ...(options.metadata ?? {}) } })
       } else if (options?.metadata) {
         item.metadata = { ...options.metadata }
       }
