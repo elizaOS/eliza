@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeMetadata } from "../src/index.vibe"
+
+it.effect("only a version-shaped PDF format version is kept", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(normalizeMetadata({ info: { PDFFormatVersion: "1.7" } }).pdfFormatVersion, "1.7")
+    assert.strictEqual(normalizeMetadata({ info: { PDFFormatVersion: "PDF-2.0" } }).pdfFormatVersion, "2.0")
+    assert.strictEqual(normalizeMetadata({ info: { PDFFormatVersion: "banana" } }).pdfFormatVersion, undefined)
+    assert.strictEqual(normalizeMetadata({ info: { PDFFormatVersion: "1.7.1" } }).pdfFormatVersion, undefined)
+  })
+})
