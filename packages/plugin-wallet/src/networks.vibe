@@ -90,7 +90,8 @@ export function networkPlan(setting: Setting, family: WalletFamily): NetworkPlan
   const rpc = setting(`${prefix}_RPC_URL`)
   const chainId = setting(`${prefix}_CHAIN_ID`)
   if (rpc === "" || chainId === "") return undefined
-  const feeCap = setting(`${prefix}_MAX_FEE_ATOMIC`)
+  const feeCap = validCap(setting(`${prefix}_MAX_FEE_ATOMIC`), evm ? "20000000000000000" : "1000000")
+  if (feeCap === undefined) return undefined
   return {
     family,
     name: familyNames[family],
@@ -100,6 +101,6 @@ export function networkPlan(setting: Setting, family: WalletFamily): NetworkPlan
     nativeSymbol: evm ? "ETH" : "SOL",
     nativeDecimals: evm ? 18 : 9,
     tokens: evm ? [...(listedTokens[chainId] ?? []), ...listed(setting("WALLET_EVM_TOKENS"))] : [],
-    feeCap: feeCap === "" ? (evm ? "20000000000000000" : "1000000") : feeCap,
+    feeCap,
   }
 }
