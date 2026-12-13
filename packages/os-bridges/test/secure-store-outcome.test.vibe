@@ -1,0 +1,15 @@
+// spec/os/android/secureStore.md, "A write is acknowledged only after it reads back exactly, and a removal only after every file of the slot is gone"
+import { assert, it } from "@effect/vitest"
+import { secureStoreClient, secureStoreOutcomeOk } from "../src/bridges/secure-store.vibe"
+
+it("a set answered Removed is unconfirmed, and a blank key never reaches the plugin (spec/os/android/secureStore.md, 'A write is acknowledged only after it reads back exactly, and a removal only after every file of the slot is gone')", async () => {
+    assert.isTrue(secureStoreOutcomeOk("set", { ok: true, outcome: "Written" }))
+    assert.isFalse(secureStoreOutcomeOk("set", { ok: true, outcome: "Removed" }))
+    assert.isFalse(secureStoreOutcomeOk("remove", { ok: true, outcome: "Written" }))
+    let touched = false
+    const plugin = { get: async () => { touched = true; return { ok: true, value: "v" } }, set: async () => ({ ok: true, outcome: "Removed" }), remove: async () => ({ ok: true, outcome: "Removed" }), compareAndExchange: async () => ({ ok: true, outcome: "Written" }), status: async () => ({ ok: false, available: false, error: "unavailable", backend: "unavailable", accessibility: "unavailable", synchronized: false, accessGroup: "app_only" }) }
+    const client = secureStoreClient(plugin as never)
+    assert.deepStrictEqual(await client.get({ key: "  " }), { ok: false, error: "denied" })
+    assert.isFalse(touched)
+    assert.deepStrictEqual(await client.set({ key: "slot", value: "v" }), { ok: false, error: "unconfirmed", outcome: "Unconfirmed" })
+})
