@@ -163,7 +163,9 @@ export effect function observeWakeWord(lease: () => WakeLease, forward: EventCal
       if (retired || Option.isNone(parsed)) return
       const report = parsed.value
       if (report.wakeWord.trim() === "" || !Number.isFinite(report.postGap) || report.postGap < 0) return
-      if (mayReportWakeObservation(lease(), leaseId, "WakePhrase")) forward({ ...report })
+      if (mayReportWakeObservation(lease(), leaseId, "WakePhrase")) {
+        forward({ ...report, wakeWord: report.wakeWord.trim(), command: report.command.trim(), transcript: report.transcript.trim() })
+      }
     })), (listener) => effect {
       retired = true
       tryPromise(() => listener.remove()) catch () => undefined
