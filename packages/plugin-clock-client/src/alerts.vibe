@@ -14,16 +14,24 @@ export function ringingTimer(timers: Timers): number {
 
 const remoteIdOf = (kind: ClockAlertKind, id: number) => `${kind}-${id}`
 
+const alertTitle = (label: string, fallback: string): string => {
+  const cleaned = [...label].map((character) => {
+    const code = character.charCodeAt(0)
+    return code < 32 || code === 127 ? " " : character
+  }).join("").replace(/\s+/gu, " ").trim()
+  return cleaned === "" ? fallback : cleaned
+}
+
 export function deviceAlerts(snapshot: ClockSnapshot): ClockAlertsProjection {
   const alarms = snapshot.alarms.items.flatMap((alarm): ClockAlert[] => {
     const ringing = alarm.phase === "Ringing"
     const at = ringing ? alarm.fireAt : dueAtOf(alarm)
     return alarm.enabled && at > 0
-      ? [{ kind: "alarm", id: alarm.id, remoteId: remoteIdOf("alarm", alarm.id), at, ringing, snoozed: alarm.phase === "Snoozed", title: alarm.label || "Alarm", vibrate: alarm.vibrate, hour: alarm.hour, minute: alarm.minute, daysMask: alarm.daysMask, zone: snapshot.zone }]
+      ? [{ kind: "alarm", id: alarm.id, remoteId: remoteIdOf("alarm", alarm.id), at, ringing, snoozed: alarm.phase === "Snoozed", title: alertTitle(alarm.label, "Alarm"), vibrate: alarm.vibrate, hour: alarm.hour, minute: alarm.minute, daysMask: alarm.daysMask, zone: snapshot.zone }]
       : []
   })
   const timers = snapshot.timers.items.flatMap((timer): ClockAlert[] => {
-    const timed = { kind: "timer", id: timer.id, remoteId: remoteIdOf("timer", timer.id), title: timer.label || "Timer", vibrate: true } as const
+    const timed = { kind: "timer", id: timer.id, remoteId: remoteIdOf("timer", timer.id), title: alertTitle(timer.label, "Timer"), vibrate: true } as const
     if (timer.status === "Running") return [{ ...timed, at: timer.endAt, ringing: false }]
     if (timer.status === "Ringing" && timer.ringStartedAt > 0) return [{ ...timed, at: timer.ringStartedAt, ringing: true }]
     return []
