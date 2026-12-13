@@ -1,0 +1,29 @@
+// spec/nativeSettings/index.md, "A setting write is admitted by its current capability and valid level"
+import { assert, it } from "@effect/vitest"
+import { applyBrightness, openProtectedSettings } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  let writeSettingsOpened = 0
+  const device = {
+    openDisplaySettings: async () => ({ outcome: " Opened " }),
+    getDeviceSettings: async () => ({ brightness: 0.5, brightnessMode: "manual", canWriteSettings: true, volumes: [] }),
+    setScreenBrightness: async () => ({
+      brightness: 0.5,
+      brightnessMode: "manual",
+      canWriteSettings: false,
+      volumes: [],
+      reading: { kind: " Not-Allowed ", level: 0 },
+    }),
+    openWriteSettings: async () => {
+      writeSettingsOpened += 1
+      return { outcome: "OPENED" }
+    },
+  } as never
+  const handoff = try openProtectedSettings("display", device)
+  const brightness = try applyBrightness(128, device)
+  try Effect.try(() => {
+    assert.strictEqual(handoff.outcome.openedNativeSettings, true)
+    assert.strictEqual(writeSettingsOpened, 1)
+    assert.strictEqual(brightness.openedNativeSettings, true)
+  })
+})

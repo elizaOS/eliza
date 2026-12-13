@@ -11,8 +11,12 @@ export error DeviceSettingRefused { requestedLevel: number }
 
 export type ProtectedSettingsTarget = SystemSettingsPage | "write-settings" | "home"
 
+function spelled(value: unknown): string {
+  return typeof value === "string" ? value.trim().toLowerCase() : ""
+}
+
 function observedLevel(reading: ControlReading, requestedLevel: number): boolean {
-  return reading.kind === "reported" && reading.level === requestedLevel
+  return spelled(reading.kind) === "reported" && reading.level === requestedLevel
 }
 
 effect function handoffSettingsTarget(target: ProtectedSettingsTarget, device: SystemClient): SettingsHandoff!Cause.UnknownError {
@@ -27,7 +31,7 @@ effect function handoffSettingsTarget(target: ProtectedSettingsTarget, device: S
 
 export effect function openProtectedSettings(target: ProtectedSettingsTarget, device: SystemClient = System) {
   const handoff = try handoffSettingsTarget(target, device)
-  const openedNativeSettings = handoff.outcome === "Opened"
+  const openedNativeSettings = spelled(handoff.outcome) === "opened"
   return {
     handoff,
     outcome: settingsOutcome({ maxLevel: 0, canWrite: false }, 0, false, openedNativeSettings),
@@ -41,8 +45,8 @@ export effect function applyBrightness(requestedLevel: number, device: SystemCli
     throw new DeviceSettingRefused({ requestedLevel })
   }
   const changed = try tryPromise(() => device.setScreenBrightness({ brightness: requestedLevel / limits.maxLevel }))
-  const openedNativeSettings = changed.reading.kind === "not-allowed"
-    ? (try tryPromise(() => device.openWriteSettings())).outcome === "Opened"
+  const openedNativeSettings = spelled(changed.reading.kind) === "not-allowed"
+    ? spelled((try tryPromise(() => device.openWriteSettings())).outcome) === "opened"
     : false
   return settingsOutcome(limits, requestedLevel, observedLevel(changed.reading, requestedLevel), openedNativeSettings)
 }
@@ -55,8 +59,8 @@ export effect function applyVolume(stream: SystemVolumeStream, requestedLevel: n
     throw new DeviceSettingRefused({ requestedLevel })
   }
   const changed = try tryPromise(() => device.setVolume({ stream, volume: requestedLevel }))
-  const openedNativeSettings = changed.reading.kind === "not-allowed"
-    ? (try tryPromise(() => device.openSoundSettings())).outcome === "Opened"
+  const openedNativeSettings = spelled(changed.reading.kind) === "not-allowed"
+    ? spelled((try tryPromise(() => device.openSoundSettings())).outcome) === "opened"
     : false
   return settingsOutcome(limits, requestedLevel, observedLevel(changed.reading, requestedLevel), openedNativeSettings)
 }
