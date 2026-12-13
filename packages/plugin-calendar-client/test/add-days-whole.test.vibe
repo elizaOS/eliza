@@ -7,5 +7,7 @@ it.effect("a civil date moves by whole readable days", effect () => {
     assert.deepStrictEqual(addDaysToLocalDate({ year: 2026, month: 1, day: 1 }, Number.NaN), { year: 2026, month: 1, day: 1 })
     assert.deepStrictEqual(addDaysToLocalDate({ year: 2026, month: 1, day: 1 }, 1.5), { year: 2026, month: 1, day: 2 })
     assert.deepStrictEqual(addDaysToLocalDate({ year: 2026, month: 1, day: 31 }, 1), { year: 2026, month: 2, day: 1 })
+    assert.deepStrictEqual(addDaysToLocalDate({ year: 2026, month: 1, day: 1 }, 1000000000), { year: 2026, month: 1, day: 1 })
+    assert.deepStrictEqual(addDaysToLocalDate({ year: 2026, month: 1, day: 1 }, -0.5), { year: 2026, month: 1, day: 1 })
   })
 })
