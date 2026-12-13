@@ -453,6 +453,16 @@ export interface CanonicalMemorySearchDeliveryInput {
   deliveryMessage: Memory
 }
 
+function isDestinationScopeDenial(
+  reason: OwnerExclusiveDisclosureDenial,
+): boolean {
+  return (
+    reason === "owner_mismatch"
+    || reason === "participant_mismatch"
+    || reason === "destination_not_private"
+  )
+}
+
 function trustedDeliveryTurnDenial(
   runtime: IAgentRuntime,
   deliveryMessage: Memory,
@@ -462,15 +472,7 @@ function trustedDeliveryTurnDenial(
   }
   const decision = evaluateOwnerExclusiveDisclosure(deliveryMessage)
   if (decision.allowed) return undefined
-
-  switch (decision.reason) {
-    case "owner_mismatch":
-    case "participant_mismatch":
-    case "destination_not_private":
-      return undefined
-    default:
-      return decision.reason
-  }
+  return isDestinationScopeDenial(decision.reason) ? undefined : decision.reason
 }
 
 function unavailableRecall(): CanonicalRecallResult {
@@ -514,11 +516,7 @@ effect function searchCanonicalConversationMemories(
     input.runtime,
     deliveryMessage,
   )
-  if (
-    !revalidated.allowed
-    && (revalidated.reason === "audience_changed"
-      || revalidated.reason === "audience_lookup_failed")
-  ) {
+  if (!revalidated.allowed && !isDestinationScopeDenial(revalidated.reason)) {
     return unavailableRecall()
   }
 

@@ -114,12 +114,18 @@ type AudienceTurnLease = {
   signal?: AbortSignal
 }
 
+type AttestedOwnerApiPrincipal = {
+  readonly kind: "owner_session" | "owner_api_token"
+  readonly principalId: string
+}
+
 type AudienceRecord = {
   audience: TrustedDeliveryAudience
   runtime?: IAgentRuntime
   sensitiveUsed: boolean
 
   revalidateApiPrincipal?: TrustedApiPrincipalRevalidator
+  apiPrincipal?: AttestedOwnerApiPrincipal
 
   turnLease?: AudienceTurnLease
 }
@@ -321,6 +327,7 @@ function bindAudience(
   audience: TrustedDeliveryAudience,
   runtime?: IAgentRuntime,
   revalidateApiPrincipal?: TrustedApiPrincipalRevalidator,
+  apiPrincipal?: AttestedOwnerApiPrincipal,
 ): void {
   const existingBinding = (
     message as Memory & {
@@ -334,6 +341,7 @@ function bindAudience(
       audience,
       runtime,
       revalidateApiPrincipal,
+      apiPrincipal,
       sensitiveUsed: existingRecord !== undefined
         && existingRecord.runtime === runtime
         && existingRecord.sensitiveUsed === true,
@@ -347,6 +355,7 @@ function bindAudience(
     audience,
     runtime,
     revalidateApiPrincipal,
+    apiPrincipal,
     sensitiveUsed: false,
   })
 
@@ -421,7 +430,16 @@ effect function attestAuthenticatedApiDeliveryAudience(
     principal,
     options,
   )
-  bindAudience(message, audience, runtime, options.revalidatePrincipal)
+  const attestedPrincipal: AttestedOwnerApiPrincipal | undefined = isOwnerApiPrincipal(principal)
+    ? { kind: principal.kind, principalId: principal.principalId }
+    : undefined
+  bindAudience(
+    message,
+    audience,
+    runtime,
+    options.revalidatePrincipal,
+    attestedPrincipal,
+  )
   return audience
 }
 export const attestAuthenticatedApiDeliveryAudiencePromise = promised(
@@ -430,7 +448,10 @@ export const attestAuthenticatedApiDeliveryAudiencePromise = promised(
 
 function isOwnerApiPrincipal(
   principal: TrustedApiPrincipal | null | undefined,
-): boolean {
+): principal is Extract<
+  TrustedApiPrincipal,
+  { kind: "owner_session" | "owner_api_token" }
+> {
   return (
     principal !== null
     && principal !== undefined
@@ -438,6 +459,15 @@ function isOwnerApiPrincipal(
     && typeof principal.principalId === "string"
     && principal.principalId.trim().length > 0
   )
+}
+
+function sameOwnerApiPrincipal(
+  expected: AttestedOwnerApiPrincipal | undefined,
+  live: TrustedApiPrincipal | null | undefined,
+): boolean {
+  if (!isOwnerApiPrincipal(live)) return false
+  if (!expected) return true
+  return live.kind === expected.kind && live.principalId === expected.principalId
 }
 
 effect function deriveApiAudience(
@@ -565,6 +595,12 @@ effect function renewTrustedDeliveryAudience(
     const principal = try foreign(() => revalidateApiPrincipal())
     if (!principal) {
       return "principal_revoked" as const
+    }
+    if (
+      current.provenance === "authenticated_owner_api"
+      && !sameOwnerApiPrincipal(record.apiPrincipal, principal)
+    ) {
+      return "audience_changed" as const
     }
     return try deriveApiAudience(runtime, message, principal, {
       nowMs,
@@ -767,6 +803,58 @@ export function evaluateOwnerExclusiveDisclosure(
   )
 }
 
+function verifyBoundRecord(
+  runtime: IAgentRuntime,
+  message: Memory,
+  expectedAudience: TrustedDeliveryAudience,
+  expectedBinding?: {
+    revalidateApiPrincipal: TrustedApiPrincipalRevalidator | undefined
+    apiPrincipal: AttestedOwnerApiPrincipal | undefined
+  },
+):
+  | { ok: true; record: AudienceRecord }
+  | { ok: false; decision: OwnerExclusiveDisclosureDecision } {
+  const currentRecord = getAudienceRecord(message)
+  if (!currentRecord) {
+    return {
+      ok: false,
+      decision: {
+        allowed: false,
+        reason: "missing_attestation",
+      },
+    }
+  }
+  if (currentRecord.runtime !== runtime) {
+    return {
+      ok: false,
+      decision: {
+        allowed: false,
+        reason: "runtime_mismatch",
+        audience: currentRecord.audience,
+      },
+    }
+  }
+  if (
+    !sameAudienceAuthority(expectedAudience, currentRecord.audience)
+    || (expectedBinding !== undefined
+      && (currentRecord.revalidateApiPrincipal
+        !== expectedBinding.revalidateApiPrincipal
+        || currentRecord.apiPrincipal?.kind !== expectedBinding.apiPrincipal?.kind
+        || currentRecord.apiPrincipal?.principalId
+          !== expectedBinding.apiPrincipal?.principalId))
+  ) {
+    return {
+      ok: false,
+      decision: {
+        allowed: false,
+        reason: "audience_changed",
+        audience: currentRecord.audience,
+      },
+    }
+  }
+  return { ok: true, record: currentRecord }
+}
+
 export effect function revalidateOwnerExclusiveDisclosure(
   runtime: IAgentRuntime,
   message: Memory,
@@ -790,9 +878,11 @@ export effect function revalidateOwnerExclusiveDisclosure(
     checkNowMs,
     isRuntimeManagedInternalActor(runtime, message.entityId),
   )
+  let renewedInThisCall = false
   if (!initial.allowed && initial.reason === "expired_attestation") {
     const renewal = try renewTrustedDeliveryAudience(runtime, message, checkNowMs)
     if (renewal.renewed) {
+      renewedInThisCall = true
       initial = decisionFromAudience(
         message,
         renewal.audience,
@@ -818,30 +908,27 @@ export effect function revalidateOwnerExclusiveDisclosure(
   }
   if (!initial.allowed) return initial
   const allowed = initial
-  const activeRecord = getAudienceRecord(message)
-  if (!activeRecord) {
-    return {
-      allowed: false,
-      reason: "missing_attestation",
-    }
-  }
-  if (activeRecord.runtime !== runtime) {
-    return {
-      allowed: false,
-      reason: "runtime_mismatch",
-      audience: activeRecord.audience,
-    }
-  }
-  if (!sameAudienceAuthority(allowed.audience, activeRecord.audience)) {
-    return {
-      allowed: false,
-      reason: "audience_changed",
-      audience: activeRecord.audience,
-    }
-  }
-  const revalidateApiPrincipal = activeRecord.revalidateApiPrincipal
+  const activeBinding = verifyBoundRecord(runtime, message, allowed.audience)
+  if (!activeBinding.ok) return activeBinding.decision
+  const revalidateApiPrincipal = activeBinding.record.revalidateApiPrincipal
+  const attestedApiPrincipal = activeBinding.record.apiPrincipal
 
   return (effect {
+    if (
+      allowed.audience.provenance === "authenticated_owner_api"
+      && !renewedInThisCall
+      && revalidateApiPrincipal !== undefined
+    ) {
+      const apiPrincipal = try foreign(() => revalidateApiPrincipal())
+      if (!sameOwnerApiPrincipal(attestedApiPrincipal, apiPrincipal)) {
+        return {
+          allowed: false,
+          reason: "audience_changed",
+          audience: allowed.audience,
+        } satisfies OwnerExclusiveDisclosureDecision
+      }
+    }
+
     const [rawParticipants, canonicalOwnerEntityId] = try.all [
       foreign(() => runtime.getParticipantsForRoom(allowed.audience.roomId)),
       resolveCanonicalOwnerIdForMessage(runtime, message),
@@ -855,16 +942,9 @@ export effect function revalidateOwnerExclusiveDisclosure(
     const room = allowed.audience.provenance === "canonical_room"
       ? try foreign(() => runtime.getRoom(allowed.audience.roomId))
       : undefined
-    const apiPrincipal = allowed.audience.provenance === "authenticated_owner_api"
-        && revalidateApiPrincipal
-      ? try foreign(() => revalidateApiPrincipal())
-      : undefined
     if (
       (allowed.audience.provenance === "canonical_room"
         && classifyCanonicalRoom(room?.type) !== allowed.audience.kind)
-      || (allowed.audience.provenance === "authenticated_owner_api"
-        && revalidateApiPrincipal !== undefined
-        && !isOwnerApiPrincipal(apiPrincipal))
       || canonicalOwnerEntityId !== allowed.audience.canonicalOwnerEntityId
       || !sameParticipants(participants, allowed.audience.participantEntityIds)
     ) {
@@ -874,34 +954,15 @@ export effect function revalidateOwnerExclusiveDisclosure(
         audience: allowed.audience,
       } satisfies OwnerExclusiveDisclosureDecision
     }
-    const latestRecord = getAudienceRecord(message)
-    if (!latestRecord) {
-      return {
-        allowed: false,
-        reason: "missing_attestation",
-      } satisfies OwnerExclusiveDisclosureDecision
-    }
-    if (latestRecord.runtime !== runtime) {
-      return {
-        allowed: false,
-        reason: "runtime_mismatch",
-        audience: latestRecord.audience,
-      } satisfies OwnerExclusiveDisclosureDecision
-    }
-    if (
-      !sameAudienceAuthority(allowed.audience, latestRecord.audience)
-      || latestRecord.revalidateApiPrincipal !== revalidateApiPrincipal
-    ) {
-      return {
-        allowed: false,
-        reason: "audience_changed",
-        audience: latestRecord.audience,
-      } satisfies OwnerExclusiveDisclosureDecision
-    }
+    const latestBinding = verifyBoundRecord(runtime, message, allowed.audience, {
+      revalidateApiPrincipal,
+      apiPrincipal: attestedApiPrincipal,
+    })
+    if (!latestBinding.ok) return latestBinding.decision
     const postCheckNowMs = nowMs ?? Date.now()
     return decisionFromAudience(
       message,
-      latestRecord.audience,
+      latestBinding.record.audience,
       postCheckNowMs,
       isRuntimeManagedInternalActor(runtime, message.entityId),
     )
