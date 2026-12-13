@@ -143,7 +143,14 @@ export effect function recordTaskWake(
 }
 
 export effect function readTaskStatus(port: ElizaTasksPlugin = ElizaTasks) {
-  return try nativeReply("ElizaTasks", "getStatus", TaskStatusResult, () => port.getStatus())
+  const reply = try nativeReply("ElizaTasks", "getStatus", TaskStatusResult, () => port.getStatus())
+  const wakeAgrees = (reply.lastWakeFiredAtMs === null) === (reply.lastWakeKind === null) &&
+    (reply.lastWakeFiredAtMs === null ||
+      (Number.isSafeInteger(reply.lastWakeFiredAtMs) && reply.lastWakeFiredAtMs >= 0))
+  if (!wakeAgrees || (!reply.supported && (reply.refreshScheduled || reply.processingScheduled))) {
+    throw new TaskScheduleRefused({ reason: "Platform task status disagrees with itself." })
+  }
+  return reply
 }
 
 export effect function receiveTaskScheduleEvent(input: unknown) {
