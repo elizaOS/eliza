@@ -1,0 +1,12 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { normalizeShellNavigateViewPayload } from "../src/events.vibe"
+
+it.effect("blank navigate fields are absent and padded ones read plainly (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    const payload = normalizeShellNavigateViewPayload({ viewId: "  ", viewPath: " /home ", viewLabel: "", action: " open " })
+    assert.isUndefined(payload.viewId)
+    assert.strictEqual(payload.viewPath, "/home")
+    assert.isUndefined(payload.viewLabel)
+    assert.strictEqual(payload.action, "open")
+  })

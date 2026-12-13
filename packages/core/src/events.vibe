@@ -183,14 +183,14 @@ export function normalizeShellNavigateViewPayload(
   )
 
   return {
-    viewId: typeof data.viewId === "string" ? data.viewId : undefined,
-    viewPath: typeof data.viewPath === "string" ? data.viewPath : undefined,
-    viewLabel: typeof data.viewLabel === "string" ? data.viewLabel : undefined,
+    viewId: readNonEmptyString(typeof data.viewId === "string" ? data.viewId.trim() : data.viewId),
+    viewPath: readNonEmptyString(typeof data.viewPath === "string" ? data.viewPath.trim() : data.viewPath),
+    viewLabel: readNonEmptyString(typeof data.viewLabel === "string" ? data.viewLabel.trim() : data.viewLabel),
     viewType: readViewType(data.viewType),
     source: data.source === "agent" || data.source === "user"
       ? data.source
       : undefined,
-    action: typeof data.action === "string" ? data.action : undefined,
+    action: readNonEmptyString(typeof data.action === "string" ? data.action.trim() : data.action),
     subview: readNonEmptyString(data.subview),
     views: views && views.length > 0 ? views : undefined,
     layout: readNonEmptyString(data.layout),
