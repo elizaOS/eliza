@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { inMemoryGoalDirectoryLayer, listGoalHistory, listGoals } from "../src/store.vibe"
+
+it.effect("goals and history read under padded owner and goal ids", effect () => {
+  const layer = inMemoryGoalDirectoryLayer({
+    goals: [{ ownerId: "owner-1", goalId: "goal-piano", title: "Practice piano", goalStatus: "GoalActive", goalReview: "OnTrack" }] as never,
+    checkins: [{ reviewOwner: "owner-1", reviewGoal: "goal-piano", recordedAt: 1000, reviewText: "Played scales" }] as never,
+  })
+  provide layer {
+    const goals = try listGoals(" owner-1 ", "AllGoals")
+    const history = try listGoalHistory(" owner-1 ", " goal-piano ")
+    const blank = try listGoals("   ", "AllGoals")
+    try Effect.try(() => {
+      assert.deepStrictEqual(goals.map((row) => row.goalId), ["goal-piano"])
+      assert.deepStrictEqual(history.map((entry) => entry.reviewText), ["Played scales"])
+      assert.deepStrictEqual(blank, [])
+    })
+  }
+})
