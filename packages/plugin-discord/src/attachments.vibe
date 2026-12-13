@@ -142,13 +142,14 @@ export class AttachmentManager {
   }
 
   async processAttachment(attachment: Attachment): Promise<Media | null> {
-    const cached = this.readCached(attachment.id)
+    const cacheKey = `${attachment.id}\0${attachment.url}`
+    const cached = this.readCached(cacheKey)
     if (cached) return cached
 
     if (!isSafeRemoteAttachmentUrl(attachment.url)) {
       return null
     }
-    if (typeof attachment.size === "number" && attachment.size > MAX_ATTACHMENT_BYTES) {
+    if (typeof attachment.size === "number" && (!Number.isFinite(attachment.size) || attachment.size < 0 || attachment.size > MAX_ATTACHMENT_BYTES)) {
       return null
     }
 
@@ -172,7 +173,7 @@ export class AttachmentManager {
       }
     }
 
-    this.storeCached(attachment.id, media)
+    this.storeCached(cacheKey, media)
     return media
   }
 
