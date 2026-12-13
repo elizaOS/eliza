@@ -152,7 +152,7 @@ export const REPUTATION_FEEDS = [
  * Used to schedule refreshes and reject tampered caches.
  */
 export const plausibleTime = (time, now = Date.now()) =>
-  Number.isFinite(time) && time <= now + 300000;
+  Number.isSafeInteger(time) && time >= 0 && Number.isFinite(now) && time <= now + 300000;
 export function parseThreatDomains(text, minimum = 1000) {
   const domains = new Set();
   let invalid = 0;
