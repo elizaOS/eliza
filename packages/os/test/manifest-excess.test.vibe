@@ -1,6 +1,6 @@
 // spec/os/image/product.md, "Story: Enroll my product's update channel"
 import { assert, it } from "@effect/vitest"
-import { manifestExcessProblem, validateApkReleaseManifest } from "../src/release/manifest.vibe"
+import { manifestExcessProblem, validateApkIndexManifest, validateApkReleaseManifest, validateOsOtaManifest } from "../src/release/manifest.vibe"
 
 it("a manifest carrying an unnamed field is refused and a named one is read (spec/os/image/product.md, 'Story: Enroll my product's update channel')", () => {
     const hex = "a".repeat(64)
@@ -9,4 +9,11 @@ it("a manifest carrying an unnamed field is refused and a named one is read (spe
     assert.isTrue(validateApkReleaseManifest(manifest, policy).ok)
     assert.isFalse(validateApkReleaseManifest({ ...manifest, downgradeAllowed: true }, policy).ok)
     assert.strictEqual(manifestExcessProblem({ schema: 1 }, ["schema"]), undefined)
+    const index = { schema: "eliza-update/index-v1", defaultVariant: "stable", variants: { stable: manifest } }
+    assert.isTrue(validateApkIndexManifest(index, policy).ok)
+    assert.isFalse(validateApkIndexManifest({ ...index, variants: { stable: { ...manifest, downgradeAllowed: true } } }, policy).ok)
+    assert.isFalse(validateApkIndexManifest({ ...index, downgradeAllowed: true }, policy).ok)
+    const ota = { schema: 1, product: "eliza", device: "phone", url: "https://example.com/ota.zip", sha256: hex, sizeBytes: 10, buildFingerprint: "fp", buildTimestamp: 1 }
+    const otaPolicy = { allowedHosts: ["example.com"], product: "eliza", device: "phone" }
+    assert.isFalse(validateOsOtaManifest({ ...ota, downgradeAllowed: true }, otaPolicy).ok)
 })
