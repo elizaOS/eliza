@@ -1,10 +1,13 @@
 // spec/notes/records.md, "A creation the client names is made once, and every record is one bounded note"
 import { assert, it } from "@effect/vitest"
-import { createIn, emptyNotesDocument } from "../src/collection.vibe"
+import { createIn, emptyNotesDocument, noteContentRenders } from "../src/collection.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof createIn, "function")
-    assert.strictEqual(emptyNotesDocument.revision, 0)
+    assert.strictEqual(noteContentRenders("🎉🎉"), true)
+    assert.strictEqual(noteContentRenders("!!!"), true)
+    assert.strictEqual(noteContentRenders("\u200b \n"), false)
+    const created = try createIn(emptyNotesDocument, { content: "🎉🎉" }, "note-1", { ms: 0, iso: "2026-01-01T00:00:00.000Z" })
+    assert.strictEqual(created.value.note.title, "🎉🎉")
   })
 })

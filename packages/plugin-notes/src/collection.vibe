@@ -69,9 +69,13 @@ function wellFormedPrefix(text: string, units: number): string {
   return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut
 }
 
+export function noteContentRenders(text: string): boolean {
+  return text.replace(/[\s\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}]/gu, "") !== ""
+}
+
 effect function contentParts(written: string, allowBlank: boolean): { title: string; body: string }!NotesRefused {
   const content = written.toWellFormed()
-  if (!/[\p{L}\p{N}]/u.test(content) && !allowBlank) throw refused("NOTES_VALIDATION_FAILED", "content must not be empty.")
+  if (!noteContentRenders(content) && !allowBlank) throw refused("NOTES_VALIDATION_FAILED", "content must not be empty.")
   const first = Math.max(0, content.search(/\S/u))
   const newline = content.indexOf("\n", first)
   const title = wellFormedPrefix(newline < 0 ? content : content.slice(0, newline), noteLimits.title)
@@ -82,7 +86,7 @@ effect function contentParts(written: string, allowBlank: boolean): { title: str
 
 effect function checked(written: StickyNote): StickyNote!NotesRefused {
   const note = { ...written, title: written.title.toWellFormed(), body: written.body.toWellFormed() }
-  const authored = /[\p{L}\p{N}]/u.test(note.title + note.body) || /[\p{L}\p{N}]/u.test(authoredNoteText(note.format))
+  const authored = noteContentRenders(note.title + note.body) || noteContentRenders(authoredNoteText(note.format))
   if (!noteRecordAdmitted(note.title.length, note.body.length, authored, true)) {
     throw refused("NOTES_VALIDATION_FAILED", authored ? "The note exceeds its title or body bound." : "Stored note content must not be empty.")
   }
