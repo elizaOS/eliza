@@ -1,0 +1,13 @@
+// spec/clock/alarms.md, "Story: Manage my alarms"
+import { assert, it } from "@effect/vitest"
+import { nextAlarmAt } from "../src/time.vibe"
+
+it.effect("no alarm arms at an hour or on days the clock cannot hold", effect () => {
+  const now = Date.UTC(2026, 0, 1, 12, 0, 0)
+  try Effect.try(() => {
+    assert.strictEqual(nextAlarmAt(24, 0, 0, now, "UTC"), now + 86_400_000)
+    assert.strictEqual(nextAlarmAt(7, 60, 0, now, "UTC"), now + 86_400_000)
+    assert.strictEqual(nextAlarmAt(7, 0, 128, now, "UTC"), now + 86_400_000)
+    assert.strictEqual(nextAlarmAt(13, 0, 0, now, "UTC"), Date.UTC(2026, 0, 1, 13, 0, 0))
+  })
+})
