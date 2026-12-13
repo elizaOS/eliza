@@ -1,0 +1,11 @@
+// spec/agent/schedule/triggers.md, "A run delivers only to the room it started with and succeeds only when its turn completed"
+import { assert, it } from "@effect/vitest"
+import { runError } from "../src/schedule/trigger-delivery.vibe"
+
+it.effect("a blank failure reason reads as unknown (spec/agent/schedule/triggers.md, 'A run delivers only to the room it started with and succeeds only when its turn completed')", () =>
+  effect {
+    assert.strictEqual(runError({ kind: "Turn", turn: "Failed", reason: "  " }), "Prompt automation failed: unknown")
+    assert.strictEqual(runError({ kind: "Turn", turn: "Failed", reason: "boom" }), "Prompt automation failed: boom")
+    assert.strictEqual(runError({ kind: "Turn", turn: "Completed", truncated: "" }), "Trigger reply was not fully delivered")
+    assert.strictEqual(runError({ kind: "Turn", turn: "Completed" }), undefined)
+  })

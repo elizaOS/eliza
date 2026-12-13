@@ -54,8 +54,13 @@ module node {
       case "RoomGone": return "Prompt automation delivery conversation is unavailable"
       case "Turn": {
         const turn = result.turn
-        if (turn !== "Completed") return `Prompt automation ${refusedWord[turn]}: ${result.reason ?? "unknown"}`
-        return result.truncated === undefined ? undefined : `Trigger reply was not fully delivered: ${result.truncated}`
+        if (turn !== "Completed") {
+          const reason = result.reason?.trim()
+          return `Prompt automation ${refusedWord[turn]}: ${reason ? reason : "unknown"}`
+        }
+        if (result.truncated === undefined) return undefined
+        const truncated = result.truncated.trim()
+        return truncated === "" ? "Trigger reply was not fully delivered" : `Trigger reply was not fully delivered: ${truncated}`
       }
     }
   }
