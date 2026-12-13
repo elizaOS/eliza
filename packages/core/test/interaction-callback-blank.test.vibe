@@ -8,4 +8,6 @@ it.effect("a blank reply encodes and decodes as no callback (spec/core/messaging
     assert.strictEqual(encodeReplyCallback("  "), null)
     assert.strictEqual(decodeCallback("ia1:"), null)
     assert.deepStrictEqual(decodeCallback(encodeReplyCallback("yes")), { kind: "reply", value: "yes" })
+    assert.strictEqual(encodeReplyCallback("\u200B"), null)
+    assert.strictEqual(decodeCallback("ia1:\u200B\u202E"), null)
   })

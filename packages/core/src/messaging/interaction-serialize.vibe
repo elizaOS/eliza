@@ -80,7 +80,7 @@ export function encodeReplyCallback(
   value: string,
   options: EncodeReplyCallbackOptions = {},
 ): string | null {
-  if (value.trim() === "") return null
+  if (value.replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/gu, "").trim() === "") return null
   const data = `${PREFIX}${value}`
   const maxBytes = options.maxBytes ?? MAX_CALLBACK_BYTES
   return utf8ByteLength(data) <= maxBytes ? data : null
@@ -99,5 +99,5 @@ export function isInteractionCallback(data: unknown): data is string {
 export function decodeCallback(data: unknown): DecodedCallback | null {
   if (!isInteractionCallback(data)) return null
   const value = data.slice(PREFIX.length)
-  return value.trim() === "" ? null : { kind: "reply", value }
+  return value.replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/gu, "").trim() === "" ? null : { kind: "reply", value }
 }
