@@ -50,7 +50,7 @@ export function findPhoneSpans(text: string): Array<{ value: string; start: numb
       return { value: text.slice(start, end), start, end }
     })
     .filter(({ value, start, end }) =>
-      e164Length(value)
+      e164Length(value.replace(/\s*(?:ext\.?|extension|x)\s*\d{1,6}$/i, ))
       && !cards.some(([from, to]) => start >= from && end <= to)
       && !COORDINATE_KEY_BEFORE.test(text.slice(Math.max(0, start - 48), start))
       && !coordinateDecimal(text, start, end))

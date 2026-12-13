@@ -5,4 +5,5 @@ import { findPhoneSpans } from "../src/security/phone-spans.vibe"
 it("a phone number keeps the extension written after it (spec/core/secretSession.md, 'A map coordinate never becomes a contact reference')", () => {
     assert.deepStrictEqual(findPhoneSpans("call 415-555-0132 ext. 89 today").map((span) => span.value), ["415-555-0132 ext. 89"])
     assert.deepStrictEqual(findPhoneSpans("call 415-555-0132 today").map((span) => span.value), ["415-555-0132"])
+    assert.deepStrictEqual(findPhoneSpans("call +1 415-555-0132 ext. 12345 today").map((span) => span.value), ["+1 415-555-0132 ext. 12345"])
 })
