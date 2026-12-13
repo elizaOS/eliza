@@ -253,6 +253,12 @@ type MediaRegistrationHandler = Parameters<typeof registerProviderModels>[2][num
 type MediaRegistrationParams = Parameters<MediaRegistrationHandler>[1]
 type MediaRegistrationResult = Awaited<ReturnType<MediaRegistrationHandler>>
 
+function spelledOption<T extends string>(value: unknown, allowed: readonly T[]): T | undefined {
+  if (typeof value !== "string") return undefined
+  const normalized = value.trim().toLowerCase() as T
+  return allowed.includes(normalized) ? normalized : undefined
+}
+
 function invokeImageGeneration(
   runtime: IAgentRuntime,
   params: MediaRegistrationParams,
@@ -261,8 +267,8 @@ function invokeImageGeneration(
     prompt: typeof params.prompt === "string" ? params.prompt : "",
     ...(typeof params.count === "number" ? { count: params.count } : {}),
     ...(typeof params.size === "string" ? { size: params.size } : {}),
-    ...(params.quality === "standard" || params.quality === "hd" ? { quality: params.quality } : {}),
-    ...(params.style === "vivid" || params.style === "natural" ? { style: params.style } : {}),
+    ...(spelledOption(params.quality, ["standard", "hd"] as const) !== undefined ? { quality: spelledOption(params.quality, ["standard", "hd"] as const) } : {}),
+    ...(spelledOption(params.style, ["vivid", "natural"] as const) !== undefined ? { style: spelledOption(params.style, ["vivid", "natural"] as const) } : {}),
   }
   return handleImageGeneration(runtime, parsed)
 }
@@ -279,12 +285,12 @@ function invokeImageDescription(
   return handleImageDescription(runtime, parsed)
 }
 
-function isTtsFormat(value: unknown): value is TTSOutputFormat {
-  return value === "mp3" || value === "opus" || value === "aac" || value === "flac" || value === "wav" || value === "pcm"
+function ttsFormatOf(value: unknown): TTSOutputFormat | undefined {
+  return spelledOption(value, ["mp3", "opus", "aac", "flac", "wav", "pcm"] as const)
 }
 
-function isTranscriptionResponseFormat(value: unknown): value is LocalTranscriptionParams["responseFormat"] {
-  return value === "json" || value === "text" || value === "srt" || value === "verbose_json" || value === "vtt"
+function transcriptionResponseFormatOf(value: unknown): LocalTranscriptionParams["responseFormat"] | undefined {
+  return spelledOption(value, ["json", "text", "srt", "verbose_json", "vtt"] as const)
 }
 
 function invokeTranscription(
@@ -294,7 +300,7 @@ function invokeTranscription(
   const common = {
     ...(typeof params.model === "string" ? { model: params.model } : {}),
     ...(typeof params.language === "string" ? { language: params.language } : {}),
-    ...(isTranscriptionResponseFormat(params.responseFormat) ? { responseFormat: params.responseFormat } : {}),
+    ...(transcriptionResponseFormatOf(params.responseFormat) !== undefined ? { responseFormat: transcriptionResponseFormatOf(params.responseFormat) } : {}),
     ...(typeof params.prompt === "string" ? { prompt: params.prompt } : {}),
     ...(typeof params.temperature === "number" ? { temperature: params.temperature } : {}),
     ...(typeof params.mimeType === "string" ? { mimeType: params.mimeType } : {}),
@@ -321,7 +327,7 @@ function invokeTextToSpeech(
     text: typeof params.text === "string" ? params.text : "",
     ...(typeof params.voice === "string" ? { voice: params.voice } : {}),
     ...(typeof params.model === "string" ? { model: params.model } : {}),
-    ...(isTtsFormat(params.format) ? { format: params.format } : {}),
+    ...(ttsFormatOf(params.format) !== undefined ? { format: ttsFormatOf(params.format) } : {}),
     ...(typeof params.instructions === "string" ? { instructions: params.instructions } : {}),
     ...(typeof params.speed === "number" ? { speed: params.speed } : {}),
     ...(params.signal instanceof AbortSignal ? { signal: params.signal } : {}),
