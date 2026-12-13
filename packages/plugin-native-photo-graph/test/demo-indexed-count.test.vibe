@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { PhotoGraphRefused, runPhotoGraphDemoOCR } from "../src/index.vibe"
+
+it.effect("a demo reply counting impossible assets is refused", effect () => {
+  let indexed = -1.5
+  const port = { runDemoOCR: async () => ({ indexed }) }
+  const refused = runPhotoGraphDemoOCR(port as never) catch (error) =>
+    error instanceof PhotoGraphRefused ? "refused" : "unexpected"
+  indexed = 3
+  const done = try runPhotoGraphDemoOCR(port as never)
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(done.indexed, 3)
+  })
+})
