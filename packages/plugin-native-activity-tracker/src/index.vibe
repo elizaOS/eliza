@@ -122,7 +122,7 @@ export effect function parseCollectorLine(line: string, generation: number) {
     mayPublishCollectorLine(current, generation, { tag: "MalformedLine" })
     return Option.none<ActivityObservation>()
   }
-  const value = decoded.value
+  const value = { ...decoded.value, ts: Math.floor(decoded.value.ts) }
   return mayPublishCollectorLine(current, generation, collectorLine(value))
     ? Option.some(value)
     : Option.none<ActivityObservation>()
@@ -154,7 +154,7 @@ export effect function* observeActivity(
     for try (const line of Stream.splitLines(Stream.decodeText(child.stdout))) {
       const decoded = Schema.decodeUnknownOption(CollectorEvent)(line)
       if (Option.isNone(decoded)) continue
-      const value = decoded.value
+      const value = { ...decoded.value, ts: Math.floor(decoded.value.ts) }
       if (mayPublishCollectorLine(state, generation, collectorLine(value))) yield value
     }
     const exitCode: number = try child.exitCode

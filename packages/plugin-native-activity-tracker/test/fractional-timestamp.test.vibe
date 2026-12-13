@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { activityCollectorMachine, parseCollectorLine, startActivityCollector } from "../src/index.vibe"
+
+it.effect("a fractional collector timestamp publishes at its whole instant", effect () => {
+  provide activityCollectorMachine() {
+    const gen = try startActivityCollector("MacCollector", true)
+    const parsed = try parseCollectorLine('{"ts":1714000000000.9,"event":"activate","bundleId":"com.apple.Safari","appName":"Safari"}', gen.generation)
+    try Effect.try(() => {
+      assert.strictEqual(Option.isSome(parsed), true)
+      if (Option.isSome(parsed)) assert.strictEqual(parsed.value.ts, 1714000000000)
+    })
+  }
+})
