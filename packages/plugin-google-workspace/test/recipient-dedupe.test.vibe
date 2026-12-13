@@ -1,0 +1,10 @@
+// spec/googleWorkspace/index.md, "A send goes only to the recipient the owner confirmed"
+import { assert, it } from "@effect/vitest"
+import { confirmedMailRecipient } from "../src/api.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(confirmedMailRecipient("ConfirmedContact", "ana@example.com", [" Ana@Example.com ", "ana@example.com"]), { tag: "ChosenAddress", email: "ana@example.com" })
+    assert.deepStrictEqual(confirmedMailRecipient("ConfirmedContact", "ada@example.com", ["spoof@evil.test"]), { tag: "AddressConflict" })
+  })
+})

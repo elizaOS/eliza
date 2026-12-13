@@ -103,7 +103,8 @@ export function confirmedMailRecipient(
   contactAddress: string,
   exactAddresses: readonly string[],
 ): AddressDecision {
-  return selectRecipient(claim, contactAddress, [...new Set(exactAddresses)])
+  const unique = [...new Set(exactAddresses.filter((address): address is string => typeof address === "string").map((address) => address.trim().toLowerCase()).filter((address) => address !== ""))]
+  return selectRecipient(claim, typeof contactAddress === "string" ? contactAddress.trim().toLowerCase() : contactAddress, unique)
 }
 
 export effect function queryWorkspace(
