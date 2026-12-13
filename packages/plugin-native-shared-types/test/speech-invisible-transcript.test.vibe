@@ -9,10 +9,12 @@ it.effect("regression", effect () => {
       results: [
         [{ transcript: "\u200b\ufeff", confidence: 0.9 }],
         [{ transcript: " hello ", confidence: 0.9 }],
+        [{ transcript: "\u00ad", confidence: 0.9 }],
+        [{ transcript: "a\u200cb", confidence: 0.9 }],
       ],
     }
     for (const entry of event.results) Object.assign(entry, { isFinal: true })
     const changed = changedSpeechResults(event as never)
-    assert.deepStrictEqual(changed.map((segment) => segment.transcript), ["hello"])
+    assert.deepStrictEqual(changed.map((segment) => segment.transcript), ["hello", "a\u200cb"])
   })
 })

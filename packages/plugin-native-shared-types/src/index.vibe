@@ -57,7 +57,7 @@ export function changedSpeechResults(event: SpeechRecognitionResultEvent): Recog
     const entry = results[index]
     if (entry === undefined || entry[0] === undefined) continue
     const segment: RecognitionSegment = {
-      transcript: entry[0].transcript.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, "").trim(),
+      transcript: entry[0].transcript.replace(/[\u00ad\u034f\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff\u{e0001}\u{e0020}-\u{e007f}]/gu, "").trim() === "" ? "" : entry[0].transcript.trim(),
       stability: entry.isFinal ? "FinalSpeech" : "InterimSpeech",
       confidenceMillionths: Math.round(entry[0].confidence * 1000000),
     }
