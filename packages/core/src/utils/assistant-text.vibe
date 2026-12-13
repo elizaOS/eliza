@@ -187,7 +187,17 @@ export function extractAssistantReplyText(input: string): string | null {
     }
 
     for (const candidate of candidates) {
-      const parsed = tryParseObject(candidate)
+      let parsed = tryParseObject(candidate)
+      if (!parsed && candidate.startsWith("[")) {
+        try {
+          const listed: unknown = JSON.parse(candidate)
+          if (Array.isArray(listed) && listed.length === 1 && listed[0] && typeof listed[0] === "object" && !Array.isArray(listed[0])) {
+            parsed = listed[0] as Record<string, unknown>
+          }
+        } catch {
+          parsed = null
+        }
+      }
       if (!parsed || !isResponseHandlerPayload(parsed)) continue
       const replyText = parsed.replyText.trim()
       if (!replyText) return null
