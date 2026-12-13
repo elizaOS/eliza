@@ -18,7 +18,7 @@ module node {
 
   /** @throws {never} */
   export function nextDate(date: string, days: number): string {
-    if (!Number.isSafeInteger(days) || !matchesCalendarDay(Date.parse(`${date}T12:00:00Z`), date)) return date
+    if (!Number.isSafeInteger(days) || !matchesCalendarDay(Date.parse(`${date}T12:00:00Z`), date)) throw new RangeError(`not a calendar date: ${date}`)
     return civilDate(Date.parse(`${date}T12:00:00Z`) + days * 86_400_000, "UTC")
   }
 
@@ -148,9 +148,7 @@ module node {
 const clockText = /^([01]?\d|2[0-3]):([0-5]\d)$/u
 
 export function minuteOf(text: string): number | undefined {
-  const trimmed = text.trim()
-  if (trimmed === "24:00") return 0
-  const clock = clockText.exec(trimmed)
+  const clock = clockText.exec(text.trim())
   return clock === null ? undefined : Number(clock[1]) * 60 + Number(clock[2])
 }
 
