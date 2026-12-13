@@ -21,7 +21,7 @@ import { isPlainObject } from "../utils/type-guards.vibe"
 export function isUnavailableLocalModel(error: unknown): boolean {
   if (typeof error !== "object" || error === null) return false
   const code = "code" in error && typeof error.code === "string" ? error.code.trim().toUpperCase() : ""
-  const reason = "reason" in error && typeof error.reason === "string" ? error.reason.trim().toLowerCase() : ""
+  const reason = "reason" in error && typeof error.reason === "string" ? error.reason.trim().toLowerCase().replace(/-/gu, "_") : ""
   return code === "LOCAL_INFERENCE_UNAVAILABLE" && (reason === "backend_unavailable" || reason === "capability_unavailable")
 }
 
