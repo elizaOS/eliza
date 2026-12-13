@@ -1,0 +1,15 @@
+// spec/os/android/files/storage.md, "A row answers copied, moved or trashed only for an admitted row whose own write was acknowledged"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { filesClient } from "../src/bridges/files.vibe"
+
+it.effect("a category counting fewer bytes than its entries is refused (spec/os/android/files/storage.md, 'A row answers copied, moved or trashed only for an admitted row whose own write was acknowledged')", () =>
+  effect {
+    const entry = (path: string) => ({ path, name: path, directory: false, mimeType: "text/plain", size: 10, modified: 1 })
+    const clientOf = (reply: unknown) => filesClient({ storageCategory: async () => reply } as never)
+    const ok = try promise(() => clientOf({ status: "ready", entries: [entry("a")], count: 1, bytes: 10, folders: [] }).storageCategory({ category: "documents" } as never))
+    assert.strictEqual(ok.bytes, 10)
+    const short = try flip(tryPromise(() => clientOf({ status: "ready", entries: [entry("a"), entry("b")], count: 2, bytes: 5, folders: [] }).storageCategory({ category: "documents" } as never)))
+    const emptyFolder = try flip(tryPromise(() => clientOf({ status: "ready", entries: [], count: 0, bytes: 0, folders: [{ folder: "Docs", count: 0, latest: entry("Docs/a") }] }).storageCategory({ category: "documents" } as never)))
+    assert.deepStrictEqual([short.cause instanceof MalformedReply, emptyFolder.cause instanceof MalformedReply], [true, true])
+  })
