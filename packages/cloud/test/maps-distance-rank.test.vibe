@@ -1,0 +1,11 @@
+// spec/cloud/services/maps.md, "A search ranked by distance needs a point to measure from"
+import { assert, it } from "@effect/vitest"
+import { PlacesSearchRequest } from "../src/services/maps.schema.ts"
+
+it.effect("a distance-ranked search without a point is refused (spec/cloud/services/maps.md, 'A search ranked by distance needs a point to measure from')", () =>
+  effect {
+    const decode = Schema.decodeUnknownOption(PlacesSearchRequest, { onExcessProperty: "error" })
+    assert.strictEqual(decode({ query: "coffee" })._tag, "Some")
+    assert.strictEqual(decode({ query: "coffee", rank: "distance" })._tag, "None")
+    assert.strictEqual(decode({ query: "coffee", rank: "distance", near: { latitude: 1, longitude: 2 } })._tag, "Some")
+  })

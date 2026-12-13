@@ -44,7 +44,10 @@ export const TextSearchRequest = Schema.Struct({
 });
 export type TextSearchRequest = typeof TextSearchRequest.Type;
 
-export const PlacesSearchRequest = Schema.Struct({ ...TextSearchRequest.fields, rank: Schema.optionalKey(Schema.Literal("distance")) });
+export const PlacesSearchRequest = Schema.Struct({ ...TextSearchRequest.fields, rank: Schema.optionalKey(Schema.Literal("distance")) }).check(
+  Schema.makeFilter((request: { readonly rank?: "distance"; readonly near?: unknown }) =>
+    request.rank === undefined || request.near !== undefined),
+);
 export type PlacesSearchRequest = typeof PlacesSearchRequest.Type;
 
 export const ReverseRequest = Schema.Struct({
