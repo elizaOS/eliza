@@ -7,4 +7,5 @@ it("a family naming a type twice or not at all is refused and a named family sta
     assert.isTrue(familyRegistrationProblem({ name: "browser", types: ["open_view", "open_view"], forms: [] } as never) !== undefined)
     assert.isTrue(familyRegistrationProblem({ name: "browser", types: [], forms: [] } as never) !== undefined)
     assert.isTrue(familyRegistrationProblem({ name: "browser", types: ["open_view"], forms: [{ types: ["open_view", "open_view"] }] } as never) !== undefined)
+    assert.isTrue(familyRegistrationProblem({ name: "browser", types: ["open_view"], forms: [{ types: [] }] } as never) !== undefined)
 })

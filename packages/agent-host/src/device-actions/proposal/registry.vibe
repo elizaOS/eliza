@@ -10,7 +10,7 @@ export {
   type ProposalForm, type ProposalGrounding, type ProposalText, type ReadContinuation, type SwappedValue,
 } from "./family.vibe"
 
-export error FamilyConflict { family: string; type: string }
+export error FamilyConflict { family: string; type: string; problem?: string }
 
 const registries = new WeakMap<IAgentRuntime, Map<DeviceOperationType, DeviceProposalFamily>>()
 
@@ -25,13 +25,14 @@ function registryOf(runtime: IAgentRuntime): Map<DeviceOperationType, DeviceProp
 export function familyRegistrationProblem(family: DeviceProposalFamily): string | undefined {
   if (family.types.length === 0) return "the family names no operation type"
   if (new Set(family.types).size !== family.types.length) return "the family names an operation type twice"
+  if (family.forms.some((form) => form.types.length === 0)) return "a form names no operation type"
   if (family.forms.some((form) => new Set(form.types).size !== form.types.length)) return "a form names an operation type twice"
   return undefined
 }
 
 export effect function registerDeviceProposalFamily(runtime: IAgentRuntime, family: DeviceProposalFamily): void!FamilyConflict {
   const problem = familyRegistrationProblem(family)
-  if (problem !== undefined) throw new FamilyConflict({ family: family.name, type: family.types[0] ?? "" })
+  if (problem !== undefined) throw new FamilyConflict({ family: family.name, type: family.types[0] ?? "", problem })
   const registry = registryOf(runtime)
   const claimed = family.types.find((type) => { const owner = registry.get(type); return owner !== undefined && owner !== family })
   const foreign = family.forms.flatMap(({ types }) => types).find((type) => !family.types.includes(type))
