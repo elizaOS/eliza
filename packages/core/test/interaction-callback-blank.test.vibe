@@ -1,0 +1,11 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { decodeCallback, encodeReplyCallback } from "../src/messaging/interaction-serialize.vibe"
+
+it.effect("a blank reply encodes and decodes as no callback (spec/core/messaging.md, 'Story: Dispatch through a selected connector account')", () =>
+  effect {
+    assert.strictEqual(encodeReplyCallback(""), null)
+    assert.strictEqual(encodeReplyCallback("  "), null)
+    assert.strictEqual(decodeCallback("ia1:"), null)
+    assert.deepStrictEqual(decodeCallback(encodeReplyCallback("yes")), { kind: "reply", value: "yes" })
+  })
