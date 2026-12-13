@@ -1,0 +1,14 @@
+// spec/files/screen/shared.md, "A file has a number, a name, a revision that changes whenever the file does, a kind, its size, and the storage volume it is on"
+import { assert, it } from "@effect/vitest"
+import { itemKindOf, pictureFitsMessage, previewKindOf, previewsInFiles } from "../src/screen/items.vibe"
+
+it.effect("a file is kinded by its mime type past case, padding, and parameters", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(itemKindOf({ directory: false, mimeType: " Image/PNG; charset=binary " }), "Image")
+    assert.strictEqual(itemKindOf({ directory: false, mimeType: " Application/PDF " }), "Pdf")
+    assert.strictEqual(previewKindOf(" IMAGE/JPEG "), "Photo")
+    assert.strictEqual(previewsInFiles(" Text/Plain; charset=utf-8 "), true)
+    assert.strictEqual(pictureFitsMessage({ mimeType: " Image/PNG ", bytes: 100 }), true)
+    assert.strictEqual(itemKindOf({ directory: false, mimeType: "application/octet-stream" }), "Other")
+  })
+})
