@@ -69,9 +69,24 @@ function windowFromQuery(query: ReadonlyMap<string, string>): HealthWindow | und
   return validHealthWindow(window) ? window : undefined
 }
 
-function parseKinds(raw: string | undefined): readonly ObservationKind[] | undefined {
-  if (raw === undefined || raw.trim() === "" || raw.trim().toLowerCase() === "all") return allKinds
-  const matched = Object.hasOwn(kindAliases, raw.trim()) ? kindAliases[raw.trim()] : undefined
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name no health kind: trim() alone let a
+// kind made only of them refuse as invalid instead of reading as
+// unset like an empty one. Only an all-blank value reads as unset; a
+// visible value is returned unmutated apart from trimming the ends.
+function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+export function parseKinds(raw: string | undefined): readonly ObservationKind[] | undefined {
+  const kind = visibleText(raw)
+  if (kind === undefined || kind.toLowerCase() === "all") return allKinds
+  const matched = Object.hasOwn(kindAliases, kind) ? kindAliases[kind] : undefined
   return matched === undefined ? undefined : [matched]
 }
 

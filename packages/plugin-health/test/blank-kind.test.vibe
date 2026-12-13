@@ -1,0 +1,12 @@
+// spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"
+import { assert, it } from "@effect/vitest"
+import { parseKinds } from "../src/routes.vibe"
+
+it.effect('a blank-rendering health kind reads as unset (spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range")', effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(parseKinds("\u200b"), ["SleepInterval", "ScreenInterval", "ActivityInterval"])
+    assert.deepStrictEqual(parseKinds("\u2800"), ["SleepInterval", "ScreenInterval", "ActivityInterval"])
+    assert.deepStrictEqual(parseKinds(" sleep "), ["SleepInterval"])
+    assert.strictEqual(parseKinds("bogus"), undefined)
+  })
+})
