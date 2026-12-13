@@ -1,0 +1,18 @@
+// spec/blocker/index.md, "Observations and expiry callbacks only affect the matching generation"
+import { assert, it } from "@effect/vitest"
+import { createNativeFocusBackend } from "../src/focus.vibe"
+
+it.effect("a blocked website matches past its letter case", effect () => {
+  const website = {
+    getStatus: async () => ({ active: true, blockedWebsites: ["Example.COM"] }),
+    stopBlock: async () => ({ success: true }),
+  }
+  const backend = createNativeFocusBackend({} as never, website as never)
+  const block = { blockKind: "WebsiteBlock", targets: ["example.com"] }
+  const read = try backend.read(block as never)
+  const cleared = try backend.clear(block as never)
+  try Effect.try(() => {
+    assert.strictEqual(read, true)
+    assert.strictEqual(cleared, true)
+  })
+})
