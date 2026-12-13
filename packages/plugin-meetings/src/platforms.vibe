@@ -1451,11 +1451,13 @@ export const zoomAuthRequiredTexts: readonly string[] = [
 ]
 
 export function isZoomWaitingRoomText(bodyText: string): boolean {
-  return zoomWaitingRoomTexts.some((t) => bodyText.includes(t))
+  const lower = bodyText.toLowerCase()
+  return zoomWaitingRoomTexts.some((t) => lower.includes(t.toLowerCase()))
 }
 
 export function isZoomRemovalText(bodyText: string): boolean {
-  return zoomRemovalTexts.some((t) => bodyText.includes(t))
+  const lower = bodyText.toLowerCase()
+  return zoomRemovalTexts.some((t) => lower.includes(t.toLowerCase()))
 }
 
 export function isZoomAuthRequiredText(bodyText: string): boolean {
@@ -1480,14 +1482,18 @@ export function classifyZoomPage(snapshot: ZoomPageSnapshot): ZoomPageState {
 }
 
 const ZOOM_AUDIO_INIT_URL_PATTERNS = [/\/wc\/\d+\/join/, /\/wc\/\d+\/start/, /\/wc-loading\//, /\/wc\/\d+\/videomeeting/]
-const ZOOM_DOMAIN_RE = /zoom\.(us|com|eu|com\.cn|com\.br|com\.au|de|fr|jp|ca|co\.uk)\b/
+const ZOOM_DOMAIN_RE = /(?:^|\.)zoom\.(?:us|com|eu|com\.cn|com\.br|com\.au|de|fr|jp|ca|co\.uk)$/
 
 export function isZoomAudioInitUrl(url: string): boolean {
   return ZOOM_AUDIO_INIT_URL_PATTERNS.some((pattern) => pattern.test(url))
 }
 
 export function isZoomDomainUrl(url: string): boolean {
-  return ZOOM_DOMAIN_RE.test(url)
+  try {
+    return ZOOM_DOMAIN_RE.test(new URL(url).hostname.toLowerCase().replace(/\.+$/, ""))
+  } catch {
+    return false
+  }
 }
 
 export interface NullSink {

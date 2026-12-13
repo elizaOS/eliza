@@ -1,0 +1,14 @@
+// spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"
+import { assert, it } from "@effect/vitest"
+import { isZoomDomainUrl, isZoomRemovalText, isZoomWaitingRoomText } from "../src/platforms.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(isZoomWaitingRoomText("PLEASE WAIT, THE MEETING HOST WILL LET YOU IN SOON."), true)
+    assert.strictEqual(isZoomRemovalText("you have been REMOVED from the meeting"), true)
+    assert.strictEqual(isZoomDomainUrl("https://ZOOM.US/j/123"), true)
+    assert.strictEqual(isZoomDomainUrl("https://us02web.zoom.us/j/123"), true)
+    assert.strictEqual(isZoomDomainUrl("https://notzoom.us.evil.com/j/123"), false)
+    assert.strictEqual(isZoomDomainUrl("https://zoom.us.evil.com/j/123"), false)
+  })
+})
