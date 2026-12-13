@@ -222,12 +222,19 @@ export function toolRecordOf(steps: readonly PlannedStep[], transcript?: readonl
 }
 
 export function estimateChatMessagesTokens(messages: readonly ChatMessage[]): number {
+  const written = (value: unknown): number => {
+    try {
+      return JSON.stringify(value)?.length ?? 0
+    } catch {
+      return 0
+    }
+  }
   let chars = 0
   for (const message of messages) {
     if (typeof message.content === "string") chars += message.content.length
-    else if (Array.isArray(message.content)) chars += JSON.stringify(message.content).length
+    else if (Array.isArray(message.content)) chars += written(message.content)
     if ("toolCalls" in message && Array.isArray(message.toolCalls)) {
-      chars += JSON.stringify(message.toolCalls).length
+      chars += written(message.toolCalls)
     }
   }
   return Math.ceil(chars / 4)
