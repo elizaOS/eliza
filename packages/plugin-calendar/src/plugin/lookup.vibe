@@ -32,20 +32,17 @@ function askedWords(query: string, norm: (s: string) => string): readonly string
   return meaningful.length > 0 ? meaningful : all
 }
 
-function coverage(event: CalendarEvent, asked: readonly string[], whole: string, norm: (s: string) => string): { readonly found: number; readonly titleFound: number } {
-  const every = Math.max(asked.length, 1)
-  const wholeIn = (field: string) => whole !== "" && norm(field).includes(whole)
-  if (wholeIn(event.title)) return { found: every, titleFound: every }
+function coverage(event: CalendarEvent, asked: readonly string[], norm: (s: string) => string): { readonly found: number; readonly titleFound: number } {
   const fields = fieldsOf(event)
   return {
-    found: fields.some(wholeIn) ? every : asked.filter((word) => fields.some((field) => holds(field, word, norm))).length,
+    found: asked.filter((word) => fields.some((field) => holds(field, word, norm))).length,
     titleFound: asked.filter((word) => holds(event.title, word, norm)).length,
   }
 }
 
 function matchWith(events: readonly CalendarEvent[], query: string, norm: (s: string) => string): CalendarEvent[] {
   const asked = askedWords(query, norm)
-  const scored = events.map((event) => ({ event, ...coverage(event, asked, norm(query), norm) }))
+  const scored = events.map((event) => ({ event, ...coverage(event, asked, norm) }))
   const bestFound = Math.max(0, ...scored.map((row) => row.found))
   const bestTitle = Math.max(0, ...scored.filter((row) => row.found === bestFound).map((row) => row.titleFound))
   return scored.filter((row) => lookupKeeps(row.found, row.titleFound, bestFound, bestTitle)).map((row) => row.event)
@@ -60,7 +57,7 @@ export function lookupMatches(events: readonly CalendarEvent[], query: string): 
 
 function tripMarksWith(events: readonly CalendarEvent[], place: string, norm: (s: string) => string): CalendarEvent[] {
   const asked = askedWords(place, norm)
-  return events.filter((event) => coverage(event, asked, norm(place), norm).found > 0)
+  return events.filter((event) => coverage(event, asked, norm).found > 0)
 }
 
 export function tripEvents(events: readonly CalendarEvent[], place: string): CalendarEvent[] {
