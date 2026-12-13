@@ -1,0 +1,11 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists exactly as I left them"
+import { assert, it } from "@effect/vitest"
+import { refusalReason } from "../src/client.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(refusalReason(409, " Reminder_Id_Exists "), "exists")
+    assert.strictEqual(refusalReason(409, "reminder_id_exists"), "exists")
+    assert.strictEqual(refusalReason(409, "something_else"), "stale")
+  })
+})
