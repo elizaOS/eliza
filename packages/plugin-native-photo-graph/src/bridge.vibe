@@ -229,7 +229,10 @@ export effect function armManagedPhotoGraphGeofences(port: PhotoGraphPlugin = Ph
 }
 
 export effect function askPhotoGraph(question: string, port: PhotoGraphPlugin = PhotoGraph) {
-  const trimmed = question.trim()
+  const trimmed = [...question].map((character) => {
+    const code = character.charCodeAt(0)
+    return code < 32 || code === 127 ? " " : character
+  }).join("").replace(/\s+/gu, " ").trim()
   if (trimmed === "") {
     throw new PhotoGraphRefused({ reason: "Provide a non-empty question for the Photo Graph." })
   }
