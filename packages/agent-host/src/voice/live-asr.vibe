@@ -75,6 +75,11 @@ const decodeBody = Schema.decodeUnknownOption(Schema.Struct({
 
 const refused = (status: number, error: string, code?: string): Answer => ({ status, body: { error, ...(code === undefined ? {} : { code }) } })
 
+export function liveSessionIdProblem(sessionId: string): string | undefined {
+  if (sessionId.length === 0 || sessionId.length > maxSessionIdCharacters) return "sessionId must be a non-empty string of at most 128 characters"
+  return /[\s\u0000-\u001f\u007f]/.test(sessionId) ? "sessionId must be one plain identifier" : undefined
+}
+
 function pcmOf(frame: Frame): Uint8Array | string {
   if (frame.channels !== 1) return `expected mono (channels=1); got channels=${frame.channels}`
   if (frame.sampleRate !== sampleRate) return `expected ${sampleRate} Hz; got ${frame.sampleRate} Hz`
@@ -235,7 +240,7 @@ export function liveAsrRoutes(runtime: AgentRuntime, now: () => number = Date.no
         const input = Option.getOrUndefined(decodeBody(body))
         if (input === undefined) return refused(400, "The body must be {sessionId, roomId?, frames?, vad?, close?, soFar?}")
         const sessionId = input.sessionId.trim()
-        if (!sessionId || sessionId.length > maxSessionIdCharacters) return refused(400, "sessionId must be a non-empty string of at most 128 characters")
+        if (liveSessionIdProblem(sessionId) !== undefined) return refused(400, "sessionId must be a non-empty plain identifier of at most 128 characters")
         const pcm: Uint8Array[] = []
         for (const frame of input.frames ?? []) {
           const bytes = pcmOf(frame)

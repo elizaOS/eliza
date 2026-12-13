@@ -1,0 +1,10 @@
+// spec/agent/voice/clientAudio.md, "Story: Have my words recognised on this device while I speak"
+import { assert, it } from "@effect/vitest"
+import { liveSessionIdProblem } from "../src/voice/live-asr.vibe"
+
+it("a control-bearing or spaced session id is refused and a plain id is heard (spec/agent/voice/clientAudio.md, 'Story: Have my words recognised on this device while I speak')", () => {
+    assert.strictEqual(liveSessionIdProblem("session-1"), undefined)
+    assert.isTrue(liveSessionIdProblem("a b") !== undefined)
+    assert.isTrue(liveSessionIdProblem("a\u0000b") !== undefined)
+    assert.isTrue(liveSessionIdProblem("") !== undefined)
+})
