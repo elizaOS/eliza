@@ -12,5 +12,8 @@ it.effect("a lane branch is named as git can hold it", effect () => {
     assert.strictEqual(sanitizeLaneBranchName("a..b"), "a.b")
     assert.strictEqual(sanitizeLaneBranchName("a//b"), "a/b")
     assert.strictEqual(sanitizeLaneBranchName("a/.b"), "a/b")
+    assert.strictEqual(sanitizeLaneBranchName("a/b.lock/c"), "a/b/c")
+    assert.strictEqual(sanitizeLaneBranchName("/abc"), "abc")
+    assert.strictEqual(sanitizeLaneBranchName("feature.lock."), "feature")
   })
 })
