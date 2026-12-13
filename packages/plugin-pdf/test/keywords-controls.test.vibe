@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeMetadata } from "../src/index.vibe"
+
+it.effect("control characters are kept out of keywords metadata", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(normalizeMetadata({ info: { Keywords: "alpha\u0000, beta\u0007" } }).keywords, "alpha, beta")
+    assert.strictEqual(normalizeMetadata({ info: { Keywords: "\u0000\u0007" } }).keywords, undefined)
+  })
+})
