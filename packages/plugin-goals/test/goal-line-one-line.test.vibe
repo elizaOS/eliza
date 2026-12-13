@@ -1,9 +1,16 @@
 // spec/goals/index.md, "Story: Review my goals and check-in history"
 import { assert, it } from "@effect/vitest"
-import { createGoalsPlugin } from "../src/index.vibe"
+import { createGoalsPlugin, formatGoalLine, formatHistoryLine } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
+    const line = formatGoalLine({ title: "Run\nfast", goalId: "g1", goalStatus: "GoalActive", goalReview: "Review\nIdle" } as never)
+    assert.strictEqual(line.includes("\n"), false)
+    assert.isTrue(line.includes("Run fast"))
+    const history = formatHistoryLine({ recordedAt: "2026-01-01", reviewText: "felt\u2028good\ntoday" } as never)
+    assert.strictEqual(history.includes("\n"), false)
+    assert.strictEqual(history.includes("\u2028"), false)
+    assert.isTrue(history.includes("felt good today"))
     assert.strictEqual(typeof createGoalsPlugin, "function")
   })
 })

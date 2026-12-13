@@ -77,11 +77,11 @@ function oneLine(value: string): string {
   return value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/gu, " ").replace(/\s+/gu, " ").trim()
 }
 
-function formatGoalLine(row: GoalViewRow): string {
-  return `- "${oneLine(row.title)}" [${oneLine(row.goalId)}] (${formatStatus(row.goalStatus)}, ${row.goalReview})`
+export function formatGoalLine(row: GoalViewRow): string {
+  return `- "${oneLine(row.title)}" [${oneLine(row.goalId)}] (${formatStatus(row.goalStatus)}, ${oneLine(String(row.goalReview))})`
 }
 
-function formatHistoryLine(entry: GoalReviewEntry): string {
+export function formatHistoryLine(entry: GoalReviewEntry): string {
   return `- [${oneLine(entry.recordedAt)}] ${oneLine(entry.reviewText)}`
 }
 
