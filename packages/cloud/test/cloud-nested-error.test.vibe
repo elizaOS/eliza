@@ -8,4 +8,7 @@ it.effect("a refusal nested in an error object keeps its code (spec/cloud/client
     const plain = try promise(() => readCloudError(answer(JSON.stringify({ error: "rate_limited", retryAt: 61000 })) as never, 1000))
     const nested = try promise(() => readCloudError(answer(JSON.stringify({ error: { code: "rate_limited", retryAt: 61000 } })) as never, 1000))
     assert.deepStrictEqual(nested.failure, plain.failure)
+    const padded = try promise(() => readCloudError(answer(JSON.stringify({ error: { code: " Rate_Limited ", reason: "grant_required", retryAt: 61000 }, reason: "bogus", retryAt: "soon" })) as never, 1000))
+    const stated = try promise(() => readCloudError(answer(JSON.stringify({ error: "rate_limited", reason: "grant_required", retryAt: 61000 })) as never, 1000))
+    assert.deepStrictEqual(padded.failure, stated.failure)
   })

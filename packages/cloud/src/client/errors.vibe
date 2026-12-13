@@ -63,16 +63,17 @@ function refusalOf(text: string): RefusalRead | undefined {
     : typeof nested?.code === "string" ? nested.code
     : typeof nested?.error === "string" ? nested.error : undefined
   if (wire === undefined) return undefined
-  const code = codeOfWire.get(wire)
+  const wireNameOf = (value: unknown) => typeof value === "string" ? value.trim().toLowerCase().replace(/[\s-]+/g, "_") : undefined
+  const code = codeOfWire.get(wireNameOf(wire) ?? "")
   if (code === undefined) return undefined
-  const field = (name: string) => name in body ? (body as Record<string, unknown>)[name] : nested?.[name]
-  const reasonValue = field("reason")
-  const reason = typeof reasonValue === "string" ? reasonOfWire.get(reasonValue) ?? "NoReason" : "NoReason"
+  const top = body as Record<string, unknown>
+  const reason = [top.reason, nested?.reason].map((value) => reasonOfWire.get(wireNameOf(value) ?? "")).find((value) => value !== undefined) ?? "NoReason"
+  const timeField = (name: string) => timeOf(top[name]) || timeOf(nested?.[name])
   return {
     code,
     reason,
-    retryAt: timeOf(field("retryAt")),
-    resetsAt: timeOf(field("resetsAt"))
+    retryAt: timeField("retryAt"),
+    resetsAt: timeField("resetsAt")
   }
 }
 
