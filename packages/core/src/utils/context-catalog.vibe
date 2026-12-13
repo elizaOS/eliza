@@ -216,9 +216,17 @@ const PROVIDER_CONTEXT_MAP: Record<string, AgentContext[]> = {
 function normalizeContexts(
   contexts: AgentContext[] | undefined,
 ): AgentContext[] {
-  return Array.isArray(contexts)
-    ? contexts.filter((context): context is AgentContext => Boolean(context))
-    : []
+  if (!Array.isArray(contexts)) return []
+  const seen = new Set<string>()
+  const normalized: AgentContext[] = []
+  for (const context of contexts) {
+    if (typeof context !== "string") continue
+    const name = context.trim().toLowerCase()
+    if (name === "" || seen.has(name)) continue
+    seen.add(name)
+    normalized.push(name as AgentContext)
+  }
+  return normalized
 }
 
 export function resolveActionContexts(action: Action): AgentContext[] {
@@ -228,18 +236,26 @@ export function resolveActionContexts(action: Action): AgentContext[] {
   }
 
   return (
-    LEGACY_ACTION_CONTEXT_FALLBACK[action.name.toUpperCase()] ?? ["general"]
+    LEGACY_ACTION_CONTEXT_FALLBACK[action.name.trim().toUpperCase()] ?? ["general"]
   )
 }
 
 export function lookupProviderCatalogContexts(
   name: string,
 ): AgentContext[] | undefined {
-  return (
-    PROVIDER_CONTEXT_MAP[name]
-      ?? PROVIDER_CONTEXT_MAP[name.toLowerCase()]
-      ?? PROVIDER_CONTEXT_MAP[name.toUpperCase()]
+  const trimmed = name.trim()
+  const direct = Object.hasOwn(PROVIDER_CONTEXT_MAP, trimmed)
+    ? PROVIDER_CONTEXT_MAP[trimmed]
+    : Object.hasOwn(PROVIDER_CONTEXT_MAP, trimmed.toLowerCase())
+      ? PROVIDER_CONTEXT_MAP[trimmed.toLowerCase()]
+      : Object.hasOwn(PROVIDER_CONTEXT_MAP, trimmed.toUpperCase())
+        ? PROVIDER_CONTEXT_MAP[trimmed.toUpperCase()]
+        : undefined
+  if (direct !== undefined) return direct
+  const key = Object.keys(PROVIDER_CONTEXT_MAP).find(
+    (candidate) => candidate.toLowerCase() === trimmed.toLowerCase(),
   )
+  return key === undefined ? undefined : PROVIDER_CONTEXT_MAP[key]
 }
 
 export function resolveProviderContexts(

@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { resolveActionContexts, resolveProviderContexts } from "../src/utils/context-catalog.vibe"
+
+it.effect("declared contexts are trimmed, folded and listed once (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.deepStrictEqual(resolveActionContexts({ name: "HELP", contexts: [" Finance ", "finance", " "] } as never), ["finance"])
+    assert.deepStrictEqual(resolveActionContexts({ name: " configure " } as never), ["general", "settings"])
+    assert.deepStrictEqual(resolveProviderContexts({ name: " RecentMessages " } as never), ["general"])
+    assert.deepStrictEqual(resolveProviderContexts({ name: "facts", contexts: [" Documents ", "documents"] } as never), ["documents"])
+  })
