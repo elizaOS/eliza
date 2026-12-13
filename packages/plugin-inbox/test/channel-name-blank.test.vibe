@@ -1,0 +1,10 @@
+// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+import { assert, it } from "@effect/vitest"
+import { resolveChannelName } from "../src/inbox/deep-links.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(resolveChannelName("discord", "\u200b", "Ana"), "Ana (discord)")
+    assert.strictEqual(resolveChannelName("discord", " general "), "general")
+  })
+})

@@ -117,7 +117,8 @@ export function buildDeepLink(args: {
 }
 
 export function resolveChannelName(source: string, roomName?: string, senderName?: string): string {
-  if (roomName) return roomName
-  if (senderName) return `${senderName} (${source})`
+  const renders = (value: string | undefined): value is string => value !== undefined && /[\p{L}\p{N}]/u.test(value)
+  if (renders(roomName)) return roomName.trim()
+  if (renders(senderName)) return `${senderName.trim()} (${source})`
   return source
 }
