@@ -1,9 +1,11 @@
 // spec/blocker/index.md, "Story: Block distractions for a chosen interval"
 import { assert, it } from "@effect/vitest"
-import { createBlockerActions } from "../src/plugin.vibe"
+import { createBlockerActions, describeBlock } from "../src/plugin.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(typeof createBlockerActions, "function")
+    const line = describeBlock("focus", { phase: "Blocking", targets: ["a\nb", "\u0001\u0002", "example.com"], generation: 3 } as never)
+    assert.strictEqual(line, "- focus: active (a b, example.com, generation 3)")
   })
 })

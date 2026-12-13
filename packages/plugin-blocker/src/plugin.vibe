@@ -37,8 +37,8 @@ function resolveOwnerId(runtime: IAgentRuntime, message: Memory): { readonly own
   return { ownerId: resolved }
 }
 
-function describeBlock(label: string, block: FocusBlock): string {
-  const targets = block.targets.map((target) => target.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/gu, " ").replace(/\s+/gu, " ").trim()).join(", ")
+export function describeBlock(label: string, block: FocusBlock): string {
+  const targets = block.targets.map((target) => target.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/gu, " ").replace(/\s+/gu, " ").trim()).filter((target) => target !== "").join(", ")
   if (block.phase === "Blocking") {
     return `- ${label}: active (${targets}, generation ${block.generation})`
   }
