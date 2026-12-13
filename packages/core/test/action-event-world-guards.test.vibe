@@ -1,0 +1,200 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"; spec/core/execution.md, "Callbacks wait for a valid admitted result"
+import { assert, it } from "@effect/vitest"
+import { resolveActionEventWorldId } from "../src/runtime/action-event-world.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+const AGENT_ID = "11111111-1111-4111-8111-111111111111" as UUID
+const ROOM_ID = "22222222-2222-4222-8222-222222222222" as UUID
+const WORLD_ID = "33333333-3333-4333-8333-333333333333" as UUID
+
+interface ReportedFailure {
+  scope: string
+  code: string | undefined
+  roomId: unknown
+}
+
+module actionWorldMocks {
+  import { isElizaError } from "../src/errors.vibe"
+  import type { UUID } from "../src/types/primitives.vibe"
+  import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+  export interface WorldRuntimeConfig {
+    agentId: UUID
+    room?: unknown
+    getRoomError?: Error
+    omitReportError?: boolean
+    onGetRoom?: (roomId: unknown) => void
+    onReport?: (entry: { scope: string; code: string | undefined; roomId: unknown }) => void
+  }
+
+  /** @throws {never} */
+  export function makeActionWorldRuntime(
+    config: WorldRuntimeConfig,
+  ): Pick<IAgentRuntime, "agentId" | "getRoom" | "reportError"> {
+    return ({
+      agentId: config.agentId,
+      getRoom: async (roomId: UUID) => {
+        config.onGetRoom?.(roomId)
+        if (config.getRoomError) throw config.getRoomError
+        return config.room
+      },
+      reportError: config.omitReportError
+        ? undefined
+        : (scope: string, error: unknown) => {
+            const code = isElizaError(error) ? error.code : undefined
+            const roomId = isElizaError(error) ? error.context?.roomId : undefined
+            config.onReport?.({ scope, code, roomId })
+          },
+    } as unknown) as Pick<IAgentRuntime, "agentId" | "getRoom" | "reportError">
+  }
+}
+import { makeActionWorldRuntime } from actionWorldMocks
+
+it.effect(
+  'resolveActionEventWorldId ignores whitespace or non-string message.worldId and falls through to room lookup (spec/core/execution.md, "Story: Settle an action before publishing its callback"; spec/core/execution.md, "Callbacks wait for a valid admitted result")',
+  () => effect {
+    const queriedRooms: unknown[] = []
+    const reports: ReportedFailure[] = []
+    const runtime = makeActionWorldRuntime({
+      agentId: AGENT_ID,
+      room: { id: ROOM_ID, worldId: WORLD_ID },
+      onGetRoom: (id) => queriedRooms.push(id),
+      onReport: (entry) => reports.push(entry),
+    })
+
+    const fromBlankWorld = try resolveActionEventWorldId(
+      runtime,
+      { roomId: ROOM_ID, worldId: "   " as UUID },
+      "Test.blankMessageWorld",
+    )
+    const fromNumericWorld = try resolveActionEventWorldId(
+      runtime,
+      { roomId: ROOM_ID, worldId: 123 as unknown as UUID },
+      "Test.numericMessageWorld",
+    )
+    const fromValidWorld = try resolveActionEventWorldId(
+      runtime,
+      { roomId: ROOM_ID, worldId: WORLD_ID },
+      "Test.validMessageWorld",
+    )
+
+    assert.strictEqual(fromBlankWorld, WORLD_ID)
+    assert.strictEqual(fromNumericWorld, WORLD_ID)
+    assert.strictEqual(fromValidWorld, WORLD_ID)
+    assert.deepStrictEqual(queriedRooms, [ROOM_ID, ROOM_ID])
+    assert.deepStrictEqual(reports, [])
+  },
+)
+
+it.effect(
+  'resolveActionEventWorldId rejects blank or non-string room.worldId and non-object room results by falling back to runtime.agentId (spec/core/execution.md, "Story: Settle an action before publishing its callback"; spec/core/execution.md, "Callbacks wait for a valid admitted result")',
+  () => effect {
+    const reports: ReportedFailure[] = []
+
+    const blankRoomWorldRuntime = makeActionWorldRuntime({
+      agentId: AGENT_ID,
+      room: { id: ROOM_ID, worldId: "  \t " },
+      onReport: (entry) => reports.push(entry),
+    })
+    const blankResult = try resolveActionEventWorldId(
+      blankRoomWorldRuntime,
+      { roomId: ROOM_ID },
+      "Test.blankRoomWorld",
+    )
+
+    const numericRoomWorldRuntime = makeActionWorldRuntime({
+      agentId: AGENT_ID,
+      room: { id: ROOM_ID, worldId: 42 },
+      onReport: (entry) => reports.push(entry),
+    })
+    const numericResult = try resolveActionEventWorldId(
+      numericRoomWorldRuntime,
+      { roomId: ROOM_ID },
+      "Test.numericRoomWorld",
+    )
+
+    const primitiveRoomRuntime = makeActionWorldRuntime({
+      agentId: AGENT_ID,
+      room: "not-a-room-object",
+      onReport: (entry) => reports.push(entry),
+    })
+    const primitiveResult = try resolveActionEventWorldId(
+      primitiveRoomRuntime,
+      { roomId: ROOM_ID },
+      "Test.primitiveRoom",
+    )
+
+    assert.strictEqual(blankResult, AGENT_ID)
+    assert.strictEqual(numericResult, AGENT_ID)
+    assert.strictEqual(primitiveResult, AGENT_ID)
+    assert.deepStrictEqual(reports, [
+      { scope: "Test.blankRoomWorld", code: "ACTION_EVENT_ROOM_WORLD_MISSING", roomId: ROOM_ID },
+      { scope: "Test.numericRoomWorld", code: "ACTION_EVENT_ROOM_WORLD_MISSING", roomId: ROOM_ID },
+      { scope: "Test.primitiveRoom", code: "ACTION_EVENT_ROOM_NOT_FOUND", roomId: ROOM_ID },
+    ])
+  },
+)
+
+it.effect(
+  'resolveActionEventWorldId handles null messages, blank roomId without calling getRoom, and missing reportError safely (spec/core/execution.md, "Story: Settle an action before publishing its callback"; spec/core/execution.md, "Callbacks wait for a valid admitted result")',
+  () => effect {
+    let getRoomCalls = 0
+    const reports: ReportedFailure[] = []
+
+    const runtime = makeActionWorldRuntime({
+      agentId: AGENT_ID,
+      room: { id: ROOM_ID, worldId: WORLD_ID },
+      onGetRoom: () => {
+        getRoomCalls += 1
+      },
+      onReport: (entry) => reports.push(entry),
+    })
+
+    const fromNullMessage = try resolveActionEventWorldId(
+      runtime,
+      null as unknown as Pick<Memory, "roomId" | "worldId">,
+      "Test.nullMessage",
+    )
+    const fromBlankRoomId = try resolveActionEventWorldId(
+      runtime,
+      { roomId: "   " as UUID },
+      "Test.blankRoomId",
+    )
+
+    const noReporterRuntime = makeActionWorldRuntime({
+      agentId: AGENT_ID,
+      room: null,
+      omitReportError: true,
+    })
+    const fromNoReporter = try resolveActionEventWorldId(
+      noReporterRuntime,
+      { roomId: ROOM_ID },
+      "Test.noReporter",
+    )
+
+    assert.strictEqual(fromNullMessage, AGENT_ID)
+    assert.strictEqual(fromBlankRoomId, AGENT_ID)
+    assert.strictEqual(fromNoReporter, AGENT_ID)
+    assert.strictEqual(getRoomCalls, 0)
+    assert.deepStrictEqual(reports, [
+      { scope: "Test.nullMessage", code: "ACTION_EVENT_ROOM_NOT_FOUND", roomId: undefined },
+      { scope: "Test.blankRoomId", code: "ACTION_EVENT_ROOM_NOT_FOUND", roomId: undefined },
+    ])
+
+    const lookupFailureReports: ReportedFailure[] = []
+    const failingLookupRuntime = makeActionWorldRuntime({
+      agentId: AGENT_ID,
+      getRoomError: new Error("storage-down"),
+      onReport: (entry) => lookupFailureReports.push(entry),
+    })
+    const fromLookupFailure = try resolveActionEventWorldId(
+      failingLookupRuntime,
+      { roomId: ROOM_ID },
+      "Test.lookupFailed",
+    )
+    assert.strictEqual(fromLookupFailure, AGENT_ID)
+    assert.strictEqual(lookupFailureReports.length, 1)
+    assert.strictEqual(lookupFailureReports[0]?.code, "ACTION_EVENT_WORLD_LOOKUP_FAILED")
+  },
+)

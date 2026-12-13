@@ -1,4 +1,4 @@
-// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"; spec/core/execution.md, "Callbacks wait for a valid admitted result"
 import { asError } from "../utils/errors.vibe"
 import { foreign, foreignSync, type Foreign } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
@@ -13,10 +13,20 @@ type ActionEventWorldRuntime = Pick<
 
 type ActionEventWorldMessage = Pick<Memory, "roomId" | "worldId">
 
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function readNonBlankUuid(value: unknown): UUID | undefined {
+  return typeof value === "string" && value.trim().length > 0
+    ? (value as UUID)
+    : undefined
+}
+
 effect function fallBackToAgentWorld(
   runtime: ActionEventWorldRuntime,
   reportScope: string,
-  message: ActionEventWorldMessage,
+  roomId: UUID | undefined,
   text: string,
   code: string,
   cause?: Error,
@@ -25,9 +35,11 @@ effect function fallBackToAgentWorld(
     code,
     cause,
     severity: "ephemeral",
-    context: { roomId: message.roomId },
+    context: { roomId },
   })
-  try foreignSync(() => runtime.reportError(reportScope, error))
+  if (typeof runtime.reportError === "function") {
+    try foreignSync(() => runtime.reportError(reportScope, error))
+  }
   return runtime.agentId
 }
 
@@ -36,17 +48,30 @@ export effect function resolveActionEventWorldId(
   message: ActionEventWorldMessage,
   reportScope: string,
 ): UUID!Foreign {
-  if (message.worldId) {
-    return message.worldId
+  const safeMessage = isObjectRecord(message) ? message : undefined
+  const messageWorldId = safeMessage ? readNonBlankUuid(safeMessage.worldId) : undefined
+  if (messageWorldId) {
+    return messageWorldId
   }
 
-  const lookup = try result(foreign(() => runtime.getRoom(message.roomId)))
+  const roomId = safeMessage ? readNonBlankUuid(safeMessage.roomId) : undefined
+  if (!roomId) {
+    return try fallBackToAgentWorld(
+      runtime,
+      reportScope,
+      undefined,
+      "Action event room was not found",
+      "ACTION_EVENT_ROOM_NOT_FOUND",
+    )
+  }
+
+  const lookup = try result(foreign(() => runtime.getRoom(roomId)))
   if (Result.isFailure(lookup)) {
     const cause = lookup.failure.cause
     return try fallBackToAgentWorld(
       runtime,
       reportScope,
-      message,
+      roomId,
       "Action event world lookup failed",
       "ACTION_EVENT_WORLD_LOOKUP_FAILED",
       asError(cause),
@@ -54,14 +79,27 @@ export effect function resolveActionEventWorldId(
   }
   const room = lookup.success
 
-  if (!room) {
-    return try fallBackToAgentWorld(runtime, reportScope, message, "Action event room was not found", "ACTION_EVENT_ROOM_NOT_FOUND")
+  if (!isObjectRecord(room)) {
+    return try fallBackToAgentWorld(
+      runtime,
+      reportScope,
+      roomId,
+      "Action event room was not found",
+      "ACTION_EVENT_ROOM_NOT_FOUND",
+    )
   }
 
-  if (!room.worldId) {
-    return try fallBackToAgentWorld(runtime, reportScope, message, "Action event room has no world", "ACTION_EVENT_ROOM_WORLD_MISSING")
+  const roomWorldId = readNonBlankUuid(room.worldId)
+  if (!roomWorldId) {
+    return try fallBackToAgentWorld(
+      runtime,
+      reportScope,
+      roomId,
+      "Action event room has no world",
+      "ACTION_EVENT_ROOM_WORLD_MISSING",
+    )
   }
 
-  return room.worldId
+  return roomWorldId
 }
 
