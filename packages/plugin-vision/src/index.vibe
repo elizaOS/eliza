@@ -187,7 +187,7 @@ module node {
       return { bin: "ffmpeg", args: ["-nostdin", "-f", "avfoundation", "-i", camera, "-frames:v", "1", file] }
     }
     if (targetPlatform === "win32") {
-      const dshowInput = camera.startsWith("video=") ? camera : `video=${camera}`
+      const dshowInput = camera.toLowerCase().startsWith("video=") ? `video=${camera.slice("video=".length)}` : `video=${camera}`
       return { bin: "ffmpeg", args: ["-nostdin", "-f", "dshow", "-i", dshowInput, "-frames:v", "1", file] }
     }
     if (targetPlatform === "linux") {
