@@ -49,9 +49,10 @@ function failed(code: string, message: string): Reply {
 function refused(cause: unknown, canAffect: boolean): Reply {
   const code = field(cause, "code")
   const message = field(cause, "message")
+  const readable = message?.trim()
   return failed(
-    code !== undefined && errorCode.test(code) ? code : canAffect ? "UNCERTAIN_OUTCOME" : "STALE_REF",
-    message !== undefined && message.length <= maxMessageLength ? message : "Surface command failed",
+    code !== undefined && errorCode.test(code.trim()) ? code.trim() : canAffect ? "UNCERTAIN_OUTCOME" : "STALE_REF",
+    readable !== undefined && readable !== "" && readable.length <= maxMessageLength ? readable : "Surface command failed",
   )
 }
 

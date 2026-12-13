@@ -1,0 +1,13 @@
+// spec/agent/surfaceChannel.md, "A command given up on is uncertain only if it was handed over and can have an effect"
+import { assert, it } from "@effect/vitest"
+import { createSurfaceClient } from "../src/client/surface-client.vibe"
+
+it.effect("a blank handler failure message is replaced before replying (spec/agent/surfaceChannel.md, 'A command given up on is uncertain only if it was handed over and can have an effect')", () =>
+  effect {
+    const replies: unknown[] = []
+    let pulls = 0
+    const client = try promise(() => createSurfaceClient({ clientId: "screen-1", epoch: 1, handleCommand: async () => { throw { code: " BAD ", message: "  " } }, request: async (path: string, body: unknown) => { if (path === "/api/surface/connect") return { connectionId: "c1" }; if (path === "/api/surface/pull") { pulls += 1; return pulls === 1 ? { command: { id: "cmd-1", sequence: 1, effect: false, expiresAt: Date.now() + 60000, input: {} }, cancellations: [] } : new Promise(() => undefined) } replies.push(body); return {} } } as never))
+    try promise(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    try promise(() => client.close())
+    assert.deepStrictEqual(replies, [{ connectionId: "c1", id: "cmd-1", error: { code: "BAD", message: "Surface command failed" } }])
+  })
