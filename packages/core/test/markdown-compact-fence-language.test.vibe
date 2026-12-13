@@ -1,0 +1,26 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { unwrapWholeCodeFence } from "../src/markdown/code.vibe"
+
+it("a compact fence is unwrapped only under the exact language named (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.strictEqual(
+    unwrapWholeCodeFence('```json {"text": "hi"}```', ["json"]).compactBody?.body,
+    '{"text": "hi"}',
+  )
+  assert.strictEqual(
+    unwrapWholeCodeFence('```json{"text": "hi"}```', ["json"]).compactBody?.body,
+    '{"text": "hi"}',
+  )
+  assert.strictEqual(
+    unwrapWholeCodeFence('```json5 {"text": "hi"}```', ["json"]).compactBody,
+    undefined,
+  )
+  assert.strictEqual(
+    unwrapWholeCodeFence('```json5{"text": "hi"}```', ["json"]).compactBody,
+    undefined,
+  )
+  assert.strictEqual(
+    unwrapWholeCodeFence("```tsx const x = 1```", ["ts"]).compactBody,
+    undefined,
+  )
+})
