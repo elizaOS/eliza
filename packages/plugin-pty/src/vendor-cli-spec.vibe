@@ -24,12 +24,26 @@ module node {
   import type { PtySpawnSpec } from "./types.vibe"
   import type { ClaudeCliSpecOptions, CodexCliSpecOptions } from "./vendor-cli-spec.vibe"
 
+  const BLANK_RENDERING =
+    /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+  // Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+  // control or format controls) name nothing here: trim() alone let a value
+  // made only of them count as given instead of reading as unset like an
+  // empty one. Only an all-blank value reads as unset; a visible value is
+  // returned unmutated apart from trimming the ends.
+  export function visibleText(value: string | undefined): string | undefined {
+    if (value === undefined) return undefined
+    const trimmed = value.trim()
+    return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+  }
+
   /** @throws {Error} */
   export function buildClaudeCliSpec(opts: ClaudeCliSpecOptions): PtySpawnSpec {
-    if (!opts.cwd?.trim()) {
+    if (visibleText(opts.cwd) === undefined) {
       throw new Error("claude interactive session requires a cwd.")
     }
-    if (!opts.binPath?.trim()) {
+    if (visibleText(opts.binPath) === undefined) {
       throw new Error("claude interactive session requires a resolved binPath (the claude launcher).")
     }
     return {
@@ -45,14 +59,14 @@ module node {
 
   /** @throws {Error} */
   export function buildCodexCliSpec(opts: CodexCliSpecOptions): PtySpawnSpec {
-    if (!opts.cwd?.trim()) {
+    if (visibleText(opts.cwd) === undefined) {
       throw new Error("codex interactive session requires a cwd.")
     }
-    if (!opts.binPath?.trim()) {
+    if (visibleText(opts.binPath) === undefined) {
       throw new Error("codex interactive session requires a resolved binPath (the codex launcher).")
     }
     const cwd = path.resolve(opts.cwd)
-    const codexHome = opts.codexHome?.trim()
+    const codexHome = visibleText(opts.codexHome)
     return {
       command: opts.binPath,
       args: [],
@@ -74,7 +88,7 @@ module node {
   ): string {
     const env = opts?.env ?? process.env
     const exists = opts?.exists ?? existsSync
-    const override = env[overrideKey]?.trim()
+    const override = visibleText(env[overrideKey])
     if (override) {
       if (!exists(override)) {
         throw new Error(`${overrideKey} is set to "${override}" but no file exists there.`)
@@ -109,5 +123,5 @@ module node {
   }
 }
 
-import { buildClaudeCliSpec, buildCodexCliSpec, resolveClaudeCliBin, resolveCodexCliBin } from node
-export { buildClaudeCliSpec, buildCodexCliSpec, resolveClaudeCliBin, resolveCodexCliBin }
+import { buildClaudeCliSpec, buildCodexCliSpec, resolveClaudeCliBin, resolveCodexCliBin, visibleText } from node
+export { buildClaudeCliSpec, buildCodexCliSpec, resolveClaudeCliBin, resolveCodexCliBin, visibleText }
