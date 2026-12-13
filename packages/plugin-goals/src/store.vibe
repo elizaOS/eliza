@@ -64,7 +64,15 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
     if (raw === undefined) return []
     const decoded = decodeRows(raw)
     if (Option.isNone(decoded)) throw new GoalDirectoryFailed({ reason: `Stored goals for owner "${ownerId}" are not valid goal rows.` })
-    return [...decoded.value]
+    const seen = new Set<string>()
+    return decoded.value.flatMap((row) => {
+      const rowOwner = row.ownerId.trim()
+      const goalId = row.goalId.trim()
+      const key = `${rowOwner}\u0000${goalId}`
+      if (rowOwner === "" || goalId === "" || seen.has(key)) return []
+      seen.add(key)
+      return [{ ...row, ownerId: rowOwner, goalId }]
+    })
   }
 
   effect function writeRows(ownerId: string, rows: readonly GoalViewRow[]): void!GoalDirectoryFailed {
