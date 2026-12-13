@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeMetadata } from "../src/index.vibe"
+
+it.effect("metadata text collapses internal whitespace to single spaces", effect () => {
+  try Effect.try(() => {
+    const metadata = normalizeMetadata({ info: { Title: "Quarterly\n\n Field\t Guide ", Author: " Ada   Lovelace " } })
+    assert.strictEqual(metadata.title, "Quarterly Field Guide")
+    assert.strictEqual(metadata.author, "Ada Lovelace")
+    assert.isUndefined(normalizeMetadata({ info: { Title: " \n\t " } }).title)
+  })
+})
