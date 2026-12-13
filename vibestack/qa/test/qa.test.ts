@@ -194,7 +194,7 @@ describe("qa stories discovery", () => {
     expect(findStories(stories, createStory.slug).map((s) => s.id)).toEqual([createStory.id]);
   });
 
-  it("supports monorepo owner packages under apps/<area>", () => {
+  it("supports monorepo owner packages under apps/<area>", async () => {
     const root = makeProject({
       "package.json": JSON.stringify({ name: "mono-root", private: true }, null, 2),
       "spec/app/index.md": [
@@ -207,15 +207,35 @@ describe("qa stories discovery", () => {
       ].join("\n"),
       "apps/app/package.json": JSON.stringify({ name: "@repo/app", type: "module" }, null, 2),
       "apps/app/src/greet.ts": `// ${cite("spec/app/index.md", "Story: Greet visitor")}\n` + 'export const greet = (n: string) => `Hi ${n}`;\n',
-      "apps/app/test/greet.test.ts": `// ${cite("spec/app/index.md", "Story: Greet visitor")}\nimport { expect, it } from "vitest";\nimport { greet } from "../src/greet.ts";\nit("greets Ada", () => expect(greet("Ada")).toBe("Hi Ada"));\n`,
+      "apps/app/test/greet.test.ts": [
+        "// " + cite("spec/app/index.md", "Story: Greet visitor"),
+        'import { execFileSync } from "node:child_process";',
+        'import { expect, it } from "vitest";',
+        'import { greet } from "../src/greet.ts";',
+        'it("greets Ada", () => expect(greet(execFileSync("qa-owner-node", ["-p", "process.argv[1]", "Ada"], { encoding: "utf8" }).trim())).toBe("Hi Ada"));',
+      ].join("\n"),
     });
 
+    const executable = path.join(root, "apps/app/node_modules/.bin/qa-owner-node");
+    fs.mkdirSync(path.dirname(executable), { recursive: true });
+    if (process.platform === "win32") fs.copyFileSync(process.execPath, executable + ".exe");
+    else fs.symlinkSync(process.execPath, executable);
     const stories = discoverStories(root);
     expect(stories).toHaveLength(1);
     expect(stories[0].owner).toBe("apps/app");
     expect(stories[0].srcFiles).toEqual(["apps/app/src/greet.ts"]);
     expect(stories[0].testFiles).toEqual(["apps/app/test/greet.test.ts"]);
     expect(stories[0].coverage).toBe("covered");
+    const inherited = (process.env.PATH ?? "").split(path.delimiter).filter(path.isAbsolute).join(path.delimiter);
+    vi.stubEnv("PATH", inherited);
+    try {
+      const run = await invoke(["run", "--story", "Greet visitor", "--json"], root);
+      expect(run.code, run.stdout + run.stderr).toBe(0);
+      expect(JSON.parse(run.stdout).recorded[0].status).toBe("pass");
+      expect(process.env.PATH).toBe(inherited);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
