@@ -1,0 +1,9 @@
+// spec/os/image/signing.md, "Verified boot signs the enrolled device's complete chain with SHA256_RSA4096"
+import { assert, it } from "@effect/vitest"
+import { chainedPartitions } from "../src/image/signing-archive.vibe"
+
+it("a blank or padded key path chains nothing and a plain key path chains its partition (spec/os/image/signing.md, 'Verified boot signs the enrolled device's complete chain with SHA256_RSA4096')", () => {
+    assert.deepStrictEqual(chainedPartitions({ avb_boot_key_path: "keys/boot.pem" }, "phone"), ["boot"])
+    assert.deepStrictEqual(chainedPartitions({ avb_boot_key_path: " " }, "phone"), [])
+    assert.deepStrictEqual(chainedPartitions({ avb_boot_key_path: " keys/boot.pem " }, "phone"), [])
+})

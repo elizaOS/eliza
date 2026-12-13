@@ -303,7 +303,8 @@ export function chainedPartitions(metadata: Readonly<Record<string, string>>, de
   const partitionKey = device === "stallion" ? /^avb_([a-z][a-z0-9_]*)_key_path$/ : /^avb_(vbmeta_[a-z0-9_]+)_key_path$/
   return Object.keys(metadata).flatMap((name) => {
     const chain = partitionKey.exec(name)?.[1]
-    return chain !== undefined && chain !== "vbmeta" && metadata[name] !== "" ? [chain] : []
+    const keyPath = metadata[name]
+    return chain !== undefined && chain !== "vbmeta" && keyPath !== undefined && keyPath.trim() === keyPath && keyPath !== "" && !/[\s\u0000-\u001f\u007f]/.test(keyPath) ? [chain] : []
   })
 }
 
