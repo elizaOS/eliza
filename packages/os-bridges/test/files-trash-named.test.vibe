@@ -1,0 +1,15 @@
+// spec/files/reviewedOperations.md, "A trash record that cannot be read is listed as unreadable, refuses only its own restore, and can be emptied"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { filesClient } from "../src/bridges/files.vibe"
+
+it.effect("a trash row naming no file or origin is refused (spec/files/reviewedOperations.md, 'A trash record that cannot be read is listed as unreadable, refuses only its own restore, and can be emptied')", () =>
+  effect {
+    const item = { id: "t1", name: "a.txt", origin: "Docs/a.txt", directory: false, mimeType: "text/plain", size: 3, deletedAt: 1 }
+    const clientOf = (items: unknown) => filesClient({ storageTrashList: async () => ({ status: "ready", items }) } as never)
+    const ok = try promise(() => clientOf([item, { id: "t2", name: "b.txt", unreadable: true }]).storageTrashList({} as never))
+    assert.strictEqual(ok.items?.length, 2)
+    const blank = try flip(tryPromise(() => clientOf([{ ...item, name: " " }]).storageTrashList({} as never)))
+    const noOrigin = try flip(tryPromise(() => clientOf([{ ...item, origin: "" }]).storageTrashList({} as never)))
+    assert.deepStrictEqual([blank.cause instanceof MalformedReply, noOrigin.cause instanceof MalformedReply], [true, true])
+  })

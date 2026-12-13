@@ -38,7 +38,9 @@ const Category = Schema.Struct({ ...answered, entries: Schema.optionalKey(Schema
 const Reviewed = Schema.Struct({ ...answered, reviewed: Schema.optionalKey(Schema.Array(Schema.String)) })
 const Outcomes = Schema.Struct({ ...answered, outcomes: Schema.optionalKey(Schema.Array(Row)) })
 const Placed = Schema.Struct({ ...answered, path: Schema.optionalKey(Schema.String) })
-const Trash = Schema.Struct({ ...answered, items: Schema.optionalKey(Schema.Array(Schema.Union([UnreadableTrashItem, TrashItem]))) })
+const Trash = Schema.Struct({ ...answered, items: Schema.optionalKey(Schema.Array(Schema.Union([UnreadableTrashItem, TrashItem]))) }).check(Schema.makeFilter((reply) =>
+  (reply.items ?? []).every((item) => item.id.trim() !== "" && item.name.trim() !== ""
+    && (item.unreadable === true || (item.origin.trim() !== "" && item.mimeType.trim() !== "")))))
 const Erased = Schema.Struct({ ...answered, count: Schema.optionalKey(Schema.Int) })
 const Handoff = Schema.Union([Schema.Struct({ status: Schema.Literal("opened"), count: Schema.Int }), Answer])
 const Selection = Schema.Union([
