@@ -4,5 +4,9 @@ import { mcpToolParameters } from "../src/schema.vibe"
 
 it.effect("a parameter named past padding in the required list is required", effect () => {
   const params = mcpToolParameters({ type: "object", properties: { name: { type: "string" } }, required: [" name "] })
-  try Effect.try(() => assert.strictEqual(params[0]?.required, true))
+  const exact = mcpToolParameters({ type: "object", properties: { " name ": { type: "string" }, name: { type: "string" } }, required: [" name "] })
+  try Effect.try(() => {
+    assert.strictEqual(params[0]?.required, true)
+    assert.deepStrictEqual(exact.map((param) => param.required), [true, false])
+  })
 })
