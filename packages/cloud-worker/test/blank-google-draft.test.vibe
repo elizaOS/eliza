@@ -1,0 +1,12 @@
+// spec/cloud/index.md, "Story: Connect Google mail and calendar"
+import { assert, it } from "@effect/vitest"
+import { visibleText } from "../src/google.vibe"
+
+it.effect('blank-rendering text reads as unset', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(visibleText("\u200b"), undefined)
+    assert.strictEqual(visibleText("\u1160"), undefined)
+    assert.strictEqual(visibleText("\u0600"), undefined)
+    assert.strictEqual(visibleText(" visible "), "visible")
+  })
+})
