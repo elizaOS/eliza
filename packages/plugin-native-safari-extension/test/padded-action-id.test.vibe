@@ -1,9 +1,11 @@
 // spec/nativeSafariExtension/index.md, "A Safari action starts pending on an allowed domain and executes only after owner approval"
 import { assert, it } from "@effect/vitest"
-import { approveManagedSafariAction } from "../src/bridge.vibe"
+import { safariActionIdOf } from "../src/bridge.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof approveManagedSafariAction, "function")
+    assert.strictEqual(safariActionIdOf(" action-1 "), "action-1")
+    assert.strictEqual(safariActionIdOf("\u200b"), undefined)
+    assert.strictEqual(safariActionIdOf("   "), undefined)
   })
 })

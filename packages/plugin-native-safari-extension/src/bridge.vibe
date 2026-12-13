@@ -169,6 +169,11 @@ export effect function analyzeActiveSafariTab(question?: string, port: SafariExt
   ))
 }
 
+export function safariActionIdOf(actionId: string): string | undefined {
+  const named = actionId.trim()
+  return named.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]/gu, "").trim() === "" ? undefined : named
+}
+
 export effect function proposeManagedSafariAction(action: SafariActionPayload, port: SafariExtensionPlugin = SafariExtension) {
   const status = try readSafariStatus(port)
   const access = evaluateSafariDomainAccess(action.targetDomain, status)
@@ -187,7 +192,7 @@ export effect function proposeManagedSafariAction(action: SafariActionPayload, p
       domain: access.domain || action.targetDomain,
     })
   }
-  if (action.id !== undefined && action.id.trim() === "") {
+  if (action.id !== undefined && safariActionIdOf(action.id) === undefined) {
     throw new SafariActionRefused({
       reason: "A non-empty Safari action identifier is required when provided.",
       domain: access.domain || action.targetDomain,
@@ -226,7 +231,7 @@ export effect function proposeManagedSafariAction(action: SafariActionPayload, p
 
 export effect function approveManagedSafariAction(actionId: string) {
   const gate = try Machine
-  const named = actionId.trim()
+  const named = safariActionIdOf(actionId) ?? actionId.trim()
   return gate.send({ type: "approveAction", actionId: named }) catch effect (error) => {
     throw new SafariActionRefused({
       reason: `Cannot approve Safari action "${named}" in phase ${error.state.phase}.`,
@@ -237,7 +242,7 @@ export effect function approveManagedSafariAction(actionId: string) {
 
 export effect function executeManagedSafariAction(actionId: string) {
   const gate = try Machine
-  const named = actionId.trim()
+  const named = safariActionIdOf(actionId) ?? actionId.trim()
   return gate.send({ type: "executeAction", actionId: named }) catch effect (error) => {
     throw new SafariActionRefused({
       reason: `Cannot execute Safari action "${named}" in phase ${error.state.phase}.`,
@@ -248,7 +253,7 @@ export effect function executeManagedSafariAction(actionId: string) {
 
 export effect function dismissManagedSafariAction(actionId: string) {
   const gate = try Machine
-  const named = actionId.trim()
+  const named = safariActionIdOf(actionId) ?? actionId.trim()
   return gate.send({ type: "dismissAction", actionId: named }) catch effect (error) => {
     throw new SafariActionRefused({
       reason: `Cannot dismiss Safari action "${named}" in phase ${error.state.phase}.`,
