@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { chunkText } from "../src/retrieval.vibe"
+
+it.effect("kept chunks are numbered from zero without gaps", effect () => {
+  const chunks = chunkText("doc", `${"\u{1F600}".repeat(40)}\n\nhello world`, { maxChars: 64 })
+  try Effect.try(() => {
+    assert.strictEqual(chunks.length, 1)
+    assert.strictEqual(chunks[0]?.index, 0)
+    assert.strictEqual(chunks[0]?.chunkId, "doc#0")
+  })
+})
