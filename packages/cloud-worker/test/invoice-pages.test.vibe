@@ -1,0 +1,11 @@
+// spec/cloud/billing/subscriptions.md, "Story: Read my invoices and open the billing portal"
+import { assert, it } from "@effect/vitest"
+import { invoicePageProblem } from "../src/billing/invoices.vibe"
+
+it("an empty, repeated or non-advancing provider page is refused and an advancing page is read (spec/cloud/billing/subscriptions.md, 'Story: Read my invoices and open the billing portal')", () => {
+    assert.strictEqual(invoicePageProblem(true, ["in_2"], "in_1"), undefined)
+    assert.strictEqual(invoicePageProblem(false, []), undefined)
+    assert.isTrue(invoicePageProblem(true, []) !== undefined)
+    assert.isTrue(invoicePageProblem(true, ["in_1"], "in_1") !== undefined)
+    assert.isTrue(invoicePageProblem(false, ["in_1", "in_1"]) !== undefined)
+})

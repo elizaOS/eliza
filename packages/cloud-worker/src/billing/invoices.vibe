@@ -171,6 +171,13 @@ function issued(invoice: ProviderInvoiceRead): InvoiceStatus | undefined {
   return invoice.status === null || invoice.status === "draft" ? undefined : invoice.status
 }
 
+export function invoicePageProblem(hasMore: boolean, ids: ReadonlyArray<string>, cursor?: string): string | undefined {
+  if (ids.some((id) => id.trim() === "" || id.trim() !== id) || new Set(ids).size !== ids.length) return "the provider page names an invoice or line twice"
+  if (hasMore && ids.length === 0) return "the provider page claims more rows but names none"
+  if (hasMore && cursor !== undefined && ids.at(-1) === cursor) return "the provider page does not advance past its cursor"
+  return undefined
+}
+
 function pageLimit(query: URLSearchParams): number | undefined {
   const given = query.get("limit")
   if (given === null) return invoicePageDefault
@@ -192,6 +199,9 @@ effect function listInvoices(organizationId: string, limit: number, cursor: stri
     path: "/v1/invoices",
     params: [["customer", customerIdOf(subscription)], ["limit", String(limit)], ...(cursor === undefined ? [] : [["starting_after", cursor] as const])]
   }, ProviderInvoices)
+  if (invoicePageProblem(listed.has_more, listed.data.map((invoice) => invoice.id), cursor) !== undefined) {
+    throw new ProviderFailed({ path: "/v1/invoices", status: 200 })
+  }
   const invoices = listed.data.flatMap((invoice) => {
     const status = issued(invoice)
     return status !== undefined && invoice.customer !== null && invoiceVisible(subscription, invoice.customer) ? [summaryOf(invoice, status)] : []
@@ -206,6 +216,9 @@ effect function remainingLines(invoiceId: string, after: string): ReadonlyArray<
   let more = true
   while (more) {
     const page: typeof ProviderLines.Type = try provider({ method: "GET", path: `/v1/invoices/${invoiceId}/lines`, params: [["limit", "100"], ["starting_after", cursor]] }, ProviderLines)
+    if (invoicePageProblem(page.has_more, page.data.map((line) => line.id), cursor) !== undefined) {
+      throw new ProviderFailed({ path: `/v1/invoices/${invoiceId}/lines`, status: 200 })
+    }
     lines.push(...page.data)
     const last = page.data.at(-1)
     more = page.has_more && last !== undefined
@@ -225,6 +238,9 @@ effect function readInvoice(organizationId: string, invoiceId: string): InvoiceD
   const status = issued(invoice)
   if (status === undefined || invoice.customer === null || !invoiceVisible(subscription, invoice.customer)) throw refused("NotFound")
   const embedded = invoice.lines.data
+  if (invoicePageProblem(invoice.lines.has_more, embedded.map((line) => line.id)) !== undefined) {
+    throw new ProviderFailed({ path: `/v1/invoices/${invoiceId}`, status: 200 })
+  }
   const last = embedded.at(-1)
   const rest = invoice.lines.has_more && last !== undefined
     ? remainingLines(invoice.id, last.id) catch effect (failure) => match (failure) {
@@ -267,6 +283,9 @@ effect function ownedConfiguration(): (PortalConfigurationRead | undefined)!(Pro
       path: "/v1/billing_portal/configurations",
       params: [["active", "true"], ["limit", "100"], ...(cursor === undefined ? [] : [["starting_after", cursor] as const])]
     }, PortalConfigurations)
+    if (invoicePageProblem(page.has_more, page.data.map((configuration) => configuration.id), cursor) !== undefined) {
+      throw new ProviderFailed({ path: "/v1/billing_portal/configurations", status: 200 })
+    }
     const owned = page.data.find((configuration: PortalConfigurationRead) => configuration.metadata?.[portalConfigurationKey] === portalConfigurationVersion)
     if (owned !== undefined) return owned
     const last = page.data.at(-1)
