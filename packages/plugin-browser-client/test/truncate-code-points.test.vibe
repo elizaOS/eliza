@@ -1,0 +1,12 @@
+// spec/browser/screen/reading.md, "Story: Review an excerpt to ask about"
+import { assert, it } from "@effect/vitest"
+import { truncateCodePoints } from "../src/screen/reading.vibe"
+
+it.effect("a reading excerpt is bound by a whole readable limit", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(truncateCodePoints("abcdef", -1), "")
+    assert.strictEqual(truncateCodePoints("abcdef", Number.NaN), "")
+    assert.strictEqual(truncateCodePoints("abcdef", 2.9), "ab")
+    assert.strictEqual(truncateCodePoints("a\u{1f600}b", 2), "a\u{1f600}")
+  })
+})
