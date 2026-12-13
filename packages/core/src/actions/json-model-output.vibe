@@ -1,20 +1,104 @@
 // spec/core/execution.md, "Story: Settle an action before publishing its callback"
 import { unwrapWholeCodeFence } from "../markdown/code.vibe"
-import { findNextCloseTag, findNextOpenTag, REASONING_TAG_ALTERNATION } from "../utils/reasoning-tags.vibe"
+import {
+  findNextCloseTag,
+  findNextOpenTag,
+  REASONING_TAG_ALTERNATION,
+  type TagMatch,
+} from "../utils/reasoning-tags.vibe"
 
-function stripReasoningPreamble(candidate: string): string {
-  const open = findNextOpenTag(candidate, 0, REASONING_TAG_ALTERNATION)
-  if (open?.start !== 0) return candidate
-  const close = findNextCloseTag(
-    candidate,
-    open.end,
-    REASONING_TAG_ALTERNATION,
-  )
-  return close ? candidate.slice(close.end).trim() : candidate
+const LEADING_OPEN_TAG_RE = new RegExp(
+  `<\\s*(?:${REASONING_TAG_ALTERNATION})(?=[\\s/>])`,
+  "iy",
+)
+const LEADING_SELF_CLOSING_TAG_RE = new RegExp(
+  `<\\s*(?:${REASONING_TAG_ALTERNATION})(?=[\\s/])(?:"[^"]*"|'[^']*'|[^>"'/]|/(?!>))*\\/>`,
+  "iy",
+)
+const TAG_NAME_RE = /^<\s*\/?\s*([a-z]+)/i
+const JSON_OR_FENCE_START_RE = /^[[{"`~0-9tfn-]/
+const STRUCTURED_PAYLOAD_START_RE = /^[[{`~]/
+const WHITESPACE_RE = /\s/
+
+function tagName(text: string, tag: TagMatch): string {
+  return (TAG_NAME_RE.exec(text.slice(tag.start, tag.end))?.[1] ?? "").toLowerCase()
 }
 
-export function parseJsonModelOutput(raw: string): unknown | null {
-  const text = stripReasoningPreamble(raw.trim())
+function skipLeadingWhitespace(text: string, from: number): number {
+  let cursor = from
+  while (cursor < text.length) {
+    const ch = text[cursor]
+    if (!ch || !WHITESPACE_RE.test(ch)) break
+    cursor += 1
+  }
+  return cursor
+}
+
+function findBalancedBlockEnd(text: string, firstOpen: TagMatch): number | null {
+  const firstName = tagName(text, firstOpen)
+  const stack: string[] = [firstName]
+  const counts = new Map<string, number>([[firstName, 1]])
+  let open = findNextOpenTag(text, firstOpen.end, REASONING_TAG_ALTERNATION)
+  let close = findNextCloseTag(text, firstOpen.end, REASONING_TAG_ALTERNATION)
+
+  while (close !== null) {
+    if (open !== null && open.start < close.start) {
+      const name = tagName(text, open)
+      stack.push(name)
+      counts.set(name, (counts.get(name) ?? 0) + 1)
+      const afterOpen = open.end
+      open = findNextOpenTag(text, afterOpen, REASONING_TAG_ALTERNATION)
+      if (close.start < afterOpen) {
+        close = findNextCloseTag(text, afterOpen, REASONING_TAG_ALTERNATION)
+      }
+      continue
+    }
+
+    const closeName = tagName(text, close)
+    if ((counts.get(closeName) ?? 0) > 0) {
+      while (stack.length > 0) {
+        const popped = stack.pop()
+        if (popped === undefined) break
+        counts.set(popped, (counts.get(popped) ?? 1) - 1)
+        if (popped === closeName) break
+      }
+    } else {
+      const popped = stack.pop()
+      if (popped !== undefined) {
+        counts.set(popped, (counts.get(popped) ?? 1) - 1)
+      }
+    }
+
+    if (stack.length === 0) return close.end
+    close = findNextCloseTag(text, close.end, REASONING_TAG_ALTERNATION)
+  }
+  return null
+}
+
+function stripLeadingReasoningOffset(text: string, from: number): number {
+  let cursor = skipLeadingWhitespace(text, from)
+  while (cursor < text.length && text[cursor] === "<") {
+    LEADING_OPEN_TAG_RE.lastIndex = cursor
+    if (!LEADING_OPEN_TAG_RE.test(text)) break
+
+    LEADING_SELF_CLOSING_TAG_RE.lastIndex = cursor
+    const selfClosing = LEADING_SELF_CLOSING_TAG_RE.exec(text)
+    if (selfClosing) {
+      cursor = skipLeadingWhitespace(text, cursor + selfClosing[0].length)
+      continue
+    }
+
+    const open = findNextOpenTag(text, cursor, REASONING_TAG_ALTERNATION)
+    if (open?.start !== cursor) break
+    const end = findBalancedBlockEnd(text, open)
+    if (end === null) break
+    cursor = skipLeadingWhitespace(text, end)
+  }
+  return cursor
+}
+
+function parseJsonPayload(text: string): unknown | null {
+  if (!text) return null
   const { formalBody, compactBody, attachedLabelPayload } = unwrapWholeCodeFence(text, ["json", "json5"])
   for (const candidate of [formalBody, compactBody?.body, attachedLabelPayload, text]) {
     if (!candidate) continue
@@ -22,6 +106,34 @@ export function parseJsonModelOutput(raw: string): unknown | null {
       return JSON.parse(candidate) as unknown
     } catch {
       continue
+    }
+  }
+  return null
+}
+
+export function parseJsonModelOutput(raw: string): unknown | null {
+  const trimmed = raw.trim()
+  let cursor = stripLeadingReasoningOffset(trimmed, 0)
+  const direct = parseJsonPayload(trimmed.slice(cursor))
+  if (direct !== null) return direct
+
+  let open: TagMatch | null | undefined
+  while (cursor < trimmed.length) {
+    const startChar = trimmed[cursor]
+    if (!startChar || STRUCTURED_PAYLOAD_START_RE.test(startChar)) return null
+    const close = findNextCloseTag(trimmed, cursor, REASONING_TAG_ALTERNATION)
+    if (!close) return null
+    if (open === undefined || (open !== null && open.start < cursor)) {
+      open = findNextOpenTag(trimmed, cursor, REASONING_TAG_ALTERNATION)
+    }
+    if (open !== null && open.start < close.start) return null
+    cursor = stripLeadingReasoningOffset(trimmed, close.end)
+    const nextChar = trimmed[cursor]
+    if (!nextChar) return null
+    if (JSON_OR_FENCE_START_RE.test(nextChar)) {
+      const parsed = parseJsonPayload(trimmed.slice(cursor))
+      if (parsed !== null) return parsed
+      if (STRUCTURED_PAYLOAD_START_RE.test(nextChar)) return null
     }
   }
   return null

@@ -1,0 +1,165 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"; spec/core/actionPlanning.md, "Story: Plan and execute tool calls"
+import { assert, it } from "@effect/vitest"
+import {
+  parseJsonModelArray,
+  parseJsonModelOutput,
+  parseJsonModelRecord,
+} from "../src/actions/json-model-output.vibe"
+import {
+  resolveActionArgs,
+  type SubactionsMap,
+} from "../src/actions/resolve-action-args.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+it('parseJsonModelOutput, parseJsonModelRecord, and parseJsonModelArray strip consecutive, nested, self-closing, and close-only reasoning preambles without corrupting JSON payloads (spec/core/execution.md, "Story: Settle an action before publishing its callback")', () => {
+  const inputs = {
+    consecutiveBlocks: '<think>step 1</think>\n<analysis>step 2</analysis>\n{"ok":true}',
+    consecutiveWithFence: '<think>step 1</think>\n<thought>step 2</thought>\n```json\n{"ok":true}\n```',
+    nestedMixed: '<think>outer <thought>inner</thought> conclusion</think>\n{"ok":true}',
+    nestedSameTag: '<think>outer <think>inner</think> conclusion</think>\n{"ok":true}',
+    nestedUnclosedInner: '<think>outer <analysis>inner</think>\n{"ok":true}',
+    nestedSelfClosing: '<think>outer <thought/> conclusion</think>\n{"ok":true}',
+    leadingSelfClosing: '<think/>\n{"ok":true}',
+    leadingSelfClosingAttr: '<thinking note="a > b" />\n<analysis>plan</analysis>\n{"ok":true}',
+    closeOnlyPrefix: 'step 1: check arguments\n</think>\n{"ok":true}',
+    repeatedCloseOnly: '1) inspect intent</analysis>\n2) verify fields</think>\n{"ok":true}',
+    closeOnlyThenPaired: 'prefilled thinking</think>\n<analysis>double check</analysis>\n{"ok":true}',
+    closeOnlyWithFence: 'prefilled thinking</think>\n~~~json\n{"ok":true}\n~~~',
+    closeOnlyWithLiteralTagInJson: 'prefilled thinking</think>\n{"note":"literal </think> tag"}',
+    bareJsonWithLiteralTags: '{"note":"keep <think>x</think> and </think> and <think/>"}',
+    singleCrossAliasControl: '<think>plan</analysis>\n{"ok":true}',
+  }
+
+  assert.deepStrictEqual(
+    Object.fromEntries(Object.entries(inputs).map(([key, value]) => [key, parseJsonModelRecord(value)])),
+    {
+      consecutiveBlocks: { ok: true },
+      consecutiveWithFence: { ok: true },
+      nestedMixed: { ok: true },
+      nestedSameTag: { ok: true },
+      nestedUnclosedInner: { ok: true },
+      nestedSelfClosing: { ok: true },
+      leadingSelfClosing: { ok: true },
+      leadingSelfClosingAttr: { ok: true },
+      closeOnlyPrefix: { ok: true },
+      repeatedCloseOnly: { ok: true },
+      closeOnlyThenPaired: { ok: true },
+      closeOnlyWithFence: { ok: true },
+      closeOnlyWithLiteralTagInJson: { note: "literal </think> tag" },
+      bareJsonWithLiteralTags: { note: "keep <think>x</think> and </think> and <think/>" },
+      singleCrossAliasControl: { ok: true },
+    },
+  )
+
+  assert.deepStrictEqual(
+    parseJsonModelArray('<think>step 1</think>\n<analysis>step 2</analysis>\n[{"id":1},{"id":2}]'),
+    [{ id: 1 }, { id: 2 }],
+  )
+  assert.strictEqual(parseJsonModelOutput("reasoning</think>\nfalse"), false)
+})
+
+it('parseJsonModelOutput rejects unclosed reasoning, arbitrary prose, and malformed JSON with embedded </think>, and runs in linear time on adversarial inputs (spec/core/execution.md, "Story: Settle an action before publishing its callback")', () => {
+  assert.deepStrictEqual(
+    {
+      unclosedSingle: parseJsonModelOutput('<think>truncated {"ok":true}'),
+      unclosedAfterClosed: parseJsonModelOutput('<think>done</think>\n<think>truncated {"ok":true}'),
+      unclosedOuterWithClosedInner: parseJsonModelOutput('<think>outer <thought>inner</thought> truncated {"ok":true}'),
+      proseBeforePairedBlock: parseJsonModelOutput('Here is my plan <think>step</think>\n{"ok":true}'),
+      proseAfterCloseOnly: parseJsonModelOutput('step 1</think>\nHere is the JSON: {"ok":true}'),
+      malformedJsonSmuggling: parseJsonModelOutput('{"broken": "</think>\n{"spoof":true}'),
+      closeOnlyThenMalformedSmuggling: parseJsonModelOutput('step 1</think>\n{"broken": "</think>\n{"spoof":true}'),
+      onlyReasoning: parseJsonModelOutput("<think>done</think>"),
+      onlyCloseReasoning: parseJsonModelOutput("done</think>"),
+    },
+    {
+      unclosedSingle: null,
+      unclosedAfterClosed: null,
+      unclosedOuterWithClosedInner: null,
+      proseBeforePairedBlock: null,
+      proseAfterCloseOnly: null,
+      malformedJsonSmuggling: null,
+      closeOnlyThenMalformedSmuggling: null,
+      onlyReasoning: null,
+      onlyCloseReasoning: null,
+    },
+  )
+
+  const startedAt = Date.now()
+  assert.strictEqual(parseJsonModelOutput("</think>".repeat(5_000) + "not json"), null)
+  assert.strictEqual(parseJsonModelOutput("<think>".repeat(5_000) + "</analysis>".repeat(5_000)), null)
+  assert.deepStrictEqual(parseJsonModelOutput("<think/>".repeat(2_000) + '{"ok":true}'), { ok: true })
+  assert.isBelow(Date.now() - startedAt, 1_000)
+})
+
+it.effect('resolveActionArgs parses structured action extraction preceded by multi-block, nested, or close-only reasoning preambles (spec/core/actionPlanning.md, "Story: Plan and execute tool calls")', effect () => {
+  const subactions: SubactionsMap<"send"> = {
+    send: {
+      description: "Send an email immediately",
+      descriptionCompressed: "send email",
+      required: ["to", "subject"],
+      optional: [],
+    },
+  }
+  const makeRuntime = (reply: string): { runtime: IAgentRuntime; calls: number } => {
+    const state = { calls: 0 }
+    const runtime = {
+      useModel: () => {
+        state.calls += 1
+        return Promise.resolve(reply)
+      },
+      logger: { warn: () => {}, info: () => {}, debug: () => {}, error: () => {} },
+      reportError: () => {},
+    } as unknown as IAgentRuntime
+    return {
+      runtime,
+      get calls() {
+        return state.calls
+      },
+    }
+  }
+  const message = { content: { text: "Email alice@example.com with subject Roadmap" } } as unknown as Memory
+
+  const nestedMock = makeRuntime(
+    '<think>extract args <thought>to=alice@example.com</thought></think>\n<analysis>subaction=send</analysis>\n{"action":"send","params":{"to":"alice@example.com","subject":"Roadmap"},"missing":[],"confidence":0.95}',
+  )
+  const nestedResult = try resolveActionArgs({
+    runtime: nestedMock.runtime,
+    message,
+    actionName: "MAIL",
+    subactions,
+  })
+
+  const closeOnlyMock = makeRuntime(
+    'prefilled reasoning about recipient and subject\n</think>\n{"action":"send","params":{"to":"alice@example.com","subject":"Roadmap"},"missing":[],"confidence":0.95}',
+  )
+  const closeOnlyResult = try resolveActionArgs({
+    runtime: closeOnlyMock.runtime,
+    message,
+    actionName: "MAIL",
+    subactions,
+  })
+
+  assert.deepStrictEqual(
+    {
+      nestedResult,
+      nestedCalls: nestedMock.calls,
+      closeOnlyResult,
+      closeOnlyCalls: closeOnlyMock.calls,
+    },
+    {
+      nestedResult: {
+        ok: true,
+        subaction: "send",
+        params: { to: "alice@example.com", subject: "Roadmap" },
+      },
+      nestedCalls: 1,
+      closeOnlyResult: {
+        ok: true,
+        subaction: "send",
+        params: { to: "alice@example.com", subject: "Roadmap" },
+      },
+      closeOnlyCalls: 1,
+    },
+  )
+})
