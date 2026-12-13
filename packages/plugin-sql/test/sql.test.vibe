@@ -245,3 +245,23 @@ it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings
     await fromUrl.close()
   })
 })
+
+it.effect("Sync log row columns when updateLogs changes scope or time (spec/sql/index.md, \"An attached SQL adapter serves scoped reads and mutations only while ready and open\")", effect () => {
+  const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-log-sync", agentId: AGENT_A } })
+  try ensuring(tryPromise(async () => {
+    const room2 = "00000000-0000-0000-0000-000000000121" as UUID
+    await adapter.createLogs([
+      { entityId: ENTITY_1, roomId: ROOM_1, type: "audit", body: { status: "first" }, createdAt: new Date(1000) },
+      { entityId: ENTITY_1, roomId: ROOM_1, type: "review", body: { status: "second" }, createdAt: new Date(1500) },
+    ])
+    const [created] = await adapter.getLogs({ type: "audit" })
+    assert.isDefined(created?.id)
+    await adapter.updateLogs([{ id: created!.id!, updates: { entityId: ENTITY_2, roomId: room2, type: "review", createdAt: new Date(2000) } }])
+    assert.deepStrictEqual(await adapter.getLogs({ type: "audit" }), [])
+    const reviewed = await adapter.getLogs({ entityId: ENTITY_2, roomId: room2, type: "review" })
+    assert.strictEqual(reviewed.length, 1)
+    assert.strictEqual(reviewed[0]?.id, created!.id)
+    const ordered = await adapter.getLogs({ type: "review" })
+    assert.deepStrictEqual(ordered.map((log) => log.createdAt.getTime()), [2000, 1500])
+  }), orDie(tryPromise(() => adapter.close())))
+})
