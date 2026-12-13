@@ -163,8 +163,14 @@ export function isContactCursor(value: unknown): value is ContactCursor {
   return typeof value === "string" && resumeOf(value) !== undefined
 }
 
+const INVISIBLE = /[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\u{E0100}-\u{E01EF}]/gu
+
+function renders(value: string): boolean {
+  return value.replace(INVISIBLE, "").trim() !== ""
+}
+
 function clean(value: unknown, max: number): value is string {
-  return typeof value === "string" && value.length <= max && value.trim() !== "" && !CONTROL.test(value)
+  return typeof value === "string" && value.length <= max && renders(value) && !CONTROL.test(value)
 }
 
 function namePart(value: unknown): value is string {
@@ -335,7 +341,7 @@ export effect function parseContactNames(value: unknown, asked: readonly string[
   const { names } = try decoded("resolveNames", Named, value)
   const answer = names.map((one) => ({ asked: asked.indexOf(one.number), named: one.name !== null, photo: one.photo !== null }))
   if (!answerMatchesAsk(asked.map((_, at) => at), answer)) throw new MalformedContactReply({ method: "resolveNames", issue: "The names do not follow the numbers asked" })
-  return new Map(names.map((one) => [one.number, { name: one.name === null || one.name.trim() === "" ? null : (one.name as DisplayOnlyName), photo: one.photo }]))
+  return new Map(names.map((one) => [one.number, { name: one.name === null || !renders(one.name) ? null : (one.name as DisplayOnlyName), photo: one.photo }]))
 }
 
 export function contactDraftProblem(draft: ContactDraft, { create = false }: { create?: boolean } = {}): ContactDraftProblem | null {
@@ -352,7 +358,7 @@ export function contactDraftProblem(draft: ContactDraft, { create = false }: { c
   }
   const structured = draft.givenName !== undefined || draft.familyName !== undefined
   const named = Boolean(draft.givenName || draft.familyName) || (!(create && structured) && draft.displayName !== "")
-  return named || draft.notes?.trim() || draft.phoneNumbers.length || draft.emailAddresses.length ? null : "empty-contact"
+  return named || (draft.notes !== undefined && renders(draft.notes)) || draft.phoneNumbers.length || draft.emailAddresses.length ? null : "empty-contact"
 }
 
 export function contactWriteAdvertised(install: ContactsInstall, status: AddressBookStatus): boolean {

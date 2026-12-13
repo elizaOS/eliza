@@ -1,0 +1,36 @@
+// spec/nativeContacts/index.md, "Story: Read or add contacts only within my device permissions"
+import { assert, it } from "@effect/vitest"
+import { contactDraftProblem } from "../src/bridges/contacts.vibe"
+
+it("a contact draft field that renders as nothing is refused, while joined and emoji names still stand", () => {
+  const base = { displayName: "Ada Lovelace", phoneNumbers: [], emailAddresses: [] }
+  assert.strictEqual(contactDraftProblem(base), null)
+  assert.strictEqual(contactDraftProblem({ ...base, displayName: "\u200B\u202E" }), "invalid-name")
+  assert.strictEqual(contactDraftProblem({ ...base, givenName: "\u00AD" }), "invalid-name")
+  assert.strictEqual(
+    contactDraftProblem({ ...base, phoneNumbers: [{ number: "\u2060", type: "mobile" }] }),
+    "invalid-number",
+  )
+  assert.strictEqual(
+    contactDraftProblem({ ...base, emailAddresses: [{ address: " \uFE0F ", type: "home" }] }),
+    "invalid-address",
+  )
+  assert.strictEqual(
+    contactDraftProblem({ ...base, phoneNumbers: [{ number: "+15550106", type: "custom:\u200B" }] }),
+    "invalid-type",
+  )
+  assert.strictEqual(
+    contactDraftProblem({ displayName: "", notes: "\u200B", phoneNumbers: [], emailAddresses: [] }),
+    "empty-contact",
+  )
+  assert.strictEqual(contactDraftProblem({ ...base, displayName: "Ada\u200C Lovelace" }), null)
+  assert.strictEqual(contactDraftProblem({ ...base, displayName: "\u{1F469}\u200D\u{1F4BB}" }), null)
+  assert.strictEqual(
+    contactDraftProblem({
+      ...base,
+      phoneNumbers: [{ number: "+1 555-0106", type: "custom:Work" }],
+      emailAddresses: [{ address: "ada@example.org", type: "home" }],
+    }),
+    null,
+  )
+})
