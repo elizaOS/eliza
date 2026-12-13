@@ -4,10 +4,9 @@ import { mcpToolParameters } from "../src/schema.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    const parameters = mcpToolParameters({ properties: { "\u200b": { type: "string" }, " name ": { type: "string" }, name: { type: "number" } }, required: ["name"] })
-    assert.deepStrictEqual(parameters.map((parameter) => parameter.name), ["name"])
-    assert.strictEqual(parameters[0]?.required, true)
-    const folded = mcpToolParameters({ properties: { name: { type: "string" } }, required: ["\u200bName"] })
-    assert.strictEqual(folded[0]?.required, true)
+    const parameters = mcpToolParameters({ properties: { "\u200b": { type: "string" }, " name ": { type: "string" }, name: { type: "number" }, Name: { type: "boolean" } }, required: ["name"] })
+    assert.deepStrictEqual(parameters.map((parameter) => parameter.name), [" name ", "name", "Name"])
+    assert.strictEqual(parameters[1]?.required, true)
+    assert.strictEqual(parameters[0]?.required, false)
   })
 })
