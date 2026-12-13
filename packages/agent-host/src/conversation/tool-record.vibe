@@ -285,12 +285,28 @@ function recordArgsOf(value: unknown): string | RecordedArgs {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? { ...(value as RecordedArgs) } : {}
 }
 
+function transcriptAgrees(transcript: readonly StoredExchange[] | undefined): boolean {
+  if (transcript === undefined) return true
+  return transcript.every((exchange) => {
+    const calls = new Map<string, string>()
+    for (const call of exchange.toolCalls) {
+      if (call.id.trim() === "" || call.name.trim() === "" || calls.has(call.id)) return false
+      calls.set(call.id, call.name)
+    }
+    const answered = new Set<string>()
+    return exchange.toolResults.every((result) =>
+      calls.get(result.toolCallId) === result.name && !answered.has(result.toolCallId) && (answered.add(result.toolCallId), true))
+  })
+}
+
 function storedRecord(value: unknown): ToolRecord | undefined {
   const decoded = decodeRecord(value)
   if (decoded._tag !== "Some" || decoded.value.more < 0) return undefined
   const read = decoded.value.steps.flatMap(({ action, args, outcome }) => {
     const stored = storedArgs(args)
     if (!/^[A-Za-z0-9_-]{1,64}$/u.test(action) || stored === undefined) return []
+    const names = stored.map(([name]) => name)
+    if (names.some((name) => name.trim() === "") || new Set(names).size !== names.length) return []
     const cue = stored[0]?.[0] === cueName && typeof stored[0][1] === "string" ? [[cueName, cutCue(stored[0][1])] satisfies RecordedArgument] : []
     const kept = stored.slice(cue.length, cue.length + maxRecordedArguments).flatMap(([name, keptValue]): RecordedArgument[] => {
       const bound = bounded(keptValue, 0, { left: maxRecordedLeaves }, false)
@@ -298,7 +314,7 @@ function storedRecord(value: unknown): ToolRecord | undefined {
     })
     return [{ action, args: [...cue, ...kept], outcome }]
   })
-  if (read.length !== decoded.value.steps.length) return undefined
+  if (read.length !== decoded.value.steps.length || !transcriptAgrees(decoded.value.transcript)) return undefined
   const transcript = decoded.value.transcript?.map((exchange): RecordedExchange => ({
     content: exchange.content,
     toolCalls: exchange.toolCalls.map((call) => ({ id: call.id, name: call.name, arguments: recordArgsOf(call.arguments) })),
