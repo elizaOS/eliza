@@ -1,0 +1,10 @@
+// spec/agent/access/routes.md, "A list is loaded whole or not at all"
+import { assert, it } from "@effect/vitest"
+import { routeParameterValue } from "../src/access/router.vibe"
+
+it("a percent-encoded route parameter is handed over decoded and a malformed one stands as written (spec/agent/access/routes.md, 'A list is loaded whole or not at all')", () => {
+    assert.strictEqual(routeParameterValue("a%20b"), "a b")
+    assert.strictEqual(routeParameterValue("a%2Fb"), "a/b")
+    assert.strictEqual(routeParameterValue("plain"), "plain")
+    assert.strictEqual(routeParameterValue("%zz"), "%zz")
+})

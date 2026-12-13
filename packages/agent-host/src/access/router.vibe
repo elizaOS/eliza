@@ -41,6 +41,10 @@ module node {
   const healthRoute = { method: "GET", path: "/api/health" } as const satisfies Route
   const builtin: RouteOrigin = { tag: "Builtin" }
 
+  export function routeParameterValue(segment: string): string {
+    try { return decodeURIComponent(segment) } catch { return segment }
+  }
+
   function location(target: string) {
     const at = target.indexOf("?")
     const segments = (at < 0 ? target : target.slice(0, at)).split("/").slice(1)
@@ -110,7 +114,7 @@ module node {
       }
       const parameters = new Map<string, string>()
       binding.route.path.split("/").slice(1).forEach((piece, index) => {
-        if (piece.startsWith("{")) parameters.set(piece.slice(1, -1), segments[index])
+        if (piece.startsWith("{")) parameters.set(piece.slice(1, -1), routeParameterValue(segments[index] ?? ""))
       })
       const body: unknown = request.body === undefined ? undefined : JSON.parse(new TextDecoder().decode(request.body))
       const result = await binding.handle({ parameters, query, headers: request.headers ?? new Map(), body, rawBodyBytes: request.body?.byteLength ?? 0, signal }, caller)
@@ -120,4 +124,4 @@ module node {
   }
 }
 
-export { createRouter, pluginRouteListAccepted, registerCallerRoute, type AgentRouter } from node
+export { createRouter, pluginRouteListAccepted, registerCallerRoute, routeParameterValue, type AgentRouter } from node
