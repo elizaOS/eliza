@@ -2,10 +2,22 @@
 import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { ChannelType, type UUID } from "@elizaos/core"
-import { fenceSqliteLease, openSqlite, openSqliteAdapter, sqlitePlugin } from "../src/index.vibe"
+import { fenceSqliteLease, openSqlite, openSqliteAdapter, SqliteDatabaseAdapter, sqlitePlugin } from "../src/index.vibe"
+
+module node {
+  import { DatabaseSync } from "node:sqlite"
+
+  export function openSharedMemoryDb() {
+    return new DatabaseSync(":memory:")
+  }
+}
+
+import { openSharedMemoryDb } from node
 
 const AGENT_A = "00000000-0000-0000-0000-000000000001" as UUID
+const AGENT_B = "00000000-0000-0000-0000-000000000002" as UUID
 const WORLD_1 = "00000000-0000-0000-0000-000000000010" as UUID
+const WORLD_2 = "00000000-0000-0000-0000-000000000011" as UUID
 const ROOM_1 = "00000000-0000-0000-0000-000000000020" as UUID
 const ENTITY_1 = "00000000-0000-0000-0000-000000000030" as UUID
 const ENTITY_2 = "00000000-0000-0000-0000-000000000031" as UUID
@@ -161,6 +173,23 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
         assert.strictEqual((await reopened.getMemoriesByIds([MEM_1, MEM_2])).length, 2)
         assert.deepStrictEqual((await reopened.getCaches<{ seq: number }>(["cursor"])).get("cursor"), { seq: 2 })
       }), orDie(tryPromise(() => reopened.close())))
-    })
-  }
+})
+}
+})
+
+it.effect(`Reading worlds by id stays inside the owning agent (spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions")`, effect () => {
+  try tryPromise(async () => {
+    const db = openSharedMemoryDb()
+    try {
+      const adapterA = new SqliteDatabaseAdapter(db, AGENT_A)
+      const adapterB = new SqliteDatabaseAdapter(db, AGENT_B)
+      await adapterA.createWorlds([{ id: WORLD_1, agentId: AGENT_A, name: "alpha" }])
+      await adapterB.createWorlds([{ id: WORLD_2, agentId: AGENT_B, name: "bravo" }])
+      assert.deepStrictEqual((await adapterA.getWorldsByIds([WORLD_2])).map((world) => world.id), [])
+      assert.deepStrictEqual((await adapterA.getWorldsByIds([WORLD_1, WORLD_2])).map((world) => world.id), [WORLD_1])
+      assert.deepStrictEqual((await adapterB.getWorldsByIds([WORLD_2])).map((world) => world.id), [WORLD_2])
+    } finally {
+      db.close()
+    }
+  })
 })
