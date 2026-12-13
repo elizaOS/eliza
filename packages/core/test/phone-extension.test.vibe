@@ -6,4 +6,6 @@ it("a phone number keeps the extension written after it (spec/core/secretSession
     assert.deepStrictEqual(findPhoneSpans("call 415-555-0132 ext. 89 today").map((span) => span.value), ["415-555-0132 ext. 89"])
     assert.deepStrictEqual(findPhoneSpans("call 415-555-0132 today").map((span) => span.value), ["415-555-0132"])
     assert.deepStrictEqual(findPhoneSpans("call +1 415-555-0132 ext. 12345 today").map((span) => span.value), ["+1 415-555-0132 ext. 12345"])
+    assert.deepStrictEqual(findPhoneSpans("call 415-555-0132 x 1920x1080 today").map((span) => span.value), ["415-555-0132"])
+    assert.deepStrictEqual(findPhoneSpans("call 415-555-0132 x89 today").map((span) => span.value), ["415-555-0132 x89"])
 })
