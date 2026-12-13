@@ -25,7 +25,6 @@ const MEM_1 = "00000000-0000-0000-0000-000000000050" as UUID
 const MEM_2 = "00000000-0000-0000-0000-000000000051" as UUID
 const MEM_7 = "00000000-0000-0000-0000-000000000056" as UUID
 const MEM_8 = "00000000-0000-0000-0000-000000000057" as UUID
-
 const TASK_1 = "00000000-0000-0000-0000-000000000060" as UUID
 
 effect function tempDbPath(fileName: string) {
@@ -178,7 +177,6 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
     })
   }
 })
-
 
 it.effect(`Deleting memories stays inside the owning agent (spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions")`, effect () => {
   try tryPromise(async () => {
