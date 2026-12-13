@@ -5,6 +5,9 @@ import { statedName } from "../src/timezone.vibe"
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(statedName("\u200b"), undefined)
+    assert.strictEqual(statedName("\u00ad"), undefined)
+    assert.strictEqual(statedName("\u034f"), undefined)
+    assert.strictEqual(statedName("\ufe00"), undefined)
     assert.strictEqual(statedName("a".repeat(63) + "\u{1f600}x")?.isWellFormed(), true)
   })
 })

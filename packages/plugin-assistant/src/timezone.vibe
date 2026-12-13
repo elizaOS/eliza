@@ -36,7 +36,7 @@ export function resolveZone(named: string): string | undefined {
 opaque.knownZone = (named: string) => named !== "" && resolveZone(named) === named
 
 export function statedName(named: string): string | undefined {
-  const plain = named.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim()
+  const plain = named.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]/gu, "").trim()
   return plain === "" ? undefined : resolveZone(plain) ?? [...plain].slice(0, 64).join("")
 }
 
