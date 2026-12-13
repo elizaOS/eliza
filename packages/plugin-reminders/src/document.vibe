@@ -109,7 +109,7 @@ function minuteOfDayIn(ms: number, timeZone: string): number {
 export function civilToEpochMs(dueDate: string, dueMinute: number | null, timeZone: string): number | null {
   const date = parseCivilDate(dueDate)
   if (date === undefined) return null
-  const minute = dueMinute === null ? unalertedMinute : clamp(dueMinute, 0, 1439)
+  const minute = dueMinute === null || !Number.isFinite(dueMinute) ? unalertedMinute : clamp(dueMinute, 0, 1439)
   const wall = Date.UTC(date.year, date.month - 1, date.day, Math.floor(minute / 60), minute % 60)
   const wallOffset = utcOffsetAt(wall, timeZone)
   if (wallOffset === undefined) return wall

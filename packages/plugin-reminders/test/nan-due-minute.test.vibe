@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { civilToEpochMs } from "../src/document.vibe"
+
+it.effect("an unreadable due minute reads as the unalerted time, not NaN", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(civilToEpochMs("2026-12-13", Number.NaN, "UTC"), civilToEpochMs("2026-12-13", null, "UTC"))
+    assert.strictEqual(civilToEpochMs("2026-12-13", 90, "UTC"), Date.UTC(2026, 11, 13, 1, 30))
+  })
+})
