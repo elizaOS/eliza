@@ -1,0 +1,14 @@
+// spec/agent/deviceActions/telephony.md, "A proposed contact name is one the owner wrote as whole words, outside the text to send"
+import { assert, it } from "@effect/vitest"
+import { writesContactName } from "../src/device-actions/proposal/telephony/names.vibe"
+
+it("a possessive or quoted contact name is read as the name the owner wrote (spec/agent/deviceActions/telephony.md, \"A proposed contact name is one the owner wrote as whole words, outside the text to send\")", () => {
+  assert.strictEqual(writesContactName("call James' phone", "James"), true)
+  assert.strictEqual(writesContactName("text Charles' number", "Charles"), true)
+  assert.strictEqual(writesContactName("call 'Mary' please", "Mary"), true)
+  assert.strictEqual(writesContactName("change Bob's number", "Bob"), true)
+  assert.strictEqual(writesContactName("call O'Brien", "O'Brien"), true)
+  assert.strictEqual(writesContactName("call Jameson", "James"), false)
+  assert.strictEqual(writesContactName("call Maryanne", "Mary"), false)
+  assert.strictEqual(writesContactName("call someone", "someone"), false)
+})
