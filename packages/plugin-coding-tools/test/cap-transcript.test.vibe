@@ -8,6 +8,7 @@ it.effect("a capped transcript stays inside its character bound", effect () => {
     assert.strictEqual(capTranscriptForChat(text, 50).length <= 50, true)
     assert.strictEqual(capTranscriptForChat(text, -5), "")
     assert.strictEqual(capTranscriptForChat(text, Number.NaN), "")
+    assert.strictEqual(capTranscriptForChat(text, Number.POSITIVE_INFINITY), text)
     assert.strictEqual(capTranscriptForChat("short", 50), "short")
     assert.strictEqual(capTranscriptForChat(text, 1500), text)
     assert.strictEqual(capTranscriptForChat("\u{1f600}abc", 1), "\u{1f600}")
