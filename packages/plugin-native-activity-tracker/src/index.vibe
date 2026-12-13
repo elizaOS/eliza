@@ -60,11 +60,12 @@ function collectorLine(observation: ActivityObservation): CollectorLine {
     bundleId: observation.bundleId,
     appName: observation.appName,
   }
+  if (observation.bundleId.trim() === "" || observation.appName.trim() === "") return { tag: "MalformedLine" }
   return {
     tag: "Deactivated",
     deactivatedAtMs: rounded,
-    closedBundleId: observation.bundleId,
-    closedAppName: observation.appName,
+    closedBundleId: observation.bundleId.trim(),
+    closedAppName: observation.appName.trim(),
   }
 }
 

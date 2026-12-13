@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { activityCollectorMachine, parseCollectorLine, startActivityCollector } from "../src/index.vibe"
+
+it.effect("a collector line closing no app is ignored", effect () => {
+  provide activityCollectorMachine() {
+    const gen = try startActivityCollector("MacCollector", true)
+    const blank = try parseCollectorLine('{"ts":1714000000000,"event":"deactivate","bundleId":"  ","appName":""}', gen.generation)
+    const named = try parseCollectorLine('{"ts":1714000001000,"event":"deactivate","bundleId":"com.apple.Safari","appName":"Safari"}', gen.generation)
+    try Effect.try(() => {
+      assert.strictEqual(Option.isNone(blank), true)
+      assert.strictEqual(Option.isSome(named), true)
+    })
+  }
+})
