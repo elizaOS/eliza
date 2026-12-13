@@ -1,0 +1,16 @@
+// spec/nativeSafariExtension/index.md, "Story: Capture allowed Safari pages while never reading blocked domains"
+import { assert, it } from "@effect/vitest"
+import { updateSafariPolicy } from "../src/bridge.vibe"
+
+it.effect("each Safari policy domain is sent once", effect () => {
+  const sent: unknown[] = []
+  const port = { updatePolicy: async (policy: unknown) => { sent.push(policy); return { ok: true } } }
+  const reply = try updateSafariPolicy(
+    { allowedDomains: ["Example.com", "https://www.example.com/", "news.example"], blockedDomains: ["*.bank.example", "bank.example"] },
+    port as never,
+  )
+  try Effect.try(() => {
+    assert.strictEqual(reply.ok, true)
+    assert.deepStrictEqual(sent, [{ allowedDomains: ["example.com", "news.example"], blockedDomains: ["bank.example"] }])
+  })
+})
