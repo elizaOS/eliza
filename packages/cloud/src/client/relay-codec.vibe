@@ -22,10 +22,13 @@ export type WireServerFrame =
 export type WireData = string | Uint8Array
 
 const encoder = new TextEncoder()
-const decoder = new TextDecoder()
+const decoder = new TextDecoder("utf-8", { fatal: true })
 
-const bytesOf = (text: string): number[] => Array.from(encoder.encode(text))
-const textOf = (bytes: number[]): string => decoder.decode(Uint8Array.from(bytes))
+const bytesOf = (text: string): number[] => text.isWellFormed() ? Array.from(encoder.encode(text)) : [0xff]
+const textOf = (bytes: number[]): string => {
+  try { return decoder.decode(Uint8Array.from(bytes)) } catch { return "\uFFFD" }
+}
+const unreadable = (text: string): boolean => text.includes("\uFFFD")
 const isBinary = (data: WireData): data is Uint8Array => typeof data !== "string"
 const numbersOf = (data: WireData): number[] => Array.from(isBinary(data) ? data : encoder.encode(data))
 
@@ -42,6 +45,9 @@ function sent(written: Written, binary: boolean): WireData | undefined {
 
 export function decodeDeviceFrame(data: WireData): ClientFrame | undefined {
   const wire = readDevice(numbersOf(data), isBinary(data))
+  if (wire.kind === "Hello" && unreadable(textOf(wire.token))) return undefined
+  if ((wire.kind === "Prepare" || wire.kind === "Finish" || wire.kind === "Cancel") && unreadable(textOf(wire.id))) return undefined
+  if (wire.kind === "Tts" && (unreadable(textOf(wire.id)) || unreadable(textOf(wire.text)))) return undefined
   switch (wire.kind) {
     case "Hello": return { kind: "hello", token: textOf(wire.token), errorReasons: wire.errorReasons, extend: wire.extend }
     case "Prepare": return { kind: "prepare", id: textOf(wire.id) }
@@ -80,6 +86,9 @@ export function encodeClientFrame(frame: ClientFrame): WireData | undefined {
 
 export function decodeServerFrame(data: WireData): WireServerFrame | undefined {
   const wire = readRelay(numbersOf(data), isBinary(data))
+  if ((wire.kind === "Ready" || wire.kind === "Extended") && unreadable(textOf(wire.expiresAt))) return undefined
+  if (wire.kind === "Stt" && unreadable(textOf(wire.transcript))) return undefined
+  if ((wire.kind === "Prepared" || wire.kind === "Flushed" || wire.kind === "Completed" || wire.kind === "Audio") && unreadable(textOf(wire.id))) return undefined
   switch (wire.kind) {
     case "Ready": return { kind: "ready", expiresAt: textOf(wire.expiresAt) }
     case "Extended": return { kind: "extended", expiresAt: textOf(wire.expiresAt) }
