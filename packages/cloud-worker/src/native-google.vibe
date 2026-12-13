@@ -40,10 +40,11 @@ export function nativeGoogleEmail(claims: {
 }): string | null {
   const address = typeof claims.email === "string" ? claims.email.trim().toLowerCase() : ""
   const authoritative = address.endsWith("@gmail.com") || (typeof claims.hd === "string" && claims.hd.length > 0)
-  const [local = "", domain = ""] = address.split("@")
+  const parts = address.split("@")
+  const [local = "", domain = ""] = parts
   const localOk = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(local) && !local.startsWith(".") && !local.endsWith(".") && !local.includes("..")
   const domainOk = domain.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label)) && domain.includes(".")
-  return claims.email_verified === true && authoritative && address.length <= 254 && localOk && domainOk ? address : null
+  return claims.email_verified === true && authoritative && parts.length === 2 && address.length <= 254 && localOk && domainOk ? address : null
 }
 
 export interface VerifiedNativeGoogle {

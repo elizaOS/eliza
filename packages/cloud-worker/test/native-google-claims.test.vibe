@@ -8,4 +8,6 @@ it("a blank presenter, overflowing expiry or impossible Gmail local part is refu
     assert.isTrue(nativeGoogleClaimsProblem({ iat: 100, exp: 9007199254740991 }) !== undefined)
     assert.strictEqual(nativeGoogleEmail({ email: "person.name@gmail.com", email_verified: true }), "person.name@gmail.com")
     assert.strictEqual(nativeGoogleEmail({ email: "a..b@gmail.com", email_verified: true }), null)
+    assert.strictEqual(nativeGoogleEmail({ email: "a@b.com@gmail.com", email_verified: true }), null)
+    assert.strictEqual(nativeGoogleEmail({ email: "a@b.com@evil.com", email_verified: true, hd: "example.com" }), null)
 })
