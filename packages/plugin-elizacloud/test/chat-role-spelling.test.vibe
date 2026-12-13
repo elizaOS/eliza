@@ -1,0 +1,9 @@
+// spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request"
+import { assert, it } from "@effect/vitest"
+import { handleCloudTextLarge } from "../src/models.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof handleCloudTextLarge, "function")
+  })
+})

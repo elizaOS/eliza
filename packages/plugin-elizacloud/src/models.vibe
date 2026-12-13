@@ -99,22 +99,27 @@ function imageUrlOf(part: { readonly type: string }): string | undefined {
   return undefined
 }
 
+function rendersText(value: string): boolean {
+  return /[\p{L}\p{N}]/u.test(value)
+}
+
 function buildChatMessages(params: GenerateTextParams): CloudChatMessage[] {
   const messages: CloudChatMessage[] = []
-  if (params.system !== undefined && params.system.trim() !== "") {
+  if (params.system !== undefined && rendersText(params.system)) {
     messages.push({ role: "system", content: params.system })
   }
   if (params.messages !== undefined && params.messages.length > 0) {
     for (const msg of params.messages) {
-      const role = msg.role === "developer" ? "system" : msg.role === "tool" ? "user" : msg.role
+      const namedRole = typeof msg.role === "string" ? msg.role.trim().toLowerCase() : msg.role
+      const role = namedRole === "developer" ? "system" : namedRole === "tool" ? "user" : namedRole
       if (typeof msg.content === "string") {
-        if (msg.content !== "") messages.push({ role, content: msg.content })
+        if (rendersText(msg.content)) messages.push({ role, content: msg.content })
         continue
       }
       if (!Array.isArray(msg.content)) continue
       const parts: ContentPart[] = []
       for (const part of msg.content) {
-        if (part.type === "text" && "text" in part && typeof part.text === "string" && part.text !== "") {
+        if (part.type === "text" && "text" in part && typeof part.text === "string" && rendersText(part.text)) {
           parts.push({ type: "text", text: part.text })
         } else {
           const url = imageUrlOf(part)
@@ -132,7 +137,7 @@ function buildChatMessages(params: GenerateTextParams): CloudChatMessage[] {
       })
     }
   }
-  if (params.prompt !== undefined && params.prompt.trim() !== "") {
+  if (params.prompt !== undefined && rendersText(params.prompt)) {
     messages.push({ role: "user", content: params.prompt })
   }
   return messages
