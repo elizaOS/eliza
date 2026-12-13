@@ -317,7 +317,11 @@ export function handleCloudTextToSpeech(runtime: IAgentRuntime, params: TextToSp
   return runPromise(effect {
     const access = try requireCloudAccess(runtime)
     const text = typeof params === "string" ? params : params.text
-    const voice = (typeof params === "string" ? "" : params.voice?.trim() ?? "") || readCloudTextSetting(runtime, "ELIZAOS_CLOUD_TTS_VOICE")
+    if (!/[\p{L}\p{N}]/u.test(text)) {
+      throw new CloudModelFailed({ stage: "tts", status: 400, detail: "Cloud text-to-speech requires text that renders." })
+    }
+    const namedVoice = typeof params === "string" ? "" : params.voice?.trim() ?? ""
+    const voice = (/[\p{L}\p{N}]/u.test(namedVoice) ? namedVoice : "") || readCloudTextSetting(runtime, "ELIZAOS_CLOUD_TTS_VOICE")
     const model = readCloudTextSetting(runtime, "ELIZAOS_CLOUD_TTS_MODEL") || readCloudTextSetting(runtime, "TTS_MODEL")
     const speed = typeof params === "string" ? undefined : params.speed
     const payload = {
