@@ -1,0 +1,10 @@
+// spec/cloud/billing/subscriptions.md, "Story: Read my invoices and open the billing portal"
+import { assert, it } from "@effect/vitest"
+import { linePageProblem } from "../src/billing/invoices.vibe"
+
+it("a repeating or empty line page is refused and an advancing page is read (spec/cloud/billing/subscriptions.md, 'Story: Read my invoices and open the billing portal')", () => {
+    assert.strictEqual(linePageProblem("il_1", ["il_2"], true), undefined)
+    assert.isTrue(linePageProblem("il_1", ["il_1"], true) !== undefined)
+    assert.isTrue(linePageProblem("il_1", [], true) !== undefined)
+    assert.isTrue(linePageProblem("il_1", [""], false) !== undefined)
+})

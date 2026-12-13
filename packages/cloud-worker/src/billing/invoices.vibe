@@ -200,12 +200,19 @@ effect function listInvoices(organizationId: string, limit: number, cursor: stri
   return { invoices, nextCursor: listed.has_more && last !== undefined ? last.id : null }
 }
 
+export function linePageProblem(cursor: string, ids: ReadonlyArray<string>, hasMore: boolean): string | undefined {
+  if (ids.some((id) => id === "")) return "the provider page names no line"
+  if (hasMore && (ids.length === 0 || ids.at(-1) === cursor)) return "the provider page cannot advance"
+  return undefined
+}
+
 effect function remainingLines(invoiceId: string, after: string): ReadonlyArray<typeof ProviderLine.Type>!(ProviderMissing | ProviderFailed)!(Deployment | HttpClient.HttpClient) {
   const lines: Array<typeof ProviderLine.Type> = []
   let cursor = after
   let more = true
   while (more) {
     const page: typeof ProviderLines.Type = try provider({ method: "GET", path: `/v1/invoices/${invoiceId}/lines`, params: [["limit", "100"], ["starting_after", cursor]] }, ProviderLines)
+    if (linePageProblem(cursor, page.data.map((line) => line.id), page.has_more) !== undefined) throw new ProviderFailed({ path: `/v1/invoices/${invoiceId}/lines`, status: 200 })
     lines.push(...page.data)
     const last = page.data.at(-1)
     more = page.has_more && last !== undefined
