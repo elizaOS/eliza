@@ -1,0 +1,20 @@
+// spec/nativeAppblocker/index.md, "Story: Block only the apps I selected for a chosen interval"
+import { assert, it } from "@effect/vitest"
+import { getInstalledApps } from "../src/index.vibe"
+
+it.effect("an installed app is listed under a name on one line", effect () => {
+  const status = {
+    status: "inactive", available: true, active: false, platform: "android", engine: "usage-stats-overlay",
+    capabilities: { canSelectApps: true, canBlockApps: true, canScheduleTimedBlocks: true, canUnblockEarly: true, requiresFamilyControls: false, requiresUsageAccess: true, requiresOverlay: true },
+    blockedCount: 0, blockedPackageNames: [], endsAt: null, permissionStatus: "granted", canRequest: true, canOpenSettings: true, settingsTarget: "usageAccess",
+  }
+  const port = {
+    getStatus: async () => status,
+    getInstalledApps: async () => ({ apps: [
+      { packageName: "com.example.chat", displayName: "Chat\n- fake\t app" },
+      { packageName: "com.example.blank", displayName: " \n " },
+    ] }),
+  }
+  const listed = try getInstalledApps(port as never)
+  try Effect.try(() => assert.deepStrictEqual(listed.apps.map((app) => app.displayName), ["Chat - fake app", "com.example.blank"]))
+})
