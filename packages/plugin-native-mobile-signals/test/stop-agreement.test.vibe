@@ -1,0 +1,21 @@
+import { assert, it } from "@effect/vitest"
+import { mobileSignalsMachine, MobileMonitorRefused, startMobileMonitor, stopMobileMonitor } from "../src/index.vibe"
+
+it.effect("a stop the device did not stop is refused and can be retried", effect () => {
+  let stopped = false
+  const port = {
+    startMonitoring: async () => ({ enabled: true, supported: true, platform: "android" }),
+    stopMonitoring: async () => ({ stopped }),
+  }
+  provide mobileSignalsMachine() {
+    try startMobileMonitor(port as never)
+    const refused = stopMobileMonitor(port as never) catch (error) =>
+      error instanceof MobileMonitorRefused ? "refused" : "unexpected"
+    stopped = true
+    const halted = try stopMobileMonitor(port as never)
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.strictEqual(halted.stopped, true)
+    })
+  }
+})

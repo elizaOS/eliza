@@ -151,10 +151,13 @@ export effect function startMobileMonitor(
 
 export effect function stopMobileMonitor(port: MobileSignalsPlugin = MobileSignals) {
   const monitor = try Machine
+  const stopped = try nativeReply("MobileSignals", "stopMonitoring", StopMonitoringSchema, () => port.stopMonitoring())
+  if (!stopped.stopped) {
+    throw new MobileMonitorRefused({ reason: "Device did not stop the mobile signals monitor." })
+  }
   const next = monitor.send({ type: "stopMonitoring" }) catch effect () => {
     throw new MobileMonitorRefused({ reason: "Mobile signals monitor is not running." })
   }
-  const stopped = try nativeReply("MobileSignals", "stopMonitoring", StopMonitoringSchema, () => port.stopMonitoring())
   return { state: next, stopped: stopped.stopped }
 }
 
