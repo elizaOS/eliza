@@ -6,4 +6,5 @@ it.effect("list bullets, numbers and checkboxes are markup, not speech (spec/cor
   effect {
     assert.strictEqual(sanitizeSpeechText("- apples\n+ oranges\n- [ ] pears\n1. plums"), "apples oranges pears plums")
     assert.strictEqual(sanitizeSpeechText("Well - done"), "Well - done")
+    assert.strictEqual(sanitizeSpeechText("• apples\n· oranges\n• [x] pears"), "apples oranges pears")
   })
