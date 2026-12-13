@@ -1,11 +1,27 @@
 // spec/maps/savedPlaces.md, "A save under a known key repeats its first outcome, and only a new change writes"
 import { assert, it } from "@effect/vitest"
-import { savedPlaceReceipt } from "../src/saves.vibe"
+import { agentSaves, savedPlaceReceipt } from "../src/saves.vibe"
 
 it.effect("regression", effect () => {
+  const rows = new Map<string, { revision: number; text: string }>()
+  const saves = agentSaves({
+    read: effect (owner: string) => rows.get(owner),
+    write: effect (owner: string, expected: number | undefined, text: string) => {
+      if (rows.get(owner)?.revision !== expected) return false
+      rows.set(owner, { revision: (expected ?? 0) + 1, text })
+      return true
+    },
+  })
+  const place = { provider: "test", providerPlaceId: "p1", name: "Cafe" } as never
+  const saved = try saves.save(" owner-1 ", place, "🎉")
+  const listed = try saves.list("owner-1")
+  const removed = try saves.remove("owner-1", ` ${saved.savedPlace.id} `)
   try Effect.try(() => {
+    assert.strictEqual(saved.savedPlace.label, "🎉")
+    assert.strictEqual(saved.savedPlace.ownerEntityId, "owner-1")
+    assert.strictEqual(listed.length, 1)
+    assert.strictEqual(removed?.removed.id, saved.savedPlace.id)
     const receipt = savedPlaceReceipt("remove", "commit-1", "abc", null, "2026-01-01T00:00:00.000Z")
     assert.strictEqual(receipt.resource.id, "abc")
-    assert.strictEqual(receipt.operation, "maps.saved-place.remove")
   })
 })

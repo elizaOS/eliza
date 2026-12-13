@@ -172,9 +172,10 @@ export function agentSaves(store: AgentSavedPlaceStore) {
     return { revision: stored.revision, saves }
   }
 
-  effect function save(ownerEntityId: string, place: AgentPlaceRef, label?: string, idempotencyKey?: string): SaveOutcome!MapsFailure {
+  effect function save(rawOwnerEntityId: string, place: AgentPlaceRef, label?: string, idempotencyKey?: string): SaveOutcome!MapsFailure {
+    const ownerEntityId = rawOwnerEntityId.trim()
     const named = label?.trim() ?? ""
-    const name = /[\p{L}\p{N}]/u.test(named) ? named : place.name
+    const name = named.replace(/[\s\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}]/gu, "") !== "" ? named : place.name
     if (!boundedText(name, 120)) throw new MapsFailure({ code: "invalid-response", message: "A saved-place name is required." })
     const explicit = idempotencyKey?.trim()
     if (explicit !== undefined && (explicit === "" || explicit.length > 200)) throw new MapsFailure({ code: "invalid-response", message: "The idempotency key is invalid." })
@@ -225,7 +226,7 @@ export function agentSaves(store: AgentSavedPlaceStore) {
   }
 
   effect function list(ownerEntityId: string): (readonly AgentSavedPlace[])!MapsFailure {
-    return (try load(ownerEntityId)).saves.savedPlaces
+    return (try load(ownerEntityId.trim())).saves.savedPlaces
   }
 
   effect function remove(ownerEntityId: string, id: string): RemoveOutcome!MapsFailure {
