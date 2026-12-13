@@ -157,6 +157,7 @@ module node {
 
     const hub: FeedHub = {
       subscribe(request: FeedRequest, sink: FeedSink): LiveFeed | Refused {
+        if (request.streams.length === 0) return { kind: "refused", reason: "invalid_streams" }
         const names: StreamName[] = []
         for (const name of new Set(request.streams)) {
           if (!Object.hasOwn(streams, name)) return { kind: "refused", reason: "invalid_streams" }
