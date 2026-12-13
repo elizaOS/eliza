@@ -157,7 +157,8 @@ export effect function runCheckin(kind: "morning" | "night") {
     const result = judgeSummary(said, date)
     const rendered = try orDie(checkin.send({ type: "renderCheckin", result }))
     if (rendered.checkinPhase !== "Rendered" || said === undefined) return { stored: false, result, date, summary: undefined }
-    const summary = visibleText(said) ?? said.trim()
+    const summary = visibleText(said)
+    if (summary === undefined) return { stored: false, result, date, summary: undefined }
     const written = try (writeRecord(reportKey(date, kind), { date, kind, summary, generatedAt: at }) |> Effect.as(%, true) |> Effect.catchDefect(%, () => Effect.succeed(false)))
     const settled = try orDie(checkin.send({ type: "persistCheckin", written }))
     return { stored: settled.checkinPhase === "SummaryStored", result, date, summary }
