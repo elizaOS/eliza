@@ -252,7 +252,7 @@ export async function executeCommand(
       }),
     };
   } else {
-    const match = /^([0-9a-f-]{36}):(\d+):(\d+)$/.exec(command.selector);
+    const match = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):(\d+):(\d+)$/.exec(command.selector);
     if (!match)
       throw new BridgeError(
         "STALE_REF",
