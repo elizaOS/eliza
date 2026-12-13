@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { elizaTasksMachine, recordTaskWake, TaskScheduleRefused } from "../src/index.vibe"
+
+it.effect("a wake from before the epoch is not recorded", effect () => {
+  provide elizaTasksMachine() {
+    const refused = recordTaskWake({ kind: "refresh", firedAtMs: -1000 }) catch (error) =>
+      error instanceof TaskScheduleRefused ? error.reason : "unexpected"
+    try Effect.try(() => assert.strictEqual(refused, "Wake firedAtMs must be a non-negative safe integer."))
+  }
+})
