@@ -342,6 +342,10 @@ function namedTool(said: string, tools: readonly ToolDefinition[]): CalledTool |
   const object = fieldsOf(said)
   if (object === undefined) return undefined
   const fields = Object.entries(object)
+  const namedKeys = fields.flatMap(([key, value]) => callKeys.has(key) && typeof value === "string" ? [actionNameKey(value)] : [])
+  if (new Set(namedKeys).size > 1) return undefined
+  const containers = fields.filter(([key]) => argumentKeys.has(key))
+  if (containers.some(([, value]) => JSON.stringify(value) !== JSON.stringify(containers[0]?.[1]))) return undefined
   const given = fields.find(([key]) => argumentKeys.has(key))
   for (const [key, value] of fields) {
     const tool = callKeys.has(key) && typeof value === "string" ? byKey.get(actionNameKey(value)) : undefined
