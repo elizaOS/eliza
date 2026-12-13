@@ -7,4 +7,7 @@ it("a padded or blank runtime id is refused and a plain id registers (spec/core/
     assert.isTrue(runtimeEntryProblem(" mail ") !== undefined)
     assert.isTrue(runtimeEntryProblem("") !== undefined)
     assert.isTrue(runtimeEntryProblem("x".repeat(129)) !== undefined)
+    assert.isTrue(runtimeEntryProblem("ma\u0000il") !== undefined)
+    assert.isTrue(runtimeEntryProblem("ma\til") !== undefined)
+    assert.strictEqual(runtimeEntryProblem("x".repeat(128)), undefined)
 })
