@@ -1,9 +1,10 @@
 // spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"
 import { assert, it } from "@effect/vitest"
-import { MeetingEventEmitter } from "../src/events.vibe"
+import { MeetingEventEmitter, TRANSCRIPT_EVENT_MIN_INTERVAL_MS, transcriptQueueDelay } from "../src/events.vibe"
 
-it.effect("regression", effect () => {
-  try Effect.try(() => {
+it("a stepped-back clock queues a transcript for at most one interval", () => {
+    assert.strictEqual(transcriptQueueDelay(-10_000), TRANSCRIPT_EVENT_MIN_INTERVAL_MS)
+    assert.strictEqual(transcriptQueueDelay(100), TRANSCRIPT_EVENT_MIN_INTERVAL_MS - 100)
+    assert.strictEqual(transcriptQueueDelay(10_000), 0)
     assert.strictEqual(typeof MeetingEventEmitter, "function")
-  })
 })
