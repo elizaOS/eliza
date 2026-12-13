@@ -1,0 +1,11 @@
+// spec/core/actionPlanning.md, "A subaction stays within its parent's authority"
+import { assert, it } from "@effect/vitest"
+import { readSubaction } from "../src/actions/subaction-dispatch.vibe"
+
+it.effect("an alias or default outside the allowed subactions reads as none (spec/core/actionPlanning.md, 'A subaction stays within its parent's authority')", () =>
+  effect {
+    assert.strictEqual(readSubaction({ action: "go" }, { allowed: ["send", "draft"], aliases: { go: "send_now" as never } }), undefined)
+    assert.strictEqual(readSubaction({}, { allowed: ["send", "draft"], defaultValue: "archive" as never }), undefined)
+    assert.strictEqual(readSubaction({ action: "go" }, { allowed: ["send", "draft"], aliases: { go: "send" } }), "send")
+    assert.strictEqual(readSubaction({}, { allowed: ["send", "draft"], defaultValue: "draft" }), "draft")
+  })
