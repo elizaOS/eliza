@@ -288,6 +288,18 @@ effect function lockedConfiguration(): string!(ProviderMissing | ProviderFailed)
   return configuration.id
 }
 
+export function portalSessionProblem(url: string): string | undefined {
+  if (/[\s\u0000-\u001f\u007f\\]/.test(url)) return "the portal session address is not written whole"
+  try {
+    const parsed = new URL(url)
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, "")
+    if (parsed.protocol !== "https:" || parsed.username !== "" || parsed.password !== "" || parsed.hash !== "" || parsed.port === "0") return "the portal session names no public page"
+    if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") || !host.includes(".")) return "the portal session names no public page"
+    if (/^(?:127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(host) || /^172\.(?:1[6-9]|2\d|3[01])\./.test(host) || host === "::1") return "the portal session names no public page"
+    return undefined
+  } catch { return "the portal session names no public page" }
+}
+
 effect function openPortal(organizationId: string): { readonly url: string }!(StoreFailure | RowCorrupt | ProviderMissing | ProviderFailed | Refused)!(Store | Deployment | HttpClient.HttpClient) {
   const subscription = try pinned(organizationId)
   if (!portalAllowed(subscription, true)) throw refused("BillingStateConflict")
@@ -298,7 +310,7 @@ effect function openPortal(organizationId: string): { readonly url: string }!(St
     path: "/v1/billing_portal/sessions",
     params: [["customer", customerIdOf(subscription)], ["return_url", deployment.settings.web], ["configuration", configuration]]
   }, PortalSession)
-  if (!session.url.startsWith("https://")) throw new ProviderFailed({ path: "/v1/billing_portal/sessions", status: 200 })
+  if (portalSessionProblem(session.url) !== undefined) throw new ProviderFailed({ path: "/v1/billing_portal/sessions", status: 200 })
   return { url: session.url }
 }
 

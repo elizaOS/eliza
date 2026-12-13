@@ -1,0 +1,10 @@
+// spec/cloud/billing/subscriptions.md, "Story: Read my invoices and open the billing portal"
+import { assert, it } from "@effect/vitest"
+import { portalSessionProblem } from "../src/billing/invoices.vibe"
+
+it("a credentialed or local portal address is refused and a public address is opened (spec/cloud/billing/subscriptions.md, 'Story: Read my invoices and open the billing portal')", () => {
+    assert.strictEqual(portalSessionProblem("https://billing.example.com/session"), undefined)
+    assert.isTrue(portalSessionProblem("https://user:pass@billing.example.com/session") !== undefined)
+    assert.isTrue(portalSessionProblem("https://localhost/session") !== undefined)
+    assert.isTrue(portalSessionProblem("https://127.0.0.1/session") !== undefined)
+})
