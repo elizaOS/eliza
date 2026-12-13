@@ -1,0 +1,15 @@
+// spec/network/index.md, "A stated weekday or day of the month is read on the member's own calendar"
+import { assert, it } from "@effect/vitest"
+import { isoEpochDay, statedNetworkWindow } from "../src/dates.vibe"
+
+it.effect("a stated window written from one day to another keeps its end", effect () => {
+  try Effect.try(() => {
+    const today = isoEpochDay("2026-10-14")
+    const day = (value: number) => new Date(value * 86_400_000).toISOString().slice(0, 10)
+    const fromTo = statedNetworkWindow("in Lisbon from Monday to Friday", today)
+    assert.strictEqual(day(fromTo.begins), "2026-10-19")
+    assert.strictEqual(day(fromTo.ends), "2026-10-23")
+    const between = statedNetworkWindow("in Lisbon between Monday and Friday", today)
+    assert.strictEqual(day(between.ends), "2026-10-23")
+  })
+})

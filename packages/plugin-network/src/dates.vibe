@@ -50,11 +50,16 @@ export function statedNetworkWindow(text: string, today: number): AvailabilityWi
   const words = text.toLowerCase().replace(/’/gu, "'")
   let starts: Reading | undefined
   let ends: Reading | undefined
-  for (const found of words.matchAll(/\b(from|until|through)\s+/gu)) {
+  let between = false
+  for (const found of words.matchAll(/\b(from|until|through|between|to|and)\s+/gu)) {
     const reading = readExpression(words.slice((found.index ?? 0) + found[0].length))
     if (reading === undefined) continue
-    if (found[1] === "from") starts ??= reading
-    else ends ??= reading
+    if (found[1] === "from" || found[1] === "between") {
+      between = found[1] === "between"
+      starts ??= reading
+    } else if (found[1] === "until" || found[1] === "through") ends ??= reading
+    else if (found[1] === "to" && starts !== undefined) ends ??= reading
+    else if (found[1] === "and" && between && starts !== undefined) ends ??= reading
   }
   if (starts?.kind === "weekday" && !starts.nextWeek && /\bnext\s+week\b/u.test(words)) starts = { ...starts, nextWeek: true }
   const begins = starts === undefined ? absentDay : dayOf(starts, today)
