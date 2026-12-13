@@ -598,6 +598,12 @@ owner to allow it in Phone. Until the result arrives the model says only
 that it is checking the calls, never who called or how many, and it is told
 which span the phone reads, so a read of any day is never called today's.
 
+When the phone offers recent calls as a direct tool, the first plan can
+hand a fresh unreviewed read straight to the phone. Its brief progress
+message contains no call details. Only the matching phone receipt can
+supply those details. A replay or a request still waiting for review
+cannot use this shortcut.
+
 ```quint
 pure def lawARecentCallsReadRunsAsAskedUnlessTheOwnerAskedToReview(reviewAsked: bool): bool =
   telephonyAsAsked(RecentCallsRead, true, reviewAsked) == not(reviewAsked)
