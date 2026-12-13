@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { createTodoItem, listTodos, makeMemoryTodoStoreLayer } from "../src/index.vibe"
+
+it.effect("creating past padding and replaying plainly keeps one to-do", effect () => {
+  provide makeMemoryTodoStoreLayer() {
+    try createTodoItem(" owner-a ", " k1 ", " Buy milk ")
+    try createTodoItem("owner-a", "k1", "Buy milk")
+    const rows = try listTodos("owner-a", { tag: "EveryTodo" })
+    try Effect.try(() => assert.deepStrictEqual(rows.map((row) => row.value.content), ["Buy milk"]))
+  }
+})
