@@ -35,7 +35,7 @@ export function renderSystemPromptBio(value: unknown): string {
 export function normalizeSystemPromptRole(
   role: RoleGateRole | string | null | undefined,
 ): string | undefined {
-  const normalized = typeof role === "string" ? role.trim().replace(/\s+/g, " ").toUpperCase() : ""
+  const normalized = typeof role === "string" ? role.replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/gu, "").trim().replace(/\s+/g, " ").toUpperCase() : ""
   return normalized || undefined
 }
 
