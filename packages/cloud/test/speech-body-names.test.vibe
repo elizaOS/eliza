@@ -1,5 +1,6 @@
 // spec/cloud/services/speech.md, "Story: Speak a reply as audio"
 import { assert, it } from "@effect/vitest"
+import { Option, Schema } from "effect"
 import { SynthesisBody } from "../src/services/speech-batch.schema.ts"
 
 it("blank text and blank voice or model names are refused, and padding is trimmed (spec/cloud/services/speech.md, 'Story: Speak a reply as audio')", () => {
