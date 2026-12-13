@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeMetadata } from "../src/index.vibe"
+
+it.effect("control characters are kept out of creator and producer metadata", effect () => {
+  try Effect.try(() => {
+    const cleaned = normalizeMetadata({ info: { Creator: "Eliza\u0000 Fixture", Producer: "Builder\u0007" } })
+    assert.strictEqual(cleaned.creator, "Eliza Fixture")
+    assert.strictEqual(cleaned.producer, "Builder")
+    const blank = normalizeMetadata({ info: { Creator: "\u0000\u0007", Producer: "  " } })
+    assert.strictEqual(blank.creator, undefined)
+    assert.strictEqual(blank.producer, undefined)
+  })
+})
