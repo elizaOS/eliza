@@ -11,4 +11,13 @@ it.effect("a NaN cache ttl uses the default instead of never caching (spec/core/
     try promise(() => registry.composeSummary(runtime as never))
     try promise(() => registry.composeSummary(runtime as never))
     assert.strictEqual(calls, 1)
+    let hugeCalls = 0
+    const huge = new AwarenessRegistry()
+    huge.register({ id: "y", position: 1, cacheTtl: 10 ** 15, summary: async () => { hugeCalls += 1; return "ready" } } as never)
+    const realNow = Date.now
+    try promise(() => huge.composeSummary(runtime as never))
+    Date.now = () => realNow() + 7200000
+    try promise(() => huge.composeSummary(runtime as never))
+    Date.now = realNow
+    assert.strictEqual(hugeCalls, 2)
   })
