@@ -1,0 +1,11 @@
+// spec/github/index.md, "Story: Work in the repository I named, as the author I chose"
+import { assert, it } from "@effect/vitest"
+import { repoOf } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(repoOf("git@github.com:owner/repo.git"), { owner: "owner", name: "repo" })
+    assert.deepStrictEqual(repoOf("https://github.com/owner/repo"), { owner: "owner", name: "repo" })
+    assert.strictEqual(repoOf("git@gitlab.com:owner/repo.git"), undefined)
+  })
+})
