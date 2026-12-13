@@ -362,6 +362,9 @@ export function handleCloudTranscription(runtime: IAgentRuntime, params: Transcr
     const decoded = Schema.decodeUnknownEffect(TranscriptionResponse)(raw) catch effect () => {
       throw new CloudModelFailed({ stage: "transcription", status: 502, detail: "Cloud transcription response did not match schema." })
     }
+    if (!/[\p{L}\p{N}]/u.test(decoded.transcript)) {
+      throw new CloudModelFailed({ stage: "transcription", status: 502, detail: "Cloud transcription returned no readable words." })
+    }
     return decoded.transcript
   })
 }
