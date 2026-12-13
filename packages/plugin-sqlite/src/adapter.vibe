@@ -744,8 +744,8 @@ module node {
     async getMemoriesByIds(memoryIds: Core.UUID[], tableName?: string): Promise<Core.Memory[]> {
       if (memoryIds.length === 0) return []
       const suffix = tableName ? " AND table_name = ?" : ""
-      const params: SQLInputValue[] = tableName ? [...memoryIds, tableName] : [...memoryIds]
-      const rows = this.openDb().prepare(`SELECT id, data FROM eliza_memories WHERE id IN (${qMarks(memoryIds.length)})${suffix}`).all(...params)
+      const params: SQLInputValue[] = tableName ? [...memoryIds, tableName, this.agentId] : [...memoryIds, this.agentId]
+      const rows = this.openDb().prepare(`SELECT id, data FROM eliza_memories WHERE id IN (${qMarks(memoryIds.length)})${suffix} AND agent_id = ?`).all(...params)
       const lookup = new Map<Core.UUID, Core.Memory>(rows.map((r) => [String(r.id) as Core.UUID, decodeJson<Core.Memory>(r.data)]))
       return memoryIds.map((id) => lookup.get(id)).filter((m): m is Core.Memory => m !== undefined)
     }
