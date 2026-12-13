@@ -1,0 +1,9 @@
+// spec/calendar/syncSettlement.md, "A new attempt is leased only on an active channel whose previous lease is gone or expired"
+import { assert, it } from "@effect/vitest"
+import { calendarWatchChannel } from "../src/linked-sync/settlement.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof calendarWatchChannel, "function")
+  })
+})

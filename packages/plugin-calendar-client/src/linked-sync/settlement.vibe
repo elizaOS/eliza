@@ -43,7 +43,7 @@ export effect function calendarWatchChannel(ports: CalendarWatchPorts) {
     if (before === null || before === undefined) return { before: null, document: { version: 1, channelId: ports.channelId, state: initial, leasedAt: null } }
     const raw = before as Partial<WatchDocument>
     if (typeof before !== "object" || raw.version !== 1 || raw.channelId !== ports.channelId) throw unavailable()
-    return { before, document: { version: 1, channelId: ports.channelId, state: try mapError(decodeState(raw.state), unavailable), leasedAt: typeof raw.leasedAt === "number" ? raw.leasedAt : null } }
+    return { before, document: { version: 1, channelId: ports.channelId, state: try mapError(decodeState(raw.state), unavailable), leasedAt: typeof raw.leasedAt === "number" && Number.isFinite(raw.leasedAt) && raw.leasedAt >= 0 ? raw.leasedAt : null } }
   }
 
   effect function step(change: (document: WatchDocument, now: number) => { events: readonly Event[]; leasedAt: number | null } | undefined): WatchDocument!CalendarWatchUnavailable {
@@ -60,7 +60,8 @@ export effect function calendarWatchChannel(ports: CalendarWatchPorts) {
   }
 
   const expired = (document: WatchDocument, now: number) =>
-    canExpireLease(document.state) && document.leasedAt !== null && now - document.leasedAt >= ports.leaseMs
+    canExpireLease(document.state) && document.leasedAt !== null
+    && (!Number.isFinite(ports.leaseMs) || ports.leaseMs <= 0 || now - document.leasedAt >= ports.leaseMs)
 
   effect function settle(attempt: number, succeeded: boolean): CalendarWatchAttemptOutcome!CalendarWatchUnavailable {
     const after = try serialize(step((document) => document.state.watch.inFlight.includes(attempt)
