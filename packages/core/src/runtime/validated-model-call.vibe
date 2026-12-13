@@ -102,7 +102,7 @@ export function rerollBudgetCeilingFromSetting(
     runtime as { getSetting?: (key: string) => unknown }
   ).getSetting?.("VALIDATION_LEVEL")
   if (typeof raw !== "string") return undefined
-  switch (raw.toLowerCase()) {
+  switch (raw.trim().toLowerCase()) {
     case "trusted":
     case "fast":
       return 0
