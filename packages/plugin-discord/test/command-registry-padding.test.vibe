@@ -1,11 +1,15 @@
 // spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"
 import { assert, it } from "@effect/vitest"
-import { addCommand, handleAutocomplete, removeCommand } from "../src/commands.vibe"
+import { addCommand, getRegisteredCommands, handleAutocomplete, removeCommand } from "../src/commands.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof addCommand, "function")
-    assert.strictEqual(typeof removeCommand, "function")
+    addCommand({ name: "  Ping ", description: "ping", execute: async () => "pong" } as never)
+    assert.strictEqual(getRegisteredCommands().get("ping")?.description, "ping")
+    assert.strictEqual(removeCommand(" PING "), true)
+    assert.strictEqual(getRegisteredCommands().has("ping"), false)
+    addCommand({ name: "   ", description: "blank", execute: async () => "" } as never)
+    assert.strictEqual(getRegisteredCommands().has(""), false)
     assert.strictEqual(typeof handleAutocomplete, "function")
   })
 })

@@ -633,7 +633,7 @@ function registerBuiltInSlashCommands(): void {
     },
   ]
   for (const cmd of builtins) {
-    commandRegistry.set(cmd.name, cmd)
+    commandRegistry.set(cmd.name.trim().toLowerCase(), cmd)
   }
 }
 
@@ -645,6 +645,7 @@ export function getRegisteredCommands(): ReadonlyMap<string, SlashCommand> {
 
 export function addCommand(command: SlashCommand): void {
   const name = command.name.trim().toLowerCase()
+  // A blank name can never be looked up, so it is dropped rather than registered unreachable.
   if (name !== "") commandRegistry.set(name, command)
 }
 
