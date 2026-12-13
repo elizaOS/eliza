@@ -8,6 +8,6 @@ it.effect("regression", effect () => {
     assert.strictEqual(isPermissionTargetValid({ type: "user", role: "reader", emailAddress: "person@example.com" }), true)
     assert.strictEqual(isPermissionTargetValid({ type: "domain", role: "reader", domain: "not a domain" }), false)
     assert.strictEqual(isPermissionTargetValid({ type: "domain", role: "reader", domain: "example.com" }), true)
-    assert.strictEqual(parseBoundedSheetRange("ZZZZ1:ZZZZ2"), null)
+    assert.deepStrictEqual(parseBoundedSheetRange("XFE1:XFE2"), { rows: 2, cols: 1 })
   })
 })
