@@ -1,7 +1,10 @@
 // spec/os/image/signing.md, "The release record binds the target files, the signed outputs and the certificates by digest and carries no key material"
 import { assert, it } from "@effect/vitest"
-import { releaseRecordProblems } from "../src/image/signing-record.vibe"
+import { isPublicProperty } from "../src/image/signing-record.vibe"
 
-it("the public property pattern is exercised through record decoding beside existing coverage (spec/os/image/signing.md, 'The release record binds the target files, the signed outputs and the certificates by digest and carries no key material')", () => {
-    assert.strictEqual(typeof releaseRecordProblems, "function")
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    for (const ok of ["author", "authority", "tokenCount", "build.id"]) assert.isTrue(isPublicProperty(ok), ok)
+    for (const bad of ["auth_token", "session_cookie", "access_key", "seed", "mnemonic", "api_key", "token", "auth"]) assert.isFalse(isPublicProperty(bad), bad)
+  })
 })
