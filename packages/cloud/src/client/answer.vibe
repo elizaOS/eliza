@@ -22,7 +22,7 @@ export async function bodyOf(answer: CloudAnswer): Promise<unknown> {
   } catch (cause) {
     throw networkError(cause)
   }
-  if (text.replace(/^\uFEFF/, "").trim() === "") return undefined
+  if (text.replace(/^\uFEFF/, "").replace(/[\u200b-\u200d\u2060\ufe0f\u00ad]/g, "").trim() === "") return undefined
   try {
     const body: unknown = JSON.parse(text.replace(/^\uFEFF/, ""))
     return body

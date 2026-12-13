@@ -7,5 +7,6 @@ it.effect("an empty or BOM body reads as absent and a BOM JSON body parses (spec
     const answer = (text: string) => ({ headers: { get: () => null }, text: async () => text, arrayBuffer: async () => new ArrayBuffer(0) })
     assert.isUndefined(try promise(() => bodyOf(answer(""))))
     assert.isUndefined(try promise(() => bodyOf(answer("  \n"))))
+    assert.isUndefined(try promise(() => bodyOf(answer("\u200b"))))
     assert.deepStrictEqual(try promise(() => bodyOf(answer("\uFEFF{\"ok\":true}"))), { ok: true })
   })
