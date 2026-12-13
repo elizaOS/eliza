@@ -5,5 +5,8 @@ import { resolveDiscordChannelConfig } from "../src/access.vibe"
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(resolveDiscordChannelConfig({ channels: { "#General": { allow: false } } }, { id: "1", name: "general" })?.allowed, false)
+    const byId = { channels: { "123456789012345678": { allow: false } } }
+    assert.strictEqual(resolveDiscordChannelConfig(byId, { id: "999", name: "123456789012345678" }), null)
+    assert.strictEqual(resolveDiscordChannelConfig(byId, { id: "123456789012345678", name: "general" })?.allowed, false)
   })
 })
