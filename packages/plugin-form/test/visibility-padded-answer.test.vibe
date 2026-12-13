@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { evaluateFormVisibility, resolveFormDefinition } from "../src/definition.vibe"
+
+it.effect("an answer under a padded question name counts", effect () => {
+  const resolved = try resolveFormDefinition({
+    formId: "intake",
+    controls: [
+      { name: "name", required: true },
+      { name: "country", required: true, dependsOn: ["name"] },
+    ],
+  })
+  const step = evaluateFormVisibility(resolved, [{ question: " name ", answerText: "Ada", certainty: "ConfirmedAnswer" }] as never)
+  try Effect.try(() => assert.deepStrictEqual(step, { visible: ["name", "country"], required: ["name", "country"] }))
+})
