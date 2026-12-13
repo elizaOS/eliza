@@ -1,0 +1,478 @@
+// spec/core/capabilityRouting.md, "A request uses only a connected account the agent holds"; spec/core/capabilityRouting.md, "A pinned account is honored exactly or the request fails"; spec/core/capabilityRouting.md, "Without a pin the cheapest eligible account is chosen"; spec/core/capabilityRouting.md, "A failed request carries a typed failure"
+import { assert, it } from "@effect/vitest"
+import {
+  type AccountSelectionIntent,
+  type AccountSelectionPolicy,
+  type AccountSelectionSignal,
+  type ConnectedAccount,
+  ElizaError,
+  PROVIDER_INTEGRATION_CONTRACT_VERSION,
+  selectConnectedAccount,
+} from "../src/index.vibe"
+
+function makeAccount(
+  overrides: Partial<ConnectedAccount> = {},
+): ConnectedAccount {
+  return {
+    contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION,
+    accountId: "acct-1",
+    providerId: "github",
+    mode: "connector",
+    status: "connected",
+    displayName: "Primary GitHub",
+    capabilities: [
+      {
+        capabilityId: "github.issue.create",
+        riskLevel: "R2",
+        status: "available",
+      },
+    ],
+    lastUsedAt: "2026-01-01T00:00:00.000Z",
+    ...overrides,
+  }
+}
+
+function makePolicy(
+  overrides: Partial<AccountSelectionPolicy> = {},
+): AccountSelectionPolicy {
+  return {
+    allowedModes: null,
+    allowedProviderIds: null,
+    blockedAccountIds: [],
+    maxRiskLevel: "R3",
+    preferredRegion: null,
+    maxUnitCostMicros: null,
+    ...overrides,
+  }
+}
+
+function makeSignal(
+  overrides: Partial<AccountSelectionSignal> = {},
+): AccountSelectionSignal {
+  return {
+    accountId: "acct-1",
+    healthy: true,
+    region: "us-east",
+    unitCostMicros: 100,
+    ...overrides,
+  }
+}
+
+function makeIntent(
+  overrides: Partial<AccountSelectionIntent> = {},
+): AccountSelectionIntent {
+  return {
+    capabilityId: "github.issue.create",
+    riskLevel: "R1",
+    requestedAccountId: null,
+    ...overrides,
+  }
+}
+
+function assertInvalidSelectionInput(fn: () => unknown, label: string): void {
+  let caught: unknown
+  try {
+    fn()
+  } catch (error) {
+    caught = error
+  }
+  assert.instanceOf(caught, ElizaError, `${label}: expected ElizaError`)
+  assert.strictEqual(
+    (caught as ElizaError).code,
+    "INVALID_ACCOUNT_SELECTION_INPUT",
+    `${label}: expected INVALID_ACCOUNT_SELECTION_INPUT`,
+  )
+}
+
+it('fails closed on invalid capability riskLevel and non-boolean signal healthy instead of admitting the account (spec/core/capabilityRouting.md, "A request uses only a connected account the agent holds")', () => {
+  const highRiskIntent = makeIntent({ riskLevel: "R3" })
+
+  for (const badRisk of ["R9", "", "   ", "toString", "__proto__", undefined]) {
+    const account = makeAccount({
+      capabilities: [
+        {
+          capabilityId: "github.issue.create",
+          riskLevel: badRisk as ConnectedAccount["capabilities"][number]["riskLevel"],
+          status: "available",
+        },
+      ],
+    })
+    assertInvalidSelectionInput(
+      () => selectConnectedAccount(highRiskIntent, [account], makePolicy(), [makeSignal()]),
+      `bad capability.riskLevel=${String(badRisk)}`,
+    )
+  }
+
+  for (const badHealthy of ["false", "true", 1, 0, null, undefined, {}]) {
+    assertInvalidSelectionInput(
+      () =>
+        selectConnectedAccount(
+          makeIntent(),
+          [makeAccount()],
+          makePolicy(),
+          [makeSignal({ healthy: badHealthy as unknown as boolean })],
+        ),
+      `bad signal.healthy=${String(badHealthy)}`,
+    )
+  }
+
+  const scopedOut = selectConnectedAccount(
+    highRiskIntent,
+    [makeAccount()],
+    makePolicy(),
+    [makeSignal()],
+  )
+  assert.deepStrictEqual(scopedOut, {
+    outcome: "unavailable",
+    code: "needs_scope",
+    retryable: false,
+  })
+
+  const unhealthy = selectConnectedAccount(
+    makeIntent(),
+    [makeAccount()],
+    makePolicy(),
+    [makeSignal({ healthy: false })],
+  )
+  assert.deepStrictEqual(unhealthy, {
+    outcome: "unavailable",
+    code: "provider_unavailable",
+    retryable: true,
+  })
+})
+
+it('rejects unknown capability status values so untyped codes cannot return undefined retryable or hijack unavailability precedence (spec/core/capabilityRouting.md, "A failed request carries a typed failure")', () => {
+  for (const badStatus of ["paused", "", "   ", "toString", "__proto__", undefined]) {
+    const malformedAccount = makeAccount({
+      accountId: "acct-bad",
+      capabilities: [
+        {
+          capabilityId: "github.issue.create",
+          riskLevel: "R2",
+          status: badStatus as ConnectedAccount["capabilities"][number]["status"],
+        },
+      ],
+    })
+    assertInvalidSelectionInput(
+      () =>
+        selectConnectedAccount(
+          makeIntent(),
+          [malformedAccount],
+          makePolicy(),
+          [makeSignal({ accountId: "acct-bad" })],
+        ),
+      `single bad capability.status=${String(badStatus)}`,
+    )
+
+    const validScopedAccount = makeAccount({
+      accountId: "acct-scope",
+      capabilities: [
+        {
+          capabilityId: "github.issue.create",
+          riskLevel: "R2",
+          status: "needs_scope",
+        },
+      ],
+    })
+    assertInvalidSelectionInput(
+      () =>
+        selectConnectedAccount(
+          makeIntent(),
+          [validScopedAccount, malformedAccount],
+          makePolicy(),
+          [
+            makeSignal({ accountId: "acct-scope" }),
+            makeSignal({ accountId: "acct-bad" }),
+          ],
+        ),
+      `precedence bad capability.status=${String(badStatus)}`,
+    )
+  }
+
+  const precedence = selectConnectedAccount(
+    makeIntent(),
+    [
+      makeAccount({
+        accountId: "acct-cost",
+        capabilities: [
+          { capabilityId: "github.issue.create", riskLevel: "R2", status: "available" },
+        ],
+      }),
+      makeAccount({
+        accountId: "acct-scope",
+        capabilities: [
+          { capabilityId: "github.issue.create", riskLevel: "R2", status: "needs_scope" },
+        ],
+      }),
+    ],
+    makePolicy({ maxUnitCostMicros: 50 }),
+    [
+      makeSignal({ accountId: "acct-cost", unitCostMicros: 500 }),
+      makeSignal({ accountId: "acct-scope", unitCostMicros: 10 }),
+    ],
+  )
+  assert.deepStrictEqual(precedence, {
+    outcome: "unavailable",
+    code: "needs_scope",
+    retryable: false,
+  })
+})
+
+it('enforces non-empty identifiers, valid account modes, strict policy/signal types, and dense arrays (spec/core/capabilityRouting.md, "A request uses only a connected account the agent holds"; spec/core/capabilityRouting.md, "A pinned account is honored exactly or the request fails")', () => {
+  for (const blankId of ["", "   ", "\t\n"]) {
+    assertInvalidSelectionInput(
+      () =>
+        selectConnectedAccount(
+          makeIntent(),
+          [makeAccount({ accountId: blankId })],
+          makePolicy(),
+          [makeSignal({ accountId: blankId })],
+        ),
+      `blank accountId=${JSON.stringify(blankId)}`,
+    )
+    assertInvalidSelectionInput(
+      () =>
+        selectConnectedAccount(
+          makeIntent(),
+          [makeAccount({ providerId: blankId })],
+          makePolicy(),
+          [makeSignal()],
+        ),
+      `blank providerId=${JSON.stringify(blankId)}`,
+    )
+    assertInvalidSelectionInput(
+      () =>
+        selectConnectedAccount(
+          makeIntent(),
+          [
+            makeAccount({
+              capabilities: [
+                { capabilityId: blankId, riskLevel: "R2", status: "available" },
+              ],
+            }),
+          ],
+          makePolicy(),
+          [makeSignal()],
+        ),
+      `blank capabilityId=${JSON.stringify(blankId)}`,
+    )
+    assertInvalidSelectionInput(
+      () =>
+        selectConnectedAccount(
+          makeIntent({ requestedAccountId: blankId }),
+          [makeAccount()],
+          makePolicy(),
+          [makeSignal()],
+        ),
+      `blank requestedAccountId=${JSON.stringify(blankId)}`,
+    )
+    assertInvalidSelectionInput(
+      () =>
+        selectConnectedAccount(
+          makeIntent(),
+          [makeAccount()],
+          makePolicy({ preferredRegion: blankId }),
+          [makeSignal()],
+        ),
+      `blank preferredRegion=${JSON.stringify(blankId)}`,
+    )
+    assertInvalidSelectionInput(
+      () =>
+        selectConnectedAccount(
+          makeIntent(),
+          [makeAccount()],
+          makePolicy(),
+          [makeSignal({ region: blankId })],
+        ),
+      `blank signal.region=${JSON.stringify(blankId)}`,
+    )
+    assertInvalidSelectionInput(
+      () =>
+        selectConnectedAccount(
+          makeIntent(),
+          [makeAccount()],
+          makePolicy({ allowedProviderIds: [blankId] }),
+          [makeSignal()],
+        ),
+      `blank allowedProviderIds=${JSON.stringify(blankId)}`,
+    )
+    assertInvalidSelectionInput(
+      () =>
+        selectConnectedAccount(
+          makeIntent(),
+          [makeAccount()],
+          makePolicy({ blockedAccountIds: [blankId] }),
+          [makeSignal()],
+        ),
+      `blank blockedAccountIds=${JSON.stringify(blankId)}`,
+    )
+  }
+
+  for (const badMode of ["rogue", "", "toString", undefined]) {
+    assertInvalidSelectionInput(
+      () =>
+        selectConnectedAccount(
+          makeIntent(),
+          [makeAccount({ mode: badMode as ConnectedAccount["mode"] })],
+          makePolicy(),
+          [makeSignal()],
+        ),
+      `bad account.mode=${String(badMode)}`,
+    )
+    assertInvalidSelectionInput(
+      () =>
+        selectConnectedAccount(
+          makeIntent(),
+          [makeAccount()],
+          makePolicy({
+            allowedModes: [badMode as ConnectedAccount["mode"]],
+          }),
+          [makeSignal()],
+        ),
+      `bad policy.allowedModes=${String(badMode)}`,
+    )
+  }
+
+  assertInvalidSelectionInput(
+    () =>
+      selectConnectedAccount(
+        makeIntent(),
+        [makeAccount({ lastUsedAt: 0 as unknown as string })],
+        makePolicy(),
+        [makeSignal()],
+      ),
+    "non-string lastUsedAt",
+  )
+
+  const sparseCapabilities = new Array(1) as ConnectedAccount["capabilities"]
+  assertInvalidSelectionInput(
+    () =>
+      selectConnectedAccount(
+        makeIntent(),
+        [makeAccount({ capabilities: sparseCapabilities })],
+        makePolicy(),
+        [makeSignal()],
+      ),
+    "sparse capabilities",
+  )
+
+  const sparseAccounts = new Array(1) as ConnectedAccount[]
+  assertInvalidSelectionInput(
+    () => selectConnectedAccount(makeIntent(), sparseAccounts, makePolicy(), []),
+    "sparse accounts",
+  )
+
+  const sparseSignals = new Array(1) as AccountSelectionSignal[]
+  assertInvalidSelectionInput(
+    () => selectConnectedAccount(makeIntent(), [makeAccount()], makePolicy(), sparseSignals),
+    "sparse signals",
+  )
+
+  assertInvalidSelectionInput(
+    () =>
+      selectConnectedAccount(
+        makeIntent(),
+        [makeAccount({ accountId: " acct-1 " })],
+        makePolicy({ blockedAccountIds: ["acct-1"] }),
+        [makeSignal({ accountId: " acct-1 " })],
+      ),
+    "padded accountId bypassing blockedAccountIds",
+  )
+  assertInvalidSelectionInput(
+    () =>
+      selectConnectedAccount(
+        makeIntent(),
+        [makeAccount()],
+        makePolicy({ blockedAccountIds: [" acct-1 "] }),
+        [makeSignal()],
+      ),
+    "padded blockedAccountIds",
+  )
+  assertInvalidSelectionInput(
+    () =>
+      selectConnectedAccount(
+        makeIntent({ capabilityId: " github.issue.create " }),
+        [makeAccount()],
+        makePolicy(),
+        [makeSignal()],
+      ),
+    "padded intent.capabilityId",
+  )
+  assertInvalidSelectionInput(
+    () =>
+      selectConnectedAccount(
+        makeIntent({ requestedAccountId: " acct-1 " }),
+        [makeAccount()],
+        makePolicy(),
+        [makeSignal()],
+      ),
+    "padded intent.requestedAccountId",
+  )
+})
+
+it('preserves cheapest tie-breaking, exact account pinning, and policy denial precedence on valid inputs (spec/core/capabilityRouting.md, "Without a pin the cheapest eligible account is chosen"; spec/core/capabilityRouting.md, "A pinned account is honored exactly or the request fails")', () => {
+  const acctA = makeAccount({ accountId: "acct-a", mode: "cloud" })
+  const acctB = makeAccount({ accountId: "acct-b", mode: "connector" })
+  const acctC = makeAccount({ accountId: "acct-c", mode: "local" })
+
+  const unpinned = selectConnectedAccount(
+    makeIntent(),
+    [acctA, acctB, acctC],
+    makePolicy({ preferredRegion: "eu-west" }),
+    [
+      makeSignal({ accountId: "acct-a", unitCostMicros: 300, region: "us-east" }),
+      makeSignal({ accountId: "acct-b", unitCostMicros: 100, region: "eu-west" }),
+      makeSignal({ accountId: "acct-c", unitCostMicros: 100, region: "us-east" }),
+    ],
+  )
+  assert.strictEqual(unpinned.outcome, "selected")
+  if (unpinned.outcome === "selected") {
+    assert.strictEqual(unpinned.account.accountId, "acct-b")
+    assert.strictEqual(unpinned.rationale.regionMatched, true)
+    assert.strictEqual(unpinned.rationale.unitCostMicros, 100)
+    assert.deepStrictEqual(unpinned.rationale.consideredAccountIds, [
+      "acct-b",
+      "acct-c",
+      "acct-a",
+    ])
+  }
+
+  const pinnedDenied = selectConnectedAccount(
+    makeIntent({ requestedAccountId: "acct-a" }),
+    [acctA, acctB],
+    makePolicy({ blockedAccountIds: ["acct-a"] }),
+    [
+      makeSignal({ accountId: "acct-a", unitCostMicros: 50 }),
+      makeSignal({ accountId: "acct-b", unitCostMicros: 100 }),
+    ],
+  )
+  assert.deepStrictEqual(pinnedDenied, {
+    outcome: "denied",
+    reasonCode: "account_policy_denied",
+    accountId: "acct-a",
+  })
+
+  const emptyAllowedModes = selectConnectedAccount(
+    makeIntent(),
+    [acctA],
+    makePolicy({ allowedModes: [] }),
+    [makeSignal({ accountId: "acct-a" })],
+  )
+  assert.deepStrictEqual(emptyAllowedModes, {
+    outcome: "denied",
+    reasonCode: "organization_policy_denied",
+    accountId: null,
+  })
+
+  const pinnedMissing = selectConnectedAccount(
+    makeIntent({ requestedAccountId: "acct-missing" }),
+    [acctA],
+    makePolicy(),
+    [makeSignal({ accountId: "acct-a" })],
+  )
+  assert.deepStrictEqual(pinnedMissing, {
+    outcome: "unavailable",
+    code: "not_configured",
+    retryable: false,
+  })
+})

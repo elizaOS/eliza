@@ -3,9 +3,11 @@ import { thrown } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
 import {
   CAPABILITY_RISK_LEVELS,
+  CAPABILITY_UNAVAILABLE_CODES,
   type CapabilityPolicyDenialCode,
   type CapabilityRiskLevel,
   type CapabilityUnavailableCode,
+  CONNECTED_ACCOUNT_MODES,
   CONNECTED_ACCOUNT_STATUSES,
   type ConnectedAccount,
   type ConnectedAccountMode,
@@ -88,6 +90,14 @@ function isUnitCostMicros(value: number): boolean {
   return Number.isSafeInteger(value) && value >= 0
 }
 
+function isNonEmptyId(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.trim() === value
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
 effect function validateSelectionFacts(
   accounts: readonly ConnectedAccount[],
   policy: AccountSelectionPolicy,
@@ -95,6 +105,9 @@ effect function validateSelectionFacts(
   accountIds: ReadonlySet<string>,
   signalsById: ReadonlyMap<string, AccountSelectionSignal>,
 ) {
+  if (!isRecord(policy)) {
+    throw invalidSelectionInput("Account selection policy must be an object.", {})
+  }
   if (!CAPABILITY_RISK_LEVELS.includes(policy.maxRiskLevel)) {
     throw invalidSelectionInput("Account selection policy maxRiskLevel is invalid.", {
       maxRiskLevel: policy.maxRiskLevel,
@@ -109,11 +122,84 @@ effect function validateSelectionFacts(
       { maxUnitCostMicros: policy.maxUnitCostMicros },
     )
   }
+  if (policy.preferredRegion !== null && !isNonEmptyId(policy.preferredRegion)) {
+    throw invalidSelectionInput(
+      "Account selection policy preferredRegion must be a non-empty string or null.",
+      { preferredRegion: policy.preferredRegion },
+    )
+  }
+  if (policy.allowedModes !== null) {
+    if (!Array.isArray(policy.allowedModes)) {
+      throw invalidSelectionInput(
+        "Account selection policy allowedModes must be an array or null.",
+        {},
+      )
+    }
+    for (let index = 0; index < policy.allowedModes.length; index += 1) {
+      if (
+        !(index in policy.allowedModes)
+        || !CONNECTED_ACCOUNT_MODES.includes(policy.allowedModes[index])
+      ) {
+        throw invalidSelectionInput(
+          "Account selection policy allowedModes contains an invalid mode.",
+          { index, mode: policy.allowedModes[index] },
+        )
+      }
+    }
+  }
+  if (policy.allowedProviderIds !== null) {
+    if (!Array.isArray(policy.allowedProviderIds)) {
+      throw invalidSelectionInput(
+        "Account selection policy allowedProviderIds must be an array or null.",
+        {},
+      )
+    }
+    for (let index = 0; index < policy.allowedProviderIds.length; index += 1) {
+      if (
+        !(index in policy.allowedProviderIds)
+        || !isNonEmptyId(policy.allowedProviderIds[index])
+      ) {
+        throw invalidSelectionInput(
+          "Account selection policy allowedProviderIds contains an invalid providerId.",
+          { index },
+        )
+      }
+    }
+  }
+  if (!Array.isArray(policy.blockedAccountIds)) {
+    throw invalidSelectionInput(
+      "Account selection policy blockedAccountIds must be an array.",
+      {},
+    )
+  }
+  for (let index = 0; index < policy.blockedAccountIds.length; index += 1) {
+    if (
+      !(index in policy.blockedAccountIds)
+      || !isNonEmptyId(policy.blockedAccountIds[index])
+    ) {
+      throw invalidSelectionInput(
+        "Account selection policy blockedAccountIds contains an invalid accountId.",
+        { index },
+      )
+    }
+  }
   for (const signal of signals) {
     if (!accountIds.has(signal.accountId)) {
       throw invalidSelectionInput(
         "Account selection signal references an unknown accountId.",
         { accountId: signal.accountId },
+      )
+    }
+    if (typeof signal.healthy !== "boolean") {
+      throw invalidSelectionInput(
+        "Account selection signal healthy must be a boolean.",
+        { accountId: signal.accountId },
+      )
+    }
+    if (signal.region !== null && !isNonEmptyId(signal.region)) {
+      throw invalidSelectionInput(
+        "Account selection signal region must be a non-empty string or null.",
+        { accountId: signal.accountId, region: signal.region },
       )
     }
     if (!isUnitCostMicros(signal.unitCostMicros)) {
@@ -124,6 +210,18 @@ effect function validateSelectionFacts(
     }
   }
   for (const account of accounts) {
+    if (!isNonEmptyId(account.providerId)) {
+      throw invalidSelectionInput(
+        "Connected account providerId must be non-empty.",
+        { accountId: account.accountId },
+      )
+    }
+    if (!CONNECTED_ACCOUNT_MODES.includes(account.mode)) {
+      throw invalidSelectionInput("Connected account has an unknown mode.", {
+        accountId: account.accountId,
+        mode: account.mode,
+      })
+    }
     if (!CONNECTED_ACCOUNT_STATUSES.includes(account.status)) {
       throw invalidSelectionInput("Connected account has an unknown status.", {
         accountId: account.accountId,
@@ -138,21 +236,66 @@ effect function validateSelectionFacts(
     }
     if (
       account.lastUsedAt !== null
-      && Number.isNaN(Date.parse(account.lastUsedAt))
+      && (typeof account.lastUsedAt !== "string"
+        || account.lastUsedAt.trim().length === 0
+        || Number.isNaN(Date.parse(account.lastUsedAt)))
     ) {
       throw invalidSelectionInput(
         "Connected account lastUsedAt must be a parseable timestamp or null.",
         { accountId: account.accountId, lastUsedAt: account.lastUsedAt },
       )
     }
-    const capabilityIds = new Set(
-      account.capabilities.map((entry) => entry.capabilityId),
-    )
-    if (capabilityIds.size !== account.capabilities.length) {
+    if (!Array.isArray(account.capabilities)) {
       throw invalidSelectionInput(
-        "Connected account has a duplicate capability grant.",
+        "Connected account capabilities must be an array.",
         { accountId: account.accountId },
       )
+    }
+    const capabilityIds = new Set<string>()
+    for (let index = 0; index < account.capabilities.length; index += 1) {
+      if (!(index in account.capabilities) || !isRecord(account.capabilities[index])) {
+        throw invalidSelectionInput(
+          "Connected account capability entry must be an object.",
+          { accountId: account.accountId, index },
+        )
+      }
+      const entry = account.capabilities[index]
+      if (!isNonEmptyId(entry.capabilityId)) {
+        throw invalidSelectionInput(
+          "Connected account capabilityId must be non-empty.",
+          { accountId: account.accountId, index },
+        )
+      }
+      if (!CAPABILITY_RISK_LEVELS.includes(entry.riskLevel)) {
+        throw invalidSelectionInput(
+          "Connected account capability riskLevel is invalid.",
+          {
+            accountId: account.accountId,
+            capabilityId: entry.capabilityId,
+            riskLevel: entry.riskLevel,
+          },
+        )
+      }
+      if (
+        entry.status !== "available"
+        && !CAPABILITY_UNAVAILABLE_CODES.includes(entry.status)
+      ) {
+        throw invalidSelectionInput(
+          "Connected account capability status is invalid.",
+          {
+            accountId: account.accountId,
+            capabilityId: entry.capabilityId,
+            status: entry.status,
+          },
+        )
+      }
+      if (capabilityIds.has(entry.capabilityId)) {
+        throw invalidSelectionInput(
+          "Connected account has a duplicate capability grant.",
+          { accountId: account.accountId },
+        )
+      }
+      capabilityIds.add(entry.capabilityId)
     }
   }
 }
@@ -264,7 +407,10 @@ effect function selectConnectedAccount(
   policy: AccountSelectionPolicy,
   signals: readonly AccountSelectionSignal[],
 ): AccountSelectionResult!ElizaError {
-  if (intent.capabilityId.trim().length === 0) {
+  if (!isRecord(intent)) {
+    throw invalidSelectionInput("Account selection intent must be an object.", {})
+  }
+  if (!isNonEmptyId(intent.capabilityId)) {
     throw invalidSelectionInput(
       "Account selection intent capabilityId must be non-empty.",
       {},
@@ -275,21 +421,66 @@ effect function selectConnectedAccount(
       riskLevel: intent.riskLevel,
     })
   }
-  const accountIds = new Set(accounts.map((account) => account.accountId))
-  if (accountIds.size !== accounts.length) {
+  if (
+    intent.requestedAccountId !== null
+    && !isNonEmptyId(intent.requestedAccountId)
+  ) {
     throw invalidSelectionInput(
-      "Connected accounts contain a duplicate accountId.",
+      "Account selection intent requestedAccountId must be a non-empty string or null.",
       {},
     )
   }
-  const signalsById = new Map(
-    signals.map((signal) => [signal.accountId, signal]),
-  )
-  if (signalsById.size !== signals.length) {
-    throw invalidSelectionInput(
-      "Account selection signals contain a duplicate accountId.",
-      {},
-    )
+  if (!Array.isArray(accounts)) {
+    throw invalidSelectionInput("Connected accounts must be an array.", {})
+  }
+  const accountIds = new Set<string>()
+  for (let index = 0; index < accounts.length; index += 1) {
+    if (!(index in accounts) || !isRecord(accounts[index])) {
+      throw invalidSelectionInput(
+        "Connected accounts must contain valid account records.",
+        { index },
+      )
+    }
+    const account = accounts[index]
+    if (!isNonEmptyId(account.accountId)) {
+      throw invalidSelectionInput(
+        "Connected account accountId must be non-empty.",
+        { index },
+      )
+    }
+    if (accountIds.has(account.accountId)) {
+      throw invalidSelectionInput(
+        "Connected accounts contain a duplicate accountId.",
+        { accountId: account.accountId },
+      )
+    }
+    accountIds.add(account.accountId)
+  }
+  if (!Array.isArray(signals)) {
+    throw invalidSelectionInput("Account selection signals must be an array.", {})
+  }
+  const signalsById = new Map<string, AccountSelectionSignal>()
+  for (let index = 0; index < signals.length; index += 1) {
+    if (!(index in signals) || !isRecord(signals[index])) {
+      throw invalidSelectionInput(
+        "Account selection signals must contain valid signal records.",
+        { index },
+      )
+    }
+    const signal = signals[index]
+    if (!isNonEmptyId(signal.accountId)) {
+      throw invalidSelectionInput(
+        "Account selection signal accountId must be non-empty.",
+        { index },
+      )
+    }
+    if (signalsById.has(signal.accountId)) {
+      throw invalidSelectionInput(
+        "Account selection signals contain a duplicate accountId.",
+        { accountId: signal.accountId },
+      )
+    }
+    signalsById.set(signal.accountId, signal)
   }
   try validateSelectionFacts(accounts, policy, signals, accountIds, signalsById)
 
