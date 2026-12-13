@@ -1,0 +1,15 @@
+// spec/computerUse/observation.md, "Bounded observation window enforces history and retained-image ceilings while tracking saved tokens"
+import { assert, it } from "@effect/vitest"
+import { pngDimensions } from "../src/scene.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const png = new Uint8Array(24)
+    png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 2, 0, 0, 0, 3])
+    assert.deepStrictEqual(pngDimensions(png), { width: 2, height: 3 })
+    const badSignature = Uint8Array.from(png); badSignature[7] = 0
+    assert.strictEqual(pngDimensions(badSignature), undefined)
+    const badChunk = Uint8Array.from(png); badChunk[12] = 0x58
+    assert.strictEqual(pngDimensions(badChunk), undefined)
+  })
+})
