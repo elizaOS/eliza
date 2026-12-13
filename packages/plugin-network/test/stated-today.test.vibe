@@ -1,0 +1,12 @@
+// spec/network/index.md, "Availability uses the member's own evidence and calendar window"
+import { assert, it } from "@effect/vitest"
+import { statedNetworkWindow } from "../src/dates.vibe"
+
+it.effect("regression", effect () => {
+  const today = 20000
+  try Effect.try(() => {
+    assert.strictEqual(statedNetworkWindow("from tomorrow until the 5th", today).begins, today + 1)
+    assert.strictEqual(statedNetworkWindow("from today", today).begins, today)
+    assert.strictEqual(statedNetworkWindow("from yesterday", today).begins, today - 1)
+  })
+})
