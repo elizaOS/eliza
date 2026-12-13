@@ -1,0 +1,9 @@
+// spec/os/browser/tabHost/reading.md, "A sensitive page refuses Ask and an unavailable isolated world opens an empty review"
+import { assert, it } from "@effect/vitest"
+import { sensitiveReadingUrl } from "../src/bridges/page-reading.vibe"
+
+it("a password service host with repeated trailing dots is sensitive and a plain page is not (spec/os/browser/tabHost/reading.md, 'A sensitive page refuses Ask and an unavailable isolated world opens an empty review')", () => {
+    assert.isTrue(sensitiveReadingUrl("https://bitwarden.com../"))
+    assert.isTrue(sensitiveReadingUrl("https://vault.bitwarden.com../"))
+    assert.isFalse(sensitiveReadingUrl("https://example.com../article"))
+})

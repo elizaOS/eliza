@@ -75,7 +75,7 @@ function decodedRoute(address: string): string | undefined {
 export function sensitiveReadingUrl(address: string): boolean {
   const url = isWebAddress(address) ? URL.parse(address) : null
   if (url === null) return true
-  const host = url.hostname.toLowerCase().replace(/\.$/, "")
+  const host = url.hostname.toLowerCase().replace(/\.+$/, "")
   if (PASSWORD_SERVICES.some((service) => host === service || host.endsWith(`.${service}`))) return true
   const route = decodedRoute(address)
   return route === undefined || SENSITIVE_ROUTE.test(route)
