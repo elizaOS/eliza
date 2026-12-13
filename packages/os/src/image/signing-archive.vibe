@@ -284,18 +284,28 @@ export effect function properties(zip: string, name: string) {
   return Object.fromEntries(fields)
 }
 
-export effect function packageRows(zip: string, name: string) {
-  const content = new TextDecoder().decode(try archiveEntry(zip, name))
+export function parsePackageRows(content: string): Readonly<Record<string, string>>[] | undefined {
   const rows: Readonly<Record<string, string>>[] = []
+  const seen = new Set<string>()
   for (const line of content.split(/\r?\n/)) {
     if (line.trim() === "" || line.startsWith("#")) continue
     const values = [...line.matchAll(/([A-Za-z_]+)="([^"\r\n]*)"/g)]
     const parsed = Object.fromEntries(values.map(([, field, value]) => [field, value]))
     if (values.length === 0 || new Set(values.map((row) => row[1])).size !== values.length || line.replace(/([A-Za-z_]+)="([^"\r\n]*)"/g, "").trim() !== "") {
-      throw new SigningRefused({ reason: `Invalid or duplicate package metadata in ${name}` })
+      return undefined
     }
+    const key = JSON.stringify(Object.entries(parsed).sort(([a], [b]) => a < b ? -1 : 1))
+    if (seen.has(key)) return undefined
+    seen.add(key)
     rows.push(parsed)
   }
+  return rows
+}
+
+export effect function packageRows(zip: string, name: string) {
+  const content = new TextDecoder().decode(try archiveEntry(zip, name))
+  const rows = parsePackageRows(content)
+  if (rows === undefined) throw new SigningRefused({ reason: `Invalid or duplicate package metadata in ${name}` })
   return rows
 }
 

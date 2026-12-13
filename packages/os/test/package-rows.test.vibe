@@ -1,0 +1,8 @@
+// spec/os/image/signing.md, "The update package is built only after every re-signed APK and APEX verifies with a release certificate"
+import { assert, it } from "@effect/vitest"
+import { parsePackageRows } from "../src/image/signing-archive.vibe"
+
+it("a repeated package row is refused and distinct rows are read (spec/os/image/signing.md, 'The update package is built only after every re-signed APK and APEX verifies with a release certificate')", () => {
+    assert.deepStrictEqual(parsePackageRows('name="a"\nname="b"'), [{ name: "a" }, { name: "b" }])
+    assert.strictEqual(parsePackageRows('name="a"\nname="a"'), undefined)
+})
