@@ -1,0 +1,565 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  AudioRedactionVerifyUnavailableError,
+  findMissingSentinels,
+  findResidualPii,
+  judgeRedactedTranscriptOrThrow,
+  verifyAudioRedactionPromise,
+  type RedactionTranscriber,
+  type RedactionTranscript,
+  type RedactionVerifyExpectation,
+} from "../src/audio-redaction-verify.vibe"
+import { ElizaError } from "../src/errors.vibe"
+
+module edge {
+  import type {
+    RedactionTranscribeInput,
+    RedactionTranscriber,
+    RedactionTranscript,
+    RedactionVerifyExpectation,
+  } from "../src/audio-redaction-verify.vibe"
+
+  /** @throws {never} */
+  export function makeInput(): RedactionTranscribeInput {
+    return {
+      audio: new Uint8Array([1, 2, 3, 4]),
+      mimeType: "audio/wav",
+    }
+  }
+
+  /** @throws {never} */
+  export function makeEmptyIteratorArrayLike(): readonly RedactionTranscriber[] {
+    const obj: Record<PropertyKey, unknown> = {
+      length: 1,
+      [Symbol.iterator]() {
+        return {
+          next() {
+            return { done: true, value: undefined }
+          },
+        }
+      },
+    }
+    return obj as unknown as readonly RedactionTranscriber[]
+  }
+
+  /** @throws {never} */
+  export function makeSpoofedIteratorArray(
+    transcriber: RedactionTranscriber,
+  ): readonly RedactionTranscriber[] {
+    const arr: RedactionTranscriber[] = [transcriber]
+    Object.defineProperty(arr, Symbol.iterator, {
+      configurable: true,
+      value() {
+        return {
+          next() {
+            return { done: true, value: undefined }
+          },
+        }
+      },
+    })
+    return arr
+  }
+
+  /** @throws {never} */
+  export function makeSparseArray<T>(length: number, entries?: ReadonlyArray<[number, T]>): T[] {
+    const arr = new Array<T>(length)
+    if (entries) {
+      for (const [index, value] of entries) {
+        arr[index] = value
+      }
+    }
+    return arr
+  }
+
+  /** @throws {never} */
+  export function makeToctouTranscript(): {
+    transcript: RedactionTranscript
+    getReads: () => number
+  } {
+    let reads = 0
+    const transcript = {} as RedactionTranscript
+    Object.defineProperty(transcript, "text", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        reads += 1
+        return reads <= 2 ? "hello world" : "hello world 555-0123"
+      },
+    })
+    return { transcript, getReads: () => reads }
+  }
+
+  /** @throws {never} */
+  export function makeSingleReadTranscriber(
+    textOrTranscript: string | RedactionTranscript,
+    options?: { throwOnSecondIdRead?: boolean },
+  ): {
+    transcriber: RedactionTranscriber
+    getIdReads: () => number
+    getTranscribeReads: () => number
+    getSawReceiver: () => boolean
+  } {
+    let idReads = 0
+    let transcribeReads = 0
+    let sawReceiver = false
+    const transcriber = {} as RedactionTranscriber
+    Object.defineProperty(transcriber, "id", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        idReads += 1
+        if (options?.throwOnSecondIdRead && idReads > 1) {
+          throw new Error("transcriber.id must not be read twice")
+        }
+        return idReads === 1 ? "asr-primary" : "asr-mutated"
+      },
+    })
+    Object.defineProperty(transcriber, "transcribe", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        transcribeReads += 1
+        return async function(this: unknown, _input: RedactionTranscribeInput): Promise<RedactionTranscript> {
+          sawReceiver = this === transcriber
+          return typeof textOrTranscript === "string"
+            ? { text: textOrTranscript }
+            : textOrTranscript
+        }
+      },
+    })
+    return {
+      transcriber,
+      getIdReads: () => idReads,
+      getTranscribeReads: () => transcribeReads,
+      getSawReceiver: () => sawReceiver,
+    }
+  }
+
+  /** @throws {never} */
+  export function makeToctouExpectation(): {
+    expectation: RedactionVerifyExpectation
+    getPiiReads: () => number
+    getSentinelReads: () => number
+  } {
+    let piiReads = 0
+    let sentinelReads = 0
+    const expectation = {} as RedactionVerifyExpectation
+    Object.defineProperty(expectation, "piiTexts", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        piiReads += 1
+        return piiReads === 1 ? ["555-0123"] : []
+      },
+    })
+    Object.defineProperty(expectation, "sentinelTexts", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        sentinelReads += 1
+        return sentinelReads === 1 ? ["hello world"] : []
+      },
+    })
+    return {
+      expectation,
+      getPiiReads: () => piiReads,
+      getSentinelReads: () => sentinelReads,
+    }
+  }
+
+  /** @throws {never} */
+  export function makeRevokedProxy<T extends object>(target: T): T {
+    const { proxy, revoke } = Proxy.revocable(target, {})
+    revoke()
+    return proxy
+  }
+
+  /** @throws {never} */
+  export function makeThrowingTranscriptText(message: string): RedactionTranscript {
+    const transcript = {} as RedactionTranscript
+    Object.defineProperty(transcript, "text", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        throw new Error(message)
+      },
+    })
+    return transcript
+  }
+
+  /** @throws {never} */
+  export function makeThrowingTranscriberId(): RedactionTranscriber {
+    const transcriber = {} as RedactionTranscriber
+    Object.defineProperty(transcriber, "id", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        throw new Error("id getter exploded")
+      },
+    })
+    Object.defineProperty(transcriber, "transcribe", {
+      enumerable: true,
+      configurable: true,
+      value: async () => ({ text: "hello world" }),
+    })
+    return transcriber
+  }
+
+  /** @throws {never} */
+  export function catchSyncError(fn: () => unknown): unknown {
+    try {
+      fn()
+      return undefined
+    } catch (error) {
+      return error
+    }
+  }
+
+  /** @throws {never} */
+  export async function catchAsyncError(fn: () => Promise<unknown>): Promise<unknown> {
+    try {
+      await fn()
+      return undefined
+    } catch (error) {
+      return error
+    }
+  }
+}
+
+import {
+  catchAsyncError,
+  catchSyncError,
+  makeEmptyIteratorArrayLike,
+  makeInput,
+  makeRevokedProxy,
+  makeSingleReadTranscriber,
+  makeSparseArray,
+  makeSpoofedIteratorArray,
+  makeThrowingTranscriberId,
+  makeThrowingTranscriptText,
+  makeToctouExpectation,
+  makeToctouTranscript,
+} from edge
+
+describe("audio-redaction-verify hardening (spec/core/protocols.md)", () => {
+  it("normalizes NFD and NFC Unicode canonically across residual PII and sentinel checks", async () => {
+    const nfdJose = "Jose\u0301"
+    const nfcJose = "Jos\u00e9"
+
+    assert.deepStrictEqual(findResidualPii(`Call ${nfcJose} today`, [nfdJose]), [nfdJose])
+    assert.deepStrictEqual(findResidualPii(`Call ${nfdJose} today`, [nfcJose]), [nfcJose])
+    assert.deepStrictEqual(findMissingSentinels(`Hello ${nfcJose}`, [`Hello ${nfdJose}`]), [])
+    assert.deepStrictEqual(findMissingSentinels(`Hello ${nfdJose}`, [`Hello ${nfcJose}`]), [])
+
+    const leaked = judgeRedactedTranscriptOrThrow("asr-1", `Hello ${nfcJose} call ${nfdJose}`, {
+      piiTexts: [nfcJose],
+      sentinelTexts: [`Hello ${nfdJose}`],
+    })
+    assert.strictEqual(leaked.ok, false)
+    assert.deepStrictEqual(leaked.piiFound, [nfcJose])
+    assert.deepStrictEqual(leaked.sentinelsMissing, [])
+
+    const clean = await verifyAudioRedactionPromise(
+      [
+        {
+          id: "asr-unicode",
+          transcribe: async () => ({ text: `Greeting ${nfdJose} confirmed` }),
+        },
+      ],
+      makeInput(),
+      {
+        piiTexts: ["555-0123"],
+        sentinelTexts: [`Greeting ${nfcJose}`],
+      },
+    )
+    assert.strictEqual(clean.ok, true)
+    assert.strictEqual(clean.findings.length, 1)
+    assert.deepStrictEqual(clean.findings[0].piiFound, [])
+    assert.deepStrictEqual(clean.findings[0].sentinelsMissing, [])
+  })
+
+  it("refuses vacuous passes on non-array/sparse/spoofed transcribers and snapshots arrays against mid-flight mutation", async () => {
+    const arrayLikeErr = await catchAsyncError(() =>
+      verifyAudioRedactionPromise(
+        makeEmptyIteratorArrayLike(),
+        makeInput(),
+        { piiTexts: ["555-0123"], sentinelTexts: ["hello world"] },
+      ),
+    )
+    assert.strictEqual(arrayLikeErr instanceof AudioRedactionVerifyUnavailableError, true)
+
+    const sparseErr = await catchAsyncError(() =>
+      verifyAudioRedactionPromise(
+        makeSparseArray<RedactionTranscriber>(1),
+        makeInput(),
+        { piiTexts: ["555-0123"], sentinelTexts: ["hello world"] },
+      ),
+    )
+    assert.strictEqual(sparseErr instanceof AudioRedactionVerifyUnavailableError, true)
+
+    let spoofRan = false
+    const spoofResult = await verifyAudioRedactionPromise(
+      makeSpoofedIteratorArray({
+        id: "asr-spoof-safe",
+        transcribe: async () => {
+          spoofRan = true
+          return { text: "hello world 555-0123" }
+        },
+      }),
+      makeInput(),
+      { piiTexts: ["555-0123"], sentinelTexts: ["hello world"] },
+    )
+    assert.strictEqual(spoofRan, true)
+    assert.strictEqual(spoofResult.ok, false)
+    assert.deepStrictEqual(spoofResult.findings[0].piiFound, ["555-0123"])
+
+    const mutablePii = ["555-0123"]
+    const mutableSentinels = ["hello world"]
+    const expectation: RedactionVerifyExpectation = {
+      piiTexts: mutablePii,
+      sentinelTexts: mutableSentinels,
+    }
+    let secondRan = false
+    const transcribers: RedactionTranscriber[] = [
+      {
+        id: "asr-1",
+        transcribe: async () => {
+          transcribers.length = 0
+          mutablePii.length = 0
+          mutableSentinels.length = 0
+          return { text: "hello world" }
+        },
+      },
+      {
+        id: "asr-2",
+        transcribe: async () => {
+          secondRan = true
+          return { text: "hello world 555-0123" }
+        },
+      },
+    ]
+
+    const result = await verifyAudioRedactionPromise(transcribers, makeInput(), expectation)
+    assert.strictEqual(secondRan, true)
+    assert.strictEqual(result.ok, false)
+    assert.strictEqual(result.findings.length, 2)
+    assert.strictEqual(result.findings[0].ok, true)
+    assert.strictEqual(result.findings[1].ok, false)
+    assert.deepStrictEqual(result.findings[1].piiFound, ["555-0123"])
+  })
+
+  it("snapshots transcript.text, transcriber.id, transcriber.transcribe, and expectation once to eliminate TOCTOU", async () => {
+    const toctouTranscript = makeToctouTranscript()
+    const single = makeSingleReadTranscriber(toctouTranscript.transcript, {
+      throwOnSecondIdRead: true,
+    })
+    const toctouExp = makeToctouExpectation()
+
+    const result = await verifyAudioRedactionPromise(
+      [single.transcriber],
+      makeInput(),
+      toctouExp.expectation,
+    )
+    assert.strictEqual(toctouTranscript.getReads(), 1)
+    assert.strictEqual(single.getIdReads(), 1)
+    assert.strictEqual(single.getTranscribeReads(), 1)
+    assert.strictEqual(single.getSawReceiver(), true)
+    assert.strictEqual(toctouExp.getPiiReads(), 1)
+    assert.strictEqual(toctouExp.getSentinelReads(), 1)
+    assert.strictEqual(result.ok, true)
+    assert.strictEqual(result.findings[0].verifierId, "asr-primary")
+    assert.strictEqual(result.findings[0].transcript, "hello world")
+
+    const judgeExp = makeToctouExpectation()
+    const finding = judgeRedactedTranscriptOrThrow(
+      "asr-sync",
+      "hello world 555-0123",
+      judgeExp.expectation,
+    )
+    assert.strictEqual(judgeExp.getPiiReads(), 1)
+    assert.strictEqual(judgeExp.getSentinelReads(), 1)
+    assert.strictEqual(finding.ok, false)
+    assert.deepStrictEqual(finding.piiFound, ["555-0123"])
+  })
+
+  it("fails closed with typed ElizaError on bare-string lists, sparse arrays, non-strings, and invalid verifiers", async () => {
+    const barePiiErr = catchSyncError(() =>
+      findResidualPii("hello world", "hello" as unknown as readonly string[]),
+    )
+    assert.strictEqual(
+      barePiiErr instanceof ElizaError
+        && barePiiErr.code === "AUDIO_REDACTION_VERIFY_EXPECTATION_INVALID",
+      true,
+    )
+
+    const bareSentinelErr = catchSyncError(() =>
+      findMissingSentinels("hey all ok", "hello" as unknown as readonly string[]),
+    )
+    assert.strictEqual(
+      bareSentinelErr instanceof ElizaError
+        && bareSentinelErr.code === "AUDIO_REDACTION_VERIFY_EXPECTATION_INVALID",
+      true,
+    )
+
+    const nonStringTranscriptErr = catchSyncError(() =>
+      findResidualPii(123 as unknown as string, ["555-0123"]),
+    )
+    assert.strictEqual(
+      nonStringTranscriptErr instanceof ElizaError
+        && nonStringTranscriptErr.code === "AUDIO_REDACTION_VERIFY_EMPTY_TRANSCRIPT",
+      true,
+    )
+
+    const sparsePiiErr = catchSyncError(() =>
+      judgeRedactedTranscriptOrThrow("asr-1", "hello world", {
+        piiTexts: makeSparseArray<string>(2, [[1, "555-0123"]]),
+        sentinelTexts: ["hello world"],
+      }),
+    )
+    assert.strictEqual(
+      sparsePiiErr instanceof ElizaError
+        && sparsePiiErr.code === "AUDIO_REDACTION_VERIFY_EXPECTATION_INVALID",
+      true,
+    )
+
+    const nonStringElementErr = catchSyncError(() =>
+      judgeRedactedTranscriptOrThrow("asr-1", "hello world", {
+        piiTexts: [123 as unknown as string],
+        sentinelTexts: ["hello world"],
+      }),
+    )
+    assert.strictEqual(
+      nonStringElementErr instanceof ElizaError
+        && nonStringElementErr.code === "AUDIO_REDACTION_VERIFY_EXPECTATION_INVALID",
+      true,
+    )
+
+    const nonStringJudgeTranscriptErr = catchSyncError(() =>
+      judgeRedactedTranscriptOrThrow("asr-1", null as unknown as string, {
+        piiTexts: ["555-0123"],
+        sentinelTexts: ["hello world"],
+      }),
+    )
+    assert.strictEqual(
+      nonStringJudgeTranscriptErr instanceof ElizaError
+        && nonStringJudgeTranscriptErr.code === "AUDIO_REDACTION_VERIFY_EMPTY_TRANSCRIPT",
+      true,
+    )
+
+    const blankVerifierErr = catchSyncError(() =>
+      judgeRedactedTranscriptOrThrow("   ", "hello world", {
+        piiTexts: ["555-0123"],
+        sentinelTexts: ["hello world"],
+      }),
+    )
+    assert.strictEqual(blankVerifierErr instanceof AudioRedactionVerifyUnavailableError, true)
+
+    let firstCalled = false
+    const badSecondErr = await catchAsyncError(() =>
+      verifyAudioRedactionPromise(
+        [
+          {
+            id: "asr-ok",
+            transcribe: async () => {
+              firstCalled = true
+              return { text: "hello world" }
+            },
+          },
+          {
+            id: "   ",
+            transcribe: async () => ({ text: "hello world" }),
+          },
+        ],
+        makeInput(),
+        { piiTexts: ["555-0123"], sentinelTexts: ["hello world"] },
+      ),
+    )
+    assert.strictEqual(badSecondErr instanceof AudioRedactionVerifyUnavailableError, true)
+    assert.strictEqual(firstCalled, false)
+  })
+
+  it("handles revoked proxies and throwing getters cleanly without uncaught defects or double id reads", async () => {
+    const revokedListErr = await catchAsyncError(() =>
+      verifyAudioRedactionPromise(
+        makeRevokedProxy<RedactionTranscriber[]>([]),
+        makeInput(),
+        { piiTexts: ["555-0123"], sentinelTexts: ["hello world"] },
+      ),
+    )
+    assert.strictEqual(revokedListErr instanceof AudioRedactionVerifyUnavailableError, true)
+
+    const revokedExpErr = catchSyncError(() =>
+      judgeRedactedTranscriptOrThrow(
+        "asr-1",
+        "hello world",
+        makeRevokedProxy<RedactionVerifyExpectation>({
+          piiTexts: ["555-0123"],
+          sentinelTexts: ["hello world"],
+        }),
+      ),
+    )
+    assert.strictEqual(
+      revokedExpErr instanceof ElizaError
+        && revokedExpErr.code === "AUDIO_REDACTION_VERIFY_EXPECTATION_INVALID",
+      true,
+    )
+
+    const throwingIdErr = await catchAsyncError(() =>
+      verifyAudioRedactionPromise(
+        [makeThrowingTranscriberId()],
+        makeInput(),
+        { piiTexts: ["555-0123"], sentinelTexts: ["hello world"] },
+      ),
+    )
+    assert.strictEqual(throwingIdErr instanceof AudioRedactionVerifyUnavailableError, true)
+
+    const emptyTranscriptSingle = makeSingleReadTranscriber("   ", {
+      throwOnSecondIdRead: true,
+    })
+    const emptyErr = await catchAsyncError(() =>
+      verifyAudioRedactionPromise(
+        [emptyTranscriptSingle.transcriber],
+        makeInput(),
+        { piiTexts: ["555-0123"], sentinelTexts: ["hello world"] },
+      ),
+    )
+    assert.strictEqual(
+      emptyErr instanceof ElizaError
+        && emptyErr.code === "AUDIO_REDACTION_VERIFY_EMPTY_TRANSCRIPT",
+      true,
+    )
+    assert.strictEqual(emptyTranscriptSingle.getIdReads(), 1)
+
+    const throwingTextErr = await catchAsyncError(() =>
+      verifyAudioRedactionPromise(
+        [
+          {
+            id: "asr-bad-text",
+            transcribe: async () => makeThrowingTranscriptText("asr stream corrupted"),
+          },
+        ],
+        makeInput(),
+        { piiTexts: ["555-0123"], sentinelTexts: ["hello world"] },
+      ),
+    )
+    assert.strictEqual(
+      throwingTextErr instanceof Error && throwingTextErr.message === "asr stream corrupted",
+      true,
+    )
+
+    const revokedTranscriptErr = await catchAsyncError(() =>
+      verifyAudioRedactionPromise(
+        [
+          {
+            id: "asr-revoked",
+            transcribe: async () => makeRevokedProxy<RedactionTranscript>({ text: "hello world" }),
+          },
+        ],
+        makeInput(),
+        { piiTexts: ["555-0123"], sentinelTexts: ["hello world"] },
+      ),
+    )
+    assert.strictEqual(revokedTranscriptErr instanceof Error, true)
+  })
+})

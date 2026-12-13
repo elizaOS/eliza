@@ -1,6 +1,6 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 import { normalizeSpokenText } from "./audio-redaction.vibe"
-import { type Foreign, foreign, promised, thrown } from "./edge.vibe"
+import { type Foreign, foreign, foreignSync, promised, thrown } from "./edge.vibe"
 import { ElizaError } from "./errors.vibe"
 import type { TranscriptWord } from "./transcripts.vibe"
 
@@ -55,28 +55,238 @@ export interface RedactionVerifyResult {
   findings: RedactionVerifierFinding[]
 }
 
+interface NormalizedTextEntry {
+  readonly raw: string
+  readonly normalized: string
+}
+
+interface VerifiedExpectationSnapshot {
+  readonly piiTexts: readonly NormalizedTextEntry[]
+  readonly sentinelTexts: readonly NormalizedTextEntry[]
+}
+
+module edge {
+  import type { RedactionTranscribeInput, RedactionTranscript } from "./audio-redaction-verify.vibe"
+
+  export type StringArraySnapshot =
+    | { readonly ok: true; readonly items: readonly string[] }
+    | { readonly ok: false }
+
+  export type ExpectationRawSnapshot =
+    | { readonly ok: true; readonly piiTexts: readonly string[]; readonly sentinelTexts: readonly string[] }
+    | { readonly ok: false; readonly field: "piiTexts" | "sentinelTexts" }
+
+  export interface TranscriberEntrySnapshot {
+    readonly id: string
+    readonly transcribe: (input: RedactionTranscribeInput) => Promise<RedactionTranscript>
+    readonly receiver: unknown
+  }
+
+  export type TranscriberListSnapshot =
+    | { readonly ok: true; readonly entries: readonly TranscriberEntrySnapshot[] }
+    | { readonly ok: false; readonly reason: string }
+
+  /** @throws {never} */
+  export function snapshotStringArray(value: unknown): StringArraySnapshot {
+    try {
+      if (!Array.isArray(value)) return { ok: false }
+      const length = value.length
+      if (typeof length !== "number" || !Number.isSafeInteger(length) || length < 0) {
+        return { ok: false }
+      }
+      const items: string[] = []
+      for (let index = 0; index < length; index += 1) {
+        if (!Object.hasOwn(value, index)) return { ok: false }
+        const item: unknown = value[index]
+        if (typeof item !== "string") return { ok: false }
+        items.push(item)
+      }
+      return { ok: true, items }
+    } catch {
+      return { ok: false }
+    }
+  }
+
+  /** @throws {never} */
+  export function snapshotExpectationRaw(expectation: unknown): ExpectationRawSnapshot {
+    if (expectation === null || typeof expectation !== "object") {
+      return { ok: false, field: "piiTexts" }
+    }
+    let rawPii: unknown
+    try {
+      rawPii = (expectation as { piiTexts?: unknown }).piiTexts
+    } catch {
+      return { ok: false, field: "piiTexts" }
+    }
+    const piiSnap = snapshotStringArray(rawPii)
+    if (!piiSnap.ok) return { ok: false, field: "piiTexts" }
+
+    let rawSentinels: unknown
+    try {
+      rawSentinels = (expectation as { sentinelTexts?: unknown }).sentinelTexts
+    } catch {
+      return { ok: false, field: "sentinelTexts" }
+    }
+    const sentinelSnap = snapshotStringArray(rawSentinels)
+    if (!sentinelSnap.ok) return { ok: false, field: "sentinelTexts" }
+
+    return {
+      ok: true,
+      piiTexts: piiSnap.items,
+      sentinelTexts: sentinelSnap.items,
+    }
+  }
+
+  /** @throws {never} */
+  export function snapshotTranscriberList(transcribers: unknown): TranscriberListSnapshot {
+    try {
+      if (!Array.isArray(transcribers)) {
+        return {
+          ok: false,
+          reason: "transcribers must be a non-empty array",
+        }
+      }
+      const length = transcribers.length
+      if (typeof length !== "number" || !Number.isSafeInteger(length) || length <= 0) {
+        return {
+          ok: false,
+          reason: "no verifier transcriber configured — refusing a vacuous pass",
+        }
+      }
+      const entries: TranscriberEntrySnapshot[] = []
+      for (let index = 0; index < length; index += 1) {
+        if (!Object.hasOwn(transcribers, index)) {
+          return {
+            ok: false,
+            reason: `verifier transcriber at index ${index} is missing`,
+          }
+        }
+        const item: unknown = transcribers[index]
+        if (item === null || (typeof item !== "object" && typeof item !== "function")) {
+          return {
+            ok: false,
+            reason: `verifier transcriber at index ${index} is not an object`,
+          }
+        }
+        const id: unknown = (item as { id?: unknown }).id
+        if (typeof id !== "string" || id.trim().length === 0) {
+          return {
+            ok: false,
+            reason: `verifier transcriber at index ${index} has an invalid id`,
+          }
+        }
+        const transcribe: unknown = (item as { transcribe?: unknown }).transcribe
+        if (typeof transcribe !== "function") {
+          return {
+            ok: false,
+            reason: `verifier transcriber ${id} is missing a transcribe function`,
+          }
+        }
+        entries.push({
+          id,
+          transcribe: transcribe as (input: RedactionTranscribeInput) => Promise<RedactionTranscript>,
+          receiver: item,
+        })
+      }
+      return { ok: true, entries }
+    } catch {
+      return {
+        ok: false,
+        reason: "verifier transcriber configuration is not readable",
+      }
+    }
+  }
+
+  /** @throws {never} */
+  export async function invokeTranscriber(
+    entry: TranscriberEntrySnapshot,
+    input: RedactionTranscribeInput,
+  ): Promise<RedactionTranscript> {
+    return await (Reflect.apply(
+      entry.transcribe,
+      entry.receiver,
+      [input],
+    ) as Promise<RedactionTranscript>)
+  }
+}
+
+import {
+  invokeTranscriber,
+  snapshotExpectationRaw,
+  snapshotStringArray,
+  snapshotTranscriberList,
+} from edge
+
+function normalizeVerifyText(raw: string): string {
+  return normalizeSpokenText(raw.normalize("NFC").toLowerCase().normalize("NFC"))
+}
+
+effect function findResidualPiiEffect(
+  transcript: string,
+  piiTexts: readonly string[],
+): string[]!ElizaError {
+  if (typeof transcript !== "string") {
+    throw new ElizaError(
+      "audio redaction verification requires a string transcript",
+      { code: "AUDIO_REDACTION_VERIFY_EMPTY_TRANSCRIPT" },
+    )
+  }
+  const snap = snapshotStringArray(piiTexts)
+  if (!snap.ok) {
+    throw new ElizaError(
+      "audio redaction verification requires a string array of PII texts",
+      { code: "AUDIO_REDACTION_VERIFY_EXPECTATION_INVALID" },
+    )
+  }
+  return residualPii(normalizeVerifyText(transcript), snap.items)
+}
+
 export function findResidualPii(
   transcript: string,
   piiTexts: readonly string[],
 ): string[] {
-  return residualPii(normalizeSpokenText(transcript), piiTexts)
+  return findResidualPiiOrThrow(transcript, piiTexts)
 }
+
+const findResidualPiiOrThrow = thrown(findResidualPiiEffect)
 
 function residualPii(haystack: string, piiTexts: readonly string[]): string[] {
   const found: string[] = []
   for (const pii of piiTexts) {
-    const needle = normalizeSpokenText(pii)
+    const needle = normalizeVerifyText(pii)
     if (needle.length > 0 && haystack.includes(needle)) found.push(pii)
   }
   return found
+}
+
+effect function findMissingSentinelsEffect(
+  transcript: string,
+  sentinelTexts: readonly string[],
+): string[]!ElizaError {
+  if (typeof transcript !== "string") {
+    throw new ElizaError(
+      "audio redaction verification requires a string transcript",
+      { code: "AUDIO_REDACTION_VERIFY_EMPTY_TRANSCRIPT" },
+    )
+  }
+  const snap = snapshotStringArray(sentinelTexts)
+  if (!snap.ok) {
+    throw new ElizaError(
+      "audio redaction verification requires a string array of sentinel texts",
+      { code: "AUDIO_REDACTION_VERIFY_EXPECTATION_INVALID" },
+    )
+  }
+  return missingSentinels(normalizeVerifyText(transcript), snap.items)
 }
 
 export function findMissingSentinels(
   transcript: string,
   sentinelTexts: readonly string[],
 ): string[] {
-  return missingSentinels(normalizeSpokenText(transcript), sentinelTexts)
+  return findMissingSentinelsOrThrow(transcript, sentinelTexts)
 }
+
+const findMissingSentinelsOrThrow = thrown(findMissingSentinelsEffect)
 
 function missingSentinels(
   haystack: string,
@@ -84,7 +294,7 @@ function missingSentinels(
 ): string[] {
   const missing: string[] = []
   for (const sentinel of sentinelTexts) {
-    const needle = normalizeSpokenText(sentinel)
+    const needle = normalizeVerifyText(sentinel)
     if (needle.length === 0 || !haystack.includes(needle)) {
       missing.push(sentinel)
     }
@@ -97,15 +307,26 @@ effect function judgeRedactedTranscript(
   transcript: string,
   expectation: RedactionVerifyExpectation,
 ): RedactionVerifierFinding!ElizaError {
-  try assertVerifyExpectation(expectation)
-  const haystack = normalizeSpokenText(transcript)
+  const snapshot = try assertVerifyExpectation(expectation)
+  if (typeof transcript !== "string") {
+    throw new ElizaError(
+      "audio redaction verifier returned an empty transcript",
+      { code: "AUDIO_REDACTION_VERIFY_EMPTY_TRANSCRIPT" },
+    )
+  }
+  const haystack = normalizeVerifyText(transcript)
   if (haystack.length === 0) {
     throw new ElizaError(
       "audio redaction verifier returned an empty transcript",
       { code: "AUDIO_REDACTION_VERIFY_EMPTY_TRANSCRIPT" },
     )
   }
-  return judge(verifierId, transcript, haystack, expectation)
+  if (typeof verifierId !== "string" || verifierId.trim().length === 0) {
+    throw new AudioRedactionVerifyUnavailableError(
+      "verifierId must be a non-empty string",
+    )
+  }
+  return judge(verifierId, transcript, haystack, snapshot)
 }
 export const judgeRedactedTranscriptOrThrow = thrown(judgeRedactedTranscript)
 
@@ -113,13 +334,20 @@ function judge(
   verifierId: string,
   transcript: string,
   haystack: string,
-  expectation: RedactionVerifyExpectation,
+  expectation: VerifiedExpectationSnapshot,
 ): RedactionVerifierFinding {
-  const piiFound = residualPii(haystack, expectation.piiTexts)
-  const sentinelsMissing = missingSentinels(
-    haystack,
-    expectation.sentinelTexts ?? [],
-  )
+  const piiFound: string[] = []
+  for (const entry of expectation.piiTexts) {
+    if (entry.normalized.length > 0 && haystack.includes(entry.normalized)) {
+      piiFound.push(entry.raw)
+    }
+  }
+  const sentinelsMissing: string[] = []
+  for (const entry of expectation.sentinelTexts) {
+    if (entry.normalized.length === 0 || !haystack.includes(entry.normalized)) {
+      sentinelsMissing.push(entry.raw)
+    }
+  }
   return {
     verifierId,
     transcript,
@@ -134,54 +362,96 @@ effect function verifyAudioRedaction(
   input: RedactionTranscribeInput,
   expectation: RedactionVerifyExpectation,
 ): RedactionVerifyResult!(ElizaError | Foreign) {
-  if (transcribers.length === 0) {
-    throw new AudioRedactionVerifyUnavailableError(
-      "no verifier transcriber configured — refusing a vacuous pass",
-    )
+  const transcriberSnap = snapshotTranscriberList(transcribers)
+  if (!transcriberSnap.ok) {
+    throw new AudioRedactionVerifyUnavailableError(transcriberSnap.reason)
   }
-  try assertVerifyExpectation(expectation)
+  const snapshot = try assertVerifyExpectation(expectation)
   const findings: RedactionVerifierFinding[] = []
-  for (const transcriber of transcribers) {
-    const transcript = try foreign(() => transcriber.transcribe(input))
-    const haystack = typeof transcript?.text === "string"
-      ? normalizeSpokenText(transcript.text)
-      : ""
+  for (const entry of transcriberSnap.entries) {
+    const transcript = try foreign(() => invokeTranscriber(entry, input))
+    const rawText = try foreignSync(() =>
+      transcript !== null
+      && (typeof transcript === "object" || typeof transcript === "function")
+        ? (transcript as { text?: unknown }).text
+        : undefined,
+    )
+    if (typeof rawText !== "string") {
+      throw new ElizaError(
+        `audio redaction verifier ${entry.id} returned no usable transcript text`,
+        { code: "AUDIO_REDACTION_VERIFY_EMPTY_TRANSCRIPT" },
+      )
+    }
+    const haystack = normalizeVerifyText(rawText)
     if (haystack.length === 0) {
       throw new ElizaError(
-        `audio redaction verifier ${transcriber.id} returned no usable transcript text`,
+        `audio redaction verifier ${entry.id} returned no usable transcript text`,
         { code: "AUDIO_REDACTION_VERIFY_EMPTY_TRANSCRIPT" },
       )
     }
     findings.push(
-      judge(transcriber.id, transcript.text, haystack, expectation),
+      judge(entry.id, rawText, haystack, snapshot),
     )
   }
-  return { ok: findings.every((finding) => finding.ok), findings }
+  return {
+    ok: findings.length > 0 && findings.every((finding) => finding.ok),
+    findings,
+  }
 }
 export const verifyAudioRedactionPromise = promised(verifyAudioRedaction)
 
 effect function assertVerifyExpectation(
   expectation: RedactionVerifyExpectation,
-): void!ElizaError {
-  if (
-    expectation.piiTexts.length === 0
-    || expectation.piiTexts.some((text) => normalizeSpokenText(text).length === 0)
-  ) {
+): VerifiedExpectationSnapshot!ElizaError {
+  const raw = snapshotExpectationRaw(expectation)
+  if (!raw.ok) {
+    if (raw.field === "piiTexts") {
+      throw new ElizaError(
+        "audio redaction verification requires non-empty normalized PII texts",
+        { code: "AUDIO_REDACTION_VERIFY_EXPECTATION_INVALID" },
+      )
+    }
+    throw new ElizaError(
+      "audio redaction verification requires non-empty normalized sentinel texts",
+      { code: "AUDIO_REDACTION_VERIFY_EXPECTATION_INVALID" },
+    )
+  }
+  if (raw.piiTexts.length === 0) {
     throw new ElizaError(
       "audio redaction verification requires non-empty normalized PII texts",
       { code: "AUDIO_REDACTION_VERIFY_EXPECTATION_INVALID" },
     )
   }
-  if (
-    !expectation.sentinelTexts
-    || expectation.sentinelTexts.length === 0
-    || expectation.sentinelTexts.some(
-      (text) => normalizeSpokenText(text).length === 0,
-    )
-  ) {
+  const piiEntries: NormalizedTextEntry[] = []
+  for (const text of raw.piiTexts) {
+    const normalized = normalizeVerifyText(text)
+    if (normalized.length === 0) {
+      throw new ElizaError(
+        "audio redaction verification requires non-empty normalized PII texts",
+        { code: "AUDIO_REDACTION_VERIFY_EXPECTATION_INVALID" },
+      )
+    }
+    piiEntries.push({ raw: text, normalized })
+  }
+  if (raw.sentinelTexts.length === 0) {
     throw new ElizaError(
       "audio redaction verification requires non-empty normalized sentinel texts",
       { code: "AUDIO_REDACTION_VERIFY_EXPECTATION_INVALID" },
     )
+  }
+  const sentinelEntries: NormalizedTextEntry[] = []
+  for (const text of raw.sentinelTexts) {
+    const normalized = normalizeVerifyText(text)
+    if (normalized.length === 0) {
+      throw new ElizaError(
+        "audio redaction verification requires non-empty normalized sentinel texts",
+        { code: "AUDIO_REDACTION_VERIFY_EXPECTATION_INVALID" },
+      )
+    }
+    sentinelEntries.push({ raw: text, normalized })
+  }
+  return {
+    piiTexts: piiEntries,
+    sentinelTexts: sentinelEntries,
   }
 }
