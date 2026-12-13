@@ -16,12 +16,13 @@ const DEFAULT_CLOUD_TRANSCRIPTION_MODEL = "whisper-1"
 // so it reads as unset and the caller falls back to its default. The
 // same characters mixed into a visible value are stripped too, so a
 // control embedded in a model name or endpoint is never sent as part
-// of it. The same set plugin-embeddings and plugin-openai use.
+// of it. Whitespace is only trimmed at the ends, so a visible value
+// keeps any meaningful internal spacing.
 const BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+  /[\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
 
 function stripBlankRendering(value: string | undefined): string {
-  return value === undefined ? "" : value.replace(BLANK_RENDERING, "")
+  return value === undefined ? "" : value.replace(BLANK_RENDERING, "").trim()
 }
 
 const QUALIFIED_PREFIXES = ["openai/", "anthropic/", "google/", "meta-llama/", "elizaos/", "eliza/", "deepseek/", "x-ai/"] as const
