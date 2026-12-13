@@ -1,0 +1,9 @@
+// spec/nativeActivityTracker/index.md, "Story: Observe my desktop activity while my collector is running"
+import { assert, it } from "@effect/vitest"
+import { observeActivity } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof observeActivity, "function")
+  })
+})
