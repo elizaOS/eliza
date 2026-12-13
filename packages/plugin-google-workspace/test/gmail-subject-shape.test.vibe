@@ -1,9 +1,16 @@
 // spec/googleWorkspace/index.md, "A contact match supplies only its stored confirmed address"
 import { assert, it } from "@effect/vitest"
-import { gmailSendMessage } from "../src/api.vibe"
+import { gmailSendMessage, gmailSubjectProblem } from "../src/api.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
+    assert.strictEqual(gmailSubjectProblem("🎉"), false)
+    assert.strictEqual(gmailSubjectProblem("!!!"), false)
+    assert.strictEqual(gmailSubjectProblem("Hello"), false)
+    assert.strictEqual(gmailSubjectProblem("\u200b"), true)
+    assert.strictEqual(gmailSubjectProblem("   "), true)
+    assert.strictEqual(gmailSubjectProblem("a\r\nBcc: x"), true)
+    assert.strictEqual(gmailSubjectProblem("a\u0007b"), true)
     assert.strictEqual(typeof gmailSendMessage, "function")
   })
 })

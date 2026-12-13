@@ -136,6 +136,11 @@ export interface GmailSendInput {
   readonly body: string
 }
 
+export function gmailSubjectProblem(subject: string): boolean {
+  return subject.replace(/[\s\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}]/gu, "") === ""
+    || /[\u0000-\u0008\u000b-\u001f\u007f]/.test(subject)
+}
+
 effect function postConfirmedGmail(
   principal: WorkspacePrincipal,
   input: GmailSendInput,
@@ -143,7 +148,7 @@ effect function postConfirmedGmail(
   wrapRaw: (raw: string) => unknown,
   endpoints: GoogleApiEndpoints,
 ) {
-  if (!/[\p{L}\p{N}]/u.test(input.subject) || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(input.subject)) {
+  if (gmailSubjectProblem(input.subject)) {
     throw new GoogleWorkspaceFailure({ source: "gmail", status: 400 })
   }
   const decision = confirmedMailRecipient(input.claim, input.contactAddress, input.exactAddresses)
