@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseDurationMsOrThrow } from "../src/utils/duration.vibe"
+
+it.effect("a duration written in unit words or weeks is read (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(parseDurationMsOrThrow("5sec"), 5000)
+    assert.strictEqual(parseDurationMsOrThrow("2 minutes"), 120000)
+    assert.strictEqual(parseDurationMsOrThrow("1w"), 604800000)
+    assert.strictEqual(parseDurationMsOrThrow("3", { defaultUnit: "hours" as never }), 10800000)
+  })
