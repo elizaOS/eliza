@@ -42,10 +42,10 @@ export function reminderWriteRequest(write: ReminderWrite, key: string): HttpCli
     case "reopenItem":
       return keyed(HttpClientRequest.post(itemPath(write.id, "reopen")), key, write.reviewed ?? {})
     case "snoozeItem": {
-      const badMinutes = write.minutes !== undefined && (!Number.isSafeInteger(write.minutes) || write.minutes <= 0 || write.minutes > 525600)
-      const badInstant = write.snoozedUntilMs !== undefined && (!Number.isSafeInteger(write.snoozedUntilMs) || write.snoozedUntilMs <= 0)
+      const badMinutes = write.minutes !== undefined && (!Number.isSafeInteger(write.minutes) || write.minutes <= 0)
+      const badInstant = write.snoozedUntilMs !== undefined && (!Number.isSafeInteger(write.snoozedUntilMs) || write.snoozedUntilMs <= Date.now())
       const badRevision = write.expectedRevision !== undefined && (!Number.isSafeInteger(write.expectedRevision) || write.expectedRevision < 0)
-      if (badMinutes || badInstant || badRevision || (write.minutes !== undefined && write.snoozedUntilMs !== undefined)) {
+      if (badMinutes || badInstant || badRevision || (write.minutes === undefined) === (write.snoozedUntilMs === undefined)) {
         throw new Error("A reminder snooze needs one bounded length or instant.")
       }
       return keyed(HttpClientRequest.post(itemPath(write.id, "snooze")), key, {
