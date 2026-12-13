@@ -3,6 +3,18 @@ import { BridgeError } from "./protocol.mjs";
 
 /** Longest life of a consented-commit grant, from the host's yes to its use. */
 export const COMMIT_GRANT_MAX_MS = 60000;
+
+export function navigateProblem(value) {
+  if (typeof value !== "string") return "the target is not an address";
+  try {
+    const url = new URL(value);
+    return url.username === "" && url.password === ""
+      ? undefined
+      : "the target carries credentials";
+  } catch {
+    return "the target is not an address";
+  }
+}
 /** Longest host commit pattern a binding may carry. */
 export const COMMIT_PATTERN_MAX_LENGTH = 4096;
 
@@ -375,7 +387,11 @@ export function createTaskBindings({
     }
     if (command.subaction === "navigate") {
       const targetOrigin = originOf(command.url);
-      if (!targetOrigin || !originsOf(binding).includes(targetOrigin))
+      if (
+        navigateProblem(command.url) !== undefined ||
+        !targetOrigin ||
+        !originsOf(binding).includes(targetOrigin)
+      )
         throw blocked();
     }
     if (command.selector && !/^[0-9a-f-]{36}:0:\d+$/.test(command.selector))
