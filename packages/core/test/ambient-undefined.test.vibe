@@ -1,0 +1,12 @@
+// spec/core/ambientManagers.md, "A symbol slot is the single source of manager identity"
+import { assert, it } from "@effect/vitest"
+import { getAmbientSingleton } from "../src/ambient-context.vibe"
+
+it.effect("an undefined singleton is made once, not on every read (spec/core/ambientManagers.md, 'A symbol slot is the single source of manager identity')", () =>
+  effect {
+    let calls = 0
+    const key = Symbol.for("elizaos.test.ambient-undefined")
+    assert.isUndefined(getAmbientSingleton(key, () => { calls += 1; return undefined }))
+    assert.isUndefined(getAmbientSingleton(key, () => { calls += 1; return undefined }))
+    assert.strictEqual(calls, 1)
+  })

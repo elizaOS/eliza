@@ -19,14 +19,18 @@ module node {
 import { deleteAmbientSlot, getAmbientSlot, setAmbientSlot } from node
 export { deleteAmbientSlot, getAmbientSlot, setAmbientSlot }
 
+const ambientMade = new Set<symbol>()
+
 export function getAmbientSingleton<T>(key: symbol, factory: () => T): T {
   const existing = getAmbientSlot(key)
-  if (existing !== undefined) return existing as T
+  if (existing !== undefined || ambientMade.has(key)) return existing as T
   const created = factory()
   setAmbientSlot(key, created)
+  ambientMade.add(key)
   return created
 }
 
 export function setAmbientSingleton<T>(key: symbol, value: T): void {
   setAmbientSlot(key, value)
+  ambientMade.add(key)
 }
