@@ -63,12 +63,27 @@ const refused = (status: number, code: string, error: string): KnowledgeRouteRep
   body: { code, error },
 })
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name no viewer or document: trim() alone
+// let a principal or docId made only of them pass the empty checks
+// instead of refusing like an empty one. Only an all-blank value reads
+// as unset; a visible value is returned unmutated apart from trimming
+// the ends.
+function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteService | undefined>): readonly KnowledgeRoute[] {
   async function withService(
     principalId: string,
     run: (service: KnowledgeRouteService, viewer: string) => Promise<KnowledgeRouteReply>,
   ): Promise<KnowledgeRouteReply> {
-    const viewer = principalId.trim()
+    const viewer = visibleText(principalId) ?? ""
     if (viewer === "") return refused(401, "KNOWLEDGE_UNAUTHENTICATED", "An authenticated principal is required.")
     const service = await resolveService()
     if (service === undefined) return refused(503, "KNOWLEDGE_UNAVAILABLE", "Knowledge service is not running.")
@@ -79,7 +94,7 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
     input: KnowledgeRouteInput,
     run: (service: KnowledgeRouteService, viewer: string, docId: string) => Promise<KnowledgeRouteReply>,
   ) => withService(input.principalId, (service, viewer) => {
-    const docId = (input.parameters.get("docId") ?? "").trim()
+    const docId = visibleText(input.parameters.get("docId")) ?? ""
     return docId === "" ? Promise.resolve(refused(400, "KNOWLEDGE_INVALID_ID", "Document identifier is required.")) : run(service, viewer, docId)
   })
 
@@ -159,7 +174,7 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
       path: `${base}/documents/{docId}/pin`,
       maxBodyBytes: 4_096,
       handler: (input) => withService(input.principalId, async (service, viewer) => {
-        const docId = (input.parameters.get("docId") ?? "").trim()
+        const docId = visibleText(input.parameters.get("docId")) ?? ""
         const parsed = decodePin(input.body)
         if (docId === "" || Option.isNone(parsed)) return refused(400, "KNOWLEDGE_INVALID_PIN", "Invalid pin request.")
         const updated = await service.pinDocument(viewer, docId, parsed.value.pinned).catch(() => undefined)
@@ -175,7 +190,7 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
       path: `${base}/documents/{docId}/share`,
       maxBodyBytes: 16_384,
       handler: (input) => withService(input.principalId, async (service, viewer) => {
-        const docId = (input.parameters.get("docId") ?? "").trim()
+        const docId = visibleText(input.parameters.get("docId")) ?? ""
         const parsed = decodeShare(input.body)
         if (docId === "" || Option.isNone(parsed)) return refused(400, "KNOWLEDGE_INVALID_SHARE", "Invalid share request.")
         const updated = await service.shareDocument(viewer, docId, parsed.value.scope, parsed.value.audience ?? []).catch(() => undefined)

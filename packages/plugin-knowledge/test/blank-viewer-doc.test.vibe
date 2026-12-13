@@ -1,0 +1,26 @@
+// spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document's removal state"
+import { assert, it } from "@effect/vitest"
+import { knowledgeRoutes } from "../src/routes.vibe"
+
+it.effect('a blank-rendering viewer or document id is refused (spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document\'s removal state")', effect () => {
+  const service = {
+    listDocuments: async () => [],
+    readDocument: async () => undefined,
+    ingestDocument: async () => { throw new Error("unused") },
+    searchDocuments: async () => [],
+    pinDocument: async () => { throw new Error("unused") },
+    shareDocument: async () => { throw new Error("unused") },
+    removeDocument: async () => { throw new Error("unused") },
+  }
+  const routes = knowledgeRoutes(async () => service as never)
+  const list = routes.find((route) => route.method === "GET" && route.path === "/api/knowledge/documents")
+  const detail = routes.find((route) => route.method === "GET" && route.path === "/api/knowledge/documents/{docId}")
+  const blankViewer = try promise(() => list!.handler({ principalId: "\u200b", parameters: new Map(), query: new Map(), body: undefined }))
+  const paddedViewer = try promise(() => list!.handler({ principalId: " owner-1 ", parameters: new Map(), query: new Map(), body: undefined }))
+  const blankDoc = try promise(() => detail!.handler({ principalId: "owner-1", parameters: new Map([["docId", "\u1160"]]), query: new Map(), body: undefined }))
+  try Effect.try(() => {
+    assert.strictEqual(blankViewer.status, 401)
+    assert.strictEqual(paddedViewer.status, 200)
+    assert.strictEqual(blankDoc.status, 400)
+  })
+})
