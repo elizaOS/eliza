@@ -1,0 +1,11 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import { isWireStrictSchema } from "../src/schema.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(isWireStrictSchema({ type: "object", additionalProperties: false, properties: { a: { type: "string" } }, required: ["a", "b"] }), false)
+    assert.strictEqual(isWireStrictSchema({ anyOf: [] }), false)
+    assert.strictEqual(isWireStrictSchema({ type: "object", additionalProperties: false, properties: { a: { type: "string" } }, required: ["a"] }), true)
+  })
+})

@@ -86,6 +86,9 @@ function checkWireStrictSchema(schema: unknown, visiting: Set<object>): boolean 
             ? record.required.filter((item): item is string => typeof item === "string")
             : [],
         )
+        for (const name of required) {
+          if (!Object.hasOwn(props, name)) return false
+        }
         for (const [key, value] of Object.entries(props)) {
           if (!required.has(key) || !checkWireStrictSchema(value, visiting)) return false
         }
@@ -95,6 +98,7 @@ function checkWireStrictSchema(schema: unknown, visiting: Set<object>): boolean 
     for (const key of WIRE_STRICT_LIST_KEYS) {
       const list = record[key]
       if (Array.isArray(list)) {
+        if (list.length === 0) return false
         for (const sub of list) {
           if (!checkWireStrictSchema(sub, visiting)) return false
         }
