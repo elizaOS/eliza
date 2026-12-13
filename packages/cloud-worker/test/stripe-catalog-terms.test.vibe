@@ -1,0 +1,11 @@
+// spec/cloud/billing/subscriptions.md, "Story: Keep my plan as the provider says it is"
+import { assert, it } from "@effect/vitest"
+import { catalogTermsProblem } from "../src/billing/stripe-observation.vibe"
+
+it("another price or currency option is refused and the named price is sold (spec/cloud/billing/subscriptions.md, 'Story: Keep my plan as the provider says it is')", () => {
+    const env = { STRIPE_PRICE_ID: "price_plus", STRIPE_PRODUCT_ID: "prod_plus", STRIPE_PLAN: "plus_monthly" as const, CLOUD_ENVIRONMENT: "staging" as const }
+    assert.strictEqual(catalogTermsProblem({ id: "price_plus", unit_amount: 2000 }, env), undefined)
+    assert.isTrue(catalogTermsProblem({ id: "price_other", unit_amount: 2000 }, env) !== undefined)
+    assert.isTrue(catalogTermsProblem({ id: "price_plus", unit_amount: 2000, currency_options: { eur: { unit_amount: 2000 } } }, env) !== undefined)
+    assert.isTrue(catalogTermsProblem({ id: "price_plus", unit_amount: 2000, currency_options: { usd: { unit_amount: 999 } } }, env) !== undefined)
+})
