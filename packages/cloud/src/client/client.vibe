@@ -127,7 +127,7 @@ effect function destination(origin: string, route: DeviceRoute, request: CloudRe
   for (const part of route.path) {
     if (part.tag !== "Param") continue
     const value = params[part.name]
-    if (value === undefined || value === "" || value === "." || value === "..") throw invalidRequest("The route requires a path parameter")
+    if (value === undefined || value.trim() !== value || value === "" || value === "." || value === "..") throw invalidRequest("The route requires a path parameter")
   }
   const path = try Effect.try({ try: () => renderPath(route, params), catch: () => invalidRequest("A route parameter is not a valid URL segment") })
   const url = new URL(path, origin)
@@ -143,7 +143,7 @@ effect function requestHeaders(route: DeviceRoute, request: CloudRequest): Recor
   const headers: Record<string, string> = {}
   for (const [name, value] of Object.entries(request.headers ?? {})) {
     const normalized = name.toLowerCase()
-    if (normalized === "authorization" || !admitsHeader(route, name)) throw invalidRequest("The cloud route does not admit a request header")
+    if (normalized === "authorization" || normalized in headers || !admitsHeader(route, name)) throw invalidRequest("The cloud route does not admit a request header")
     headers[normalized] = value
   }
   return headers
@@ -167,7 +167,7 @@ effect function dispatch(origin: string, credential: CloudClientOptions["credent
   )
 }
 
-function transportOf(options: CloudClientOptions): CloudTransport {
+export function transportOf(options: CloudClientOptions): CloudTransport {
   const origin = Effect.runSync(originOf(options.baseUrl))
   const layer = Layer.mergeAll(
     FetchHttpClient.layer,

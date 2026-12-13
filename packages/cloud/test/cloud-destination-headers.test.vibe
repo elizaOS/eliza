@@ -1,0 +1,15 @@
+// spec/cloud/client.md, "Story: Use the cloud from the device as configured"
+import { assert, it } from "@effect/vitest"
+import { transportOf } from "../src/client/client.vibe"
+import { idempotencyKey, routesByName } from "../src/client/routes.vibe"
+
+it.effect("a padded segment and a repeated header are refused before sending (spec/cloud/client.md, 'Story: Use the cloud from the device as configured')", () =>
+  effect {
+    let sent = 0
+    const transport = transportOf({ baseUrl: "https://api.example.com", credential: () => undefined, fetch: (async () => { sent += 1; return Response.json({ ok: true }) }) as never })
+    const ok = try promise(() => transport.call(routesByName.mapsTile, { params: { z: "1", x: "2", y: "3" } }))
+    assert.strictEqual(ok.status, 200)
+    const padded = try flip(tryPromise(() => transport.call(routesByName.mapsTile, { params: { z: " 1 ", x: "2", y: "3" } })))
+    const dup = try flip(tryPromise(() => transport.call(routesByName.chatCompletions, { json: {}, headers: { [idempotencyKey]: "a", [idempotencyKey.toUpperCase()]: "b" } })))
+    assert.deepStrictEqual([padded.cause instanceof Error, dup.cause instanceof Error, sent], [true, true, 1])
+  })
