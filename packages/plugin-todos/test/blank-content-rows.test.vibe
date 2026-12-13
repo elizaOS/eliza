@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { renderTodos } from "../src/index.vibe"
+
+it.effect("blank to-dos are left out of the rendered list", effect () => {
+  const rendered = renderTodos([
+    { todoId: 1, content: "   ", todoStatus: "TodoPending", completedAt: 0 },
+    { todoId: 2, content: "real task", todoStatus: "TodoPending", completedAt: 0 },
+  ] as never, false)
+  const allBlank = renderTodos([
+    { todoId: 1, content: "\n\t ", todoStatus: "TodoPending", completedAt: 0 },
+  ] as never, true)
+  try Effect.try(() => {
+    assert.strictEqual(rendered, "# Current todos\n- [ ] real task (t-2)")
+    assert.strictEqual(allBlank, "")
+  })
+})
