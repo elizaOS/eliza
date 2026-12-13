@@ -1,0 +1,14 @@
+// spec/core/diagnostics.md, "A structured failure retains its identity and an unclassified one gets a code"
+import { assert, it } from "@effect/vitest"
+import { ElizaError } from "../src/errors.vibe"
+
+it.effect("blank and impossible error fields are normalized at construction (spec/core/diagnostics.md, 'A structured failure retains its identity and an unclassified one gets a code')", () =>
+  effect {
+    const error = new ElizaError("  ", { code: "  ", retryAt: Number.NaN, severity: "loud" as never })
+    assert.strictEqual(error.message, "Unspecified failure")
+    assert.strictEqual(error.code, "UNCLASSIFIED")
+    assert.isUndefined(error.retryAt)
+    assert.isUndefined(error.severity)
+    const kept = new ElizaError(" boom ", { code: " BOOM ", retryAt: 123, severity: "fatal" })
+    assert.deepStrictEqual([kept.message, kept.code, kept.retryAt, kept.severity], ["boom", "BOOM", 123, "fatal"])
+  })
