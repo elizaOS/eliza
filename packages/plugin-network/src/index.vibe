@@ -88,7 +88,23 @@ export effect function postNetwork(options: NetworkServiceOptions, path: "/inter
 
 function units(text: string): number[] { return Array.from({ length: text.length }, (_, index) => text.charCodeAt(index)) }
 function isoDay(value: number): string | null { return value < 0 ? null : new Date(value * 86400000).toISOString() }
-function given(value: MaybeText): string | undefined { return value.tag === "SomeText" ? value.given : undefined }
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name no evidence or relay item: trim()
+// alone let evidence made only of them replace the member's own
+// words and an item id made only of them go to the service instead
+// of reading as unset like an empty one. Only an all-blank value
+// reads as unset; a visible value is returned unmutated apart from
+// trimming the ends.
+function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+export function given(value: MaybeText): string | undefined { return value.tag === "SomeText" ? visibleText(value.given) : undefined }
 function cue(text: string): AvailabilityCue {
   if (/\b(?:travel(?:ing|ling)?|out of town|away)\b/i.test(text)) return "TravelCue"
   if (/\b(?:pause|stop matching|take a break)\b/i.test(text)) return "PauseCue"
@@ -126,7 +142,7 @@ export function createNetworkEdgePlugin(options: { readonly service: NetworkServ
   }
 
   effect function setState(input: NetworkSetStateInput, by: typeof From.host) {
-    const evidence = given(input.evidence)?.trim() || host.text
+    const evidence = given(input.evidence) || host.text
     const at = try Clock.currentTimeMillis
     const localDay = isoEpochDay(new Intl.DateTimeFormat("en-CA", { timeZone: host.timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at))
     const request: AvailabilityRequest = { requested: availabilityOf[input.state], suggested: { begins: isoEpochDay(given(input.starts)), ends: isoEpochDay(given(input.until)) }, today: localDay, words: { bodyUnits: turn.messageUnits, quoteUnits: units(evidence), quoteOffset: host.text.indexOf(evidence), cue: cue(evidence), statedWindow: localDay < 0 ? { begins: -1, ends: -1 } : statedNetworkWindow(host.text, localDay) } }
@@ -150,7 +166,7 @@ export function createNetworkEdgePlugin(options: { readonly service: NetworkServ
 
   effect function relay(input: NetworkRelayInput, by: typeof From.host) {
     if (host.singlePlayer) return failed("Relays are unavailable for this Network account.")
-    const itemId = given(input.itemId)?.trim() ?? ""
+    const itemId = given(input.itemId) ?? ""
     const relays = try journal()
     const dispatched = try relays.requestRelay(itemId, by)
     const receipt = try Schema.decodeUnknownEffect(RelayReceipt)(try postNetwork(options.service, "/internal/relay", turn.messageId, { ...bound, itemId: itemId === "" ? null : itemId, text: host.text }))

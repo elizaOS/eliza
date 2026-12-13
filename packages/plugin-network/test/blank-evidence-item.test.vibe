@@ -1,0 +1,12 @@
+// spec/network/index.md, "Availability uses the member's own evidence and calendar window"
+import { assert, it } from "@effect/vitest"
+import { given } from "../src/index.vibe"
+
+it.effect('blank-rendering network evidence or item id reads as unset (spec/network/index.md, "Availability uses the member\'s own evidence and calendar window")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(given({ tag: "SomeText", given: "\u200b" }), undefined)
+    assert.strictEqual(given({ tag: "SomeText", given: "\u2800" }), undefined)
+    assert.strictEqual(given({ tag: "SomeText", given: " match-1 " }), "match-1")
+  })
+})
+
