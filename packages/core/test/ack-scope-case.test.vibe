@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { shouldAckReaction } from "../src/utils/channel-utils.vibe"
+
+it.effect("a capitalized scope still gates the reaction (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    const base = { isDirect: true, isGroup: false, isMentionableGroup: false, requireMention: false, canDetectMention: false, effectiveWasMentioned: false }
+    assert.strictEqual(shouldAckReaction({ ...base, scope: "ALL" as never }), true)
+    assert.strictEqual(shouldAckReaction({ ...base, scope: " Off " as never }), false)
+  })

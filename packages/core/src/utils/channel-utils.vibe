@@ -141,7 +141,7 @@ export type AckReactionGateParams = {
 }
 
 export function shouldAckReaction(params: AckReactionGateParams): boolean {
-  const scope = params.scope ?? "group-mentions"
+  const scope = (params.scope ?? "group-mentions").trim().toLowerCase() as AckReactionScope
   if (scope === "off" || scope === "none") {
     return false
   }
