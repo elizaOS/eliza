@@ -78,6 +78,7 @@ export class Environment {
   getNumber(key: string, defaultValue?: number): number | undefined {
     const value = this.get(key)?.trim()
     if (!value) return defaultValue
+    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value)) return defaultValue
     const parsed = Number(value)
     return Number.isFinite(parsed) ? parsed : defaultValue
   }

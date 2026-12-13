@@ -1,0 +1,12 @@
+// spec/core/environment.md, "Story: Cache environment reads with explicit invalidation"
+import { assert, it } from "@effect/vitest"
+import { Environment } from "../src/utils/environment.vibe"
+
+it.effect("a hex environment value is not a decimal number (spec/core/environment.md, 'Story: Cache environment reads with explicit invalidation')", () =>
+  effect {
+    const env = new Environment()
+    env.set("RUN283_HEX", "0x10")
+    assert.strictEqual(env.getNumber("RUN283_HEX", 7), 7)
+    env.set("RUN283_DEC", "1.5e3")
+    assert.strictEqual(env.getNumber("RUN283_DEC", 7), 1500)
+  })
