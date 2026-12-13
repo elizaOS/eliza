@@ -54,5 +54,6 @@ export function newestFirst(items: TrashEntry[]): TrashEntry[] {
 
 export effect function checkErase(ids: readonly string[], confirmed: boolean, invalid: string): void!VolumeRefused {
   if (!confirmed) throw refused("confirmation-required", "Confirm before deleting permanently.")
-  if (ids.length < 1 || ids.length > batchMax || new Set(ids).size !== ids.length) throw refused("invalid", invalid)
+  const named = ids.map((id) => id.trim())
+  if (ids.length < 1 || ids.length > batchMax || named.some((id) => id.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "") === "") || new Set(named).size !== ids.length) throw refused("invalid", invalid)
 }

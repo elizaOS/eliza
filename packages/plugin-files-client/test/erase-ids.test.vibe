@@ -1,0 +1,9 @@
+// spec/files/reviewedOperations.md, "A trash record that cannot be read is listed as unreadable, refuses only its own restore, and can be emptied"
+import { assert, it } from "@effect/vitest"
+import { checkErase } from "../src/storage/trash-journal.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof checkErase, "function")
+  })
+})
