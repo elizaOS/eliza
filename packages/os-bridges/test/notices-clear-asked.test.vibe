@@ -1,0 +1,14 @@
+// spec/os/android/notificationMirror.md, "Story: Act on exactly the notice I see"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { noticesClient } from "../src/bridges/notices.vibe"
+
+it.effect("a clear outcome naming another notice is refused (spec/os/android/notificationMirror.md, 'Story: Act on exactly the notice I see')", () =>
+  effect {
+    const clientOf = (outcomes: unknown) => noticesClient({ plugin: { clear: async () => ({ outcomes }) } as never })
+    const rows = [{ id: "n1", revision: "r1" }] as never
+    const ok = try promise(() => clientOf([{ id: "n1", status: "requested" }]).clear(rows))
+    assert.strictEqual(ok.length, 1)
+    const other = try flip(tryPromise(() => clientOf([{ id: "n2", status: "requested" }]).clear(rows)))
+    assert.strictEqual(other.cause instanceof MalformedReply, true)
+  })
