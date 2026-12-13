@@ -1,0 +1,9 @@
+// spec/cloud/services/models.md, "Story: Price a model call before it runs"
+import { assert, it } from "@effect/vitest"
+import { priceFlagsProblem } from "../src/operator/prices.vibe"
+
+it("cached input priced above input is refused and a whole price row is set (spec/cloud/services/models.md, 'Story: Price a model call before it runs')", () => {
+    assert.strictEqual(priceFlagsProblem(100, 40, 200), undefined)
+    assert.isTrue(priceFlagsProblem(100, 999999, 200) !== undefined)
+    assert.isTrue(priceFlagsProblem(-1, undefined, 200) !== undefined)
+})

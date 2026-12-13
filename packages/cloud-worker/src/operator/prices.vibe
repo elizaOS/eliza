@@ -31,13 +31,24 @@ effect function neededPer1K(flags: OperatorFlags, name: string): number!PriceFla
   return try per1K(name, try needed(flags, name))
 }
 
+export function priceFlagsProblem(inputPer1K: number, cachedInputPer1K: number | undefined, outputPer1K: number): string | undefined {
+  for (const price of [inputPer1K, cachedInputPer1K ?? 0, outputPer1K]) {
+    if (!Number.isSafeInteger(price) || price < 0) return "a model price counts below zero"
+  }
+  return cachedInputPer1K !== undefined && cachedInputPer1K > inputPer1K ? "cached input is priced above input" : undefined
+}
+
 effect function setFromFlags(tx: Tx, flags: OperatorFlags) {
   const cached = flags.values("cached-input-per-1k")[0]
   const cachedInputPer1K = cached === undefined ? undefined : try per1K("cached-input-per-1k", cached)
+  const inputPer1K = try neededPer1K(flags, "input-per-1k")
+  const outputPer1K = try neededPer1K(flags, "output-per-1k")
+  const problem = priceFlagsProblem(inputPer1K, cachedInputPer1K, outputPer1K)
+  if (problem !== undefined) throw new PriceFlagsInvalid({ problem })
   const row = try setModelPrice(tx, try offered(), {
     modelId: try needed(flags, "model"),
-    inputPer1K: try neededPer1K(flags, "input-per-1k"),
-    outputPer1K: try neededPer1K(flags, "output-per-1k"),
+    inputPer1K,
+    outputPer1K,
     ...(cachedInputPer1K === undefined ? {} : { cachedInputPer1K })
   })
   return [`priced ${row.modelId}: input ${row.inputPer1K}, cached input ${row.cachedInputPer1K}, output ${row.outputPer1K} µUSD per 1,000 tokens`]
