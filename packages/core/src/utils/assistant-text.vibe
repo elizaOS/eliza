@@ -124,11 +124,10 @@ function isResponseHandlerPayload(
   value: Record<string, unknown>,
 ): value is Record<string, unknown> & { replyText: string } {
   const shouldRespond = value.shouldRespond
+  if (shouldRespond === "IGNORE" || shouldRespond === "STOP") return false
   return (
     typeof value.replyText === "string"
     && (shouldRespond === "RESPOND"
-      || shouldRespond === "IGNORE"
-      || shouldRespond === "STOP"
       || Array.isArray(value.contexts)
       || Array.isArray(value.intents)
       || Array.isArray(value.threadOps)
@@ -157,11 +156,7 @@ function getSimpleReplyValue(value: Record<string, unknown>): string | null {
   let found: string | number | boolean | undefined
   for (const key of PRIMARY_REPLY_KEYS) {
     const candidate = value[key]
-    if (
-      typeof candidate === "string"
-      || typeof candidate === "number"
-      || typeof candidate === "boolean"
-    ) {
+    if (typeof candidate === "string") {
       found = candidate
       break
     }

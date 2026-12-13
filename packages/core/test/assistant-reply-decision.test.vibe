@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { extractAssistantReplyText } from "../src/utils/assistant-text.vibe"
+
+it.effect("an ignore or stop decision extracts no reply (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(extractAssistantReplyText(JSON.stringify({ shouldRespond: "IGNORE", replyText: "hi" })), null)
+    assert.strictEqual(extractAssistantReplyText(JSON.stringify({ shouldRespond: "STOP", replyText: "hi" })), null)
+    assert.strictEqual(extractAssistantReplyText(JSON.stringify({ shouldRespond: "RESPOND", replyText: "hi" })), "hi")
+    assert.strictEqual(extractAssistantReplyText(JSON.stringify({ reply: 42 })), null)
+  })
