@@ -1,0 +1,12 @@
+// spec/cloud/services/speech.md, "Story: Speak a reply as audio"
+import { assert, it } from "@effect/vitest"
+import { SynthesisBody } from "../src/services/speech-batch.schema.ts"
+
+it("blank text and blank voice or model names are refused, and padding is trimmed (spec/cloud/services/speech.md, 'Story: Speak a reply as audio')", () => {
+    const read = Schema.decodeUnknownOption(SynthesisBody)
+    assert.isTrue(Option.isNone(read({ text: "   " })))
+    assert.isTrue(Option.isNone(read({ text: "hello", voiceId: " " })))
+    assert.isTrue(Option.isNone(read({ text: "hello", modelId: "" })))
+    const ok = read({ text: "  hello  ", voiceId: " voice-1 " })
+    assert.isTrue(Option.isSome(ok) && ok.value.text === "hello" && ok.value.voiceId === "voice-1")
+})
