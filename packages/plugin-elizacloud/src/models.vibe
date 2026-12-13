@@ -100,10 +100,10 @@ function imageUrlOf(part: { readonly type: string }): string | undefined {
 }
 
 function rendersText(value: string): boolean {
-  return /[\p{L}\p{N}]/u.test(value)
+  return /[^\s\p{Cc}\p{Cf}]/u.test(value)
 }
 
-function buildChatMessages(params: GenerateTextParams): CloudChatMessage[] {
+export function buildChatMessages(params: GenerateTextParams): CloudChatMessage[] {
   const messages: CloudChatMessage[] = []
   if (params.system !== undefined && rendersText(params.system)) {
     messages.push({ role: "system", content: params.system })

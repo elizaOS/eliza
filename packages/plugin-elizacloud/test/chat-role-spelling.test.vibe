@@ -1,9 +1,9 @@
 // spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request"
 import { assert, it } from "@effect/vitest"
-import { handleCloudTextLarge } from "../src/models.vibe"
+import { buildChatMessages, handleCloudTextLarge } from "../src/models.vibe"
 
-it.effect("regression", effect () => {
-  try Effect.try(() => {
+it("a role reads past its case and a punctuation turn still renders", () => {
+    const messages = buildChatMessages({ messages: [{ role: " Developer ", content: "?" }, { role: "TOOL", content: "\u{1F525}" }, { role: "user", content: "\u200b" }, { role: "user", content: "  " }] } as never)
+    assert.deepStrictEqual(messages, [{ role: "system", content: "?" }, { role: "user", content: "\u{1F525}" }])
     assert.strictEqual(typeof handleCloudTextLarge, "function")
-  })
 })
