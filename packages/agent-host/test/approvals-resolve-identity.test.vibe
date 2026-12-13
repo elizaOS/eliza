@@ -1,0 +1,13 @@
+// spec/agent/approvals.md, "Story: Resolve what I reviewed, only on the screen"
+import { assert, it } from "@effect/vitest"
+import { approvalRoutes } from "../src/approvals/routes.vibe"
+
+it.effect("a resolve naming no request or revision is refused before the queue (spec/agent/approvals.md, 'Story: Resolve what I reviewed, only on the screen')", () =>
+  effect {
+    let resolved = 0
+    const routes = approvalRoutes({ list: async () => [], resolve: async () => { resolved += 1; return { kind: "refused", requestId: "x", refusal: "NotFound" } } } as never, "owner-1")
+    const handler = routes[1]?.handler as (input: unknown) => Promise<{ status: number }>
+    const blankRevision = try promise(() => handler({ parameters: new Map([["id", "x"]]), body: { decision: "approve", revision: "   " } }))
+    const blankId = try promise(() => handler({ parameters: new Map([["id", " "]]), body: { decision: "approve", revision: "r1" } }))
+    assert.deepStrictEqual([blankRevision.status, blankId.status, resolved], [400, 400, 0])
+  })
