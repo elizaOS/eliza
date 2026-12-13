@@ -6,4 +6,8 @@ it.effect("blank and repeated capability labels are listed once or not at all (s
   effect {
     const text = formatAgentCapabilityCatalog({ tier: "shared", transport: "cloud", capabilities: [{ id: "calendar", label: "Calendar", availability: "available" }, { id: "notes", label: " calendar ", availability: "available" }, { id: "shell", label: "  ", availability: "available" }] } as never)
     assert.strictEqual(text.includes("Available now: Calendar."), true)
+    const both = formatAgentCapabilityCatalog({ tier: "shared", transport: "cloud", capabilities: [{ id: "a", label: "Calendar", availability: "available" }, { id: "b", label: "calendar", availability: "gated" }, { id: "c", label: "Notes", availability: "gated" }, { id: "d", label: " notes ", availability: "gated" }] } as never)
+    assert.strictEqual(both.includes("Notes (gated)"), true)
+    assert.strictEqual(both.toLowerCase().split("calendar").length - 1, 1)
+    assert.strictEqual(both.toLowerCase().split("notes (gated)").length - 1, 1)
   })
