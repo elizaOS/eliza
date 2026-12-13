@@ -64,20 +64,23 @@ function normalizeSpeakerName(
     const trimmed = rawName.trim()
     const normalized = trimmed.toLowerCase()
 
+    const token = normalized.replace(/\s+/g, "")
     if (
       normalized === "assistant"
       || normalized === "agent"
       || normalized === "ai"
       || normalized === "model"
-      || normalized === "{{agentname}}"
+      || token === "{{agentname}}"
+      || token === "{{name}}"
     ) {
-      return fallbackAgentName
+      return fallbackAgentName.trim() || "Agent"
     }
 
     if (
       normalized === "user"
       || normalized === "human"
-      || normalized === "{{user}}"
+      || token === "{{user}}"
+      || token === "{{user1}}"
       || normalized === "customer"
     ) {
       return "{{user1}}"
@@ -86,7 +89,7 @@ function normalizeSpeakerName(
     return trimmed
   }
 
-  return fallbackMissingSpeaker ? fallbackAgentName : ""
+  return fallbackMissingSpeaker ? (fallbackAgentName.trim() || "Agent") : ""
 }
 
 function normalizeConversation(
@@ -120,9 +123,9 @@ function normalizeConversation(
     if (!text) continue
 
     const actions = Array.isArray(contentRecord?.actions)
-      ? contentRecord.actions.filter(
-        (action): action is string => typeof action === "string" && action.trim().length > 0,
-      )
+      ? [...new Set(contentRecord.actions.flatMap(
+        (action) => typeof action === "string" && action.trim().length > 0 ? [action.trim()] : [],
+      ))]
       : undefined
 
     const name = normalizeSpeakerName(
