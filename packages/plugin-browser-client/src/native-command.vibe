@@ -37,11 +37,13 @@ function token(value: unknown, pattern: RegExp): value is string {
 }
 
 export function isNativeHistorySubaction(value: unknown): value is NativeHistorySubaction {
-  return typeof value === "string" && NATIVE_HISTORY_SUBACTIONS.some((subaction) => subaction === value.trim().toLowerCase())
+  return NATIVE_HISTORY_SUBACTIONS.some((subaction) => subaction === value)
 }
 
 function canonicalSubaction(value: unknown): NativeHistorySubaction | undefined {
-  return isNativeHistorySubaction(value) ? (value as string).trim().toLowerCase() as NativeHistorySubaction : undefined
+  if (typeof value !== "string") return undefined
+  const canonical = value.trim().toLowerCase()
+  return isNativeHistorySubaction(canonical) ? canonical : undefined
 }
 
 function selectionOf(value: unknown): NativeHistorySelection | undefined {
