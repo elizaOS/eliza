@@ -61,7 +61,9 @@ export function servicesOf<V>(runtime: ServiceListRuntime, key: ServiceKey<strin
 }
 
 export effect function loadService<V>(runtime: ServiceLoadRuntime, key: ServiceKey<string, V>): V!ServiceNotLoaded {
-  const found: unknown = try tryPromise({ try: () => runtime.getServiceLoadPromise(key.key), catch: (cause) => new ServiceNotLoaded({ key: key.key, cause }) })
-  if (!key.holds(found)) throw new ServiceNotLoaded({ key: key.key })
+  const name = key.key.trim()
+  if (name === "") throw new ServiceNotLoaded({ key: key.key })
+  const found: unknown = try tryPromise({ try: () => runtime.getServiceLoadPromise(name), catch: (cause) => new ServiceNotLoaded({ key: name, cause }) })
+  if (!key.holds(found)) throw new ServiceNotLoaded({ key: name })
   return found
 }
