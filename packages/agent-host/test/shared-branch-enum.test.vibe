@@ -1,0 +1,11 @@
+// spec/agent/deviceActions/index.md, "The proposal tool states each rule once, names no capability, and shares a branch only between forms that accept the same calls"
+import { assert, it } from "@effect/vitest"
+import { sharedBranches } from "../src/device-actions/proposal/union.vibe"
+
+it.effect("a shared branch lists each enum value and each identical branch once (spec/agent/deviceActions/index.md, 'The proposal tool states each rule once, names no capability, and shares a branch only between forms that accept the same calls')", () =>
+  effect {
+    const branch = (values: string[]) => ({ type: "object", additionalProperties: false, properties: { kind: { type: "string", enum: values } }, required: ["kind"] }) as never
+    const shared = sharedBranches([branch(["a", "a"]), branch(["b", "a"]), branch(["a", "a"])])
+    assert.strictEqual(shared.length, 1)
+    assert.deepStrictEqual(shared[0]?.properties?.kind?.enum, ["a", "b"])
+  })

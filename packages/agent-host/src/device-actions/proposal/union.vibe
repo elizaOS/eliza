@@ -37,7 +37,7 @@ function valuesShared(left: ActionParameterSchema, right: ActionParameterSchema,
   const field = left.properties?.[name]
   const leftValues = stringValues(field), rightValues = stringValues(right.properties?.[name])
   if (leftValues === undefined || rightValues === undefined || besideValues(field) !== besideValues(right.properties?.[name])) return undefined
-  return { ...left, properties: { ...left.properties, [name]: { ...field, enum: [...leftValues, ...rightValues.filter((value) => !leftValues.includes(value))] } } }
+  return { ...left, properties: { ...left.properties, [name]: { ...field, enum: [...new Set([...leftValues, ...rightValues])] } } }
 }
 
 function fieldShared(short: Shaped, long: Shaped): ActionParameterSchema | undefined {
@@ -82,5 +82,6 @@ function settled(shapes: readonly Shaped[], everyFieldRequired: boolean): readon
 }
 
 export function sharedBranches(branches: readonly ActionParameterSchema[]): readonly ActionParameterSchema[] {
-  return settled(branches.map(shaped), branches.every(requiresEveryField)).map(({ branch }) => branch)
+  const unique = [...new Map(branches.map((branch) => [stableStringify(branch), branch])).values()]
+  return settled(unique.map(shaped), unique.every(requiresEveryField)).map(({ branch }) => branch)
 }
