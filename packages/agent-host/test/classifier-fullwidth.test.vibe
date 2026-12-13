@@ -1,0 +1,10 @@
+// spec/agent/notificationSummaries.md, "One canonical privacy screen blocks sensitive, locked, invalid, opted-out and disabled notifications"
+import { assert, it } from "@effect/vitest"
+import { classifyNotification } from "../src/notifications/classifier.vibe"
+
+it("a fullwidth verification code is screened as a code and a plain notice stays clear (spec/agent/notificationSummaries.md, 'One canonical privacy screen blocks sensitive, locked, invalid, opted-out and disabled notifications')", () => {
+    const coded = classifyNotification(true, [], { id: "1", packageName: "com.example.app", title: "Your verification code is １２３４５６" })
+    assert.strictEqual(coded.sensitivity, "SensitivityOtpCode")
+    const plain = classifyNotification(true, [], { id: "2", packageName: "com.example.app", title: "Lunch at noon" })
+    assert.strictEqual(plain.sensitivity, "SensitivityClear")
+})

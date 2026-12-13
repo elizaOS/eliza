@@ -242,7 +242,7 @@ function normalizeScreenField(field: string, replaceHiddenWithSpace: boolean): s
   const hiddenHandled = replaceHiddenWithSpace
     ? field.replace(hiddenFormatCharsPattern, " ")
     : field.replace(hiddenFormatCharsPattern, "")
-  return replaceAsciiControlChars(hiddenHandled).replace(/\s+/g, " ").trim()
+  return replaceAsciiControlChars(hiddenHandled.normalize("NFKC")).replace(/\s+/g, " ").trim()
 }
 
 function classifyContentSensitivity(packageName: string, fields: readonly string[]): Sensitivity {
