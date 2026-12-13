@@ -279,7 +279,7 @@ export interface DiscordInteractionRender {
   readonly components: readonly Record<string, unknown>[]
 }
 
-const CHOICE_BLOCK_RE = /\[CHOICE:([a-zA-Z0-9_-]+)(?:\s+id=([a-zA-Z0-9_:-]+))?\]([\s\S]*?)\[\/CHOICE\]/g
+const CHOICE_BLOCK_RE = /\[CHOICE:([a-zA-Z0-9_-]+)(?:\s+allow_custom)?(?:\s+id=([a-zA-Z0-9_:-]+))?(?:\s+allow_custom)?\]([\s\S]*?)\[\/CHOICE\]/g
 
 export function renderDiscordInteractions(rawText: string): DiscordInteractionRender {
   const blocks: DiscordInteractionBlock[] = []
