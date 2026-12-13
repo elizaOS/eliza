@@ -1,9 +1,13 @@
 // spec/inbox/triage.md, "Classifier output is accepted only with closed reasoning and structured JSON, and degraded platforms never claim a clean empty inbox"
 import { assert, it } from "@effect/vitest"
-import { fetchInboxItems } from "../src/inbox/aggregate.vibe"
+import { inboxLimit } from "../src/inbox/aggregate.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof fetchInboxItems, "function")
+    assert.strictEqual(inboxLimit(undefined), undefined)
+    assert.strictEqual(inboxLimit(0), 0)
+    assert.strictEqual(inboxLimit(1.9), 1)
+    assert.strictEqual(inboxLimit(Number.NaN), 0)
+    assert.strictEqual(inboxLimit(-3), 0)
   })
 })

@@ -162,6 +162,10 @@ export function canClaimCleanEmptyInbox(messageCount: number, degradedCount: num
   return cleanEmptyClaimAllowed(messageCount, degradedCount)
 }
 
+export function inboxLimit(limit: number | undefined): number | undefined {
+  return limit === undefined ? undefined : Number.isNaN(limit) ? 0 : Math.min(1000, Math.max(0, Math.floor(limit)))
+}
+
 export effect function fetchInboxItems(args: {
   readonly runtime: IAgentRuntime
   readonly requester?: Memory
@@ -176,7 +180,7 @@ export effect function fetchInboxItems(args: {
   readonly capped: readonly InboxPlatform[]
 }!! {
   const sinceMs = args.since ? Date.parse(args.since) : Number.NaN
-  const limit = args.limit !== undefined && Number.isSafeInteger(args.limit) && args.limit > 0 ? args.limit : undefined
+  const limit = inboxLimit(args.limit)
   const probeLimit = limit !== undefined ? limit + 1 : undefined
 
   const settled = try Effect.forEach(args.platforms, (platform) => effect {
