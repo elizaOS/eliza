@@ -489,6 +489,13 @@ it('Cerebras routing, base URL isolation, capability gating, reasoning replay, s
     resolveOpenAIBaseURL((k) => ({ OPENAI_BASE_URL: "https://proxy.example.com\u0007/v1\u200b" }[k]), () => false),
     "https://proxy.example.com/v1",
   )
+  // Internal whitespace in a visible value is preserved; only the ends
+  // are trimmed, so a spaced model name is not silently rewritten.
+  assert.strictEqual(getSmallModel(makeRuntime({ OPENAI_SMALL_MODEL: " my model " })), "my model")
+  assert.strictEqual(
+    resolveOpenAIBaseURL((k) => ({ OPENAI_BASE_URL: " https://proxy.example.com/my path " }[k]), () => false),
+    "https://proxy.example.com/my path",
+  )
 
   assert.strictEqual(isCerebrasMode(makeRuntime({ OPENAI_BASE_URL: "https://api.cerebras.ai/v1" })), true)
   assert.strictEqual(isCerebrasMode(makeRuntime({ OPENAI_BASE_URL: "https://proxy.example.com/.cerebras.ai/v1" })), false)
@@ -1214,4 +1221,3 @@ it('Wire strict gating inspects objects nested in combinator and definition subs
     await srv.stop()
   }
 })
-
