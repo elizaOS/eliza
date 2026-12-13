@@ -10,10 +10,11 @@ it.effect("only timed device alerts project, under a readable title", effect () 
       { id: 1, status: "Running", endAt: 0, label: "Tea" },
       { id: 2, status: "Running", endAt: 5000, label: " \n " },
       { id: 3, status: "Ringing", ringStartedAt: 4000, label: "Eggs\nnow" },
+      { id: 4, status: "Ringing", ringStartedAt: 4000, label: "\u2066Alarm\u2069" },
     ] },
   }
   const projected = deviceAlerts(snapshot as never)
   try Effect.try(() => {
-    assert.deepStrictEqual(projected.alerts.map((alert) => [alert.id, alert.title]), [[2, "Timer"], [3, "Eggs now"]])
+    assert.deepStrictEqual(projected.alerts.map((alert) => [alert.id, alert.title]), [[2, "Timer"], [3, "Eggs now"], [4, "Alarm"]])
   })
 })
