@@ -174,27 +174,27 @@ export effect function createTodoItem(ownerId: string, key: string, content: str
 
 export effect function setTodoItemStatus(ownerId: string, key: string, target: string, todoId: number, status: TodoStatus, at = Date.now()) {
   const store = try TodoStore
-  return try store.mutate(ownerId, { type: "setTodoStatus", key, content: target, todoId, status, at })
+  return try store.mutate(ownerId.trim(), { type: "setTodoStatus", key: key.trim(), content: target, todoId, status, at })
 }
 
 export effect function renameTodoItem(ownerId: string, key: string, target: string, todoId: number, renamed: string) {
   const store = try TodoStore
-  return try store.mutate(ownerId, { type: "renameTodo", key, content: target, todoId, renamed: renamed.trim() })
+  return try store.mutate(ownerId.trim(), { type: "renameTodo", key: key.trim(), content: target, todoId, renamed: renamed.trim() })
 }
 
 export effect function deleteTodoItem(ownerId: string, key: string, target: string, todoId: number) {
   const store = try TodoStore
-  return try store.mutate(ownerId, { type: "deleteTodo", key, content: target, todoId })
+  return try store.mutate(ownerId.trim(), { type: "deleteTodo", key: key.trim(), content: target, todoId })
 }
 
 export effect function previewClearTodos(ownerId: string, key: string) {
   const store = try TodoStore
-  return try store.mutate(ownerId, { type: "previewClear", key })
+  return try store.mutate(ownerId.trim(), { type: "previewClear", key: key.trim() })
 }
 
 export effect function confirmClearTodos(ownerId: string, key: string, affirmed: boolean) {
   const store = try TodoStore
-  return try store.mutate(ownerId, { type: "confirmClear", key, affirmed })
+  return try store.mutate(ownerId.trim(), { type: "confirmClear", key: key.trim(), affirmed })
 }
 
 function parseTarget(target: string, state: Todos): { readonly content: string; readonly todoId: number } {

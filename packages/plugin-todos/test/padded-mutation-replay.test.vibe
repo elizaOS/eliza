@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { createTodoItem, listTodos, makeMemoryTodoStoreLayer, renameTodoItem, setTodoItemStatus } from "../src/index.vibe"
+
+it.effect("changing a to-do past padding changes the owner's to-do", effect () => {
+  provide makeMemoryTodoStoreLayer() {
+    try createTodoItem("owner-a", "k1", "Buy milk")
+    try renameTodoItem(" owner-a ", " k2 ", "Buy milk", 1, "Buy oat milk")
+    try setTodoItemStatus(" owner-a ", " k3 ", "Buy oat milk", 1, "TodoCompleted", 1000)
+    const rows = try listTodos("owner-a", { tag: "EveryTodo" })
+    try Effect.try(() => assert.deepStrictEqual(
+      rows.map((row) => [row.value.content, row.value.todoStatus]),
+      [["Buy oat milk", "TodoCompleted"]],
+    ))
+  }
+})
