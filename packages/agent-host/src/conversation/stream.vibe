@@ -71,6 +71,10 @@ module node {
 
   const mark = (provisional: boolean): Mark => provisional ? { provisional: true } : {}
 
+  export function announcedResults(results: readonly ActionResultFrame[]): readonly ActionResultFrame[] {
+    return results.map((result) => ({ ...result }))
+  }
+
   export class ReplyWire {
     #state: ReplyStream = initial
     #end: TurnEnd | undefined
@@ -130,7 +134,7 @@ module node {
     ready(fullText: string, actionResults: readonly ActionResultFrame[]): boolean {
       const event: Event = { type: "announceReply", units: unitsOf(fullText), results: actionResults.length }
       if (!enabled(this.#state, event)) return false
-      this.#announced = actionResults
+      this.#announced = announcedResults(actionResults)
       return this.#send(event)
     }
 
@@ -227,7 +231,7 @@ module node {
   }
 }
 export {
-  ReplyWire, streamRoutes,
+  ReplyWire, announcedResults, streamRoutes,
   type Activity, type ActionResultFrame, type AdmittedStream, type DoneFrame, type ErrorFrame, type ReplyFrame, type ReplySink, type ReplyWriter,
   type StartStream, type StreamStart, type TurnEnd,
 } from node
