@@ -1,0 +1,9 @@
+// spec/os/android/files/documentGrants.md, "Story: Keep only the documents I selected"
+import { assert, it } from "@effect/vitest"
+import { DocumentText } from "../src/bridges/media.schema.vibe"
+
+it.effect("a read reply with no text and a failed reply with text are refused (spec/os/android/files/documentGrants.md, 'Story: Keep only the documents I selected')", () =>
+  effect {
+    const decode = (value: unknown) => Schema.decodeUnknownOption(DocumentText)(value)._tag
+    assert.deepStrictEqual([decode({ status: "read", message: "ok", text: "hi" }), decode({ status: "read", message: "ok" }), decode({ status: "failed", message: "no", text: "hi" }), decode({ status: "too-large", message: "big", bytes: 99 })], ["Some", "None", "None", "Some"])
+  })

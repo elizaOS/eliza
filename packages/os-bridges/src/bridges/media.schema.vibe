@@ -186,7 +186,7 @@ export const DocumentText = Schema.Struct({
   text: Schema.optionalKey(Schema.String),
   mimeType: Schema.optionalKey(Schema.NullOr(Schema.String)),
   bytes: Schema.optionalKey(Count),
-})
+}).check(Schema.makeFilter((doc) => doc.status === "read" ? doc.text !== undefined : doc.text === undefined))
 export const DocumentHandoff = Schema.Struct({ status: Handoff, message: Schema.String })
 
 export type MediaId = MediaIdType
