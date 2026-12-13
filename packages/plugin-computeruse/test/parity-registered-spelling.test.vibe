@@ -4,6 +4,8 @@ import { validateParityMatrix } from "../src/parity.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof validateParityMatrix, "function")
+    const missing = validateParityMatrix([]).problems.map((problem) => /Missing registered action "(.+)"/.exec(problem.message)?.[1] ?? "")
+    assert.ok(missing.length > 0)
+    assert.deepStrictEqual(validateParityMatrix(missing.map((verb) => ` ${verb.toUpperCase()} `)).problems, [])
   })
 })
