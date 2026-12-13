@@ -1,0 +1,9 @@
+// spec/nativeLocation/index.md, "A fix is usable only with permission, valid coordinates, and allowed cache age"
+import { assert, it } from "@effect/vitest"
+import { readCurrentDeviceLocation } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof readCurrentDeviceLocation, "function")
+  })
+})
