@@ -1,0 +1,11 @@
+// spec/clock/world.md, "Story: Track times around the world"
+import { assert, it } from "@effect/vitest"
+import { cityForZone } from "../src/cities.vibe"
+
+it.effect("a zone named past case and padding finds its city", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(cityForZone(" america/new_york ")?.city, "New York")
+    assert.strictEqual(cityForZone("AMERICA/NEW_YORK", "Boston")?.city, "Boston")
+    assert.strictEqual(cityForZone("Nowhere/Special"), undefined)
+  })
+})
