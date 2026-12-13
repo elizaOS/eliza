@@ -169,11 +169,15 @@ export effect function analyzeActiveSafariTab(question?: string, port: SafariExt
   ))
 }
 
+export function safariTextRenders(value: string): boolean {
+  return /[\p{L}\p{N}]/u.test(value)
+}
+
 export effect function proposeManagedSafariAction(action: SafariActionPayload, port: SafariExtensionPlugin = SafariExtension) {
   const status = try readSafariStatus(port)
   const access = evaluateSafariDomainAccess(action.targetDomain, status)
   const reason = action.reason.trim()
-  if (!/[\p{L}\p{N}]/u.test(reason)) {
+  if (!safariTextRenders(reason)) {
     throw new SafariActionRefused({
       reason: "A clear owner-facing reason is required before proposing a Safari action.",
       domain: access.domain || action.targetDomain,
@@ -187,7 +191,7 @@ export effect function proposeManagedSafariAction(action: SafariActionPayload, p
       domain: access.domain || action.targetDomain,
     })
   }
-  if (action.id !== undefined && !/[\p{L}\p{N}]/u.test(action.id)) {
+  if (action.id !== undefined && !safariTextRenders(action.id)) {
     throw new SafariActionRefused({
       reason: "A non-empty Safari action identifier is required when provided.",
       domain: access.domain || action.targetDomain,
