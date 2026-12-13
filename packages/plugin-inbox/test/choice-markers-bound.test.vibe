@@ -1,0 +1,17 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { assert, it } from "@effect/vitest"
+import { appendInboxTriageChoiceMarkers } from "../src/agent/choice-markers.vibe"
+
+it.effect("triage choice markers stay inside a whole limit, one per thread", effect () => {
+  try Effect.try(() => {
+    const entries = [
+      { id: "a/b", senderName: "Ana", channelName: "mail" },
+      { id: "ab", senderName: "Ben", channelName: "mail" },
+      { id: "cd", senderName: "Cid", channelName: "mail" },
+    ] as never
+    assert.strictEqual(appendInboxTriageChoiceMarkers("hi", entries, -1), "hi")
+    const marked = appendInboxTriageChoiceMarkers("hi", entries, Number.NaN)
+    assert.strictEqual(marked.split("[CHOICE:").length - 1, 2)
+    assert.strictEqual(appendInboxTriageChoiceMarkers("hi", entries, 1).split("[CHOICE:").length - 1, 1)
+  })
+})
