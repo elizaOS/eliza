@@ -33,7 +33,8 @@ export effect function foregroundReviewResult(operation: ForegroundReviewOperati
   const verdict = receiptOutcome(checked, { outcome: "applied", result: value }, claimKey)
   if (verdict.kind === "refused") throw new ReviewResultRefused({ type: operation.type, reason: "The result does not bind to the reviewed operation" })
   const result = verdict.result
-  const chosen = typeof result === "object" && result !== null && "basis" in result && result.basis === "owner-chosen" && "operation" in result ? result.operation : undefined
+  const basis = typeof result === "object" && result !== null && "basis" in result && typeof result.basis === "string" ? result.basis.trim().toLowerCase() : ""
+  const chosen = basis === "owner-chosen" && typeof result === "object" && result !== null && "operation" in result ? result.operation : undefined
   if (capabilities !== undefined && chosen !== undefined && validate(chosen, offered(capabilities), "NoBinding") === undefined) {
     throw new ReviewResultRefused({ type: operation.type, reason: "The device cannot act on the chosen record" })
   }

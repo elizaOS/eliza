@@ -1,0 +1,14 @@
+// spec/agent/deviceActions/operations.md, "Only a reversible local operation bound to the owner's current message may run without a review"
+import { assert, it } from "@effect/vitest"
+import { ReviewResultRefused, foregroundReviewResult } from "../src/review.vibe"
+
+it.effect("regression", effect () => {
+  const operation = { type: "notes_search", query: "passport" } as never
+  const refused = foregroundReviewResult(operation, {
+    basis: " Owner-Chosen ",
+    operation: { type: "notes_search", query: "passport" },
+  }, "claim-1", []) catch (error) => error instanceof ReviewResultRefused ? "refused" : "other"
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+  })
+})
