@@ -6,5 +6,7 @@ it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(isValidIMessageTarget("CHAT_ID:abc"), true)
     assert.strictEqual(normalizeIMessageTarget("CHAT_ID:abc"), "chat_id:abc")
+    assert.strictEqual(normalizeIMessageTarget("CHAT_ID:   "), null)
+    assert.strictEqual(normalizeIMessageTarget("chat_id:"), null)
   })
 })
