@@ -356,4 +356,29 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
       assert.strictEqual(formPlugin.evaluators?.length, 1)
     })
   })
+
+  it.effect("Runs submission callbacks outside the serial lock so a handler can read the submitted session (spec/form/index.md, \"External submission callbacks fire only for active registrations matching a submitted form\")", () => effect {
+    const { formService } = formRuntime(() => 1_000)
+    const ownerId = "00000000-0000-4000-8000-0000000000ac"
+    const ref = { ownerId, sessionId: "s-callback" }
+    const seen: string[] = []
+    try formService.registerDefinitionEffect({
+      formId: "callback-intake",
+      ttlMs: 10_000,
+      controls: [{ name: "note" }],
+    })
+    try formService.registerSubmissionCallbackEffect("cb-reads", "callback-intake", async () => {
+      const session = await formService.readSession(ref)
+      seen.push(session.formPhase)
+    })
+    try formService.startSessionEffect(ref, { formId: "callback-intake" })
+    const submitted = try promise(() => Promise.race([
+      formService.submitSession(ref).then((step) => step.session.formPhase),
+      new Promise<string>((resolve) => setTimeout(() => resolve("timed-out"), 2_000)),
+    ]))
+    try Effect.try(() => {
+      assert.strictEqual(submitted, "SubmittedForm")
+      assert.deepStrictEqual(seen, ["SubmittedForm"])
+    })
+  })
 })
