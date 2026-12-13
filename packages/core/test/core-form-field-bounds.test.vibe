@@ -1,0 +1,13 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { parseInteractionBlocks } from "../src/messaging/interaction-parse.vibe"
+
+it.effect("a select field keeps each named choice once and a whole byte bound (spec/core/messaging.md, 'Story: Dispatch through a selected connector account')", () =>
+  effect {
+    const form = parseInteractionBlocks("[FORM]\n{\"fields\":[{\"name\":\"pick\",\"type\":\"select\",\"options\":[{\"value\":\"\",\"label\":\"\"},{\"value\":\"a\",\"label\":\"A\"},{\"value\":\"a\",\"label\":\"Again\"}]},{\"name\":\"doc\",\"type\":\"file\",\"mimeTypes\":[\" \",\"text/plain\",\"text/plain\"],\"maxBytes\":1.5}]}\n[/FORM]").blocks[0]
+    assert.strictEqual(form?.kind, "form")
+    const fields = form?.kind === "form" ? form.fields : []
+    assert.deepStrictEqual(fields[0]?.options, [{ value: "a", label: "A" }])
+    assert.deepStrictEqual(fields[1]?.mimeTypes, ["text/plain"])
+    assert.strictEqual(fields[1]?.maxBytes, undefined)
+  })

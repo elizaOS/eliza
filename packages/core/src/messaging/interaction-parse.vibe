@@ -131,21 +131,24 @@ function parseFormField(raw: unknown): InteractionField | null {
     for (const o of r.options) {
       if (o && typeof o === "object") {
         const oo = o as Record<string, unknown>
-        if (typeof oo.value === "string" && typeof oo.label === "string") {
+        if (typeof oo.value === "string" && typeof oo.label === "string"
+          && oo.value.trim() !== "" && oo.label.trim() !== ""
+          && !opts.some((kept) => kept.value === oo.value)) {
           opts.push({ value: oo.value, label: oo.label })
         }
       }
     }
+    if (opts.length === 0) return null
     field.options = opts
   }
   if (type === "image" || type === "file") {
     if (Array.isArray(r.mimeTypes)) {
-      const mimes = r.mimeTypes.filter(
-        (m): m is string => typeof m === "string",
-      )
+      const mimes = [...new Set(r.mimeTypes.filter(
+        (m): m is string => typeof m === "string" && /^[\w.+-]+\/[\w.+-]+$/.test(m.trim()),
+      ).map((m) => m.trim()))]
       if (mimes.length > 0) field.mimeTypes = mimes
     }
-    if (typeof r.maxBytes === "number" && r.maxBytes > 0) {
+    if (typeof r.maxBytes === "number" && Number.isSafeInteger(r.maxBytes) && r.maxBytes > 0) {
       field.maxBytes = r.maxBytes
     }
   }
