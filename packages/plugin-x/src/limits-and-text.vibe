@@ -298,7 +298,7 @@ export function extractAnswer(text: string): string {
       const parsed: unknown = JSON.parse(cleaned.slice(jsonStart, jsonEnd + 1))
       if (parsed && typeof parsed === "object" && "post" in parsed) {
         const post = (parsed as { post?: unknown }).post
-        return typeof post === "string" ? post.trim() : ""
+        return typeof post === "string" && post.replace(/[\u200b-\u200d\u2060\ufe0f\u00ad]/g, "").trim() !== "" ? post.trim() : ""
       }
     } catch {
       return cleaned
