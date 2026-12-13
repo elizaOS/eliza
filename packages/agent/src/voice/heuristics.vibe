@@ -28,8 +28,18 @@ export function wordsOf(text: string): string[] {
   return text.toLowerCase().match(wordPattern) ?? []
 }
 
+function withoutAnnotations(text: string): string {
+  let rest = text
+  for (let pass = 0; pass < 8; pass += 1) {
+    const next = rest.replace(annotation, " ")
+    if (next === rest) break
+    rest = next
+  }
+  return rest.replace(/[\])}]/g, " ")
+}
+
 export function spokenWordsOf(text: string): string[] {
-  return wordsOf(text.replace(annotation, " "))
+  return wordsOf(withoutAnnotations(text))
 }
 
 export function isFillerWord(word: string): boolean {
@@ -42,11 +52,11 @@ export function isFillerOnly(words: readonly string[]): boolean {
 
 export function isNonSpeechVoiceTranscript(transcript: string): boolean {
   const text = transcript.trim()
-  return text.length > 0 && text.replace(annotation, "").trim().length === 0
+  return text.length > 0 && withoutAnnotations(text).trim().length === 0
 }
 
 export function mayBecomeNonSpeechVoiceTranscript(transcript: string): boolean {
-  const rest = transcript.replace(annotation, "").trim()
+  const rest = withoutAnnotations(transcript).trim()
   return rest === "" ? transcript.trim().length > 0 : openAnnotation.test(rest)
 }
 

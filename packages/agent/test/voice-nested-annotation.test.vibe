@@ -1,0 +1,11 @@
+// spec/agent/voice/session.md, "Filler, sound annotations and the assistant's own echo are never a turn"
+import { assert, it } from "@effect/vitest"
+import { isNonSpeechVoiceTranscript, spokenWordsOf } from "../src/voice/heuristics.vibe"
+
+it.effect("a nested annotation is still only an annotation (spec/agent/voice/session.md, 'Filler, sound annotations and the assistant's own echo are never a turn')", () =>
+  effect {
+    assert.isTrue(isNonSpeechVoiceTranscript("[laugh [softly]]"))
+    assert.isTrue(isNonSpeechVoiceTranscript("(whisper (quietly))"))
+    assert.deepStrictEqual(spokenWordsOf("[laugh [softly]] hello"), ["hello"])
+    assert.isFalse(isNonSpeechVoiceTranscript("[laugh] hello"))
+  })
