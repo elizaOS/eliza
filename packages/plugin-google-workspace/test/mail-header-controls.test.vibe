@@ -1,0 +1,12 @@
+// spec/googleWorkspace/index.md, "A contact match supplies only its stored confirmed address"
+import { assert, it } from "@effect/vitest"
+import { buildRfc2822Raw } from "../src/api.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const raw = Buffer.from(buildRfc2822Raw("a@example.com", "Hi\u0085Bcc: x@y.z\u2028X: y", "body"), "base64url").toString("utf8")
+    assert.strictEqual(raw.includes("\u0085"), false)
+    assert.strictEqual(raw.includes("\u2028"), false)
+    assert.strictEqual(raw.split("\r\n")[1], "Subject: HiBcc: x@y.zX: y")
+  })
+})

@@ -92,9 +92,9 @@ effect function authorizedWorkspaceRequest(
   return data
 }
 
-function buildRfc2822Raw(to: string, subject: string, body: string): string {
-  const cleanTo = to.replace(/[\r\n]/gu, "")
-  const cleanSubject = subject.replace(/[\r\n]/gu, "")
+export function buildRfc2822Raw(to: string, subject: string, body: string): string {
+  const cleanTo = to.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/gu, "")
+  const cleanSubject = subject.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/gu, "")
   return encodeBase64Url(`To: ${cleanTo}\r\nSubject: ${cleanSubject}\r\nContent-Type: text/plain; charset="UTF-8"\r\n\r\n${body}`)
 }
 
