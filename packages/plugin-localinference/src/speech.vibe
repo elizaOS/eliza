@@ -4,9 +4,13 @@ import { decodeWav, encodeWav } from "./wav.vibe"
 
 export error SpeechInputRefused { reason: "empty-text" | "not-wav" | "no-audio" }
 
+export function spokenTextOf(text: string): string {
+  return /[\p{L}\p{N}]/u.test(text) ? text : ""
+}
+
 export effect function speakLocally(text: string) {
   const engine = try InferenceEngine
-  if (!/[\p{L}\p{N}]/u.test(text)) throw new SpeechInputRefused({ reason: "empty-text" })
+  if (spokenTextOf(text) === "") throw new SpeechInputRefused({ reason: "empty-text" })
   if (!(try engine.speechReady()).synthesis) throw new EngineUnavailable({ capability: "synthesis", reason: "on-device speech synthesis is not ready" })
   return encodeWav(try engine.synthesize(text))
 }
@@ -17,6 +21,5 @@ export effect function transcribeLocally(audio: Uint8Array) {
   if (pcm === undefined) throw new SpeechInputRefused({ reason: "not-wav" })
   if (pcm.samples.length === 0) throw new SpeechInputRefused({ reason: "no-audio" })
   if (!(try engine.speechReady()).transcription) throw new EngineUnavailable({ capability: "transcription", reason: "on-device transcription is not ready" })
-  const heard = (try engine.transcribe(pcm)).trim()
-  return /[\p{L}\p{N}]/u.test(heard) ? heard : ""
+  return spokenTextOf((try engine.transcribe(pcm)).trim())
 }
