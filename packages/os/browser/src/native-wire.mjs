@@ -78,7 +78,7 @@ export function parseCommand(value) {
   if (
     !["list", "open"].includes(String(command.subaction)) &&
     (typeof command.id !== "string" ||
-      !/^\d+$/.test(command.id) ||
+      !/^(0|[1-9]\d*)$/.test(command.id) ||
       !Number.isSafeInteger(Number(command.id)))
   )
     throw new BridgeError(
@@ -109,7 +109,9 @@ export function parseCommand(value) {
     ["click", "fill", "select", "scroll", "follow"].includes(
       String(command.subaction),
     ) &&
-    typeof command.selector !== "string"
+    typeof command.selector !== "string" ||
+    command.selector.trim() === "" ||
+    command.selector.length > 4096
   )
     throw new BridgeError(
       "INVALID_REQUEST",
