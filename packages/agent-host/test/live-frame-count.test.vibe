@@ -1,0 +1,10 @@
+// spec/agent/voice/clientAudio.md, "A live session recognises each segment once, from its speech start through the speech end or close that ends it, and at most four sessions are open"
+import { assert, it } from "@effect/vitest"
+import { liveRequestProblem } from "../src/voice/live-asr.vibe"
+
+it("an unbounded frame or edge count is refused and a bounded request is heard (spec/agent/voice/clientAudio.md, 'A live session recognises each segment once, from its speech start through the speech end or close that ends it, and at most four sessions are open')", () => {
+    assert.strictEqual(liveRequestProblem(0, 0), undefined)
+    assert.strictEqual(liveRequestProblem(1024, 64), undefined)
+    assert.isTrue(liveRequestProblem(100000, 0) !== undefined)
+    assert.isTrue(liveRequestProblem(0, 10000) !== undefined)
+})
