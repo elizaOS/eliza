@@ -53,7 +53,7 @@ export interface TriageWithCurationResult {
   readonly curation: EmailCurationOutput
 }
 
-function toCurationCandidate(message: InboundMessage): EmailCurationCandidate {
+export function toCurationCandidate(message: InboundMessage): EmailCurationCandidate {
   return {
     id: message.id,
     ...(message.threadId ? { threadId: message.threadId } : {}),
@@ -62,7 +62,7 @@ function toCurationCandidate(message: InboundMessage): EmailCurationCandidate {
     from: message.senderName,
     ...(message.senderEmail ? { fromEmail: message.senderEmail } : {}),
     bodyText: message.text,
-    receivedAt: Number.isFinite(message.timestamp) ? new Date(message.timestamp).toISOString() : new Date(0).toISOString(),
+    receivedAt: Number.isFinite(new Date(message.timestamp).getTime()) ? new Date(message.timestamp).toISOString() : new Date(0).toISOString(),
   }
 }
 

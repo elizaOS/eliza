@@ -1,9 +1,12 @@
 // spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
 import { assert, it } from "@effect/vitest"
-import { InboxService } from "../src/inbox/service.vibe"
+import { toCurationCandidate } from "../src/inbox/service.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof InboxService, "function")
+    const base = { id: "m1", channelName: "Inbox", snippet: "", senderName: "Sam", text: "hi" }
+    assert.strictEqual(toCurationCandidate({ ...base, subject: "  ", timestamp: Number.NaN } as never).subject, "Inbox")
+    assert.strictEqual(toCurationCandidate({ ...base, subject: "S", timestamp: 1e308 } as never).receivedAt, new Date(0).toISOString())
+    assert.strictEqual(toCurationCandidate({ ...base, subject: "S", timestamp: 0 } as never).receivedAt, new Date(0).toISOString())
   })
 })
