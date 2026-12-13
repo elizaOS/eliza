@@ -56,6 +56,7 @@ jobs:
           import { mkdtempSync, readdirSync, readFileSync } from "node:fs"
           import { builtinModules } from "node:module"
           import { tmpdir } from "node:os"
+          import { consumerContracts } from "./packages/core/consumer-contracts.ts"
           const { PACKS } = process.env
           const manifests = readdirSync(PACKS).map(file => JSON.parse(execFileSync("tar", ["xzOf", `${PACKS}/${file}`, "package/package.json"], { encoding: "utf8" })))
           const versions = new Set(manifests.map(manifest => manifest.version))
@@ -64,6 +65,7 @@ jobs:
             ...["dependencies", "peerDependencies", "optionalDependencies"].flatMap(section =>
               Object.entries(manifest[section] ?? {}).filter(([, range]) => /^(workspace|catalog|link|file):/.test(range)).map(([name, range]) => `${manifest.name} ${section} ${name}@${range}`)),
           ])
+          problems.push(...consumerContracts().contractProblems)
           if (versions.size !== 1) problems.push(`one cohort version expected, found ${[...versions].join(", ")}`)
           const builtins = new Set(builtinModules.flatMap(name => [name, `node:${name}`]))
           const staticImport = /^\s*(?:import|export)\b[^;]*?\bfrom\s*["']([^"']+)["']|^\s*import\s*["']([^"']+)["']/gm

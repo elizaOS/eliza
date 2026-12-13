@@ -47,6 +47,7 @@ public class ElizaBridgeActivity extends BridgeActivity {
             @Override
             public boolean onRenderProcessGone(
                     WebView view, RenderProcessGoneDetail detail) {
+                if (rendererGone) return true;
                 rendererGone = true;
                 onRendererGone();
                 if (view.getParent() instanceof ViewGroup) {

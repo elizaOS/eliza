@@ -506,6 +506,14 @@ How `pnpm check` runs them, in its `tests` stage:
   emulator contracts into `.cache/qa/receipts.json`, skip untouched passing
   stories, and write structured failure evidence under `.cache/qa/evidence/`
   ([`qa-testing` skill](.agents/skills/qa-testing/SKILL.md)).
+- **Android journeys.** For the reviewed PDF, sealed bookmarks and protected
+  sign-in, start a clean API 36 test emulator, wait for
+  `adb -s <serial> shell getprop sys.boot_completed` to return `1` and export
+  its `ANDROID_SERIAL=emulator-<port>` before QA. Run
+  `pnpm --filter @elizaos/os test test/consumer-host.test.vibe` to isolate
+  failures. The runner installs and removes only its own test APKs. Without a
+  selected emulator the device journeys skip. Report them separately from the
+  host JVM results.
 - **Notes**, never failures: two test files for one runner and language, a
   test file of 15,000 lines, and a spec of the package that no test cites and
   no driver, trace or `driver:` script checks.
