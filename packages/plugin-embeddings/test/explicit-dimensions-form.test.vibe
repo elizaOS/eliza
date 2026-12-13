@@ -1,9 +1,16 @@
 // spec/embeddings/index.md, "An endpoint attempt uses the configured representation and count"
 import { assert, it } from "@effect/vitest"
-import { hasExplicitDimensions } from "../src/config.vibe"
+import { explicitDimensionsValue, hasExplicitDimensions } from "../src/config.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
+    assert.strictEqual(explicitDimensionsValue("384"), true)
+    assert.strictEqual(explicitDimensionsValue(" 384 "), true)
+    assert.strictEqual(explicitDimensionsValue("384.0"), false)
+    assert.strictEqual(explicitDimensionsValue("-1"), false)
+    assert.strictEqual(explicitDimensionsValue(""), false)
+    assert.strictEqual(explicitDimensionsValue("0"), false)
+    assert.strictEqual(explicitDimensionsValue("9".repeat(30)), false)
     assert.strictEqual(typeof hasExplicitDimensions, "function")
   })
 })
