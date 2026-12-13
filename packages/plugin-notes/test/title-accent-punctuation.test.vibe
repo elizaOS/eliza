@@ -9,6 +9,7 @@ it.effect("regression", effect () => {
     assert.strictEqual(sameTitle("Groceries", "Groceries?"), true)
     assert.strictEqual(sameTitle("Groceries", "\"Groceries\""), true)
     assert.strictEqual(sameTitle("Groceries", "(Groceries)"), true)
+    assert.strictEqual(sameTitle("Groceries", "(Groceries)."), true)
     assert.strictEqual(sameTitle("Groceries", "Shopping"), false)
   })
 })
