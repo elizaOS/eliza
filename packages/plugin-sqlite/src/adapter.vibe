@@ -475,10 +475,10 @@ module node {
     }
 
     async updateComponents(components: Core.Component[]): Promise<void> {
-      const stmt = this.openDb().prepare("UPDATE eliza_components SET data = ? WHERE id = ? AND agent_id = ?")
+      const stmt = this.openDb().prepare("UPDATE eliza_components SET entity_id = ?, room_id = ?, world_id = ?, source_entity_id = ?, type = ?, created_at = ?, data = ? WHERE id = ? AND agent_id = ?")
       for (const comp of components) {
         const agentId = this.assertAgent(comp.agentId)
-        stmt.run(JSON.stringify({ ...comp, agentId }), comp.id, agentId)
+        stmt.run(comp.entityId, comp.roomId, comp.worldId, comp.sourceEntityId, comp.type, comp.createdAt, JSON.stringify({ ...comp, agentId }), comp.id, agentId)
       }
     }
 
