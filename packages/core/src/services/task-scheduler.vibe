@@ -124,13 +124,44 @@ function currentRegistration(
   return entry?.registrationId === registrationId ? entry : undefined
 }
 
+module edge {
+  /** @throws {never} */
+  export function startTrackedPromise<A>(
+    call: () => Promise<A>,
+    onSettle: () => void,
+  ): { readonly wait: () => Promise<A> } {
+    let settled = false
+    const finish = () => {
+      if (settled) return
+      settled = true
+      onSettle()
+    }
+    let pending: Promise<A>
+    try {
+      pending = Promise.resolve(call())
+      pending.then(finish, finish)
+    } catch (error) {
+      finish()
+      pending = Promise.reject(error)
+      pending.then(finish, finish)
+    }
+    return { wait: () => pending }
+  }
+}
+import { startTrackedPromise } from edge
+
 effect function reportSchedulerError(
   runtime: IAgentRuntime,
   scope: string,
   error: unknown,
   agentId: string,
 ) {
-  foreignSync(() => runtime.reportError(scope, error, { agentId })) catch () => undefined
+  foreignSync(() => {
+    const reportError = runtime.reportError
+    if (typeof reportError === "function") {
+      reportError.call(runtime, scope, error, { agentId })
+    }
+  }) catch () => undefined
 }
 
 effect function queryFailure(
@@ -190,19 +221,21 @@ effect function tick(generation: number) {
 
   const agentIds = Array.from(registrations.keys()) as UUID[]
   const queryDone = try Deferred.make<void>()
+  const finishQuery = () => {
+    pendingQueries.delete(queryDone)
+    Deferred.doneUnsafe(queryDone, Exit.void)
+  }
   const allTasks = try uninterruptibleMask((restore) => effect {
     pendingQueries.set(queryDone, { adapters: new Set([adp]), services: queryOwners })
-    return try ensuring(
-      restore(effect {
-        return foreign(() => adp.getTasks({ tags: ["queue"], agentIds })) catch effect ({ cause }) => {
-          throw try queryFailure(generation, registrations, agentIds, cause)
-        }
-      }),
-      sync(() => {
-        pendingQueries.delete(queryDone)
-        Deferred.doneUnsafe(queryDone, Exit.void)
-      }),
+    const trackedQuery = startTrackedPromise(
+      () => adp.getTasks({ tags: ["queue"], agentIds }),
+      finishQuery,
     )
+    return try restore(effect {
+      return foreign(() => trackedQuery.wait()) catch effect ({ cause }) => {
+        throw try queryFailure(generation, registrations, agentIds, cause)
+      }
+    })
   })
   if (generation !== schedulerGeneration) throw staleGenerationError(generation)
 
@@ -248,6 +281,17 @@ effect function tick(generation: number) {
       continue
     }
     const runDone = try Deferred.make<void>()
+    const finishRun = () => {
+      const runs = activeServiceRuns.get(entry.taskService)
+      if (runs) {
+        runs.delete(runDone)
+        if (runs.size === 0) activeServiceRuns.delete(entry.taskService)
+      }
+      if (!activeServiceRuns.has(entry.taskService)) {
+        busyServices.delete(entry.taskService)
+      }
+      Deferred.doneUnsafe(runDone, Exit.void)
+    }
     try uninterruptibleMask((restore) => effect {
       busyServices.add(entry.taskService)
       let serviceRuns = activeServiceRuns.get(entry.taskService)
@@ -256,22 +300,15 @@ effect function tick(generation: number) {
         activeServiceRuns.set(entry.taskService, serviceRuns)
       }
       serviceRuns.add(runDone)
-      return try ensuring(
-        restore(effect {
-          foreign(() => entry.taskService.runTick(tasks)) catch effect ({ cause }) => {
-            try reportSchedulerError(entry.runtime, "TaskScheduler.runTick", cause, agentIdKey)
-          }
-        }),
-        sync(() => {
-          busyServices.delete(entry.taskService)
-          const runs = activeServiceRuns.get(entry.taskService)
-          if (runs) {
-            runs.delete(runDone)
-            if (runs.size === 0) activeServiceRuns.delete(entry.taskService)
-          }
-          Deferred.doneUnsafe(runDone, Exit.void)
-        }),
+      const trackedRun = startTrackedPromise(
+        () => entry.taskService.runTick(tasks),
+        finishRun,
       )
+      return try restore(effect {
+        foreign(() => trackedRun.wait()) catch effect ({ cause }) => {
+          try reportSchedulerError(entry.runtime, "TaskScheduler.runTick", cause, agentIdKey)
+        }
+      })
     })
     if (currentRegistration(agentIdKey, registrationId, generation)) dirtyAgents.add(agentIdKey)
   }

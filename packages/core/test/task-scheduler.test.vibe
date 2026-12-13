@@ -12,10 +12,11 @@ import type { UUID } from "../src/types/primitives.vibe"
 import type { Task } from "../src/types/task.vibe"
 
 module edge {
+  import { Fiber } from "effect"
   import type { UUID } from "../src/types/primitives.vibe"
   import type { IAgentRuntime } from "../src/types/runtime.vibe"
   import type { Task } from "../src/types/task.vibe"
-  import { unregisterTaskSchedulerRuntime } from "../src/index.vibe"
+  import { stopTaskScheduler, unregisterTaskSchedulerRuntime } from "../src/index.vibe"
 
   export interface ReportedFailure {
     scope: string
@@ -66,9 +67,23 @@ module edge {
     })
     return { promise, state }
   }
+
+  /** @throws {never} */
+  export function startStopDrain(): { promise: Promise<void>; state: { settled: boolean } } {
+    const state = { settled: false }
+    const promise = stopTaskScheduler().then(() => {
+      state.settled = true
+    })
+    return { promise, state }
+  }
+
+  /** @throws {never} */
+  export function currentRunningFiber(): Fiber.Fiber<unknown, unknown> | undefined {
+    return Fiber.getCurrent()
+  }
 }
 
-import { makeGate, makeRuntime, startUnregisterDrain } from edge
+import { currentRunningFiber, makeGate, makeRuntime, startStopDrain, startUnregisterDrain } from edge
 
 function makeTask(id: string, agentId: UUID, name: string): Task {
   return {
@@ -289,6 +304,92 @@ describe("task-scheduler query failure, dispatch error isolation, and service dr
     try Effect.try(() => workerRelease.resolve())
     try Effect.promise(() => drain.promise)
     assert.strictEqual(workerFinished, true)
+    assert.strictEqual(drain.state.settled, true)
+  }, 15_000)
+
+  it.live("keeps unregister drain pending until runTick settles even when the tick fiber is interrupted mid-runTick", () => effect {
+    try acquireRelease(sync(() => undefined), () => orDie(Effect.promise(() => stopTaskScheduler())))
+
+    const agentA = stringToUuid("ts-interrupt-runtick-agent-a")
+    const runtimeA = makeRuntime(agentA)
+    const workerEntered = makeGate()
+    const workerRelease = makeGate()
+    let workerFinished = false
+    let served = false
+    let tickFiber: Fiber.Fiber<unknown, unknown> | undefined
+
+    const serviceA = {
+      async runTick() {
+        tickFiber = currentRunningFiber()
+        workerEntered.resolve()
+        await workerRelease.promise
+        workerFinished = true
+      },
+    }
+
+    const adapter = {
+      async getTasks() {
+        if (served) return []
+        served = true
+        return [makeTask("ts-interrupt-runtick-task-a", agentA, "INTERRUPT_RUN")]
+      },
+    } as unknown as IDatabaseAdapter
+
+    registerTaskSchedulerRuntime(runtimeA.runtime, serviceA)
+    startTaskScheduler(adapter)
+    try Effect.promise(() => workerEntered.promise)
+    assert.notStrictEqual(tickFiber, undefined)
+
+    if (tickFiber) try Fiber.interrupt(tickFiber)
+
+    const drain = startUnregisterDrain(agentA, serviceA)
+    try sleep(75)
+    assert.strictEqual(workerFinished, false)
+    assert.strictEqual(drain.state.settled, false)
+
+    try Effect.try(() => workerRelease.resolve())
+    try Effect.promise(() => drain.promise)
+    assert.strictEqual(workerFinished, true)
+    assert.strictEqual(drain.state.settled, true)
+  }, 15_000)
+
+  it.live("keeps stopTaskScheduler drain pending until getTasks settles even when the tick fiber is interrupted mid-query", () => effect {
+    try acquireRelease(sync(() => undefined), () => orDie(Effect.promise(() => stopTaskScheduler())))
+
+    const agentA = stringToUuid("ts-interrupt-query-agent-a")
+    const runtimeA = makeRuntime(agentA)
+    const queryEntered = makeGate()
+    const queryRelease = makeGate()
+    let queryFinished = false
+    let tickFiber: Fiber.Fiber<unknown, unknown> | undefined
+
+    const adapter = {
+      async getTasks() {
+        if (!tickFiber) {
+          tickFiber = currentRunningFiber()
+          queryEntered.resolve()
+          await queryRelease.promise
+          queryFinished = true
+        }
+        return []
+      },
+    } as unknown as IDatabaseAdapter
+
+    registerTaskSchedulerRuntime(runtimeA.runtime, { async runTick() {} })
+    startTaskScheduler(adapter)
+    try Effect.promise(() => queryEntered.promise)
+    assert.notStrictEqual(tickFiber, undefined)
+
+    if (tickFiber) try Fiber.interrupt(tickFiber)
+
+    const drain = startStopDrain()
+    try sleep(75)
+    assert.strictEqual(queryFinished, false)
+    assert.strictEqual(drain.state.settled, false)
+
+    try Effect.try(() => queryRelease.resolve())
+    try Effect.promise(() => drain.promise)
+    assert.strictEqual(queryFinished, true)
     assert.strictEqual(drain.state.settled, true)
   }, 15_000)
 })
