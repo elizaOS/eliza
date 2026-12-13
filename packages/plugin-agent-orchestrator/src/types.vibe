@@ -119,6 +119,7 @@ export interface SpawnResult {
 }
 
 export interface SendOptions {
+  readonly signal?: AbortSignal
   readonly timeoutMs?: number
 }
 

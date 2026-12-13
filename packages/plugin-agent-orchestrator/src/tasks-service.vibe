@@ -177,6 +177,10 @@ export class InMemoryTaskStore implements TaskStore {
 
 const isEvidence = Schema.is(Schemas.Evidence)
 
+function boundCoordinator({ task, sessions }: OrchestratorTaskDocument): OrchestratorTaskSession | undefined {
+  return sessions.find((s) => s.sessionId === task.completionCoordinatorSessionId && s.role === "coordinator" && s.workdir === task.boundWorkdir)
+}
+
 function validTaskDocument(value: unknown): value is OrchestratorTaskDocument {
   if (!Schema.is(OrchestratorTaskDocument)(value)) return false
   const { task, sessions } = value
@@ -319,6 +323,11 @@ export interface DurableTurnExecutionResult {
 }
 
 export { TERMINAL_TASK_STATUSES }
+
+export function taskAcceptsTurn(task: OrchestratorTaskRecord, workdir: string): boolean {
+  return !task.paused && task.status !== "validating" && !TERMINAL_TASK_STATUSES.has(task.status)
+    && (task.boundWorkdir === undefined || task.boundWorkdir === workdir)
+}
 
 const taskServicesByRuntime = new WeakMap<IAgentRuntime, OrchestratorTaskService>()
 
@@ -544,7 +553,7 @@ export class OrchestratorTaskService extends Service {
     role?: TaskCompletionRole,
   ): OrchestratorTaskDocument | undefined {
     const doc = this.store.getDocument(taskId)
-    if (!doc || doc.task.paused || doc.task.status === "validating" || TERMINAL_TASK_STATUSES.has(doc.task.status)) return undefined
+    if (!doc || !taskAcceptsTurn(doc.task, session.workdir)) return undefined
     const current = doc.task.completionCoordinatorSessionId
     const assignedRole: TaskCompletionRole = !current || session.id === current ? "coordinator" : role ?? "contributor"
     const coordinatorId = assignedRole === "coordinator" ? session.id : doc.task.completionCoordinatorSessionId
@@ -586,10 +595,7 @@ export class OrchestratorTaskService extends Service {
   effect reportSessionCompletion(taskId: string, sessionId: string, summary: string): OrchestratorTaskDocument!TaskLifecycleError {
     const doc = this.store.getDocument(taskId)
     if (!doc) throw new TaskLifecycleError({ taskId, code: "TASK_NOT_FOUND", reason: `Task ${taskId} not found.` })
-    const session = doc.sessions.find((s) => s.sessionId === sessionId)
-    const role: TaskCompletionRole = session?.role === "coordinator" && doc.task.completionCoordinatorSessionId === sessionId
-      ? "coordinator"
-      : "contributor"
+    const role: TaskCompletionRole = boundCoordinator(doc)?.sessionId === sessionId ? "coordinator" : "contributor"
     return try this.transitionTask(
       taskId,
       { type: "reportCompletion", role: toSpecTaskRole(role) },
@@ -648,11 +654,15 @@ export class OrchestratorTaskService extends Service {
     readonly diffExcerpt: string
     readonly testSummary: string
     readonly env?: Readonly<Record<string, string | undefined>>
+    readonly evidenceCurrent?: (passing: boolean) => boolean!!
   }): { readonly task: OrchestratorTaskDocument; readonly verdict: IndependentVerifierVerdict }!TaskLifecycleError {
     const doc = this.store.getDocument(taskId)
     if (!doc) throw new TaskLifecycleError({ taskId, code: "TASK_NOT_FOUND", reason: `Task ${taskId} not found.` })
     if (doc.task.status !== "validating") {
       throw new TaskLifecycleError({ taskId, code: "NOT_VALIDATING", reason: `Task ${taskId} status is ${doc.task.status}, expected validating.` })
+    }
+    if (!boundCoordinator(doc)) {
+      throw new TaskLifecycleError({ taskId, code: "TASK_WORKDIR_MISMATCH", reason: "Reopen the task with a coordinator in its original workspace." })
     }
     const verdict = runIndependentVerification({
       goal: doc.task.goal,
@@ -665,9 +675,12 @@ export class OrchestratorTaskService extends Service {
     }) catch effect (failure) => {
       throw new TaskLifecycleError({ taskId, code: "EVALUATION_FAILED", reason: `Independent verification could not run; the task stays validating: ${failure.reason}` })
     }
+    const current = input.evidenceCurrent && this.getLifecycleState(taskId) === doc.task.lifecycle
+      ? try input.evidenceCurrent(verdict.passed) : true
     if (this.getLifecycleState(taskId) !== doc.task.lifecycle) {
       throw new TaskLifecycleError({ taskId, code: "STALE_VALIDATION", reason: "Task changed while the evaluator was working." })
     }
+    if (!current) throw new TaskLifecycleError({ taskId, code: "STALE_EVIDENCE", reason: "The session or workspace changed during verification. No verdict was recorded." })
     const generation = doc.task.lifecycle.generation
     const required = doc.task.acceptanceCriteria
     const evidence: Evidence = {
@@ -691,9 +704,9 @@ export class OrchestratorTaskService extends Service {
   }
 
   acceptanceEvidence(taskId: string, generation: number): Evidence | undefined {
-    const task = this.getTask(taskId)?.task
-    if (!task?.lifecycle.validated || task.lifecycle.generation !== generation) return undefined
-    const recorded = task.metadata.acceptanceEvidence
+    const doc = this.getTask(taskId)
+    if (!doc?.task.lifecycle.validated || doc.task.lifecycle.generation !== generation || !boundCoordinator(doc)) return undefined
+    const recorded = doc.task.metadata.acceptanceEvidence
     return isEvidence(recorded) && recorded.taskId === taskId && recorded.evaluatedGeneration === generation ? recorded : undefined
   }
 
@@ -862,8 +875,8 @@ export class OrchestratorTaskService extends Service {
   effect runDurableTurn(acp: AcpService, taskId: string, prompt: string, workdir: string): DurableTurnExecutionResult!(TaskLifecycleError | RecoveryConflictError) {
     const doc = this.store.getDocument(taskId)
     if (!doc) throw new TaskLifecycleError({ taskId, code: "TASK_NOT_FOUND", reason: `Task ${taskId} not found.` })
-    if (doc.task.paused || doc.task.status === "validating" || TERMINAL_TASK_STATUSES.has(doc.task.status)) {
-      throw new RecoveryConflictError({ taskId, reason: "Task cannot accept a turn in its current state." })
+    if (!taskAcceptsTurn(doc.task, workdir)) {
+      throw new RecoveryConflictError({ taskId, reason: "Task cannot accept a turn in this workspace or its current state." })
     }
     const spawned = acp.spawnSessionEffect({ workdir, taskId, label: doc.task.title.slice(0, 24) }) catch effect (err) => {
       throw new RecoveryConflictError({ taskId, reason: "reason" in err ? err.reason : err.message })
