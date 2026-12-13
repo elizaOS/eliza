@@ -56,8 +56,9 @@ function detailOf(fields: ReviewedFields, where: "phone" | "chosen" | "open"): s
   const calendar = where === "phone" ? "Calendar: the calendar kept on this phone. No account calendar is changed."
     : where === "chosen" ? "Calendar: the calendar you chose." : "Calendar: the calendar of the event you have open."
   const people = where === "open" ? "Attendees: existing attendees are kept." : "Attendees: none. No invitations are sent."
-  return [fields.title, `${spoken(fields.start, fields.timeZone)} – ${spoken(fields.end, fields.timeZone)} (${fields.timeZone})`, fields.location === "" ? "" : `Location: ${fields.location}`, calendar, people,
-    fields.description.trim() === "" ? "" : `Description: ${fields.description.trim()}`].filter((line) => line.trim() !== "").join("\n")
+  const renders = (value: string) => value.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").trim()
+  return [fields.title, `${spoken(fields.start, fields.timeZone)} – ${spoken(fields.end, fields.timeZone)} (${fields.timeZone})`, renders(fields.location) === "" ? "" : `Location: ${fields.location}`, calendar, people,
+    renders(fields.description) === "" ? "" : `Description: ${fields.description.trim()}`].filter((line) => line.trim() !== "").join("\n")
 }
 
 export function calendarOperationWords(op: CalendarOperation): { readonly title: string; readonly detail: string } {

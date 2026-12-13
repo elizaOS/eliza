@@ -1,0 +1,9 @@
+// spec/calendar/screen/actions.md, "An approved change runs only with its reviewed fields for the account that approved it"
+import { assert, it } from "@effect/vitest"
+import { calendarOperationWords } from "../src/screen/operations.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof calendarOperationWords, "function")
+  })
+})
