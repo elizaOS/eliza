@@ -6,5 +6,7 @@ it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(normalizeGeneratedGmailReplyDraftBody("\u200b"), null)
     assert.deepStrictEqual(buildGmailReplyPreviewLines("\u200b\nhello"), ["hello"])
+    assert.deepStrictEqual(buildGmailReplyPreviewLines("\u200b"), [])
+    assert.deepStrictEqual(buildGmailReplyPreviewLines("🎉"), [])
   })
 })

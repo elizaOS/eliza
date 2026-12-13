@@ -239,7 +239,7 @@ export function normalizeGeneratedGmailReplyDraftBody(value: string): string | n
 
 export function buildGmailReplyPreviewLines(bodyText: string): string[] {
   const lines = bodyText.split("\n").map((line) => line.trim()).filter((line) => /[\p{L}\p{N}]/u.test(line)).slice(0, 3)
-  return lines.length > 0 ? lines : [bodyText.trim()].filter(Boolean)
+  return lines.length > 0 ? lines : [bodyText.trim()].filter((line) => /[\p{L}\p{N}]/u.test(line))
 }
 
 export effect function createGmailMessageId(agentId: string, side: string, grantId: string, externalMessageId: string): string!! {
