@@ -52,7 +52,12 @@ function encodeBase64(bytes: Uint8Array): string {
 }
 
 function decodeBase64(str: string): Uint8Array {
-  const cleaned = str.replace(/[^A-Za-z0-9+/=_-]/g, "")
+  const cleaned = str.replace(/\s+/g, "")
+  const standard = /^[A-Za-z0-9+/]*={0,2}$/.test(cleaned)
+  const urlSafe = /^[A-Za-z0-9_-]*={0,2}$/.test(cleaned)
+  if ((!standard && !urlSafe) || cleaned.length % 4 === 1 || (cleaned.includes("=") && cleaned.length % 4 !== 0)) {
+    throw new RangeError("invalid base64")
+  }
   const out: number[] = []
   let acc = 0
   let bits = 0

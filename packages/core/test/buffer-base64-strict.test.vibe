@@ -1,0 +1,9 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { BufferUtils } from "../src/utils/buffer.vibe"
+
+it.effect("malformed base64 is refused instead of stripped (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    const outcome = (read: () => unknown) => { try { read(); return "read" } catch { return "refused" } }
+    assert.deepStrictEqual([outcome(() => BufferUtils.fromHex("zz12")), outcome(() => BufferUtils.fromHex("abc")), Array.from(BufferUtils.fromHex("0aFF")), outcome(() => BufferUtils.fromString("a!G=V", "base64")), outcome(() => BufferUtils.fromString("PDw_Pz8+", "base64")), Array.from(BufferUtils.fromString("-_8=", "base64"))], ["refused", "refused", [10, 255], "refused", "refused", [251, 255]])
+  })
