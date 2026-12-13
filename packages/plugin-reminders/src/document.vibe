@@ -312,14 +312,15 @@ function patchedItem(document: RemindersSnapshot, existing: ReminderItem, patch:
   }
 }
 
-export function updateItem(document: RemindersSnapshot, now: number, id: string, patch: ItemPatch): Changed<ReminderItem | undefined> {
-  const existing = document.items.find((entry) => entry.id === id)
+export function updateItem(document: RemindersSnapshot, now: number, rawId: string, patch: ItemPatch): Changed<ReminderItem | undefined> {
+  const id = rawId.trim()
+  const existing = id === "" ? undefined : document.items.find((entry) => entry.id.trim() === id)
   if (existing === undefined) return unchanged(undefined)
   const updated = patchedItem(document, existing, patch, now)
   const deletedAgentTaskIds = existing.agentTaskId !== null && patch.agentTaskId !== undefined && patch.agentTaskId !== existing.agentTaskId
     ? tombstoned(document.deletedAgentTaskIds, existing.agentTaskId)
     : document.deletedAgentTaskIds ?? []
-  return { next: saved(document, now, { items: document.items.map((entry) => entry.id === id ? updated : entry), deletedAgentTaskIds }), value: updated }
+  return { next: saved(document, now, { items: document.items.map((entry) => entry === existing ? updated : entry), deletedAgentTaskIds }), value: updated }
 }
 
 export interface Completed {
@@ -358,11 +359,12 @@ export function completeItem(document: RemindersSnapshot, now: number, id: strin
   }
 }
 
-export function deleteItem(document: RemindersSnapshot, now: number, id: string): Changed<ReminderItem | undefined> {
-  const existing = document.items.find((entry) => entry.id === id)
+export function deleteItem(document: RemindersSnapshot, now: number, rawId: string): Changed<ReminderItem | undefined> {
+  const id = rawId.trim()
+  const existing = id === "" ? undefined : document.items.find((entry) => entry.id.trim() === id)
   if (existing === undefined) return unchanged(undefined)
   const deletedAgentTaskIds = existing.agentTaskId === null ? document.deletedAgentTaskIds ?? [] : tombstoned(document.deletedAgentTaskIds, existing.agentTaskId)
-  return { next: saved(document, now, { items: document.items.filter((entry) => entry.id !== id), deletedAgentTaskIds }), value: existing }
+  return { next: saved(document, now, { items: document.items.filter((entry) => entry !== existing), deletedAgentTaskIds }), value: existing }
 }
 
 export function restoreItem(document: RemindersSnapshot, now: number, prior: ReminderItem): Changed<ReminderItem> {

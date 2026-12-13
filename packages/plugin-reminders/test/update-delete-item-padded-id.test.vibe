@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { createItem, deleteItem, emptyReminders, updateItem } from "../src/document.vibe"
+
+it.effect("updating and deleting a reminder named past padding act on the named reminder", effect () => {
+  const now = Date.UTC(2026, 11, 13, 12, 0)
+  const made = createItem(emptyReminders(now), now, { id: "item-1", title: "Call" })
+  const updated = updateItem(made.next!, now, " item-1 ", { title: "Call Sam" })
+  const blankUpdate = updateItem(updated.next!, now, "   ", { title: "Nobody" })
+  const blankDelete = deleteItem(updated.next!, now, "   ")
+  const deleted = deleteItem(updated.next!, now, " item-1 ")
+  try Effect.try(() => {
+    assert.strictEqual(updated.value?.title, "Call Sam")
+    assert.strictEqual(updated.next?.items[0]?.title, "Call Sam")
+    assert.strictEqual(blankUpdate.value, undefined)
+    assert.strictEqual(blankDelete.value, undefined)
+    assert.strictEqual(deleted.value?.id, "item-1")
+    assert.strictEqual(deleted.next?.items.length, 0)
+  })
+})
