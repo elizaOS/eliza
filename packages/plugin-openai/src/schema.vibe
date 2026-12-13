@@ -556,7 +556,7 @@ export function isCerebrasReasoningPart(value: unknown, model: string): value is
 }
 
 export function cerebrasReasoningContent(reasoning: string | null | undefined, model: string): CerebrasReasoningPart[] {
-  return typeof reasoning === "string" && reasoning.length > 0
+  return typeof reasoning === "string" && reasoning.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").trim().length > 0
     ? [{ type: "reasoning", text: reasoning, providerOptions: { cerebras: { model } } }]
     : []
 }

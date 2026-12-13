@@ -1,0 +1,10 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import { cerebrasReasoningContent } from "../src/schema.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(cerebrasReasoningContent("\u200b", "qwen-3.8-27b"), [])
+    assert.strictEqual(cerebrasReasoningContent("because", "qwen-3.8-27b").length, 1)
+  })
+})
