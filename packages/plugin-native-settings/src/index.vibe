@@ -47,9 +47,10 @@ export effect function applyBrightness(requestedLevel: number, device: SystemCli
   return settingsOutcome(limits, requestedLevel, observedLevel(changed.reading, requestedLevel), openedNativeSettings)
 }
 
-export effect function applyVolume(stream: SystemVolumeStream, requestedLevel: number, device: SystemClient = System) {
+export effect function applyVolume(rawStream: SystemVolumeStream, requestedLevel: number, device: SystemClient = System) {
+  const stream = rawStream.trim().toLowerCase() as SystemVolumeStream
   const settings = try tryPromise(() => device.getDeviceSettings())
-  const selected = settings.volumes.find((entry) => entry.stream === stream)
+  const selected = settings.volumes.find((entry) => entry.stream.trim().toLowerCase() === stream)
   const limits: ControlLimit = { maxLevel: selected?.max ?? 0, canWrite: selected !== undefined }
   if (!Number.isSafeInteger(requestedLevel) || !settingsLevelAllowed(limits, requestedLevel)) {
     throw new DeviceSettingRefused({ requestedLevel })

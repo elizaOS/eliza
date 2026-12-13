@@ -1,0 +1,21 @@
+import { assert, it } from "@effect/vitest"
+import { applyVolume } from "../src/index.vibe"
+
+it.effect("setting a volume stream named past padding writes the named stream", effect () => {
+  const written: string[] = []
+  const device = {
+    getDeviceSettings: async () => ({
+      brightness: 0.5, brightnessMode: "manual", canWriteSettings: true,
+      volumes: [{ stream: "music", current: 7, max: 15 }, { stream: "ring", current: 5, max: 7 }],
+    }),
+    setVolume: async ({ stream, volume }: { stream: string; volume: number }) => {
+      written.push(stream)
+      return { reading: { kind: "reported", level: volume }, muted: "off" }
+    },
+  }
+  const outcome = try applyVolume(" Music " as never, 10, device as never)
+  try Effect.try(() => {
+    assert.strictEqual(outcome, "SettingApplied")
+    assert.deepStrictEqual(written, ["music"])
+  })
+})
