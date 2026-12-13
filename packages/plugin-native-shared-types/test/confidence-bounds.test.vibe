@@ -1,0 +1,9 @@
+// spec/nativeSharedTypes/index.md, "Story: Read the speech updates the platform actually delivered"
+import { assert, it } from "@effect/vitest"
+import { changedSpeechResults } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(changedSpeechResults({ resultIndex: 0, results: { length: 1, 0: { isFinal: true, 0: { transcript: "hi", confidence: 1.0000004 } } } }), [])
+  })
+})
