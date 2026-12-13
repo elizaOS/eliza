@@ -7,71 +7,375 @@ import { OWNED_CONTEXT_SOURCE_SCOPE } from "./context-object.vibe"
 
 const REVIEW_SOURCE_ID = /^[a-zA-Z][a-zA-Z0-9]*$/
 
-effect function providerReviewSources(context: ContextObject) {
-  const loaded = context.metadata?.loadedContextProviders
-  const providers = context.events.filter(
-    (event): event is ContextProviderEvent =>
-      event.type === "provider"
-      && (!("referenceBodyDeferred" in event)
-        || event.referenceBodyDeferred !== true)
-      && "reviewableSources" in event
-      && Boolean(event.reviewableSources)
-      && Boolean("discoveryText" in event && event.discoveryText)
-        === Boolean(Array.isArray(loaded) && loaded.includes(String(event.name))),
-  )
-  if (
-    !context.metadata?.roomId
-    || !context.metadata?.messageId
-    || !providers.length
-  ) {
+interface ValidatedReviewSource {
+  readonly id: string
+  readonly text: string
+}
+
+interface ValidatedProviderReview {
+  readonly notice: string
+  readonly sources: readonly ValidatedReviewSource[]
+  readonly rawReview: unknown
+  readonly text: string
+  readonly name: string | undefined
+  readonly rawName: unknown
+  readonly hasOwnName: boolean
+}
+
+function safeReadProp(
+  target: object,
+  key: PropertyKey,
+): { readonly ok: true; readonly value: unknown } | { readonly ok: false } {
+  try {
+    return { ok: true, value: (target as Record<PropertyKey, unknown>)[key] }
+  } catch {
+    return { ok: false }
+  }
+}
+
+function safeHasOwn(target: object, key: PropertyKey): boolean {
+  try {
+    return Object.prototype.hasOwnProperty.call(target, key)
+  } catch {
+    return false
+  }
+}
+
+function safeHasKey(target: object, key: PropertyKey): boolean | undefined {
+  try {
+    return key in target
+  } catch {
     return undefined
   }
+}
+
+function isRecordObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== "object") return false
+  try {
+    if (Array.isArray(value)) return false
+    Object.getPrototypeOf(value)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function safeArrayLength(value: unknown): number | null {
+  try {
+    if (!Array.isArray(value)) return null
+    const length = value.length
+    return typeof length === "number" && Number.isSafeInteger(length) && length >= 0 ? length : null
+  } catch {
+    return null
+  }
+}
+
+function safeOwnElement(
+  value: readonly unknown[],
+  index: number,
+): { readonly status: "ok"; readonly value: unknown } | { readonly status: "missing" } | { readonly status: "error" } {
+  try {
+    if (!Object.prototype.hasOwnProperty.call(value, index)) return { status: "missing" }
+    return { status: "ok", value: value[index] }
+  } catch {
+    return { status: "error" }
+  }
+}
+
+function readLoadedProviderNames(loaded: unknown): ReadonlySet<string> {
+  const names = new Set<string>()
+  const length = safeArrayLength(loaded)
+  if (length === null) return names
+  const raw = loaded as readonly unknown[]
+  for (let index = 0; index < length; index++) {
+    const element = safeOwnElement(raw, index)
+    if (element.status === "ok" && typeof element.value === "string" && element.value.length > 0) {
+      names.add(element.value)
+    }
+  }
+  return names
+}
+
+function readDenseKeepSet(rawKeep: unknown, allowedIds: ReadonlySet<string>): Set<string> | undefined {
+  const length = safeArrayLength(rawKeep)
+  if (length === null) return undefined
+  const raw = rawKeep as readonly unknown[]
+  const keep = new Set<string>()
+  for (let index = 0; index < length; index++) {
+    const element = safeOwnElement(raw, index)
+    if (element.status !== "ok") return undefined
+    if (typeof element.value !== "string" || !allowedIds.has(element.value)) return undefined
+    keep.add(element.value)
+  }
+  return keep
+}
+
+function readEventList(rawEvents: unknown): ContextEvent[] {
+  const length = safeArrayLength(rawEvents)
+  if (length === null) return []
+  const raw = rawEvents as readonly unknown[]
+  const events: ContextEvent[] = []
+  for (let index = 0; index < length; index++) {
+    const element = safeOwnElement(raw, index)
+    events.push((element.status === "ok" ? element.value : undefined) as ContextEvent)
+  }
+  return events
+}
+
+function cloneObjectWithOverrides(
+  target: object,
+  overrides: Readonly<Record<string, unknown>>,
+  symbolOverrides?: ReadonlyMap<symbol, unknown>,
+): Record<string, unknown> {
+  const copy: Record<string, unknown> = {}
+  let keys: string[]
+  try {
+    keys = Object.keys(target)
+  } catch {
+    keys = []
+  }
+  for (const key of keys) {
+    if (Object.prototype.hasOwnProperty.call(overrides, key)) continue
+    const prop = safeReadProp(target, key)
+    if (prop.ok) {
+      Object.defineProperty(copy, key, {
+        value: prop.value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      })
+    }
+  }
+  for (const [key, value] of Object.entries(overrides)) {
+    Object.defineProperty(copy, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
+  }
+  let symbols: symbol[]
+  try {
+    symbols = Object.getOwnPropertySymbols(target).filter((sym) =>
+      Object.prototype.propertyIsEnumerable.call(target, sym),
+    )
+  } catch {
+    symbols = []
+  }
+  for (const sym of symbols) {
+    if (symbolOverrides && symbolOverrides.has(sym)) {
+      Object.defineProperty(copy, sym, {
+        value: symbolOverrides.get(sym),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      })
+      continue
+    }
+    const prop = safeReadProp(target, sym)
+    if (prop.ok) {
+      Object.defineProperty(copy, sym, {
+        value: prop.value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      })
+    }
+  }
+  return copy
+}
+
+effect function collectProviderReview(
+  context: ContextObject,
+  preRead?: {
+    readonly metadata: Record<string, unknown>
+    readonly loadedNames: ReadonlySet<string>
+    readonly rawEvents: readonly ContextEvent[]
+  },
+) {
+  if (!isRecordObject(context)) return undefined
+  let metadata: Record<string, unknown>
+  let loadedNames: ReadonlySet<string>
+  let rawEvents: readonly ContextEvent[]
+  if (preRead) {
+    metadata = preRead.metadata
+    loadedNames = preRead.loadedNames
+    rawEvents = preRead.rawEvents
+  } else {
+    const metadataProp = safeReadProp(context, "metadata")
+    if (!metadataProp.ok || !isRecordObject(metadataProp.value)) return undefined
+    metadata = metadataProp.value
+    const loadedProp = safeReadProp(metadata, "loadedContextProviders")
+    loadedNames = loadedProp.ok ? readLoadedProviderNames(loadedProp.value) : new Set<string>()
+    const eventsProp = safeReadProp(context, "events")
+    if (!eventsProp.ok) return undefined
+    rawEvents = readEventList(eventsProp.value)
+  }
+  const roomIdProp = safeReadProp(metadata, "roomId")
+  const messageIdProp = safeReadProp(metadata, "messageId")
+  if (!roomIdProp.ok || !roomIdProp.value || !messageIdProp.ok || !messageIdProp.value) {
+    return undefined
+  }
+  const providers: ContextProviderEvent[] = []
+  const hashProviders: Record<string, unknown>[] = []
+  const snapshots = new Map<ContextProviderEvent, ValidatedProviderReview>()
   const ids = new Set<string>()
-  for (const provider of providers) {
-    const review = provider.reviewableSources
+
+  for (const event of rawEvents) {
+    if (!isRecordObject(event)) continue
+    const typeProp = safeReadProp(event, "type")
+    if (!typeProp.ok || typeProp.value !== "provider") continue
+    const deferredProp = safeReadProp(event, "referenceBodyDeferred")
+    if (!deferredProp.ok || deferredProp.value === true) continue
+    const hasReview = safeHasKey(event, "reviewableSources")
+    if (!hasReview) continue
+    const reviewProp = safeReadProp(event, "reviewableSources")
+    if (!reviewProp.ok || !reviewProp.value) continue
+    const discoveryProp = safeReadProp(event, "discoveryText")
+    if (!discoveryProp.ok) continue
+    const hasDiscovery = typeof discoveryProp.value === "string" && discoveryProp.value.trim().length > 0
+    const nameProp = safeReadProp(event, "name")
+    if (!nameProp.ok) continue
+    const name = typeof nameProp.value === "string" && nameProp.value.length > 0 ? nameProp.value : undefined
+    const isLoaded = name !== undefined && loadedNames.has(name)
+    if (hasDiscovery !== isLoaded) continue
+
+    const rawReview = reviewProp.value
+    const textProp = safeReadProp(event, "text")
+    if (!isRecordObject(rawReview) || !textProp.ok || typeof textProp.value !== "string") {
+      return undefined
+    }
+    const providerText = textProp.value
+    const noticeProp = safeReadProp(rawReview, "notice")
+    const sourcesProp = safeReadProp(rawReview, "sources")
     if (
-      !review
-      || typeof review.notice !== "string"
-      || !review.notice.trim()
-      || !Array.isArray(review.sources)
-      || !review.sources.length
-      || typeof provider.text !== "string"
+      !noticeProp.ok
+      || typeof noticeProp.value !== "string"
+      || !noticeProp.value.trim()
+      || !sourcesProp.ok
     ) {
       return undefined
     }
-    for (const source of review.sources) {
+    const notice = noticeProp.value
+    const sourcesLength = safeArrayLength(sourcesProp.value)
+    if (sourcesLength === null || sourcesLength === 0) return undefined
+    const rawSources = sourcesProp.value as readonly unknown[]
+    const validatedSources: ValidatedReviewSource[] = []
+    const hashSources: Record<string, unknown>[] = []
+
+    for (let index = 0; index < sourcesLength; index++) {
+      const element = safeOwnElement(rawSources, index)
+      if (element.status !== "ok" || !isRecordObject(element.value)) return undefined
+      const rawSource = element.value
+      const idProp = safeReadProp(rawSource, "id")
+      const sourceTextProp = safeReadProp(rawSource, "text")
+      const metaProp = safeReadProp(rawSource, "metadata")
       if (
-        !source
-        || typeof source.id !== "string"
-        || !REVIEW_SOURCE_ID.test(source.id)
-        || ids.has(source.id)
-        || typeof source.text !== "string"
-        || !source.text
-        || !source.metadata
-        || !(
-          provider.text.includes(`[${source.id}]`)
-          || provider.text.includes(`[${source.id}; same_text_as=`)
-          || provider.text.includes(`${source.id}: ${source.text}`)
+        !idProp.ok
+        || typeof idProp.value !== "string"
+        || !REVIEW_SOURCE_ID.test(idProp.value)
+        || ids.has(idProp.value)
+        || !sourceTextProp.ok
+        || typeof sourceTextProp.value !== "string"
+        || !sourceTextProp.value
+        || !metaProp.ok
+        || !isRecordObject(metaProp.value)
+      ) {
+        return undefined
+      }
+      const sourceId = idProp.value
+      const sourceText = sourceTextProp.value
+      if (
+        !(
+          providerText.includes(`[${sourceId}]`)
+          || providerText.includes(`[${sourceId}; same_text_as=`)
+          || providerText.includes(`${sourceId}: ${sourceText}`)
         )
       ) {
         return undefined
       }
-      ids.add(source.id)
+      ids.add(sourceId)
+      validatedSources.push({ id: sourceId, text: sourceText })
+      hashSources.push(
+        cloneObjectWithOverrides(rawSource, {
+          id: sourceId,
+          text: sourceText,
+          metadata: metaProp.value,
+        }),
+      )
     }
+
+    const reviewSnapshot = cloneObjectWithOverrides(rawReview, {
+      notice,
+      sources: hashSources,
+    })
+    const providerEvent = event as unknown as ContextProviderEvent
+    const hasOwnName = safeHasOwn(event, "name")
+    providers.push(providerEvent)
+    snapshots.set(providerEvent, {
+      notice,
+      sources: validatedSources,
+      rawReview: reviewSnapshot,
+      text: providerText,
+      name,
+      rawName: nameProp.value,
+      hasOwnName,
+    })
+    const hashOverrides: Record<string, unknown> = {
+      type: "provider",
+      reviewableSources: reviewSnapshot,
+      text: providerText,
+    }
+    if (hasOwnName) hashOverrides.name = nameProp.value
+    if (safeHasOwn(event, "discoveryText")) hashOverrides.discoveryText = discoveryProp.value
+    if (safeHasOwn(event, "referenceBodyDeferred")) hashOverrides.referenceBodyDeferred = deferredProp.value
+    hashProviders.push(cloneObjectWithOverrides(event, hashOverrides))
   }
+
+  if (!providers.length) return undefined
+  const contextIdProp = safeReadProp(context, "id")
   return {
     providers,
     ids,
     sourceSetId: try hashStableJson({
-      contextId: context.id,
-      roomId: context.metadata.roomId,
-      messageId: context.metadata.messageId,
-      providers,
+      contextId: contextIdProp.ok ? contextIdProp.value : undefined,
+      roomId: roomIdProp.value,
+      messageId: messageIdProp.value,
+      providers: hashProviders,
     }),
+    snapshots,
+  }
+}
+
+effect function providerReviewSources(context: ContextObject) {
+  const collected = try collectProviderReview(context)
+  if (!collected) return undefined
+  return {
+    providers: collected.providers,
+    ids: collected.ids,
+    sourceSetId: collected.sourceSetId,
   }
 }
 
 export const providerReviewSourcesOrThrow = thrown(failingAs(TypeError, providerReviewSources))
+
+function normalizeRequiredFields(rawRequired: unknown): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  const length = safeArrayLength(rawRequired)
+  if (length !== null) {
+    const raw = rawRequired as readonly unknown[]
+    for (let index = 0; index < length; index++) {
+      const element = safeOwnElement(raw, index)
+      if (element.status === "ok" && typeof element.value === "string" && !seen.has(element.value)) {
+        seen.add(element.value)
+        out.push(element.value)
+      }
+    }
+  }
+  if (!seen.has("providerReview")) out.push("providerReview")
+  return out
+}
 
 effect function withProviderReviewSchema(
   schema: JSONSchema,
@@ -95,7 +399,7 @@ effect function withProviderReviewSchema(
           "Review every recalledN source in provider context. Keep IDs needed for later planning/completion: applicable constraints, permissions, corrections, referents, pending work and original-source evidence. Keep uncertain sources. complete=true certifies review of all supplied sources, not unseen originals. Empty keep means all are irrelevant. Repeated sources retain their full original bodies when selected. These IDs are not history hN IDs. Missing evidence remains retrievable.",
       },
     },
-    required: [...(schema.required ?? []), "providerReview"],
+    required: normalizeRequiredFields(schema.required),
   } satisfies JSONSchema
 }
 
@@ -103,83 +407,140 @@ export const withProviderReviewSchemaOrThrow = thrown(failingAs(TypeError, withP
 
 interface DeferralReview {
   readonly context: ContextObject
-  readonly loaded: unknown
-  readonly review: { providers: ContextProviderEvent[] } | undefined
+  readonly loadedNames: ReadonlySet<string>
+  readonly snapshots: ReadonlyMap<ContextProviderEvent, ValidatedProviderReview> | undefined
   readonly keep: Set<string> | undefined
   readonly available: string[]
 }
 
 effect function projectProviderEvent(projection: DeferralReview, event: ContextEvent) {
-  const { context, loaded, review, keep, available } = projection
-  const source = event as ContextProviderEvent
-  const scope = source[OWNED_CONTEXT_SOURCE_SCOPE]
-  if (
-    ("discoveryRequiresRuntimeBinding" in event
-      || OWNED_CONTEXT_SOURCE_SCOPE in event
-      || event.source?.startsWith("host:"))
-    && (source.discoveryRequiresRuntimeBinding !== true
-      || typeof scope?.canDefer !== "function"
-      || !(try foreignSync(() => scope.canDefer(context, source))))
-  ) {
+  if (!isRecordObject(event)) return event
+  const { context, loadedNames, snapshots, keep, available } = projection
+  const source = event as unknown as ContextProviderEvent
+  const hasBindingKey = safeHasKey(event, "discoveryRequiresRuntimeBinding")
+  const hasScopeKey = safeHasKey(event, OWNED_CONTEXT_SOURCE_SCOPE)
+  const sourceProp = safeReadProp(event, "source")
+  if (hasBindingKey === undefined || hasScopeKey === undefined || !sourceProp.ok) {
     return event
   }
-  if (keep && review?.providers.includes(event as ContextProviderEvent)) {
-    const provider = event as ContextProviderEvent
-    const sources = provider.reviewableSources
-    if (!sources) return event
-    const selected = sources.sources.filter((source) => keep.has(source.id))
-    if (selected.length === sources.sources.length) return event
+  const isHostSource = typeof sourceProp.value === "string" && sourceProp.value.startsWith("host:")
+  const scopeProp = hasScopeKey ? safeReadProp(event, OWNED_CONTEXT_SOURCE_SCOPE) : { ok: true as const, value: undefined }
+  if (!scopeProp.ok) return event
+  const scope = scopeProp.value as ContextProviderEvent[typeof OWNED_CONTEXT_SOURCE_SCOPE]
+  const symbolOverrides = hasScopeKey ? new Map<symbol, unknown>([[OWNED_CONTEXT_SOURCE_SCOPE, scope]]) : undefined
+  if (hasBindingKey || hasScopeKey || isHostSource) {
+    const bindingProp = safeReadProp(event, "discoveryRequiresRuntimeBinding")
+    const canDeferProp = isRecordObject(scope) ? safeReadProp(scope, "canDefer") : { ok: true as const, value: undefined }
+    if (
+      !bindingProp.ok
+      || bindingProp.value !== true
+      || !canDeferProp.ok
+      || typeof canDeferProp.value !== "function"
+      || !(try foreignSync(() => (scope as NonNullable<ContextProviderEvent[typeof OWNED_CONTEXT_SOURCE_SCOPE]>).canDefer(context, source)))
+    ) {
+      return event
+    }
+  }
+  const snap = keep ? snapshots?.get(source) : undefined
+  if (keep && snap) {
+    const selected = snap.sources.filter((item) => keep.has(item.id))
+    if (selected.length === snap.sources.length) return event
     const text = [
-      sources.notice,
-      ...selected.map((source) => `[${source.id}]\n${source.text}`),
+      snap.notice,
+      ...selected.map((item) => `[${item.id}]\n${item.text}`),
       "Other recalled sources omitted after handler review; restore provider context if needed.",
     ].join("\n")
-    if (text.length >= (provider.text?.length ?? 0)) return event
-    available.push(provider.name)
-    return { ...provider, text }
+    if (text.length >= snap.text.length) return event
+    if (snap.name !== undefined) available.push(snap.name)
+    const reviewOverrides: Record<string, unknown> = {
+      reviewableSources: snap.rawReview,
+      text,
+    }
+    if (snap.hasOwnName) reviewOverrides.name = snap.rawName
+    return cloneObjectWithOverrides(
+      event,
+      reviewOverrides,
+      symbolOverrides,
+    ) as unknown as ContextProviderEvent
   }
-  if (
-    event.type !== "provider"
-    || !("discoveryText" in event)
-    || typeof event.discoveryText !== "string"
-    || !event.discoveryText.trim()
-    || !("text" in event)
-    || typeof event.text !== "string"
-    || (source.referenceBodyDeferred !== true
-      && event.discoveryText.length >= event.text.length)
-    || !("name" in event)
-    || typeof event.name !== "string"
-    || (source.referenceBodyDeferred !== true
-      && Array.isArray(loaded)
-      && loaded.includes(event.name))
-  ) {
+  const typeProp = safeReadProp(event, "type")
+  if (!typeProp.ok || typeProp.value !== "provider") return event
+  const hasDiscoveryKey = safeHasKey(event, "discoveryText")
+  if (!hasDiscoveryKey) return event
+  const discoveryProp = safeReadProp(event, "discoveryText")
+  if (!discoveryProp.ok || typeof discoveryProp.value !== "string" || !discoveryProp.value.trim()) {
     return event
   }
-  available.push(event.name)
-  return { ...event, text: event.discoveryText }
+  const discoveryText = discoveryProp.value
+  const hasTextKey = safeHasKey(event, "text")
+  if (!hasTextKey) return event
+  const textProp = safeReadProp(event, "text")
+  if (!textProp.ok || typeof textProp.value !== "string") return event
+  const text = textProp.value
+  const deferredProp = safeReadProp(event, "referenceBodyDeferred")
+  if (!deferredProp.ok) return event
+  const referenceBodyDeferred = deferredProp.value === true
+  if (!referenceBodyDeferred && discoveryText.length >= text.length) return event
+  const hasNameKey = safeHasKey(event, "name")
+  if (!hasNameKey) return event
+  const nameProp = safeReadProp(event, "name")
+  if (!nameProp.ok || typeof nameProp.value !== "string" || !nameProp.value.length) return event
+  const name = nameProp.value
+  if (!referenceBodyDeferred && loadedNames.has(name)) return event
+  available.push(name)
+  return cloneObjectWithOverrides(
+    event,
+    {
+      name,
+      discoveryText,
+      text: discoveryText,
+    },
+    symbolOverrides,
+  ) as unknown as ContextProviderEvent
 }
 
 effect function projectDeferredProviders(context: ContextObject) {
   const available: string[] = []
-  if (context.metadata?.providerDiscoveryEnabled !== true) {
+  if (!isRecordObject(context)) return { context, available }
+  const metadataProp = safeReadProp(context, "metadata")
+  if (!metadataProp.ok || !isRecordObject(metadataProp.value)) {
     return { context, available }
   }
-  const loaded = context.metadata.loadedContextProviders
-  const review = try providerReviewSources(context)
-  const raw = context.metadata.providerReview
-  const selection = raw && typeof raw === "object"
-    ? (raw as { sourceSetId?: unknown; complete?: unknown; keep?: unknown })
-    : undefined
-  const keep = review
-      && selection?.complete === true
-      && selection.sourceSetId === review.sourceSetId
-      && Array.isArray(selection.keep)
-      && selection.keep.every((id) => typeof id === "string" && review.ids.has(id))
-    ? new Set(selection.keep as string[])
-    : undefined
-  const projection: DeferralReview = { context, loaded, review, keep, available }
+  const metadata = metadataProp.value
+  const enabledProp = safeReadProp(metadata, "providerDiscoveryEnabled")
+  if (!enabledProp.ok || enabledProp.value !== true) {
+    return { context, available }
+  }
+  const loadedProp = safeReadProp(metadata, "loadedContextProviders")
+  const loadedNames = loadedProp.ok ? readLoadedProviderNames(loadedProp.value) : new Set<string>()
+  const eventsProp = safeReadProp(context, "events")
+  const rawEvents = eventsProp.ok ? readEventList(eventsProp.value) : []
+  const collected = try collectProviderReview(context, { metadata, loadedNames, rawEvents })
+  const rawReviewProp = safeReadProp(metadata, "providerReview")
+  let keep: Set<string> | undefined = undefined
+  if (collected && rawReviewProp.ok && isRecordObject(rawReviewProp.value)) {
+    const completeProp = safeReadProp(rawReviewProp.value, "complete")
+    const sourceSetIdProp = safeReadProp(rawReviewProp.value, "sourceSetId")
+    const keepProp = safeReadProp(rawReviewProp.value, "keep")
+    if (
+      completeProp.ok
+      && completeProp.value === true
+      && sourceSetIdProp.ok
+      && sourceSetIdProp.value === collected.sourceSetId
+      && keepProp.ok
+    ) {
+      keep = readDenseKeepSet(keepProp.value, collected.ids)
+    }
+  }
+  const projection: DeferralReview = {
+    context,
+    loadedNames,
+    snapshots: collected?.snapshots,
+    keep,
+    available,
+  }
   const events: ContextEvent[] = []
-  for (const event of context.events) events.push(try projectProviderEvent(projection, event))
+  for (const event of rawEvents) events.push(try projectProviderEvent(projection, event))
   return { context: { ...context, events }, available }
 }
 

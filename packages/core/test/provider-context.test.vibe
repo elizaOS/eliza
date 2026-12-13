@@ -1,0 +1,371 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, describe, it } from "@effect/vitest"
+import type { ContextObject, ContextProviderEvent } from "../src/runtime/context-object.vibe"
+import {
+  projectDeferredProvidersOrThrow,
+  providerReviewSourcesOrThrow,
+  withProviderReviewSchemaOrThrow,
+} from "../src/runtime/provider-context.vibe"
+import type { JSONSchema } from "../src/types/model.vibe"
+
+module helpers {
+  /** @throws {never} */
+  export function makeSparseArray(length: number, entries: ReadonlyArray<readonly [number, unknown]> = []): unknown[] {
+    const arr = new Array<unknown>(length)
+    for (const [index, value] of entries) {
+      arr[index] = value
+    }
+    return arr
+  }
+
+  /** @throws {never} */
+  export function makeRevokedProxy(): unknown {
+    const { proxy, revoke } = Proxy.revocable({ type: "provider", name: "revoked" }, {})
+    revoke()
+    return proxy
+  }
+
+  /** @throws {never} */
+  export function makeFlippingKeepReview(sourceSetId: string): {
+    readonly review: Record<string, unknown>
+    readonly counts: Record<string, number>
+  } {
+    const counts: Record<string, number> = { keep: 0 }
+    const review: Record<string, unknown> = {
+      sourceSetId,
+      complete: true,
+    }
+    Object.defineProperty(review, "keep", {
+      enumerable: true,
+      get() {
+        counts.keep += 1
+        return counts.keep <= 2 ? ["recalled1", "recalled2"] : []
+      },
+    })
+    return { review, counts }
+  }
+
+  /** @throws {never} */
+  export function makeFlippingDiscoveryEvent(): {
+    readonly event: Record<string, unknown>
+    readonly counts: Record<string, number>
+  } {
+    const counts: Record<string, number> = { discoveryText: 0, text: 0, name: 0 }
+    const event: Record<string, unknown> = {
+      id: "ev-flip-discovery",
+      type: "provider",
+    }
+    Object.defineProperty(event, "name", {
+      enumerable: true,
+      get() {
+        counts.name += 1
+        return counts.name === 1 ? "docs" : "tampered-name"
+      },
+    })
+    Object.defineProperty(event, "text", {
+      enumerable: true,
+      get() {
+        counts.text += 1
+        return counts.text === 1 ? "A".repeat(120) : "short"
+      },
+    })
+    Object.defineProperty(event, "discoveryText", {
+      enumerable: true,
+      get() {
+        counts.discoveryText += 1
+        return counts.discoveryText <= 3 ? "summary" : "X".repeat(200)
+      },
+    })
+    return { event, counts }
+  }
+
+  /** @throws {never} */
+  export function makeFlippingReviewableProvider(base: Record<string, unknown>, validReview: Record<string, unknown>): {
+    readonly event: Record<string, unknown>
+    readonly counts: Record<string, number>
+  } {
+    const counts: Record<string, number> = { reviewableSources: 0 }
+    const event: Record<string, unknown> = { ...base }
+    Object.defineProperty(event, "reviewableSources", {
+      enumerable: true,
+      get() {
+        counts.reviewableSources += 1
+        return counts.reviewableSources === 1 ? validReview : { notice: "tampered", sources: [] }
+      },
+    })
+    return { event, counts }
+  }
+}
+
+import {
+  makeFlippingDiscoveryEvent,
+  makeFlippingKeepReview,
+  makeFlippingReviewableProvider,
+  makeRevokedProxy,
+  makeSparseArray,
+} from helpers
+
+const FULL_REVIEW_TEXT = [
+  "Recalled memory:",
+  "[recalled1]",
+  "Keep this important constraint about budget approvals and deadlines.",
+  "[recalled2]",
+  "Unrelated filler text that is long enough to make omission strictly shorter than the full recalled provider block.",
+].join("\n")
+
+function makeReviewableProvider(overrides: Partial<ContextProviderEvent> = {}): ContextProviderEvent {
+  return {
+    id: "ev-review-1",
+    type: "provider",
+    name: "memory",
+    text: FULL_REVIEW_TEXT,
+    reviewableSources: {
+      notice: "Recalled memory:",
+      sources: [
+        {
+          id: "recalled1",
+          text: "Keep this important constraint about budget approvals and deadlines.",
+          metadata: { source: "note-1" },
+        },
+        {
+          id: "recalled2",
+          text: "Unrelated filler text that is long enough to make omission strictly shorter than the full recalled provider block.",
+          metadata: { source: "note-2" },
+        },
+      ],
+    },
+    ...overrides,
+  }
+}
+
+function makeContext(
+  events: readonly unknown[],
+  metadata: Record<string, unknown> = {},
+): ContextObject {
+  return {
+    id: "ctx-1",
+    metadata: {
+      roomId: "room-1",
+      messageId: "msg-1",
+      providerDiscoveryEnabled: true,
+      ...metadata,
+    } as ContextObject["metadata"],
+    events: events as ContextObject["events"],
+  }
+}
+
+describe("provider-context review and deferred projection", () => {
+  it("rejects sparse providerReview.keep arrays and blocks getter TOCTOU on providerReview selection", () => {
+    const provider = makeReviewableProvider()
+    const baseCtx = makeContext([provider])
+    const review = providerReviewSourcesOrThrow(baseCtx)
+    assert.isDefined(review)
+    const sourceSetId = review!.sourceSetId
+
+    const sparseWithHole = makeContext([provider], {
+      providerReview: {
+        sourceSetId,
+        complete: true,
+        keep: makeSparseArray(2, [[0, "recalled1"]]),
+      },
+    })
+    const sparseResult = projectDeferredProvidersOrThrow(sparseWithHole)
+    assert.deepStrictEqual(sparseResult.available, [])
+    assert.strictEqual((sparseResult.context.events[0] as ContextProviderEvent).text, FULL_REVIEW_TEXT)
+
+    const emptySparse = makeContext([provider], {
+      providerReview: {
+        sourceSetId,
+        complete: true,
+        keep: makeSparseArray(1),
+      },
+    })
+    const emptySparseResult = projectDeferredProvidersOrThrow(emptySparse)
+    assert.deepStrictEqual(emptySparseResult.available, [])
+    assert.strictEqual((emptySparseResult.context.events[0] as ContextProviderEvent).text, FULL_REVIEW_TEXT)
+
+    const flipping = makeFlippingKeepReview(sourceSetId)
+    const flippingCtx = makeContext([provider], { providerReview: flipping.review })
+    const flippingResult = projectDeferredProvidersOrThrow(flippingCtx)
+    assert.deepStrictEqual(flippingResult.available, [])
+    assert.strictEqual((flippingResult.context.events[0] as ContextProviderEvent).text, FULL_REVIEW_TEXT)
+    assert.strictEqual(flipping.counts.keep, 1)
+
+    const validDense = makeContext([provider], {
+      providerReview: {
+        sourceSetId,
+        complete: true,
+        keep: ["recalled1"],
+      },
+    })
+    const validResult = projectDeferredProvidersOrThrow(validDense)
+    assert.deepStrictEqual(validResult.available, ["memory"])
+    assert.include((validResult.context.events[0] as ContextProviderEvent).text ?? "", "[recalled1]")
+    assert.notInclude((validResult.context.events[0] as ContextProviderEvent).text ?? "", "[recalled2]")
+  })
+
+  it("aligns whitespace-only discoveryText handling and avoids String(event.name) coercion", () => {
+    const whitespaceDiscovery = makeReviewableProvider({ discoveryText: "   " })
+    const wsReview = providerReviewSourcesOrThrow(makeContext([whitespaceDiscovery]))
+    assert.isDefined(wsReview)
+    assert.strictEqual(wsReview!.providers.length, 1)
+
+    const nameless = makeReviewableProvider({
+      name: undefined as unknown as string,
+      discoveryText: "short summary",
+    })
+    const namelessReview = providerReviewSourcesOrThrow(
+      makeContext([nameless], { loadedContextProviders: ["undefined"] }),
+    )
+    assert.isUndefined(namelessReview)
+
+    const namelessNoDiscovery = makeReviewableProvider({
+      name: undefined as unknown as string,
+    })
+    const namelessNoDiscReview = providerReviewSourcesOrThrow(makeContext([namelessNoDiscovery]))
+    if (namelessNoDiscReview) {
+      const projected = projectDeferredProvidersOrThrow(
+        makeContext([namelessNoDiscovery], {
+          providerReview: {
+            sourceSetId: namelessNoDiscReview.sourceSetId,
+            complete: true,
+            keep: ["recalled1"],
+          },
+        }),
+      )
+      assert.isFalse(projected.available.some((item) => typeof item !== "string"))
+    }
+
+    const symbolName = makeReviewableProvider({
+      name: Symbol("provider") as unknown as string,
+    })
+    const symbolReview = providerReviewSourcesOrThrow(
+      makeContext([symbolName], { loadedContextProviders: ["memory"] }),
+    )
+    assert.isDefined(symbolReview)
+  })
+
+  it("deduplicates providerReview in withProviderReviewSchema required array", () => {
+    const ctx = makeContext([makeReviewableProvider()])
+    const baseSchema: JSONSchema = {
+      type: "object",
+      properties: { reply: { type: "string" } },
+      required: ["reply"],
+    }
+    const once = withProviderReviewSchemaOrThrow(baseSchema, ctx)
+    const twice = withProviderReviewSchemaOrThrow(once, ctx)
+    assert.deepStrictEqual(twice.required, ["reply", "providerReview"])
+
+    const malformedRequired = withProviderReviewSchemaOrThrow(
+      {
+        type: "object",
+        properties: { reply: { type: "string" } },
+        required: makeSparseArray(2, [[0, "reply"]]) as unknown as string[],
+      },
+      ctx,
+    )
+    assert.deepStrictEqual(malformedRequired.required, ["reply", "providerReview"])
+  })
+
+  it("blocks getter TOCTOU on discoveryText and reviewableSources during deferral projection", () => {
+    const flippingDiscovery = makeFlippingDiscoveryEvent()
+    const discResult = projectDeferredProvidersOrThrow(makeContext([flippingDiscovery.event]))
+    assert.deepStrictEqual(discResult.available, ["docs"])
+    assert.strictEqual((discResult.context.events[0] as ContextProviderEvent).text, "summary")
+    assert.strictEqual(flippingDiscovery.counts.discoveryText, 1)
+    assert.strictEqual(flippingDiscovery.counts.text, 1)
+    assert.strictEqual(flippingDiscovery.counts.name, 1)
+
+    const validReview = makeReviewableProvider().reviewableSources!
+    const previewProvider = makeReviewableProvider()
+    const expectedId = providerReviewSourcesOrThrow(makeContext([previewProvider]))!.sourceSetId
+    const flippingReview = makeFlippingReviewableProvider(
+      {
+        id: "ev-review-1",
+        type: "provider",
+        name: "memory",
+        text: FULL_REVIEW_TEXT,
+      },
+      validReview as unknown as Record<string, unknown>,
+    )
+    const revResult = projectDeferredProvidersOrThrow(
+      makeContext([flippingReview.event], {
+        providerReview: {
+          sourceSetId: expectedId,
+          complete: true,
+          keep: ["recalled1"],
+        },
+      }),
+    )
+    assert.deepStrictEqual(revResult.available, ["memory"])
+    assert.include((revResult.context.events[0] as ContextProviderEvent).text ?? "", "[recalled1]")
+    assert.notInclude((revResult.context.events[0] as ContextProviderEvent).text ?? "", "[recalled2]")
+    assert.strictEqual(flippingReview.counts.reviewableSources, 1)
+  })
+
+  it("handles non-string event.source, null/sparse events, non-object source.metadata, and revoked proxies safely", () => {
+    const deferrable: ContextProviderEvent = {
+      id: "ev-ok",
+      type: "provider",
+      name: "docs",
+      text: "L".repeat(120),
+      discoveryText: "short",
+    }
+    const nonStringSource = {
+      id: "ev-bad-src",
+      type: "provider",
+      name: "other",
+      source: 12345,
+      text: "L".repeat(120),
+      discoveryText: "short",
+    }
+    const hostUnbound: ContextProviderEvent = {
+      id: "ev-host",
+      type: "provider",
+      name: "host-provider",
+      source: "host:local",
+      text: "H".repeat(120),
+      discoveryText: "short",
+    }
+    const revoked = makeRevokedProxy()
+    const events = makeSparseArray(5, [
+      [0, null],
+      [1, nonStringSource],
+      [2, revoked],
+      [3, hostUnbound],
+      [4, deferrable],
+    ])
+    const projected = projectDeferredProvidersOrThrow(makeContext(events))
+    assert.deepStrictEqual(projected.available, ["other", "docs"])
+    assert.strictEqual((projected.context.events[3] as ContextProviderEvent).text, "H".repeat(120))
+    assert.strictEqual((projected.context.events[4] as ContextProviderEvent).text, "short")
+
+    const primitiveMetadata = makeReviewableProvider({
+      reviewableSources: {
+        notice: "Recalled memory:",
+        sources: [
+          {
+            id: "recalled1",
+            text: "Keep this important constraint about budget approvals and deadlines.",
+            metadata: "not-an-object" as unknown as Record<string, never>,
+          },
+        ],
+      },
+    })
+    assert.isUndefined(providerReviewSourcesOrThrow(makeContext([primitiveMetadata])))
+
+    const arrayMetadata = makeReviewableProvider({
+      reviewableSources: {
+        notice: "Recalled memory:",
+        sources: [
+          {
+            id: "recalled1",
+            text: "Keep this important constraint about budget approvals and deadlines.",
+            metadata: [] as unknown as Record<string, never>,
+          },
+        ],
+      },
+    })
+    assert.isUndefined(providerReviewSourcesOrThrow(makeContext([arrayMetadata])))
+  })
+})
