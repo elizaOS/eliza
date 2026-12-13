@@ -7,5 +7,6 @@ it.effect("regression", effect () => {
     const body = JSON.stringify({ id: "evt-1", type: "message.received", created_at: 1730000000, data: { message_id: "msg-1", channel_id: "chan-1", sender: "+15551234567", text: "hello" } })
     assert.strictEqual(parseBlooioInbound(body, " chan-1 ")?.messageId, "msg-1")
     assert.strictEqual(parseBlooioInbound(body, "\u200b"), null)
+    assert.strictEqual(parseBlooioInbound(body, "\u3164"), null)
   })
 })

@@ -135,7 +135,7 @@ export effect function parseBlooioInboundEffect(
   if (!envelope || envelope.type.trim() !== "message.received") return null
   const data = envelope.data
   const channelId = data.channel_id.trim()
-  const expectedChannel = expectedChannelId.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim()
+  const expectedChannel = expectedChannelId.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff\u0600\u1160\u2800\u3164\uffa0\ufff9-\ufffb\u{e0000}-\u{e007f}]/gu, "").trim()
   if (expectedChannel === "" || channelId !== expectedChannel) return null
   const messageId = (data.message_id ?? data.id ?? "").trim()
   const sender = data.sender.trim()
