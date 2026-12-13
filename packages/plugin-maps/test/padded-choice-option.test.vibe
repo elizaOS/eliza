@@ -1,0 +1,21 @@
+import { assert, it } from "@effect/vitest"
+import { answeredChoice, openChoice } from "../src/routing.vibe"
+
+it.effect("an option stored padded is the place an answer picks", effect () => {
+  const runtime = {} as never
+  const asked = { id: "m1", roomId: "room-1", entityId: "owner-1" } as never
+  const next = { id: "m2", roomId: "room-1", entityId: "owner-1" } as never
+  const now = 1_700_000_000_000
+  openChoice(runtime, asked, {
+    operation: "place", field: "placeId", params: {}, askedAt: now,
+    options: [
+      { providerPlaceId: " p1 ", name: "Ferry Building" },
+      { providerPlaceId: "p2", name: "Coit Tower" },
+    ] as never,
+  })
+  const answer = answeredChoice(runtime, next, now + 1000, "place", { placeId: "p1" }, () => true)
+  try Effect.try(() => {
+    assert.strictEqual(answer?.course, "ContinueTheAskedRequest")
+    assert.strictEqual(answer?.course === "ContinueTheAskedRequest" ? answer.place.providerPlaceId : "", "p1")
+  })
+})

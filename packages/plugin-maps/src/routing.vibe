@@ -84,10 +84,11 @@ export function answeredChoice(runtime: IAgentRuntime, message: Memory, now: num
   const { choice, turn } = open
   const raw = params[choice.field]
   const id = typeof raw === "string" && raw.trim() !== "" ? raw.trim() : undefined
-  const position = id === undefined ? 0 : choice.options.findIndex((option) => option.providerPlaceId === id) + 1
+  const position = id === undefined ? 0 : choice.options.findIndex((option) => option.providerPlaceId.trim() === id) + 1
   const answer = { open: true, sameConversation: true, turn, age: Math.floor(now - choice.askedAt), position, options: choice.options.length }
   const course = choiceCourse(answer, id !== undefined, named(choice.field))
-  const place = choice.options[position - 1]
+  const picked = choice.options[position - 1]
+  const place = picked === undefined ? undefined : { ...picked, providerPlaceId: picked.providerPlaceId.trim() }
   if (course === "ContinueTheAskedRequest") return place === undefined ? undefined : { course, choice, place }
   return course === "PlanAsANewRequest" ? undefined : { course, choice }
 }
