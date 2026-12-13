@@ -1,0 +1,16 @@
+// spec/os/android/files/storage.md, "A row answers copied, moved or trashed only for an admitted row whose own write was acknowledged"
+import { assert, it } from "@effect/vitest"
+import { filesClient } from "../src/bridges/files.vibe"
+
+it.effect("a volume cannot hold more free than total and a file has no children (spec/os/android/files/storage.md, 'A row answers copied, moved or trashed only for an admitted row whose own write was acknowledged')", () =>
+  effect {
+    const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+    const client = (reply: unknown) => filesClient({ storageState: async () => reply, storageList: async () => reply, storageRename: async () => reply } as never)
+    const volume = { id: "v1", name: "Internal", primary: true, free: 10, total: 5 }
+    assert.strictEqual(try promise(() => failureOf(client({ status: "ready", volumes: [volume] }).storageState())), "MalformedReply")
+    const entry = { path: "/a.txt", name: "a.txt", directory: false, mimeType: "text/plain", size: 1, modified: 1, children: 3 }
+    assert.strictEqual(try promise(() => failureOf(client({ status: "ready", entries: [entry] }).storageList({} as never))), "MalformedReply")
+    assert.strictEqual(try promise(() => failureOf(client({ status: "ready" }).storageRename({} as never))), "MalformedReply")
+    const ok = try promise(() => client({ status: "ready", volumes: [{ ...volume, free: 5 }] }).storageState())
+    assert.strictEqual(ok.volumes?.length, 1)
+  })
