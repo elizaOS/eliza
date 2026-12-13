@@ -10,14 +10,15 @@ module node {
     let asked = 0
     return async (method, params) => {
       asked += 1
+      const id = asked
       const response = await fetch(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: asked, method, params }),
+        body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
         signal: AbortSignal.timeout(20_000),
       })
       const answer: unknown = await response.json()
-      if (typeof answer !== "object" || answer === null || Array.isArray(answer)) throw new Error(`The wallet RPC gave no JSON-RPC answer to ${method}`)
+      if (typeof answer !== "object" || answer === null || Array.isArray(answer) || field(answer, "id") !== id) throw new Error(`The wallet RPC gave no JSON-RPC answer to ${method}`)
       const refusal = field(answer, "error")
       if (refusal !== undefined && refusal !== null) throw new Error(`The wallet RPC refused ${method}`, { cause: field(refusal, "code") })
       return field(answer, "result")
