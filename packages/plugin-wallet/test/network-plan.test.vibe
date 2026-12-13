@@ -1,0 +1,13 @@
+// spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"
+import { assert, it } from "@effect/vitest"
+import { networkPlan } from "../src/networks.vibe"
+
+it.effect("regression", effect () => {
+  const blank = networkPlan((key) => key.endsWith("RPC_URL") ? "\u200b" : "1", "EvmWallet")
+  const plan = networkPlan((key) => key.endsWith("RPC_URL") ? " https://rpc.example " : key.endsWith("CHAIN_ID") ? " 999 " : key.endsWith("TOKENS") ? "0xABC, 0xabc" : "", "EvmWallet")
+  try Effect.try(() => {
+    assert.strictEqual(blank, undefined)
+    assert.deepStrictEqual(plan?.tokens, ["0xABC"])
+    assert.strictEqual(plan?.chainId, "999")
+  })
+})

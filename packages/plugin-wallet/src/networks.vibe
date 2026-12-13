@@ -84,13 +84,19 @@ export function spendCaps(setting: Setting, family: WalletFamily, service = "def
   return { globalRequest, serviceRequest, globalDay, serviceDay }
 }
 
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+function visibleText(value: string): string {
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : ""
+}
+
 export function networkPlan(setting: Setting, family: WalletFamily): NetworkPlan | undefined {
   const evm = family === "EvmWallet"
   const prefix = evm ? "WALLET_EVM" : "WALLET_SOLANA"
-  const rpc = setting(`${prefix}_RPC_URL`)
-  const chainId = setting(`${prefix}_CHAIN_ID`)
+  const rpc = visibleText(setting(`${prefix}_RPC_URL`))
+  const chainId = visibleText(setting(`${prefix}_CHAIN_ID`))
   if (rpc === "" || chainId === "") return undefined
-  const feeCap = setting(`${prefix}_MAX_FEE_ATOMIC`)
+  const feeCap = visibleText(setting(`${prefix}_MAX_FEE_ATOMIC`))
   return {
     family,
     name: familyNames[family],
@@ -99,7 +105,7 @@ export function networkPlan(setting: Setting, family: WalletFamily): NetworkPlan
     label: (evm ? evmLabels[chainId] : solanaLabels[chainId]) ?? (evm ? `Chain ${chainId}` : "Solana cluster"),
     nativeSymbol: evm ? "ETH" : "SOL",
     nativeDecimals: evm ? 18 : 9,
-    tokens: evm ? [...(listedTokens[chainId] ?? []), ...listed(setting("WALLET_EVM_TOKENS"))] : [],
+    tokens: evm ? [...new Map([...(listedTokens[chainId] ?? []), ...listed(setting("WALLET_EVM_TOKENS"))].map((token) => [token.toLowerCase(), token])).values()] : [],
     feeCap: feeCap === "" ? (evm ? "20000000000000000" : "1000000") : feeCap,
   }
 }
