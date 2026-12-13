@@ -1,0 +1,20 @@
+import { assert, it } from "@effect/vitest"
+import { forwardBrowserTalkSpeech, type TalkModeTranscriptEvent, type TalkSession } from "../src/index.vibe"
+
+it.effect("blank browser talk segments are not forwarded", effect () => {
+  const session: TalkSession = { conversationId: "talk-1", ownerSession: true, active: true, captureLease: true, outputFocus: true, onCall: false }
+  const seen: TalkModeTranscriptEvent[] = []
+  const event = {
+    resultIndex: 0,
+    results: {
+      length: 2,
+      0: { isFinal: true, 0: { transcript: "   ", confidence: 0.9 } },
+      1: { isFinal: true, 0: { transcript: " hello eliza ", confidence: 0.95 } },
+    },
+  }
+  const delivered = forwardBrowserTalkSpeech(() => session, "talk-1", event as never, (item) => { seen.push(item) })
+  try Effect.try(() => {
+    assert.strictEqual(delivered, 1)
+    assert.deepStrictEqual(seen.map((item) => item.transcript), ["hello eliza"])
+  })
+})

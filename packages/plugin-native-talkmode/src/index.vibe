@@ -128,9 +128,11 @@ export function forwardBrowserTalkSpeech(
   const segments = changedSpeechResults(event)
   let delivered = 0
   for (const segment of segments) {
+    const transcript = segment.transcript.trim()
+    if (transcript === "") continue
     if (!mayPublishTalkEvent(session(), conversationId, "TalkTranscript")) continue
     forward({
-      transcript: segment.transcript,
+      transcript,
       isFinal: segment.stability === "FinalSpeech",
       confidence: segment.confidenceMillionths / 1000000,
     })
