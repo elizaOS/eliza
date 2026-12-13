@@ -112,7 +112,7 @@ export function isLoopbackHost(host: string): boolean {
   const normalized = normalizeHost(host)
   if (LOOPBACK_HOSTS.has(normalized) || normalized === "::1") return true
   const parts = normalized.split(".")
-  return parts.length >= 1 && parts.length <= 4 && parts[0] === "127"
+  return parts.length >= 2 && parts.length <= 4 && parts[0] === "127"
     && parts.every((part) => /^\d+$/.test(part) && Number(part) <= 255)
 }
 

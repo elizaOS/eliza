@@ -1,10 +1,12 @@
 // spec/os/image/product.md, "Story: Enroll my product's update channel"
 import { assert, it } from "@effect/vitest"
-import { validateOtaUrl } from "../src/release/manifest.vibe"
+import { isLoopbackHost, validateOtaUrl } from "../src/release/manifest.vibe"
 
 it("a loopback OTA host written short, dotted, or bracketed is still loopback (spec/os/image/product.md, 'Story: Enroll my product's update channel')", () => {
     assert.deepStrictEqual(validateOtaUrl("http://127.1/app.apk", ["127.1"], true), [])
     assert.deepStrictEqual(validateOtaUrl("http://[::1]/app.apk", ["::1"], true), [])
     assert.deepStrictEqual(validateOtaUrl("https://example.com./app.apk", ["example.com"]), [])
     assert.isTrue(validateOtaUrl("http://example.com/app.apk", ["example.com"], true).length > 0)
+    assert.strictEqual(isLoopbackHost("127"), false)
+    assert.strictEqual(isLoopbackHost("127.1"), true)
 })
