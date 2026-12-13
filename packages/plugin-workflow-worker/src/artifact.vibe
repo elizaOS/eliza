@@ -35,7 +35,7 @@ module node {
   const pathPattern = /^[A-Za-z0-9@_.+/-]+$/
 
   function validRelativePath(path: string): boolean {
-    return pathPattern.test(path) && !path.split("/").some((part) => part === "" || part === "." || part === "..")
+    return pathPattern.test(path) && !path.split("/").some((part) => part === "" || part === "." || part === ".." || /[. ]$/u.test(part) || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/iu.test(part))
   }
 
   async function exists(path: string): Promise<boolean> {
