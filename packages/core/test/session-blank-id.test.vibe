@@ -6,4 +6,6 @@ it.effect("a blank metadata session id does not hide the entry session (spec/cor
   effect {
     const found = extractSessionContext({ metadata: { sessionId: "  ", session: { sessionId: "sess-1" } } } as never)
     assert.strictEqual(found?.sessionId, "sess-1")
+    const padded = extractSessionContext({ metadata: { sessionId: " sess-1 " } } as never)
+    assert.strictEqual(padded?.sessionId, " sess-1 ")
   })
