@@ -1,10 +1,10 @@
 // spec/nativeFilesystem/index.md, "Story: Work with device files inside the directory I granted"
 import { assert, it } from "@effect/vitest"
-import { filesClient, listDeviceFiles } from "../src/index.vibe"
+import { entriesWithinRoot, filesClient, listDeviceFiles } from "../src/index.vibe"
 
-it.effect("regression", effect () => {
-  try Effect.try(() => {
+it("only entries inside the granted root are returned", () => {
+    const entries = [{ path: "/granted/a.txt" }, { path: "/granted/sub/b.txt" }, { path: "/etc/passwd" }, { path: "/granted-other/c.txt" }]
+    assert.deepStrictEqual(entriesWithinRoot("/granted", entries).map((entry) => entry.path), ["/granted/a.txt", "/granted/sub/b.txt"])
     assert.strictEqual(typeof listDeviceFiles, "function")
     assert.strictEqual(typeof filesClient, "function")
-  })
 })

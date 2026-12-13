@@ -112,6 +112,10 @@ effect function runDeviceRowOperation(
   }
 }
 
+export function entriesWithinRoot<T extends { readonly path: string }>(rootPath: string, entries: readonly T[]): T[] {
+  return entries.filter((entry) => isPathWithinRoot(rootPath, entry.path))
+}
+
 export effect function listDeviceFiles(
   input: DeviceRootRequest & { readonly path: string },
   device: ElizaFilesPlugin = filesClient(),
@@ -125,7 +129,7 @@ export effect function listDeviceFiles(
   const outcome = deviceFileOutcome(fence, "DeviceList", observed)
   return {
     outcome,
-    entries: outcome === "FileApplied" ? (reply?.entries ?? emptyEntries).filter((entry) => isPathWithinRoot(input.rootPath, entry.path)) : emptyEntries,
+    entries: outcome === "FileApplied" ? entriesWithinRoot(input.rootPath, reply?.entries ?? emptyEntries) : emptyEntries,
     truncated: outcome === "FileApplied" && reply?.truncated === true,
   }
 }
