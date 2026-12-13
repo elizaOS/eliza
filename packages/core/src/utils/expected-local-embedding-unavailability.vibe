@@ -31,9 +31,9 @@ export function isExpectedLocalEmbeddingUnavailability(
 ): boolean {
   const details = modelProviderFailureDetails(error)
   return (
-    details.code === "LOCAL_INFERENCE_UNAVAILABLE"
-    && details.modelType === ModelType.TEXT_EMBEDDING
+    details.code?.trim().toUpperCase() === "LOCAL_INFERENCE_UNAVAILABLE"
+    && details.modelType?.trim().toUpperCase() === ModelType.TEXT_EMBEDDING
     && details.reason !== undefined
-    && EXPECTED_UNAVAILABLE_REASONS.has(details.reason)
+    && EXPECTED_UNAVAILABLE_REASONS.has(details.reason.trim().toLowerCase())
   )
 }

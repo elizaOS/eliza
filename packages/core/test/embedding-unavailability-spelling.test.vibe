@@ -1,0 +1,9 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { isExpectedLocalEmbeddingUnavailability } from "../src/utils/expected-local-embedding-unavailability.vibe"
+
+it.effect("the same expected failure written in another case is still expected (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.isTrue(isExpectedLocalEmbeddingUnavailability({ code: " local_inference_unavailable ", modelType: "text_embedding", reason: "Backend_Unavailable" }))
+    assert.isFalse(isExpectedLocalEmbeddingUnavailability({ code: "LOCAL_INFERENCE_UNAVAILABLE", modelType: "TEXT_EMBEDDING", reason: "quota" }))
+  })
