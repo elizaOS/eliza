@@ -7,7 +7,7 @@ export type { AddressFacts, DefaultProtocol, WebAddress, WebScheme } from "../..
 
 const UNREADABLE = /\p{Cc}|\\/u;
 const WHITESPACE = /\s/;
-const SEARCH_OPERATOR = /^(?:site|define|filetype|before|after):(?!\/\/)\S/i;
+const SEARCH_OPERATOR = /^(?:site|define|filetype|before|after):(?!\/\/)(?:\S|$)/i;
 const NUMERIC = /^\d+(?:[.:]\d+)?$/;
 const LOCALHOST = /^localhost(?:[/?#]|$)/i;
 const SCHEME_WORD = /^([a-z][a-z\d+.-]*):(?!\/\/)\S/i;
