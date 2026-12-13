@@ -1,0 +1,11 @@
+// spec/core/models.md, "Eligible text failures advance only to registrations with remaining budget"
+import { assert, it } from "@effect/vitest"
+import { isTextGenerationModelKey, isUnavailableLocalModel } from "../src/runtime/model-policy.vibe"
+
+it.effect("a cased or padded local failure and model key still read (spec/core/models.md, 'Eligible text failures advance only to registrations with remaining budget')", () =>
+  effect {
+    assert.isTrue(isUnavailableLocalModel({ code: " local_inference_unavailable ", reason: " Backend_Unavailable " }))
+    assert.isFalse(isUnavailableLocalModel({ code: "LOCAL_INFERENCE_UNAVAILABLE", reason: "other" }))
+    assert.isTrue(isTextGenerationModelKey(" text_small "))
+    assert.isFalse(isTextGenerationModelKey("image"))
+  })

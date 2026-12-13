@@ -19,15 +19,10 @@ import { assertModelOutputComplete } from "../utils/model-errors.vibe"
 import { isPlainObject } from "../utils/type-guards.vibe"
 
 export function isUnavailableLocalModel(error: unknown): boolean {
-  return (
-    typeof error === "object"
-    && error !== null
-    && "code" in error
-    && error.code === "LOCAL_INFERENCE_UNAVAILABLE"
-    && "reason" in error
-    && (error.reason === "backend_unavailable"
-      || error.reason === "capability_unavailable")
-  )
+  if (typeof error !== "object" || error === null) return false
+  const code = "code" in error && typeof error.code === "string" ? error.code.trim().toUpperCase() : ""
+  const reason = "reason" in error && typeof error.reason === "string" ? error.reason.trim().toLowerCase() : ""
+  return code === "LOCAL_INFERENCE_UNAVAILABLE" && (reason === "backend_unavailable" || reason === "capability_unavailable")
 }
 
 export class NoModelProviderConfiguredError extends ElizaError {
@@ -55,7 +50,7 @@ const TEXT_GENERATION_MODEL_KEY_SET: ReadonlySet<string> = new Set(
 )
 
 export function isTextGenerationModelKey(modelKey: string): boolean {
-  return TEXT_GENERATION_MODEL_KEY_SET.has(modelKey)
+  return TEXT_GENERATION_MODEL_KEY_SET.has(modelKey.trim().toUpperCase())
 }
 
 export function resolveStructuredStreamFields(
