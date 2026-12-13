@@ -1,0 +1,12 @@
+// spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action"
+import { assert, it } from "@effect/vitest"
+import { matchDriveAccount } from "../src/agent/cloud.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const grants = [{ connectionId: " conn-1 ", email: null, label: "Work" }, { connectionId: "conn-2", email: null, label: "Home" }]
+    assert.strictEqual(matchDriveAccount(grants as never, "conn-1")?.label, "Work")
+    assert.strictEqual(matchDriveAccount(grants as never, " conn-2 ")?.label, "Home")
+    assert.strictEqual(matchDriveAccount(grants as never, "conn-3"), undefined)
+  })
+})

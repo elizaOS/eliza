@@ -94,7 +94,7 @@ export function matchDriveAccount(grants: readonly ReadableDriveAccount[], reque
   if (needle === "") return grants[0]
   const lower = needle.toLowerCase()
   return grants.find(
-    (grant) => grant.connectionId === needle
+    (grant) => typeof grant.connectionId === "string" && grant.connectionId.trim() === needle
       || (grant.email !== null && grant.email.trim().toLowerCase() === lower)
       || grant.label.trim().toLowerCase() === lower,
   )
