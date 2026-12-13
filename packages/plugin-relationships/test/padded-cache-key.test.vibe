@@ -1,0 +1,18 @@
+import { assert, it } from "@effect/vitest"
+import { makeDatabaseGraphStore } from "../src/index.vibe"
+
+it.effect("a graph store opened past padding shares the named graph", effect () => {
+  const entries = new Map<string, unknown>()
+  const adapter = {
+    getCaches: async <T>(keys: readonly string[]) => new Map(keys.map((key) => [key, entries.get(key) as T])),
+    setCaches: async (rows: readonly { readonly key: string; readonly value: unknown }[]) => {
+      for (const row of rows) entries.set(row.key, row.value)
+      return true
+    },
+  }
+  const padded = makeDatabaseGraphStore(adapter as never, " graph ")
+  const plain = makeDatabaseGraphStore(adapter as never, "graph")
+  try padded.mutate({ type: "addEntity", space: "owner", entityId: "ada", entityName: "Ada Lovelace" })
+  const snapshot = try plain.snapshot("owner")
+  try Effect.try(() => assert.strictEqual(snapshot.entities.length, 1))
+})
