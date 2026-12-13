@@ -161,7 +161,7 @@ export function fencePreformatted(text: string): string {
 export function capTranscriptForChat(text: string, maxChars = 1500): string {
   const bound = Number.isFinite(maxChars) ? Math.max(0, Math.floor(maxChars)) : 0
   if (text.length <= bound) return text
-  if (bound < 40) return text.slice(0, bound)
+  if (bound < 40) return Array.from(text).slice(0, bound).join("")
   maxChars = bound
   const headBudget = Math.floor(maxChars * 0.65)
   const tailBudget = maxChars - headBudget
