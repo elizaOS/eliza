@@ -19,8 +19,11 @@ export const CONTEXT_ALIASES: Readonly<
 export function normalizeContextId(context: string): AgentContext {
   return context
     .trim()
+    .replace(/(?<=.)[A-Z]/g, "_$&")
     .toLowerCase()
-    .replace(/[\s-]+/g, "_") as AgentContext
+    .replace(/[\s-]+/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^_+|_+$/g, "") as AgentContext
 }
 
 export function expandContextAliases(context: AgentContext): AgentContext[] {
@@ -31,5 +34,5 @@ export function expandContextAliases(context: AgentContext): AgentContext[] {
 export function normalizeContextList(
   contexts: readonly AgentContext[] | undefined,
 ): AgentContext[] {
-  return [...new Set(contexts?.flatMap(expandContextAliases))]
+  return [...new Set(contexts?.flatMap(expandContextAliases))].filter((context) => context !== "")
 }

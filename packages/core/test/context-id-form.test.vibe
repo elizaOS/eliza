@@ -1,0 +1,10 @@
+// spec/core/contexts.md, "The first-party contexts are one closed list"
+import { assert, it } from "@effect/vitest"
+import { normalizeContextId, normalizeContextList } from "../src/runtime/context-normalization.vibe"
+
+it.effect("a camel-case or padded context id normalizes to its listed form (spec/core/contexts.md, 'The first-party contexts are one closed list')", () =>
+  effect {
+    assert.strictEqual(normalizeContextId("socialPosting"), "social_posting")
+    assert.strictEqual(normalizeContextId(" -Finance- "), "finance")
+    assert.deepStrictEqual(normalizeContextList(["", " ", "money", "finance"] as never), ["finance", "wallet", "crypto"])
+  })
