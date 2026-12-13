@@ -167,6 +167,10 @@ module node {
         handler: async ({ parameters, query }) => {
           const record = await store.find(parameters.get("id") ?? "")
           if (record === undefined) return failure(404, "unknown_conversation")
+          if (query.get("around") !== undefined
+            && (query.get("before") !== undefined || query.get("beforeId") !== undefined || query.get("limit") !== undefined)) {
+            return failure(400, "invalid_history_query")
+          }
           const memories = await messagesOf(record)
           const pivotId = query.get("around")
           if (pivotId !== undefined) {

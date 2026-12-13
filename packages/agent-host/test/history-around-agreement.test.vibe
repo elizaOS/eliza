@@ -1,0 +1,14 @@
+// spec/agent/conversation/conversations.md, "Story: Read history a page at a time"
+import { assert, it } from "@effect/vitest"
+import { historyRoutes } from "../src/conversation/history.vibe"
+
+it.effect("an around jump combined with cursor paging is refused (spec/agent/conversation/conversations.md, 'Story: Read history a page at a time')", () =>
+  effect {
+    const runtime = { agentId: "agent-1", adapter: { getMemories: async () => [] } }
+    const store = { find: async () => ({ id: "conv-1", roomId: "room-1", title: "Chat", createdAt: 1, updatedAt: 1, seq: 1, publication: "Published" }) }
+    const route = historyRoutes(runtime as never, store as never)[1]
+    const ask = (query: Record<string, string>) => route?.handler({ parameters: new Map([["id", "conv-1"]]), query: new Map(Object.entries(query)), headers: new Map(), body: undefined, signal: new AbortController().signal } as never)
+    const mixed = try promise(async () => (await ask({ around: "m1", limit: "10" }))?.status)
+    const alone = try promise(async () => (await ask({ around: "m1" }))?.status)
+    assert.deepStrictEqual([mixed, alone], [400, 404])
+  })
