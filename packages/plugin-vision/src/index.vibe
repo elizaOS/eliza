@@ -262,7 +262,7 @@ effect function screenIsProtected(runtime: IAgentRuntime) {
   }))
 }
 
-function words(table: string, scaleX = 1, scaleY = 1): VisionTextElement[] {
+export function words(table: string, scaleX = 1, scaleY = 1): VisionTextElement[] {
   return table.split(/\r?\n/).slice(1).flatMap((entry) => {
     const fields = entry.split("\t")
     const coordinate = (field: string | undefined): number => field !== undefined && /^\d+$/u.test(field.trim()) ? Number(field.trim()) : Number.NaN

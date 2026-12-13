@@ -1,9 +1,12 @@
 // spec/vision/index.md, "VISION captures a still, reads the screen or describes a scene"
 import { assert, it } from "@effect/vitest"
-import { VisionService } from "../src/index.vibe"
+import { VisionService, words } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(typeof VisionService, "function")
+    const row = (left: string, text: string) => ["5", "1", "1", "1", "1", "1", left, "20", "30", "40", "90", text].join("\t")
+    const table = ["level\tpage\tblock\tpar\tline\tword\tleft\ttop\twidth\theight\tconf\ttext", row("10", "Hello"), row("1e3", "World"), row("10", "!!!")].join("\n")
+    assert.deepStrictEqual(words(table), [{ left: 10, top: 20, width: 30, height: 40, text: "Hello" }])
   })
 })
