@@ -1,0 +1,13 @@
+// spec/agent/deviceActions/telephony.md, "A proposed number is the owner's own, written or spoken in this message and not only inside the text to send"
+import { assert, it } from "@effect/vitest"
+import { regexMatches } from "../src/device-actions/proposal/regex-matches.vibe"
+
+it.effect("a pattern scans to its end however its flags are written (spec/agent/deviceActions/telephony.md, 'A proposed number is the owner's own, written or spoken in this message and not only inside the text to send')", () =>
+  effect {
+    assert.deepStrictEqual(regexMatches("a1 b22 c333", /\d+/).map((match) => match[0]), ["1", "22", "333"])
+    assert.deepStrictEqual(regexMatches("a1 b22 c333", /\d+/g).map((match) => match[0]), ["1", "22", "333"])
+    assert.deepStrictEqual(regexMatches("ab", /x*/).map((match) => match[0]), ["", "", ""])
+    const pattern = /\d+/
+    regexMatches("a1", pattern)
+    assert.strictEqual(pattern.lastIndex, 0)
+  })
