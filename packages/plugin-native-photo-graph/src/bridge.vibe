@@ -225,6 +225,10 @@ export effect function armManagedPhotoGraphGeofences(port: PhotoGraphPlugin = Ph
     maxRegions: effectiveCap,
     regionIds,
   }))
+  const named = reply.regionIds === undefined ? regionIds : reply.regionIds.map((regionId) => regionId.trim())
+  if (!reply.ok || named.length !== regionIds.length || regionIds.some((regionId) => !named.includes(regionId))) {
+    throw new PhotoGraphRefused({ reason: "Photo Graph did not arm the geofence regions named." })
+  }
   return { ok: reply.ok, monitoredCount: regionIds.length, regionIds }
 }
 

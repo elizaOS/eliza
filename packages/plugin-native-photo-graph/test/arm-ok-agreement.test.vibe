@@ -1,0 +1,24 @@
+import { assert, it } from "@effect/vitest"
+import { PhotoGraphRefused, armManagedPhotoGraphGeofences, photoGraphMachine } from "../src/bridge.vibe"
+
+it.effect("an arm reply that did not arm is refused", effect () => {
+  const place = (id: string) => ({
+    id, source: "screenshot", kind: "place", title: id, summary: id, url: null, placeName: id,
+    merchant: null, amountText: null, latitude: 37.76, longitude: -122.42, deadlineAt: null,
+    capturedAt: "2026-11-29T10:00:00Z",
+  })
+  let ok = false
+  const port = {
+    getSavedPlaces: async () => ({ places: [place("spot-1"), place("spot-2")] }),
+    armGeofences: async (options: { regionIds?: readonly string[] }) => ({ ok, regionIds: options.regionIds ?? [] }),
+  }
+  provide photoGraphMachine() {
+    const refused = armManagedPhotoGraphGeofences(port as never, 3) catch (error) => error instanceof PhotoGraphRefused ? "refused" : "unexpected"
+    ok = true
+    const armed = try armManagedPhotoGraphGeofences(port as never, 3)
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.strictEqual(armed.monitoredCount, 2)
+    })
+  }
+})
