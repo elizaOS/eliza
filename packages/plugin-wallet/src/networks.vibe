@@ -92,7 +92,8 @@ export function networkPlan(setting: Setting, family: WalletFamily): NetworkPlan
   const spelledChain = setting(`${prefix}_CHAIN_ID`).trim()
   const chainId = evm && /^[0-9]+$/u.test(spelledChain) ? spelledChain.replace(/^0+(?=[0-9])/u, "") : spelledChain
   if (rpc === "" || chainId === "") return undefined
-  const feeCap = setting(`${prefix}_MAX_FEE_ATOMIC`)
+  const spelledFeeCap = setting(`${prefix}_MAX_FEE_ATOMIC`).trim()
+  const feeCap = /^[0-9]+$/u.test(spelledFeeCap) ? spelledFeeCap.replace(/^0+(?=[0-9])/u, "") : spelledFeeCap
   return {
     family,
     name: familyNames[family],
