@@ -436,12 +436,12 @@ export effect function parseSystemOneResult(
           retryable: false,
         })
       }
-      if (typeof entry.score !== "number" || !Number.isFinite(entry.score)) {
+      if (typeof entry.score !== "number" || !Number.isFinite(entry.score) || entry.score < 0) {
         throw new DecisionModelFailed({
           provider,
           stage: "response",
           status: 502,
-          detail: `Score answer "${id}" missing numeric score.`,
+          detail: `Score answer "${id}" missing non-negative numeric score.`,
           retryable: false,
         })
       }

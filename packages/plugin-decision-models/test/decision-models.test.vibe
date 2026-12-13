@@ -328,6 +328,82 @@ describe("Cloudflare Workers AI Clef adapter", () => {
     const msg3 = try runAsync(() => expectRejects(() => badJsonAdapter.decide(params)))
     assert.isTrue(msg3.includes("invalid JSON"))
   })
+
+  it.live("parses live Cloudflare continuous float score answers, entropy confidence, and zero-output usage", () => effect {
+    const { fetchFn } = captureFetch(() =>
+      makeJsonResponse({
+        success: true,
+        errors: [],
+        messages: [],
+        result: {
+          model: "clef-2",
+          answers: {
+            tool_relevance: {
+              score: 3.6478,
+              confidence: 0.4336,
+              probabilities: { "0": 0.0001, "1": 0.001, "2": 0.0116, "3": 0.326, "4": 0.6613 },
+              legend: {
+                "0": "Irrelevant",
+                "1": "Weakly related",
+                "2": "Moderately relevant",
+                "3": "Strongly relevant",
+                "4": "Primary required tool",
+              },
+            },
+            model_tier: {
+              choice: "fast_small",
+              probabilities: { fast_small: 0.94, standard_large: 0.06 },
+              confidence: 0.673,
+            },
+          },
+          usage: { input_tokens: 2561 },
+        },
+      }),
+    )
+
+    const adapter = createCloudflareClefAdapter({
+      accountId: "acct_live",
+      apiToken: "cf-tok",
+      model: "clef-2",
+      baseUrl: "http://127.0.0.1:18787/client/v4",
+      fetchFn,
+    })
+
+    const result = try runAsync(() =>
+      adapter.decide({
+        state: { userMessage: "Summarize my latest Slack message" },
+        questions: {
+          tool_relevance: {
+            type: "score",
+            instructions: "Rate relevance of SLACK_READ_MESSAGES.",
+            criteria: ["Irrelevant", "Weakly related", "Moderately relevant", "Strongly relevant", "Primary required tool"],
+          },
+          model_tier: {
+            type: "choice",
+            instructions: "Choose tier.",
+            criteria: { fast_small: "Simple chat", standard_large: "Tools" },
+          },
+        },
+      }),
+    )
+
+    assert.strictEqual(result.usage.inputTokens, 2561)
+    assert.strictEqual(result.usage.outputTokens, 0)
+    const rel = result.answers.tool_relevance
+    assert.strictEqual(rel?.type, "score")
+    if (rel?.type === "score") {
+      assert.strictEqual(rel.score, 3.6478)
+      assert.strictEqual(rel.confidence, 0.4336)
+      assert.isTrue(Math.abs((rel.probabilities["3"] ?? 0) + (rel.probabilities["4"] ?? 0) - 0.9873) < 1e-6)
+    }
+    const tier = result.answers.model_tier
+    assert.strictEqual(tier?.type, "choice")
+    if (tier?.type === "choice") {
+      assert.strictEqual(tier.choice, "fast_small")
+      assert.strictEqual(tier.probabilities.fast_small, 0.94)
+      assert.strictEqual(tier.confidence, 0.673)
+    }
+  })
 })
 
 describe("TypeSafe AI Jev adapter", () => {

@@ -7,7 +7,7 @@ import {
 } from "@elizaos/core"
 import { configurePlannerProfile } from "../src/index.vibe"
 import {
-  classifyPreTurn, domainForActionName, executeToolSearchWithDecision, selectPlannerModel, shouldSuppressPhoneReadNudge,
+  classifyPreTurn, domainForActionName, evaluateScoreAnswer, executeToolSearchWithDecision, isScoreRelevant, selectPlannerModel, shouldSuppressPhoneReadNudge,
 } from "../src/conversation/decision-router.vibe"
 import { executeToolSearch } from "../src/conversation/planner-profile.vibe"
 import { deviceOwner } from "../src/device-actions/device-owner.auth.vibe"
@@ -436,4 +436,216 @@ it.live("Path E pre-turn Decision shortlisting keeps system and top-level tools 
 
   const turn2HistoryUserMsg = String(calls[2].messages.find((m) => m.role === "user" && String(m.content).includes("Slackbot"))?.content ?? "")
   assert.isFalse(turn2HistoryUserMsg.includes("Advisory pre-turn routing shortlist:"))
+})
+
+it.effect("handles live Cloudflare Clef 2 continuous float scores and low entropy confidence without false abstains", effect () => {
+  const liveClefScoreAnswer = {
+    type: "score" as const,
+    score: 3.6478,
+    confidence: 0.4336,
+    probabilities: { "0": 0.0001, "1": 0.001, "2": 0.0116, "3": 0.326, "4": 0.6613 },
+    legend: {
+      "0": "Irrelevant",
+      "1": "Weakly related",
+      "2": "Moderately relevant",
+      "3": "Strongly relevant",
+      "4": "Primary required tool",
+    },
+  }
+  const irrelevantHighEntropyConfidence = {
+    type: "score" as const,
+    score: 0.19,
+    confidence: 0.69,
+    probabilities: { "0": 0.85, "1": 0.12, "2": 0.02, "3": 0.01, "4": 0 },
+    legend: liveClefScoreAnswer.legend,
+  }
+
+  const liveEval = evaluateScoreAnswer(liveClefScoreAnswer, 5)
+  assert.strictEqual(liveEval.expectedScore, 3.6478)
+  assert.strictEqual(liveEval.maxLevel, 4)
+  assert.isTrue(Math.abs(liveEval.normalizedScore - 3.6478 / 4) < 1e-6)
+  assert.strictEqual(liveEval.highLevel, 3)
+  assert.isTrue(Math.abs(liveEval.highTailMass - 0.9873) < 1e-6)
+  assert.isTrue(Math.abs(liveEval.calibratedConfidence - 0.9873) < 1e-6)
+  assert.isTrue(isScoreRelevant(liveEval))
+
+  const noiseEval = evaluateScoreAnswer(irrelevantHighEntropyConfidence, 5)
+  assert.isFalse(isScoreRelevant(noiseEval))
+  assert.isTrue(noiseEval.highTailMass < 0.05)
+
+  const sparseEval = evaluateScoreAnswer({
+    type: "score",
+    score: 2.5,
+    confidence: 0.3,
+    probabilities: { "2": 0.5, "3": 0.5 },
+    legend: { "0": "unrelated", "1": "weak", "2": "relevant", "3": "exact" },
+  })
+  assert.strictEqual(sparseEval.maxLevel, 3)
+  assert.strictEqual(sparseEval.highLevel, 2)
+  assert.strictEqual(sparseEval.highTailMass, 1)
+  assert.isTrue(isScoreRelevant(sparseEval))
+
+  const stubAdapter = { createLogs: async () => {} } as unknown as IDatabaseAdapter
+  const runtime = try Effect.try(() => new AgentRuntime({ character: { name: "Alpha", bio: [] }, adapter: stubAdapter }))
+  runtime.registerModel(ModelType.TEXT_SMALL, async () => "small ok", "mock-small")
+  configurePlannerProfile(runtime, {
+    coreTools: ["VIEWS"],
+    decisionRouting: { timeoutMs: 250 },
+  })
+
+  const actions: Action[] = [
+    makeAction("SLACK_READ_MESSAGES", "Read recent Slack workspace messages."),
+    makeAction("SLACK_DELETE_CHANNEL", "Delete a Slack workspace channel."),
+    makeAction("NOTES_CREATE", "Create a note."),
+  ]
+
+  let scenario: "live_tool" | "live_fast_chat" | "uncertain_fast_chat" = "live_tool"
+  runtime.registerModel(ModelType.DECISION, async (_rt, rawParams): Promise<DecisionResult> => {
+    const params = rawParams as unknown as DecisionParams
+    const answers: Record<string, DecisionResult["answers"][string]> = {}
+
+    if (scenario === "live_tool") {
+      answers.turn_route = {
+        type: "choice",
+        choice: "screen_control",
+        probabilities: { screen_control: 0.91, other_app_action: 0.06, general_chat: 0.03 },
+        confidence: 0.62,
+      }
+      answers.model_tier = {
+        type: "choice",
+        choice: "standard_large",
+        probabilities: { standard_large: 0.93, fast_small: 0.07 },
+        confidence: 0.63,
+      }
+      answers.needs_app_guide = { type: "noul", noul: 0.02 }
+      answers.source_sms = { type: "noul", noul: 0.01 }
+      answers.source_slack = { type: "noul", noul: 0.96 }
+      answers.source_telegram = { type: "noul", noul: 0.01 }
+      answers.source_signal = { type: "noul", noul: 0.01 }
+      answers.source_email = { type: "noul", noul: 0.01 }
+      answers.primary_domain = {
+        type: "choice",
+        choice: "slack",
+        probabilities: { slack: 0.92, notes: 0.03, none: 0.05 },
+        confidence: 0.59,
+      }
+      answers.secondary_domain = {
+        type: "choice",
+        choice: "none",
+        probabilities: { none: 0.95, slack: 0.03, notes: 0.02 },
+        confidence: 0.68,
+      }
+      if (params.questions.target_screen_control !== undefined) {
+        answers.target_screen_control = {
+          type: "choice",
+          choice: "ctrl_0",
+          probabilities: { ctrl_0: 0.89, none: 0.08, ctrl_1: 0.03 },
+          confidence: 0.54,
+        }
+      }
+      for (const [key, question] of Object.entries(params.questions)) {
+        if (question.type !== "score") continue
+        const instructions = String(question.instructions)
+        if (instructions.includes("SLACK_READ_MESSAGES")) {
+          answers[key] = liveClefScoreAnswer
+        } else {
+          answers[key] = irrelevantHighEntropyConfidence
+        }
+      }
+    } else if (scenario === "live_fast_chat") {
+      answers.turn_route = {
+        type: "choice",
+        choice: "general_chat",
+        probabilities: { general_chat: 0.92, other_app_action: 0.05, clarify: 0.03 },
+        confidence: 0.62,
+      }
+      answers.model_tier = {
+        type: "choice",
+        choice: "fast_small",
+        probabilities: { fast_small: 0.94, standard_large: 0.06 },
+        confidence: 0.673,
+      }
+      answers.needs_app_guide = { type: "noul", noul: 0.01 }
+      answers.source_sms = { type: "noul", noul: 0.01 }
+      answers.source_slack = { type: "noul", noul: 0.01 }
+      answers.source_telegram = { type: "noul", noul: 0.01 }
+      answers.source_signal = { type: "noul", noul: 0.01 }
+      answers.source_email = { type: "noul", noul: 0.01 }
+      answers.primary_domain = { type: "choice", choice: "none", probabilities: { none: 0.97 }, confidence: 0.8 }
+      answers.secondary_domain = { type: "choice", choice: "none", probabilities: { none: 0.98 }, confidence: 0.85 }
+    } else {
+      answers.turn_route = {
+        type: "choice",
+        choice: "general_chat",
+        probabilities: { general_chat: 0.52, other_app_action: 0.48 },
+        confidence: 0.001,
+      }
+      answers.model_tier = {
+        type: "choice",
+        choice: "fast_small",
+        probabilities: { fast_small: 0.62, standard_large: 0.38 },
+        confidence: 0.042,
+      }
+      answers.needs_app_guide = { type: "noul", noul: 0.01 }
+      answers.source_sms = { type: "noul", noul: 0.01 }
+      answers.source_slack = { type: "noul", noul: 0.01 }
+      answers.source_telegram = { type: "noul", noul: 0.01 }
+      answers.source_signal = { type: "noul", noul: 0.01 }
+      answers.source_email = { type: "noul", noul: 0.01 }
+      answers.primary_domain = { type: "choice", choice: "none", probabilities: { none: 0.9 }, confidence: 0.5 }
+      answers.secondary_domain = { type: "choice", choice: "none", probabilities: { none: 0.9 }, confidence: 0.5 }
+    }
+
+    return {
+      provider: "cloudflare-workers-ai",
+      model: "@cf/cloudflare/clef-2",
+      latencyMs: 215,
+      usage: { inputTokens: 2561, outputTokens: 0 },
+      answers,
+    }
+  }, "cloudflare-workers-ai")
+
+  const slackMsg = makeMessage(runtime, "Check my latest Slack workspace message", {
+    observation: { view: "slack", revision: 1, sensitive: false },
+    screen: {
+      view: "slack",
+      revision: 1,
+      text: "Slack inbox",
+      controls: [
+        { role: "button", label: "Open thread" },
+        { role: "button", label: "Archive" },
+      ],
+      truncated: false,
+    },
+  })
+  const liveDecision = try Effect.promise(() => classifyPreTurn({
+    runtime, message: slackMsg, actions, callerRoles: ["OWNER"],
+  }))
+  assert.isDefined(liveDecision)
+  assert.strictEqual(liveDecision!.shortlistedActions[0]?.name, "SLACK_READ_MESSAGES")
+  assert.isTrue((liveDecision!.shortlistedActions[0]?.score ?? 0) > 0.9)
+  assert.isFalse(liveDecision!.shortlistedActions.some((item) => item.name === "SLACK_DELETE_CHANNEL"))
+  assert.strictEqual(liveDecision!.targetScreenControl?.label, "Open thread")
+  assert.strictEqual(liveDecision!.targetScreenControl?.confidence, 0.89)
+
+  const searchResult = try Effect.promise(() => executeToolSearchWithDecision(
+    runtime, slackMsg, actions, { query: "slack workspace", kind: "actions", limit: 3 }, ["OWNER"], false,
+  ))
+  const searchNames = ((searchResult.data?.results ?? []) as readonly { name?: string }[]).map((item) => item.name)
+  assert.deepStrictEqual(searchNames, ["SLACK_READ_MESSAGES"])
+
+  scenario = "live_fast_chat"
+  const chatMsg = makeMessage(runtime, "What is 2 plus 2?")
+  const fastDecision = try Effect.promise(() => classifyPreTurn({
+    runtime, message: chatMsg, actions, callerRoles: ["OWNER"],
+  }))
+  assert.strictEqual(fastDecision!.modelTierConfidence, 0.94)
+  assert.strictEqual(fastDecision!.turnRouteConfidence, 0.92)
+  assert.strictEqual(selectPlannerModel(runtime, fastDecision, 0, 0), ModelType.TEXT_SMALL)
+
+  scenario = "uncertain_fast_chat"
+  const uncertainDecision = try Effect.promise(() => classifyPreTurn({
+    runtime, message: chatMsg, actions, callerRoles: ["OWNER"],
+  }))
+  assert.strictEqual(selectPlannerModel(runtime, uncertainDecision, 0, 0), ModelType.TEXT_LARGE)
 })

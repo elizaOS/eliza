@@ -80,6 +80,26 @@ const MAX_DECISION_QUESTIONS = 64
 const MAX_DOMAIN_CHOICES = 250
 const MAX_CONTROL_CHOICES = 48
 const MAX_PREAMBLE_CHARS = 2_800
+const MIN_FAST_ROUTE_CONFIDENCE = 0.6
+
+const CANDIDATE_SCORE_CRITERIA: readonly string[] = [
+  "Irrelevant",
+  "Weakly related",
+  "Moderately relevant",
+  "Strongly relevant",
+  "Primary required tool",
+]
+
+export interface ScoreEvaluation {
+  readonly expectedScore: number
+  readonly maxLevel: number
+  readonly normalizedScore: number
+  readonly highLevel: number
+  readonly highTailMass: number
+  readonly moderateLevel: number
+  readonly moderateTailMass: number
+  readonly calibratedConfidence: number
+}
 
 const ALL_SOURCES: readonly DecisionMessagingSource[] = ["sms", "slack", "telegram", "signal", "email"]
 
@@ -141,20 +161,133 @@ function noulScore(answer: DecisionAnswer | undefined): number {
   return Number.isFinite(answer.noul) ? Math.max(0, Math.min(1, answer.noul)) : 0
 }
 
-function scoreNormalized(answer: DecisionAnswer | undefined): number {
-  if (answer === undefined) return 0
-  if (answer.type === "noul") return noulScore(answer)
-  if (answer.type === "score") {
-    const levels = Object.keys(answer.probabilities).length
-    if (levels <= 1) return answer.score > 0 ? 1 : 0
-    let expected = 0
-    for (const [key, prob] of Object.entries(answer.probabilities)) {
-      const numeric = Number(key)
-      if (Number.isFinite(numeric) && Number.isFinite(prob)) expected += numeric * prob
-    }
-    return Math.max(0, Math.min(1, expected / (levels - 1)))
+function clampUnit(value: number): number {
+  return Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0
+}
+
+function calibratedChoiceProbability(
+  answer: Extract<DecisionAnswer, { readonly type: "choice" }>,
+): number {
+  const chosenProb = answer.probabilities[answer.choice]
+  if (typeof chosenProb === "number" && Number.isFinite(chosenProb)) {
+    return clampUnit(chosenProb)
   }
-  return Number.isFinite(answer.confidence) ? Math.max(0, Math.min(1, answer.confidence)) : 0
+  return clampUnit(answer.confidence)
+}
+
+export function evaluateScoreAnswer(
+  answer: DecisionAnswer | undefined,
+  criteriaCount?: number,
+): ScoreEvaluation {
+  const fallbackMax = Math.max(1, (criteriaCount ?? 2) - 1)
+  if (answer === undefined) {
+    return {
+      expectedScore: 0,
+      maxLevel: fallbackMax,
+      normalizedScore: 0,
+      highLevel: Math.max(1, fallbackMax - 1),
+      highTailMass: 0,
+      moderateLevel: Math.max(1, Math.ceil(fallbackMax / 2)),
+      moderateTailMass: 0,
+      calibratedConfidence: 0,
+    }
+  }
+  if (answer.type === "noul") {
+    const prob = noulScore(answer)
+    return {
+      expectedScore: prob,
+      maxLevel: 1,
+      normalizedScore: prob,
+      highLevel: 1,
+      highTailMass: prob,
+      moderateLevel: 1,
+      moderateTailMass: prob,
+      calibratedConfidence: prob,
+    }
+  }
+  if (answer.type === "choice") {
+    const prob = calibratedChoiceProbability(answer)
+    return {
+      expectedScore: prob,
+      maxLevel: 1,
+      normalizedScore: prob,
+      highLevel: 1,
+      highTailMass: prob,
+      moderateLevel: 1,
+      moderateTailMass: prob,
+      calibratedConfidence: prob,
+    }
+  }
+
+  let maxLevel = criteriaCount !== undefined && criteriaCount >= 2 ? criteriaCount - 1 : 0
+  const probEntries: Array<{ readonly level: number; readonly prob: number }> = []
+  let totalProb = 0
+  let probExpected = 0
+  for (const [key, prob] of Object.entries(answer.probabilities)) {
+    const level = Number(key)
+    if (Number.isFinite(level) && level >= 0) {
+      if (level > maxLevel) maxLevel = level
+      if (Number.isFinite(prob) && prob >= 0) {
+        probEntries.push({ level, prob })
+        totalProb += prob
+        probExpected += level * prob
+      }
+    }
+  }
+  for (const key of Object.keys(answer.legend)) {
+    const level = Number(key)
+    if (Number.isFinite(level) && level >= 0 && level > maxLevel) maxLevel = level
+  }
+  if (maxLevel < 1) {
+    maxLevel = Math.max(1, Number.isFinite(answer.score) && answer.score > 0 ? Math.ceil(answer.score) : 1)
+  }
+
+  const expectedScore = Number.isFinite(answer.score) && answer.score >= 0
+    ? Math.min(maxLevel, answer.score)
+    : probEntries.length > 0
+      ? Math.max(0, Math.min(maxLevel, probExpected))
+      : 0
+  const normalizedScore = clampUnit(expectedScore / maxLevel)
+  const highLevel = Math.max(1, maxLevel - 1)
+  const moderateLevel = Math.max(1, Math.ceil(maxLevel / 2))
+
+  let highTailMass = normalizedScore
+  let moderateTailMass = normalizedScore
+  if (probEntries.length > 0 && totalProb > 0) {
+    let rawHigh = 0
+    let rawModerate = 0
+    for (const entry of probEntries) {
+      if (entry.level >= highLevel) rawHigh += entry.prob
+      if (entry.level >= moderateLevel) rawModerate += entry.prob
+    }
+    highTailMass = clampUnit(rawHigh)
+    moderateTailMass = clampUnit(rawModerate)
+  }
+
+  return {
+    expectedScore,
+    maxLevel,
+    normalizedScore,
+    highLevel,
+    highTailMass,
+    moderateLevel,
+    moderateTailMass,
+    calibratedConfidence: probEntries.length > 0 && totalProb > 0 ? highTailMass : normalizedScore,
+  }
+}
+
+export function isScoreRelevant(evaluation: ScoreEvaluation): boolean {
+  return evaluation.normalizedScore >= 0.45
+    || evaluation.highTailMass >= 0.5
+    || (evaluation.normalizedScore >= 0.35 && evaluation.moderateTailMass >= 0.6)
+}
+
+function isClearlyIrrelevant(evaluation: ScoreEvaluation): boolean {
+  return evaluation.normalizedScore < 0.25 && evaluation.highTailMass < 0.15 && evaluation.moderateTailMass < 0.25
+}
+
+function rankScoreOf(evaluation: ScoreEvaluation): number {
+  return clampUnit(evaluation.normalizedScore * 0.65 + evaluation.highTailMass * 0.35)
 }
 
 function choiceAnswer<T extends string>(
@@ -163,8 +296,11 @@ function choiceAnswer<T extends string>(
   fallback: T,
 ): { readonly choice: T; readonly confidence: number; readonly probabilities: Readonly<Record<string, number>> } {
   if (answer?.type === "choice" && allowed.includes(answer.choice as T)) {
-    const confidence = Number.isFinite(answer.confidence) ? Math.max(0, Math.min(1, answer.confidence)) : 0
-    return { choice: answer.choice as T, confidence, probabilities: answer.probabilities }
+    return {
+      choice: answer.choice as T,
+      confidence: calibratedChoiceProbability(answer),
+      probabilities: answer.probabilities,
+    }
   }
   return { choice: fallback, confidence: 0, probabilities: {} }
 }
@@ -464,7 +600,7 @@ export async function classifyPreTurn(input: {
     questions[key] = {
       type: "score",
       instructions: `Relevance of ${candidate.label} (${candidate.summary}) to fulfilling userMessage.`,
-      criteria: ["unrelated", "weak", "relevant", "exact"],
+      criteria: CANDIDATE_SCORE_CRITERIA,
     }
   }
 
@@ -510,21 +646,31 @@ export async function classifyPreTurn(input: {
     }
   }
 
-  const candidateScores = new Map<string, number>()
+  const candidateEvals = new Map<string, ScoreEvaluation>()
   for (const [key, candidate] of candidateQuestionKeys) {
-    candidateScores.set(candidate.id, scoreNormalized(answers[key]))
+    const answer = answers[key]
+    if (answer !== undefined) {
+      candidateEvals.set(candidate.id, evaluateScoreAnswer(answer, CANDIDATE_SCORE_CRITERIA.length))
+    }
   }
   const scoredPool = [...deferredActions, ...availableDeviceOps]
     .map((candidate) => {
       const domain = domainForActionName(candidate.label)
-      const directScore = candidateScores.get(candidate.id) ?? 0
-      const domainBoost = selectedDomains.includes(domain) ? (domainScores[domain] ?? 0) * 0.6 : 0
-      const lexicalBoost = candidate.lexicalScore > 0 ? Math.min(0.25, candidate.lexicalScore / 20) : 0
+      const evalResult = candidateEvals.get(candidate.id)
+      const explicitlyIrrelevant = evalResult !== undefined && isClearlyIrrelevant(evalResult)
+      const directScore = evalResult !== undefined && isScoreRelevant(evalResult) ? rankScoreOf(evalResult) : 0
+      const domainBoost = !explicitlyIrrelevant && selectedDomains.includes(domain) ? (domainScores[domain] ?? 0) * 0.6 : 0
+      const lexicalBoost = !explicitlyIrrelevant && candidate.lexicalScore > 0 ? Math.min(0.25, candidate.lexicalScore / 20) : 0
       const combined = Math.max(directScore, domainBoost + lexicalBoost)
-      return { candidate, domain, combined }
+      return { candidate, domain, combined, evalResult }
     })
     .filter(({ combined }) => combined >= 0.35)
-    .sort((left, right) => right.combined - left.combined)
+    .sort((left, right) =>
+      (right.combined - left.combined)
+      || ((right.evalResult?.expectedScore ?? 0) - (left.evalResult?.expectedScore ?? 0))
+      || ((right.evalResult?.highTailMass ?? 0) - (left.evalResult?.highTailMass ?? 0))
+      || (right.candidate.lexicalScore - left.candidate.lexicalScore),
+    )
     .slice(0, shortlistLimit)
 
   const shortlistedActions: DecisionShortlistAction[] = []
@@ -639,7 +785,7 @@ export async function executeToolSearchWithDecision(
     questions[key] = {
       type: "score",
       instructions: `How relevant is ${candidate.kind} ${candidate.label} (${candidate.summary}) to the tool search query?`,
-      criteria: ["unrelated", "weak", "relevant", "exact"],
+      criteria: CANDIDATE_SCORE_CRITERIA,
     }
   }
 
@@ -664,12 +810,27 @@ export async function executeToolSearchWithDecision(
   }
 
   const reranked = [...keyMap.entries()]
-    .map(([key, candidate]) => ({
-      candidate,
-      decisionScore: scoreNormalized(call.result?.answers[key]),
-    }))
-    .filter(({ decisionScore, candidate }) => decisionScore >= 0.35 || candidate.lexicalScore >= 4)
-    .sort((left, right) => (right.decisionScore - left.decisionScore) || (right.candidate.lexicalScore - left.candidate.lexicalScore))
+    .map(([key, candidate]) => {
+      const answer = call.result?.answers[key]
+      const evaluation = evaluateScoreAnswer(answer, CANDIDATE_SCORE_CRITERIA.length)
+      return {
+        candidate,
+        hasAnswer: answer !== undefined,
+        evaluation,
+        decisionScore: isScoreRelevant(evaluation) ? rankScoreOf(evaluation) : 0,
+      }
+    })
+    .filter(({ hasAnswer, evaluation, candidate }) =>
+      isScoreRelevant(evaluation)
+      || (!hasAnswer && candidate.lexicalScore >= 4)
+      || (hasAnswer && !isClearlyIrrelevant(evaluation) && candidate.lexicalScore >= 4),
+    )
+    .sort((left, right) =>
+      (right.decisionScore - left.decisionScore)
+      || (right.evaluation.expectedScore - left.evaluation.expectedScore)
+      || (right.evaluation.highTailMass - left.evaluation.highTailMass)
+      || (right.candidate.lexicalScore - left.candidate.lexicalScore),
+    )
     .slice(0, limit)
     .map(({ candidate }) => candidate.entry)
 
@@ -693,7 +854,10 @@ export function selectPlannerModel(
   const profile = plannerProfileOf(runtime)
   const minConfidence = profile.decisionRouting?.fastTierConfidence ?? DEFAULT_FAST_TIER_CONFIDENCE
   const safeFastRoute = decision.turnRoute === "general_chat" || decision.turnRoute === "answer_from_screen"
-  if (decision.modelTier === "fast_small" && decision.modelTierConfidence >= minConfidence && safeFastRoute
+  if (decision.modelTier === "fast_small"
+    && decision.modelTierConfidence >= minConfidence
+    && decision.turnRouteConfidence >= MIN_FAST_ROUTE_CONFIDENCE
+    && safeFastRoute
     && typeof runtime.getModel === "function" && runtime.getModel(ModelType.TEXT_SMALL) !== undefined) {
     return ModelType.TEXT_SMALL
   }

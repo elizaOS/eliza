@@ -62,7 +62,10 @@ export function resolveCloudflareClefOptions(runtime?: IAgentRuntime): Cloudflar
   const apiToken = readRuntimeOrEnvString(runtime, "CLOUDFLARE_API_TOKEN") || readRuntimeOrEnvString(runtime, "CLOUDFLARE_AUTH_TOKEN")
   if (accountId === "" || apiToken === "") return undefined
   const model = readRuntimeOrEnvString(runtime, "CLOUDFLARE_CLEF_MODEL") || DEFAULT_CLOUDFLARE_CLEF_MODEL
-  const baseUrl = readRuntimeOrEnvString(runtime, "CLOUDFLARE_AI_BASE_URL") || DEFAULT_CLOUDFLARE_AI_BASE_URL
+  const baseUrl = readRuntimeOrEnvString(runtime, "CLOUDFLARE_AI_BASE_URL")
+    || readRuntimeOrEnvString(runtime, "CLOUDFLARE_AI_GATEWAY_URL")
+    || readRuntimeOrEnvString(runtime, "CLOUDFLARE_API_BASE_URL")
+    || DEFAULT_CLOUDFLARE_AI_BASE_URL
   return { accountId, apiToken, model, baseUrl }
 }
 
