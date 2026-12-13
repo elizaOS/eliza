@@ -2,8 +2,15 @@
 import { assert, it } from "@effect/vitest"
 import { AttachmentManager } from "../src/attachments.vibe"
 
-it.effect("regression", effect () => {
-  try Effect.try(() => {
-    assert.strictEqual(typeof AttachmentManager, "function")
-  })
+it("the same attachment id at two addresses returns each address's media and a non-finite size is refused (spec/discord/index.md, 'Outbound payload limits enforce message length and attachment bounds')", async () => {
+  const manager = new AttachmentManager({} as never)
+  const base = { id: "att-1", name: "file.bin", contentType: "application/octet-stream", size: 10 }
+  const first = await manager.processAttachment({ ...base, url: "https://cdn.discordapp.com/attachments/1/2/first.bin" } as never)
+  const second = await manager.processAttachment({ ...base, url: "https://cdn.discordapp.com/attachments/1/2/second.bin" } as never)
+  assert.strictEqual(first?.url, "https://cdn.discordapp.com/attachments/1/2/first.bin")
+  assert.strictEqual(second?.url, "https://cdn.discordapp.com/attachments/1/2/second.bin")
+  const nan = await manager.processAttachment({ ...base, id: "att-2", url: "https://cdn.discordapp.com/attachments/1/2/third.bin", size: Number.NaN } as never)
+  const negative = await manager.processAttachment({ ...base, id: "att-3", url: "https://cdn.discordapp.com/attachments/1/2/fourth.bin", size: -1 } as never)
+  assert.strictEqual(nan, null)
+  assert.strictEqual(negative, null)
 })
