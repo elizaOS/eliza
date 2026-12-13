@@ -1,0 +1,10 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import { extractErrorBodyMessage } from "../src/errors.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(extractErrorBodyMessage('{"detail":"quota exceeded"}'), "quota exceeded")
+    assert.strictEqual(extractErrorBodyMessage('{"error":{"detail":"slow down"}}'), "slow down")
+  })
+})
