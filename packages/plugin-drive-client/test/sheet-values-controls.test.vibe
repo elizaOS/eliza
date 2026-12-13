@@ -6,7 +6,9 @@ it.effect("each sheet cell stays in its own row and column", effect () => {
   const text = formatSheetValuesAsText({ range: "Sheet1!A1:B1", values: [["a\tb\nc", "d"]] } as never)
   const nel = formatSheetValuesAsText({ range: "Sheet1!A1:B1", values: [["a\u0085b", "d"]] } as never)
   try Effect.try(() => {
-    assert.strictEqual(text, "Range: Sheet1!A1:B1\na b c\td")
-    assert.strictEqual(nel, "Range: Sheet1!A1:B1\na b\td")
+    assert.strictEqual(text, "Range: Sheet1!A1:B1\na\\tb\\nc\td")
+    assert.strictEqual(nel, "Range: Sheet1!A1:B1\na\\u0085b\td")
+    const spaced = formatSheetValuesAsText({ range: "Sheet1!A1:B1", values: [["a  b", "d"]] } as never)
+    assert.strictEqual(spaced, "Range: Sheet1!A1:B1\na  b\td")
   })
 })

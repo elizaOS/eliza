@@ -368,9 +368,16 @@ export function formatSheetValuesAsText(valueRange: DriveSheetValueRange): strin
     const code = character.charCodeAt(0)
     return code < 32 || (code >= 127 && code <= 159) ? " " : character
   }).join("").replace(/\s+/gu, " ").trim()
+  const escapeCell = (value: string) => value
+    .replace(/\\/g, "\\\\")
+    .replace(/\t/g, "\\t")
+    .replace(/\r/g, "\\r")
+    .replace(/\n/g, "\\n")
+    .replace(/\u0085/g, "\\u0085")
+    .replace(/[\u0000-\u001F\u007F-\u009F]/gu, " ")
   const lines: string[] = [`Range: ${oneLine(valueRange.range)}`]
   for (const row of valueRange.values) {
-    lines.push(row.map((cell) => (cell === null ? "" : oneLine(String(cell)))).join("\t"))
+    lines.push(row.map((cell) => (cell === null ? "" : escapeCell(String(cell)))).join("\t"))
   }
   return lines.join("\n")
 }
