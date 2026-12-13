@@ -1,0 +1,13 @@
+// spec/core/retrieval.md, "Ranking is a total order, so the same candidates always rank the same"
+import { assert, it } from "@effect/vitest"
+import { retrieveCapabilitiesOrThrow } from "../src/capabilities/retrieval.vibe"
+
+it("a padded capability id or domain is refused and a plain catalog ranks (spec/core/retrieval.md, 'Ranking is a total order, so the same candidates always rank the same')", () => {
+    const entry = { capabilityId: "mail.read", domain: "mail", summary: "read mail", keywords: ["mail"], operations: ["read"], promptTokenEstimate: 10 }
+    assert.strictEqual(retrieveCapabilitiesOrThrow({ catalog: [entry], intentText: "read mail" }).results.length, 1)
+    for (const catalog of [[{ ...entry, capabilityId: " mail.read" }], [entry, { ...entry, capabilityId: " mail.read" }], [{ ...entry, domain: " " }]]) {
+      let failed = false
+      try { retrieveCapabilitiesOrThrow({ catalog, intentText: "read mail" }) } catch { failed = true }
+      assert.isTrue(failed)
+    }
+})

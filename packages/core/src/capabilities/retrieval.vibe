@@ -72,8 +72,11 @@ function invalidRetrievalInput(message: string, context: Record<string, unknown>
 effect function validateCatalog(catalog: readonly CapabilityCatalogEntry[]): void!ElizaError {
   const seen = new Set<string>()
   for (const entry of catalog) {
-    if (entry.capabilityId.trim().length === 0) {
+    if (entry.capabilityId.trim().length === 0 || entry.capabilityId.trim() !== entry.capabilityId || /[\u0000-\u001f\u007f]/.test(entry.capabilityId)) {
       throw invalidRetrievalInput("Capability catalog entry has an empty capabilityId.", {})
+    }
+    if (entry.domain.trim().length === 0 || entry.domain.trim() !== entry.domain) {
+      throw invalidRetrievalInput("Capability catalog entry has an empty domain.", { capabilityId: entry.capabilityId })
     }
     if (seen.has(entry.capabilityId)) {
       throw invalidRetrievalInput("Capability catalog contains a duplicate capabilityId.", {
