@@ -1,0 +1,20 @@
+import { assert, it } from "@effect/vitest"
+import { observeWakeWord, type SwabbleWakeWordEvent, type WakeLease } from "../src/index.vibe"
+
+it.effect("a wake report with no transcript is dropped, a heard one is forwarded", effect () => {
+  const lease: WakeLease = { leaseId: "listener-1", enabled: true, microphoneGranted: true, ownerEnabled: true }
+  const seen: SwabbleWakeWordEvent[] = []
+  let handler: ((event: SwabbleWakeWordEvent) => void) | undefined
+  const port = {
+    addListener: async (_name: string, listener: (event: SwabbleWakeWordEvent) => void) => {
+      handler = listener
+      return { remove: async () => {} }
+    },
+  }
+  try scoped(effect {
+    try observeWakeWord(() => lease, (event) => { seen.push(event) }, port as never)
+    handler?.({ wakeWord: "hey eliza", command: "play music", transcript: "   ", postGap: 0.2 })
+    handler?.({ wakeWord: "hey eliza", command: "play music", transcript: "hey eliza play music", postGap: 0.2 })
+  })
+  try Effect.try(() => assert.deepStrictEqual(seen.map((event) => event.command), ["play music"]))
+})
