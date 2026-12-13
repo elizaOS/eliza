@@ -1,9 +1,13 @@
 // spec/maps/screen/index.md, "The agent may reroute the guidance the owner started, from a fix that can guide when the reroute is sent, or stop it"
 import { assert, it } from "@effect/vitest"
-import { mapsScreenRelay } from "../src/screen/relay.vibe"
+import { rerouteFix } from "../src/screen/relay.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof mapsScreenRelay, "function")
+    assert.deepStrictEqual(rerouteFix({ taken: 900, accuracy: 10, approximate: false }, 1000), { precise: true, ageMs: 100, accuracy: 10 })
+    assert.strictEqual(rerouteFix({ taken: 1100, accuracy: 10, approximate: false }, 1000).precise, false)
+    assert.strictEqual(rerouteFix({ taken: 900, accuracy: 1000000000, approximate: false }, 1000).precise, false)
+    assert.strictEqual(rerouteFix({ taken: 900, accuracy: Number.NaN, approximate: false }, 1000).precise, false)
+    assert.deepStrictEqual(rerouteFix(undefined, 1000), { precise: false, ageMs: 0, accuracy: 0 })
   })
 })
