@@ -1,0 +1,9 @@
+// spec/agent/conversation/planning.md, "A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort"
+import { assert, it } from "@effect/vitest"
+import { ungroundedTimeReply } from "../src/conversation/clock.vibe"
+
+it("an impossible stated clock is not read as a time and a wrong possible clock is asked for again (spec/agent/conversation/planning.md, 'A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort')", () => {
+    const clock = { instant: Date.UTC(2026, 0, 15, 12, 0), zone: "UTC", reading: "Thursday, January 15, 2026 at 12:00 PM UTC", line: "" }
+    assert.strictEqual(ungroundedTimeReply("It's 13:99 PM.", "what time is it?", clock), undefined)
+    assert.isTrue(ungroundedTimeReply("It's 3:30 PM.", "what time is it?", clock) !== undefined)
+})
