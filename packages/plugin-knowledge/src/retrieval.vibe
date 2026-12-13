@@ -35,7 +35,9 @@ export function tokenizeText(text: string): string[] {
   return matches === null ? [] : [...matches]
 }
 
-export function chunkText(docId: string, text: string, options?: ChunkingOptions): KnowledgeChunk[] {
+export function chunkText(rawDocId: string, text: string, options?: ChunkingOptions): KnowledgeChunk[] {
+  const docId = rawDocId.trim()
+  if (docId === "") return []
   const normalized = text.replace(/\r\n/gu, "\n").trim()
   if (normalized === "") return []
   const maxChars = Math.max(64, Math.floor(options?.maxChars ?? 600))

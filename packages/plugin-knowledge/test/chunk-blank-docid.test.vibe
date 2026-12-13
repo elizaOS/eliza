@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { chunkText } from "../src/retrieval.vibe"
+
+it.effect("a document naming nothing chunks into nothing", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(chunkText("   ", "some indexed words here"), [])
+    assert.deepStrictEqual(chunkText(" doc-1 ", "some indexed words here").map((chunk) => chunk.chunkId), ["doc-1#0"])
+  })
+})
