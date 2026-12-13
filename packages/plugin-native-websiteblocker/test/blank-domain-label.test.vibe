@@ -1,0 +1,15 @@
+// spec/nativeWebsiteblocker/index.md, "Story: See which websites my device is actually blocking"
+import { assert, it } from "@effect/vitest"
+import { classifyDomainRelation, visibleId, visibleText } from "../src/index.vibe"
+
+it.effect('blank-rendering text reads as unset (spec/nativeWebsiteblocker/index.md, "Story: See which websites my device is actually blocking")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(visibleText("\u200b"), undefined)
+    assert.strictEqual(visibleText("\u1160"), undefined)
+    assert.strictEqual(visibleText("\u0600"), undefined)
+    assert.strictEqual(visibleText(" visible "), "visible")
+    assert.strictEqual(visibleId("example\u200b.com"), "example.com")
+    assert.strictEqual(classifyDomainRelation("\u1160.com", "com"), "DomainUnrelated")
+    assert.strictEqual(classifyDomainRelation("example.com", "example.com"), "SameDomain")
+  })
+})
