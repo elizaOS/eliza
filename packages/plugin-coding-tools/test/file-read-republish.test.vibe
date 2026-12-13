@@ -1,0 +1,10 @@
+// spec/codingTools/fileSession.md, "Reading a file records its current revision and binds a resumable reference"
+import { assert, it } from "@effect/vitest"
+import { publishFileReadReference, resolveFileReadReference } from "../src/lib/artifacts.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const token = publishFileReadReference({ conversationId: "c1", filePath: "/tmp/a.txt", revision: "r1" })
+    assert.strictEqual(resolveFileReadReference({ conversationId: "c1", token })?.filePath, "/tmp/a.txt")
+  })
+})
