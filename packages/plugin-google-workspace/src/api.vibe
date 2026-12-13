@@ -117,7 +117,7 @@ export effect function queryWorkspace(
   )
 }
 
-function pathSegment(value: string): string {
+export function pathSegment(value: string): string {
   const trimmed = value.trim()
   return trimmed === "." || trimmed === ".." ? trimmed.replaceAll(".", "%2E") : encodeURIComponent(trimmed)
 }
