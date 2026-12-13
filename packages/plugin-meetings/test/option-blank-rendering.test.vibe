@@ -1,0 +1,9 @@
+// spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"
+import { assert, it } from "@effect/vitest"
+import { optionString } from "../src/actions.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(optionString({ meetingUrl: "\u200b" }, "meetingUrl"), null)
+  })
+})
