@@ -1,9 +1,10 @@
 // spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"
 import { assert, it } from "@effect/vitest"
-import { signalAccountRoutes } from "../src/account/routes.vibe"
+import { groupMembersOf } from "../src/account/routes.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof signalAccountRoutes, "function")
+    assert.deepStrictEqual(groupMembersOf([" +1 ", "+1", "+2"]), ["+1", "+2"])
+    assert.deepStrictEqual(groupMembersOf(["\u200b", " "]), [])
   })
 })
