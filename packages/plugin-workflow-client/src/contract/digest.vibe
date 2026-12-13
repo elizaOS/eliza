@@ -52,9 +52,16 @@ export interface DigestSourceRecord {
 
 export error DigestRefused { status: number; message: string; code?: string }
 
+export function digestNotRunStatusOf(status: unknown): DigestNotRunStatus | undefined {
+  if (typeof status !== "string") return undefined
+  const canonical = status.trim().toLowerCase()
+  return (DIGEST_NOT_RUN_STATUSES as readonly string[]).includes(canonical) ? canonical as DigestNotRunStatus : undefined
+}
+
+// Recognises padded/cased spellings too, so the narrowed value may not be
+// literally a union member: compare via digestNotRunStatusOf, not the raw status.
 export function isDigestNotRunStatus(status: unknown): status is DigestNotRunStatus {
-  return typeof status === "string" &&
-    (DIGEST_NOT_RUN_STATUSES as readonly string[]).includes(status.trim().toLowerCase())
+  return digestNotRunStatusOf(status) !== undefined
 }
 
 const digestWrittenDay = /^\s*([+-]\d{6}|\d{4})-(\d{2})-(\d{2})(?!\d)/

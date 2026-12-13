@@ -1,6 +1,6 @@
 // spec/workflow/hostedDigest.md, "Source freshness and newer results determine whether a retry offer is visible"
 import { assert, it } from "@effect/vitest"
-import { isDigestNotRunStatus } from "../src/contract/digest.vibe"
+import { digestNotRunStatusOf, isDigestNotRunStatus } from "../src/contract/digest.vibe"
 
 it.effect("a digest not-run status reads past case and padding", effect () => {
   try Effect.try(() => {
@@ -8,5 +8,8 @@ it.effect("a digest not-run status reads past case and padding", effect () => {
     assert.strictEqual(isDigestNotRunStatus("OVERLAP"), true)
     assert.strictEqual(isDigestNotRunStatus("done"), false)
     assert.strictEqual(isDigestNotRunStatus(undefined), false)
+    assert.strictEqual(digestNotRunStatusOf(" Missed "), "missed")
+    assert.strictEqual(digestNotRunStatusOf("OVERLAP"), "overlap")
+    assert.strictEqual(digestNotRunStatusOf("done"), undefined)
   })
 })
