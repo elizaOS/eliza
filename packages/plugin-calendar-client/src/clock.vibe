@@ -83,8 +83,9 @@ export function buildUtcDateFromLocalParts(timeZone: string, parts: ZonedDatePar
 }
 
 export function addDaysToLocalDate(date: LocalDate, days: number): LocalDate {
+  const wholeDays = Number.isFinite(days) ? Math.floor(days) : 0
   const moved = new Date(0)
-  moved.setUTCFullYear(date.year, date.month - 1, date.day + days)
+  moved.setUTCFullYear(date.year, date.month - 1, date.day + wholeDays)
   moved.setUTCHours(12, 0, 0, 0)
   return { year: moved.getUTCFullYear(), month: moved.getUTCMonth() + 1, day: moved.getUTCDate() }
 }
