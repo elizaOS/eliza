@@ -75,6 +75,14 @@ export function visibleText(value: string | undefined): string | undefined {
   return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
 }
 
+export function briefWrittenText(said: string): string | undefined {
+  return visibleText(said)
+}
+
+export function briefEventLocation(location: string | undefined): string | undefined {
+  return visibleText(location)
+}
+
 effect function briefFacts(kind: BriefKind, covers: BriefPeriod, now: number, zone: string) {
   const { from, until, startAt, endAt } = try daysOf(covers, now, zone)
   const todayStart = (try daysOf("PeriodToday", now, zone)).startAt
@@ -87,7 +95,7 @@ effect function briefFacts(kind: BriefKind, covers: BriefPeriod, now: number, zo
   const remindersDone = remindersDoneSince(todayStart) catch () => undefined
   const timeOf = (at: number) => wallText(at, zone)
   const eventLine = (event: CalendarEventFacts) =>
-    `- ${event.title}, ${calendarTime(event, zone)}${visibleText(event.location) === undefined ? "" : `, at ${visibleText(event.location)}`}`
+    `- ${event.title}, ${calendarTime(event, zone)}${briefEventLocation(event.location) === undefined ? "" : `, at ${briefEventLocation(event.location)}`}`
   const active = goals?.filter(({ goal }) => goal.status === "GoalActive")
   const habits = routines?.filter((routine) => routine.status === "active" && !routine.muted)
   const sections: Readonly<Record<Section, string>> = {
@@ -129,7 +137,7 @@ export effect function composeBrief(action: unknown, period: unknown) {
     "A section that could not be read was not checked: say so in one short clause and tell the rest. Do not mention sections that are not given.",
   ].join("\n")
   const data = { kind: kindWords[kind], period: periodWords[covers], zone }
-  const written = visibleText((try Model).complete(system, facts.join("\n\n")) catch () => "") ?? ""
+  const written = briefWrittenText((try Model).complete(system, facts.join("\n\n")) catch () => "") ?? ""
   if (written === "") return { success: false, text: "The brief could not be written because no model answered.", data: { ...data, outcome: "BRIEF_MODEL_UNAVAILABLE" } } satisfies ActionResult
   return { success: true, text: written, userFacingText: written, verifiedUserFacing: true, data } satisfies ActionResult
 }

@@ -1,6 +1,6 @@
 // spec/assistant/checkin.md, "Story: Brief me on my morning, evening or week when I ask"
 import { assert, it } from "@effect/vitest"
-import { visibleText } from "../src/brief.vibe"
+import { briefEventLocation, briefWrittenText, visibleText } from "../src/brief.vibe"
 
 it.effect('blank-rendering text reads as unset (spec/assistant/checkin.md, "Story: Brief me on my morning, evening or week when I ask")', effect () => {
   try Effect.try(() => {
@@ -8,5 +8,10 @@ it.effect('blank-rendering text reads as unset (spec/assistant/checkin.md, "Stor
     assert.strictEqual(visibleText("\u1160"), undefined)
     assert.strictEqual(visibleText("\u0600"), undefined)
     assert.strictEqual(visibleText(" visible "), "visible")
+    assert.strictEqual(briefWrittenText("\u200b"), undefined)
+    assert.strictEqual(briefWrittenText("\u1160"), undefined)
+    assert.strictEqual(briefWrittenText(" A quiet day. "), "A quiet day.")
+    assert.strictEqual(briefEventLocation("\u0600"), undefined)
+    assert.strictEqual(briefEventLocation(" Library "), "Library")
   })
 })
