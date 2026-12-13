@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { selectGeofenceCandidates } from "../src/bridge.vibe"
+
+it.effect("only places at real coordinates are geofence candidates", effect () => {
+  const selected = selectGeofenceCandidates([
+    { id: "nowhere", latitude: 91, longitude: 181 },
+    { id: "nan-place", latitude: Number.NaN, longitude: 0 },
+    { id: "ferry", latitude: 37.7955, longitude: -122.3937 },
+  ] as never)
+  try Effect.try(() => assert.deepStrictEqual(selected.map((place) => place.id), ["ferry"]))
+})
