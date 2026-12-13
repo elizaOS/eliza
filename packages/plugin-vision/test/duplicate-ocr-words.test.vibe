@@ -1,0 +1,13 @@
+// spec/vision/index.md, "Returning a grounded screen description excludes unrequested images"
+import { assert, it } from "@effect/vitest"
+import { words } from "../src/index.vibe"
+
+it('List each OCR word once however often the table repeats it (spec/vision/index.md, Returning a grounded screen description)', () => {
+  const header = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"
+  const hello = "5\t1\t1\t1\t1\t1\t10\t20\t30\t12\t95\thello"
+  const world = "5\t1\t1\t1\t1\t2\t50\t20\t30\t12\t95\tworld"
+  assert.deepStrictEqual(words([header, hello, hello, world].join("\n")), [
+    { left: 10, top: 20, width: 30, height: 12, text: "hello" },
+    { left: 50, top: 20, width: 30, height: 12, text: "world" },
+  ])
+})

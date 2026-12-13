@@ -262,7 +262,8 @@ effect function screenIsProtected(runtime: IAgentRuntime) {
   }))
 }
 
-function words(table: string, scaleX = 1, scaleY = 1): VisionTextElement[] {
+export function words(table: string, scaleX = 1, scaleY = 1): VisionTextElement[] {
+  const seen = new Set<string>()
   return table.split(/\r?\n/).slice(1).flatMap((entry) => {
     const fields = entry.split("\t")
     const [level, left, top, width, height, text] = [fields[0], Number(fields[6]), Number(fields[7]), Number(fields[8]), Number(fields[9]), fields.slice(11).join("\t").trim()]
@@ -270,7 +271,11 @@ function words(table: string, scaleX = 1, scaleY = 1): VisionTextElement[] {
     if (typeof left !== "number" || typeof top !== "number" || typeof width !== "number" || typeof height !== "number") return []
     const scaledLeft = Math.round(left * scaleX)
     const scaledTop = Math.round(top * scaleY)
-    return [{ left: scaledLeft, top: scaledTop, width: Math.round((left + width) * scaleX) - scaledLeft, height: Math.round((top + height) * scaleY) - scaledTop, text }]
+    const word = { left: scaledLeft, top: scaledTop, width: Math.round((left + width) * scaleX) - scaledLeft, height: Math.round((top + height) * scaleY) - scaledTop, text }
+    const key = JSON.stringify([word.left, word.top, word.width, word.height, word.text])
+    if (seen.has(key)) return []
+    seen.add(key)
+    return [word]
   })
 }
 
