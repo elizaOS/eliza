@@ -124,8 +124,17 @@ module node {
     replace(fullText: string, provisional: boolean): boolean { return this.#send({ type: "replaceText", units: unitsOf(fullText), provisional }) }
     restart(fullText: string, provisional: boolean): boolean { return this.#send({ type: "restartText", units: unitsOf(fullText), provisional }) }
     acknowledge(text: string): boolean { return this.#send({ type: "acknowledge", units: unitsOf(text) }) }
-    progress(progress: Progress): boolean { return this.#send({ type: "showProgress", progress }) }
-    steps(shownSteps: readonly ShownStep[]): boolean { return this.#send({ type: "showSteps", shownSteps: [...shownSteps] }) }
+    progress(progress: Progress): boolean {
+      const named = (value: string) => value.trim() !== ""
+      if (progress.tag === "Activity" && !named(progress.activity)) return false
+      if (progress.tag === "ToolUse" && (!named(progress.name) || !named(progress.label))) return false
+      if (progress.tag === "Steps" && !stepsAgree(progress.steps)) return false
+      return this.#send({ type: "showProgress", progress })
+    }
+    steps(shownSteps: readonly ShownStep[]): boolean {
+      if (!stepsAgree(shownSteps)) return false
+      return this.#send({ type: "showSteps", shownSteps: [...shownSteps] })
+    }
 
     ready(fullText: string, actionResults: readonly ActionResultFrame[]): boolean {
       const event: Event = { type: "announceReply", units: unitsOf(fullText), results: actionResults.length }
@@ -144,6 +153,11 @@ module node {
     }
 
     leave(): boolean { return this.#send({ type: "clientLeft" }) }
+  }
+
+  function stepsAgree(steps: readonly { readonly name: string; readonly label: string }[]): boolean {
+    const names = steps.map(({ name }) => name)
+    return steps.every(({ name, label }) => name.trim() !== "" && label.trim() !== "") && new Set(names).size === names.length
   }
 
   type StepStatus = "running" | "done" | "proposed" | "not_done"

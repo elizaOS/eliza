@@ -1,0 +1,14 @@
+// spec/agent/conversation/replyStream.md, "Story: See a reply as it is written"
+import { assert, it } from "@effect/vitest"
+import { ReplyWire, type ReplyFrame } from "../src/conversation/stream.vibe"
+
+it.effect("progress naming one step twice or no tool is not shown (spec/agent/conversation/replyStream.md, 'Story: See a reply as it is written')", () =>
+  effect {
+    const frames: ReplyFrame[] = []
+    const wire = new ReplyWire({ write: (frame) => { frames.push(frame) }, abortTurn: () => {} })
+    assert.strictEqual(wire.admit({ tag: "Owner", turn: 1 } as never), true)
+    assert.strictEqual(wire.progress({ tag: "ToolUse", name: " ", label: "Searching" } as never), false)
+    assert.strictEqual(wire.steps([{ name: "A", label: "One", ended: "StepRunning" }, { name: "A", label: "Two", ended: "StepDone" }] as never), false)
+    assert.strictEqual(wire.steps([{ name: "A", label: "One", ended: "StepRunning" }] as never), true)
+    assert.deepStrictEqual(frames.map((frame) => frame.type), ["steps"])
+  })
