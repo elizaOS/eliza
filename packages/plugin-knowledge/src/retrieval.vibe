@@ -28,7 +28,7 @@ export interface RetrievalScoringOptions {
   readonly semanticWeight?: number
 }
 
-const tokenPattern = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:['’][\p{L}]+)?|\d+\.\d+/gu
+const tokenPattern = /\d+\.\d+|[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:['’][\p{L}]+)?/gu
 
 export function tokenizeText(text: string): string[] {
   const matches = text.normalize("NFC").toLowerCase().match(tokenPattern)

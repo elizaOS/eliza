@@ -6,5 +6,6 @@ it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.deepStrictEqual(tokenizeText("don't pay 3.14 today"), ["don't", "pay", "3.14", "today"])
     assert.deepStrictEqual(tokenizeText("hello world"), ["hello", "world"])
+    assert.deepStrictEqual(tokenizeText("version 2.0.1"), ["version", "2.0", "1"])
   })
 })
