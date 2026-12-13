@@ -1,0 +1,10 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { resolveOwnerLocale } from "../src/runtime/locale-detection.vibe"
+
+it.effect("a locale that is not a tag falls through to detection (spec/core/execution.md, 'Story: Settle an action before publishing its callback')", () =>
+  effect {
+    assert.strictEqual(resolveOwnerLocale({ ownerLocale: "es_MX" }), "es-MX")
+    assert.strictEqual(resolveOwnerLocale({ ownerLocale: "not a locale!!", recentMessage: "hola gracias" }), "es")
+    assert.strictEqual(resolveOwnerLocale({ ownerLocale: "x", defaultLocale: "also not a tag" }), "en")
+  })

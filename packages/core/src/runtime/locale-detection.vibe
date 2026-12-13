@@ -126,11 +126,18 @@ export interface ResolveOwnerLocaleOptions {
   defaultLocale?: string
 }
 
+const LOCALE_TAG = /^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})*$/
+
+function localeTag(value: string | null | undefined): string | undefined {
+  const trimmed = value?.trim()
+  return trimmed !== undefined && LOCALE_TAG.test(trimmed) ? trimmed.replace(/_/g, "-") : undefined
+}
+
 export function resolveOwnerLocale(opts: ResolveOwnerLocaleOptions): string {
   return (
-    opts.ownerLocale?.trim()
-    || detectLocaleFromText(opts.recentMessage)
-    || opts.defaultLocale?.trim()
-    || "en"
+    localeTag(opts.ownerLocale)
+    ?? detectLocaleFromText(opts.recentMessage)
+    ?? localeTag(opts.defaultLocale)
+    ?? "en"
   )
 }
