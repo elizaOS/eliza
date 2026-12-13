@@ -8,4 +8,7 @@ it.effect("a shared branch lists each enum value and each identical branch once 
     const shared = sharedBranches([branch(["a", "a"]), branch(["b", "a"]), branch(["a", "a"])])
     assert.strictEqual(shared.length, 1)
     assert.deepStrictEqual(shared[0]?.properties?.kind?.enum, ["a", "b"])
+    const single = sharedBranches([branch(["a", "a"])])
+    assert.strictEqual(single.length, 1)
+    assert.deepStrictEqual(single[0]?.properties?.kind?.enum, ["a"])
   })

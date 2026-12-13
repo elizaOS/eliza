@@ -81,7 +81,18 @@ function settled(shapes: readonly Shaped[], everyFieldRequired: boolean): readon
   return next === undefined ? shapes : settled(next, everyFieldRequired)
 }
 
+function dedupedEnums(schema: ActionParameterSchema): ActionParameterSchema {
+  return {
+    ...schema,
+    ...(schema.enum === undefined ? {} : { enum: [...new Set(schema.enum)] }),
+    ...(schema.properties === undefined ? {} : { properties: Object.fromEntries(Object.entries(schema.properties).map(([name, field]) => [name, dedupedEnums(field)])) }),
+    ...(schema.items === undefined ? {} : { items: dedupedEnums(schema.items) }),
+    ...(schema.anyOf === undefined ? {} : { anyOf: schema.anyOf.map(dedupedEnums) }),
+    ...(schema.oneOf === undefined ? {} : { oneOf: schema.oneOf.map(dedupedEnums) }),
+  }
+}
+
 export function sharedBranches(branches: readonly ActionParameterSchema[]): readonly ActionParameterSchema[] {
-  const unique = [...new Map(branches.map((branch) => [stableStringify(branch), branch])).values()]
+  const unique = [...new Map(branches.map(dedupedEnums).map((branch) => [stableStringify(branch), branch])).values()]
   return settled(unique.map(shaped), unique.every(requiresEveryField)).map(({ branch }) => branch)
 }
