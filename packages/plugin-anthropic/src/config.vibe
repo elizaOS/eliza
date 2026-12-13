@@ -277,7 +277,7 @@ export effect function getCoTBudgetEffect(
 export const getCoTBudget = thrown(getCoTBudgetEffect)
 
 export function isOpus4Model(modelName: string): boolean {
-  return modelName.toLowerCase().includes("opus-4")
+  return /opus[-_ .]?4(?![0-9])/iu.test(modelName)
 }
 
 export function isAlwaysAdaptiveModel(modelName: string): boolean {
