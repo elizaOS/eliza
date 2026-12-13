@@ -94,7 +94,8 @@ export function parseListenerStopReceipt(raw: unknown, action: "pause" | "turnOf
 export function parseAssistantInvocation(raw: unknown): AssistantInvocation {
   const value = fields(raw)
   if (value.assistant !== true) return null
-  return typeof value.invocation === "string" && VOICE_ORIGIN[value.invocation] !== undefined ? value.invocation as AssistantInvocation : "assist"
+  const invocation = typeof value.invocation === "string" ? value.invocation.trim().toLowerCase() : ""
+  return VOICE_ORIGIN[invocation] !== undefined ? invocation as AssistantInvocation : "assist"
 }
 
 export function parseInvocationUnlocked(raw: unknown): boolean {
