@@ -7,5 +7,7 @@ it.effect("regression", effect () => {
     const parameters = mcpToolParameters({ properties: { "\u200b": { type: "string" }, " name ": { type: "string" }, name: { type: "number" } }, required: ["name"] })
     assert.deepStrictEqual(parameters.map((parameter) => parameter.name), ["name"])
     assert.strictEqual(parameters[0]?.required, true)
+    const folded = mcpToolParameters({ properties: { name: { type: "string" } }, required: ["\u200bName"] })
+    assert.strictEqual(folded[0]?.required, true)
   })
 })

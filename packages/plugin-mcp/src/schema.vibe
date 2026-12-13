@@ -194,7 +194,7 @@ export function mcpToolParameters(inputSchema: SchemaNode): ActionParameter[] {
     parameters.push({
       name: folded,
       description: parameterDescription(node),
-      required: required.some((entry) => typeof entry === "string" && entry.normalize("NFKC").trim() === folded),
+      required: required.some((entry) => typeof entry === "string" && entry.normalize("NFKC").trim().replace(/[\u200b-\u200d\ufeff]/gu, "").toLowerCase() === folded.toLowerCase()),
       schema: parameterShape(node, 0),
     })
   }
