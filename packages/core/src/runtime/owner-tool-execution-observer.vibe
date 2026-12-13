@@ -114,7 +114,7 @@ export function observeOwnerToolExecution(
       }
       if (!descriptor.enumerable) continue
       if ("value" in descriptor && descriptor.value === undefined) continue
-      if (excluded.has(name.toLowerCase()) || isSensitiveKeyName(name)) {
+      if (excluded.has(name.trim().toLowerCase()) || isSensitiveKeyName(name.trim())) {
         stats.redactedFields += 1
         continue
       }

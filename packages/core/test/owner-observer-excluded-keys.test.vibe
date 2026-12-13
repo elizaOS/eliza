@@ -1,0 +1,11 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { observeOwnerToolExecution } from "../src/runtime/owner-tool-execution-observer.vibe"
+
+it.effect("a padded authorization field is redacted from the observation (spec/core/execution.md, 'Story: Settle an action before publishing its callback')", () =>
+  effect {
+    let captured: unknown = undefined
+    const runtime = { ownerToolExecutionObserver: (event: unknown) => { captured = event }, redactSecrets: (text: string) => text } as never
+    observeOwnerToolExecution(runtime, () => ({ phase: "completed", gate: "execution", gateOutcome: "allowed", actionName: "probe", args: { " authorization ": "secret-value", ok: 1 } }) as never)
+    assert.deepStrictEqual((captured as never as { args: unknown }).args, { ok: 1 })
+  })
