@@ -223,6 +223,19 @@ effect function actionParameterSchemaToJsonSchema(
       || entry === null,
   ) ?? readEnumValues(schema)
   if (enumValues && enumValues.length > 0) {
+    const enumAgrees = new Set(enumValues).size === enumValues.length && enumValues.every((value) =>
+      schemaType === "string" ? typeof value === "string"
+      : schemaType === "number" ? typeof value === "number" && Number.isFinite(value)
+      : schemaType === "integer" ? typeof value === "number" && Number.isSafeInteger(value)
+      : schemaType === "boolean" ? typeof value === "boolean"
+      : schemaType === "null" ? value === null
+      : false)
+    if (!enumAgrees) {
+      throw new ElizaError(`Action parameter schema at '${path}' states enum values its type cannot take`, {
+        code: "ACTION_SCHEMA_ENUM_INVALID",
+        context: { path },
+      })
+    }
     jsonSchema.enum = enumValues
   }
 
