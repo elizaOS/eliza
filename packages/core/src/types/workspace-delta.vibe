@@ -65,6 +65,11 @@ const OPERATION_STATUSES: ReadonlySet<unknown> = new Set<WorkspaceDeltaOperation
   "error",
 ])
 const REASON_CODES: ReadonlySet<unknown> = new Set(WORKSPACE_DELTA_INDETERMINATE_REASON_CODES)
+const CANONICAL_ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
+
+function own(value: Record<string, unknown>, key: string): unknown {
+  return Object.hasOwn(value, key) ? value[key] : undefined
+}
 
 effect function assertExactKeys(value: Record<string, unknown>, allowedKeys: ReadonlySet<string>, label: string) {
   const unexpected = Object.keys(value).filter((key) => !allowedKeys.has(key))
@@ -86,8 +91,23 @@ function record(value: unknown): Record<string, unknown> | undefined {
     : undefined
 }
 
+function hasDisallowedSingleLineChar(value: string): boolean {
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index)
+    if (
+      code <= 0x1f
+      || (code >= 0x7f && code <= 0x9f)
+      || code === 0x2028
+      || code === 0x2029
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
 function isSingleLine(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0 && value.trim() === value && !/[\0\r\n]/.test(value)
+  return typeof value === "string" && value.length > 0 && value.trim() === value && !hasDisallowedSingleLineChar(value)
 }
 
 function isTerminal(status: WorkspaceDeltaOperation["status"]): boolean {
@@ -95,70 +115,77 @@ function isTerminal(status: WorkspaceDeltaOperation["status"]): boolean {
 }
 
 effect function operationOf(raw: Record<string, unknown>) {
-  const operation = record(raw.operation)
+  const rawOperation = own(raw, "operation")
+  const operation = record(rawOperation)
   if (!operation) {
-    if (raw.operation !== undefined) {
+    if (rawOperation !== undefined) {
       throw new InvalidWorkspaceDeltaReceipt({ message: "WorkspaceDeltaReceipt has an invalid operation." })
     }
     return undefined
   }
   try assertExactKeys(operation, OPERATION_KEYS, "WorkspaceDeltaReceipt.operation")
+  const handle = own(operation, "handle")
+  const status = own(operation, "status")
   if (
-    operation.kind !== "background_shell"
-    || !isSingleLine(operation.handle)
-    || operation.handle.length > 200
-    || !OPERATION_STATUSES.has(operation.status)
+    own(operation, "kind") !== "background_shell"
+    || !isSingleLine(handle)
+    || handle.length > 200
+    || !OPERATION_STATUSES.has(status)
   ) {
     throw new InvalidWorkspaceDeltaReceipt({ message: "WorkspaceDeltaReceipt has an invalid operation." })
   }
   return {
     kind: "background_shell",
-    handle: operation.handle,
-    status: operation.status as WorkspaceDeltaOperation["status"],
+    handle,
+    status: status as WorkspaceDeltaOperation["status"],
   } satisfies WorkspaceDeltaOperation
 }
 
 export effect function normalizeWorkspaceDeltaReceipt(value: unknown) {
   const raw = record(value)
-  const scope = record(raw?.scope)
+  const scope = record(raw ? own(raw, "scope") : undefined)
   if (raw) try assertExactKeys(raw, RECEIPT_KEYS, "WorkspaceDeltaReceipt")
   if (scope) try assertExactKeys(scope, SCOPE_KEYS, "WorkspaceDeltaReceipt.scope")
+  const scopeRoot = scope ? own(scope, "root") : undefined
   if (
-    raw?.version !== 1
-    || raw.kind !== "workspace_delta"
-    || scope?.kind !== "git_worktree"
-    || scope.coverage !== "tracked_and_untracked_nonignored"
-    || !isSingleLine(scope.root)
+    !raw
+    || !scope
+    || own(raw, "version") !== 1
+    || own(raw, "kind") !== "workspace_delta"
+    || own(scope, "kind") !== "git_worktree"
+    || own(scope, "coverage") !== "tracked_and_untracked_nonignored"
+    || !isSingleLine(scopeRoot)
   ) {
     throw new InvalidWorkspaceDeltaReceipt({ message: "WorkspaceDeltaReceipt has an invalid envelope or scope." })
   }
   const normalizedScope: WorkspaceDeltaReceipt["scope"] = {
     kind: "git_worktree",
-    root: scope.root,
-    rootId: try fingerprint(scope.rootId, "scope.rootId"),
-    executionDomainId: try fingerprint(scope.executionDomainId, "scope.executionDomainId"),
+    root: scopeRoot,
+    rootId: try fingerprint(own(scope, "rootId"), "scope.rootId"),
+    executionDomainId: try fingerprint(own(scope, "executionDomainId"), "scope.executionDomainId"),
     coverage: "tracked_and_untracked_nonignored",
   }
   const operation = try operationOf(raw)
   const operationField: { operation?: WorkspaceDeltaOperation } = operation ? { operation } : {}
-  const outcome = raw.outcome
+  const outcome = own(raw, "outcome")
   if (outcome !== "changed" && outcome !== "unchanged" && outcome !== "indeterminate") {
     throw new InvalidWorkspaceDeltaReceipt({ message: "WorkspaceDeltaReceipt has an invalid outcome." })
   }
-  const observedAt = raw.observedAt
+  const observedAt = own(raw, "observedAt")
   if (
     typeof observedAt !== "string"
+    || !CANONICAL_ISO_UTC_RE.test(observedAt)
     || !Number.isFinite(Date.parse(observedAt))
     || new Date(observedAt).toISOString() !== observedAt
   ) {
     throw new InvalidWorkspaceDeltaReceipt({ message: "WorkspaceDeltaReceipt.observedAt must be an ISO timestamp." })
   }
   if (outcome === "indeterminate") {
-    const reasonCode = raw.reasonCode
+    const reasonCode = own(raw, "reasonCode")
     if (!REASON_CODES.has(reasonCode)) {
       throw new InvalidWorkspaceDeltaReceipt({ message: "Indeterminate WorkspaceDeltaReceipt values require a canonical reasonCode." })
     }
-    if (raw.afterFingerprint !== undefined) {
+    if (own(raw, "afterFingerprint") !== undefined) {
       throw new InvalidWorkspaceDeltaReceipt({ message: "Indeterminate WorkspaceDeltaReceipt values cannot include afterFingerprint." })
     }
     const pending = reasonCode === "BACKGROUND_RECEIPT_PENDING"
@@ -173,28 +200,29 @@ export effect function normalizeWorkspaceDeltaReceipt(value: unknown) {
     ) {
       throw new InvalidWorkspaceDeltaReceipt({ message: "WorkspaceDeltaReceipt operation status contradicts its observation state." })
     }
+    const rawBeforeFingerprint = own(raw, "beforeFingerprint")
     const receipt: WorkspaceDeltaReceipt = {
       version: 1,
       kind: "workspace_delta",
       scope: normalizedScope,
       ...operationField,
       outcome,
-      ...(raw.beforeFingerprint === undefined
+      ...(rawBeforeFingerprint === undefined
         ? {}
-        : { beforeFingerprint: try fingerprint(raw.beforeFingerprint, "beforeFingerprint") }),
+        : { beforeFingerprint: try fingerprint(rawBeforeFingerprint, "beforeFingerprint") }),
       observedAt,
       reasonCode: reasonCode as WorkspaceDeltaIndeterminateReasonCode,
     }
     return receipt
   }
-  if (raw.reasonCode !== undefined) {
+  if (own(raw, "reasonCode") !== undefined) {
     throw new InvalidWorkspaceDeltaReceipt({ message: "Observed WorkspaceDeltaReceipt values cannot include reasonCode." })
   }
   if (operation && !isTerminal(operation.status)) {
     throw new InvalidWorkspaceDeltaReceipt({ message: "Observed WorkspaceDeltaReceipt operations require a terminal status." })
   }
-  const beforeFingerprint = try fingerprint(raw.beforeFingerprint, "beforeFingerprint")
-  const afterFingerprint = try fingerprint(raw.afterFingerprint, "afterFingerprint")
+  const beforeFingerprint = try fingerprint(own(raw, "beforeFingerprint"), "beforeFingerprint")
+  const afterFingerprint = try fingerprint(own(raw, "afterFingerprint"), "afterFingerprint")
   if ((outcome === "changed") === (beforeFingerprint === afterFingerprint)) {
     throw new InvalidWorkspaceDeltaReceipt({ message: `WorkspaceDeltaReceipt fingerprints contradict outcome ${outcome}.` })
   }
@@ -214,7 +242,10 @@ export effect function normalizeWorkspaceDeltaReceipt(value: unknown) {
 export const normalizeWorkspaceDeltaReceiptOrThrow = thrown(failingAs(TypeError, normalizeWorkspaceDeltaReceipt))
 
 effect function readWorkspaceDeltaReceipt(data: Record<string, unknown> | undefined) {
-  const value = data?.[WORKSPACE_DELTA_RECEIPT_DATA_KEY]
+  if (data === undefined) return undefined
+  const container = record(data)
+  if (!container || !Object.hasOwn(container, WORKSPACE_DELTA_RECEIPT_DATA_KEY)) return undefined
+  const value = container[WORKSPACE_DELTA_RECEIPT_DATA_KEY]
   return value === undefined ? undefined : try normalizeWorkspaceDeltaReceipt(value)
 }
 

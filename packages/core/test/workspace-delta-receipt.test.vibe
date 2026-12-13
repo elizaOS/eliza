@@ -1,0 +1,164 @@
+// spec/core/index.md, "Compatibility translates asynchronous results without losing failures"; spec/core/capabilityRouting.md, "A failed request carries a typed failure"; spec/core/packageExports.md, "An admitted pack serves exactly the declared leaves, each free of host-only code"
+import { assert, it } from "@effect/vitest"
+import { Cause, Exit } from "effect"
+import {
+  normalizeWorkspaceDeltaReceipt,
+  normalizeWorkspaceDeltaReceiptOrThrow,
+  readWorkspaceDeltaReceiptOrThrow,
+  WORKSPACE_DELTA_RECEIPT_DATA_KEY,
+  type WorkspaceDeltaReceipt,
+} from "../src/types/workspace-delta.vibe"
+
+const ROOT_ID = "a".repeat(64)
+const DOMAIN_ID = "b".repeat(64)
+const BEFORE_FP = "c".repeat(64)
+const AFTER_FP = "d".repeat(64)
+const OBSERVED_AT = "2026-12-13T18:45:00.000Z"
+
+function validReceipt(): WorkspaceDeltaReceipt {
+  return {
+    version: 1,
+    kind: "workspace_delta",
+    scope: {
+      kind: "git_worktree",
+      root: "/workspace/repo",
+      rootId: ROOT_ID,
+      executionDomainId: DOMAIN_ID,
+      coverage: "tracked_and_untracked_nonignored",
+    },
+    operation: {
+      kind: "background_shell",
+      handle: "shell-1",
+      status: "exited",
+    },
+    outcome: "changed",
+    beforeFingerprint: BEFORE_FP,
+    afterFingerprint: AFTER_FP,
+    observedAt: OBSERVED_AT,
+  }
+}
+
+function assertTypeError(fn: () => unknown): void {
+  let caught: unknown
+  try {
+    fn()
+  } catch (error) {
+    caught = error
+  }
+  assert.isTrue(caught instanceof TypeError)
+}
+
+it('normalizeWorkspaceDeltaReceipt rejects prototype-inherited receipt, scope, and operation payloads while accepting null-prototype records (spec/core/capabilityRouting.md, "A failed request carries a typed failure")', () => {
+  const base = validReceipt()
+  const inheritedReceipt = Object.create(base) as unknown
+  const inheritedScope = {
+    ...base,
+    scope: Object.create(base.scope) as WorkspaceDeltaReceipt["scope"],
+  }
+  const inheritedOperation = {
+    ...base,
+    operation: Object.create(base.operation!) as NonNullable<WorkspaceDeltaReceipt["operation"]>,
+  }
+
+  assertTypeError(() => normalizeWorkspaceDeltaReceiptOrThrow(inheritedReceipt))
+  assertTypeError(() => normalizeWorkspaceDeltaReceiptOrThrow(inheritedScope))
+  assertTypeError(() => normalizeWorkspaceDeltaReceiptOrThrow(inheritedOperation))
+
+  const nullProtoScope = Object.assign(Object.create(null) as Record<string, unknown>, base.scope)
+  const nullProtoReceipt = Object.assign(Object.create(null) as Record<string, unknown>, {
+    ...base,
+    scope: nullProtoScope,
+  })
+  const normalized = normalizeWorkspaceDeltaReceiptOrThrow(nullProtoReceipt)
+  assert.deepStrictEqual(normalized, base)
+})
+
+it('readWorkspaceDeltaReceipt ignores prototype-inherited workspaceDeltaReceipt properties and reads own receipts (spec/core/index.md, "Compatibility translates asynchronous results without losing failures")', () => {
+  const base = validReceipt()
+  const inheritedContainer = Object.create({
+    [WORKSPACE_DELTA_RECEIPT_DATA_KEY]: base,
+  }) as Record<string, unknown>
+
+  assert.strictEqual(readWorkspaceDeltaReceiptOrThrow(inheritedContainer), undefined)
+  assert.deepStrictEqual(
+    readWorkspaceDeltaReceiptOrThrow({ [WORKSPACE_DELTA_RECEIPT_DATA_KEY]: base }),
+    base,
+  )
+  assert.strictEqual(readWorkspaceDeltaReceiptOrThrow(undefined), undefined)
+})
+
+it.effect('normalizeWorkspaceDeltaReceipt rejects negative and expanded-year ISO timestamps outside 4-digit RFC 3339 UTC bounds (spec/core/capabilityRouting.md, "A failed request carries a typed failure")', () =>
+  effect {
+    const base = validReceipt()
+    for (const badObservedAt of [
+      "-000001-01-01T00:00:00.000Z",
+      "+010000-01-01T00:00:00.000Z",
+      "+275760-09-13T00:00:00.000Z",
+    ]) {
+      const exit = try Effect.exit(
+        normalizeWorkspaceDeltaReceipt({
+          ...base,
+          observedAt: badObservedAt,
+        }),
+      )
+      assert.isTrue(Exit.isFailure(exit))
+      if (Exit.isFailure(exit)) {
+        const failure = Cause.findErrorOption(exit.cause)
+        assert.strictEqual(failure._tag, "Some")
+      }
+      assertTypeError(() =>
+        normalizeWorkspaceDeltaReceiptOrThrow({
+          ...base,
+          observedAt: badObservedAt,
+        }),
+      )
+    }
+
+    const accepted = try normalizeWorkspaceDeltaReceipt(base)
+    assert.strictEqual(accepted.observedAt, OBSERVED_AT)
+  })
+
+it('normalizeWorkspaceDeltaReceipt rejects ASCII/C1 control characters and Unicode line separators in scope.root and operation.handle (spec/core/packageExports.md, "An admitted pack serves exactly the declared leaves, each free of host-only code")', () => {
+  const base = validReceipt()
+  const badRoots = [
+    "/workspace/\u001b[31mrepo",
+    "/workspace/a\tb",
+    "/workspace/a\u007fb",
+    "/workspace/a\u0085b",
+    "/workspace/a\u2028b",
+    "/workspace/a\u2029b",
+  ]
+  for (const root of badRoots) {
+    assertTypeError(() =>
+      normalizeWorkspaceDeltaReceiptOrThrow({
+        ...base,
+        scope: { ...base.scope, root },
+      }),
+    )
+  }
+
+  const badHandles = [
+    "shell-\u001b[2K1",
+    "shell\t1",
+    "shell\u0007bell",
+    "shell\u007fdel",
+    "shell\u2028next",
+    "shell\u2029para",
+  ]
+  for (const handle of badHandles) {
+    assertTypeError(() =>
+      normalizeWorkspaceDeltaReceiptOrThrow({
+        ...base,
+        operation: { ...base.operation!, handle },
+      }),
+    )
+  }
+
+  const normalized = normalizeWorkspaceDeltaReceiptOrThrow({
+    ...base,
+    scope: { ...base.scope, root: "/workspace/my repo/日本語" },
+    operation: { ...base.operation!, handle: "bg-shell:1" },
+  })
+  assert.strictEqual(normalized.scope.root, "/workspace/my repo/日本語")
+  assert.strictEqual(normalized.operation?.handle, "bg-shell:1")
+})
