@@ -1,0 +1,18 @@
+import { assert, it } from "@effect/vitest"
+import { inMemoryGoalDirectory } from "../src/store.vibe"
+
+it.effect("a goal upserted past padding is stored and replaced under trimmed ids", effect () => {
+  const store = try inMemoryGoalDirectory()
+  const row = {
+    ownerId: " owner-1 ", goalId: " goal-1 ", title: "Write technical book",
+    goalStatus: "GoalActive", goalReview: "OnTrack",
+  } as never
+  const saved = try store.upsertGoal(row)
+  try store.upsertGoal({ ...(row as object), ownerId: "owner-1", goalId: "goal-1", title: "Write the book" } as never)
+  const goals = try store.listForOwner("owner-1")
+  try Effect.try(() => {
+    assert.strictEqual(saved.ownerId, "owner-1")
+    assert.strictEqual(saved.goalId, "goal-1")
+    assert.deepStrictEqual(goals.map((goal) => goal.title), ["Write the book"])
+  })
+})
