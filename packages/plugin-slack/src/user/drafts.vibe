@@ -18,6 +18,12 @@ export function slackMessageTooLong(text: string): boolean {
   return text.length > slackMaxMessageChars
 }
 
+export function slackDraftTextProblem(text: string): "SLACK_DRAFT_EMPTY" | "SLACK_DRAFT_TOO_LONG" | undefined {
+  if (text.trim() === "") return "SLACK_DRAFT_EMPTY"
+  if (slackMessageTooLong(text)) return "SLACK_DRAFT_TOO_LONG"
+  return undefined
+}
+
 export error SlackDraftRefused { code: string; message: string }
 
 export interface SlackDraftRequest {
@@ -88,8 +94,9 @@ export function slackDrafts(workspaces: SlackWorkspaces, changed: (draft: SlackD
 
   return {
     create: effect (request) => {
-      if (request.text.trim() === "") throw new SlackDraftRefused({ code: "SLACK_DRAFT_EMPTY", message: "A Slack message needs text." })
-      if (slackMessageTooLong(request.text)) throw new SlackDraftRefused({ code: "SLACK_DRAFT_TOO_LONG", message: "A Slack message over 40,000 characters cannot be posted." })
+      const textProblem = slackDraftTextProblem(request.text)
+      if (textProblem === "SLACK_DRAFT_EMPTY") throw new SlackDraftRefused({ code: textProblem, message: "A Slack message needs text." })
+      if (textProblem === "SLACK_DRAFT_TOO_LONG") throw new SlackDraftRefused({ code: textProblem, message: "A Slack message over 40,000 characters cannot be posted." })
       const id = freshDraftId()
       const machine = try reviewedModel()
       const draft: Draft = { request, machine, text: request.text }
