@@ -105,6 +105,10 @@ function joinRuns(runs: readonly TextRun[]): string {
   return runs.map((run) => run.letters + (run.hardBreak ? "\n" : "")).join("")
 }
 
+export function validPdfPageGeometry(width: number, height: number): boolean {
+  return Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0
+}
+
 function hasHeader(input: Uint8Array): boolean {
   const header = [37, 80, 68, 70, 45]
   return input.subarray(0, 1024).some((_byte, offset) => header.every((byte, i) => input[offset + i] === byte))
@@ -160,6 +164,9 @@ effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, o
           try: () => page.getViewport({ scale: 1 }),
           catch: (cause) => new PdfExtractionFailed({ reason: "PDF page geometry was invalid.", cause }),
         })
+        if (!validPdfPageGeometry(viewport.width, viewport.height)) {
+          throw new PdfExtractionFailed({ reason: `PDF page ${pageNumber} geometry was invalid.` })
+        }
         let ocrText: string | null = null
         let visionText = ""
         let hasVisualContent = false

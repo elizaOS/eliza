@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { validPdfPageGeometry } from "../src/index.vibe"
+
+it.effect("only real page geometry is valid", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(validPdfPageGeometry(612, 792), true)
+    assert.strictEqual(validPdfPageGeometry(0, 792), false)
+    assert.strictEqual(validPdfPageGeometry(612, -10), false)
+    assert.strictEqual(validPdfPageGeometry(Number.NaN, 792), false)
+  })
+})
