@@ -38,6 +38,7 @@ describe('Log and tool text redaction for underscore/split/spaced keys and neste
       { input: '{"sessionToken": "camel session token 987654"}', secretFragment: "camel se" },
       { input: '{"csrfToken": "camel csrf token 987654"}', secretFragment: "camel cs" },
       { input: '{"cookie": "sid=secret_cookie_987654; HttpOnly"}', secretFragment: "secret_c" },
+      { input: "posted via https://discord.com/api/webhooks/123456789012345678/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdEfGhIjKlMnOpQrStUvWx today", secretFragment: "MnOpQrStUvWxYz01" },
       { input: "my_app_prod_eu_west_1_db_primary_admin_password=SECRET9SEG1_987654", secretFragment: "SECRET9S" },
       { input: "a_b_c_d_e_f_g_h_i_j_api_key=SECRET10SEG_987654", secretFragment: "SECRET10" },
       { input: "My_App_Prod_Eu_West_1_Db_Primary_Admin_Password=SECRETMIX9_987654", secretFragment: "SECRETMI" },
@@ -56,6 +57,8 @@ describe('Log and tool text redaction for underscore/split/spaced keys and neste
         `redactSensitiveLogText leaked ${secretFragment} in ${input} -> ${redactedLog}`,
       )
     }
+    const channelUrl = "see https://discord.com/channels/123456789012345678/123456789012345678"
+    assert.strictEqual(redactSensitiveLogText(channelUrl), channelUrl)
   })
 
   it("redacts credentials inside single-, double-, and triple-escaped JSON strings including inner escaped quotes and backslashes", () => {
