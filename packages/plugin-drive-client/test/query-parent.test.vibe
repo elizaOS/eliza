@@ -6,5 +6,6 @@ it.effect("a Drive query names the parent folder actually named", effect () => {
   try Effect.try(() => {
     assert.strictEqual(buildDriveQuery({ parentId: "  " } as never), "trashed = false")
     assert.strictEqual(buildDriveQuery({ parentId: " abc " } as never), "trashed = false and 'abc' in parents")
+    assert.strictEqual(buildDriveQuery({ parentId: "  ", folderId: "abc" } as never), "trashed = false and 'abc' in parents")
   })
 })
