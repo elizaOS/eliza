@@ -1,0 +1,9 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { mergeChainingLoopConfig } from "../src/runtime/limits.vibe"
+
+it.effect("a NaN or negative limit falls back instead of disabling the limit (spec/core/execution.md, 'Story: Settle an action before publishing its callback')", () =>
+  effect {
+    const merged = mergeChainingLoopConfig({ maxToolCalls: Number.NaN, maxRepeatedFailures: -1, maxRequiredToolMisses: 5 })
+    assert.deepStrictEqual([merged.maxToolCalls, merged.maxRepeatedFailures, merged.maxRequiredToolMisses], [Number.POSITIVE_INFINITY, 2, 5])
+  })
