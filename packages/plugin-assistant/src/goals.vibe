@@ -20,7 +20,22 @@ const progresses = { on_track: "OnTrack", at_risk: "AtRisk", needs_attention: "N
 const slotNames = { morning: 1, evening: 2, weekly: 3 } as const
 const slotCron: Readonly<Record<number, string>> = { 1: "0 9 * * *", 2: "0 18 * * *", 3: "0 9 * * 1" }
 const statusWord = (status: GoalStatus) => status.replace("Goal", "").toLowerCase()
-const titleKey = (title: string) => title.trim().toLowerCase()
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+const titleKey = (title: string) => (visibleText(title) ?? "").toLowerCase()
 
 schema LogEntry {
   at: number
@@ -170,7 +185,7 @@ effect function overview() {
 
 effect function reviewGoals(target: string | undefined, key: string) {
   const now = try (try Facts).now()
-  if (target === undefined || target.trim() === "") {
+  if (visibleText(target) === undefined) {
     const goals = try listGoals()
     const titles = (group: ReviewGroup) => goals.filter(({ record, goal }) => goalStanding(record, goal, now) === group).map(({ record }) => record.title)
     const [onTrack, atRisk, needsAttention, unanswered] = (["GroupOnTrack", "GroupAtRisk", "GroupNeedsAttention", "GroupUnanswered"] as const).map(titles)
@@ -209,7 +224,7 @@ export effect function changeGoal(input: unknown, messageId: string) {
   const request = decoded.value
   const key = `goal:${request.op}:${messageId}`
   if (request.op === "create") {
-    const title = request.title.trim()
+    const title = visibleText(request.title) ?? ""
     const same = (try listGoals()).find(({ record, goal }) => duplicatesGoal(goal.status, titleKey(record.title), titleKey(title)))
     if (!createGoalAdmitted(title, same !== undefined)) {
       return same === undefined || title === ""
@@ -242,7 +257,7 @@ export effect function changeGoal(input: unknown, messageId: string) {
         `"${record.title}" is now ${request.status}${request.status === "active" && cadence !== "none" ? `, with ${cadence} check-ins` : ""}.`, `"${record.title}" was not changed.`)
     }
     case "rename": {
-      const title = request.title.trim()
+      const title = visibleText(request.title) ?? ""
       const taken = (try listGoals()).some((other) => other.record.goalId !== record.goalId && duplicatesGoal(other.goal.status, titleKey(other.record.title), titleKey(title)))
       if (!renameGoalAdmitted(title, taken)) {
         return {
