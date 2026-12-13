@@ -83,13 +83,19 @@ module node {
     }
   }
 
+  export function outcomeLabel(raw: string | undefined): string | undefined {
+    if (raw === undefined) return undefined
+    const label = raw.trim()
+    return label.length > 0 && label.length <= 200 && !/[\p{Cc}\p{Cf}]/u.test(label) ? label : undefined
+  }
+
   function labelOf(operation: DeviceOperation): string | undefined {
-    if ("title" in operation && typeof operation.title === "string") return operation.title
-    if ("label" in operation && typeof operation.label === "string") return operation.label
-    if ("name" in operation && typeof operation.name === "string") return operation.name
-    if ("target" in operation && typeof operation.target === "string") return operation.target
+    if ("title" in operation && typeof operation.title === "string") return outcomeLabel(operation.title)
+    if ("label" in operation && typeof operation.label === "string") return outcomeLabel(operation.label)
+    if ("name" in operation && typeof operation.name === "string") return outcomeLabel(operation.name)
+    if ("target" in operation && typeof operation.target === "string") return outcomeLabel(operation.target)
     if ("fields" in operation && typeof operation.fields === "object" && operation.fields !== null && "title" in operation.fields && typeof operation.fields.title === "string") {
-      return operation.fields.title
+      return outcomeLabel(operation.fields.title)
     }
     return undefined
   }
@@ -195,4 +201,4 @@ module node {
   }
 }
 
-export { deviceOutcomesNote, earlierRequests, outcomesGuidance, outcomesUnchecked, proposalEffectReceipts, textSendCheck } from node
+export { deviceOutcomesNote, earlierRequests, outcomeLabel, outcomesGuidance, outcomesUnchecked, proposalEffectReceipts, textSendCheck } from node
