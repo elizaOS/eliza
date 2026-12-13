@@ -55,7 +55,8 @@ export effect function reserveJournalEntry(
   return next
 }
 
-export effect function markJournalEntryApplying(attemptId: string, client?: ActionJournalClient) {
+export effect function markJournalEntryApplying(rawAttemptId: string, client?: ActionJournalClient) {
+  const attemptId = rawAttemptId.trim()
   const journal = try Machine
   const next = journal.send({ type: "markApplying", attemptId }) catch effect (error) => {
     throw new ActionJournalRefused({

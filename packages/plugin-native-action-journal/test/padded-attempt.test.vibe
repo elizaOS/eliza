@@ -1,0 +1,25 @@
+import { assert, it } from "@effect/vitest"
+import { markJournalEntryApplying, nativeActionJournalMachine, reserveJournalEntry, type Reservation } from "../src/index.vibe"
+
+it.effect("marking applying past padding records the trimmed attempt", effect () => {
+  const reservation: Reservation = {
+    ownerScope: "owner-1", proposalId: "prop-42", operationId: "op-42",
+    operationHash: "sha256:op42", recordDigest: "sha256:rec42",
+  }
+  const attempts: string[] = []
+  const client = {
+    reserve: async () => ({ created: true, entry: {} }),
+    markApplying: async ({ attemptId }: { attemptId: string }) => {
+      attempts.push(attemptId)
+      return {}
+    },
+  }
+  provide nativeActionJournalMachine() {
+    try reserveJournalEntry(reservation, client as never)
+    const applying = try markJournalEntryApplying(" attempt-1 ", client as never)
+    try Effect.try(() => {
+      assert.strictEqual(applying.tag, "Applying")
+      assert.deepStrictEqual(attempts, ["attempt-1"])
+    })
+  }
+})
