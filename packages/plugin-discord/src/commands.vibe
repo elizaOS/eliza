@@ -450,6 +450,14 @@ async function runGuildVoice(
   return run(svc, ctx.guildId, String(ctx.options.channel ?? ctx.channelId), String(ctx.options.mode ?? defaultMode))
 }
 
+export function discordSearchLimit(limit: unknown): number {
+  return typeof limit === "number" && Number.isFinite(limit) ? Math.max(1, Math.min(Math.floor(limit), 25)) : 5
+}
+
+export function discordSearchQueryRenders(query: string): boolean {
+  return query.replace(/[\s\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}]/gu, "") !== ""
+}
+
 function registerBuiltInSlashCommands(): void {
   const builtins: readonly SlashCommand[] = [
     {
@@ -479,10 +487,10 @@ function registerBuiltInSlashCommands(): void {
       ],
       execute: async (ctx) => {
         const query = String(ctx.options.query ?? "").trim()
-        if (!/[\p{L}\p{N}]/u.test(query)) return "Search query is required."
+        if (!discordSearchQueryRenders(query)) return "Search query is required."
         const svc = getSlashDiscordService(ctx.runtime)
         if (!svc) return "DiscordService is unavailable."
-        const limit = typeof ctx.options.limit === "number" && Number.isFinite(ctx.options.limit) ? Math.max(1, Math.min(Math.floor(ctx.options.limit), 25)) : 5
+        const limit = discordSearchLimit(ctx.options.limit)
         const hits = await svc.searchConnectorMessages({ channelId: ctx.channelId, query, limit, accountId: ctx.accountId })
         if (hits.length === 0) return `No messages matching "${query}" found in this channel.`
         return hits.map((m) => `- **${m.authorName}** (${m.id}): ${truncateWellFormed(m.content, 180)}`).join("\n")

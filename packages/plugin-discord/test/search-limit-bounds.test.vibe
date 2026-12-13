@@ -1,9 +1,17 @@
 // spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"
 import { assert, it } from "@effect/vitest"
-import { handleSlashCommand } from "../src/commands.vibe"
+import { discordSearchLimit, discordSearchQueryRenders, handleSlashCommand } from "../src/commands.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
+    assert.strictEqual(discordSearchLimit(Number.NaN), 5)
+    assert.strictEqual(discordSearchLimit(Number.POSITIVE_INFINITY), 5)
+    assert.strictEqual(discordSearchLimit(2.9), 2)
+    assert.strictEqual(discordSearchLimit(100), 25)
+    assert.strictEqual(discordSearchLimit(0), 1)
+    assert.strictEqual(discordSearchQueryRenders("\u200b"), false)
+    assert.strictEqual(discordSearchQueryRenders("🎉"), true)
+    assert.strictEqual(discordSearchQueryRenders("!!!"), true)
     assert.strictEqual(typeof handleSlashCommand, "function")
   })
 })
