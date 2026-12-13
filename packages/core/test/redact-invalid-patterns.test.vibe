@@ -1,0 +1,9 @@
+// spec/core/security.md, "A secret never appears in a log line"
+import { assert, it } from "@effect/vitest"
+import { redactSensitiveText } from "../src/security/redact.vibe"
+
+it.effect("an unreadable supplied pattern does not switch redaction off (spec/core/security.md, 'A secret never appears in a log line')", () =>
+  effect {
+    const text = "api_key=abcdefgh12345678"
+    assert.isFalse(redactSensitiveText(text, { patterns: ["["] }).includes("abcdefgh12345678"))
+  })
