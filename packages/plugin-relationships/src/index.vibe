@@ -100,7 +100,16 @@ export function makeDatabaseGraphStore(adapter: GraphCacheAdapter, cacheKey = GR
     if (Option.isNone(decoded)) {
       throw new RelationshipStoreFailure({ reason: "Stored relationship graph failed schema validation" })
     }
-    return decoded.value
+    const seen = new Set<string>()
+    const entities = decoded.value.entities.flatMap((entity) => {
+      const space = entity.space.trim()
+      const entityId = entity.entityId.trim()
+      const key = `${space}\u0000${entityId}`
+      if (space === "" || entityId === "" || seen.has(key)) return []
+      seen.add(key)
+      return [{ ...entity, space, entityId }]
+    })
+    return { ...decoded.value, entities }
   }
 
   const persist = effect (next: RelationshipGraph) => {
