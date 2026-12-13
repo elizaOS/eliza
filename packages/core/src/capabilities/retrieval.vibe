@@ -56,9 +56,10 @@ const SUMMARY_WEIGHT = 1
 
 export function tokenizeCapabilityIntent(text: string): string[] {
   return text
+    .normalize("NFC")
     .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter((token) => [...token].length > 1)
+    .split(/[^\p{L}\p{N}\p{M}]+/u)
+    .filter((token) => [...token].length > 1 || /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]$/u.test(token))
 }
 
 function invalidRetrievalInput(message: string, context: Record<string, unknown>): ElizaError {
