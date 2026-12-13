@@ -719,7 +719,9 @@ export const vitestRunner: QaRunner = {
     try {
       const limits = qaSpawnLimits();
       const timeoutMs = limits.timeoutMs;
-      const result = await spawnSafe(vitestBin, args, req.ownerDir, undefined, limits);
+      const bins = [...new Set([req.ownerDir, req.root])].map((dir) => path.join(dir, "node_modules/.bin"));
+      const env = { PATH: [...bins, process.env.PATH].filter(Boolean).join(path.delimiter) };
+      const result = await spawnSafe(vitestBin, args, req.ownerDir, env, limits);
       const durationMs = Math.round(performance.now() - started);
       const fileResults = new Map<string, QaFileOutcome>();
       const realRoot = fs.realpathSync(req.root);
