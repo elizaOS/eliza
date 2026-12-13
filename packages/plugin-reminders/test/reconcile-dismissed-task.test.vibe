@@ -1,0 +1,21 @@
+import { assert, it } from "@effect/vitest"
+import { createItem, emptyReminders, reconcileAgentTasks, reminderTaskKind, updateItem, type AgentTaskRow } from "../src/document.vibe"
+
+const row = (status: string, trigger: AgentTaskRow["trigger"]): AgentTaskRow => ({
+  taskId: "task-1", kind: reminderTaskKind, promptInstructions: "Call", status, trigger, metadata: {},
+})
+
+it.effect("reconciling a dismissed agent task removes its reminder whatever its trigger says", effect () => {
+  const now = Date.UTC(2026, 11, 13, 12, 0)
+  const made = createItem(emptyReminders(now), now, { id: "item-1", title: "Call" })
+  const linked = updateItem(made.next!, now, "item-1", { agentTaskId: "task-1" })
+  const dismissedUnreadable = reconcileAgentTasks(linked.next!, now, [row("Dismissed", { kind: "cron" })], "UTC")
+  const dismissedOnce = reconcileAgentTasks(linked.next!, now, [row("Dismissed", { kind: "once", atIso: "2026-12-14T12:00:00.000Z" })], "UTC")
+  const scheduledUnreadable = reconcileAgentTasks(linked.next!, now, [row("Scheduled", { kind: "cron" })], "UTC")
+  try Effect.try(() => {
+    assert.deepStrictEqual(dismissedUnreadable.next?.items, [])
+    assert.deepStrictEqual(dismissedOnce.next?.items, [])
+    assert.strictEqual(scheduledUnreadable.next?.items[0]?.agentTaskId, null)
+    assert.strictEqual(scheduledUnreadable.next?.items.length, 1)
+  })
+})
