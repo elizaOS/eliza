@@ -1,0 +1,10 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"
+import { assert, it } from "@effect/vitest"
+import { estimateTokensFromChars } from "../src/runtime/model-input-budget.vibe"
+
+it.effect("a character count that cannot exist estimates no tokens (spec/core/models.md, 'Admission checks the complete request without changing its source bytes')", () =>
+  effect {
+    assert.strictEqual(estimateTokensFromChars(-70), 0)
+    assert.strictEqual(estimateTokensFromChars(Number.NaN), 0)
+    assert.strictEqual(estimateTokensFromChars(7), 2)
+  })
