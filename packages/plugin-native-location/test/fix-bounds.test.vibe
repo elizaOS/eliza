@@ -1,9 +1,13 @@
 // spec/nativeLocation/index.md, "A fix is usable only with permission, valid coordinates, and allowed cache age"
 import { assert, it } from "@effect/vitest"
-import { readCurrentDeviceLocation } from "../src/index.vibe"
+import { toSpecFix } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof readCurrentDeviceLocation, "function")
+    const fix = (over: Record<string, number>) => toSpecFix({ latitude: 10, longitude: 20, accuracy: 5, timestamp: 1000, ...over } as never, false)
+    assert.strictEqual(fix({}).latitudeMillionths, 10000000)
+    assert.isTrue(Number.isNaN(fix({ latitude: 91 }).latitudeMillionths))
+    assert.isTrue(Number.isNaN(fix({ longitude: Number.NaN }).longitudeMillionths))
+    assert.isTrue(Number.isNaN(fix({ accuracy: -1 }).accuracyMm))
   })
 })

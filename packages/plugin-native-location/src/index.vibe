@@ -49,7 +49,7 @@ function toSpecGrant(access: ReturnType<typeof accessOf>): LocationGrant {
       : "NoLocation"
 }
 
-function toSpecFix(coords: LocationResult["coords"], fromCache: boolean) {
+export function toSpecFix(coords: LocationResult["coords"], fromCache: boolean) {
   const inBounds = coords.latitude >= -90 && coords.latitude <= 90 && coords.longitude >= -180 && coords.longitude <= 180 && coords.accuracy >= 0
   return {
     latitudeMillionths: inBounds ? Math.round(coords.latitude * 1000000) : Number.NaN,
