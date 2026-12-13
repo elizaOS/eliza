@@ -362,6 +362,10 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
           { type: "image", image: Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a), mediaType: "image/png" },
           { type: "image", image: new Uint8Array(0), mediaType: "image/png" },
           { type: "image", image: new Uint8Array([0, 255, 0, 128, 1, 0]).subarray(1, 5), mediaType: "image/png" },
+          { type: "image", image: "data:image/png;base64,====", mediaType: "image/png" },
+          { type: "image", image: "data:image/png;base64,A", mediaType: "image/png" },
+          { type: "image", image: "DATA:IMAGE/PNG;BASE64,iVBORw==", mediaType: "image/png" },
+          { type: "image", image: "HTTPS://cdn.example.com/dog.png", mediaType: "image/png" },
         ] }],
       }))
       const vector = try tryPromise(() => handleCloudTextEmbedding(runtime, { text: "embed me" }))
@@ -383,10 +387,13 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
           body.includes('"image_url":{"url":"data:image/jpeg;base64,+/8="}') &&
           body.includes('"image_url":{"url":"data:image/png;base64,iVBORw=="}') &&
           body.includes('"response_format":{"type":"json_object"}')))
-        assert.strictEqual(inlineVision, "[gpt-4.1] inspect this [image_url] [image_url]")
+        assert.strictEqual(inlineVision, "[gpt-4.1] inspect this [image_url] [image_url] [image_url] [image_url]")
         assert.isTrue(server.state.chatBodies.some((body) =>
           body.includes('"image_url":{"url":"data:image/png;base64,iVBORw0KGgo="}') &&
-          body.includes('"image_url":{"url":"data:image/png;base64,/wCAAQ=="}')))
+          body.includes('"image_url":{"url":"data:image/png;base64,/wCAAQ=="}') &&
+          body.includes('"image_url":{"url":"DATA:IMAGE/PNG;BASE64,iVBORw=="}') &&
+          body.includes('"image_url":{"url":"HTTPS://cdn.example.com/dog.png"}') &&
+          !body.includes("base64,====")))
         assert.deepStrictEqual(vector, [0.25, 0.5, 0.08])
         assert.deepStrictEqual(server.state.embeddingDimensions, [512])
         assert.deepStrictEqual(images, [{ url: "https://cdn.elizaos.cloud/img/sunrise.png" }])
