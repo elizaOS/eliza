@@ -1,0 +1,8 @@
+// spec/cloud/services/google/mailRead.md, "Story: Notice new mail while I sign in privately"
+import { assert, it } from "@effect/vitest"
+import { inboxWatchQueryProblem } from "../src/services/google/inbox-arrival.vibe"
+
+it("a watch query carrying an unnamed field is refused and a named one is read (spec/cloud/services/google/mailRead.md, 'Story: Notice new mail while I sign in privately')", () => {
+    assert.strictEqual(inboxWatchQueryProblem(new URLSearchParams("cursor=abc")), undefined)
+    assert.isTrue(inboxWatchQueryProblem(new URLSearchParams("cursor=abc&admin=1")) !== undefined)
+})

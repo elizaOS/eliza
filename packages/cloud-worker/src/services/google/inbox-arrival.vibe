@@ -19,7 +19,12 @@ const providerId = /^[A-Za-z0-9_-]{1,255}$/
 export const historyId = /^[1-9][0-9]{0,19}$/
 export const historyBefore = (earlier: string, later: string) => earlier.length < later.length || (earlier.length === later.length && earlier < later)
 
+export function inboxWatchQueryProblem(query: URLSearchParams): string | undefined {
+  return [...query.keys()].some((key) => key !== "grantId" && key !== "cursor") ? "the watch query names a field it does not read" : undefined
+}
+
 export effect function inboxWatchInput(query: URLSearchParams, caller: InboxWatchCaller) {
+  if (inboxWatchQueryProblem(query) !== undefined) throw new InboxWatchRequestInvalid()
   const grants = query.getAll("grantId")
   const cursors = query.getAll("cursor")
   const grant = grants[0]
