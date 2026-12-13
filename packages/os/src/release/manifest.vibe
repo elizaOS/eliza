@@ -153,6 +153,9 @@ export function validateApkReleaseManifest(
   if (policy.expectedVariant !== undefined && variant !== policy.expectedVariant) {
     problems.push(`variant must be ${policy.expectedVariant}`)
   }
+  if (policy.currentVersionCode !== undefined && (!Number.isSafeInteger(policy.currentVersionCode) || policy.currentVersionCode < 0)) {
+    problems.push("policy currentVersionCode must be a non-negative integer")
+  }
   const versionCode = typeof raw.versionCode === "number" ? raw.versionCode : -1
   if (!Number.isInteger(versionCode) || versionCode <= 0 || versionCode > 2_100_000_000) {
     problems.push("versionCode must be a positive 32-bit integer")
@@ -285,6 +288,9 @@ export function validateOsOtaManifest(
     problems.push("buildFingerprint must be non-empty and at most 4096 characters")
   } else if (policy.currentBuildFingerprint !== undefined && buildFingerprint === policy.currentBuildFingerprint) {
     problems.push("buildFingerprint equals currentBuildFingerprint")
+  }
+  if (policy.minBuildTimestamp !== undefined && (!Number.isSafeInteger(policy.minBuildTimestamp) || policy.minBuildTimestamp < 0)) {
+    problems.push("policy minBuildTimestamp must be a non-negative integer")
   }
   const buildTimestamp = typeof raw.buildTimestamp === "number" ? raw.buildTimestamp : -1
   if (!Number.isInteger(buildTimestamp) || buildTimestamp <= 0) {

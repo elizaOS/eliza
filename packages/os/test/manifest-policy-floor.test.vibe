@@ -1,0 +1,20 @@
+// spec/os/image/product.md, "Story: Enroll my product's update channel"
+import { assert, it } from "@effect/vitest"
+import { validateApkReleaseManifest, validateOsOtaManifest } from "../src/release/manifest.vibe"
+
+it("an update manifest is refused under a policy floor that cannot bind, and read under one that can (spec/os/image/product.md, 'Story: Enroll my product's update channel')", () => {
+    const hex = "a".repeat(64)
+    const manifest = { schema: "eliza-update/v1", variant: "stable", versionCode: 2, versionName: "2", apkUrl: "https://example.com/app.apk", sha256: hex, sizeBytes: 10, signerSha256: hex }
+    const policy = { allowedHosts: ["example.com"], pinnedSignerSha256: hex }
+    assert.isFalse(validateApkReleaseManifest(manifest, { ...policy, currentVersionCode: Number.NaN }).ok)
+    assert.isFalse(validateApkReleaseManifest(manifest, { ...policy, currentVersionCode: 1.5 }).ok)
+    assert.isFalse(validateApkReleaseManifest(manifest, { ...policy, currentVersionCode: -1 }).ok)
+    assert.isTrue(validateApkReleaseManifest(manifest, { ...policy, currentVersionCode: 1 }).ok)
+    assert.isFalse(validateApkReleaseManifest(manifest, { ...policy, currentVersionCode: 2 }).ok)
+    const ota = { schema: 1, product: "eliza", device: "phone", url: "https://example.com/ota.zip", sha256: hex, sizeBytes: 10, buildFingerprint: "fp", buildTimestamp: 2 }
+    const otaPolicy = { allowedHosts: ["example.com"], product: "eliza", device: "phone" }
+    assert.isFalse(validateOsOtaManifest(ota, { ...otaPolicy, minBuildTimestamp: Number.NaN }).ok)
+    assert.isFalse(validateOsOtaManifest(ota, { ...otaPolicy, minBuildTimestamp: 1.5 }).ok)
+    assert.isTrue(validateOsOtaManifest(ota, { ...otaPolicy, minBuildTimestamp: 1 }).ok)
+    assert.isFalse(validateOsOtaManifest(ota, { ...otaPolicy, minBuildTimestamp: 2 }).ok)
+})
