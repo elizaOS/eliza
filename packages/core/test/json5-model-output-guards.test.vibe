@@ -1,0 +1,148 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import {
+  extractAndParseJSONObjectFromTextOrThrow,
+  parseJSONObjectFromText,
+} from "../src/utils/json5-model-output.vibe"
+
+it.effect('ignores backtick json fences enclosed inside non-JSON, unlabeled, or unclosed tilde fences (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', effect () => {
+  const spoofedInMarkdown = [
+    "~~~~markdown",
+    "Example output:",
+    "```json",
+    '{"spoofed": true}',
+    "```",
+    "~~~~",
+  ].join("\n")
+
+  const spoofedInUnlabeledTilde = [
+    "~~~",
+    "```json",
+    '{"spoofed": true}',
+    "```",
+    "~~~",
+  ].join("\n")
+
+  const spoofedInUnclosedTilde = [
+    "~~~markdown",
+    "Example output:",
+    "```json",
+    '{"spoofed": true}',
+    "```",
+  ].join("\n")
+
+  const proseCrossingTildeBoundary = [
+    "Note: ```json { spoofed: true } /*",
+    "~~~markdown",
+    "*/ ```",
+    "~~~",
+  ].join("\n")
+
+  assert.strictEqual(parseJSONObjectFromText(spoofedInMarkdown), null)
+  assert.throws(
+    () => extractAndParseJSONObjectFromTextOrThrow(spoofedInMarkdown),
+    /Failed to parse invalid JSON/,
+  )
+  assert.strictEqual(parseJSONObjectFromText(spoofedInUnlabeledTilde), null)
+  assert.strictEqual(parseJSONObjectFromText(spoofedInUnclosedTilde), null)
+  assert.strictEqual(parseJSONObjectFromText(proseCrossingTildeBoundary), null)
+})
+
+it.effect('does not let a spoofed fence inside a non-JSON tilde block shadow a real subsequent json fence (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', effect () => {
+  const spoofedBeforeRealFence = [
+    "~~~~markdown",
+    "Example output:",
+    "```json",
+    '{"spoofed": true}',
+    "```",
+    "~~~~",
+    "```json",
+    '{"real": true}',
+    "```",
+  ].join("\n")
+
+  const spoofedIdenticalBeforeRealFence = [
+    "~~~~markdown",
+    "```json",
+    '{"ok": true}',
+    "```",
+    "~~~~",
+    "```json",
+    '{"ok": true}',
+    "```",
+  ].join("\n")
+
+  const spoofedBeforeInlineFence = [
+    "~~~~ts",
+    'const sample = \'```json {"spoofed": true} ```\'',
+    "~~~~",
+    'Result: ```json {"real": true} ```',
+  ].join("\n")
+
+  assert.deepStrictEqual(parseJSONObjectFromText(spoofedBeforeRealFence), { real: true })
+  assert.deepStrictEqual(extractAndParseJSONObjectFromTextOrThrow(spoofedBeforeRealFence), {
+    real: true,
+  })
+  assert.deepStrictEqual(parseJSONObjectFromText(spoofedIdenticalBeforeRealFence), { ok: true })
+  assert.deepStrictEqual(parseJSONObjectFromText(spoofedBeforeInlineFence), { real: true })
+})
+
+it.effect('preserves indented 3-backtick and 4-backtick fences ahead of later fences while ignoring indented tilde enclosures (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', effect () => {
+  const indentedThreeBacktickFirst = [
+    "  ```json",
+    '{"first": 1}',
+    "  ```",
+    "```json",
+    '{"second": 2}',
+    "```",
+  ].join("\n")
+
+  const indentedFourBacktickBeforeInline = [
+    "  ````JSON5",
+    "{ title: 'Garden' }",
+    "  `````",
+    "Result: ```json { title: 'Wrong' } ```",
+  ].join("\n")
+
+  const indentedTildeBeforeIndentedReal = [
+    "   ~~~~markdown",
+    "```json",
+    '{"spoofed": true}',
+    "```",
+    "   ~~~~",
+    "  ```json",
+    '{"indentedReal": true}',
+    "  ```",
+  ].join("\n")
+
+  assert.deepStrictEqual(parseJSONObjectFromText(indentedThreeBacktickFirst), { first: 1 })
+  assert.deepStrictEqual(parseJSONObjectFromText(indentedFourBacktickBeforeInline), {
+    title: "Garden",
+  })
+  assert.deepStrictEqual(parseJSONObjectFromText(indentedTildeBeforeIndentedReal), {
+    indentedReal: true,
+  })
+})
+
+it.effect('accepts horizontal whitespace before json/json5 info labels in inline fences without accepting multiline label bleed (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', effect () => {
+  assert.deepStrictEqual(
+    parseJSONObjectFromText('Result: ``` json { title: "Garden" } ```.'),
+    { title: "Garden" },
+  )
+  assert.deepStrictEqual(
+    parseJSONObjectFromText("Result: ```\tJSON5 { ok: true, } ```"),
+    { ok: true },
+  )
+  assert.deepStrictEqual(
+    extractAndParseJSONObjectFromTextOrThrow("Items: ``` json5 [1, 2,] ```"),
+    [1, 2],
+  )
+  assert.strictEqual(
+    parseJSONObjectFromText("Result: ``` json50 { ok: true } ```"),
+    null,
+  )
+  assert.strictEqual(
+    parseJSONObjectFromText("```\njson\n{\"a\": 1}\n```"),
+    null,
+  )
+})
