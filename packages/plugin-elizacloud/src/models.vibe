@@ -288,11 +288,13 @@ export function handleCloudImageGeneration(runtime: IAgentRuntime, params: Image
   return runPromise(effect {
     const access = try requireCloudAccess(runtime)
     const models = resolveEffectiveCloudModels(runtime)
+    const boundedCount = params.count !== undefined && Number.isSafeInteger(params.count) && params.count >= 1 && params.count <= 10 ? params.count : undefined
+    const boundedSize = params.size !== undefined && /^\d{2,5}x\d{2,5}$/.test(params.size.trim()) ? params.size.trim() : undefined
     const payload = {
       model: models.image.modelId,
       prompt: params.prompt,
-      ...(params.size === undefined ? {} : { size: params.size }),
-      ...(params.count === undefined ? {} : { n: params.count }),
+      ...(boundedSize === undefined ? {} : { size: boundedSize }),
+      ...(boundedCount === undefined ? {} : { n: boundedCount }),
     }
     const raw = try executeAuthorizedJson(`${access.origin}/api/v1/images/generations`, access.key, payload, false, "image", access.fetchFn)
     const decoded = Schema.decodeUnknownEffect(ImageResponse)(raw) catch effect () => {
@@ -300,9 +302,10 @@ export function handleCloudImageGeneration(runtime: IAgentRuntime, params: Image
     }
     const images: ImageGenerationResult[] = []
     for (const item of decoded.data) {
-      if (item.url !== undefined && item.url !== "") {
-        images.push({ url: item.url })
-      } else if (item.b64_json !== undefined && item.b64_json !== "") {
+      const parsed = item.url === undefined ? null : URL.parse(item.url.trim())
+      if (parsed !== null && (parsed.protocol === "https:" || parsed.protocol === "http:") && parsed.username === "" && parsed.password === "") {
+        images.push({ url: parsed.href })
+      } else if (item.b64_json !== undefined && /^[A-Za-z0-9+/]+={0,2}$/.test(item.b64_json) && item.b64_json.length % 4 === 0) {
         images.push({ url: `data:image/png;base64,${item.b64_json}` })
       }
     }
