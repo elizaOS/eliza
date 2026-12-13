@@ -41,7 +41,11 @@ export function isJpegBytes(bytes: Uint8Array): boolean {
 }
 
 function isPngBytes(bytes: Uint8Array): boolean {
-  return bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a
+  if (bytes.length < 20 || bytes[0] !== 0x89 || bytes[1] !== 0x50 || bytes[2] !== 0x4e || bytes[3] !== 0x47 || bytes[4] !== 0x0d || bytes[5] !== 0x0a || bytes[6] !== 0x1a || bytes[7] !== 0x0a) return false
+  // The IEND chunk ends a PNG: a signature alone is a truncated file, and
+  // bytes after IEND are not part of the image.
+  const at = bytes.length - 12
+  return bytes[at] === 0x00 && bytes[at + 1] === 0x00 && bytes[at + 2] === 0x00 && bytes[at + 3] === 0x00 && bytes[at + 4] === 0x49 && bytes[at + 5] === 0x45 && bytes[at + 6] === 0x4e && bytes[at + 7] === 0x44 && bytes[at + 8] === 0xae && bytes[at + 9] === 0x42 && bytes[at + 10] === 0x60 && bytes[at + 11] === 0x82
 }
 
 function isGifBytes(bytes: Uint8Array): boolean {
