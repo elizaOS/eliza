@@ -73,11 +73,17 @@ export function parseMcpServersSetting(raw: unknown): Record<string, McpServerCo
   if (!isSchemaNode(value)) return {}
   const container = isSchemaNode(value.servers) ? value.servers : value
   const servers: Record<string, McpServerConfig> = {}
+  const exactIds = new Set<string>()
   for (const [rawServerId, entry] of Object.entries(container)) {
-    const serverId = rawServerId.trim()
-    if (serverId.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() === "") continue
+    const serverId = rawServerId.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff\u0600\u1160\u2800\u3164\uffa0\ufff9-\ufffb\u{e0000}-\u{e007f}]/gu, "").trim()
+    if (serverId === "") continue
     const parsed = parseServerConfig(entry)
-    if (parsed !== undefined && !Object.hasOwn(servers, serverId)) servers[serverId] = parsed
+    if (parsed === undefined) continue
+    const exact = rawServerId === serverId
+    if (!Object.hasOwn(servers, serverId) || (exact && !exactIds.has(serverId))) {
+      servers[serverId] = parsed
+      if (exact) exactIds.add(serverId)
+    }
   }
   return servers
 }
