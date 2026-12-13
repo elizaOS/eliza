@@ -10,5 +10,10 @@ it.effect("regression", effect () => {
     assert.notInclude(rows[0]?.body ?? "", "clientMessageId")
     assert.include(rows[0]?.body ?? "", "hello")
     assert.include(rows[0]?.body ?? "", "keep")
+    const circular: Record<string, unknown> = { text: "loop", RecoveryToken: "secret-2", when: new Date(0) }
+    circular.self = circular
+    const looped = evidenceRows([{ id: "m2", entityId: "e1", createdAt: 2, content: circular } as never])
+    assert.notInclude(looped[0]?.body ?? "", "secret-2")
+    assert.include(looped[0]?.body ?? "", "1970-01-01")
   })
 })

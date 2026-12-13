@@ -6,10 +6,14 @@ export type { EvidencePageStatus }
 
 const transportFields = new Set(["recovery", "recoverytoken", "transport", "clientmessageid"])
 
-function stripTransport(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(stripTransport)
+function stripTransport(value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
   if (typeof value !== "object" || value === null) return value
-  return Object.fromEntries(Object.entries(value).filter(([name]) => !transportFields.has(name.toLowerCase())).map(([name, entry]) => [name, stripTransport(entry)]))
+  if (seen.has(value)) return undefined
+  seen.add(value)
+  if (Array.isArray(value)) return value.map((entry) => stripTransport(entry, seen))
+  const proto: unknown = Object.getPrototypeOf(value)
+  if (proto !== Object.prototype && proto !== null) return value
+  return Object.fromEntries(Object.entries(value).filter(([name]) => !transportFields.has(name.toLowerCase())).map(([name, entry]) => [name, stripTransport(entry, seen)]))
 }
 
 function modelFacing(message: Memory): string {
