@@ -30,7 +30,8 @@ module words {
     if (weekday === "0,6") return `Every weekend at ${time}`
     if (/^[0-7]$/.test(weekday)) return `Every ${dayNames[Number(weekday) % 7] ?? ""} at ${time}`
     const listed = days(weekday)
-    if (listed === undefined || listed.length === 0 || listed.length === 7) return undefined
+    if (listed === undefined || listed.length === 0) return undefined
+    if (listed.length === 7) return `Every day at ${time}`
     const named = [...listed].sort((a, b) => a - b).map((day) => dayNames[day] ?? "")
     const said = named.length === 1 ? named[0] : `${named.slice(0, -1).join(", ")} and ${named.at(-1)}`
     return `Every ${said} at ${time}`
