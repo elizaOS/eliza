@@ -4,6 +4,12 @@ import { deviceAlerts } from "../src/alerts.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof deviceAlerts, "function")
+    const snapshot = { alarms: { items: [] }, timers: { items: [
+      { id: 1, label: "Tea", status: "Ringing", ringStartedAt: Number.POSITIVE_INFINITY },
+      { id: 2, label: "\u200b", status: "Ringing", ringStartedAt: 123 },
+      { id: 3, label: "Eggs", status: "Running", endAt: Number.NaN },
+    ] }, zone: "UTC" }
+    const alerts = deviceAlerts(snapshot as never).alerts
+    assert.deepStrictEqual(alerts.map((alert) => [alert.id, alert.at, alert.title]), [[2, 123, "Timer"]])
   })
 })
