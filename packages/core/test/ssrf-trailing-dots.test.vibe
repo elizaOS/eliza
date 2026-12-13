@@ -8,4 +8,6 @@ it("a blocked host with repeated trailing dots is still blocked and a plain host
     assert.isTrue(isBlockedHostname("foo.localhost.."))
     assert.isTrue(isBlockedHostname("metadata.google.internal.."))
     assert.isFalse(isBlockedHostname("example.com.."))
+    assert.isTrue(isBlockedHostname("..."))
+    assert.isTrue(isBlockedHostname(""))
 })

@@ -371,7 +371,7 @@ export function isPrivateIpAddress(address: string): boolean {
 export function isBlockedHostname(hostname: string): boolean {
   const normalized = normalizeHostLike(hostname)
   if (!normalized) {
-    return false
+    return true
   }
   if (BLOCKED_HOSTNAMES.has(normalized)) {
     return true
