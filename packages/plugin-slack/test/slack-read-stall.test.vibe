@@ -1,0 +1,345 @@
+// spec/slack/accounts.md, "The Slack actions read a connected workspace for the owner"; spec/slack/index.md, "A Slack post is sent again only after a rate limit, never after a lost answer"
+import { assert, describe, it } from "@effect/vitest"
+import { FetchHttpClient } from "effect/http"
+import { slackAgent } from "@elizaos/plugin-slack-client"
+import { slackModuleWith } from "../src/index.vibe"
+import { startFakeSlack } from "./fake-slack.ts"
+import { act, hostFor, serve } from "./slack-host.ts"
+
+error TestTimedOut { message: string }
+
+const runAgent = <A, E>(work: A!E) => runPromise(work)
+const failedCode = <A>(work: A!{ readonly code: string }) => runPromise(Effect.match(work, {
+  onFailure: (failure) => failure.code,
+  onSuccess: () => "ok",
+}))
+
+function withinMs<T>(limitMs: number, work: Promise<T>): Promise<T> {
+  return runPromise(effect {
+    const settled = try timeoutOption(promise(() => work), Duration.millis(limitMs))
+    if (Option.isNone(settled)) throw new TestTimedOut({ message: `timed out after ${limitMs}ms` })
+    return settled.value
+  })
+}
+
+function abortAfter(controller: AbortController, delayMs: number): void {
+  runFork(effect {
+    try sleep(Duration.millis(delayMs))
+    controller.abort()
+  })
+}
+
+describe("Slack read stall protection, deduplication, account isolation, cancellation, and write safety", () => {
+  it.live("fails fast on excessive Retry-After, respects bounded Retry-After, caps 429 retry storms, and times out hung read requests", () => scoped(effect {
+    const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
+    const host = try promise(() => hostFor(slack))
+    const built = try slackModuleWith({ api: slack.api, authorize: slack.authorize, every: "1 hour", readTimeoutMs: 120, readMaxRetryWaitMs: 500 })(host.context)
+    const routes = built.plugin.routes ?? []
+    const actions = built.plugin.actions ?? []
+    try promise(() => Promise.resolve(built.plugin.init?.({}, host.runtime)))
+    const served = try acquireRelease(promise(() => serve(routes)), (started) => sync(() => started.close()))
+    const agent = slackAgent({ base: served.base }, FetchHttpClient.layer)
+
+    try promise(async () => {
+      const started = await runAgent(agent.startSignIn())
+      const asked = new URL(started.authorizeUrl)
+      await runAgent(agent.finishSignIn(slack.consent(asked.searchParams.get("code_challenge") ?? "", asked.searchParams.get("redirect_uri") ?? ""), started.state))
+
+      await runAgent(agent.conversations("T1", "all", ""))
+
+      const beforeExcessive = slack.calls.filter((method) => method === "conversations.history").length
+      slack.limitNext("conversations.history", 60, 1, "T1")
+      const excessiveStart = Date.now()
+      const excessive = await withinMs(1_500, act(actions, "SLACK_READ_MESSAGES", host.runtime, { channel: "CGENERAL", limit: 5 }))
+      assert.deepEqual(
+        [excessive?.success, excessive?.data?.failure, slack.calls.filter((method) => method === "conversations.history").length - beforeExcessive],
+        [false, "ratelimited", 1],
+      )
+      assert.isBelow(Date.now() - excessiveStart, 1_500)
+
+      const beforeBounded = slack.calls.filter((method) => method === "conversations.history").length
+      slack.limitNext("conversations.history", 0.08, 1, "T1")
+      const boundedStart = Date.now()
+      const bounded = await withinMs(1_500, act(actions, "SLACK_READ_MESSAGES", host.runtime, { channel: "CGENERAL", limit: 5 }))
+      assert.deepEqual(
+        [bounded?.success, slack.calls.filter((method) => method === "conversations.history").length - beforeBounded],
+        [true, 2],
+      )
+      assert.isAtLeast(Date.now() - boundedStart, 60)
+
+      const beforeStorm = slack.calls.filter((method) => method === "conversations.history").length
+      slack.limitNext("conversations.history", 0, 5, "T1")
+      const storm = await withinMs(1_500, act(actions, "SLACK_READ_MESSAGES", host.runtime, { channel: "CGENERAL", limit: 5 }))
+      assert.deepEqual(
+        [storm?.success, storm?.data?.failure, slack.calls.filter((method) => method === "conversations.history").length - beforeStorm],
+        [false, "ratelimited", 2],
+      )
+      slack.clearQueuedLimits()
+
+      const beforeHang = slack.calls.filter((method) => method === "conversations.history").length
+      const hung = slack.holdNextReplyOf("conversations.history", "CGENERAL")
+      try {
+        const hangStart = Date.now()
+        const timedOut = await withinMs(1_500, act(actions, "SLACK_READ_MESSAGES", host.runtime, { channel: "CGENERAL", limit: 5 }))
+        assert.deepEqual(
+          [timedOut?.success, timedOut?.data?.failure, slack.calls.filter((method) => method === "conversations.history").length - beforeHang],
+          [false, "unreachable", 1],
+        )
+        assert.isBelow(Date.now() - hangStart, 1_500)
+      } finally {
+        hung.finish()
+      }
+    })
+  }))
+
+  it.live("deduplicates concurrent cold listed and directory reads per account without sharing state across accounts", () => scoped(effect {
+    const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
+    const host = try promise(() => hostFor(slack))
+    const built = try slackModuleWith({ api: slack.api, authorize: slack.authorize, every: "1 hour" })(host.context)
+    const routes = built.plugin.routes ?? []
+    try promise(() => Promise.resolve(built.plugin.init?.({}, host.runtime)))
+    const served = try acquireRelease(promise(() => serve(routes)), (started) => sync(() => started.close()))
+    const agent = slackAgent({ base: served.base }, FetchHttpClient.layer)
+
+    try promise(async () => {
+      const beta = { id: "T2", name: "Beta", user: "UBETA" }
+      slack.addUser({ id: beta.user, name: "beta-owner", real_name: "Beta Owner" })
+      slack.addChannel({ id: "CBETA", name: "beta", kind: "channel", members: [beta.user], messages: [{ ts: "1700000700.000000", user: beta.user, text: "beta update" }] })
+
+      const connect = async (workspace?: typeof beta) => {
+        const started = await runAgent(agent.startSignIn())
+        const asked = new URL(started.authorizeUrl)
+        return runAgent(agent.finishSignIn(slack.consent(asked.searchParams.get("code_challenge") ?? "", asked.searchParams.get("redirect_uri") ?? "", workspace), started.state))
+      }
+
+      const mailboxT1 = slack.holdNextReplyOf("slack/events/read")
+      try {
+        await connect()
+        await withinMs(1_500, mailboxT1.started)
+        const mailboxT2 = slack.holdNextReplyOf("slack/events/read")
+        try {
+          await connect(beta)
+          await withinMs(1_500, mailboxT2.started)
+
+          const listsBefore = slack.teamCalls.filter((entry) => entry.method === "users.conversations" && entry.teamId === "T1").length
+          const usersBefore = slack.teamCalls.filter((entry) => entry.method === "users.list" && entry.teamId === "T1").length
+          const heldLists = slack.holdNextReplyOf("users.conversations", "T1")
+          const heldUsers = slack.holdNextReplyOf("users.list", "T1")
+
+          try {
+            const t1Reads = Promise.all([
+              runAgent(agent.conversations("T1", "all", "")),
+              runAgent(agent.conversations("T1", "all", "")),
+              runAgent(agent.conversations("T1", "all", "")),
+              runAgent(agent.conversations("T1", "all", "")),
+            ])
+            await withinMs(1_500, heldLists.started)
+
+            const t2WhileT1Blocked = await withinMs(1_500, runAgent(agent.conversations("T2", "all", "")))
+            assert.deepEqual(t2WhileT1Blocked.conversations.map((item) => item.id), ["CBETA"])
+
+            heldLists.finish()
+            await withinMs(1_500, heldUsers.started)
+            heldUsers.finish()
+
+            const t1Results = await withinMs(1_500, t1Reads)
+            for (const page of t1Results) {
+              assert.isTrue(page.conversations.some((item) => item.id === "CGENERAL"))
+              assert.isFalse(page.conversations.some((item) => item.id === "CBETA"))
+            }
+            assert.equal(slack.teamCalls.filter((entry) => entry.method === "users.conversations" && entry.teamId === "T1").length - listsBefore, 1)
+            assert.equal(slack.teamCalls.filter((entry) => entry.method === "users.list" && entry.teamId === "T1").length - usersBefore, 1)
+          } finally {
+            heldLists.finish()
+            heldUsers.finish()
+          }
+
+          slack.limitNext("conversations.history", 60, 1, "T1")
+          assert.equal(await withinMs(1_500, failedCode(agent.history("T1", "CGENERAL"))), "ratelimited")
+          const t2History = await withinMs(1_500, runAgent(agent.history("T2", "CBETA")))
+          assert.equal(t2History.messages[0]?.text, "beta update")
+        } finally {
+          mailboxT2.finish()
+        }
+      } finally {
+        mailboxT1.finish()
+      }
+    })
+  }))
+
+  it.live("replacing a user of the same team retires cached and pending conversation data", () => scoped(effect {
+    const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
+    const host = try promise(() => hostFor(slack))
+    const built = try slackModuleWith({ api: slack.api, authorize: slack.authorize, every: "1 hour" })(host.context)
+    try promise(() => Promise.resolve(built.plugin.init?.({}, host.runtime)))
+    const served = try acquireRelease(promise(() => serve(built.plugin.routes ?? [])), (started) => sync(() => started.close()))
+    const agent = slackAgent({ base: served.base }, FetchHttpClient.layer)
+    try promise(async () => {
+      const replacement = { id: "T1", name: "Team", user: "UREPLACED" }
+      slack.addUser({ id: replacement.user, name: "replacement", real_name: "Replacement" })
+      slack.addChannel({ id: "CNEW", name: "new", kind: "channel", members: [replacement.user], messages: [] })
+      const signIn = async (workspace?: typeof replacement) => {
+        const started = await runAgent(agent.startSignIn())
+        const asked = new URL(started.authorizeUrl)
+        await runAgent(agent.finishSignIn(slack.consent(asked.searchParams.get("code_challenge") ?? "", asked.searchParams.get("redirect_uri") ?? "", workspace), started.state))
+      }
+      const firstMailbox = slack.holdNextReplyOf("slack/events/read")
+      const directory = slack.holdNextReplyOf("users.list", "T1")
+      try {
+        await signIn()
+        await withinMs(1_500, firstMailbox.started)
+        const retired = failedCode(agent.conversations("T1", "all", ""))
+        await withinMs(1_500, directory.started)
+        const history = slack.holdNextReplyOf("conversations.history", "CGENERAL")
+        const nextMailbox = slack.holdNextReplyOf("slack/events/read")
+        try {
+          const priorHistory = failedCode(agent.history("T1", "CGENERAL"))
+          await withinMs(1_500, history.started)
+          await signIn(replacement)
+          history.finish()
+          assert.notEqual(await withinMs(1_500, priorHistory), "ok")
+          const next = await withinMs(1_500, runAgent(agent.conversations("T1", "all", "")))
+          assert.deepEqual(next.conversations.map((chat) => chat.id), ["CNEW"])
+          assert.notEqual(await withinMs(1_500, retired), "ok")
+          directory.finish()
+          const again = await withinMs(1_500, runAgent(agent.conversations("T1", "all", "")))
+          assert.deepEqual(again.conversations.map((chat) => chat.id), ["CNEW"])
+        } finally {
+          history.finish()
+          nextMailbox.finish()
+        }
+      } finally {
+        firstMailbox.finish()
+        directory.finish()
+      }
+    })
+  }))
+
+  it.live("never retries mutating Slack writes on server failure or lost answer and never deduplicates writes", () => scoped(effect {
+    const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
+    const host = try promise(() => hostFor(slack))
+    const built = try slackModuleWith({ api: slack.api, authorize: slack.authorize, every: "1 hour" })(host.context)
+    const routes = built.plugin.routes ?? []
+    try promise(() => Promise.resolve(built.plugin.init?.({}, host.runtime)))
+    const served = try acquireRelease(promise(() => serve(routes)), (started) => sync(() => started.close()))
+    const agent = slackAgent({ base: served.base }, FetchHttpClient.layer)
+
+    try promise(async () => {
+      const started = await runAgent(agent.startSignIn())
+      const asked = new URL(started.authorizeUrl)
+      await runAgent(agent.finishSignIn(slack.consent(asked.searchParams.get("code_challenge") ?? "", asked.searchParams.get("redirect_uri") ?? ""), started.state))
+
+      const postsBefore = slack.calls.filter((method) => method === "chat.postMessage").length
+      slack.failStatusNext("chat.postMessage", 500, 1, "T1")
+      const failedPost = await runAgent(agent.send("T1", { channel: "CGENERAL", text: "never duplicate 500" }))
+      assert.equal(failedPost.kind, "unconfirmed")
+      assert.equal(slack.calls.filter((method) => method === "chat.postMessage").length - postsBefore, 1)
+
+      const editsBefore = slack.calls.filter((method) => method === "chat.update").length
+      slack.failStatusNext("chat.update", 500, 1, "T1")
+      assert.equal(await failedCode(agent.edit("T1", "CGENERAL", "1700000150.000000", "edited once")), "SlackLost")
+      assert.equal(slack.calls.filter((method) => method === "chat.update").length - editsBefore, 1)
+
+      const deletesBefore = slack.calls.filter((method) => method === "chat.delete").length
+      slack.loseNextAnswerOf("chat.delete")
+      assert.equal(await failedCode(agent.remove("T1", "CGENERAL", "1700000150.000000")), "SlackLost")
+      assert.equal(slack.calls.filter((method) => method === "chat.delete").length - deletesBefore, 1)
+
+      const marksBefore = slack.calls.filter((method) => method === "conversations.mark").length
+      slack.failStatusNext("conversations.mark", 502, 1, "T1")
+      assert.equal(await failedCode(agent.markRead("T1", "CGENERAL", "1700000200.000000")), "SlackLost")
+      assert.equal(slack.calls.filter((method) => method === "conversations.mark").length - marksBefore, 1)
+
+      const sendsBeforeConcurrent = slack.calls.filter((method) => method === "chat.postMessage").length
+      const [firstSend, secondSend] = await Promise.all([
+        runAgent(agent.send("T1", { channel: "CGENERAL", text: "first concurrent post" })),
+        runAgent(agent.send("T1", { channel: "CGENERAL", text: "second concurrent post" })),
+      ])
+      assert.deepEqual([firstSend.kind, secondSend.kind, slack.calls.filter((method) => method === "chat.postMessage").length - sendsBeforeConcurrent], ["sent", "sent", 2])
+    })
+  }))
+
+  it.live("cancels sleeping or in-flight reads immediately without poisoning another waiter or subsequent reads", () => scoped(effect {
+    const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
+    const host = try promise(() => hostFor(slack))
+    const built = try slackModuleWith({ api: slack.api, authorize: slack.authorize, every: "1 hour", readMaxRetryWaitMs: 5_000 })(host.context)
+    const routes = built.plugin.routes ?? []
+    const actions = built.plugin.actions ?? []
+    try promise(() => Promise.resolve(built.plugin.init?.({}, host.runtime)))
+    const served = try acquireRelease(promise(() => serve(routes)), (started) => sync(() => started.close()))
+    const agent = slackAgent({ base: served.base }, FetchHttpClient.layer)
+
+    try promise(async () => {
+      const mailbox = slack.holdNextReplyOf("slack/events/read")
+      try {
+        const started = await runAgent(agent.startSignIn())
+        const asked = new URL(started.authorizeUrl)
+        await runAgent(agent.finishSignIn(slack.consent(asked.searchParams.get("code_challenge") ?? "", asked.searchParams.get("redirect_uri") ?? ""), started.state))
+        await withinMs(1_500, mailbox.started)
+
+        const heldSole = slack.holdNextReplyOf("users.conversations", "T1")
+        const soleCancel = new AbortController()
+        const soleCaller = act(actions, "SLACK_READ_MESSAGES", host.runtime, { channel: "CGENERAL", limit: 5 }, soleCancel.signal)
+        try {
+          await withinMs(1_500, heldSole.started)
+          soleCancel.abort()
+          assert.equal(await withinMs(1_000, soleCaller.then(() => "resolved", () => "aborted")), "aborted")
+        } finally {
+          heldSole.finish()
+        }
+
+        const held = slack.holdNextReplyOf("users.conversations", "T1")
+        const listsBefore = slack.calls.filter((method) => method === "users.conversations").length
+        const cancelFirst = new AbortController()
+        const firstCaller = act(actions, "SLACK_READ_MESSAGES", host.runtime, { channel: "CGENERAL", limit: 5 }, cancelFirst.signal)
+        const secondCaller = act(actions, "SLACK_READ_MESSAGES", host.runtime, { channel: "CGENERAL", limit: 5 })
+        try {
+          await withinMs(1_500, held.started)
+          cancelFirst.abort()
+          assert.equal(await withinMs(1_000, firstCaller.then(() => "resolved", () => "aborted")), "aborted")
+        } finally {
+          held.finish()
+        }
+        const secondResult = await withinMs(1_500, secondCaller)
+        assert.equal(secondResult?.success, true)
+        assert.equal(slack.calls.filter((method) => method === "users.conversations").length - listsBefore, 1)
+
+        const cancelSleep = new AbortController()
+        const historyBefore = slack.calls.filter((method) => method === "conversations.history").length
+        slack.limitNext("conversations.history", 3, 1, "T1")
+        const sleepingStart = Date.now()
+        const sleeping = act(actions, "SLACK_READ_MESSAGES", host.runtime, { channel: "CGENERAL", limit: 5 }, cancelSleep.signal)
+        abortAfter(cancelSleep, 60)
+        assert.equal(await withinMs(1_000, sleeping.then(() => "resolved", () => "aborted")), "aborted")
+        assert.isBelow(Date.now() - sleepingStart, 1_000)
+        assert.equal(slack.calls.filter((method) => method === "conversations.history").length - historyBefore, 1)
+
+        const reconnectStart = await runAgent(agent.startSignIn())
+        const reconnectAsked = new URL(reconnectStart.authorizeUrl)
+        const beta = { id: "T2", name: "Beta", user: "UBETA" }
+        slack.addUser({ id: beta.user, name: "beta-owner", real_name: "Beta Owner" })
+        slack.addChannel({ id: "CBETA", name: "beta", kind: "channel", members: [beta.user], messages: [] })
+        const mailboxT2 = slack.holdNextReplyOf("slack/events/read")
+        try {
+          await runAgent(agent.finishSignIn(slack.consent(reconnectAsked.searchParams.get("code_challenge") ?? "", reconnectAsked.searchParams.get("redirect_uri") ?? "", beta), reconnectStart.state))
+          await withinMs(1_500, mailboxT2.started)
+
+          const heldForget = slack.holdNextReplyOf("users.conversations", "T2")
+          const waitingOnSignOut = failedCode(agent.conversations("T2", "all", ""))
+          try {
+            await withinMs(1_500, heldForget.started)
+            await runAgent(agent.signOut("T2"))
+            const forgetCode = await withinMs(1_500, waitingOnSignOut)
+            assert.notEqual(forgetCode, "ok")
+          } finally {
+            heldForget.finish()
+          }
+        } finally {
+          mailboxT2.finish()
+        }
+      } finally {
+        mailbox.finish()
+      }
+    })
+  }))
+})
