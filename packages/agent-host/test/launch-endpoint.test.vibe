@@ -1,0 +1,11 @@
+// spec/agent/host/launch.md, "Story: Start the agent from one launch document"
+import { assert, it } from "@effect/vitest"
+import { launchEndpoint } from "../src/host/launch.vibe"
+
+it("a root or control-bearing socket path and a padded HTTP port are refused (spec/agent/host/launch.md, 'Story: Start the agent from one launch document')", () => {
+    assert.deepStrictEqual(launchEndpoint("--socket", "/tmp/eliza.sock"), { kind: "socket", path: "/tmp/eliza.sock" })
+    assert.strictEqual(launchEndpoint("--socket", "/"), undefined)
+    assert.strictEqual(launchEndpoint("--socket", "/tmp/a\nb"), undefined)
+    assert.deepStrictEqual(launchEndpoint("--http", "127.0.0.1:8080"), { kind: "http", port: 8080 })
+    assert.strictEqual(launchEndpoint("--http", "127.0.0.1:00080"), undefined)
+})

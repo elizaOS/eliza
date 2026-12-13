@@ -18,10 +18,20 @@ const documentLimit = 256 * 1024
 const ipv4Loopback = /^127\.0\.0\.1:(\d{1,5})$/
 export type Endpoint = { kind: "http"; port: number } | { kind: "socket"; path: string }
 
-function endpoint(mode: string, address: string): Endpoint | undefined {
-  if (mode === "--socket" && address.startsWith("/") && !address.includes("\u0000")) return { kind: "socket", path: address }
-  const port = mode === "--http" ? Number(ipv4Loopback.exec(address)?.[1]) : 0
+export function launchEndpoint(mode: string, address: string): Endpoint | undefined {
+  if (mode === "--socket") {
+    return address.length > 1 && address.startsWith("/") && !address.endsWith("/") &&
+      !/[\u0000-\u001f\u007f]/.test(address) && address.split("/").every((part, index) => index === 0 || (part !== "" && part !== "." && part !== ".."))
+      ? { kind: "socket", path: address } : undefined
+  }
+  const portText = mode === "--http" ? ipv4Loopback.exec(address)?.[1] : undefined
+  if (portText === undefined || !/^(0|[1-9]\d*)$/.test(portText)) return undefined
+  const port = Number(portText)
   return port >= 1 && port <= 65535 ? { kind: "http", port } : undefined
+}
+
+function endpoint(mode: string, address: string): Endpoint | undefined {
+  return launchEndpoint(mode, address)
 }
 
 export effect function readLaunch() {
