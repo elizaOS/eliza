@@ -29,7 +29,10 @@ function crc32(bytes: Uint8Array): number {
 }
 
 function safePath(path: string): boolean {
-  return path !== "" && !/[\\\0]/.test(path) && !/^[a-z]:/i.test(path) && path.split("/").every((part) => part.trim() !== "" && ![".", ".."].includes(part.trim()))
+  return path !== "" && !/[\\\0]/.test(path) && !/^[a-z]:/i.test(path) && path.split("/").every((part) => {
+    const stem = part.split(".")[0]?.toUpperCase() ?? ""
+    return part.trim() !== "" && ![".", ".."].includes(part.trim()) && !/[. ]$/u.test(part) && !["CON", "PRN", "AUX", "NUL"].includes(stem) && !/^(?:COM|LPT)[1-9]$/u.test(stem)
+  })
 }
 
 export effect function fileArchive(files: readonly ArchiveFile[]): Blob!ArchiveRefused {
@@ -38,8 +41,9 @@ export effect function fileArchive(files: readonly ArchiveFile[]): Blob!ArchiveR
   let offset = 0, centralSize = 0
   for (const file of files) {
     const path = file.path.endsWith("/") ? file.path.slice(0, -1) : file.path
-    if (!safePath(path) || paths.has(path)) throw refused("unsafe-path")
-    paths.add(path)
+    const twin = path.normalize("NFC").toLowerCase()
+    if (!safePath(path) || paths.has(twin)) throw refused("unsafe-path")
+    paths.add(twin)
     const name = new TextEncoder().encode(file.path)
     if (name.length > 65535 || file.bytes.length > 0xffffffff) throw refused("too-large")
     const crc = crc32(file.bytes)

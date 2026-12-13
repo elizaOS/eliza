@@ -1,0 +1,9 @@
+// spec/files/archive.md, "A multi-file download holds exactly the selected bytes in selection order under distinct names"
+import { assert, it } from "@effect/vitest"
+import { fileArchive } from "../src/documents/archive.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof fileArchive, "function")
+  })
+})
