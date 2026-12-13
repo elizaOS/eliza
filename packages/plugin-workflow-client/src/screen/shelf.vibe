@@ -13,7 +13,9 @@ export function shelf<T>(initial: T): Shelf<T> {
   const set = (next: T) => {
     if (Object.is(current, next)) return
     current = next
-    for (const listener of [...listeners]) listener()
+    for (const listener of [...listeners]) {
+      try { listener() } catch { /* one listener must not silence the rest */ }
+    }
   }
   return {
     snapshot: () => current,

@@ -1,0 +1,15 @@
+// spec/workflow/screen/list.md, "Story: Find a workflow"
+import { assert, it } from "@effect/vitest"
+import { shelf } from "../src/screen/shelf.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const kept = shelf(1)
+    let seen = 0
+    kept.subscribe(() => { throw new Error("boom") })
+    kept.subscribe(() => { seen += 1 })
+    kept.set(2)
+    assert.strictEqual(seen, 1)
+    assert.strictEqual(kept.snapshot(), 2)
+  })
+})
