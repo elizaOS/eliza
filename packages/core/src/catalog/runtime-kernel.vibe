@@ -153,7 +153,10 @@ function normalizeEntry(
 effect function decodeRuntimeRegistry(input: unknown) {
   const decoded = try Effect.try({ try: () => runtimeRegistryFileSchema.parse(input), catch: (cause) => new Foreign({ cause }) })
   const result = new Map<string, NormalizedRegistryEntry>()
+  const folded = new Set<string>()
   for (const [name, entry] of Object.entries(decoded.registry)) {
+    if (!isValidRegistryPackageName(name) || folded.has(name.toLowerCase())) continue
+    folded.add(name.toLowerCase())
     result.set(name, normalizeEntry(name, entry))
   }
   return result

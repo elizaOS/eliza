@@ -1,0 +1,21 @@
+// spec/core/catalog.md, "Story: Discover and register first-party capabilities"
+import { assert, it } from "@effect/vitest"
+import { decodeRuntimeRegistryOrThrow } from "../src/catalog/runtime-kernel.vibe"
+
+const entry = {
+  git: { repo: "example/pkg", v0: {}, v1: {}, v2: {} },
+  npm: { repo: "@scope/pkg" },
+  supports: { v0: false, v1: false, v2: true },
+}
+
+it.effect("a runtime registry decodes only with package names that stand, once each (spec/core/catalog.md, 'Story: Discover and register first-party capabilities')", effect () => {
+  const decoded = decodeRuntimeRegistryOrThrow({
+    registry: {
+      "@scope/pkg": entry,
+      "@SCOPE/PKG": entry,
+      "Bad Name!": entry,
+      "favicon.ico": entry,
+    },
+  })
+  assert.deepStrictEqual([...decoded.keys()], ["@scope/pkg"])
+})
