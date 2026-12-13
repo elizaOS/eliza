@@ -1,0 +1,12 @@
+// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+import { assert, it } from "@effect/vitest"
+import { extractMailLinks } from "../src/mailbox/links.vibe"
+
+it.effect("http mail links are extracted inside a whole limit", effect () => {
+  try Effect.try(() => {
+    const text = "see http://example.com/a and https://example.org/b"
+    assert.deepStrictEqual(extractMailLinks(text, Number.NaN).links.map((link) => link.href), ["http://example.com/a", "https://example.org/b"])
+    assert.deepStrictEqual(extractMailLinks(text, -1), { links: [], omitted: 2 })
+    assert.strictEqual(extractMailLinks(text, 1).omitted, 1)
+  })
+})

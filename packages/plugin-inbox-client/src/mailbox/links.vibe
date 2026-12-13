@@ -58,15 +58,16 @@ function trimmed(raw: string): string {
 }
 
 export function extractMailLinks(text: string, maxLinks = 50): { readonly links: GmailLink[]; readonly omitted: number } {
+  const limit = Number.isFinite(maxLinks) ? Math.max(0, Math.floor(maxLinks)) : 50
   const links: GmailLink[] = []
   const seen = new Set<string>()
   let omitted = 0
-  for (const match of text.matchAll(/https:\/\/[^\s<>"'`]+/gi)) {
+  for (const match of text.matchAll(/https?:\/\/[^\s<>"'`]+/gi)) {
     const raw = trimmed(match[0])
     const link = safeMailLink({ href: raw, text: raw })
     if (link !== null && !seen.has(link.href)) {
       seen.add(link.href)
-      if (links.length < maxLinks) links.push(link)
+      if (links.length < limit) links.push(link)
       else omitted += 1
     }
   }
