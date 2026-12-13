@@ -1,0 +1,22 @@
+// spec/nativeSettings/index.md, "A setting write is admitted by its current capability and valid level"
+import { assert, it } from "@effect/vitest"
+import { applyBrightness, DeviceSettingRefused } from "../src/index.vibe"
+
+it.effect("an automatic brightness mode refuses the write before the device", effect () => {
+  const asked: string[] = []
+  let brightnessMode = "automatic"
+  const device = {
+    getDeviceSettings: async () => ({ brightness: 0.5, brightnessMode, canWriteSettings: true, volumes: [] }),
+    setScreenBrightness: async () => { asked.push("set"); return { reading: { kind: "reported", level: 128 } } },
+    openWriteSettings: async () => ({ outcome: "Opened" }),
+  }
+  const refused = applyBrightness(128, device as never) catch (error) =>
+    error instanceof DeviceSettingRefused ? "refused" : "unexpected"
+  brightnessMode = "manual"
+  const applied = try applyBrightness(128, device as never)
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.deepStrictEqual(asked, ["set"])
+    assert.ok(applied !== undefined)
+  })
+})
