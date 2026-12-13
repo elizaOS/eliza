@@ -1,10 +1,11 @@
 // spec/agent/deviceActions/index.md, "A later turn of the same conversation learns at most six outcomes of its own requests: what changed, and what ended without running"
 import { assert, it } from "@effect/vitest"
-import { outcomeLabel } from "../src/device-actions/proposal/receipts.vibe"
+import { labelOf, outcomeLabel } from "../src/device-actions/proposal/receipts.vibe"
 
 it("an overlong or bidi-carrying outcome label is dropped and a written label stands (spec/agent/deviceActions/index.md, 'A later turn of the same conversation learns at most six outcomes of its own requests: what changed, and what ended without running')", () => {
     assert.strictEqual(outcomeLabel("Dentist"), "Dentist")
     assert.strictEqual(outcomeLabel("x".repeat(201)), undefined)
     assert.strictEqual(outcomeLabel("ok\u202Eevil"), undefined)
     assert.strictEqual(outcomeLabel("   "), undefined)
+    assert.strictEqual(labelOf({ title: "ok\u202Eevil", label: "Dentist" } as never), "Dentist")
 })

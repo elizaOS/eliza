@@ -89,13 +89,18 @@ module node {
     return label.length > 0 && label.length <= 200 && !/[\p{Cc}\p{Cf}]/u.test(label) ? label : undefined
   }
 
-  function labelOf(operation: DeviceOperation): string | undefined {
-    if ("title" in operation && typeof operation.title === "string") return outcomeLabel(operation.title)
-    if ("label" in operation && typeof operation.label === "string") return outcomeLabel(operation.label)
-    if ("name" in operation && typeof operation.name === "string") return outcomeLabel(operation.name)
-    if ("target" in operation && typeof operation.target === "string") return outcomeLabel(operation.target)
-    if ("fields" in operation && typeof operation.fields === "object" && operation.fields !== null && "title" in operation.fields && typeof operation.fields.title === "string") {
-      return outcomeLabel(operation.fields.title)
+  export function labelOf(operation: DeviceOperation): string | undefined {
+    const candidates: unknown[] = [
+      "title" in operation ? operation.title : undefined,
+      "label" in operation ? operation.label : undefined,
+      "name" in operation ? operation.name : undefined,
+      "target" in operation ? operation.target : undefined,
+      "fields" in operation && typeof operation.fields === "object" && operation.fields !== null && "title" in operation.fields ? operation.fields.title : undefined,
+    ]
+    for (const candidate of candidates) {
+      if (typeof candidate !== "string") continue
+      const label = outcomeLabel(candidate)
+      if (label !== undefined) return label
     }
     return undefined
   }
@@ -201,4 +206,4 @@ module node {
   }
 }
 
-export { deviceOutcomesNote, earlierRequests, outcomeLabel, outcomesGuidance, outcomesUnchecked, proposalEffectReceipts, textSendCheck } from node
+export { deviceOutcomesNote, earlierRequests, labelOf, outcomeLabel, outcomesGuidance, outcomesUnchecked, proposalEffectReceipts, textSendCheck } from node
