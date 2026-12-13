@@ -1,0 +1,25 @@
+import { assert, it } from "@effect/vitest"
+import { observeCanvasRender, observeCanvasTouch, type CanvasFrame, type CanvasRenderEvent, type CanvasTouchEvent } from "../src/index.vibe"
+
+it.effect("observing past padding watches the named canvas", effect () => {
+  const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+  const touches: CanvasTouchEvent[] = []
+  const renders: CanvasRenderEvent[] = []
+  const handlers = new Map<string, (event: never) => void>()
+  const port = {
+    addListener: async (name: string, listener: (event: never) => void) => {
+      handlers.set(name, listener)
+      return { remove: async () => {} }
+    },
+  }
+  try scoped(effect {
+    try observeCanvasTouch(() => frame, " drawing ", (event) => { touches.push(event) }, port as never)
+    try observeCanvasRender(() => frame, " drawing ", (event) => { renders.push(event) }, port as never)
+    handlers.get("touch")?.({ type: "start", touches: [{ id: 1, x: 10, y: 20 }], timestamp: 1000 } as never)
+    handlers.get("render")?.({ timestamp: 1000, frameNumber: 1, fps: 60 } as never)
+  })
+  try Effect.try(() => {
+    assert.strictEqual(touches.length, 1)
+    assert.strictEqual(renders.length, 1)
+  })
+})

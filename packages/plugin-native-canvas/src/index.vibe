@@ -127,7 +127,8 @@ export effect function resetCanvasUi(input: { frame: CanvasFrame; canvasId: stri
   try nativeCall("ElizaCanvas", "a2uiReset", () => port.a2uiReset())
 }
 
-export effect function observeCanvasTouch(frame: () => CanvasFrame, canvasId: string, forward: (event: CanvasTouchEvent) => void, port: CanvasPlugin = Canvas) {
+export effect function observeCanvasTouch(frame: () => CanvasFrame, rawCanvasId: string, forward: (event: CanvasTouchEvent) => void, port: CanvasPlugin = Canvas) {
+  const canvasId = rawCanvasId.trim()
   const initial = frame()
   if (!hasValidFrameDimensions(initial) || !mayUseCanvas(initial, canvasId, "ObserveCanvasTouch", true)) {
     throw new CanvasOperationRefused({ canvasId, operation: "ObserveCanvasTouch" })
@@ -154,7 +155,8 @@ export effect function observeCanvasTouch(frame: () => CanvasFrame, canvasId: st
   }
 }
 
-export effect function observeCanvasRender(frame: () => CanvasFrame, canvasId: string, forward: (event: CanvasRenderEvent) => void, port: CanvasPlugin = Canvas) {
+export effect function observeCanvasRender(frame: () => CanvasFrame, rawCanvasId: string, forward: (event: CanvasRenderEvent) => void, port: CanvasPlugin = Canvas) {
+  const canvasId = rawCanvasId.trim()
   const initial = frame()
   if (!hasValidFrameDimensions(initial) || !mayUseCanvas(initial, canvasId, "ReadCanvasPixels", true)) {
     throw new CanvasOperationRefused({ canvasId, operation: "ReadCanvasPixels" })
