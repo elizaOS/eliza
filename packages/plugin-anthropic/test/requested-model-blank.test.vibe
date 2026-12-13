@@ -1,0 +1,10 @@
+// spec/anthropic/index.md, "Transport must support the request and keeps the requested output budget"
+import { assert, it } from "@effect/vitest"
+import { resolveRequestedModelName } from "../src/config.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(resolveRequestedModelName({ model: "\u200b" } as never, "fallback-model" as never), "fallback-model")
+    assert.strictEqual(resolveRequestedModelName({ model: " claude-test " } as never, "fallback-model" as never), "claude-test")
+  })
+})
