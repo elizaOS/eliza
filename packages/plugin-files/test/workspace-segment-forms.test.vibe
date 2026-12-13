@@ -1,0 +1,11 @@
+// spec/files/workspace.md, "A workspace path is relative, has no parent segment or NUL, and names the root only where a folder is asked for"
+import { assert, it } from "@effect/vitest"
+import { normalizeWorkspacePath } from "../src/workspace.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(normalizeWorkspacePath("notes.txt:stream"), undefined)
+    assert.strictEqual(normalizeWorkspacePath("CON/report.txt"), undefined)
+    assert.strictEqual(normalizeWorkspacePath("notes/report.txt"), "notes/report.txt")
+  })
+})

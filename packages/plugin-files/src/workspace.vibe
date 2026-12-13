@@ -83,7 +83,8 @@ export function normalizeWorkspacePath(input: string, folderCall = false): strin
     nul: input.includes("\0"),
     namesRoot: segments.length === 0,
   }, folderCall)
-  return admitted ? segments.join("/") : undefined
+  const aliased = segments.some((segment) => segment.includes(":") || segment.endsWith(".") || segment.endsWith(" ") || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/iu.test(segment))
+  return admitted && !aliased ? segments.join("/") : undefined
 }
 
 effect function admitted(input: string, call: WorkspaceCall): string!WorkspaceRefused {
