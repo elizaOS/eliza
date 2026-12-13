@@ -88,6 +88,10 @@ import { isNodeLikeRuntime, platformFetch, withoutHeaders } from node
 
 const DEFAULT_MAX_REDIRECTS = 3
 
+export function guardedUrlProblem(url: URL): string | undefined {
+  return url.username === "" && url.password === "" ? undefined : "the address carries credentials"
+}
+
 const CROSS_ORIGIN_STRIPPED_HEADERS = [
   "authorization",
   "proxy-authorization",
@@ -235,6 +239,9 @@ effect function followRedirects(route: Route) {
     })
     if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
       throw new InvalidUrl({ message: "Invalid URL: must be http or https" })
+    }
+    if (guardedUrlProblem(parsedUrl) !== undefined) {
+      throw new InvalidUrl({ message: "Invalid URL: credentials in the address are not fetched" })
     }
     const requestUrl = parsedUrl.toString()
     const requestKey = `${(hopMethod ?? "GET").toUpperCase()} ${requestUrl.split("#", 1)[0]}`

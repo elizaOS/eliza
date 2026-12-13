@@ -1,0 +1,9 @@
+// spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"
+import { assert, it } from "@effect/vitest"
+import { guardedUrlProblem } from "../src/network/fetch-guard.vibe"
+
+it("an address with embedded credentials is refused and a plain address stands (spec/core/media.md, 'Story: Fetch an attachment through its correct trust boundary')", () => {
+    assert.strictEqual(guardedUrlProblem(new URL("https://example.com/file")), undefined)
+    assert.isTrue(guardedUrlProblem(new URL("https://user:pass@example.com/file")) !== undefined)
+    assert.isTrue(guardedUrlProblem(new URL("https://user@example.com/file")) !== undefined)
+})
