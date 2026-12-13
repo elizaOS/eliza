@@ -798,6 +798,7 @@ it.live(`Search near me with where my phone is now: a recent reported position s
   const freshAnchor = try act("MAPS_PLACE", recent, { query: "pharmacy", placeId: "ferry", near: "Union Square" })
   const olderCloud = try actOn(pluginOver(older.link), "MAPS_PLACE", recent, { query: "pharmacy", useCurrentLocation: true })
   const inItsName = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Hole in the Wall", travelMode: "walk" })
+  const beforeNearest = bodies.length
   const nearestDestination = { destination: "Starbucks", useCurrentLocation: true }
   const nearestChain = try act("MAPS_NAVIGATION_START", recent, nearestDestination)
   const nearestLegacy = try actOn(pluginOver(older.link), "MAPS_NAVIGATION_START", recent, nearestDestination)
@@ -861,7 +862,8 @@ it.live(`Search near me with where my phone is now: a recent reported position s
     freshAnchor: [freshAnchor.success, (freshAnchor.data as { readonly choice?: string }).choice],
     ranks: [ranksOf(bodies, "pharmacy"), ranksOf(bodies, "Ferry Building"), ranksOf(bodies, "Union Square"), olderCloud.success, ranksOf(older.bodies, "pharmacy")],
     nearestHandoff: [destination(nearestChain), destination(nearestLegacy), destination(explicitBranch)],
-    nearestRanks: [ranksOf(bodies, "Starbucks"), ranksOf(older.bodies, "Starbucks")],
+    namedRank: ranksOf(bodies.slice(0, beforeNearest), "Starbucks"),
+    nearestRanks: [ranksOf(bodies.slice(beforeNearest), "Starbucks"), ranksOf(older.bodies, "Starbucks")],
     inItsName: [inItsName.success, (inItsName.data as { readonly destination?: { readonly providerPlaceId: string } }).destination?.providerPlaceId],
   }, {
     nearby: [true, ["near", "far"]],
@@ -905,6 +907,7 @@ it.live(`Search near me with where my phone is now: a recent reported position s
     freshAnchor: [false, "place to search near"],
     ranks: [["distance"], [undefined], [undefined], true, [undefined]],
     nearestHandoff: ["powell", "powell", "market"],
+    namedRank: [undefined],
     nearestRanks: [["distance"], [undefined]],
     inItsName: [true, "hole"],
   }))
