@@ -23,9 +23,10 @@ export function isoInstant(value: string) {
 }
 
 export function knownZone(name: string) {
-  if (!plainText(name, zoneNameUnits, false)) return false
+  const zone = name.trim()
+  if (!plainText(zone, zoneNameUnits, false)) return false
   try {
-    new Intl.DateTimeFormat("en-US", { timeZone: name })
+    new Intl.DateTimeFormat("en-US", { timeZone: zone })
     return true
   } catch {
     return false
@@ -33,15 +34,22 @@ export function knownZone(name: string) {
 }
 
 export function realDate(date: string) {
+  const named = date.trim()
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(named) || named.startsWith("0000-")) return false
   try {
-    return new Date(`${date}T00:00:00.000Z`).toISOString().slice(0, 10) === date
+    return new Date(`${named}T00:00:00.000Z`).toISOString().slice(0, 10) === named
   } catch {
     return false
   }
 }
 
 export function utf8Bytes(value: unknown) {
-  return new TextEncoder().encode(JSON.stringify(value)).byteLength
+  try {
+    const text = JSON.stringify(value)
+    return text === undefined ? Number.POSITIVE_INFINITY : new TextEncoder().encode(text).byteLength
+  } catch {
+    return Number.POSITIVE_INFINITY
+  }
 }
 
 function sameValue(left: unknown, right: unknown): boolean {

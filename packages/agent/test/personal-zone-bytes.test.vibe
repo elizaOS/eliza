@@ -1,0 +1,14 @@
+// spec/agent/deviceActions/operations.md, "A calendar event has a nonblank title, bounded text, a known zone and a span of at most 370 days"
+import { assert, it } from "@effect/vitest"
+import { knownZone, realDate, utf8Bytes } from "../src/device-actions/operation-schemas/personal.schema.vibe"
+
+it("a padded zone is known, an unreal date is not, and an unserializable value has no byte bound (spec/agent/deviceActions/operations.md, 'A calendar event has a nonblank title, bounded text, a known zone and a span of at most 370 days')", () => {
+    assert.isTrue(knownZone(" Asia/Jakarta "))
+    assert.isFalse(knownZone("Not/AZone"))
+    assert.isTrue(realDate("2026-12-13"))
+    assert.isFalse(realDate("2026-02-30"))
+    assert.isFalse(realDate("0000-01-01"))
+    assert.strictEqual(utf8Bytes({ a: 1 }), 7)
+    assert.strictEqual(utf8Bytes(undefined), Number.POSITIVE_INFINITY)
+    assert.strictEqual(utf8Bytes(1n), Number.POSITIVE_INFINITY)
+})
