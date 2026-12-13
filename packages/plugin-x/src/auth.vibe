@@ -455,11 +455,21 @@ export class RuntimeCacheTokenStore implements TokenStore {
   }
 
   async save(tokens: StoredOAuth2Tokens): Promise<void> {
-    await this.runtime.setCache(this.key, tokens)
+    const saved = await this.runtime.setCache(this.key, tokens)
+    if (!saved) {
+      throw new ElizaError("X OAuth2 tokens were not persisted", {
+        code: "X_AUTH_NOT_PERSISTED",
+      })
+    }
   }
 
   async clear(): Promise<void> {
-    await this.runtime.deleteCache(this.key)
+    const cleared = await this.runtime.deleteCache(this.key)
+    if (!cleared && (await this.runtime.getCache<unknown>(this.key)) !== undefined) {
+      throw new ElizaError("X OAuth2 tokens were not cleared", {
+        code: "X_AUTH_NOT_CLEARED",
+      })
+    }
   }
 }
 

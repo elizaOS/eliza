@@ -1123,4 +1123,33 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
       },
     )
   })
+
+  it.effect('Refuses to report OAuth2 tokens saved or cleared when the cache declines (spec/x/auth.md, "Writes never retry and credentials stay confined to verified endpoints and matching OAuth state")', effect () => {
+    const { runtime, cache } = makeRuntime()
+    const store = new RuntimeCacheTokenStore(runtime, "oauth-acct")
+    const tokens: StoredOAuth2Tokens = {
+      access_token: "access-v1",
+      refresh_token: "refresh-v1",
+      expires_at: Date.now() + 60_000,
+    }
+    runtime.setCache = async () => false
+    const saveError = try promise(() => store.save(tokens).catch((e: unknown) => e))
+    assert.ok(saveError instanceof Error)
+    assert.ok(saveError.message.includes("were not persisted"))
+    assert.strictEqual(try promise(() => store.load()), null)
+
+    runtime.setCache = async (key: string, value: unknown) => {
+      cache.set(key, value)
+      return true
+    }
+    try promise(() => store.save(tokens))
+    runtime.deleteCache = async () => false
+    const clearError = try promise(() => store.clear().catch((e: unknown) => e))
+    assert.ok(clearError instanceof Error)
+    assert.ok(clearError.message.includes("were not cleared"))
+    assert.ok((try promise(() => store.load())) !== null)
+
+    cache.clear()
+    try promise(() => store.clear())
+  })
 })
