@@ -1,0 +1,9 @@
+// spec/agent/plugins/profile.md, "The product plugin must be in the bundle"
+import { assert, it } from "@effect/vitest"
+import { isAgentPlugin } from "../src/plugins/product.vibe"
+
+it("a product plugin with a blank description or repeated action name is refused (spec/agent/plugins/profile.md, 'The product plugin must be in the bundle')", () => {
+    assert.isTrue(isAgentPlugin({ name: "product", description: "Product", actions: [{ name: "OPEN" }, { name: "CLOSE" }] }))
+    assert.isFalse(isAgentPlugin({ name: "product", description: " ", actions: [{ name: "OPEN" }] }))
+    assert.isFalse(isAgentPlugin({ name: "product", description: "Product", actions: [{ name: "OPEN" }, { name: "OPEN" }] }))
+})
