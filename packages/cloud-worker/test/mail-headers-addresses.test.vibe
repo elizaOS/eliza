@@ -1,0 +1,14 @@
+// spec/cloud/services/google/mailRead.md, "Story: Read my mail through the grant I chose"
+import { assert, it } from "@effect/vitest"
+import { composeMailboxAddress, headerMap, isoMailDate, mailAddresses } from "../src/google-read.vibe"
+
+it("a repeated header keeps its first value and a repeated address is named once (spec/cloud/services/google/mailRead.md, 'Story: Read my mail through the grant I chose')", () => {
+    const headers = headerMap({ headers: [{ name: " From ", value: " first@example.com " }, { name: "from", value: "second@example.com" }] } as never)
+    assert.strictEqual(headers.get("from"), "first@example.com")
+    assert.deepStrictEqual(mailAddresses("a@example.com; A@example.com, b@example.com"), ["a@example.com", "b@example.com"])
+    assert.strictEqual(composeMailboxAddress("Name <a..b@example.com>"), undefined)
+    assert.strictEqual(composeMailboxAddress("Name <a@example..com>"), undefined)
+    assert.strictEqual(composeMailboxAddress("Name <a@example.com>"), "a@example.com")
+    assert.strictEqual(isoMailDate("0"), null)
+    assert.strictEqual(isoMailDate(" 1730000000000 "), "2024-10-26T15:33:20.000Z")
+})

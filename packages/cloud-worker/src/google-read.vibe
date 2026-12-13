@@ -45,8 +45,12 @@ export const composeAddress = /^[A-Za-z0-9.!#$%&'*+\-/=?^_`{|}~]+@[A-Za-z0-9](?:
 const mailbox = /^(?:"(?:[^"\\]|\\.)*"|[^<>,@"]*)\s*<([^<>]+)>$/
 
 export function composeMailboxAddress(entry: string): string | undefined {
-  const address = (mailbox.exec(entry)?.[1] ?? entry).trim()
-  return address.length <= 254 && composeAddress.test(address) ? address : undefined
+  const address = (mailbox.exec(entry.trim())?.[1] ?? entry).trim()
+  const [local = "", domain = ""] = address.split("@")
+  const labels = domain.split(".")
+  const whole = !local.startsWith(".") && !local.endsWith(".") && !local.includes("..")
+    && labels.every((label) => /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(label))
+  return address.length <= 254 && composeAddress.test(address) && whole ? address : undefined
 }
 export const hasControlCharacter = (text: string) => [...text].some((character) => character.charCodeAt(0) <= 0x1f || character.charCodeAt(0) === 0x7f)
 const rfcMessageId = /^<[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9.-]+>$/
@@ -75,7 +79,12 @@ const triageReasonText = {
 } satisfies Record<TriageReason, string>
 
 export function headerMap(payload: MailPart | undefined) {
-  return new Map((payload?.headers ?? []).map((header) => [header.name.toLowerCase(), header.value]))
+  const headers = new Map<string, string>()
+  for (const header of payload?.headers ?? []) {
+    const name = header.name.trim().toLowerCase()
+    if (name !== "" && !headers.has(name)) headers.set(name, header.value.trim())
+  }
+  return headers
 }
 
 export function mailAttachmentHint(payload: MailPart | undefined, headers: ReadonlyMap<string, string>): boolean {
@@ -89,7 +98,13 @@ function addressOf(value: string) {
 }
 
 export function mailAddresses(value: string): ReadonlyArray<string> {
-  return value.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(addressOf).filter(Boolean)
+  const seen = new Set<string>()
+  return value.split(/[,;](?=(?:[^"]*"[^"]*")*[^"]*$)/).map(addressOf).filter((address) => {
+    const key = address.toLowerCase()
+    if (address === "" || seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
 }
 
 function sender(value: string) {
@@ -98,8 +113,11 @@ function sender(value: string) {
 }
 
 export function isoMailDate(value: string | undefined) {
-  if (!value || !history.test(value)) return null
-  const instant = new Date(Number(value))
+  const text = value?.trim() ?? ""
+  if (!history.test(text)) return null
+  const millis = Number(text)
+  if (!Number.isSafeInteger(millis) || millis <= 0 || millis > 4_102_444_800_000) return null
+  const instant = new Date(millis)
   return Number.isFinite(instant.getTime()) ? instant.toISOString() : null
 }
 
