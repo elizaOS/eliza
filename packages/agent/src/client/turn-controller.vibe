@@ -239,12 +239,16 @@ function failed(error: unknown): Posted {
   return why === "AccountChanged" ? { ending: "ConversationGone" } : unsent.has(why) ? { ending: "NotDispatched" } : { ending: "Dropped" }
 }
 
+export function streamStatusProblem(status: number): string | undefined {
+  return Number.isInteger(status) && status >= 200 && status <= 299 ? undefined : "the stream status is not a success status"
+}
+
 async function post(session: Session, record: ConversationRecord, body: TurnMessage & { readonly clientMessageId: ClientMessageId }, attempt: Attempt, options: TurnOptions, signal: AbortSignal): Promise<Posted> {
   const path = `/api/conversations/${encodeURIComponent(record.id)}/messages`
   try {
     if (attempt !== "Streamed") return buffered(await session.transport.request(path, body, options.headers))
     const opened = await session.transport.stream(`${path}/stream`, body, signal, options.headers)
-    if (opened.status < 200 || opened.status > 299) return refusal(opened.status, refusedStream, refusedStream)
+    if (streamStatusProblem(opened.status) !== undefined) return refusal(opened.status, refusedStream, refusedStream)
     return streamed(await readReplyStream(opened.body, guarded(options.stream ?? {}, signal, asksForQuietActions(body.text)), signal))
   } catch (error) {
     return failed(error)

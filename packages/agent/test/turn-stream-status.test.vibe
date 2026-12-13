@@ -1,0 +1,10 @@
+// spec/agent/conversation/turns.md, "A failed reply names the owner's fix, and only a live rate limit carries its wait"
+import { assert, it } from "@effect/vitest"
+import { streamStatusProblem } from "../src/client/turn-controller.vibe"
+
+it("a NaN or fractional stream status is refused and a real success status stands (spec/agent/conversation/turns.md, 'A failed reply names the owner's fix, and only a live rate limit carries its wait')", () => {
+    assert.strictEqual(streamStatusProblem(200), undefined)
+    assert.isTrue(streamStatusProblem(Number.NaN) !== undefined)
+    assert.isTrue(streamStatusProblem(200.5) !== undefined)
+    assert.isTrue(streamStatusProblem(500) !== undefined)
+})
