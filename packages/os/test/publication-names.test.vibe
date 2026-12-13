@@ -1,0 +1,13 @@
+// spec/os/appUpdate/admission.md, "A publication is authorized only when one approved graph at the floors binds the plan and every descriptor is approved and preflighted"
+import { assert, it } from "@effect/vitest"
+import { copyPublicationBundle } from "../src/app-update/publication-boundary.vibe"
+
+it("a blank, path-like, prototype or case-folded timestamp dependency name is refused (spec/os/appUpdate/admission.md, 'A publication is authorized only when one approved graph at the floors binds the plan and every descriptor is approved and preflighted')", () => {
+    const bundle = (name: string) => ({ timestamp: new Uint8Array([1]), dependencies: [{ name, bytes: new Uint8Array([1]) }, { name: "root.json", bytes: new Uint8Array([1]) }, { name: "targets.json", bytes: new Uint8Array([1]) }, { name: "snapshot.json", bytes: new Uint8Array([1]) }] })
+    assert.strictEqual(copyPublicationBundle(bundle("delegated.json")).dependencies.length, 4)
+    for (const name of ["", "../root.json", "/root.json", "__proto__", "Timestamp.json", "ROOT.json"]) {
+      let failed = false
+      try { copyPublicationBundle(bundle(name)) } catch { failed = true }
+      assert.isTrue(failed)
+    }
+})

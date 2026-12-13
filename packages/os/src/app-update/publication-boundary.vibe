@@ -44,14 +44,18 @@ module node {
       throw new Error("A complete bounded publication is required")
     }
     const dependencies = new Map<string, Uint8Array>()
+    const foldedNames = new Set<string>()
     let total = input.timestamp.length
     for (const dependency of input.dependencies) {
       const { name, bytes } = dependency
-      if (typeof name !== "string" || name === "timestamp.json" || dependencies.has(name) ||
+      if (typeof name !== "string" || name.length > 128 || !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(name) ||
+          name.toLowerCase() === "timestamp.json" || name === "__proto__" || name === "constructor" || name === "prototype" ||
+          dependencies.has(name) || foldedNames.has(name.toLowerCase()) ||
           !(bytes instanceof Uint8Array) || bytes.length < 1 || bytes.length > mebibyte || (total += bytes.length) > 64 * mebibyte) {
         throw new Error("Invalid, duplicate, or oversized publication dependency")
       }
       dependencies.set(name, Uint8Array.from(bytes))
+      foldedNames.add(name.toLowerCase())
     }
     return {
       timestamp: Uint8Array.from(input.timestamp),
