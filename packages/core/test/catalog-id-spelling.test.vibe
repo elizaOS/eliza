@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { getConnectorAccountCatalogEntry, normalizeConnectorCatalogId } from "../src/connector-account-catalog.vibe"
+
+it.effect("an underscored or repeatedly prefixed catalog id still resolves (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(normalizeConnectorCatalogId(" google_workspace "), "google-workspace")
+    assert.strictEqual(getConnectorAccountCatalogEntry("google_workspace")?.connectorId, "google")
+    assert.strictEqual(getConnectorAccountCatalogEntry("@elizaos/plugin-plugin-google")?.connectorId, "google")
+    assert.strictEqual(getConnectorAccountCatalogEntry("plugin_twitter")?.connectorId, "x")
+  })

@@ -152,11 +152,12 @@ const CONNECTOR_ACCOUNT_CATALOG_BY_ID: ReadonlyMap<
 )
 
 export function normalizeConnectorCatalogId(connectorId: string): string {
-  const normalized = connectorId
-    .trim()
-    .toLowerCase()
-    .replace(/^@elizaos\/plugin-/, "")
-    .replace(/^plugin-/, "")
+  let normalized = connectorId.trim().toLowerCase().replace(/[\s_]+/g, "-")
+  for (;;) {
+    const next = normalized.replace(/^@elizaos\/plugin-/, "").replace(/^plugin-/, "")
+    if (next === normalized) break
+    normalized = next
+  }
   return normalized === "twitter" ? "x" : normalized
 }
 
