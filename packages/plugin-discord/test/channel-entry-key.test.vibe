@@ -1,0 +1,9 @@
+// spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"
+import { assert, it } from "@effect/vitest"
+import { resolveDiscordChannelConfig } from "../src/access.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(resolveDiscordChannelConfig({ channels: { "#General": { allow: false } } }, { id: "1", name: "general" })?.allowed, false)
+  })
+})
