@@ -1,0 +1,9 @@
+// spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"
+import { assert, it } from "@effect/vitest"
+import { parseDiscordOwnerUserIds } from "../src/access.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(parseDiscordOwnerUserIds(["<@123456789012345678>"]), ["123456789012345678"])
+  })
+})
