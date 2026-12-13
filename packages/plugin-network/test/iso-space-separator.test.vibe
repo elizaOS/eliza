@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { isoEpochDay } from "../src/dates.vibe"
+
+it.effect("a space-separated ISO instant reads on its stated day", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(isoEpochDay("2026-12-13 10:00:00Z"), isoEpochDay("2026-12-13"))
+    assert.strictEqual(isoEpochDay("2026-12-13 10:00Z"), isoEpochDay("2026-12-13"))
+    assert.strictEqual(isoEpochDay("2026-12-13 25:00:00Z"), -2)
+    assert.strictEqual(isoEpochDay("2026-12-13 garbage"), -2)
+  })
+})
