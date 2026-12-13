@@ -1,0 +1,10 @@
+// spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"
+import { assert, it } from "@effect/vitest"
+import { signalChatDeepLink } from "../src/client.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(signalChatDeepLink(".."), "/signal/chats/%2E%2E")
+    assert.strictEqual(signalChatDeepLink(" chat-1 "), "/signal/chats/chat-1")
+  })
+})
