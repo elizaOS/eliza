@@ -1,0 +1,11 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { toNeutralLayoutOrThrow } from "../src/messaging/interaction-layout.vibe"
+
+it.effect("a followup that cannot become a button asks for the text fallback (spec/core/messaging.md, 'Story: Dispatch through a selected connector account')", () =>
+  effect {
+    const dropped = toNeutralLayoutOrThrow({ kind: "followups", id: "f1", options: [{ kind: "reply", payload: "", label: "Go" }] } as never)
+    assert.deepStrictEqual([dropped.rows.length, dropped.needsFallback], [0, true])
+    const shown = toNeutralLayoutOrThrow({ kind: "followups", id: "f1", options: [{ kind: "reply", payload: "go", label: "Go" }] } as never)
+    assert.deepStrictEqual([shown.rows.length, shown.needsFallback], [1, false])
+  })

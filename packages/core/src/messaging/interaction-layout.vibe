@@ -121,7 +121,12 @@ effect function toNeutralLayout(
     }
     case "followups": {
       const buttons: NeutralButton[] = []
+      let anyDropped = false
       for (const o of block.options) {
+        if (o.label.trim() === "") {
+          anyDropped = true
+          continue
+        }
         if (o.kind === "navigate") {
           const url = try foreignSync(() => opts.resolveNavigateUrl?.(o.payload))
           if (url) {
@@ -134,9 +139,11 @@ effect function toNeutralLayout(
         })
         if (callbackData) {
           buttons.push({ label: o.label, callbackData, style: "secondary" })
+        } else {
+          anyDropped = true
         }
       }
-      return { rows: buttonRows(buttons, perRow) }
+      return { rows: buttonRows(buttons, perRow), needsFallback: anyDropped }
     }
     case "task": {
       const url = try foreignSync(() => resolveUrl?.(block))
