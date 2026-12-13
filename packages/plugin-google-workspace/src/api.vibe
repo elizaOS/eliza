@@ -180,13 +180,17 @@ export interface CalendarEventCreateInput {
   readonly endIso: string
 }
 
+export function calendarSummaryProblem(summary: string): string | undefined {
+  return summary.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff\u0600\u1160\u2800\u3164\uffa0\ufff9-\ufffb\u{e0000}-\u{e007f}]/gu, "").trim() === "" ? "the event summary renders as nothing" : undefined
+}
+
 export effect function calendarCreateEvent(
   principal: WorkspacePrincipal,
   calendarId: string,
   event: CalendarEventCreateInput,
   endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
 ) {
-  if (event.summary.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() === "") {
+  if (calendarSummaryProblem(event.summary) !== undefined) {
     throw new GoogleWorkspaceFailure({ source: "calendar", status: 400 })
   }
   const url = `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events`
