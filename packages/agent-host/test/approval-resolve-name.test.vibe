@@ -6,4 +6,7 @@ it("a padded request or blank revision is refused and a written one stands (spec
     assert.strictEqual(approvalResolveProblem("req-1", "rev-1"), undefined)
     assert.isTrue(approvalResolveProblem(" req-1 ", "rev-1") !== undefined)
     assert.isTrue(approvalResolveProblem("req-1", " ") !== undefined)
+    assert.strictEqual(approvalResolveProblem("r".repeat(200), "rev-1"), undefined)
+    assert.isTrue(approvalResolveProblem("req 1", "rev-1") !== undefined)
+    assert.isTrue(approvalResolveProblem("req-1", "rev\u00011") !== undefined)
 })

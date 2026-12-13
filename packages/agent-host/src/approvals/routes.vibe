@@ -35,8 +35,8 @@ function limitOf(limit: string | undefined): number | undefined {
 schema ResolveBody { readonly decision: "approve" | "reject"; readonly revision: Schema.NonEmptyString }
 
 export function approvalResolveProblem(id: string, revision: string): string | undefined {
-  return id.trim() === id && id !== "" && revision.trim() === revision && revision !== "" && id.length <= 128 && revision.length <= 128
-    ? undefined : "the approval request or revision is not written whole"
+  const written = (value: string) => value.trim() === value && value !== "" && !/[\s\p{Cc}\p{Cf}]/u.test(value)
+  return written(id) && written(revision) ? undefined : "the approval request or revision is not written whole"
 }
 const resolveBody = Schema.decodeUnknownOption(ResolveBody, { onExcessProperty: "error" })
 const failure = (status: number, error: string) => ({ status, body: { error } })
