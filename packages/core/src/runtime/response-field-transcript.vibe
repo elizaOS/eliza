@@ -159,6 +159,10 @@ export function splitTranscriptList(value: string | undefined): string[] {
   const unboxed = trimmed.startsWith("[") && trimmed.endsWith("]") ? trimmed.slice(1, -1) : trimmed
   return unboxed
     .split(/[\n,]/)
-    .map((item) => item.trim().replace(/^[-*•]\s+/, "").replace(/^["']|["']$/g, "").trim())
+    .map((item) => {
+      const bare = item.trim().replace(/^(?:[-*•]|\d+[.)])\s+/, "").trim()
+      const quote = bare[0]
+      return bare.length >= 2 && (quote === '"' || quote === "'") && bare.endsWith(quote) ? bare.slice(1, -1).trim() : bare
+    })
     .filter(Boolean)
 }

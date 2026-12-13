@@ -6,4 +6,7 @@ it.effect("brackets, bullets and quotes are list markup, not items (spec/core/ex
   effect {
     assert.deepStrictEqual(splitTranscriptList("[alpha, beta]"), ["alpha", "beta"])
     assert.deepStrictEqual(splitTranscriptList("- gamma\n- delta"), ["gamma", "delta"])
+    assert.deepStrictEqual(splitTranscriptList("1. hello\n2) world"), ["hello", "world"])
+    assert.deepStrictEqual(splitTranscriptList("'lonely"), ["'lonely"])
+    assert.deepStrictEqual(splitTranscriptList("'quoted'"), ["quoted"])
   })
