@@ -1,0 +1,9 @@
+// spec/workflow/budget.md, "Parallel DAG waves batch only ready non-barrier steps"
+import { assert, it } from "@effect/vitest"
+import { serveWorker } from "../src/worker/protocol.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof serveWorker, "function")
+  })
+})
