@@ -1,0 +1,16 @@
+// spec/core/inferenceGate.md, "Story: Prioritize interactive inference without changing requests"
+import { assert, it } from "@effect/vitest"
+import { InferencePriorityGate } from "../src/utils/inference-priority-gate.vibe"
+
+it.effect("a NaN background wait does not time out at once (spec/core/inferenceGate.md, 'Story: Prioritize interactive inference without changing requests')", () =>
+  effect {
+    const gate = new InferencePriorityGate()
+    let release: () => void = () => {}
+    const held = gate.runExclusive({ priority: "interactive" }, () => new Promise<void>((resolve) => { release = resolve }))
+    try sleep("10 millis")
+    const background = gate.runExclusive({ priority: "background", waitMs: Number.NaN }, async () => "done")
+    try sleep("30 millis")
+    release()
+    try promise(() => held)
+    assert.strictEqual(try promise(() => background), "done")
+  })

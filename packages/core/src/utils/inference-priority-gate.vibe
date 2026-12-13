@@ -94,7 +94,7 @@ effect function abortOn(lane: Lane, waiter: GateWaiter, signal: AbortSignal) {
 }
 
 effect function acquire(lane: Lane, opts: RunExclusiveOptions) {
-  const label = opts.label ?? "generate"
+  const label = opts.label?.trim() ? opts.label.trim() : "generate"
   const priority = opts.priority
   if (opts.signal?.aborted) {
     throw new InferenceAcquireAborted({ message: `[InferencePriorityGate] ${priority} ${label} aborted before acquiring the local model lane` })
@@ -109,7 +109,9 @@ effect function acquire(lane: Lane, opts: RunExclusiveOptions) {
     )
   }
   const enqueuedAtMs = lane.now()
-  const waitMs = priority === "background" && opts.waitMs !== undefined ? Math.max(0, opts.waitMs) : undefined
+  const waitMs = priority === "background" && opts.waitMs !== undefined && Number.isFinite(opts.waitMs)
+    ? Math.max(0, opts.waitMs)
+    : undefined
   const waiter: GateWaiter = {
     priority,
     label,
@@ -162,7 +164,7 @@ export class InferencePriorityGate {
       held: holder !== null,
       holderPriority: holder?.priority ?? null,
       holderLabel: holder?.label ?? null,
-      holderHeldMs: holder ? now() - holder.acquiredAtMs : 0,
+      holderHeldMs: holder ? Math.max(0, now() - holder.acquiredAtMs) || 0 : 0,
       interactiveWaiting: interactive.length,
       backgroundWaiting: background.length,
     }
