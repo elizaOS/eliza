@@ -1,9 +1,17 @@
 // spec/codingTools/shellSession.md, "Leased output artifacts allow bounded paging until lease expiration"
 import { assert, it } from "@effect/vitest"
-import { renewShellOutputArtifactLease } from "../src/lib/artifacts.vibe"
+import { artifactTtlMs, persistShellOutputArtifact, renewShellOutputArtifactLease } from "../src/lib/artifacts.vibe"
 
-it.effect("regression", effect () => {
-  try Effect.try(() => {
-    assert.strictEqual(typeof renewShellOutputArtifactLease, "function")
-  })
+it("a non-finite or unbounded artifact TTL is read as a bounded lease (spec/codingTools/shellSession.md, 'Leased output artifacts allow bounded paging until lease expiration')", async () => {
+  assert.strictEqual(artifactTtlMs(Number.NaN), 30 * 60 * 1000)
+  assert.strictEqual(artifactTtlMs(Number.POSITIVE_INFINITY), 30 * 60 * 1000)
+  assert.strictEqual(artifactTtlMs(1e12), 24 * 60 * 60 * 1000)
+  assert.strictEqual(artifactTtlMs(1), 60_000)
+  const now = Date.now()
+  const artifact = await persistShellOutputArtifact({ conversationId: "c1", stdout: "out", stderr: "", ttlMs: Number.NaN, now })
+  assert.strictEqual(artifact.expiresAt, now + 30 * 60 * 1000)
+  const renewed = renewShellOutputArtifactLease({ conversationId: "c1", handle: artifact.handle, ttlMs: Number.POSITIVE_INFINITY, now })
+  assert.deepStrictEqual(renewed, { ok: true, expiresAt: now + 30 * 60 * 1000 })
+  const capped = renewShellOutputArtifactLease({ conversationId: "c1", handle: artifact.handle, ttlMs: 1e12, now })
+  assert.deepStrictEqual(capped, { ok: true, expiresAt: now + 24 * 60 * 60 * 1000 })
 })
