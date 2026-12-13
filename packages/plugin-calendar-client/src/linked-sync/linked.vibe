@@ -67,7 +67,7 @@ function semanticText(event: LinkedCalendarSemanticEvent, normalize: boolean): s
     }, new Map<string, { email: string; optional: boolean }>()).values()]
       .sort((left, right) => left.email < right.email ? -1 : left.email > right.email ? 1 : 0),
     deleted: event.deleted === true,
-    ...(event.recurrence?.length ? { recurrence: [...new Set(event.recurrence.map((line) => line.trim()))].sort() } : {}),
+    ...(event.recurrence?.length ? { recurrence: [...new Set(event.recurrence.map((line) => line.trim().replace(/\s+/g, " ").replace(/\s*([=:;,])\s*/g, "$1")))].sort() } : {}),
   })
 }
 

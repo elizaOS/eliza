@@ -5,7 +5,7 @@ import { linkedCalendarSemanticText } from "../src/linked-sync/linked.vibe"
 it.effect("regression", effect () => {
   try Effect.try(() => {
     const event = { title: "T", description: "", location: "", startAt: "2026-12-14T10:00:00Z", endAt: "2026-12-14T11:00:00Z", isAllDay: false, timeZone: "UTC",
-      attendees: [{ email: "a@x", optional: true }, { email: " A@x ", optional: false }], recurrence: ["RRULE:FREQ=DAILY", " RRULE:FREQ=DAILY "] }
+      attendees: [{ email: "a@x", optional: true }, { email: " A@x ", optional: false }], recurrence: ["RRULE:FREQ=DAILY", " RRULE: FREQ = DAILY "] }
     const once = { ...event, attendees: [{ email: "a@x", optional: false }], recurrence: ["RRULE:FREQ=DAILY"] }
     assert.strictEqual(linkedCalendarSemanticText(event as never), linkedCalendarSemanticText(once as never))
   })
