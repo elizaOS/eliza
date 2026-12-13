@@ -1,0 +1,10 @@
+// spec/agent/conversation/planning.md, "A reply that says it opened, started or created something while nothing ran in this turn is asked to do it, and a sentence that it was not done is the last resort"
+import { assert, it } from "@effect/vitest"
+import { claimsWork, sendClaimOf } from "../src/conversation/claims.vibe"
+
+it.effect("once and no-problem do not negate the claim they sit in (spec/agent/conversation/planning.md, 'A reply that says it opened, started or created something while nothing ran in this turn is asked to do it, and a sentence that it was not done is the last resort')", () =>
+  effect {
+    assert.isTrue(claimsWork("I opened it once."))
+    assert.strictEqual(sendClaimOf("No problem, I sent it."), "ClaimsSent")
+    assert.isFalse(claimsWork("I have not opened it."))
+  })
