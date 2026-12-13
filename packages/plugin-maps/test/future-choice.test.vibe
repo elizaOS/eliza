@@ -1,0 +1,20 @@
+import { assert, it } from "@effect/vitest"
+import { openChoice, pendingChoice } from "../src/routing.vibe"
+
+it.effect("a choice asked in the future is not pending, a fresh one is", effect () => {
+  const runtime = {} as never
+  const message = { id: "m1", roomId: "room-1", entityId: "owner-1" } as never
+  const next = { id: "m2", roomId: "room-1", entityId: "owner-1" } as never
+  const choice = (askedAt: number) => ({
+    operation: "place" as const, field: "placeId" as const,
+    options: [{ providerPlaceId: "ferry-building" }] as never, params: {}, askedAt,
+  })
+  openChoice(runtime, message, choice(1_600_000))
+  const future = pendingChoice(runtime, next, 1_000_000)
+  openChoice(runtime, message, choice(999_000))
+  const fresh = pendingChoice(runtime, next, 1_000_000)
+  try Effect.try(() => {
+    assert.strictEqual(future, undefined)
+    assert.strictEqual(fresh?.askedAt, 999_000)
+  })
+})

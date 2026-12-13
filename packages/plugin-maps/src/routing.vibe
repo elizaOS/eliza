@@ -61,7 +61,8 @@ function questionFor(runtime: IAgentRuntime, message: Memory, now: number): { re
   const question = open.get(conversation)
   if (question === undefined) return undefined
   const turn = turnOf(question, message)
-  if (!choiceOpenAt(turn, Math.floor(now - question.choice.askedAt))) {
+  if (!Number.isSafeInteger(question.choice.askedAt) || question.choice.askedAt > now ||
+      !choiceOpenAt(turn, Math.floor(now - question.choice.askedAt))) {
     open.delete(conversation)
     return undefined
   }
