@@ -169,6 +169,8 @@ export function isPhoneNumber(input: string): boolean {
 export function isEmail(input: string): boolean {
   const at = input.indexOf("@")
   if (at <= 0 || at !== input.lastIndexOf("@")) return false
+  const local = input.slice(0, at)
+  if (local.startsWith(".") || local.endsWith(".") || local.includes("..")) return false
   const dot = input.indexOf(".", at + 2)
   if (dot < 0 || dot === input.length - 1) return false
   for (let index = 0; index < input.length; index += 1) {
@@ -182,7 +184,7 @@ export function isEmail(input: string): boolean {
 export function isValidIMessageTarget(target: string): boolean {
   const trimmed = target.trim()
   if (!trimmed || hasC0Control(trimmed)) return false
-  if (trimmed.startsWith("chat_id:")) {
+  if (trimmed.toLowerCase().startsWith("chat_id:")) {
     return trimmed.slice("chat_id:".length).trim().length > 0
   }
   return isPhoneNumber(trimmed) || isEmail(trimmed)
@@ -191,7 +193,10 @@ export function isValidIMessageTarget(target: string): boolean {
 export function normalizeIMessageTarget(target: string): string | null {
   const trimmed = target.trim()
   if (!trimmed || hasC0Control(trimmed)) return null
-  if (trimmed.startsWith("chat_id:")) return trimmed
+  if (trimmed.toLowerCase().startsWith("chat_id:")) {
+    const rest = trimmed.slice("chat_id:".length).trim()
+    return rest ? `chat_id:${rest}` : null
+  }
   if (trimmed.toLowerCase().startsWith("imessage:")) {
     const rest = trimmed.slice(9).trim()
     return rest || null
@@ -343,5 +348,5 @@ export function splitMessageForIMessage(
 }
 
 export function isGroupIMessage(message: IMessageMessage): boolean {
-  return message.chatType ? message.chatType === "group" : message.chatId.includes(";+;")
+  return message.chatType ? message.chatType.trim().toLowerCase() === "group" : message.chatId.includes(";+;")
 }
