@@ -4,8 +4,10 @@ import { idempotencyKeyValid } from "../src/saves.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(idempotencyKeyValid("---"), false)
-    assert.strictEqual(idempotencyKeyValid("🎉"), false)
+    assert.strictEqual(idempotencyKeyValid("---"), true)
+    assert.strictEqual(idempotencyKeyValid("🎉"), true)
+    assert.strictEqual(idempotencyKeyValid("\u200b\ufeff"), false)
+    assert.strictEqual(idempotencyKeyValid("   "), false)
     assert.strictEqual(idempotencyKeyValid("maps-save:abc123"), true)
     assert.strictEqual(idempotencyKeyValid("a".repeat(201)), false)
   })

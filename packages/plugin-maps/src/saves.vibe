@@ -164,7 +164,7 @@ function savedPlaceReceipt(
 }
 
 export function idempotencyKeyValid(key: string): boolean {
-  return /[\p{L}\p{N}]/u.test(key) && key.length <= 200
+  return key.replace(/[\s\u0000-\u001f\u007f\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]/gu, "") !== "" && key.length <= 200
 }
 
 export function agentSaves(store: AgentSavedPlaceStore) {
