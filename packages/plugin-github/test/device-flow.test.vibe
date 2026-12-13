@@ -64,7 +64,7 @@ describe("GitHub device flow blank identity (spec/github/deviceFlow.md, \"Story:
     // A client id or agent key of only blank-rendering characters names
     // no client or agent: it fails as unconfigured, like an empty one,
     // instead of being sent to GitHub or binding a flow to no agent.
-    for (const blank of ["\u200b", "\u2800", "\u0085", "\u0007", "\uFFF9", "\u{13430}", "\u115F"]) {
+    for (const blank of ["\u200b", "\u2800", "\u0085", "\u0007", "\uFFF9", "\u{13430}", "\u115F", "\u1160", "\u3164", "\uFFA0"]) {
       let calls = 0
       const layer = try Effect.try(() => deviceFlowApi(() => { calls += 1; return { json: challengeJson("dev-code-x", "WXYZ-9876") } }))
       const blankClient = try Effect.flip(Effect.provide(startGitHubDeviceConnection(clientIdRuntime(blank), "agent-1"), layer))
@@ -76,6 +76,37 @@ describe("GitHub device flow blank identity (spec/github/deviceFlow.md, \"Story:
         assert.strictEqual(blankAgent.stage, "configuration")
         assert.strictEqual(calls, 0)
       })
+    }
+  })
+
+  it.effect("stores no token for a blank-rendering login (spec/github/deviceFlow.md, \"Story: Sign in to GitHub from the account setup screen\")", () => effect {
+    // A login made only of blank-rendering characters names no identity:
+    // the token must not be stored under it, exactly as for a
+    // whitespace-only login.
+    for (const blank of ["\u200b", "\u1160", "\uFFA0"]) {
+      const stored: string[] = []
+      const runtime = recordingRuntime(stored)
+      const layer = try Effect.try(() => deviceFlowApi((method, url) => {
+        if (method === "POST" && url === "https://github.com/login/device/code") {
+          return { json: challengeJson("dev-code-blank-login", "QRST-3456") }
+        }
+        if (method === "POST" && url === "https://github.com/login/oauth/access_token") {
+          return { json: { access_token: "<redacted>" } }
+        }
+        if (method === "GET" && url === "https://api.github.com/user") {
+          return { json: { login: blank } }
+        }
+        return { status: 404, json: { error: "unexpected" } }
+      }))
+      provide layer {
+        const started = try startGitHubDeviceConnection(runtime, "agent-1")
+        const failure = try Effect.flip(started.poll(started.flowId, "agent-1"))
+        try Effect.try(() => {
+          assert.deepStrictEqual(stored, [])
+          assert.instanceOf(failure, GitHubDeviceConnectionFailed)
+          assert.strictEqual(failure.stage, "provider")
+        })
+      }
     }
   })
 })

@@ -54,7 +54,7 @@ export function getGitHubDeviceFlowStatus(agentKey: string): GitHubDeviceFlowPub
 // all-blank value reads as empty; a visible value is returned
 // unmutated apart from trimming the ends.
 const BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
 
 function visibleText(value: string | undefined): string {
   if (value === undefined) return ""
