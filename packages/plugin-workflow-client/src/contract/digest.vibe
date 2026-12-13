@@ -95,7 +95,7 @@ export effect function digestKeys(value: Record<string, unknown>, keys: readonly
 }
 
 export effect function digestText(value: unknown, maximum: number): string!DigestRefused {
-  if (typeof value !== "string" || value.trim() === "" || value.length > maximum || value.includes("\0")) return try refuse("Invalid digest text")
+  if (typeof value !== "string" || value.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() === "" || value.length > maximum || value.includes("\0")) return try refuse("Invalid digest text")
   return value
 }
 

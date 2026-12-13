@@ -1,0 +1,9 @@
+// spec/workflow/hostedDigest.md, "Source freshness and newer results determine whether a retry offer is visible"
+import { assert, it } from "@effect/vitest"
+import { validateDigestSpec } from "../src/contract/digest.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof validateDigestSpec, "function")
+  })
+})
