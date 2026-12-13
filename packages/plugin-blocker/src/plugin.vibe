@@ -57,6 +57,10 @@ function blockerEnv(options?: BlockerPluginOptions) {
   )
 }
 
+export function blockDurationValid(durationMinutes: number): boolean {
+  return Number.isInteger(durationMinutes) && durationMinutes > 0 && durationMinutes <= Math.floor(Number.MAX_SAFE_INTEGER / 60000)
+}
+
 export function createBlockerActions(options?: BlockerPluginOptions): Action[] {
   const env = blockerEnv(options)
 
@@ -73,7 +77,7 @@ export function createBlockerActions(options?: BlockerPluginOptions): Action[] {
       Enable: (input, { runtime, message }) => {
         const owner = resolveOwnerId(runtime, message)
         if ("error" in owner) return Promise.resolve(refused(owner.error))
-        if (!Number.isFinite(input.durationMinutes) || !Number.isInteger(input.durationMinutes) || input.durationMinutes <= 0 || input.targets.length === 0) {
+        if (!blockDurationValid(input.durationMinutes) || input.targets.length === 0) {
           return Promise.resolve(refused("Specify at least one target and a positive duration in minutes."))
         }
         return runPromise(effect {

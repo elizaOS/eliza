@@ -1,9 +1,14 @@
 // spec/blocker/index.md, "Story: Block distractions for a chosen interval"
 import { assert, it } from "@effect/vitest"
-import { createBlockerActions } from "../src/plugin.vibe"
+import { blockDurationValid, createBlockerActions } from "../src/plugin.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(typeof createBlockerActions, "function")
+    assert.strictEqual(blockDurationValid(Number.NaN), false)
+    assert.strictEqual(blockDurationValid(Number.POSITIVE_INFINITY), false)
+    assert.strictEqual(blockDurationValid(1.5), false)
+    assert.strictEqual(blockDurationValid(Number.MAX_SAFE_INTEGER), false)
+    assert.strictEqual(blockDurationValid(60), true)
   })
 })
