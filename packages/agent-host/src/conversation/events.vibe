@@ -217,6 +217,7 @@ module node {
     }
 
     function report(code: string, cause: string, quiet: boolean, store: (kind: ReturnType<typeof noticeName>) => Promise<void>): Promise<void> {
+      if (typeof code !== "string" || code.trim() === "" || typeof cause !== "string" || cause.trim() === "") return Promise.resolve()
       const now = Date.now()
       expireDue(code, now)
       const reported = apply({ type: "reportError", code, cause, quiet })
@@ -256,7 +257,7 @@ module node {
       conversationUpdated: (payload: unknown) => publish("AgentSource", { tag: "ConversationUpdated" }, "conversation", payload),
       proactiveMessage: (payload: unknown) => publish("AgentSource", { tag: "ProactiveMessage" }, "conversation", payload),
       transcript: (payload: unknown) => publish("AgentSource", { tag: "Transcript" }, "voice-transcript", payload),
-      expireStrike: (code: string) => apply({ type: "expireStrike", code }) !== undefined,
+      expireStrike: (code: string) => typeof code === "string" && code.trim() !== "" && apply({ type: "expireStrike", code }) !== undefined,
       state: read,
       takeStep: () => {
         const step = lastStep

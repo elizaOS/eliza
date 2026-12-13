@@ -1,0 +1,13 @@
+// spec/agent/conversation/events.md, "Story: Learn when something keeps going wrong"
+import { assert, it } from "@effect/vitest"
+import { createEventHub } from "../src/conversation/events.vibe"
+
+it.effect("a failure naming no code or cause stores no notice (spec/agent/conversation/events.md, 'Story: Learn when something keeps going wrong')", () =>
+  effect {
+    const stored: string[] = []
+    const hub = createEventHub()
+    for (let at = 0; at < 12; at++) try promise(() => hub.report(" ", " ", false, async (kind) => { stored.push(kind) }))
+    assert.deepStrictEqual(stored, [])
+    assert.strictEqual(hub.expireStrike(" "), false)
+    try promise(() => hub.stop())
+  })
