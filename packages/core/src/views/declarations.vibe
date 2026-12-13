@@ -108,17 +108,19 @@ export function collapseViewDeclarations(
 ): CollapsedView[] {
   const byId = new Map<string, CollapsedView>()
   for (const view of views) {
+    const id = view.id.trim()
+    if (!id) continue
     const mods = getViewModalities(view)
-    const existing = byId.get(view.id)
+    const existing = byId.get(id)
     if (!existing) {
-      byId.set(view.id, { ...view, modalities: mods })
+      byId.set(id, { ...view, id, modalities: mods })
       continue
     }
     const merged = dedupeModalities([...existing.modalities, ...mods])
     const isGui = (view.viewType ?? "gui") === "gui"
     const baseWasGui = (existing.viewType ?? "gui") === "gui"
     const base = isGui && !baseWasGui ? view : existing
-    byId.set(view.id, { ...base, modalities: merged })
+    byId.set(id, { ...base, id, modalities: merged })
   }
   return Array.from(byId.values())
 }
