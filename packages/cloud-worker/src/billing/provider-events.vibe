@@ -68,6 +68,12 @@ function parsedJson(text: string): unknown {
   }
 }
 
+export function providerEventProblem(id: string, created: number, now: number): string | undefined {
+  if (!/^evt_[A-Za-z0-9_]{1,250}$/.test(id)) return "the provider event names no event"
+  if (!Number.isSafeInteger(created) || created <= 0 || created > Math.floor(now / 1000) + 300) return "the provider event is not at a time that can hold"
+  return undefined
+}
+
 function eventType(type: string): ProviderEventType {
   return stripeTypes.get(type) ?? "OtherEventType"
 }
@@ -167,7 +173,7 @@ effect function receive(context: RouteContext) {
   if (signedAt === undefined) throw refused("InvalidRequest")
   const liveEnvironment = deployment.environment === "production"
   const event = decoded(StripeEvent, parsedJson(raw))
-  if (event === undefined || event.id === "" || !verifiedDelivery(providerEventAt(initial, context.now), true, signedAt, event.livemode, liveEnvironment))
+  if (event === undefined || providerEventProblem(event.id, event.created, context.now) !== undefined || !verifiedDelivery(providerEventAt(initial, context.now), true, signedAt, event.livemode, liveEnvironment))
     throw refused("InvalidRequest")
   const payload = JSON.stringify(event)
   const store = try Store

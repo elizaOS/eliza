@@ -1,0 +1,10 @@
+// spec/cloud/billing/providerEvents.md, "Story: Apply each payment event once, whatever the delivery order"
+import { assert, it } from "@effect/vitest"
+import { providerEventProblem } from "../src/billing/provider-events.vibe"
+
+it("a malformed event id or future created time is refused and a plain event is queued (spec/cloud/billing/providerEvents.md, 'Story: Apply each payment event once, whatever the delivery order')", () => {
+    assert.strictEqual(providerEventProblem("evt_1", 1730000000, 1730000000000), undefined)
+    assert.isTrue(providerEventProblem("x y", 1730000000, 1730000000000) !== undefined)
+    assert.isTrue(providerEventProblem("evt_1", 99999999999, 1730000000000) !== undefined)
+    assert.isTrue(providerEventProblem("evt_1", 0, 1730000000000) !== undefined)
+})
