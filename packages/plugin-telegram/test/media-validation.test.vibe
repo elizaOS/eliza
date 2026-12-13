@@ -1,6 +1,6 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
 import { assert, it } from "@effect/vitest"
-import { sanitizeUploadFileName } from "../src/account/media-validation.vibe"
+import { sanitizeUploadFileName, validMediaPayloadBytes } from "../src/account/media-validation.vibe"
 
 it.effect("upload file names with control or bidi format characters are refused (spec/telegram/conversation.md, \"Story: Read and write a Telegram conversation\")", () => effect {
   assert.strictEqual(sanitizeUploadFileName("report.pdf"), "report.pdf")
@@ -21,4 +21,19 @@ it.effect("upload file names with control or bidi format characters are refused 
   assert.isUndefined(sanitizeUploadFileName("dir/file.pdf"))
   assert.isUndefined(sanitizeUploadFileName(".."))
   assert.isUndefined(sanitizeUploadFileName(undefined))
+})
+
+it.effect("complete MP4, WebM and MPEG headers are required", () => effect {
+  const mp4 = new Uint8Array([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20, 0, 0, 0, 0, 0x4d, 0x34, 0x41, 0x20, 0x6d, 0x70, 0x34, 0x32])
+  assert.isTrue(validMediaPayloadBytes("audio/mp4", mp4))
+  assert.isFalse(validMediaPayloadBytes("audio/mp4", mp4.slice(0, 12)))
+  const webm = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x93, 0x42, 0x86, 0x81, 0x01, 0x42, 0x82, 0x84, 0x77, 0x65, 0x62, 0x6d, 0x42, 0x87, 0x81, 0x02, 0x42, 0x85, 0x81, 0x02])
+  assert.isTrue(validMediaPayloadBytes("audio/webm", webm))
+  assert.isFalse(validMediaPayloadBytes("audio/webm", webm.slice(0, 13)))
+  const mp3 = new Uint8Array([0x49, 0x44, 0x33, 0x04, 0, 0, 0, 0, 0, 0, 0xff, 0xfb, 0x90, 0])
+  assert.isTrue(validMediaPayloadBytes("audio/mpeg", mp3))
+  assert.isFalse(validMediaPayloadBytes("audio/mpeg", mp3.slice(0, 10)))
+  const badSize = new Uint8Array(mp3)
+  badSize[6] = 0x80
+  assert.isFalse(validMediaPayloadBytes("audio/mpeg", badSize))
 })
