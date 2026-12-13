@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeMetadata } from "../src/index.vibe"
+
+it.effect("control characters are kept out of title and author metadata", effect () => {
+  try Effect.try(() => {
+    const cleaned = normalizeMetadata({ info: { Title: "Field\u0000 Notes", Author: "Ada\u0007 Lovelace" } })
+    assert.strictEqual(cleaned.title, "Field Notes")
+    assert.strictEqual(cleaned.author, "Ada Lovelace")
+    const blank = normalizeMetadata({ info: { Title: "\u0000\u0007", Author: "  " } })
+    assert.strictEqual(blank.title, undefined)
+    assert.strictEqual(blank.author, undefined)
+  })
+})
