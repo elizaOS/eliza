@@ -608,7 +608,7 @@ export function parseWebVtt(value: string): VttCue[] {
     const voiceText = voiceLabel && rawText.startsWith(`${voiceLabel}: `) ? rawText.slice(voiceLabel.length + 2).trim() : rawText
     const namedId = lines[timingIndex - 1]?.trim()
     cues.push({
-      id: namedId && !cues.some((cue) => cue.id === namedId) ? namedId : `cue-${cues.length + 1}`,
+      id: namedId && !cues.some((cue) => cue.id === namedId) ? namedId : (() => { let n = cues.length + 1; while (cues.some((cue) => cue.id === `cue-${n}`)) n += 1; return `cue-${n}` })(),
       startMs,
       endMs,
       speakerLabel: voiceLabel ?? speaker?.[1]?.trim(),
