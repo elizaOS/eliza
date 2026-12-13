@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { PhotoGraphRefused, searchPhotoGraph } from "../src/bridge.vibe"
+
+it.effect("a blank photo search is refused before the bridge, a named one searches trimmed", effect () => {
+  const sent: string[] = []
+  const port = { searchMemory: async ({ query }: { query: string }) => { sent.push(query); return { records: [] } } }
+  const refused = searchPhotoGraph("   ", 40, port as never) catch (error) =>
+    error instanceof PhotoGraphRefused ? "refused" : "unexpected"
+  const found = try searchPhotoGraph("  ferry  ", 40, port as never)
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.deepStrictEqual(sent, ["ferry"])
+    assert.deepStrictEqual(found.records, [])
+  })
+})

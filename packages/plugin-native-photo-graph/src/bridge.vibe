@@ -179,6 +179,9 @@ export effect function runPhotoGraphDemoOCR(port: PhotoGraphPlugin = PhotoGraph)
 }
 
 export effect function searchPhotoGraph(query: string, limit = 40, port: PhotoGraphPlugin = PhotoGraph) {
+  if (query.trim() === "") {
+    throw new PhotoGraphRefused({ reason: "Provide a non-empty query for the Photo Graph search." })
+  }
   const boundedLimit = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 200) : 40
   return try nativeReply("ElizaPhotoGraph", "searchMemory", PhotoGraphRecordsReplySchema, () => port.searchMemory({
     query: query.trim(),
