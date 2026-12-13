@@ -1,0 +1,13 @@
+// spec/cloud/nativeClients/registry.md, "Story: Admit only a registered native client"
+import { assert, it } from "@effect/vitest"
+import { legacyRegistrations } from "../src/native-registry.vibe"
+
+it("a registration with no fingerprint, a repeated fingerprint or an impossible credential lifetime admits nothing (spec/cloud/nativeClients/registry.md, 'Story: Admit only a registered native client')", () => {
+    const entry = { clientId: "client-1", environment: "staging", displayName: "Phone", androidPackage: "com.example.app", certFingerprints: ["AA:".repeat(31) + "AA"], signInReturn: "https://example.com/sign-in", billingReturn: "https://example.com/billing", enabled: true }
+    const env = (value: unknown) => ({ CLOUD_ENVIRONMENT: "staging" as const, PUBLIC_API_ORIGIN: "https://api.example.com", WEB_ORIGIN: "https://example.com", NATIVE_CLIENT_REGISTRY: JSON.stringify([value]) })
+    assert.isTrue(legacyRegistrations(env(entry)) !== null)
+    assert.strictEqual(legacyRegistrations(env({ ...entry, certFingerprints: [] })), null)
+    assert.strictEqual(legacyRegistrations(env({ ...entry, certFingerprints: [entry.certFingerprints[0], entry.certFingerprints[0]] })), null)
+    assert.strictEqual(legacyRegistrations(env({ ...entry, credentialTtlMs: -1 })), null)
+    assert.strictEqual(legacyRegistrations(env({ ...entry, displayName: " " })), null)
+})

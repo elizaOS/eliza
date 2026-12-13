@@ -54,6 +54,11 @@ function registry(env: NativeRegistryEnv) {
   if (Option.isNone(parsed)) return null
   const entries: Registration[] = []
   for (const item of parsed.value) {
+    if (item.clientId.trim() !== item.clientId || item.displayName.trim() === "" || /[\u0000-\u001f\u007f]/.test(item.displayName)) return null
+    if (item.certFingerprints.length === 0 || new Set(item.certFingerprints).size !== item.certFingerprints.length) return null
+    if (item.credentialTtlMs !== undefined && (!Number.isSafeInteger(item.credentialTtlMs) || item.credentialTtlMs <= 0 || item.credentialTtlMs > 31 * 24 * 60 * 60 * 1000)) return null
+    const parties = item.androidGoogleAuthorizedParties ?? []
+    if (new Set(parties).size !== parties.length) return null
     const signInReturn = returnUrl(item.signInReturn)
     const billingReturn = returnUrl(item.billingReturn)
     const optionalConnect = item.connectReturn === undefined ? null : returnUrl(item.connectReturn)
