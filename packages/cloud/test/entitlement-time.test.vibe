@@ -1,0 +1,10 @@
+// spec/cloud/billing/entitlements.md, "Story: Read my plan without substituting another account or source"
+import { assert, it } from "@effect/vitest"
+import { entitlementTimeProblem } from "../src/client/entitlement.vibe"
+
+it("an unreadable clock or a plan ending before issue is refused and a whole entitlement is read (spec/cloud/billing/entitlements.md, 'Story: Read my plan without substituting another account or source')", () => {
+    const claims = { iat: 1730000000, exp: 1730003600, plan_ends_at: 1732592000 }
+    assert.strictEqual(entitlementTimeProblem(claims, 1730001000000), undefined)
+    assert.isTrue(entitlementTimeProblem(claims, Number.NaN) !== undefined)
+    assert.isTrue(entitlementTimeProblem({ ...claims, plan_ends_at: 1729999999 }, 1730001000000) !== undefined)
+})

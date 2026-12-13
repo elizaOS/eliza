@@ -115,6 +115,15 @@ function invalid(check: EntitlementCheck): EntitlementInvalid {
   return new EntitlementInvalid({ check })
 }
 
+export function entitlementTimeProblem(
+  claims: { readonly iat: number; readonly exp: number; readonly plan_ends_at: number | null },
+  now: number,
+): string | undefined {
+  if (!Number.isFinite(now) || now < 0) return "the entitlement is read at no time"
+  if (claims.plan_ends_at !== null && claims.plan_ends_at < claims.iat) return "the plan ends before the entitlement was issued"
+  return undefined
+}
+
 export async function verifyEntitlement(token: string, expected: EntitlementExpectation): Promise<EntitlementClaims> {
   if (token.length > maxEntitlementLength) throw invalid("TooLong")
   const parts = token.split(".")
@@ -136,6 +145,7 @@ export async function verifyEntitlement(token: string, expected: EntitlementExpe
   if (claims.aud !== expected.audience) throw invalid("WrongAudience")
   if (claims.sub !== expected.userId) throw invalid("WrongSubject")
   if (claims.org !== expected.organizationId) throw invalid("WrongOrganization")
+  if (entitlementTimeProblem(claims, expected.now) !== undefined) throw invalid("BadClaims")
   if (claims.exp <= claims.iat || claims.exp - claims.iat > maxEntitlementLifetimeSeconds) throw invalid("LifetimeTooLong")
   if (claims.iat * millisPerSecond > expected.now + clockSkewSeconds * millisPerSecond) throw invalid("IssuedInFuture")
   if (claims.exp * millisPerSecond <= expected.now) throw invalid("Expired")
