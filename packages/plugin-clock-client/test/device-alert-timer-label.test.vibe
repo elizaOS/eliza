@@ -1,0 +1,9 @@
+// spec/clock/alerts.md, "Story: See my alarms and timers before they ring"
+import { assert, it } from "@effect/vitest"
+import { deviceAlerts } from "../src/alerts.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof deviceAlerts, "function")
+  })
+})
