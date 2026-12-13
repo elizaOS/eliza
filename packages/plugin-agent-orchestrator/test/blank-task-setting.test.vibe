@@ -1,0 +1,18 @@
+// spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion"
+import { assert, it } from "@effect/vitest"
+import { OrchestratorTaskService } from "../src/tasks-service.vibe"
+
+it.effect('a blank-rendering task goal, kind or request reads as unset (spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion")', effect () => {
+  const service = new OrchestratorTaskService(undefined)
+  const doc = service.createTask({ title: " Ship it ", goal: "\u200b", kind: "\u1160", originalRequest: "\u2800" })
+  const kept = service.createTask({ title: "Other", goal: " Real goal ", kind: " coding ", originalRequest: " Asked " })
+  try Effect.try(() => {
+    assert.strictEqual(doc.task.title, "Ship it")
+    assert.strictEqual(doc.task.goal, "Ship it")
+    assert.strictEqual(doc.task.originalRequest, "Ship it")
+    assert.notStrictEqual(doc.task.kind, "\u1160")
+    assert.strictEqual(kept.task.goal, "Real goal")
+    assert.strictEqual(kept.task.kind, "coding")
+    assert.strictEqual(kept.task.originalRequest, "Asked")
+  })
+})

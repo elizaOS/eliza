@@ -295,6 +295,21 @@ export function taskServiceForRuntime(runtime: IAgentRuntime | undefined): Orche
   return runtime ? taskServicesByRuntime.get(runtime) : undefined
 }
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name no goal, kind or request: trim() alone
+// let a value made only of them replace its title/detected-kind/goal
+// fallback instead of falling back to it. Only an all-blank value reads
+// as unset; a visible value is returned unmutated apart from trimming
+// the ends.
+function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 export class OrchestratorTaskService extends Service {
   static override serviceType = ORCHESTRATOR_TASK_SERVICE_TYPE
   override capabilityDescription = "Durable orchestrator task store, verified 9-status lifecycle FSM, plan revisions, and verification gates."
@@ -340,8 +355,8 @@ export class OrchestratorTaskService extends Service {
     const id = makeTaskId("task")
     const nowMs = Date.now()
     const nowIso = new Date(nowMs).toISOString()
-    const goal = input.goal?.trim() || input.originalRequest?.trim() || input.title.trim()
-    const kind = input.kind?.trim() || detectTaskType(goal)
+    const goal = visibleText(input.goal) || visibleText(input.originalRequest) || input.title.trim()
+    const kind = visibleText(input.kind) || detectTaskType(goal)
     const criteria = generateDefaultAcceptanceCriteria(goal, input.acceptanceCriteria)
     const task: OrchestratorTaskRecord = {
       id,
@@ -350,7 +365,7 @@ export class OrchestratorTaskService extends Service {
       kind,
       status: "open",
       priority: input.priority ?? "normal",
-      originalRequest: input.originalRequest?.trim() || goal,
+      originalRequest: visibleText(input.originalRequest) || goal,
       acceptanceCriteria: criteria,
       currentPlan: input.currentPlan,
       ownerUserId: input.ownerUserId,
