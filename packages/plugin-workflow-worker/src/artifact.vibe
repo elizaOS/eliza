@@ -11,6 +11,10 @@ export const WORKER_EXECUTABLE = "src/worker/main.js"
 
 export error WorkerArtifactRefused { reason: string }
 
+export function dependencyVersionProblem(dependencies: Readonly<Record<string, string>>, owner: { readonly name: string; readonly version: string }): string | undefined {
+  return Object.hasOwn(dependencies, owner.name) && dependencies[owner.name] !== owner.version ? `A worker dependency is reached at two versions: ${owner.name}` : undefined
+}
+
 module node {
   import { createHash, randomUUID } from "node:crypto"
   import { builtinModules } from "node:module"
@@ -208,9 +212,8 @@ module node {
       else {
         const owner = await owningPackage(current)
         if (owner === undefined) return refuse(`A worker dependency file has no package: ${current}`)
-        if (Object.hasOwn(dependencies, owner.name) && dependencies[owner.name] !== owner.version) {
-          return refuse(`A worker dependency is reached at two versions: ${owner.name}`)
-        }
+        const versionProblem = dependencyVersionProblem(dependencies, owner)
+        if (versionProblem !== undefined) return refuse(versionProblem)
         if (!(owner.name in dependencies)) {
           dependencies[owner.name] = owner.version
           entries.push({ path: `node_modules/${owner.name}/package.json`, from: join(owner.root, "package.json") })

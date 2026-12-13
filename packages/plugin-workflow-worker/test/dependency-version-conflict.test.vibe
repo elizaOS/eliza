@@ -1,9 +1,10 @@
 // spec/workflow/worker.md, "Producer, package and installed tree must each prove their own identity"
 import { assert, it } from "@effect/vitest"
-import { workerArtifactClosure } from "../src/artifact.vibe"
+import { dependencyVersionProblem, workerArtifactClosure } from "../src/artifact.vibe"
 
-it.effect("regression", effect () => {
-  try Effect.try(() => {
+it("a dependency reached at two versions is refused and a same-version revisit is not", () => {
+    assert.isTrue(dependencyVersionProblem({ leftpad: "1.0.0" }, { name: "leftpad", version: "2.0.0" }) !== undefined)
+    assert.strictEqual(dependencyVersionProblem({ leftpad: "1.0.0" }, { name: "leftpad", version: "1.0.0" }), undefined)
+    assert.strictEqual(dependencyVersionProblem({}, { name: "leftpad", version: "1.0.0" }), undefined)
     assert.strictEqual(typeof workerArtifactClosure, "function")
-  })
 })
