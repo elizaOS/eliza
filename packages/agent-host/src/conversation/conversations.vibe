@@ -45,11 +45,14 @@ module node {
   const stored = Schema.decodeUnknownOption(Stored)
   const createBody = Schema.decodeUnknownOption(Create, { onExcessProperty: "error" })
 
+  const renders = (value: string | undefined): boolean =>
+    (value ?? "").replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").trim().length > 0
+
   export function recordOf(room: Room): ConversationRecord | undefined {
     const found = stored(room.metadata?.deviceConversation)
     if (found._tag !== "Some") return undefined
     const { id, createdAt, updatedAt, seq, publication } = found.value
-    return { id, roomId: room.id, title: room.name ?? defaultTitle, createdAt, updatedAt, seq: seq ?? 0, publication: publication ?? "Published" }
+    return { id, roomId: room.id, title: renders(room.name) ? room.name as string : defaultTitle, createdAt, updatedAt, seq: seq ?? 0, publication: publication ?? "Published" }
   }
 
   export const conversationView = ({ id, roomId, title, createdAt, updatedAt }: ConversationRecord) =>

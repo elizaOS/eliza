@@ -1,0 +1,17 @@
+// spec/agent/conversation/conversations.md, "Creating a conversation gives it a fresh id and room, and a default title when blank"
+import { assert, it } from "@effect/vitest"
+import { recordOf } from "../src/conversation/conversations.vibe"
+
+const room = (name: string | undefined) => ({
+  id: "room-1",
+  name,
+  metadata: { deviceConversation: { id: "conv-1", createdAt: 1, updatedAt: 2 } },
+}) as never
+
+it("a stored conversation whose room name renders blank reads under the default title (spec/agent/conversation/conversations.md, 'Creating a conversation gives it a fresh id and room, and a default title when blank')", () => {
+    const fallback = recordOf(room(undefined))?.title
+    assert.isTrue(fallback !== undefined && fallback.trim().length > 0)
+    assert.strictEqual(recordOf(room("   "))?.title, fallback)
+    assert.strictEqual(recordOf(room("\u200b\ufeff"))?.title, fallback)
+    assert.strictEqual(recordOf(room(" Plans "))?.title, " Plans ")
+})
