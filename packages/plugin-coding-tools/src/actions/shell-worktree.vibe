@@ -175,11 +175,26 @@ async function requireOwnerConfirmation(params: {
   return verified.ok ? { ok: true } : { ok: false, result: failureToActionResult({ reason: "needs_confirmation", message: verified.message }) }
 }
 
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 function extraDeniedCommands(runtime: IAgentRuntime): string[] {
   return (readStringSetting(runtime, "CODING_TOOLS_DENY_COMMANDS") ?? "")
     .split(",")
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0)
+    .map((s) => visibleText(s))
+    .filter((s): s is string => s !== undefined)
 }
 
 async function gateBackgroundStdin(params: {
@@ -235,7 +250,7 @@ async function admitCommand(params: {
   readonly confirmation: Confirmation
 }): Promise<{ readonly ok: true; readonly cwd: string } | { readonly ok: false; readonly result: ActionResult }> {
   const { runtime, command } = params
-  if (command.trim().length === 0) {
+  if (visibleText(command) === undefined) {
     return { ok: false, result: failureToActionResult({ reason: "missing_param", message: "command is required" }) }
   }
   const dialect = platformShellDialect()
