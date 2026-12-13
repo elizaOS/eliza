@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeMetadata } from "../src/index.vibe"
+
+it.effect("control characters are kept out of subject metadata", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(normalizeMetadata({ info: { Subject: "Field\\u0000 Notes" } }).subject, "Field Notes")
+    assert.strictEqual(normalizeMetadata({ info: { Subject: "\\u0000\\u0007" } }).subject, undefined)
+  })
+})
