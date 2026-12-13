@@ -170,6 +170,7 @@ export function isPreviewSizeAllowed(kind: PreviewKind, bytes: number): boolean 
 }
 
 const a1CellPattern = /^(?:(?:'(?:[^']|'')+'|[A-Za-z0-9_ ]+)!)?\$?([A-Za-z]{1,4})\$?(\d{1,7})(?::\$?([A-Za-z]{1,4})\$?(\d{1,7}))?$/
+const sheetMaxColumnIndex = 18_278 // column ZZZ, the last column Google Sheets can address
 
 function columnLettersToIndex(letters: string): number {
   let result = 0
@@ -188,7 +189,7 @@ export function parseBoundedSheetRange(range: string): { readonly rows: number; 
   const startRow = Number(match[2])
   const endCol = match[3] ? columnLettersToIndex(match[3]) : startCol
   const endRow = match[4] ? Number(match[4]) : startRow
-  if (!Number.isSafeInteger(startRow) || !Number.isSafeInteger(endRow) || startRow < 1 || endRow < startRow || endCol < startCol) {
+  if (!Number.isSafeInteger(startRow) || !Number.isSafeInteger(endRow) || startRow < 1 || endRow < startRow || endCol < startCol || endCol > sheetMaxColumnIndex) {
     return null
   }
   const rows = endRow - startRow + 1
