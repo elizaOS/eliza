@@ -1,0 +1,10 @@
+// spec/os/android/media/catalog.md, "Story: Page my photos without repeats"
+import { assert, it } from "@effect/vitest"
+import { MediaItem } from "../src/bridges/media.schema.vibe"
+
+it.effect("a media item with no extent or fractional bytes is refused (spec/os/android/media/catalog.md, 'Story: Page my photos without repeats')", () =>
+  effect {
+    const decode = (value: unknown) => Schema.decodeUnknownOption(MediaItem)(value)._tag
+    const item = { id: "m1", kind: "image", width: 4, height: 3, date: 1000, size: 12, revision: "r1" }
+    assert.deepStrictEqual([decode(item), decode({ ...item, width: 0 }), decode({ ...item, height: 0 }), decode({ ...item, size: 1.5 }), decode({ ...item, date: 1.5 })], ["Some", "None", "None", "None", "None"])
+  })

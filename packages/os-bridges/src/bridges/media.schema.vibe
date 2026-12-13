@@ -63,13 +63,14 @@ const scopeFields = {
 }
 export const LibraryScope = Schema.Struct(scopeFields)
 
+const PositiveCount = Schema.Int.check(Schema.isGreaterThan(0))
 const itemFields = {
   id: MediaId,
   kind: Schema.Literals(["image", "video"]),
-  width: Count,
-  height: Count,
-  date: Size,
-  size: Size,
+  width: PositiveCount,
+  height: PositiveCount,
+  date: Count,
+  size: Count,
   revision: MediaRevision,
   duration: Schema.optionalKey(Size),
   name: Schema.optionalKey(Schema.String),
