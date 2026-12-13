@@ -1,0 +1,28 @@
+// spec/calendar/mutationLedger.md, "A restart quarantines an executing claim instead of retrying it"
+import { assert, it } from "@effect/vitest"
+import { cacheKeyValueStore, type CalendarCache } from "../src/plugin/runtime-store.vibe"
+
+it.effect(`A calendar entry the cache declines to drop is not reported removed or cleared, and stays indexed for a retry (spec/calendar/mutationLedger.md, "A restart quarantines an executing claim instead of retrying it")`, effect () => {
+  const rows = new Map<string, unknown>()
+  let refuseDelete = false
+  const cache: CalendarCache = {
+    async getCache<T>(key: string) { return rows.get(key) as T | undefined },
+    async setCache<T>(key: string, value: T) { rows.set(key, value); return true },
+    async deleteCache(key: string) { return refuseDelete ? false : rows.delete(key) },
+  }
+  const store = try cacheKeyValueStore(cache)
+  try store.set("question:1", "delete Sam?")
+  refuseDelete = true
+  const removeOutcome = store.remove("question:1") catch () => "refused"
+  assert.strictEqual(removeOutcome, "refused")
+  assert.strictEqual(try store.get("question:1"), "delete Sam?")
+  assert.deepStrictEqual(rows.get("calendar:kv-index"), ["question:1"])
+  const clearOutcome = store.clear catch () => "refused"
+  assert.strictEqual(clearOutcome, "refused")
+  assert.deepStrictEqual(rows.get("calendar:kv-index"), ["question:1"])
+  refuseDelete = false
+  try store.remove("question:1")
+  assert.strictEqual(try store.get("question:1"), undefined)
+  assert.deepStrictEqual(rows.get("calendar:kv-index"), [])
+  try store.remove("missing")
+})
