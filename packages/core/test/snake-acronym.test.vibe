@@ -8,4 +8,6 @@ it.effect("an acronym stays one word in snake case (spec/kinds/agent.md, 'An act
     assert.strictEqual(snake("ChatRoom"), "chat_room")
     assert.strictEqual(snake("already_snake"), "already_snake")
     assert.strictEqual(snake("MCP"), "mcp")
+    assert.strictEqual(snake("my Action"), "my_action")
+    assert.strictEqual(snake("my-action"), "my_action")
   })

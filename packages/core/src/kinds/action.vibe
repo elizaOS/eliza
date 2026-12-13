@@ -114,7 +114,7 @@ export interface Variant {
 const roleOfGate: { readonly [K in "OWNER" | "ADMIN" | "MEMBER" | "GUEST"]: Role } = { OWNER: "Owner", ADMIN: "Admin", MEMBER: "User", GUEST: "Guest" }
 
 export function snake(name: string): string {
-  return name.trim().replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2").replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase()
+  return name.trim().replace(/[\s-]+/gu, "_").replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2").replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase()
 }
 
 function tagOf(ast: SchemaAST.AST): string | undefined {
