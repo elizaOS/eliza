@@ -241,9 +241,21 @@ function protectionService(runtime: IAgentRuntime): ScreenProtection | undefined
   return serviceOf(runtime, screenProtectionServiceKey) ?? undefined
 }
 
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// NEL, control or format controls) name no camera or mode: trim() alone
+// lets a value made only of them through, so a blank
+// VISION_CAMERA_INPUT would count as a connected camera and allow a
+// camera capture naming no input. Only an all-blank value reads as
+// unset; a visible value is returned unmutated apart from trimming
+// the ends.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
 function readSetting(runtime: IAgentRuntime, key: string): string {
   const value = runtime.getSetting(key)
-  return typeof value === "string" ? value.trim() : ""
+  if (typeof value !== "string") return ""
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : ""
 }
 
 function visionMode(runtime: IAgentRuntime): VisionMode {

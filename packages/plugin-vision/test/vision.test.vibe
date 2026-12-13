@@ -126,6 +126,35 @@ describe('Control visual sources and grounded screen reads (spec/vision/index.md
     }
   })
 
+  it('refuses a camera capture when VISION_CAMERA_INPUT only renders blank (spec/vision/index.md, "Story: Control which of my visual sources the assistant can use")', async () => {
+    // A camera input made only of blank-rendering characters names no
+    // camera: it must not count as connected, so the capture is
+    // refused before the provider is ever called.
+    for (const blank of ["\u200b", "\u2800", "\u1160", "\uFFA0"]) {
+      let calls = 0
+      const runtime = new AgentRuntime({
+        enableAutonomy: false,
+        logLevel: "fatal",
+        settings: { VISION_MODE: "camera", VISION_CAMERA_INPUT: blank },
+      })
+      runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+      const service = await VisionService.start(runtime, {
+        captureProvider: async () => {
+          calls += 1
+          return { dataUrl: SAMPLE_DATA_URL, width: 640, height: 480, controlTable: "" }
+        },
+      })
+      try {
+        const refused = await service.observe("CameraSource", "CameraStill", false).catch((err: unknown) => err)
+        assert.ok(refused instanceof VisionRefused)
+        assert.strictEqual(calls, 0)
+      } finally {
+        await service.stop()
+        await runtime.stop()
+      }
+    }
+  })
+
   it('scales OCR element coordinates from the captured source into the returned image size (spec/vision/index.md, "Returning a grounded screen description excludes unrequested images")', async () => {
     const runtime = new AgentRuntime({
       enableAutonomy: false,
