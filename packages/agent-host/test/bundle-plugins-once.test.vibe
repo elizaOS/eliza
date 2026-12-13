@@ -8,4 +8,8 @@ it.effect("a plugin listed twice, or as the product plugin too, is imported once
     assert.strictEqual(source.split("@a/p").length - 1, 3)
     assert.include(source, "plugin0")
     assert.notInclude(source, "plugin1")
+    const invisible = bundleEntrySource({ plugins: ["\u200B", "@a/p"], cli: "./cli" })
+    assert.notInclude(invisible, "\u200B")
+    assert.include(invisible, "@a/p")
+    assert.notInclude(invisible, "plugin1")
   })
