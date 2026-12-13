@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { adoptEarlierClock } from "../src/adopt.vibe"
+
+it.effect("alarm and timer instants named as text adopt with them", effect () => {
+  const now = Date.UTC(2026, 11, 1, 7, 0)
+  const text = JSON.stringify({
+    alarms: [{ hour: 7, minute: 30, label: "Wake", enabled: true, phase: "snoozed", snoozeUntilMs: String(now + 600_000), fireAtMs: String(now) }],
+    timers: [{ durationMs: 600_000, remainingMs: 300_000, status: "running", startedAtMs: String(now - 300_000), endAtMs: String(now + 300_000) }],
+    world: [],
+  })
+  const adopted = try adoptEarlierClock(text, { now, zone: "UTC" } as never)
+  try Effect.try(() => {
+    assert.strictEqual(adopted.alarms.items.length, 1)
+    assert.strictEqual(adopted.alarms.items[0]?.snoozeUntil, now + 600_000)
+    assert.strictEqual(adopted.timers.items.length, 1)
+    assert.strictEqual(adopted.timers.items[0]?.startedAt, now - 300_000)
+    assert.strictEqual(adopted.timers.items[0]?.endAt, now + 300_000)
+  })
+})
