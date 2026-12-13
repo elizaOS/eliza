@@ -6,5 +6,8 @@ it.effect("no owner text that renders as nothing is verified", effect () => {
   try Effect.try(() => {
     assert.deepStrictEqual(forTheOwner("\u200B\u202E"), {})
     assert.deepStrictEqual(forTheOwner("Done."), { userFacingText: "Done.", verifiedUserFacing: true })
+    assert.deepStrictEqual(forTheOwner("\u00AD"), {})
+    assert.deepStrictEqual(forTheOwner("\u061C"), {})
+    assert.deepStrictEqual(forTheOwner("\uFE0F"), {})
   })
 })
