@@ -4,7 +4,9 @@ import { bindEffectDelivery, effectDeliveryBindingProvesApplication, getEffectDe
 
 it.effect("blank and repeated receipt ids are bound once, trimmed (spec/core/receiptBindings.md, 'Distinct bindings retain exact ordered receipt IDs and text')", () =>
   effect {
-    const bound = bindEffectDelivery({ text: "hi", effectReceiptIds: ["r1"] } as never, "hi", [" r1 ", "", "r1"], true)
+    const raw = [" r1 ", "", "r1"]
+    const bound = bindEffectDelivery({ text: "hi", effectReceiptIds: raw } as never, "hi", raw, true)
     assert.deepStrictEqual(getEffectDeliveryBinding(bound as never)?.receiptIds, ["r1"])
+    assert.deepStrictEqual((bound as { effectReceiptIds?: string[] }).effectReceiptIds, ["r1"])
     assert.isTrue(effectDeliveryBindingProvesApplication(bound as never))
   })
