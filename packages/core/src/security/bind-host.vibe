@@ -52,9 +52,9 @@ export function stripOptionalHostPort(value: string): string {
   if (canonical !== null) return canonical
   const hostPort = HOST_PORT.exec(host)
   if (hostPort) {
-    return isValidPort(hostPort[2]) ? hostPort[1] : host
+    return isValidPort(hostPort[2]) ? hostPort[1].replace(/\.+$/, "") : host
   }
-  return host
+  return host.replace(/\.+$/, "")
 }
 
 export function isLoopbackBindHost(host: string): boolean {
