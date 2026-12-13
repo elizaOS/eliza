@@ -174,7 +174,10 @@ export function parseCompletionEnvelope(rawText: string): CompletionEnvelope | u
     if (typeof parsed.summary !== "string") return undefined
     const status = parsed.status === "blocked" || parsed.status === "failed" ? parsed.status : "completed"
     const changedFiles = Array.isArray(parsed.changedFiles)
-      ? parsed.changedFiles.filter((f): f is string => typeof f === "string")
+      ? [...new Set(parsed.changedFiles
+          .filter((f): f is string => typeof f === "string")
+          .map((f) => f.trim())
+          .filter((f) => f !== ""))]
       : []
     const tests = Array.isArray(parsed.tests)
       ? (parsed.tests as Record<string, unknown>[]).filter((t) => typeof t?.command === "string").map((t) => ({
