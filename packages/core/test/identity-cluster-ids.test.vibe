@@ -1,0 +1,10 @@
+// spec/core/entities.md, "Each mutation invalidates exactly the affected cache families"
+import { assert, it } from "@effect/vitest"
+import { getRelatedEntityIdsPromise } from "../src/identity-clusters.vibe"
+
+it.effect("blank and padded related ids are cleaned before they name entities (spec/core/entities.md, 'Each mutation invalidates exactly the affected cache families')", () =>
+  effect {
+    const runtime = { agentId: "agent-1", getService: () => ({ getMemberEntityIds: async () => ["", "  ", " user-2 ", "user-2"] }) } as never
+    const related = try promise(() => getRelatedEntityIdsPromise(runtime, "user-1" as never))
+    assert.deepStrictEqual(related, ["user-1", "user-2"])
+  })
