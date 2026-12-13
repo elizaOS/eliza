@@ -1,0 +1,12 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { detectImageMediaMime, isAllowedMediaMime } from "../src/account/media-validation.vibe"
+
+it.effect("regression", effect () => {
+  const mime = isAllowedMediaMime(" Image/PNG; charset=binary ")
+  const gif = detectImageMediaMime(new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x00, 0x00]))
+  const png = detectImageMediaMime(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+  try Effect.try(() => {
+    assert.deepStrictEqual([mime, gif, png], [true, undefined, undefined])
+  })
+})

@@ -29,7 +29,8 @@ const extensionByMime: Readonly<Record<TelegramSendMediaMime, string>> = {
 }
 
 export function isAllowedMediaMime(mime: string): mime is TelegramMediaMime {
-  return allowedDownloadMimes.has(mime as TelegramMediaMime)
+  const normalized = typeof mime === "string" ? mime.split(";")[0]?.trim().toLowerCase() : ""
+  return allowedDownloadMimes.has(normalized as TelegramMediaMime)
 }
 
 export function isJpegBytes(bytes: Uint8Array): boolean {
@@ -41,15 +42,19 @@ export function isJpegBytes(bytes: Uint8Array): boolean {
 }
 
 function isPngBytes(bytes: Uint8Array): boolean {
-  return bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a
+  return bytes.length >= 33 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a
+    && bytes[12] === 0x49 && bytes[13] === 0x48 && bytes[14] === 0x44 && bytes[15] === 0x52
 }
 
 function isGifBytes(bytes: Uint8Array): boolean {
-  return bytes.length >= 6 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38
+  return bytes.length >= 13 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38
+    && (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61
 }
 
 function isWebpBytes(bytes: Uint8Array): boolean {
-  return bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+  if (bytes.length < 20 || bytes[0] !== 0x52 || bytes[1] !== 0x49 || bytes[2] !== 0x46 || bytes[3] !== 0x46 || bytes[8] !== 0x57 || bytes[9] !== 0x45 || bytes[10] !== 0x42 || bytes[11] !== 0x50) return false
+  const riffSize = (bytes[4] ?? 0) + ((bytes[5] ?? 0) << 8) + ((bytes[6] ?? 0) << 16) + ((bytes[7] ?? 0) << 24)
+  return riffSize >= 12 && riffSize + 8 <= bytes.length
 }
 
 export function detectImageMediaMime(bytes: Uint8Array): TelegramMediaMime | undefined {
