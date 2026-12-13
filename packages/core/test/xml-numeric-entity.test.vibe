@@ -1,0 +1,26 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseKeyValueXml } from "../src/utils.vibe"
+
+it("XML values decode numeric character references (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><name>It&#39;s Alice</name></response>"),
+    { name: "It's Alice" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><name>It&#x27;s Bob</name></response>"),
+    { name: "It's Bob" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><city>caf&#233;</city></response>"),
+    { city: "caf\u00e9" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><name>a &amp;#39; b</name></response>"),
+    { name: "a &#39; b" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><name>&#0; &#xD800; &#x110000;</name></response>"),
+    { name: "&#0; &#xD800; &#x110000;" },
+  )
+})
