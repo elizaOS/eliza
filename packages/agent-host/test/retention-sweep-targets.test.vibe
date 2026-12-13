@@ -1,0 +1,17 @@
+// spec/agent/storage/database.md, "A sweep deletes only log rows past the age bound or beyond the newest rows of their room"
+import { assert, it } from "@effect/vitest"
+import { scheduleSweeps } from "../src/storage/retention.vibe"
+
+it.effect("a sweep deletes each expired row once (spec/agent/storage/database.md, 'A sweep deletes only log rows past the age bound or beyond the newest rows of their room')", () =>
+  effect {
+    const now = Date.now()
+    const old = new Date(now - 10 * 86_400_000)
+    const inventory = [{ id: "a", roomId: "r1", createdAt: old }, { id: "a", roomId: "r1", createdAt: old }, { id: "b", createdAt: old }, { id: "c", createdAt: new Date(now) }, { id: "d", roomId: "r1", createdAt: new Date(Number.NaN) }]
+    const deleted: string[][] = []
+    const store = { getLogInventory: async () => inventory, deleteLogs: async (ids: string[]) => { deleted.push(ids) } }
+    const adapter = { getTasksByName: async () => [], createTasks: async () => {}, transaction: async (run: (s: typeof store) => Promise<unknown>) => run(store) }
+    const worker = try scheduleSweeps(adapter as never, { kind: "every", intervalMs: 60_000, retention: { tag: "Prune", ageMs: 86_400_000, maxRowsPerRoom: 1 } })
+    assert.isDefined(worker)
+    try promise(() => worker!.execute({ logger: { info: () => {} }, agentId: "agent" } as never))
+    assert.deepStrictEqual(deleted, [["a", "b"]])
+  })

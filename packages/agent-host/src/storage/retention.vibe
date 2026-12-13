@@ -29,7 +29,14 @@ export effect function logSweeps(launch: LaunchDocument["retention"]): LogSweeps
 }
 
 function sweepTargets(inventory: Inventory, retention: Prune, now: number): UUID[] {
-  const held = inventory.flatMap(({ id, roomId, createdAt }) => id === undefined ? [] : [{ key: id, room: roomId ?? "", at: createdAt.getTime() }])
+  const seen = new Set<UUID>()
+  const held = inventory.flatMap(({ id, roomId, createdAt }) => {
+    const at = createdAt.getTime()
+    if (id === undefined || seen.has(id) || !Number.isFinite(at)) return []
+    seen.add(id)
+    const room = roomId?.trim() ? roomId : `roomless:${id}`
+    return [{ key: id, room, at }]
+  })
   return [...Map.groupBy(held, ({ room }) => room)].flatMap(([room, inRoom]) => {
     const oldestFirst = inRoom.toSorted((a, b) => a.at - b.at || (a.key < b.key ? -1 : 1))
     const rows = oldestFirst.map(({ at }, id) => ({ id, room, at }))
