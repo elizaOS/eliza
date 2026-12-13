@@ -2116,6 +2116,23 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     ]))
   }), 60_000)
 
+  it.effect('A hello whose session lookup fails ends the relay as an outage, never as a wrong token (spec/cloud/services/speechRelay.md, "Every end of a socket is one error and a close code for its cause, except a stop the device asked for, and only funding carries a reason"; spec/cloud/identity/requestAuth.md, "A failed credential or revocation lookup is an outage, never a credential refusal")', () => scoped(effect {
+    const { speech, cloud } = try relayCloud()
+    const caller = try signedCaller(cloud, "hello-outage")
+    try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 2 * (reservedFor(60 * 100) + reservedFor(4096 * 30)), requestKey: "hello-outage-funding" }))
+    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
+    const session = minted.body as { readonly sessionId: string; readonly token: string }
+    const socket = try acquireRelease(promise(() => openRelay(cloud.url, session.sessionId)), (relay) => sync(() => relay.close()))
+    try acquireRelease(sql(cloud, "ALTER TABLE speech_sessions RENAME TO unavailable_speech_sessions", []),
+      () => Effect.ignore(sql(cloud, "ALTER TABLE IF EXISTS unavailable_speech_sessions RENAME TO speech_sessions", [])))
+    try sync(() => socket.send({ t: "hello", token: session.token, errorReasons: true }))
+    const ending = try TestClock.withLive(timeout(promise(() => socket.until((received) => received.kind === "close")), "5 seconds"))
+    try check(() => assert.deepStrictEqual({ ending, providers: speech.connections.length }, {
+      ending: [{ kind: "text", frame: { t: "error", code: "unavailable" } }, { kind: "close", code: 1008 }],
+      providers: 0
+    }))
+  }), 60_000)
+
   it.effect("Consent, mint and open one socket, hear connected before turns, speak, renew while each ended window settles at its use, and end on refused funding; a spent allowance refuses the mint (spec/cloud/services/speechRelay.md, \"Story: Start speech only from a consent I gave\"; spec/cloud/services/speechRelay.md, \"Story: Speak the relay protocol on one socket\"; spec/cloud/services/speechRelay.md, \"Story: Keep a live session funded and close it with receipts\"; spec/cloud/services/speechRelay.md, \"Each admitted window settles once, and a retiring session closes only after all its receipts\"; spec/cloud/services/speechSession.md, \"A window is admitted only when the day has room for it and both its holds are funded\")", () => scoped(effect {
     const { speech, cloud } = try relayCloud()
     const caller = try signedCaller(cloud, "talker")
