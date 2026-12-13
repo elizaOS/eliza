@@ -28,13 +28,13 @@ function monthOf(named: string | undefined): NetworkDayMonth {
   return { tag: "InMonth", month: months.indexOf(named.slice(0, 3)) + 1 }
 }
 
-function readExpression(words: string): Reading | undefined {
+function readExpression(words: string): { readonly reading: Reading; readonly length: number } | undefined {
   const found = expression.exec(words)
   if (found === null) return undefined
   const [, iso, weekBefore, next, named, weekAfter, the, dayOfMonth, ordinal, namedMonth] = found
-  if (iso !== undefined) return { kind: "fixed", day: isoEpochDay(iso) }
-  if (named !== undefined) return { kind: "weekday", weekday: weekdays.indexOf(named.slice(0, 3)), nextWeek: weekBefore !== undefined || next !== undefined || weekAfter !== undefined }
-  if (dayOfMonth !== undefined && (the !== undefined || ordinal !== undefined)) return { kind: "dayOfMonth", dayOfMonth: Number(dayOfMonth), month: monthOf(namedMonth) }
+  if (iso !== undefined) return { reading: { kind: "fixed", day: isoEpochDay(iso) }, length: found[0].length }
+  if (named !== undefined) return { reading: { kind: "weekday", weekday: weekdays.indexOf(named.slice(0, 3)), nextWeek: weekBefore !== undefined || next !== undefined || weekAfter !== undefined }, length: found[0].length }
+  if (dayOfMonth !== undefined && (the !== undefined || ordinal !== undefined)) return { reading: { kind: "dayOfMonth", dayOfMonth: Number(dayOfMonth), month: monthOf(namedMonth) }, length: found[0].length }
   return undefined
 }
 
@@ -51,15 +51,25 @@ export function statedNetworkWindow(text: string, today: number): AvailabilityWi
   let starts: Reading | undefined
   let ends: Reading | undefined
   let between = false
+  let startEnd = -1
   for (const found of words.matchAll(/\b(from|until|through|between|to|and)\s+/gu)) {
-    const reading = readExpression(words.slice((found.index ?? 0) + found[0].length))
-    if (reading === undefined) continue
+    const at = (found.index ?? 0) + found[0].length
+    const read = readExpression(words.slice(at))
+    if (read === undefined) continue
+    const { reading } = read
     if (found[1] === "from" || found[1] === "between") {
-      between = found[1] === "between"
-      starts ??= reading
+      if (starts === undefined) {
+        between = found[1] === "between"
+        starts = reading
+        startEnd = at + read.length
+      }
     } else if (found[1] === "until" || found[1] === "through") ends ??= reading
-    else if (found[1] === "to" && starts !== undefined) ends ??= reading
-    else if (found[1] === "and" && between && starts !== undefined) ends ??= reading
+    else if (starts !== undefined && ends === undefined && /^\s*,?\s*$/u.test(words.slice(startEnd, found.index ?? 0))) {
+      if (found[1] === "to" || (found[1] === "and" && between)) {
+        ends = reading
+        between = false
+      }
+    }
   }
   if (starts?.kind === "weekday" && !starts.nextWeek && /\bnext\s+week\b/u.test(words)) starts = { ...starts, nextWeek: true }
   const begins = starts === undefined ? absentDay : dayOf(starts, today)
