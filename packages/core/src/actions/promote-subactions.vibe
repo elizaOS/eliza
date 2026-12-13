@@ -299,6 +299,7 @@ function buildVirtualValidator(parent: Action, subaction: string): Validator {
   const parentValidate = parent.validate
   if (!parentValidate) return () => Promise.resolve(true)
   return (runtime, message, state, options) => {
+    if (pinContradiction(parent, subaction, options) !== undefined) return Promise.resolve(false)
     const merged = mergeOptionsWithSubaction(parent, options, subaction)
     return parentValidate(runtime, message, state, merged)
   }

@@ -1,0 +1,12 @@
+// spec/core/actionPlanning.md, "A subaction stays within its parent's authority"
+import { assert, it } from "@effect/vitest"
+import { promoteSubactionsToActions } from "../src/actions/promote-subactions.vibe"
+
+it.effect("a virtual validates only when no parameter contradicts its pin (spec/core/actionPlanning.md, 'A subaction stays within its parent's authority')", () =>
+  effect {
+    const parent = { name: "PARENT", description: "Parent", handler: async () => ({ success: true }), validate: async () => true, parameters: [{ name: "action", description: "op", required: true, schema: { type: "string", enum: ["open", "close"] } }] }
+    const virtual = promoteSubactionsToActions(parent as never)[1]
+    const against = try promise(() => virtual?.validate?.(undefined as never, undefined as never, undefined, { parameters: { action: "close" } } as never) ?? Promise.resolve("missing"))
+    const withPin = try promise(() => virtual?.validate?.(undefined as never, undefined as never, undefined, { parameters: { action: "open" } } as never) ?? Promise.resolve("missing"))
+    assert.deepStrictEqual([against, withPin], [false, true])
+  })
