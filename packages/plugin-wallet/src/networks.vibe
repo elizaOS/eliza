@@ -77,8 +77,11 @@ export function spendCaps(setting: Setting, family: WalletFamily, service = "def
   const globalDay = validCap(setting(`${prefix}_MAX_DAILY_ATOMIC`), fallback)
   if (globalRequest === undefined || globalDay === undefined) return undefined
   const tag = serviceSettingKey(service)
-  const serviceRequestRaw = (tag === "" ? "" : setting(`${prefix}_SERVICE_${tag}_MAX_REQUEST_ATOMIC`)) || setting(`${prefix}_SERVICE_MAX_REQUEST_ATOMIC`)
-  const serviceDayRaw = (tag === "" ? "" : setting(`${prefix}_SERVICE_${tag}_MAX_DAILY_ATOMIC`)) || setting(`${prefix}_SERVICE_MAX_DAILY_ATOMIC`)
+  const legacyTag = service.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "")
+  const tagged = (suffix: string) => (tag === "" ? "" : setting(`${prefix}_SERVICE_${tag}_${suffix}`))
+    || (legacyTag === "" || legacyTag === tag ? "" : setting(`${prefix}_SERVICE_${legacyTag}_${suffix}`))
+  const serviceRequestRaw = tagged("MAX_REQUEST_ATOMIC") || setting(`${prefix}_SERVICE_MAX_REQUEST_ATOMIC`)
+  const serviceDayRaw = tagged("MAX_DAILY_ATOMIC") || setting(`${prefix}_SERVICE_MAX_DAILY_ATOMIC`)
   const serviceRequest = validCap(serviceRequestRaw, globalRequest)
   const serviceDay = validCap(serviceDayRaw, globalDay)
   if (serviceRequest === undefined || serviceDay === undefined) return undefined

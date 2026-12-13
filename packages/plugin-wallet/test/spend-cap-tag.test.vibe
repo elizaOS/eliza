@@ -6,5 +6,7 @@ it.effect("regression", effect () => {
   try Effect.try(() => {
     const setting = (key: string) => key.includes("A_x2d_B") ? "5" : ""
     assert.strictEqual(spendCaps(setting, "EvmWallet", "a-b")?.serviceRequest, "5")
+    const legacy = (key: string) => key.includes("SERVICE_A_B_MAX_REQUEST") ? "7" : ""
+    assert.strictEqual(spendCaps(legacy, "EvmWallet", "a-b")?.serviceRequest, "7")
   })
 })
