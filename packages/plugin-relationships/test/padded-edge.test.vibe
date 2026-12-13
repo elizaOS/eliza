@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { addGraphEntity, addGraphRelationship, makeMemoryGraphStoreLayer, readRelationships } from "../src/index.vibe"
+
+it.effect("a relationship added past padding joins its entities", effect () => {
+  provide makeMemoryGraphStoreLayer() {
+    try addGraphEntity("owner", "ada", "Ada Lovelace")
+    try addGraphEntity("owner", "grace", "Grace Hopper")
+    try addGraphRelationship({ edgeSpace: " owner ", fromId: " ada ", toId: " grace ", relation: " knows " })
+    const edges = try readRelationships("owner")
+    try Effect.try(() => {
+      assert.deepStrictEqual(edges, [{ edgeSpace: "owner", fromId: "ada", toId: "grace", relation: "knows" }])
+    })
+  }
+})
