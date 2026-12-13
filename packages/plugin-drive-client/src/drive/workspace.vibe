@@ -406,6 +406,11 @@ function extractTextFromElements(elements: unknown): string {
         parts.push(`${rowParts.join("\t")}\n`)
       }
     }
+    const group = asRecord(element.elementGroup)
+    if (group !== null && Array.isArray(group.children)) {
+      const grouped = extractTextFromElements(group.children)
+      if (grouped !== "") parts.push(grouped)
+    }
   }
   return parts.join("").trim()
 }
