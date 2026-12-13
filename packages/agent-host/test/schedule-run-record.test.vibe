@@ -1,0 +1,10 @@
+// spec/agent/schedule/triggers.md, "The run history keeps the last 100 records"
+import { assert, it } from "@effect/vitest"
+import { runRecordProblem } from "../src/schedule/store.vibe"
+
+it("a run finishing before it starts is refused and a forward run stands (spec/agent/schedule/triggers.md, 'The run history keeps the last 100 records')", () => {
+    assert.strictEqual(runRecordProblem({ startedAt: 1000, finishedAt: 2000 }), undefined)
+    assert.isTrue(runRecordProblem({ startedAt: 2000, finishedAt: 1000 }) !== undefined)
+    assert.isTrue(runRecordProblem({ startedAt: -1, finishedAt: 1000 }) !== undefined)
+    assert.isTrue(runRecordProblem({ startedAt: 1000.5, finishedAt: 2000 }) !== undefined)
+})

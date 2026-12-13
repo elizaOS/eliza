@@ -6,6 +6,12 @@ import { currentFiber, readFirst } from "../storage/transaction.vibe"
 
 export error ScheduleStoreUnavailable { step: string; cause: unknown }
 export error StaleRevision { table: "schedule_triggers" | "schedule_tasks"; id: string; revision: number }
+export function runRecordProblem(run: { startedAt: number; finishedAt: number }): string | undefined {
+  const instant = (value: number) => Number.isSafeInteger(value) && value >= 0
+  return instant(run.startedAt) && instant(run.finishedAt) && run.finishedAt >= run.startedAt
+    ? undefined : "the run does not run forward between real instants"
+}
+
 /** @public */
 export error MissingTriggerDetails { id: string }
 /** @public */
@@ -89,12 +95,13 @@ module node {
     scheduledAtIso: Schema.optionalKey(Text), cronExpression: Schema.optionalKey(Text), eventKind: Schema.optionalKey(Text),
     program: Schema.optionalKey(Schema.Literal("communications-recap-v1")),
   })
+  const Instant = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
   const Run = Schema.Struct({
-    startedAt: Schema.Number, finishedAt: Schema.Number,
+    startedAt: Instant, finishedAt: Instant,
     status: Schemas.RunStatus,
     source: Schemas.RunSource,
-    error: Schema.optionalKey(Text), missedOccurrenceAt: Schema.optionalKey(Schema.Number),
-  })
+    error: Schema.optionalKey(Text), missedOccurrenceAt: Schema.optionalKey(Instant),
+  }).check(Schema.makeFilter((run) => run.finishedAt >= run.startedAt))
   const TaskDetails = Schema.Struct({
     kind: Text, promptInstructions: Text,
     trigger: Schema.Union([
@@ -103,7 +110,7 @@ module node {
       Schema.Struct({ kind: Schema.Literal("manual") }),
     ]),
     metadata: Schema.Record(Schema.String, Schema.Unknown),
-    firedAt: Schema.optionalKey(Schema.Number), lastDecisionLog: Schema.optionalKey(Text),
+    firedAt: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))), lastDecisionLog: Schema.optionalKey(Text),
   })
   const decodeDetails = Schema.decodeUnknownSync(Details)
   const decodeRun = Schema.decodeUnknownSync(Run)
