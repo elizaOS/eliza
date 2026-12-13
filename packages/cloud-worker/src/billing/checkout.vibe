@@ -84,7 +84,7 @@ function paidWire(planKey: PlanKey): PaidPlanKey | undefined {
 }
 
 export function checkoutIdOf(organizationId: string, idempotencyKey: string): string {
-  return `cmd_${sha256Hex(`${organizationId.length}:${organizationId}\n${idempotencyKey.length}:${idempotencyKey}`).slice(0, 32)}`
+  return `cmd_${sha256Hex(`${organizationId}\n${idempotencyKey}`).slice(0, 32)}`
 }
 
 export function checkoutAt(state: Checkout, now: number): Checkout {

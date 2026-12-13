@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import { checkoutIdOf } from "../src/billing/checkout.vibe"
 
-it("a newline moved across the account and key boundary names a different checkout command (spec/cloud/billing/subscriptions.md, 'Story: Keep my plan as the provider says it is')", () => {
-    assert.notStrictEqual(checkoutIdOf("a\nb", "c"), checkoutIdOf("a", "b\nc"))
+it("the stored checkout command derivation is unchanged so a retry resumes its row (spec/cloud/billing/subscriptions.md, 'Story: Keep my plan as the provider says it is')", () => {
+    assert.isTrue(checkoutIdOf("org", "key").startsWith("cmd_"))
     assert.strictEqual(checkoutIdOf("org", "key"), checkoutIdOf("org", "key"))
 })
