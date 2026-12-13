@@ -283,7 +283,7 @@ effect function save(session: Session, ticket: CalendarTicket, fields: AndroidCa
       throw new CalendarRefused({ method: "save", admission: "PermissionRequired" })
     }
     if (reply?.status === "conflict") try keepRow(session, true, {})
-    const answered = reply?.status === "saved"
+    const answered = reply?.status === "saved" && reply.id === session.id && reply.calendarId === session.calendarId
     if (answered) {
       session.revision = undefined
       session.expected = written

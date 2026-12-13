@@ -1,0 +1,14 @@
+// spec/os/android/calendar.md, "Story: Change exactly the event I reviewed"
+import { assert, it } from "@effect/vitest"
+import { calendarClient } from "../src/bridges/calendar.vibe"
+
+it.effect("a saved reply naming another event does not settle the save as applied (spec/os/android/calendar.md, 'Story: Change exactly the event I reviewed')", () =>
+  effect {
+    const begin = Date.UTC(2026, 10, 20, 9)
+    const clientOf = (savedId: string) => calendarClient({ plugin: { inspect: async () => ({ status: "ready", revision: "r1", sourceRevision: "s1" }), save: async () => ({ status: "saved", id: savedId, calendarId: "7" }) } as never })
+    const pick = { event: { id: "1", calendarId: "7", title: "Event", begin, end: begin + 3600000, allDay: false, recurring: false }, calendar: { id: "7", writable: true, local: true } } as never
+    const fields = { title: "Planning", begin, end: begin + 3600000 }
+    effect function settle(savedId: string) { const review = clientOf(savedId).review(pick); const seen = try promise(() => review.inspectUpdate()); return try promise(() => review.save(seen.kind === "ready" ? seen.ticket : ("" as never), fields)) }
+    assert.strictEqual(try settle("1"), "Applied")
+    assert.notStrictEqual(try settle("2"), "Applied")
+  })
