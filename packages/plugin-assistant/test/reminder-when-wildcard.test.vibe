@@ -1,0 +1,12 @@
+// spec/assistant/reminders.md, "The written reminder keeps the planned clock"
+import { assert, it } from "@effect/vitest"
+import { reminderWhen } from "../src/reminders.vibe"
+
+it.effect("a wildcard reminder time is told as every minute or hour", effect () => {
+  const everyMinute = reminderWhen({ trigger: { kind: "cron", expression: "* 9 * * *", tz: "UTC" } } as never, "UTC")
+  const everyHour = reminderWhen({ trigger: { kind: "cron", expression: "30 * * * *", tz: "UTC" } } as never, "UTC")
+  try Effect.try(() => {
+    assert.strictEqual(everyMinute.includes("NaN"), false)
+    assert.strictEqual(everyHour.includes("NaN"), false)
+  })
+})

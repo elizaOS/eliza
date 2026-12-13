@@ -79,6 +79,8 @@ export function reminderWhen(task: TaskRow, zone: string): string {
   const everyHours = stepOf(hour)
   if (everyMinutes !== undefined) return repeatWords({ every: everyMinutes })
   if (everyHours !== undefined) return repeatWords({ every: everyHours * 60 })
+  if (minute === "*") return repeatWords({ every: 1 })
+  if (hour === "*") return repeatWords({ every: 60 })
   const cronDays = parseCronExpression(task.trigger.expression)?.dayOfWeek
   const days = cronDays?.size === weekdayOrder.length ? [] : weekdayOrder.filter((day) => cronDays?.has(weekdayNumbers[day]))
   return repeatWords({ time: hhmm(Number(hour) * 60 + Number(minute)), days })
