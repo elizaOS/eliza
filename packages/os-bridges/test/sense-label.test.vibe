@@ -1,0 +1,11 @@
+// spec/os/voice/listener.md, "The status chip and host can pause listening, and the host can turn it off, but neither can start it"
+import { assert, it } from "@effect/vitest"
+import { parseListenerStatus } from "../src/bridges/sense.vibe"
+
+it.effect("a padded or control-bearing label is not the chip text (spec/os/voice/listener.md, 'The status chip and host can pause listening, and the host can turn it off, but neither can start it')", () =>
+  effect {
+    const padded = parseListenerStatus({ available: true, state: "LISTENING", label: "  Listening  ", consented: true, listening: true, microphoneOpen: true })
+    assert.strictEqual(padded.available && padded.label, "Listening")
+    const control = parseListenerStatus({ available: true, state: "OFF", label: "Listening\nnow", consented: true, listening: false, microphoneOpen: false })
+    assert.strictEqual(control.available && control.label, "Listening off")
+  })
