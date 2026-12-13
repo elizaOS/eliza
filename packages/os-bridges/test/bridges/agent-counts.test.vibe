@@ -1,0 +1,10 @@
+// spec/os/agentService/channel.md, "Story: Stream a reply and stop it"
+import { assert, it } from "@effect/vitest"
+import { agentClient } from "../../src/bridges/agent.vibe"
+
+it.effect("a negative archived count is refused (spec/os/agentService/channel.md, 'Story: Stream a reply and stop it')", () =>
+  effect {
+    const plugin = { archiveRecovery: async () => ({ kind: "archived", archivedCount: -2 }) }
+    const outcome = try promise(() => agentClient(plugin as never).archiveRecovery({} as never).then(() => "ok", () => "refused"))
+    assert.strictEqual(outcome, "refused")
+  })

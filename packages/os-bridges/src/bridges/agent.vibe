@@ -47,10 +47,10 @@ const AgentEvent = Schema.Union([
 ])
 schema Unavailable { kind: "unavailable" }
 const Review = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("reviewable"), reviewToken: Schema.String, retainedCount: Schema.Int }),
+  Schema.Struct({ kind: Schema.Literal("reviewable"), reviewToken: Schema.String, retainedCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }),
   Unavailable,
 ])
-const Archive = Schema.Union([Schema.Struct({ kind: Schema.Literal("archived"), archivedCount: Schema.Int }), Unavailable])
+const Archive = Schema.Union([Schema.Struct({ kind: Schema.Literal("archived"), archivedCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }), Unavailable])
 const WalletExport: Schema.Codec<WalletPrivateKeyReveal> = Schema.Struct({ kind: Schema.Literals(["shown", "cancelled", "unavailable"]) })
 const WalletImport: Schema.Codec<WalletPrivateKeyImport> = Schema.Union([
   Schema.Struct({
