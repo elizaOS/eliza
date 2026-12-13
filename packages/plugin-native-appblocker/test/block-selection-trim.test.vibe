@@ -1,0 +1,19 @@
+// spec/nativeAppblocker/index.md, "Story: Block the apps I selected for the interval I chose"
+import { assert, it } from "@effect/vitest"
+import { applyAppBlock } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  const calls: string[] = []
+  const port = {
+    getStatus: async () => ({
+      available: true, active: false, status: "inactive", platform: "android", engine: "usage-stats-overlay",
+      capabilities: { canSelectApps: true, canBlockApps: true, canScheduleTimedBlocks: true, canUnblockEarly: true, requiresFamilyControls: false, requiresUsageAccess: true, requiresOverlay: true },
+      blockedCount: 0, blockedPackageNames: [], endsAt: null, permissionStatus: "granted", canRequest: false, canOpenSettings: false, settingsTarget: null,
+    }),
+    blockApps: async (input: { packageNames?: readonly string[] }) => { calls.push((input.packageNames ?? []).join(",")); return { success: true, endsAt: null, blockedCount: input.packageNames?.length ?? 0 } },
+  } as never
+  try applyAppBlock({ packageNames: [" com.a ", "com.a", " "], durationMinutes: 30 }, port)
+  try Effect.try(() => {
+    assert.deepStrictEqual(calls, ["com.a"])
+  })
+})
