@@ -522,6 +522,9 @@ effect function refusalFrom(result: HttpClientResponse.HttpClientResponse, cloud
   return new Refused({ cloud: read.failure, ...(funds === "NoFundsCode" ? {} : { funds }), ...(origin === "NoLimitOrigin" ? {} : { origin }) })
 }
 
+// Cross-field totals are carried as the provider reports them: providers define
+// total_tokens loosely (cached/reasoning accounting differs), so no
+// prompt + completion === total consistency check is applied here.
 export function usageOf(usage: WireUsage | null | undefined): TokenUsage | undefined {
   if (usage === undefined || usage === null) return undefined
   const whole = (value: number) => Number.isSafeInteger(value) && value >= 0
