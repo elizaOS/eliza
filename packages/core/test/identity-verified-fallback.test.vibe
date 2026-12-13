@@ -1,0 +1,18 @@
+// spec/core/entities.md, "Each mutation invalidates exactly the affected cache families"
+import { assert, it } from "@effect/vitest"
+import { getVerifiedRelatedEntityIdsPromise } from "../src/identity-clusters.vibe"
+
+it.effect("a verified cluster from the relationships resolver names only real ids (spec/core/entities.md, 'Each mutation invalidates exactly the affected cache families')", () =>
+  effect {
+    const runtimeOf = (answer: unknown) => ({
+      agentId: "agent-1",
+      getService: (key: string) => key === "relationships" ? { getVerifiedMemberEntityIds: async () => answer } : null,
+    }) as never
+    const outcome = (answer: unknown) => getVerifiedRelatedEntityIdsPromise(runtimeOf(answer), "e1" as never)
+      .then((ids) => ["ok", ids] as const, () => ["refused"] as const)
+    assert.deepStrictEqual(try promise(() => outcome(["e2", "e2"])), ["ok", ["e1", "e2"]])
+    assert.deepStrictEqual(try promise(() => outcome([""])), ["refused"])
+    assert.deepStrictEqual(try promise(() => outcome(["  "])), ["refused"])
+    assert.deepStrictEqual(try promise(() => outcome([42])), ["refused"])
+    assert.deepStrictEqual(try promise(() => outcome("e2")), ["refused"])
+  })
