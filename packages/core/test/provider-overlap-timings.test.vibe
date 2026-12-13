@@ -1,0 +1,10 @@
+// spec/core/providers/race.md, "Story: Release an aborted execution while observing native work"
+import { assert, it } from "@effect/vitest"
+import { calculateProviderOverlaps } from "../src/runtime/provider-execution.vibe"
+
+it.effect("a timing that cannot hold overlaps nothing (spec/core/providers/race.md, 'Story: Release an aborted execution while observing native work')", () =>
+  effect {
+    assert.deepStrictEqual(calculateProviderOverlaps([{ providerName: "a", providerStartedAt: 0, providerEndedAt: Number.NaN }, { providerName: "b", providerStartedAt: 0, providerEndedAt: 10 }]), [[], []])
+    assert.deepStrictEqual(calculateProviderOverlaps([{ providerName: "a", providerStartedAt: 10, providerEndedAt: 0 }, { providerName: "b", providerStartedAt: 0, providerEndedAt: 5 }]), [[], []])
+    assert.deepStrictEqual(calculateProviderOverlaps([{ providerName: "a", providerStartedAt: 0, providerEndedAt: 10 }, { providerName: "b", providerStartedAt: 5, providerEndedAt: 15 }]), [[{ providerName: "b", overlapMs: 5 }], [{ providerName: "a", overlapMs: 5 }]])
+  })
