@@ -8,5 +8,7 @@ it.effect("a mail failure is classified by its cloud code past spelling", effect
     const plain = new MailProtocolFailed({ code: "http", status: 404, reason: "not_found" })
     assert.strictEqual(classifyGmailFailure(spelled, "read", true), classifyGmailFailure(plain, "read", true))
     assert.notStrictEqual(classifyGmailFailure(plain, "read", true), "rejected")
+    const repeated = new MailProtocolFailed({ code: "http", status: 404, reason: "not__found" })
+    assert.strictEqual(classifyGmailFailure(repeated, "read", true), classifyGmailFailure(plain, "read", true))
   })
 })
