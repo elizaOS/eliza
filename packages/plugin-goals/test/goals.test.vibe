@@ -9,6 +9,7 @@ import {
   goalsOverviewProvider,
   goalsPlugin,
   importLegacyGoal,
+  inMemoryGoalDirectory,
   inMemoryGoalDirectoryLayer,
   listGoalHistory,
   listGoals,
@@ -263,6 +264,15 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
       )
       assert.strictEqual(overview.data?.unavailable, true)
       assert.strictEqual(overview.data?.total, 0)
+    })
+  })
+  it.effect("Updating a stored goal keeps its place in the owner's list (spec/goals/index.md, \"Story: Review my goals and check-in history\")", () => effect {
+    const store = try inMemoryGoalDirectory({ goals: sampleGoals })
+    try store.upsertGoal({ ownerId, goalId: "goal-piano", title: "Practice piano daily", goalStatus: "GoalActive", goalReview: "OnTrack" })
+    const rows = try store.listForOwner(ownerId)
+    try Effect.try(() => {
+      assert.deepStrictEqual(rows.map((row) => row.goalId), ["goal-piano", "goal-run", "goal-paused", "goal-deleted"])
+      assert.strictEqual(rows[0]?.title, "Practice piano daily")
     })
   })
 })
