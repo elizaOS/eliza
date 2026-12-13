@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { chunkText } from "../src/retrieval.vibe"
+
+it.effect("a CR-only document chunks by its paragraphs", effect () => {
+  const chunks = chunkText("doc-cr", "First paragraph about consensus.\r\rSecond paragraph about storage.")
+  try Effect.try(() => {
+    assert.strictEqual(chunks.length, 1)
+    assert.strictEqual(chunks[0]?.text.includes("\r"), false)
+    assert.strictEqual(chunks[0]?.text.includes("Second paragraph"), true)
+  })
+})
