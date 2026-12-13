@@ -1,0 +1,10 @@
+// spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document's removal state"
+import { assert, it } from "@effect/vitest"
+import { tokenizeText } from "../src/retrieval.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(tokenizeText("don't pay 3.14 today"), ["don't", "pay", "3.14", "today"])
+    assert.deepStrictEqual(tokenizeText("hello world"), ["hello", "world"])
+  })
+})
