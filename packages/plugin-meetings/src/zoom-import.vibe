@@ -584,10 +584,11 @@ export function parseWebVtt(value: string): VttCue[] {
     "&apos;": "'",
   }
   const decodeEntities = (value: string): string =>
-    value.replace(/&(?:amp|lt|gt|nbsp|lrm|rlm|quot|apos);|&#(x[0-9a-fA-F]+|[0-9]+);/g, (entity, numeric: string | undefined) => {
+    value.replace(/&(?:amp|lt|gt|nbsp|lrm|rlm|quot|apos);|&#([xX][0-9a-fA-F]+|[0-9]+);/g, (entity, numeric: string | undefined) => {
       if (numeric === undefined) return entities[entity] ?? entity
-      const code = numeric.startsWith("x") ? Number.parseInt(numeric.slice(1), 16) : Number.parseInt(numeric, 10)
-      return Number.isSafeInteger(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity
+      const code = /^[xX]/.test(numeric) ? Number.parseInt(numeric.slice(1), 16) : Number.parseInt(numeric, 10)
+      const valid = Number.isSafeInteger(code) && code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) && (code >= 0x20 || code === 0x09 || code === 0x0a || code === 0x0d)
+      return valid ? String.fromCodePoint(code) : "\uFFFD"
     })
   const blocks = value
     .replace(/^\uFEFF/, "")

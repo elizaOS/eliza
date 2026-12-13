@@ -7,5 +7,7 @@ it.effect("regression", effect () => {
     const cues = parseWebVtt("WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nTom &quot;hi&quot; &#39;ok&#39; &#x2014; &amp; done")
     assert.strictEqual(cues.length, 1)
     assert.strictEqual(cues[0]?.text, "Tom \"hi\" 'ok' \u2014 & done")
+    const invalid = parseWebVtt("WEBVTT\n\n00:00:01.000 --> 00:00:04.000\na &#xD800; b &#1; c &#X2014; d")
+    assert.strictEqual(invalid[0]?.text, "a \uFFFD b \uFFFD c \u2014 d")
   })
 })
