@@ -1,0 +1,11 @@
+// spec/agent/client/turns.md, "A message is posted only to the bound room, one turn at a time, and never while a Stop is waiting or uncertain"
+import { assert, it } from "@effect/vitest"
+import { stepNarration } from "../src/client/turn-controller.vibe"
+
+it.effect("a blank intent or empty Using label narrates nothing broken (spec/agent/client/turns.md, 'A message is posted only to the bound room, one turn at a time, and never while a Stop is waiting or uncertain')", () =>
+  effect {
+    const steps = [{ name: "LOOKUP", label: "Using ", status: "done" }, { name: "REPLY", label: "Reply", status: "running" }] as never
+    assert.strictEqual(stepNarration(steps, 1, false, "   "), undefined)
+    const words = stepNarration(steps, 1, false, "reply now")
+    assert.strictEqual(words?.includes("step in ."), false)
+  })
