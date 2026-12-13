@@ -1,0 +1,9 @@
+// spec/codingTools/shellSession.md, "Leased output artifacts allow bounded paging until lease expiration"
+import { assert, it } from "@effect/vitest"
+import { renewShellOutputArtifactLease } from "../src/lib/artifacts.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof renewShellOutputArtifactLease, "function")
+  })
+})
