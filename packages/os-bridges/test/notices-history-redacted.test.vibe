@@ -1,0 +1,15 @@
+// spec/os/android/notificationMirror.md, "Story: Act on exactly the notice I see"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { noticesClient } from "../src/bridges/notices.vibe"
+
+it.effect("a redacted notice still carrying its text is refused (spec/os/android/notificationMirror.md, 'Story: Act on exactly the notice I see')", () =>
+  effect {
+    const row = { id: "n1", revision: "r1", source: "external", appLabel: "Chat", title: "", text: "", at: 1, clearable: true, canOpen: true, redacted: true }
+    const clientOf = (reply: unknown, history: unknown) => noticesClient({ plugin: { list: async () => reply, notificationHistory: async () => history } as never })
+    const ok = try promise(() => clientOf({ items: [row], scope: "owner" }, { items: [{ id: "n1", appLabel: "Chat", at: 1, state: "seen" }] }).list())
+    assert.strictEqual(ok.items.length, 1)
+    const leaked = try flip(tryPromise(() => clientOf({ items: [{ ...row, title: "Secret", text: "body" }], scope: "owner" }, { items: [] }).list()))
+    const blank = try flip(tryPromise(() => clientOf({ items: [], scope: "owner" }, { items: [{ id: "n1", appLabel: "Chat", at: 1, state: " " }] }).mirrorHistory()))
+    assert.deepStrictEqual([leaked.cause instanceof MalformedReply, blank.cause instanceof MalformedReply], [true, true])
+  })
