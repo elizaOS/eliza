@@ -130,11 +130,25 @@ export function freeName(name: string, taken: Iterable<string>, directory = fals
   const dot = directory ? -1 : name.lastIndexOf(".")
   const stem = (dot > 0 ? name.slice(0, dot) : name).replace(/ \(\d+\)$/, "")
   const extension = dot > 0 ? name.slice(dot) : ""
+  const encoder = new TextEncoder()
+  const byteLength = (value: string) => encoder.encode(value).length
+  const truncateBytes = (value: string, maxBytes: number) => {
+    let out = ""
+    let usedBytes = 0
+    for (const ch of value) {
+      const bytes = byteLength(ch)
+      if (usedBytes + bytes > maxBytes) break
+      out += ch
+      usedBytes += bytes
+    }
+    return out
+  }
   for (let n = 1; n < 10_000; n++) {
     const counter = ` (${n})`
-    const room = 255 - counter.length
-    const keptExtension = extension.slice(0, Math.max(0, room - 1))
-    const candidate = `${stem.slice(0, Math.max(1, room - keptExtension.length))}${counter}${keptExtension}`
+    const room = 255 - byteLength(counter)
+    const keptExtension = truncateBytes(extension, Math.max(0, room - 4))
+    const keptStem = truncateBytes(stem, Math.max(1, room - byteLength(keptExtension))) || [...stem][0] || "a"
+    const candidate = `${keptStem}${counter}${keptExtension}`
     if (!used.has(candidate.toLowerCase())) return candidate
   }
   return undefined

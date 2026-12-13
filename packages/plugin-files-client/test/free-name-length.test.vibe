@@ -11,5 +11,11 @@ it.effect("regression", effect () => {
     const longExtension = `a.${"x".repeat(253)}`
     const copied = freeName(longExtension, [longExtension])
     assert.isTrue(copied !== undefined && copied.length <= 255 && copied !== longExtension && copied.includes(" (1)"))
+    const multibyte = `${"é".repeat(200)}.txt`
+    const multibyteOffered = freeName(multibyte, [multibyte])
+    assert.isTrue(multibyteOffered !== undefined && new TextEncoder().encode(multibyteOffered).length <= 255 && multibyteOffered.endsWith(" (1).txt"))
+    const emoji = `${"😀".repeat(100)}.txt`
+    const emojiOffered = freeName(emoji, [emoji])
+    assert.isTrue(emojiOffered !== undefined && new TextEncoder().encode(emojiOffered).length <= 255 && emojiOffered.endsWith(" (1).txt"))
   })
 })
