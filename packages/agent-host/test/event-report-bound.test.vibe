@@ -1,10 +1,15 @@
 // spec/agent/conversation/events.md, "Story: Learn when something keeps going wrong"
 import { assert, it } from "@effect/vitest"
-import { eventReportProblem } from "../src/conversation/events.vibe"
+import { boundedReportCause, eventReportProblem } from "../src/conversation/events.vibe"
 
 it("an unbounded code or cause is not reported and a readable report is (spec/agent/conversation/events.md, 'Story: Learn when something keeps going wrong')", () => {
     assert.strictEqual(eventReportProblem("MODEL_DOWN", "provider timed out"), undefined)
     assert.isTrue(eventReportProblem("x".repeat(5000), "cause") !== undefined)
     assert.isTrue(eventReportProblem("", "cause") !== undefined)
     assert.isTrue(eventReportProblem("CODE", "x".repeat(2001)) !== undefined)
+    assert.strictEqual(eventReportProblem("x".repeat(128), "y".repeat(2000)), undefined)
+    assert.isTrue(eventReportProblem("CODE", "bad\u0001cause") !== undefined)
+    assert.strictEqual(boundedReportCause("x".repeat(2001)).length, 2000)
+    assert.strictEqual(boundedReportCause("bad\u0001cause"), "bad cause")
+    assert.strictEqual(eventReportProblem("MODEL_DOWN", boundedReportCause("x".repeat(5000))), undefined)
 })

@@ -61,6 +61,10 @@ module node {
     return cause.length > 2000 || /[\u0000-\u0008\u000b-\u001f\u007f]/.test(cause) ? "the report cause does not read whole" : undefined
   }
 
+  export function boundedReportCause(cause: string): string {
+    return cause.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, " ").slice(0, 2000)
+  }
+
   export function createEventHub(): AgentEventHub {
     const holder = Effect.runSync(Effect.provide(Machine, machine()))
     const read = () => Effect.runSync(holder.get())
@@ -221,7 +225,8 @@ module node {
       else clocks.set(code, kept)
     }
 
-    function report(code: string, cause: string, quiet: boolean, store: (kind: ReturnType<typeof noticeName>) => Promise<void>): Promise<void> {
+    function report(code: string, rawCause: string, quiet: boolean, store: (kind: ReturnType<typeof noticeName>) => Promise<void>): Promise<void> {
+      const cause = boundedReportCause(rawCause)
       if (eventReportProblem(code, cause) !== undefined) return Promise.resolve()
       const now = Date.now()
       expireDue(code, now)
@@ -273,4 +278,4 @@ module node {
   }
 }
 
-export { createEventHub, eventReportProblem, publishEventServiceKey, publishEventServiceType, type PublishEventService } from node
+export { boundedReportCause, createEventHub, eventReportProblem, publishEventServiceKey, publishEventServiceType, type PublishEventService } from node
