@@ -1,0 +1,9 @@
+// spec/wallet/index.md, "The payment must fit each budget before it spends"
+import { assert, it } from "@effect/vitest"
+import { allowedRecipients } from "../src/networks.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(allowedRecipients(() => "a@example.com; b@example.com\na@example.com"), ["a@example.com", "b@example.com"])
+  })
+})

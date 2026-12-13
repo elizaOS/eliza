@@ -51,7 +51,7 @@ export function familyOf(name: string): WalletFamily | undefined {
 }
 
 function listed(text: string): string[] {
-  return text.split(",").map((entry) => entry.trim()).filter((entry) => entry !== "")
+  return [...new Set(text.split(/[\s,;]+/u).map((entry) => entry.trim()).filter((entry) => entry !== ""))]
 }
 
 export function allowedRecipients(setting: Setting): readonly string[] {
