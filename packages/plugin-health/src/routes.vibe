@@ -71,8 +71,15 @@ function windowFromQuery(query: ReadonlyMap<string, string>): HealthWindow | und
 
 function parseKinds(raw: string | undefined): readonly ObservationKind[] | undefined {
   if (raw === undefined || raw.trim() === "" || raw.trim().toLowerCase() === "all") return allKinds
-  const matched = Object.hasOwn(kindAliases, raw.trim()) ? kindAliases[raw.trim()] : undefined
-  return matched === undefined ? undefined : [matched]
+  const kinds: ObservationKind[] = []
+  for (const part of raw.split(",")) {
+    const name = part.trim()
+    if (name === "") continue
+    const matched = Object.hasOwn(kindAliases, name) ? kindAliases[name] : undefined
+    if (matched === undefined) return undefined
+    if (!kinds.includes(matched)) kinds.push(matched)
+  }
+  return kinds.length === 0 ? undefined : kinds
 }
 
 const windowQueryFields = ["fromMs", "untilMs", "day", "timeZone"].map((key) => ({ key, accepts: { kind: "any" as const } }))
