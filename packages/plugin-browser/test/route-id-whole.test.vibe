@@ -1,9 +1,12 @@
 // spec/browser/inference.md, "Each call binds one route and credential from the current account"
 import { assert, it } from "@effect/vitest"
-import { makeInferenceSession } from "../src/inference.vibe"
+import { boundRouteId } from "../src/inference.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof makeInferenceSession, "function")
+    assert.strictEqual(boundRouteId(1.5, "cred", "https://example.com"), 0)
+    assert.strictEqual(boundRouteId(-1, "cred", "https://example.com"), 0)
+    assert.strictEqual(boundRouteId(Number.NaN, "cred", "https://example.com"), 0)
+    assert.strictEqual(boundRouteId(7, "cred", "https://example.com"), 7)
   })
 })

@@ -64,6 +64,10 @@ export interface InferenceSession {
 
 import { openScopedMachine } from "./_machine.vibe"
 
+export function boundRouteId(routeId: number, credential: string, endpoint: string): number {
+  return Number.isSafeInteger(routeId) && routeId > 0 && credential.trim().length > 0 && endpoint.trim().length > 0 ? routeId : 0
+}
+
 export effect function makeInferenceSession(start: InferenceState = Inf.initial): InferenceSession!! {
   const { machine, step, receive } = try openScopedMachine(Inf.machine(start), Inf.Machine)
 
@@ -79,7 +83,7 @@ export effect function makeInferenceSession(start: InferenceState = Inf.initial)
     messages: readonly InferenceMessagePart[],
     redaction: RedactionContext = {},
   ): (PreparedInferencePayload | undefined)!! {
-    const accountRoute = route !== undefined && Number.isSafeInteger(route.routeId) && route.routeId > 0 && route.credential.trim().length > 0 && route.endpoint.trim().length > 0 ? route.routeId : 0
+    const accountRoute = route !== undefined && boundRouteId(route.routeId, route.credential, route.endpoint)
     const preparedMessages: Array<{ readonly role: InferenceMessagePart["role"]; readonly content: unknown }> = []
     let dominantKind: InferenceContentKind = "SystemText"
     for (const part of messages) {
