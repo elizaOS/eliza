@@ -1,0 +1,9 @@
+// spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked"
+import { assert, it } from "@effect/vitest"
+import { sameTitle } from "../src/lookup.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(sameTitle("hello", "ｈｅｌｌｏ"), true)
+  })
+})
