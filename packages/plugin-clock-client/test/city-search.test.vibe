@@ -1,0 +1,20 @@
+// spec/clock/world.md, "Story: Track times around the world"
+import { assert, describe, it } from "@effect/vitest"
+import { findCity, searchCities } from "../src/cities.vibe"
+
+describe("city name whitespace", () => {
+  it("matches a multi-word city however its words are spaced", () => {
+    assert.strictEqual(findCity("New  York")?.id, 1)
+    assert.strictEqual(findCity("New\tYork")?.id, 1)
+    assert.strictEqual(findCity("Kuala\u00A0Lumpur")?.id, 110)
+    assert.strictEqual(findCity("bay  area")?.id, 6)
+    assert.deepStrictEqual(searchCities("new  york").map((city) => city.id), [1])
+  })
+
+  it("keeps the existing folded, alias and empty-query behaviour", () => {
+    assert.strictEqual(findCity("S\u00E3o Paulo")?.id, 37)
+    assert.strictEqual(findCity("nyc")?.id, 1)
+    assert.strictEqual(findCity(""), undefined)
+    assert.strictEqual(findCity("   "), undefined)
+  })
+})
