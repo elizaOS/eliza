@@ -1067,6 +1067,13 @@ effect function validateDocumentFragmentQueryParams(
       context: { documentId: params.documentId },
     })
   }
+  if (expectedEmbeddingDimension !== undefined
+    && (!Number.isSafeInteger(expectedEmbeddingDimension) || expectedEmbeddingDimension < 1)) {
+    throw new ElizaError("Document fragment embedding dimension is invalid", {
+      code: "DOCUMENT_FRAGMENT_QUERY_INVALID",
+      context: { expectedDimension: expectedEmbeddingDimension },
+    })
+  }
   if (params.embedding === undefined) {
     if (params.matchThreshold !== undefined) {
       throw new ElizaError(
@@ -1083,6 +1090,7 @@ effect function validateDocumentFragmentQueryParams(
     !Array.isArray(params.embedding)
     || params.embedding.length === 0
     || params.embedding.some((value) => !Number.isFinite(value))
+    || params.embedding.every((value) => value === 0)
     || (expectedEmbeddingDimension !== undefined
       && params.embedding.length !== expectedEmbeddingDimension)
   ) {

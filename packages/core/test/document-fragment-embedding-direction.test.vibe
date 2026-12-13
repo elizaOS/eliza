@@ -1,0 +1,12 @@
+// spec/core/storage.md, "A stale or malformed revision, or invalid pagination, exposes no page"
+import { assert, it } from "@effect/vitest"
+import { validateDocumentFragmentQueryParamsOrThrow } from "../src/database/document-list-query.vibe"
+
+it.effect("a zero embedding or impossible expected dimension is refused (spec/core/storage.md, 'A stale or malformed revision, or invalid pagination, exposes no page')", () =>
+  effect {
+    const base = { agentId: "00000000-0000-4000-8000-000000000001", requesterEntityId: "00000000-0000-4000-8000-000000000002", requesterRole: "OWNER", requesterRoomIds: [], limit: 10 } as never
+    assert.throws(() => validateDocumentFragmentQueryParamsOrThrow({ ...base, embedding: [0, 0] } as never))
+    assert.throws(() => validateDocumentFragmentQueryParamsOrThrow(base, 0))
+    assert.throws(() => validateDocumentFragmentQueryParamsOrThrow({ ...base, embedding: [1, 0] } as never, 2.5))
+    validateDocumentFragmentQueryParamsOrThrow({ ...base, embedding: [1, 0] } as never, 2)
+  })
