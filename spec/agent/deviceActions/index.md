@@ -124,9 +124,49 @@ pure def lawTheOfferNamesTheAgentAndItsOwner(owner: S::SessionOwner, vocabulary:
 `GET /api/client-devices/context` reads the enrollment and changes nothing.
 The shell adds the enrollment id and the scope, a digest of the identity.
 
+Only an owner launch with the enrolled device's current id and key can
+ask for the stored declaration. The header
+`x-eliza-device-context: registered-capabilities-v1` adds
+`registeredCapabilities` and an opaque `registrationRevision` to the same
+response, outside the scope digest. These are the versioned wire names
+on that installation's bridge followed by its confirmed owner additions
+in the same read, in registration and then approval order.
+An empty declaration stays empty. Neither the host vocabulary nor the
+capabilities offered for this turn change the answer. An unknown selector
+is refused. Without the header the response is unchanged.
+
+Only the supervising owner on the local socket can submit
+`POST /api/client-devices/upgrade` after reviewing the exact controls.
+The body holds only that revision, `addedCapabilities` and
+`ownerConfirmed: true`. The revision binds the private incarnation,
+enrollment revision and unchanged identity scope. The host rechecks the
+current enrollment and key, the offered [controls](./capabilities.md),
+and that no request is pending, approved, dispatched or uncertain, in
+one locked transaction. A stale or busy request fails without a write.
+Success returns the updated detailed context and consumes the revision.
+Losing a response requires reading context again. This request never
+registers a device, grants Android permissions or repeats an action.
+
+Confirmed additions are private to that enrollment. They survive a
+same-key registration, and revocation or replacement clears them. Only a
+new private owner turn authenticated at the current revision can use
+one, for appearance, text size, volume or creating a Notes folder. Only
+that request's bridge copy gains its required name. The original bridge,
+workflow authority, protocol and existing requests stay unchanged.
+
 ```quint
 type ContextReply = ContextRefused | ContextServed({ agentId: str, subjectUserId: str, installationId: str })
 pure def deviceContext(d: DeviceRequest): ContextReply = if (isEnrolled(d.enrollment)) ContextServed({ agentId: enrolledOwner(d.enrollment).agentId, subjectUserId: enrolledOwner(d.enrollment).actorId, installationId: enrolledOwner(d.enrollment).connector }) else ContextRefused
+pure def bridgeForOffer(d: DeviceRequest, name: str, reviewed: List[str], privateTurn: bool): DB::DeviceBridge = {
+  val bridge = d.bridge
+  val updated = bridge.devices.listMap(row =>
+    if (row.id == enrolledOwner(d.enrollment).connector) { ...row, capabilities: row.capabilities.append(name) } else row)
+  if (privateTurn and isEnrolled(d.enrollment) and d.phase == Unoffered and reviewed.includes(name))
+    { ...bridge, devices: updated }
+  else bridge
+}
+pure def alwaysNoWorkflowUsesOwnerAdditions(d: DeviceRequest): bool =
+  bridgeForOffer(d, d.capability, List(d.capability), false) == d.bridge
 ```
 
 ## Story: Approve a device request once and learn exactly what happened
