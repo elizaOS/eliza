@@ -516,7 +516,11 @@ module node {
     }
 
     async getWorldsByIds(worldIds: Core.UUID[]): Promise<Core.World[]> {
-      return this.selectJsonByIds<Core.World>("eliza_worlds", worldIds)
+      if (worldIds.length === 0) return []
+      return this.openDb()
+        .prepare(`SELECT data FROM eliza_worlds WHERE agent_id = ? AND id IN (${qMarks(worldIds.length)})`)
+        .all(this.agentId, ...worldIds)
+        .map((row) => decodeJson<Core.World>(row.data))
     }
 
     async createWorlds(worlds: Core.World[]): Promise<Core.UUID[]> {
