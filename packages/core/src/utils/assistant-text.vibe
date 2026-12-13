@@ -123,7 +123,9 @@ function tryParseObject(input: string): Record<string, unknown> | null {
 function isResponseHandlerPayload(
   value: Record<string, unknown>,
 ): value is Record<string, unknown> & { replyText: string } {
-  const shouldRespond = value.shouldRespond
+  const shouldRespond = typeof value.shouldRespond === "string"
+    ? value.shouldRespond.trim().toUpperCase()
+    : value.shouldRespond
   return (
     typeof value.replyText === "string"
     && (shouldRespond === "RESPOND"
@@ -175,7 +177,8 @@ function getSimpleReplyValue(value: Record<string, unknown>): string | null {
 
 export function extractAssistantReplyText(input: string): string | null {
   if (typeof input !== "string") return null
-  const trimmed = input.trim()
+  const fenced = /^```(?:json)?[ \t]*\n?([\s\S]*?)\n?```$/.exec(input.trim())
+  const trimmed = (fenced?.[1] ?? input).trim()
 
   if (trimmed.includes("replyText")) {
     const candidates = [trimmed]

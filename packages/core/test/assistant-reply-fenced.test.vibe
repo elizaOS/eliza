@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { extractAssistantReplyText } from "../src/utils/assistant-text.vibe"
+
+it.effect("a fenced or lower-case reply payload still extracts (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(extractAssistantReplyText("```json\n{\"reply\":\"hi\"}\n```"), "hi")
+    assert.strictEqual(extractAssistantReplyText("{\"shouldRespond\":\" respond \",\"replyText\":\"hello\"}"), "hello")
+    assert.strictEqual(extractAssistantReplyText("{\"shouldRespond\":\"ignore\",\"replyText\":\"hello\"}"), "hello")
+  })
