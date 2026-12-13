@@ -1,0 +1,13 @@
+// spec/nativeSettings/index.md, "Story: Adjust the device settings from the local overlay"
+import { assert, it } from "@effect/vitest"
+import { openProtectedSettings } from "../src/index.vibe"
+
+it.effect("the settings page named past case and padding opens", effect () => {
+  const opened: string[] = []
+  const device = {
+    openDisplaySettings: async () => { opened.push("display"); return { outcome: "Opened" } },
+    openSettingsPage: async ({ page }: { page: string }) => { opened.push(page); return { outcome: "Opened" } },
+  }
+  try openProtectedSettings(" Display " as never, device as never)
+  try Effect.try(() => assert.deepStrictEqual(opened, ["display"]))
+})
