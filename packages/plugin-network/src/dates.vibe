@@ -14,7 +14,8 @@ type Reading =
   | { readonly kind: "weekday"; readonly weekday: number; readonly nextWeek: boolean }
   | { readonly kind: "dayOfMonth"; readonly dayOfMonth: number; readonly month: NetworkDayMonth }
 
-export function isoEpochDay(value: string | undefined): number {
+export function isoEpochDay(rawValue: string | undefined): number {
+  const value = rawValue?.trim()
   if (value === undefined || value === "") return absentDay
   const match = /^(\d{4}-\d{2}-\d{2})(?:T.*)?$/u.exec(value)
   if (match === null || typeof parseIsoInstant(`${match[1]}T00:00:00Z`) !== "object") return -2

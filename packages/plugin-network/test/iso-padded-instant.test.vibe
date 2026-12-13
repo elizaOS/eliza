@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { isoEpochDay } from "../src/dates.vibe"
+
+it.effect("an ISO instant named past padding reads on the day it states", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(isoEpochDay(" 2026-12-13T10:00:00+07:00 "), isoEpochDay("2026-12-13T10:00:00+07:00"))
+    assert.notStrictEqual(isoEpochDay(" 2026-12-13 "), -2)
+    assert.strictEqual(isoEpochDay("   "), isoEpochDay(undefined))
+  })
+})
