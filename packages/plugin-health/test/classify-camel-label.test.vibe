@@ -1,0 +1,11 @@
+// spec/health/index.md, "An inactivity signal does not count as active use"
+import { assert, it } from "@effect/vitest"
+import { classifyScreenSignal } from "../src/signals.vibe"
+
+it.effect("a screen signal named in camel case classifies as itself", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(classifyScreenSignal({ classification: "deviceLocked" }), "DeviceLocked")
+    assert.strictEqual(classifyScreenSignal({ classification: "screenOff" }), "ScreenBlank")
+    assert.strictEqual(classifyScreenSignal({ classification: "foregroundUse" }), "ForegroundUse")
+  })
+})
