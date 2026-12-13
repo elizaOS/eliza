@@ -22,21 +22,38 @@ export service PriorityModel {
   rank(entries: readonly RankEntry[], criteria: string): unknown!BriefUnavailable
 }
 
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+function visibleText(value: string): string {
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : ""
+}
+
 export effect function ownerBrief(request: BriefRequest) {
-  if (request.briefOwner === "" || !Number.isSafeInteger(request.startsAt) || !Number.isSafeInteger(request.endsAt) || request.startsAt >= request.endsAt) {
+  if (visibleText(request.briefOwner) === "" || !Number.isSafeInteger(request.startsAt) || !Number.isSafeInteger(request.endsAt) || request.startsAt >= request.endsAt) {
     throw new BriefUnavailable({ reason: "invalid owner or brief interval" })
   }
   const source = try BriefSources
   const entries = try source.read(request)
   const included = new Set(eligibleBriefItems(entries.map((entry) => entry.item), request))
-  return entries.filter(({ item }) => included.has(item))
+  const seen = new Set<BriefItem>()
+  return entries.filter(({ item }) => {
+    if (!included.has(item) || seen.has(item)) return false
+    seen.add(item)
+    return true
+  })
 }
 
 const proposedRanks = Schema.decodeUnknownEffect(Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(100)))
 
 export effect function rankOwnerEntries(ownerId: string, entries: readonly RankEntry[], criteria: string, limit: number) {
-  if (ownerId === "" || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new BriefUnavailable({ reason: "invalid owner or rank limit" })
-  const owned = entries.filter((entry) => entry.rankOwner === ownerId)
+  const owner = visibleText(ownerId)
+  if (owner === "" || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new BriefUnavailable({ reason: "invalid owner or rank limit" })
+  const seenIds = new Set<string>()
+  const owned = entries.filter((entry) => {
+    if (visibleText(entry.rankOwner) !== owner || seenIds.has(entry.rankId)) return false
+    seenIds.add(entry.rankId)
+    return true
+  })
   if (owned.length === 0) return []
   const model = try PriorityModel
   const raw = try model.rank(owned, criteria)
@@ -44,7 +61,7 @@ export effect function rankOwnerEntries(ownerId: string, entries: readonly RankE
     throw new BriefUnavailable({ reason: "ranker did not return item identifiers" })
   }
   const byId = new Map(owned.map((entry) => [entry.rankId, entry]))
-  return safeRanks(owned, ownerId, [...proposals]).slice(0, limit).flatMap((id) => {
+  return safeRanks(owned, owner, [...proposals]).slice(0, limit).flatMap((id) => {
     const entry = byId.get(id)
     return entry === undefined ? [] : [entry]
   })

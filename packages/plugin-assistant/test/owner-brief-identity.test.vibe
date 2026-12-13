@@ -1,0 +1,23 @@
+// spec/assistant/ownerBrief.md, "Story: See a private brief assembled from my connected data"
+import { assert, it } from "@effect/vitest"
+import { BriefUnavailable, PriorityModel, rankOwnerEntries } from "../src/owner-brief.vibe"
+
+it.effect("regression", effect () => {
+  const entries = [
+    { rankId: "a", rankOwner: " owner ", title: "First" },
+    { rankId: "a", rankOwner: "owner", title: "Second" },
+    { rankId: "b", rankOwner: "other", title: "Other" },
+  ] as never
+  provide Layer.succeed(PriorityModel, {
+    effect rank() {
+      return ["a"]
+    },
+  }) {
+    const ranked = try rankOwnerEntries(" owner ", entries, "urgent", 10)
+    const blank = rankOwnerEntries("\u200b", entries, "urgent", 10) catch (error) => error instanceof BriefUnavailable ? "refused" : "other"
+    try Effect.try(() => {
+      assert.deepStrictEqual(ranked.map((entry) => entry.title), ["First"])
+      assert.strictEqual(blank, "refused")
+    })
+  }
+})
