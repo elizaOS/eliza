@@ -7,4 +7,5 @@ it("a header and body naming different clients bind nothing and agreeing names s
     assert.strictEqual(viewClientId("client-a", undefined), "client-a")
     assert.strictEqual(viewClientId(undefined, "client-b"), "client-b")
     assert.strictEqual(viewClientId("client-a", "client-b"), undefined)
+    assert.strictEqual(viewClientId("", "client-b"), undefined)
 })

@@ -41,6 +41,7 @@ const failure = (status: number, error: string) => ({ status, body: { error } })
 export function viewClientId(header: string | undefined, sent: string | undefined): string | undefined {
   const fromHeader = Option.getOrUndefined(clientIdOf(header))
   const fromBody = Option.getOrUndefined(clientIdOf(sent))
+  if ((header !== undefined && fromHeader === undefined) || (sent !== undefined && fromBody === undefined)) return undefined
   if (fromHeader !== undefined && fromBody !== undefined && fromHeader !== fromBody) return undefined
   return fromHeader ?? fromBody
 }
