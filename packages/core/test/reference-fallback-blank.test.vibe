@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { describeUserReference } from "../src/utils/reference-echo.vibe"
+
+it.effect("a blank fallback does not become the reference name (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(describeUserReference("", "  \n "), "target")
+    assert.strictEqual(describeUserReference("", "the\nfile"), "the file")
+    assert.strictEqual(describeUserReference("Ana", "target"), "\"Ana\"")
+  })

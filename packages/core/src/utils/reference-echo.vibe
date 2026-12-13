@@ -6,7 +6,7 @@ export function describeUserReference(
   fallback: string,
 ): string {
   const safeRef = typeof reference === "string" ? reference : ""
-  const safeFallback = typeof fallback === "string" ? fallback : "target"
+  const safeFallback = typeof fallback === "string" && fallback.trim() ? toWellFormedUnicode(fallback.replace(/\s+/g, " ").trim()) : "target"
   const trimmed = toWellFormedUnicode(safeRef.trim())
   const nameShaped = trimmed.length > 0 && trimmed.length <= 64 && !/[\r\n]/.test(trimmed)
   return nameShaped ? `"${trimmed}"` : safeFallback
