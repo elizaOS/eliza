@@ -1,0 +1,15 @@
+// spec/os/browser/tabHost/document.md, "Only a later event from this live tab replaces its document"
+import { assert, it } from "@effect/vitest"
+import { BrowserTabSession } from "../../src/bridges/tab-host.vibe"
+
+it.effect("a negative or out-of-range find result is refused, not clamped (spec/os/browser/tabHost/document.md, 'Only a later event from this live tab replaces its document')", () =>
+  effect {
+    const session = new BrowserTabSession({ session: "s1" })
+    try promise(() => session.ensure("tab1", false, async () => undefined))
+    session.annotate("tab1", { navigation: "1" } as never)
+    const find = (count: number, index: number) => session.findResult({ session: "s1", id: "tab1", navigation: "1", ticket: 1, count, index }, "tab1")
+    assert.isUndefined(find(-1, 0))
+    assert.isUndefined(find(3, 3))
+    assert.deepStrictEqual(find(3, 2), { cleared: false, ticket: 1, count: 3, index: 2, done: false })
+    assert.deepStrictEqual(find(0, 0), { cleared: false, ticket: 1, count: 0, index: 0, done: false })
+  })
