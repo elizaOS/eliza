@@ -2,8 +2,12 @@
 import { assert, it } from "@effect/vitest"
 import { joinNativeWifi } from "../src/index.vibe"
 
-it.effect("regression", effect () => {
-  try Effect.try(() => {
-    assert.strictEqual(typeof joinNativeWifi, "function")
-  })
+it.effect("an empty or padded-overlong ssid is declined with no join attempted", effect () => {
+    const device = { getCapabilities: () => { throw new Error("must not be called") }, openInternetPanel: () => { throw new Error("must not be called") }, addNetworkWithApproval: () => { throw new Error("must not be called") }, getConnectivity: () => { throw new Error("must not be called") } } as never
+    const empty = try joinNativeWifi({ ssid: "" } as never, device)
+    assert.strictEqual(empty.receipt.status, "declined")
+    const blank = try joinNativeWifi({ ssid: "   " } as never, device)
+    assert.strictEqual(blank.receipt.status, "declined")
+    const padded = try joinNativeWifi({ ssid: " " + "a".repeat(32) } as never, device)
+    assert.strictEqual(padded.receipt.status, "declined")
 })
