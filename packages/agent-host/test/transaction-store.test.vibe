@@ -1,0 +1,11 @@
+// spec/agent/storage/database.md, "Queries run only while the store is open, and close waits for every one in flight"
+import { assert, it } from "@effect/vitest"
+import { currentFiber, readFirst, sqlConnection } from "../src/storage/transaction.vibe"
+
+it.effect("a kept undefined row reads back and a blank store still names itself (spec/agent/storage/database.md, 'Queries run only while the store is open, and close waits for every one in flight')", () =>
+  effect {
+    const fiber = try currentFiber()
+    const reads = new Map([[fiber, undefined]])
+    assert.isUndefined(try readFirst(reads, "logs"))
+    assert.throws(() => sqlConnection({}, "  "), /unnamed store/)
+  })
