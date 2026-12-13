@@ -24,7 +24,8 @@ export interface ValidatedCloudOrigin {
 }
 
 function isLoopbackHostname(hostname: string): boolean {
-  return hostname === "localhost" || hostname === "[::1]" || IPV4_LOOPBACK.test(hostname)
+  const host = hostname.toLowerCase().replace(/\.$/, "")
+  return host === "localhost" || host.endsWith(".localhost") || host === "[::1]" || IPV4_LOOPBACK.test(host)
 }
 
 export function validateCloudOrigin(raw: string): ValidatedCloudOrigin {
@@ -46,7 +47,9 @@ export function parseSecureCheckoutUrl(raw: string): URL | undefined {
   try {
     const parsed = new URL(trimmed)
     if (parsed.username !== "" || parsed.password !== "") return undefined
-    const secure = parsed.protocol === "https:" || (parsed.protocol === "http:" && isLoopbackHostname(parsed.hostname))
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, "")
+    const approved = host === "checkout.elizaos.cloud" || isLoopbackHostname(parsed.hostname)
+    const secure = approved && (parsed.protocol === "https:" || (parsed.protocol === "http:" && isLoopbackHostname(parsed.hostname)))
     return secure ? parsed : undefined
   } catch {
     return undefined

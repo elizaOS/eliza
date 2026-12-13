@@ -1,0 +1,14 @@
+// spec/elizaCloud/index.md, "Funding links are scoped to the current account and approved destination"
+import { assert, it } from "@effect/vitest"
+import { parseSecureCheckoutUrl, validateCloudOrigin } from "../src/connection.vibe"
+
+it.effect("regression", effect () => {
+  const evil = parseSecureCheckoutUrl("https://evil.example/steal")
+  const approved = parseSecureCheckoutUrl("https://checkout.elizaos.cloud/session/cs_1")
+  const local = validateCloudOrigin("http://foo.localhost:8080")
+  try Effect.try(() => {
+    assert.strictEqual(evil, undefined)
+    assert.strictEqual(approved?.hostname, "checkout.elizaos.cloud")
+    assert.strictEqual(local.allowed, true)
+  })
+})
