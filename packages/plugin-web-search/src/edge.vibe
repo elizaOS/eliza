@@ -38,7 +38,7 @@ module node {
   const MAX_WEB_SEARCH_QUERY_CODE_POINTS = 2048
   const MAX_COMPACT_SNIPPETS = 8
   const MAX_SNIPPET_CHARS = 320
-  const SOURCE_URL_KEYS = new Set(["url", "source_url", "sourceUrl", "URL", "Url", "sourceURL", "source_url".toUpperCase()])
+  const SOURCE_URL_KEYS = new Set(["url", "source_url", "sourceurl"])
   const HTTP_URL = /https?:\/\/[^\s<>"']+/giu
   const SOURCE_TEXT_ARRAY_KEYS = new Set(["excerpts"])
   const SEARCH_CONTROL_PATHS = new Set(["/search", "/preferences", "/advanced_search", "/url"])
@@ -136,7 +136,7 @@ module node {
         const scalarRecord: Record<string, unknown> = {}
         let recordContainsUnsafeUrl = false
         for (const [key, item] of Object.entries(record)) {
-          if (SOURCE_URL_KEYS.has(key)) {
+          if (SOURCE_URL_KEYS.has(key.toLowerCase())) {
             const parsed = publicHttpUrl(item)
             if (parsed) {
               recordUrls.add(parsed)

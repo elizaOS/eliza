@@ -4,6 +4,9 @@ import { webSearchSourceUrls } from "../src/edge.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof webSearchSourceUrls, "function")
+    const urls = webSearchSourceUrls(JSON.stringify({ SourceUrl: "https://example.com/a", uRl: "https://example.com/b", SOURCEURL: "https://example.com/c" }))
+    assert.isTrue(urls.includes("https://example.com/a"))
+    assert.isTrue(urls.includes("https://example.com/b"))
+    assert.isTrue(urls.includes("https://example.com/c"))
   })
 })
