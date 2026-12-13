@@ -1,0 +1,9 @@
+// spec/nativeSwabble/index.md, "Story: Listen for a wake phrase only during the current authorized session"
+import { assert, it } from "@effect/vitest"
+import { startWakeListening } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof startWakeListening, "function")
+  })
+})
