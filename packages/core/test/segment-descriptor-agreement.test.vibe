@@ -1,0 +1,14 @@
+// spec/core/context.md, "Story: Keep a long conversation within reach on a host with no reviewer"
+import { assert, it } from "@effect/vitest"
+import { isMessageContentSourceDescriptor } from "../src/runtime/message-content-segments.vibe"
+
+it.effect("a descriptor whose revision, digest or segment count disagree is refused (spec/core/context.md, 'Story: Keep a long conversation within reach on a host with no reviewer')", () =>
+  effect {
+    const sha = "a".repeat(64)
+    const descriptor = (fields: Record<string, unknown> = {}) => ({ kind: "message-text", storage: "segments", version: 1, revision: `rev:${sha}`, sha256: sha, byteLength: 70000, segmentCount: 2, ...fields })
+    assert.strictEqual(isMessageContentSourceDescriptor(descriptor()), true)
+    assert.strictEqual(isMessageContentSourceDescriptor(descriptor({ revision: `rev:${"b".repeat(64)}` })), false)
+    assert.strictEqual(isMessageContentSourceDescriptor(descriptor({ byteLength: 10000000, segmentCount: 1 })), false)
+    assert.strictEqual(isMessageContentSourceDescriptor(descriptor({ segmentCount: 999 })), false)
+    assert.strictEqual(isMessageContentSourceDescriptor(descriptor({ attachmentIdHash: sha })), false)
+  })
