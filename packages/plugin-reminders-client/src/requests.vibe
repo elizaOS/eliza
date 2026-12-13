@@ -4,8 +4,13 @@ import { ReminderItemAnswer, ReminderListAnswer, RemindersRefusal, RemindersSnap
 
 export const remindersRoutePrefix = "/api/reminders"
 
-const itemPath = (id: string, verb = "") => `${remindersRoutePrefix}/items/${encodeURIComponent(id)}${verb === "" ? "" : `/${verb}`}`
-const listPath = (id: string) => `${remindersRoutePrefix}/lists/${encodeURIComponent(id)}`
+const named = (value: string, field: string): string => {
+  const trimmed = value.trim()
+  if (trimmed === "") throw new Error(`A reminder write needs a non-blank ${field}.`)
+  return trimmed
+}
+const itemPath = (id: string, verb = "") => `${remindersRoutePrefix}/items/${encodeURIComponent(named(id, "id"))}${verb === "" ? "" : `/${verb}`}`
+const listPath = (id: string) => `${remindersRoutePrefix}/lists/${encodeURIComponent(named(id, "id"))}`
 
 export type ReminderItemFields = Partial<Omit<ReminderItem, "agentTaskId" | "revision" | "createdAtMs" | "updatedAtMs" | "history">>
 export type ReminderListFields = Partial<Pick<ReminderList, "id" | "name" | "color" | "icon">>
@@ -26,7 +31,8 @@ export function readRemindersRequest(): HttpClientRequest.HttpClientRequest {
   return HttpClientRequest.get(remindersRoutePrefix)
 }
 
-function keyed(request: HttpClientRequest.HttpClientRequest, key: string, body?: object): HttpClientRequest.HttpClientRequest {
+function keyed(request: HttpClientRequest.HttpClientRequest, rawKey: string, body?: object): HttpClientRequest.HttpClientRequest {
+  const key = named(rawKey, "idempotency key")
   const marked = HttpClientRequest.setHeader(request, "idempotency-key", key)
   return body === undefined ? marked : HttpClientRequest.bodyJsonUnsafe(marked, { ...body, idempotencyKey: key })
 }
