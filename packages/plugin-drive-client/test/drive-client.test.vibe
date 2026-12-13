@@ -228,7 +228,13 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
             layouts: [{ objectId: "lay_1", layoutProperties: { name: "TITLE", displayName: "Title Slide" } }],
             slides: [{
               objectId: "slide_1",
-              pageElements: [{ shape: { text: { textElements: [{ textRun: { content: "Q4 Goals" } }] } } }],
+              pageElements: [
+                { shape: { text: { textElements: [{ textRun: { content: "Q4 Goals" } }] } } },
+                { elementGroup: { children: [
+                  { shape: { text: { textElements: [{ textRun: { content: "Grouped label" } }] } } },
+                  { elementGroup: { children: [{ shape: { text: { textElements: [{ textRun: { content: "Nested group label" } }] } } }] } },
+                ] } },
+              ],
               slideProperties: {
                 isSkipped: false,
                 notesPage: {
@@ -270,6 +276,8 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
   assert.equal(deck.layouts[0]?.displayName, "Title Slide")
   const deckText = extractSlideTextAndNotes(deck)
   assert.include(deckText, "Q4 Goals")
+  assert.include(deckText, "Grouped label")
+  assert.include(deckText, "Nested group label")
   assert.include(deckText, "Speaker notes: Emphasize revenue")
 
   const sheetText = formatSheetValuesAsText({ range: "Sheet1!A1:B2", majorDimension: "ROWS", values: [["Item", "Cost"], ["Phone", 799]] })
