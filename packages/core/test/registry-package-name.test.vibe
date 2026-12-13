@@ -9,4 +9,7 @@ it.effect("a package name ending in punctuation or doubling a dot is not a name 
     assert.isFalse(isValidRegistryPackageName("a..b"))
     assert.isFalse(isValidRegistryPackageName("a."))
     assert.isFalse(isValidRegistryPackageName("@scope/a-"))
+    assert.isFalse(isValidRegistryPackageName("favicon.ico"))
+    assert.isFalse(isValidRegistryPackageName("node_modules"))
+    assert.isTrue(isValidRegistryPackageName("@scope/node_modules"))
   })

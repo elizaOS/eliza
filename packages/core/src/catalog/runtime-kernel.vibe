@@ -11,6 +11,8 @@ export function isValidRegistryPackageName(value: unknown): value is string {
     && value.length <= 214
     && PACKAGE_NAME_RE.test(value)
     && !value.includes("..")
+    && value !== "favicon.ico"
+    && value !== "node_modules"
   )
 }
 
