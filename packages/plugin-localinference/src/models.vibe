@@ -26,7 +26,7 @@ export const slotNames = {
 export type SlotName = typeof slotNames[ModelSlot]
 
 export function slotNamed(name: string): ModelSlot | undefined {
-  const normalized = name.normalize("NFKC").trim().toUpperCase().replace(/[\s-]+/gu, "_")
+  const normalized = name.normalize("NFKC").replace(/[\u200b-\u200d\ufeff]+/gu, "_").trim().toUpperCase().replace(/[\s._-]+/gu, "_").replace(/^_+|_+$/gu, "")
   return allSlots.find((slot) => slotNames[slot] === normalized)
 }
 

@@ -6,5 +6,8 @@ it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(slotNamed("ＴＥＸＴ＿ＳＭＡＬＬ"), "TextSmallSlot")
     assert.strictEqual(slotNamed("text small"), "TextSmallSlot")
+    assert.strictEqual(slotNamed("text.small"), "TextSmallSlot")
+    assert.strictEqual(slotNamed("text__small"), "TextSmallSlot")
+    assert.strictEqual(slotNamed("TEXT\u200bSMALL"), "TextSmallSlot")
   })
 })
