@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { renderTodos } from "../src/index.vibe"
+
+it.effect("a duplicated to-do row renders once", effect () => {
+  const todos = [
+    { todoId: 7, content: "Buy oat milk", todoStatus: "TodoPending" },
+    { todoId: 7, content: "Buy oat milk", todoStatus: "TodoPending" },
+    { todoId: 8, content: "Buy rice", todoStatus: "TodoInProgress" },
+  ] as never
+  try Effect.try(() => {
+    assert.strictEqual(renderTodos(todos, false), "# Current todos\n- [ ] Buy oat milk (t-7)\n- [\u2192] Buy rice (t-8)")
+  })
+})
