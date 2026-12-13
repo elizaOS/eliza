@@ -1,0 +1,293 @@
+// spec/core/capabilityAuthority.md, "Policy registration binds every request field and its issue time"; spec/core/capabilityAuthority.md, "Confirmation and consumption compare their full immutable records"; spec/core/capabilityRouting.md, "A request uses only a connected account the agent holds"; spec/core/capabilityRouting.md, "A failed request carries a typed failure"
+import { assert, it } from "@effect/vitest"
+import { Cause, Exit } from "effect"
+import { isElizaError } from "../src/errors.vibe"
+import {
+  authorizeCapabilityDispatchPromise,
+  bindCapabilityRequestOrThrow,
+  type CapabilityAuthorizationConsumer,
+  type CapabilityConfirmationGrant,
+  type CapabilityPolicyDecision,
+  type CapabilityRequest,
+  computeCapabilityConfirmationGrantDigestOrThrow,
+  computeCapabilityPolicyDecisionDigestOrThrow,
+  type ConnectedAccount,
+  normalizeCapabilityExecutionOutcome,
+  normalizeCapabilityPolicyDecisionOrThrow,
+  normalizeConnectedAccountOrThrow,
+  PROVIDER_INTEGRATION_CONTRACT_VERSION,
+} from "../src/types/provider-integrations.vibe"
+
+const INPUT_DIGEST = "a".repeat(64)
+const BOUND_AT = "2026-12-13T18:00:00.000Z"
+const ISSUED_AT = "2026-12-13T18:00:00.000Z"
+const EXPIRES_AT = "2026-12-13T18:10:00.000Z"
+
+function validAccount(): ConnectedAccount {
+  return {
+    contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION,
+    accountId: "acct-1",
+    providerId: "github",
+    mode: "connector",
+    status: "connected",
+    displayName: "Primary GitHub",
+    capabilities: [
+      {
+        capabilityId: "github.issue.create",
+        riskLevel: "R1",
+        status: "available",
+      },
+    ],
+    lastUsedAt: null,
+  }
+}
+
+function validRequest(): CapabilityRequest {
+  return {
+    contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION,
+    requestId: "req-1",
+    capabilityId: "github.issue.create",
+    operation: "create_issue",
+    riskLevel: "R1",
+    accountId: "acct-1",
+    inputDigest: INPUT_DIGEST,
+  }
+}
+
+function assertElizaCode(fn: () => unknown, expectedCode: string): void {
+  let caught: unknown
+  try {
+    fn()
+  } catch (error) {
+    caught = error
+  }
+  assert.isTrue(isElizaError(caught))
+  if (isElizaError(caught)) {
+    assert.strictEqual(caught.code, expectedCode)
+  }
+}
+
+async function assertAsyncElizaCode(fn: () => Promise<unknown>, expectedCode: string): Promise<void> {
+  let caught: unknown
+  try {
+    await fn()
+  } catch (error) {
+    caught = error
+  }
+  assert.isTrue(isElizaError(caught))
+  if (isElizaError(caught)) {
+    assert.strictEqual(caught.code, expectedCode)
+  }
+}
+
+it('authorizeCapabilityDispatch rejects confirmation grants whose expiresAt differs from the policy decision expiresAt before consuming (spec/core/capabilityAuthority.md, "Confirmation and consumption compare their full immutable records")', async () => {
+  const bound = bindCapabilityRequestOrThrow(validRequest(), validAccount(), BOUND_AT)
+  const decision: CapabilityPolicyDecision = {
+    contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION,
+    decisionId: "dec-confirm-1",
+    requestDigest: bound.requestDigest,
+    riskLevel: bound.riskLevel,
+    issuedAt: ISSUED_AT,
+    expiresAt: EXPIRES_AT,
+    outcome: "confirmation_required",
+    confirmationId: "conf-1",
+  }
+  const extendedGrant: CapabilityConfirmationGrant = {
+    contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION,
+    confirmationId: "conf-1",
+    decisionId: "dec-confirm-1",
+    requestDigest: bound.requestDigest,
+    confirmedAt: ISSUED_AT,
+    expiresAt: "2026-12-13T19:00:00.000Z",
+  }
+  let consumeCalls = 0
+  const consumer: CapabilityAuthorizationConsumer = {
+    async consume() {
+      consumeCalls += 1
+    },
+  }
+
+  await assertAsyncElizaCode(
+    () =>
+      authorizeCapabilityDispatchPromise(bound, decision, {
+        authorizationConsumer: consumer,
+        confirmationGrant: extendedGrant,
+        now: Date.parse(ISSUED_AT) + 1_000,
+      }),
+    "STALE_CAPABILITY_CONFIRMATION",
+  )
+  assert.strictEqual(consumeCalls, 0)
+
+  const matchingGrant: CapabilityConfirmationGrant = {
+    ...extendedGrant,
+    expiresAt: EXPIRES_AT,
+  }
+  const authorized = await authorizeCapabilityDispatchPromise(bound, decision, {
+    authorizationConsumer: consumer,
+    confirmationGrant: matchingGrant,
+    now: Date.parse(ISSUED_AT) + 1_000,
+  })
+  assert.strictEqual(consumeCalls, 1)
+  assert.strictEqual(authorized.confirmationId, "conf-1")
+})
+
+it('authorizeCapabilityDispatch rejects an explicit null confirmationGrant on an allowed decision (spec/core/capabilityAuthority.md, "Confirmation and consumption compare their full immutable records")', async () => {
+  const bound = bindCapabilityRequestOrThrow(validRequest(), validAccount(), BOUND_AT)
+  const allowedDecision: CapabilityPolicyDecision = {
+    contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION,
+    decisionId: "dec-allowed-1",
+    requestDigest: bound.requestDigest,
+    riskLevel: bound.riskLevel,
+    issuedAt: ISSUED_AT,
+    expiresAt: EXPIRES_AT,
+    outcome: "allowed",
+    confirmation: "not_required",
+  }
+  let consumeCalls = 0
+  const consumer: CapabilityAuthorizationConsumer = {
+    async consume() {
+      consumeCalls += 1
+    },
+  }
+
+  await assertAsyncElizaCode(
+    () =>
+      authorizeCapabilityDispatchPromise(bound, allowedDecision, {
+        authorizationConsumer: consumer,
+        confirmationGrant: null as unknown as CapabilityConfirmationGrant,
+        now: Date.parse(ISSUED_AT) + 1_000,
+      }),
+    "INVALID_PROVIDER_INTEGRATION_CONTRACT",
+  )
+  assert.strictEqual(consumeCalls, 0)
+})
+
+it('normalizeConnectedAccount rejects sparse capabilities arrays instead of passing empty slots to bindCapabilityRequest (spec/core/capabilityRouting.md, "A request uses only a connected account the agent holds")', () => {
+  const sparseCapabilities = new Array<ConnectedAccount["capabilities"][number]>(2)
+  sparseCapabilities[0] = {
+    capabilityId: "github.issue.create",
+    riskLevel: "R1",
+    status: "available",
+  }
+
+  assertElizaCode(
+    () =>
+      normalizeConnectedAccountOrThrow({
+        ...validAccount(),
+        capabilities: sparseCapabilities,
+      }),
+    "INVALID_PROVIDER_INTEGRATION_CONTRACT",
+  )
+
+  const holeOnly = new Array<ConnectedAccount["capabilities"][number]>(1)
+  assertElizaCode(
+    () =>
+      normalizeConnectedAccountOrThrow({
+        ...validAccount(),
+        capabilities: holeOnly,
+      }),
+    "INVALID_PROVIDER_INTEGRATION_CONTRACT",
+  )
+})
+
+it.effect('normalizeCapabilityExecutionOutcome rejects missing own value on success and contract normalizers reject prototype-inherited payloads (spec/core/capabilityRouting.md, "A failed request carries a typed failure")', () =>
+  effect {
+    const missingValueExit = try exit(
+      normalizeCapabilityExecutionOutcome(
+        { contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION, status: "success" },
+        (value) => value,
+      ),
+    )
+    assert.isTrue(Exit.isFailure(missingValueExit))
+    if (Exit.isFailure(missingValueExit)) {
+      const failure = Cause.squash(missingValueExit.cause)
+      assert.isTrue(isElizaError(failure))
+      if (isElizaError(failure)) {
+        assert.strictEqual(failure.code, "INVALID_PROVIDER_INTEGRATION_CONTRACT")
+      }
+    }
+
+    const inheritedDecision = Object.create({
+      contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION,
+      decisionId: "dec-inherited",
+      requestDigest: INPUT_DIGEST,
+      riskLevel: "R1",
+      issuedAt: ISSUED_AT,
+      expiresAt: EXPIRES_AT,
+      outcome: "allowed",
+      confirmation: "not_required",
+      extraUnsupported: "forged",
+    })
+    assertElizaCode(
+      () => normalizeCapabilityPolicyDecisionOrThrow(inheritedDecision),
+      "INVALID_PROVIDER_INTEGRATION_CONTRACT",
+    )
+
+    const ok = try normalizeCapabilityExecutionOutcome(
+      { contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION, status: "success", value: "done" },
+      (value) => String(value),
+    )
+    assert.deepStrictEqual(ok, {
+      contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION,
+      status: "success",
+      value: "done",
+    })
+  },
+)
+
+it('computeCapabilityPolicyDecisionDigest and computeCapabilityConfirmationGrantDigest canonicalize equivalent inputs identically to normalized contracts (spec/core/capabilityAuthority.md, "Policy registration binds every request field and its issue time")', () => {
+  const canonicalDecision: CapabilityPolicyDecision = {
+    contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION,
+    decisionId: "dec-canon-1",
+    requestDigest: INPUT_DIGEST,
+    riskLevel: "R1",
+    issuedAt: "2026-12-13T18:00:00.000Z",
+    expiresAt: "2026-12-13T18:10:00.000Z",
+    outcome: "confirmation_required",
+    confirmationId: "conf-canon-1",
+  }
+  const offsetDecision: CapabilityPolicyDecision = {
+    contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION,
+    decisionId: " dec-canon-1 ",
+    requestDigest: INPUT_DIGEST.toUpperCase(),
+    riskLevel: "R1",
+    issuedAt: "2026-12-13T20:00:00+02:00",
+    expiresAt: "2026-12-13T20:10:00+02:00",
+    outcome: "confirmation_required",
+    confirmationId: " conf-canon-1 ",
+  }
+  assert.strictEqual(
+    computeCapabilityPolicyDecisionDigestOrThrow(offsetDecision),
+    computeCapabilityPolicyDecisionDigestOrThrow(canonicalDecision),
+  )
+
+  const canonicalGrant: CapabilityConfirmationGrant = {
+    contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION,
+    confirmationId: "conf-canon-1",
+    decisionId: "dec-canon-1",
+    requestDigest: INPUT_DIGEST,
+    confirmedAt: "2026-12-13T18:01:00.000Z",
+    expiresAt: "2026-12-13T18:10:00.000Z",
+  }
+  const offsetGrant: CapabilityConfirmationGrant = {
+    contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION,
+    confirmationId: " conf-canon-1 ",
+    decisionId: " dec-canon-1 ",
+    requestDigest: INPUT_DIGEST.toUpperCase(),
+    confirmedAt: "2026-12-13T20:01:00+02:00",
+    expiresAt: "2026-12-13T20:10:00+02:00",
+  }
+  assert.strictEqual(
+    computeCapabilityConfirmationGrantDigestOrThrow(offsetGrant),
+    computeCapabilityConfirmationGrantDigestOrThrow(canonicalGrant),
+  )
+
+  assertElizaCode(
+    () =>
+      computeCapabilityPolicyDecisionDigestOrThrow({
+        ...canonicalDecision,
+        expiresAt: canonicalDecision.issuedAt,
+      }),
+    "INVALID_PROVIDER_INTEGRATION_CONTRACT",
+  )
+})

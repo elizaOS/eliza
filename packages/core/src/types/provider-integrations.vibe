@@ -2,7 +2,6 @@
 import { type Foreign, foreign, foreignSync, promised, thrown } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
 import { sha256Hex } from "../runtime/trajectory-provider-attribution.vibe"
-import { mapPresent } from "./content-manifest.vibe"
 import { type EffectReceipt, normalizeEffectReceipt, parseIsoInstant } from "./effects.vibe"
 
 export const PROVIDER_INTEGRATION_CONTRACT_VERSION = 2 as const
@@ -240,10 +239,16 @@ effect function exactKeys(raw: Record<string, unknown>, allowed: readonly string
   if (unexpectedFields.length > 0) {
     throw invalid(`${contract} contains unsupported fields.`, { contract, unexpectedFieldCount: unexpectedFields.length })
   }
+  const missingFields = allowed.filter((key) => !Object.hasOwn(raw, key))
+  if (missingFields.length > 0) {
+    throw invalid(`${contract} is missing required fields.`, { contract, missingFieldCount: missingFields.length })
+  }
 }
 
 effect function version(raw: Record<string, unknown>, contract: string): void!ElizaError {
-  if (raw.contractVersion !== PROVIDER_INTEGRATION_CONTRACT_VERSION) throw invalid(`${contract} has an unsupported contract version.`, { contract })
+  if (!Object.hasOwn(raw, "contractVersion") || raw.contractVersion !== PROVIDER_INTEGRATION_CONTRACT_VERSION) {
+    throw invalid(`${contract} has an unsupported contract version.`, { contract })
+  }
 }
 
 effect function nonEmptyString(value: unknown, field: string, maxLength = 256): string!ElizaError {
@@ -290,12 +295,25 @@ effect function trustedClock(value: number): number!ElizaError {
   return value
 }
 
+effect function mapDense<T, A>(
+  values: readonly T[],
+  each: (value: T, index: number) => A!ElizaError,
+  field: string,
+): A[]!ElizaError {
+  const mapped: A[] = []
+  for (let index = 0; index < values.length; index++) {
+    if (!(index in values)) throw invalid(`${field} cannot contain sparse array holes.`, { field, index })
+    mapped.push(try each(values[index], index))
+  }
+  return mapped
+}
+
 effect function stableJson(value: unknown): string!ElizaError {
   if (value === null || typeof value === "string" || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) {
     return JSON.stringify(value)
   }
   if (Array.isArray(value)) {
-    const entries = try mapPresent(value, (entry) => stableJson(entry))
+    const entries = try mapDense(value, (entry) => stableJson(entry), "digest input")
     return `[${entries.join(",")}]`
   }
   const raw = try record(value, "digest input")
@@ -317,17 +335,21 @@ effect function normalizeConnectedAccount(value: unknown): ConnectedAccount!Eliz
   )
   try version(raw, "ConnectedAccount")
   if (!Array.isArray(raw.capabilities)) throw invalid("ConnectedAccount.capabilities must be an array.")
-  const capabilities = try mapPresent(raw.capabilities, effect (entry, index) => {
-    const capability = try record(entry, "ConnectedAccountCapability")
-    try exactKeys(capability, ["capabilityId", "riskLevel", "status"], "ConnectedAccountCapability")
-    return Object.freeze({
-      capabilityId: try nonEmptyString(capability.capabilityId, `capabilities[${index}].capabilityId`),
-      riskLevel: try enumValue(capability.riskLevel, CAPABILITY_RISK_LEVELS, `capabilities[${index}].riskLevel`),
-      status: capability.status === "available"
-        ? "available"
-        : try enumValue(capability.status, CAPABILITY_UNAVAILABLE_CODES, `capabilities[${index}].status`),
-    } satisfies ConnectedAccountCapability)
-  })
+  const capabilities = try mapDense(
+    raw.capabilities,
+    effect (entry, index) => {
+      const capability = try record(entry, "ConnectedAccountCapability")
+      try exactKeys(capability, ["capabilityId", "riskLevel", "status"], "ConnectedAccountCapability")
+      return Object.freeze({
+        capabilityId: try nonEmptyString(capability.capabilityId, `capabilities[${index}].capabilityId`),
+        riskLevel: try enumValue(capability.riskLevel, CAPABILITY_RISK_LEVELS, `capabilities[${index}].riskLevel`),
+        status: capability.status === "available"
+          ? "available"
+          : try enumValue(capability.status, CAPABILITY_UNAVAILABLE_CODES, `capabilities[${index}].status`),
+      } satisfies ConnectedAccountCapability)
+    },
+    "ConnectedAccount.capabilities",
+  )
   if (new Set(capabilities.map(({ capabilityId }) => capabilityId)).size !== capabilities.length) {
     throw invalid("ConnectedAccount capability IDs must be unique.")
   }
@@ -486,7 +508,7 @@ effect function normalizeCapabilityPolicyDecision(value: unknown): CapabilityPol
     expiresAt: try isoTimestamp(raw.expiresAt, "expiresAt"),
   }
   if (Date.parse(base.expiresAt) <= Date.parse(base.issuedAt)) throw invalid("Capability policy decision must expire after issuance.")
-  switch (raw.outcome) {
+  switch (Object.hasOwn(raw, "outcome") ? raw.outcome : undefined) {
     case "allowed":
       try exactKeys(raw, [...POLICY_DECISION_BASE_KEYS, "confirmation"], "CapabilityPolicyDecision")
       if (raw.confirmation !== "not_required") throw invalid("Allowed policy decisions cannot carry reusable grants.")
@@ -520,8 +542,12 @@ effect function normalizeCapabilityPolicyDecision(value: unknown): CapabilityPol
 
 export const normalizeCapabilityPolicyDecisionOrThrow = thrown(normalizeCapabilityPolicyDecision)
 
-effect function computeCapabilityPolicyDecisionDigest(decision: CapabilityPolicyDecision): string!ElizaError {
+effect function digestNormalizedCapabilityPolicyDecision(decision: CapabilityPolicyDecision): string!ElizaError {
   return try domainDigest("elizaos:provider-policy-decision:v2", decision)
+}
+
+effect function computeCapabilityPolicyDecisionDigest(decision: CapabilityPolicyDecision): string!ElizaError {
+  return try digestNormalizedCapabilityPolicyDecision(try normalizeCapabilityPolicyDecision(decision))
 }
 
 export const computeCapabilityPolicyDecisionDigestOrThrow = thrown(computeCapabilityPolicyDecisionDigest)
@@ -548,8 +574,12 @@ effect function normalizeCapabilityConfirmationGrant(value: unknown): Capability
 
 export const normalizeCapabilityConfirmationGrantOrThrow = thrown(normalizeCapabilityConfirmationGrant)
 
-effect function computeCapabilityConfirmationGrantDigest(grant: CapabilityConfirmationGrant): string!ElizaError {
+effect function digestNormalizedCapabilityConfirmationGrant(grant: CapabilityConfirmationGrant): string!ElizaError {
   return try domainDigest("elizaos:provider-confirmation-grant:v2", grant)
+}
+
+effect function computeCapabilityConfirmationGrantDigest(grant: CapabilityConfirmationGrant): string!ElizaError {
+  return try digestNormalizedCapabilityConfirmationGrant(try normalizeCapabilityConfirmationGrant(grant))
 }
 
 export const computeCapabilityConfirmationGrantDigestOrThrow = thrown(computeCapabilityConfirmationGrantDigest)
@@ -601,7 +631,7 @@ export effect function registerCapabilityAuthorization(
   if (confirmationId !== null && state.reservedConfirmationIds.has(confirmationId)) {
     throw invalid("Capability confirmation ID is already registered.")
   }
-  const decisionDigest = try computeCapabilityPolicyDecisionDigest(decision)
+  const decisionDigest = try digestNormalizedCapabilityPolicyDecision(decision)
   state.reservedDecisionIds.add(decision.decisionId)
   if (confirmationId !== null) state.reservedConfirmationIds.add(confirmationId)
   state.registered.set(decision.decisionId, {
@@ -640,7 +670,7 @@ export effect function issueCapabilityConfirmation(
   const decision = try normalizeCapabilityPolicyDecision(decisionValue)
   const request = try normalizeBoundCapabilityRequest(requestValue)
   const trustedNow = try trustedClock(now)
-  const decisionDigest = try computeCapabilityPolicyDecisionDigest(decision)
+  const decisionDigest = try digestNormalizedCapabilityPolicyDecision(decision)
   const registered = state.registered.get(decision.decisionId)
   if (
     !registered
@@ -670,7 +700,7 @@ export effect function issueCapabilityConfirmation(
   })
   state.registered.set(decision.decisionId, {
     ...registered,
-    confirmationGrantDigest: try computeCapabilityConfirmationGrantDigest(grant),
+    confirmationGrantDigest: try digestNormalizedCapabilityConfirmationGrant(grant),
   })
   return grant
 }
@@ -694,8 +724,8 @@ export effect function consumeCapabilityAuthorization(
   const decision = try normalizeCapabilityPolicyDecision(decisionValue)
   const grant = grantValue === null ? null : try normalizeCapabilityConfirmationGrant(grantValue)
   const trustedNow = try trustedClock(now)
-  const decisionDigest = try computeCapabilityPolicyDecisionDigest(decision)
-  const grantDigest = grant === null ? null : try computeCapabilityConfirmationGrantDigest(grant)
+  const decisionDigest = try digestNormalizedCapabilityPolicyDecision(decision)
+  const grantDigest = grant === null ? null : try digestNormalizedCapabilityConfirmationGrant(grant)
   try state.consumption.withPermit(effect {
     const registered = state.registered.get(decision.decisionId)
     const confirmationMatches = decision.outcome === "allowed"
@@ -709,6 +739,7 @@ export effect function consumeCapabilityAuthorization(
         && decision.confirmationId === grant.confirmationId
         && grant.decisionId === decision.decisionId
         && grant.requestDigest === request.requestDigest
+        && grant.expiresAt === registered.expiresAt
         && registered.confirmationGrantDigest === grantDigest
         && Date.parse(grant.confirmedAt) >= Date.parse(decision.issuedAt)
         && Date.parse(grant.expiresAt) > trustedNow
@@ -877,12 +908,13 @@ effect function authorizeCapabilityDispatch(
       confirmationGrant.confirmationId !== decision.confirmationId
       || confirmationGrant.decisionId !== decision.decisionId
       || confirmationGrant.requestDigest !== request.requestDigest
+      || confirmationGrant.expiresAt !== decision.expiresAt
       || Date.parse(confirmationGrant.confirmedAt) < Date.parse(decision.issuedAt)
       || Date.parse(confirmationGrant.expiresAt) <= trustedNow
     ) {
       throw invalid("Capability confirmation is stale or misbound.", { requestId: request.requestId }, "STALE_CAPABILITY_CONFIRMATION")
     }
-  } else if (options.confirmationGrant) {
+  } else if (options.confirmationGrant !== undefined) {
     throw invalid("Unconfirmed capability dispatch cannot carry a grant.")
   }
   const grant = confirmationGrant
@@ -900,8 +932,8 @@ effect function authorizeCapabilityDispatch(
     )
   }
   const authorizedAt = try isoTimestamp(new Date(authorizedNow).toISOString(), "authorizedAt")
-  const policyDecisionDigest = try computeCapabilityPolicyDecisionDigest(decision)
-  const confirmationGrantDigest = grant === null ? null : try computeCapabilityConfirmationGrantDigest(grant)
+  const policyDecisionDigest = try digestNormalizedCapabilityPolicyDecision(decision)
+  const confirmationGrantDigest = grant === null ? null : try digestNormalizedCapabilityConfirmationGrant(grant)
   const authorized = {
     ...request,
     authorizationId: try authorizationId(request, policyDecisionDigest, confirmationGrantDigest),
@@ -1014,7 +1046,7 @@ export effect function normalizeCapabilityExecutionOutcome<T>(
 ): CapabilityExecutionOutcome<T>!(ElizaError | Foreign) {
   const raw = try record(value, "CapabilityExecutionOutcome")
   try version(raw, "CapabilityExecutionOutcome")
-  switch (raw.status) {
+  switch (Object.hasOwn(raw, "status") ? raw.status : undefined) {
     case "success":
       try exactKeys(raw, ["contractVersion", "status", "value"], "CapabilityExecutionOutcome")
       return Object.freeze({
