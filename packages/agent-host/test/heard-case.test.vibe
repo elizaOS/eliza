@@ -1,0 +1,14 @@
+// spec/agent/conversation/turns.md, "A heard report only moves the heard boundary of an agent reply back, and never changes the reply"
+import { assert, it } from "@effect/vitest"
+import { recordHeard } from "../src/conversation/heard.vibe"
+
+it.effect("a heard prefix in another case still moves the boundary (spec/agent/conversation/turns.md, 'A heard report only moves the heard boundary of an agent reply back, and never changes the reply')", () =>
+  effect {
+    const updates: unknown[] = []
+    const reply = { roomId: "room1", entityId: "agent1", content: { text: "Hello world", inReplyTo: "u1" } }
+    const runtime = { agentId: "agent1", adapter: { transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn({ getMemoriesByIds: async () => [reply], updateMemories: async (rows: unknown[]) => { updates.push(...rows) } }) } }
+    const id = "6f1c1f3e-1d2b-4c55-9a0e-2f7f0c9d1a11"
+    const heard = try promise(() => recordHeard(runtime as never, "room1" as never, id, { heardText: "hello" }))
+    assert.strictEqual(heard.status, 200)
+    assert.strictEqual((updates[0] as { content: { heardBoundary: number } }).content.heardBoundary, 5)
+  })
