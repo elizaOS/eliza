@@ -1,0 +1,20 @@
+import { assert, it } from "@effect/vitest"
+import { forwardBrowserWakeSpeech, type SwabbleTranscriptEvent, type WakeLease } from "../src/index.vibe"
+
+it.effect("blank browser wake segments are not forwarded", effect () => {
+  const lease: WakeLease = { leaseId: "listener-1", enabled: true, microphoneGranted: true, ownerEnabled: true }
+  const seen: SwabbleTranscriptEvent[] = []
+  const event = {
+    resultIndex: 0,
+    results: {
+      length: 2,
+      0: { isFinal: true, 0: { transcript: "   ", confidence: 0.9 } },
+      1: { isFinal: true, 0: { transcript: " hey eliza ", confidence: 0.95 } },
+    },
+  }
+  const delivered = forwardBrowserWakeSpeech(() => lease, "listener-1", event as never, (item) => { seen.push(item) })
+  try Effect.try(() => {
+    assert.strictEqual(delivered, 1)
+    assert.deepStrictEqual(seen.map((item) => item.transcript), ["hey eliza"])
+  })
+})

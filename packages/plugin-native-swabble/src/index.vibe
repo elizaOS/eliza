@@ -104,14 +104,16 @@ export function forwardBrowserWakeSpeech(
   const segments = changedSpeechResults(event)
   let delivered = 0
   for (const segment of segments) {
+    const transcript = segment.transcript.trim()
+    if (transcript === "") continue
     const isFinal = segment.stability === "FinalSpeech"
     const observation: WakeObservation = isFinal ? "FinalWakeTranscript" : "InterimWakeTranscript"
     if (!mayReportWakeObservation(lease(), callbackId, observation)) continue
     forward({
-      transcript: segment.transcript,
+      transcript,
       isFinal,
       confidence: segment.confidenceMillionths / 1000000,
-      segments: [{ text: segment.transcript, start: 0, duration: 0, isFinal }],
+      segments: [{ text: transcript, start: 0, duration: 0, isFinal }],
     })
     delivered += 1
   }
