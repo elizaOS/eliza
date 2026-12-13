@@ -1,0 +1,25 @@
+import { assert, it } from "@effect/vitest"
+import { MirrorActionRefused, actOnMirroredNotification } from "../src/index.vibe"
+
+it.effect("acting on a row named past padding uses its named source, an unknown source is refused", effect () => {
+  const opened: string[] = []
+  const device = {
+    mirrorStatus: async () => ({ revision: "m1", enabled: true, accessGranted: true, connected: true, paused: false, history: true, historyUnavailable: false, apps: [] }),
+    open: async ({ source }: { source: string }) => { opened.push(source) },
+    dismiss: async () => {},
+  }
+  const row = { id: "n1", revision: "r1", source: " External ", appLabel: "ChatApp", title: "One", text: "hi", at: 1, clearable: true, canOpen: true }
+  const unknown = actOnMirroredNotification(
+    { row: { ...row, source: "carrier-pigeon" } as never, action: "open", context: { unlocked: true, foreground: true } },
+    device as never,
+  ) catch (error) => error instanceof MirrorActionRefused ? "refused" : "unexpected"
+  const acted = try actOnMirroredNotification(
+    { row: row as never, action: "open", context: { unlocked: true, foreground: true } },
+    device as never,
+  )
+  try Effect.try(() => {
+    assert.strictEqual(unknown, "refused")
+    assert.deepStrictEqual(opened, ["external"])
+    assert.strictEqual(acted.row.source, "external")
+  })
+})

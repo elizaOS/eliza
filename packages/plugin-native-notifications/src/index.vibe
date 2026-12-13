@@ -87,7 +87,11 @@ export effect function actOnMirroredNotification(
   if (mirrorListOutcome(fence, 1) !== "MirrorRows") {
     throw new MirrorActionRefused({ action: input.action, rowId: input.row.id })
   }
-  const ref = { id: input.row.id, revision: input.row.revision, source: input.row.source }
+  const namedSource = input.row.source.trim().toLowerCase()
+  if (namedSource !== "own" && namedSource !== "external") {
+    throw new MirrorActionRefused({ action: input.action, rowId: input.row.id })
+  }
+  const ref = { id: input.row.id, revision: input.row.revision, source: namedSource }
   if (input.action === "open") {
     try tryPromise(() => device.open(ref))
     return { action: "open" as const, row: ref }
