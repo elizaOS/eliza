@@ -86,7 +86,24 @@ function storedClaim(state: ProviderEvent): string {
   return JSON.stringify({ ...state.lease, owner: legacyOwner })
 }
 
+export function queuedRowProblem(row: {
+  readonly state: unknown
+  readonly attempts: unknown
+  readonly next_attempt_at: unknown
+  readonly revivals: unknown
+  readonly livemode: unknown
+}): string | undefined {
+  const states = new Set(["Pending", "Leased", "Done", "DeadLettered"])
+  if (typeof row.state !== "string" || !states.has(row.state)) return "the queued event names no state"
+  if (typeof row.livemode !== "boolean") return "the queued event names no mode"
+  for (const count of [toInt(row.attempts), toInt(row.next_attempt_at), toInt(row.revivals)]) {
+    if (!Number.isSafeInteger(count) || count < 0) return "the queued event counts below zero"
+  }
+  return undefined
+}
+
 export function queuedState(row: Row): ProviderEvent | undefined {
+  if (queuedRowProblem(row) !== undefined) return undefined
   const claim = parseClaim(row.claim)
   const type = toText(row.type)
   const leaseUntil = row.lease_until === null ? null : toInt(row.lease_until)

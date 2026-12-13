@@ -1,0 +1,11 @@
+// spec/cloud/billing/providerEvents.md, "Story: Apply each payment event once, whatever the delivery order"
+import { assert, it } from "@effect/vitest"
+import { queuedRowProblem } from "../src/billing/provider-events.vibe"
+
+it("a queued row counting below zero or naming no mode is refused and a whole row is read (spec/cloud/billing/providerEvents.md, 'Story: Apply each payment event once, whatever the delivery order')", () => {
+    const row = { state: "Pending", attempts: 1, next_attempt_at: 1730000000000, revivals: 0, livemode: true }
+    assert.strictEqual(queuedRowProblem(row), undefined)
+    assert.isTrue(queuedRowProblem({ ...row, attempts: -1 }) !== undefined)
+    assert.isTrue(queuedRowProblem({ ...row, livemode: "yes" }) !== undefined)
+    assert.isTrue(queuedRowProblem({ ...row, state: "Bogus" }) !== undefined)
+})
