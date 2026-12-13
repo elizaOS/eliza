@@ -1,0 +1,11 @@
+// spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"
+import { assert, it } from "@effect/vitest"
+import { mapsCalls } from "../src/client/maps.vibe"
+
+it.effect("a tile with blank headers falls back instead of carrying them (spec/cloud/services/maps.md, 'Story: Answer a maps request once and pay for it once')", () =>
+  effect {
+    const callsOf = (headers: Record<string, string>) => mapsCalls({ call: async () => ({ headers: { get: (name: string) => headers[name] ?? null }, text: async () => "", arrayBuffer: async () => new Uint8Array([1]).buffer }) } as never)
+    const blank = try promise(() => callsOf({ etag: "  ", "content-type": "" }).mapsTile({ z: 1, x: 0, y: 0 } as never))
+    const named = try promise(() => callsOf({ etag: "\"v1\"", "content-type": " image/png " }).mapsTile({ z: 1, x: 0, y: 0 } as never))
+    assert.deepStrictEqual([blank.contentType, blank.etag, named.contentType, named.etag], ["application/octet-stream", undefined, "image/png", "\"v1\""])
+  })
