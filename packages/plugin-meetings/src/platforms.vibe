@@ -1487,7 +1487,10 @@ export function isZoomAudioInitUrl(url: string): boolean {
 }
 
 export function isZoomDomainUrl(url: string): boolean {
-  return ZOOM_DOMAIN_RE.test(url)
+  const parsed = URL.parse(url)
+  if (parsed === null) return false
+  const host = parsed.hostname.toLowerCase().replace(/\.$/u, "")
+  return /^(?:[a-z0-9-]+\.)*zoom\.(?:us|com|eu|com\.cn|com\.br|com\.au|de|fr|jp|ca|co\.uk)$/u.test(host)
 }
 
 export interface NullSink {
