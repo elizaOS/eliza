@@ -39,6 +39,7 @@ const isoTimestampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(
 const colorHexPattern = /^#[0-9a-fA-F]{6}$/
 const rangeHeaderPattern = /^bytes=(\d+)-(\d+)$/
 const a1CellPattern = /^\$?([A-Za-z]{1,4})\$?(\d{1,7})$/
+const sheetMaxColumnIndex = 18_278 // column ZZZ, the last column Google Sheets can address
 const quotedSheetPattern = /^'(?:[^']|'')+'$/
 const unquotedSheetPattern = /^[^'!]+$/
 const mimeTypePattern = /^[a-zA-Z0-9!#$&^_.+-]+\/[a-zA-Z0-9!#$&^_.+-]+$/
@@ -359,7 +360,7 @@ export effect function assertBoundedA1Range(range: string, payloadBytes = 0): vo
   const endCol = columnLettersToIndex(end[1] ?? "")
   const startRow = Number(start[2])
   const endRow = Number(end[2])
-  if (!Number.isSafeInteger(startRow) || !Number.isSafeInteger(endRow) || startRow < 1 || endRow < startRow || endCol < startCol) {
+  if (!Number.isSafeInteger(startRow) || !Number.isSafeInteger(endRow) || startRow < 1 || endRow < startRow || endCol < startCol || endCol > sheetMaxColumnIndex) {
     throw refused("InvalidRequest")
   }
   const rows = endRow - startRow + 1
