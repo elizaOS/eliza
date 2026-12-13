@@ -173,7 +173,8 @@ export function agentSaves(store: AgentSavedPlaceStore) {
   }
 
   effect function save(ownerEntityId: string, place: AgentPlaceRef, label?: string, idempotencyKey?: string): SaveOutcome!MapsFailure {
-    const name = label?.trim() || place.name
+    const named = label?.trim() ?? ""
+    const name = /[\p{L}\p{N}]/u.test(named) ? named : place.name
     if (!boundedText(name, 120)) throw new MapsFailure({ code: "invalid-response", message: "A saved-place name is required." })
     const explicit = idempotencyKey?.trim()
     if (explicit !== undefined && (explicit === "" || explicit.length > 200)) throw new MapsFailure({ code: "invalid-response", message: "The idempotency key is invalid." })
@@ -228,16 +229,17 @@ export function agentSaves(store: AgentSavedPlaceStore) {
   }
 
   effect function remove(ownerEntityId: string, id: string): RemoveOutcome!MapsFailure {
+    const cleanId = id.trim()
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      const { revision, saves } = try load(ownerEntityId)
-      const removed = saves.savedPlaces.find((saved) => saved.id === id)
+      const { revision, saves } = try load(ownerEntityId.trim())
+      const removed = saves.savedPlaces.find((saved) => saved.id === cleanId)
       if (removed === undefined) return undefined
       const now = try Clock.currentTimeMillis
       const latest = saves.changes.at(-1)?.committedAt
       const committedAt = isoTime(Math.max(now, latest === undefined ? 0 : Date.parse(latest) + 1))
       const commit = mutationId()
-      const next: Saves = { ...saves, savedPlaces: saves.savedPlaces.filter((saved) => saved.id !== id) }
-      if (!(try store.write(ownerEntityId, revision, JSON.stringify(next)))) continue
+      const next: Saves = { ...saves, savedPlaces: saves.savedPlaces.filter((saved) => saved.id !== cleanId) }
+      if (!(try store.write(ownerEntityId.trim(), revision, JSON.stringify(next)))) continue
       return { removed, receipt: savedPlaceReceipt("remove", commit, id, null, committedAt) }
     }
     throw storage("Saved-place persistence remained contended.")
