@@ -1,0 +1,19 @@
+// spec/agent/conversation/conversations.md, "Story: Fork a conversation at a message without changing the original"
+import { assert, it } from "@effect/vitest"
+import { scrubToolRecord, toolRecordHolds } from "../src/conversation/tool-record.vibe"
+
+it.effect("a scrubbed tool record keeps no copy of the text in its names (spec/agent/conversation/conversations.md, 'Story: Fork a conversation at a message without changing the original')", effect () => {
+  const stored = {
+    steps: [{ action: "LOOKUP", args: [["secret-token-123", "ok"], ["nested", { "secret-token-123": 1 }]], outcome: "ok" }],
+    more: 0,
+    transcript: [{
+      content: null,
+      toolCalls: [{ id: "secret-token-123", name: "secret-token-123", arguments: {} }],
+      toolResults: [{ toolCallId: "secret-token-123", name: "secret-token-123", content: "done" }],
+    }],
+  }
+  assert.isTrue(toolRecordHolds(stored, "secret-token-123"))
+  const scrubbed = scrubToolRecord(stored, "secret-token-123", "[redacted]")
+  assert.isDefined(scrubbed)
+  assert.notInclude(JSON.stringify(scrubbed), "secret-token-123")
+})

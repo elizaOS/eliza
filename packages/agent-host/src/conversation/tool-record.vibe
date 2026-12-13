@@ -324,17 +324,17 @@ function scrubValue(value: RecordedValue, text: string, notice: string): Recorde
   }
   return Array.isArray(value)
     ? value.map((entry) => scrubValue(entry, text, notice))
-    : Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, scrubValue(entry, text, notice)]))
+    : Object.fromEntries(Object.entries(value).map(([key, entry]) => [withoutCopies(key, text, notice), scrubValue(entry, text, notice)]))
 }
 
 export function toolRecordHolds(stored: unknown, text: string): boolean {
   const decoded = decodeRecord(stored)
   if (decoded._tag !== "Some") return false
-  if (decoded.value.steps.some(({ args }) => (storedArgs(args) ?? []).some(([, value]) => valueHolds(value, text)))) return true
+  if (decoded.value.steps.some(({ args }) => (storedArgs(args) ?? []).some(([name, value]) => copies(name, text) || valueHolds(value, text)))) return true
   return (decoded.value.transcript ?? []).some((exchange) =>
     (exchange.content !== null && copies(exchange.content, text))
-    || exchange.toolCalls.some((call) => argsHold(call.arguments, text))
-    || exchange.toolResults.some((result) => copies(result.content, text)),
+    || exchange.toolCalls.some((call) => copies(call.id, text) || copies(call.name, text) || argsHold(call.arguments, text))
+    || exchange.toolResults.some((result) => copies(result.toolCallId, text) || copies(result.name, text) || copies(result.content, text)),
   )
 }
 
@@ -344,20 +344,20 @@ export function scrubToolRecord(stored: unknown, text: string, notice: string): 
   const transcript = decoded.value.transcript?.map((exchange): RecordedExchange => ({
     content: exchange.content === null ? null : withoutCopies(exchange.content, text, notice),
     toolCalls: exchange.toolCalls.map((call) => ({
-      id: call.id,
-      name: call.name,
+      id: withoutCopies(call.id, text, notice),
+      name: withoutCopies(call.name, text, notice),
       arguments: scrubArgs(recordArgsOf(call.arguments), text, notice),
     })),
     toolResults: exchange.toolResults.map((result) => ({
-      toolCallId: result.toolCallId,
-      name: result.name,
+      toolCallId: withoutCopies(result.toolCallId, text, notice),
+      name: withoutCopies(result.name, text, notice),
       content: withoutCopies(result.content, text, notice),
     })),
   }))
   return {
     steps: decoded.value.steps.map(({ action, args, outcome }) => ({
       action,
-      args: (storedArgs(args) ?? []).map(([key, value]): RecordedArgument => [key, scrubValue(value, text, notice)]),
+      args: (storedArgs(args) ?? []).map(([key, value]): RecordedArgument => [withoutCopies(key, text, notice), scrubValue(value, text, notice)]),
       outcome,
     })),
     more: decoded.value.more,
