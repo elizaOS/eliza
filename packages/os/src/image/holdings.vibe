@@ -85,9 +85,9 @@ function defaultNamesPackage(held: LauncherHeld, value: string, packageName: str
 export function frameworkProtections(manifestXml: string): ReadonlyMap<string, Protection> {
   const protections = new Map<string, Protection>()
   for (const [, attributes = ""] of manifestXml.replace(/<!--[\s\S]*?-->/g, "").matchAll(/<permission\s([^>]*?)\/?>/g)) {
-    const name = /android:name="([^"]+)"/.exec(attributes)?.[1]
+    const name = /android:name=(?:"([^"]+)"|'([^']+)')/.exec(attributes)?.slice(1).find((value) => value !== undefined)
     if (name === undefined) continue
-    const flags = (/android:protectionLevel="([^"]+)"/.exec(attributes)?.[1] ?? "normal")
+    const flags = (/android:protectionLevel=(?:"([^"]+)"|'([^']+)')/.exec(attributes)?.slice(1).find((value) => value !== undefined) ?? "normal")
       .split("|")
       .map((flag) => flag.trim())
       .filter(Boolean)
@@ -101,9 +101,9 @@ export function frameworkProtections(manifestXml: string): ReadonlyMap<string, P
 }
 
 export function requestedPermissions(badging: string, imageSdk: number): readonly string[] {
-  return [...badging.matchAll(/^uses-permission(-sdk-23)?: name='([^']+)'(?: maxSdkVersion='(\d+)')?/gm)]
+  return [...new Set([...badging.matchAll(/^[ \t]*uses-permission(-sdk-23)?: name='([^']+)'(?: maxSdkVersion='(\d+)')?/gm)]
     .filter(([, fromSdk23, , maxSdk]) => (fromSdk23 === undefined || imageSdk >= 23) && (maxSdk === undefined || Number(maxSdk) >= imageSdk))
-    .map(([, , name = ""]) => name)
+    .map(([, , name = ""]) => name))]
 }
 
 function stagedPolicy(xml: readonly string[], packageName: string): Pick<Holdings, "allowList" | "grants" | "access"> {
