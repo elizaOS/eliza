@@ -5,6 +5,8 @@ import { resolveZone } from "../src/timezone.vibe"
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(resolveZone("(EST)"), "America/New_York")
+    assert.strictEqual(resolveZone("(EST) time"), "America/New_York")
+    assert.strictEqual(resolveZone("(EST)."), "America/New_York")
     assert.strictEqual(resolveZone("E.S.T."), "America/New_York")
     assert.strictEqual(resolveZone("ＥＳＴ"), "America/New_York")
   })
