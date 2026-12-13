@@ -164,8 +164,9 @@ export function normalizeCompletedActionHandoffId(
 }
 
 function readViewType(value: unknown): NavigateViewType | undefined {
-  return value === "gui" || value === "tui" || value === "xr"
-    ? value
+  const normalized = typeof value === "string" ? value.trim().toLowerCase() : value
+  return normalized === "gui" || normalized === "tui" || normalized === "xr"
+    ? normalized
     : undefined
 }
 
@@ -173,9 +174,7 @@ export function normalizeShellNavigateViewPayload(
   data: Record<string, unknown>,
 ): ShellNavigateViewPayload {
   const views = Array.isArray(data.views)
-    ? data.views.filter(
-      (value): value is string => typeof value === "string" && value.length > 0,
-    )
+    ? [...new Set(data.views.flatMap((value) => typeof value === "string" && value.trim() !== "" ? [value.trim()] : []))]
     : undefined
 
   const completedActionHandoffId = normalizeCompletedActionHandoffId(

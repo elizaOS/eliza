@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { normalizeShellNavigateViewPayload } from "../src/events.vibe"
+
+it.effect("blank and repeated views collapse and a cased view type reads (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    const payload = normalizeShellNavigateViewPayload({ views: ["home", " home ", "", "notes"], viewType: " GUI " })
+    assert.deepStrictEqual(payload.views, ["home", "notes"])
+    assert.strictEqual(payload.viewType, "gui")
+  })
