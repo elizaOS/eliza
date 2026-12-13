@@ -1,0 +1,11 @@
+// spec/os/image/signing.md, "An unmapped APK, APEX or verified-boot key refuses signing"
+import { assert, it } from "@effect/vitest"
+import { isApkEntry, isCompressedApex } from "../src/image/signing-apex.vibe"
+
+it("an upper-case APK or compressed APEX name is read as what it is (spec/os/image/signing.md, 'An unmapped APK, APEX or verified-boot key refuses signing')", () => {
+    assert.isTrue(isApkEntry("Foo.APK"))
+    assert.isTrue(isApkEntry("foo.apk"))
+    assert.isFalse(isApkEntry("foo.apk.txt"))
+    assert.isTrue(isCompressedApex("module.CAPEX"))
+    assert.isFalse(isCompressedApex("module.apex"))
+})
