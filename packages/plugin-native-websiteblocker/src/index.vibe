@@ -113,7 +113,7 @@ const Engines = {
 export error WebsiteBlockSelectionRefused
 
 function normalizeDomain(raw: string): string {
-  const trimmed = raw.trim().toLowerCase().replace(/^\.+|\.+$/g, "")
+  const trimmed = raw.trim().toLowerCase().replace(/^\*\./, "").replace(/^www\./, "").replace(/^\.+|\.+$/g, "")
   if (trimmed === "" || /[\s/:?#@[\]\\]/u.test(trimmed)) return ""
   const parsed = URL.parse(`https://${trimmed}`)
   if (parsed === null) return ""

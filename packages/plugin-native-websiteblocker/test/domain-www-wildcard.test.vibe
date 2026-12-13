@@ -1,0 +1,12 @@
+// spec/nativeWebsiteblocker/index.md, "Story: Block the websites I named, and only those"
+import { assert, it } from "@effect/vitest"
+import { classifyDomainRelation, matchesDomain } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(matchesDomain("example.com", "www.example.com"), true)
+    assert.strictEqual(matchesDomain("www.example.com", "example.com"), true)
+    assert.strictEqual(classifyDomainRelation("news.example.com", "*.example.com"), "ProperSubdomain")
+    assert.strictEqual(matchesDomain("notexample.com", "www.example.com"), false)
+  })
+})
