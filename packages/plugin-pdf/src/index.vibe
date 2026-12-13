@@ -62,7 +62,7 @@ export interface PdfDocumentExtraction {
   readonly metadata: PdfDocumentMetadata
 }
 
-function readInfoText(info: Record<string, unknown>, key: string): string | undefined {
+export function readInfoText(info: Record<string, unknown>, key: string): string | undefined {
   const value = info[key]
   if (typeof value !== "string") return undefined
   const trimmed = value.trim()
