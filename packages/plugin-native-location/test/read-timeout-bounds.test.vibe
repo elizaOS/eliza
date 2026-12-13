@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { NativeLocationRejected, readCurrentDeviceLocation } from "../src/index.vibe"
+
+it.effect("a read with an unreadable timeout is refused before the device", effect () => {
+  const asked: string[] = []
+  const client = {
+    getCurrentPosition: async () => { asked.push("read"); return { kind: "unavailable" } },
+    checkPermissions: async () => ({ location: "granted", accuracy: "precise" }),
+  }
+  const refused = readCurrentDeviceLocation(client as never, { timeout: -5 }) catch (error) =>
+    error instanceof NativeLocationRejected ? "refused" : "unexpected"
+  const fractional = readCurrentDeviceLocation(client as never, { timeout: 1.5 }) catch (error) =>
+    error instanceof NativeLocationRejected ? "refused" : "unexpected"
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(fractional, "refused")
+    assert.deepStrictEqual(asked, [])
+  })
+})
