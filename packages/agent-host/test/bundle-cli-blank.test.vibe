@@ -1,0 +1,11 @@
+// spec/agent/plugins/bundle.md, "A bundle is built only when every listed plugin and the product plugin ship as packages and the load smoke loaded them"
+import { assert, it } from "@effect/vitest"
+import { bundleEntrySource } from "../src/bundle/entry.vibe"
+
+it.effect("a blank cli or product plugin does not enter the bundle entry (spec/agent/plugins/bundle.md, 'A bundle is built only when every listed plugin and the product plugin ship as packages and the load smoke loaded them')", () =>
+  effect {
+    const source = bundleEntrySource({ plugins: ["@a/p"], productPlugin: "  ", cli: "  " })
+    assert.notInclude(source, "productPlugin")
+    assert.notInclude(source, "from \"  \"")
+    assert.include(source, "runAgentCli")
+  })

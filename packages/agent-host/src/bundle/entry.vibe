@@ -19,19 +19,21 @@ export interface BundleEntryInput {
 export const agentCliModule = cliModulePath(import.meta.url)
 
 export function bundleEntrySource({ plugins, productPlugin, cli = agentCliModule }: BundleEntryInput): string {
-  const packages = productPlugin === undefined ? plugins : [...plugins, productPlugin]
+  const cliModule = cli.trim() || agentCliModule
+  const product = productPlugin?.trim() || undefined
+  const packages = [...new Set((product === undefined ? plugins : [...plugins, product]).map((name) => name.trim()).filter((name) => name !== ""))]
   const imports = packages.map((name, index) => `import * as plugin${index} from ${JSON.stringify(name)}`)
   const entries = packages.map((name, index) =>
     `  { packageName: ${JSON.stringify(name)}, plugin: plugin${index}.default ?? plugin${index}.plugin },`)
   return [
-    `import { runAgentCli } from ${JSON.stringify(cli)}`,
+    `import { runAgentCli } from ${JSON.stringify(cliModule)}`,
     ...imports,
     "",
     "runAgentCli({",
     "  bundled: [",
     ...entries,
     "  ],",
-    ...(productPlugin === undefined ? [] : [`  productPlugin: ${JSON.stringify(productPlugin)},`]),
+    ...(product === undefined ? [] : [`  productPlugin: ${JSON.stringify(product)},`]),
     "})",
     "",
   ].join("\n")
