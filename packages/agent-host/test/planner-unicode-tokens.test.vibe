@@ -1,0 +1,9 @@
+// spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"
+import { assert, it } from "@effect/vitest"
+import { tokenize } from "../src/conversation/planner-profile.vibe"
+
+it("accented and CJK query words stay whole tokens and camel case still splits (spec/agent/conversation/planning.md, 'Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history')", () => {
+    assert.deepStrictEqual(tokenize("café 文件管理"), ["café", "文件管理"])
+    assert.deepStrictEqual(tokenize("openFile manager"), ["open", "file", "manager"])
+    assert.deepStrictEqual(tokenize("a bb"), ["bb"])
+})

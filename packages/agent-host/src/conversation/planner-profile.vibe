@@ -153,13 +153,14 @@ export function pathEMetaTools(): readonly ToolDefinition[] {
   return [getLiveContextTool, runActionTool, toolSearchTool]
 }
 
-const tokenize = (text: string): string[] =>
+export const tokenize = (text: string): string[] =>
   text
-    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .normalize("NFKC")
+    .replace(/([\p{Ll}\p{Nd}])([\p{Lu}])/gu, "$1 $2")
     .toLowerCase()
-    .replace(/[^a-z0-9]+/gu, " ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
     .split(/\s+/u)
-    .filter((token) => token.length >= 2)
+    .filter((token) => [...token].length >= 2)
 
 function scoreText(queryTokens: readonly string[], title: string, body: string, keywords: readonly string[] = []): number {
   if (queryTokens.length === 0) return 0
