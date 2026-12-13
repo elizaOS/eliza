@@ -349,7 +349,9 @@ function formatCoords(latitude: number, longitude: number): string {
 
 export function formatLocationText(location: NormalizedLocation): string {
   const resolved = resolveLocation(location)
-  const coords = formatCoords(resolved.latitude, resolved.longitude)
+  const valid = Number.isFinite(resolved.latitude) && Math.abs(resolved.latitude) <= 90
+    && Number.isFinite(resolved.longitude) && Math.abs(resolved.longitude) <= 180
+  const coords = valid ? formatCoords(resolved.latitude, resolved.longitude) : "coordinates unavailable"
   const accuracy = formatAccuracy(resolved.accuracy)
   const caption = resolved.caption?.trim()
   let header: string
