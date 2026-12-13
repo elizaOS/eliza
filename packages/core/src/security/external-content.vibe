@@ -64,8 +64,10 @@ const EXTERNAL_SOURCE_LABELS: Record<ExternalContentSource, string> = {
   unknown: "External",
 }
 
-const INVISIBLE_CHAR = /\p{Default_Ignorable_Code_Point}/u
-const INVISIBLE_CODE_POINTS = new RegExp(INVISIBLE_CHAR.source, "gu")
+const COMBINING_MARK_CHAR = /\p{Mark}/u
+const STRIPPED_MARKER_CHAR = /[\p{Default_Ignorable_Code_Point}\p{Mark}]/u
+const STRIPPED_MARKER_CHARS = /[\p{Default_Ignorable_Code_Point}\p{Mark}]/gu
+const DASH_OR_CONNECTOR_CHAR = /[\p{Dash_Punctuation}\p{Connector_Punctuation}\u2212]/gu
 
 const CONFUSABLE_TO_LATIN: Record<string, string> = {
   А: "A",
@@ -129,6 +131,26 @@ const CONFUSABLE_TO_LATIN: Record<string, string> = {
   τ: "t",
   υ: "u",
   χ: "x",
+
+  "\u0131": "i",
+  "\u2039": "<",
+  "\u203A": ">",
+  "\u00AB": "<<",
+  "\u00BB": ">>",
+  "\u27E8": "<",
+  "\u27E9": ">",
+  "\u3008": "<",
+  "\u3009": ">",
+  "\u300A": "<<",
+  "\u300B": ">>",
+  "\u2329": "<",
+  "\u232A": ">",
+  "\u02C2": "<",
+  "\u02C3": ">",
+  "\u276E": "<",
+  "\u276F": ">",
+  "\u2770": "<",
+  "\u2771": ">",
 }
 
 const CONFUSABLE_PATTERN = new RegExp(
@@ -137,9 +159,16 @@ const CONFUSABLE_PATTERN = new RegExp(
 )
 
 function foldMarkerChar(char: string): string {
-  return INVISIBLE_CHAR.test(char)
-    ? ""
-    : char.normalize("NFKC").replace(CONFUSABLE_PATTERN, (c) => CONFUSABLE_TO_LATIN[c] ?? c)
+  if (STRIPPED_MARKER_CHAR.test(char)) {
+    return ""
+  }
+  const stripped = char.normalize("NFKD").replace(STRIPPED_MARKER_CHARS, "")
+  if (!stripped) {
+    return ""
+  }
+  return stripped
+    .replace(CONFUSABLE_PATTERN, (c) => CONFUSABLE_TO_LATIN[c] ?? c)
+    .replace(DASH_OR_CONNECTOR_CHAR, "-")
 }
 
 function foldMarkerText(input: string): { folded: string; starts: number[]; ends: number[] } {
@@ -170,6 +199,22 @@ const MARKER_REPLACEMENTS: readonly { regex: RegExp; value: string }[] = [
   },
 ]
 
+function extendPastTrailingMarks(content: string, index: number): number {
+  let end = index
+  while (end < content.length) {
+    const codePoint = content.codePointAt(end)
+    if (codePoint === undefined) {
+      break
+    }
+    const char = String.fromCodePoint(codePoint)
+    if (!COMBINING_MARK_CHAR.test(char)) {
+      break
+    }
+    end += char.length
+  }
+  return end
+}
+
 function replaceMarkers(content: string): string {
   const { folded, starts, ends } = foldMarkerText(content)
   if (!/external[\s_-]+untrusted[\s_-]+content/i.test(folded)) {
@@ -182,7 +227,7 @@ function replaceMarkers(content: string): string {
     while (match !== null) {
       replacements.push({
         start: starts[match.index],
-        end: ends[match.index + match[0].length - 1],
+        end: extendPastTrailingMarks(content, ends[match.index + match[0].length - 1]),
         value: pattern.value,
       })
       match = pattern.regex.exec(folded)
@@ -284,11 +329,11 @@ const ENVELOPE_WARNING_NEEDLE = "security notice: the following content is from 
 const MARKER_PROXIMITY_WINDOW = 64
 
 function buildEnvelopeDetectionSkeleton(text: string): string {
-  return text
-    .normalize("NFKC")
-    .replace(INVISIBLE_CODE_POINTS, "")
-    .replace(CONFUSABLE_PATTERN, (char) => CONFUSABLE_TO_LATIN[char] ?? char)
-    .toLowerCase()
+  let skeleton = ""
+  for (const char of text) {
+    skeleton += foldMarkerChar(char)
+  }
+  return skeleton.toLowerCase()
 }
 
 export function containsExternalEnvelopeMaterial(text: string): boolean {
