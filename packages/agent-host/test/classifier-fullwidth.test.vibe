@@ -7,4 +7,6 @@ it("a fullwidth verification code is screened as a code and a plain notice stays
     assert.strictEqual(coded.sensitivity, "SensitivityOtpCode")
     const plain = classifyNotification(true, [], { id: "2", packageName: "com.example.app", title: "Lunch at noon" })
     assert.strictEqual(plain.sensitivity, "SensitivityClear")
+    const arabicIndic = classifyNotification(true, [], { id: "3", packageName: "com.example.app", title: "Your verification code is ١٢٣٤٥٦" })
+    assert.strictEqual(arabicIndic.sensitivity, "SensitivityOtpCode")
 })

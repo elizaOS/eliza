@@ -238,11 +238,20 @@ function replaceAsciiControlChars(text: string): string {
   return out
 }
 
+const decimalDigitZeros = [0x30, 0x660, 0x6f0, 0x7c0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66, 0xde6, 0xe50, 0xed0, 0xf20, 0x1040, 0x1090, 0x17e0, 0x1810, 0x1946, 0x19d0, 0x1a80, 0x1a90, 0x1b50, 0x1bb0, 0x1c40, 0x1c50, 0xa620, 0xa8d0, 0xa900, 0xa9d0, 0xa9f0, 0xaa50, 0xabf0, 0xff10]
+function asciiDigitsOf(field: string): string {
+  return field.replace(/\p{Nd}/gu, (char) => {
+    const code = char.codePointAt(0)!
+    const zero = decimalDigitZeros.find((candidate) => code >= candidate && code <= candidate + 9)
+    return zero === undefined ? char : String(code - zero)
+  })
+}
+
 function normalizeScreenField(field: string, replaceHiddenWithSpace: boolean): string {
   const hiddenHandled = replaceHiddenWithSpace
     ? field.replace(hiddenFormatCharsPattern, " ")
     : field.replace(hiddenFormatCharsPattern, "")
-  return replaceAsciiControlChars(hiddenHandled.normalize("NFKC")).replace(/\s+/g, " ").trim()
+  return replaceAsciiControlChars(asciiDigitsOf(hiddenHandled.normalize("NFKC"))).replace(/\s+/g, " ").trim()
 }
 
 function classifyContentSensitivity(packageName: string, fields: readonly string[]): Sensitivity {
