@@ -9,4 +9,9 @@ it.effect("mutating a returned hook list does not rewrite the registry (spec/cor
     const first = hooks.hooksForPhase("pre_model")
     first.pop()
     assert.strictEqual(hooks.hooksForPhase("pre_model").length, 1)
+    const entry = hooks.hooksForPhase("pre_model")[0] as { id: string; position: number }
+    entry.id = "rewritten"
+    entry.position = 99
+    assert.strictEqual(hooks.hooksForPhase("pre_model")[0]?.id, "a")
+    assert.strictEqual(hooks.hooksForPhase("pre_model")[0]?.position, 0)
   })
