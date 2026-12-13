@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { importLegacyGoal, inMemoryGoalDirectoryLayer, listGoals } from "../src/store.vibe"
+
+it.effect("a legacy goal imports under a padded owner and row identity", effect () => {
+  provide inMemoryGoalDirectoryLayer() {
+    const imported = try importLegacyGoal(" owner-1 ", {
+      ownerId: " owner-1 ", goalId: " goal-legacy-1 ", title: "Write technical book",
+      goalStatus: "GoalActive", goalReview: "OnTrack",
+    } as never)
+    const goals = try listGoals("owner-1", "AllGoals")
+    try Effect.try(() => {
+      assert.strictEqual(imported, true)
+      assert.deepStrictEqual(goals.map((row) => row.goalId), ["goal-legacy-1"])
+    })
+  }
+})

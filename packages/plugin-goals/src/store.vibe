@@ -166,10 +166,12 @@ export effect function listGoalHistory(ownerId: string, goalId: string) {
 }
 
 export effect function importLegacyGoal(ownerId: string, row: GoalViewRow) {
-  if (ownerId === "") return false
+  const owner = ownerId.trim()
+  if (owner === "") return false
+  const named: GoalViewRow = { ...row, ownerId: row.ownerId.trim(), goalId: row.goalId.trim() }
   const directory = try GoalDirectory
-  const existing = try directory.listForOwner(ownerId)
+  const existing = try directory.listForOwner(owner)
   const known = [...new Set(existing.map((goal) => goal.goalId))]
-  if (!mayImportGoal(row, ownerId, known)) return false
-  return try directory.insertMissing(row)
+  if (!mayImportGoal(named, owner, known)) return false
+  return try directory.insertMissing(named)
 }
