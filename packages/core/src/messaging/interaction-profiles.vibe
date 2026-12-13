@@ -614,6 +614,13 @@ function nativeBlockLimitations(
     case "secret":
       issues.push("sensitive request required")
   }
+  const bound = (value: number | undefined) => value === undefined || (Number.isSafeInteger(value) && value >= 1)
+  const instant = (value: number | undefined) => value === undefined || (Number.isSafeInteger(value) && value >= 0)
+  if (!bound(context.buttonsPerRow) || !bound(context.callbackBytes)
+    || !instant(context.sourceMessageCreatedAt) || !instant(context.now)
+    || (context.sourceMessageCreatedAt !== undefined && context.now !== undefined && context.now < context.sourceMessageCreatedAt)) {
+    issues.push("negotiation context bounds")
+  }
   if (context.requiresThread && !limits.threads.supported) {
     issues.push("threads unsupported")
   }

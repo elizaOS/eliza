@@ -1,0 +1,14 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { BUTTON_INTERACTION_PROFILE } from "../src/messaging/interaction-profile-catalog.vibe"
+import { createConnectorInteractionCapabilityProfileOrThrow, negotiateInteractionDeliveryOrThrow } from "../src/messaging/interaction-profiles.vibe"
+
+it.effect("impossible row, callback, or clock bounds fall back from native delivery (spec/core/messaging.md, 'Story: Dispatch through a selected connector account')", () =>
+  effect {
+    const profile = createConnectorInteractionCapabilityProfileOrThrow({ template: BUTTON_INTERACTION_PROFILE, source: "chat", accountId: "a1", targetKind: "room", targetId: "r1" })
+    const block = { kind: "choice", id: "c1", options: [{ value: "yes", label: "Yes" }] } as never
+    assert.strictEqual(negotiateInteractionDeliveryOrThrow(block, profile, { buttonsPerRow: 1 }).mode, "native")
+    assert.notStrictEqual(negotiateInteractionDeliveryOrThrow(block, profile, { buttonsPerRow: 0 }).mode, "native")
+    assert.notStrictEqual(negotiateInteractionDeliveryOrThrow(block, profile, { callbackBytes: Number.NaN }).mode, "native")
+    assert.notStrictEqual(negotiateInteractionDeliveryOrThrow(block, profile, { sourceMessageCreatedAt: 2000, now: 1000 }).mode, "native")
+  })
