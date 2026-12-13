@@ -158,7 +158,17 @@ export effect function selectApps(port: AppBlockerPlugin = AppBlocker) {
     ? [...new Set(result.apps.map((app) => (app.tokenData ?? "").trim()).filter((token) => token !== ""))]
     : []
   if (!validAppSelection(engine, { installedIds, pickedTokens })) throw new AppBlockSelectionRefused()
-  return result
+  const seen = new Set<string>()
+  const apps = result.apps.flatMap((app) => {
+    const packageName = app.packageName.trim()
+    const tokenData = (app.tokenData ?? "").trim()
+    const identity = packageName === "" ? tokenData : packageName
+    if (identity === "" || seen.has(identity)) return []
+    seen.add(identity)
+    const displayName = app.displayName.trim()
+    return [{ ...app, packageName, displayName: displayName === "" ? identity : displayName, ...(app.tokenData === undefined ? {} : { tokenData }) }]
+  })
+  return { ...result, apps }
 }
 
 export effect function getInstalledApps(port: AppBlockerPlugin = AppBlocker) {

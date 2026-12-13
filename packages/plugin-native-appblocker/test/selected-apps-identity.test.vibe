@@ -1,0 +1,24 @@
+import { assert, it } from "@effect/vitest"
+import { selectApps } from "../src/index.vibe"
+
+it.effect("a selection naming an app twice returns it once with a readable name", effect () => {
+  const status = {
+    status: "inactive", available: true, active: false, platform: "android", engine: "usage-stats-overlay",
+    capabilities: { canSelectApps: true, canBlockApps: true, canScheduleTimedBlocks: true, canUnblockEarly: true, requiresFamilyControls: false, requiresUsageAccess: true, requiresOverlay: true },
+    blockedCount: 0, blockedPackageNames: [], endsAt: null, permissionStatus: "granted", canRequest: false, canOpenSettings: false, settingsTarget: null,
+  }
+  const port = {
+    getStatus: async () => status,
+    selectApps: async () => ({ cancelled: false, apps: [
+      { packageName: " com.example.social ", displayName: " Social " },
+      { packageName: "com.example.social", displayName: "Social Again" },
+      { packageName: "com.example.mail", displayName: "   " },
+      { packageName: "  ", displayName: "Blank" },
+    ] }),
+  }
+  const picked = try selectApps(port as never)
+  try Effect.try(() => assert.deepStrictEqual(
+    picked.apps.map((app) => [app.packageName, app.displayName]),
+    [["com.example.social", "Social"], ["com.example.mail", "com.example.mail"]],
+  ))
+})
