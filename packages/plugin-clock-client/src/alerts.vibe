@@ -4,33 +4,43 @@ import type { Timers } from "../gen/clock__timers.effect.vibe"
 import type { ClockAlert, ClockAlertKind, ClockAlertsProjection } from "@elizaos/os-bridges"
 import type { ClockSnapshot } from "./wire.vibe"
 
+function spelled(value: unknown): string {
+  return typeof value === "string" ? value.trim().toLowerCase() : ""
+}
+
+function wholeInstant(value: number): boolean {
+  return Number.isSafeInteger(value) && value > 0
+}
+
 export function ringingAlarm(alarms: Alarms): number {
-  return alarms.items.find((alarm) => alarm.phase === "Ringing")?.id ?? 0
+  return alarms.items.find((alarm) => spelled(alarm.phase) === "ringing")?.id ?? 0
 }
 
 export function ringingTimer(timers: Timers): number {
-  return timers.items.find((timer) => timer.status === "Ringing")?.id ?? 0
+  return timers.items.find((timer) => spelled(timer.status) === "ringing")?.id ?? 0
 }
 
 const remoteIdOf = (kind: ClockAlertKind, id: number) => `${kind}-${id}`
 
 export function deviceAlerts(snapshot: ClockSnapshot): ClockAlertsProjection {
   const alarms = snapshot.alarms.items.flatMap((alarm): ClockAlert[] => {
-    const ringing = alarm.phase === "Ringing"
+    const ringing = spelled(alarm.phase) === "ringing"
     const at = ringing ? alarm.fireAt : dueAtOf(alarm)
-    return alarm.enabled && at > 0
-      ? [{ kind: "alarm", id: alarm.id, remoteId: remoteIdOf("alarm", alarm.id), at, ringing, snoozed: alarm.phase === "Snoozed", title: alarm.label || "Alarm", vibrate: alarm.vibrate, hour: alarm.hour, minute: alarm.minute, daysMask: alarm.daysMask, zone: snapshot.zone }]
+    return alarm.enabled && wholeInstant(at)
+      ? [{ kind: "alarm", id: alarm.id, remoteId: remoteIdOf("alarm", alarm.id), at, ringing, snoozed: spelled(alarm.phase) === "snoozed", title: alarm.label || "Alarm", vibrate: alarm.vibrate, hour: alarm.hour, minute: alarm.minute, daysMask: alarm.daysMask, zone: snapshot.zone }]
       : []
   })
   const timers = snapshot.timers.items.flatMap((timer): ClockAlert[] => {
     const timed = { kind: "timer", id: timer.id, remoteId: remoteIdOf("timer", timer.id), title: timer.label || "Timer", vibrate: true } as const
-    if (timer.status === "Running") return [{ ...timed, at: timer.endAt, ringing: false }]
-    if (timer.status === "Ringing" && timer.ringStartedAt > 0) return [{ ...timed, at: timer.ringStartedAt, ringing: true }]
+    if (spelled(timer.status) === "running" && wholeInstant(timer.endAt)) return [{ ...timed, at: timer.endAt, ringing: false }]
+    if (spelled(timer.status) === "ringing" && wholeInstant(timer.ringStartedAt)) return [{ ...timed, at: timer.ringStartedAt, ringing: true }]
     return []
   })
   const known = [
     ...snapshot.alarms.items.map((alarm) => ({ kind: "alarm" as const, remoteId: remoteIdOf("alarm", alarm.id) })),
     ...snapshot.timers.items.map((timer) => ({ kind: "timer" as const, remoteId: remoteIdOf("timer", timer.id) })),
   ]
-  return { alerts: [...alarms, ...timers], known, ready: true }
+  const seen = new Set<string>()
+  const alerts = [...alarms, ...timers].filter((alert) => seen.has(alert.remoteId) ? false : (seen.add(alert.remoteId), true))
+  return { alerts, known, ready: true }
 }
