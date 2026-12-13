@@ -8,4 +8,8 @@ it.effect("a circular value is refused as unserializable JSON (spec/core/protoco
     circular.self = circular
     const refused = try Effect.flip(tryPromise(() => writeJsonPromise("/tmp/eliza-write-json-circular.json", circular)))
     assert.include(String(refused.cause ?? refused), "circular")
+    const badIndent = try Effect.flip(tryPromise(() => writeJsonPromise("/tmp/eliza-write-json-nan.json", { a: 1 }, { spaces: Number.NaN })))
+    assert.include(String(badIndent.cause ?? badIndent), "finite")
+    const infiniteIndent = try Effect.flip(tryPromise(() => writeJsonPromise("/tmp/eliza-write-json-inf.json", { a: 1 }, { spaces: Number.POSITIVE_INFINITY })))
+    assert.include(String(infiniteIndent.cause ?? infiniteIndent), "finite")
   })
