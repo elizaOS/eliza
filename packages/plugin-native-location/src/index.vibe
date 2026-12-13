@@ -112,6 +112,11 @@ export effect function watchDeviceLocation(
   onFix: (result: LocationResult, state: LocationWatch) => void,
   options?: WatchLocationOptions,
 ) {
+  for (const bound of [options?.minDistance, options?.minInterval, options?.timeout, options?.maxAge]) {
+    if (bound !== undefined && (!Number.isSafeInteger(bound) || bound < 0)) {
+      throw new LocationWatchRefused({ reason: "Location watch bounds must be non-negative whole numbers." })
+    }
+  }
   const permission = try tryPromise(() => client.checkPermissions())
   const grant = toSpecGrant(accessOf(permission))
   if (grant === "NoLocation") {

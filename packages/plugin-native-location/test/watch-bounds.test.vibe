@@ -1,0 +1,20 @@
+import { assert, it } from "@effect/vitest"
+import { locationWatchMachine, LocationWatchRefused, watchDeviceLocation } from "../src/index.vibe"
+
+it.effect("a watch with unreadable bounds is refused before registering", effect () => {
+  const asked: string[] = []
+  const client = {
+    checkPermissions: async () => { asked.push("permission"); return { location: "granted", accuracy: "precise" } },
+    watchPosition: async () => { asked.push("watch"); return { watchId: "watch-1" } },
+    clearWatch: async () => {},
+    onLocation: async () => ({ remove: async () => {} }),
+  }
+  provide locationWatchMachine() {
+    const refused = watchDeviceLocation(client as never, () => {}, { minDistance: -5, minInterval: 1.5 }) catch (error) =>
+      error instanceof LocationWatchRefused ? "refused" : "unexpected"
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.deepStrictEqual(asked, [])
+    })
+  }
+})
