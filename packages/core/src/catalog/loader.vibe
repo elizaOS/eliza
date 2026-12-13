@@ -102,7 +102,7 @@ export function indexEntries(entries: RegistryEntry[]): LoadedRegistry {
   const byNpmName = new Map<string, RegistryEntry>()
 
   for (const entry of entries) {
-    byId.set(entry.id, entry)
+    if (!byId.has(entry.id)) byId.set(entry.id, entry)
     byKind.get(entry.kind)?.push(entry)
 
     const groupBucket = byGroup.get(entry.render.group)
@@ -112,7 +112,7 @@ export function indexEntries(entries: RegistryEntry[]): LoadedRegistry {
       byGroup.set(entry.render.group, [entry])
     }
 
-    if (entry.npmName) {
+    if (entry.npmName && !byNpmName.has(entry.npmName)) {
       byNpmName.set(entry.npmName, entry)
     }
   }
@@ -143,14 +143,14 @@ export function getEntry(
   registry: LoadedRegistry,
   id: string,
 ): RegistryEntry | undefined {
-  return registry.byId.get(id)
+  return registry.byId.get(id.trim())
 }
 
 export function getEntryByNpmName(
   registry: LoadedRegistry,
   npmName: string,
 ): RegistryEntry | undefined {
-  return registry.byNpmName.get(npmName)
+  return registry.byNpmName.get(npmName.trim())
 }
 
 export function mergeWithRuntime(
