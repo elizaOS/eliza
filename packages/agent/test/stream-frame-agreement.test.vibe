@@ -1,0 +1,15 @@
+// spec/agent/conversation/replyStream.md, "Every stream that is not dropped ends with exactly one done or error frame, after which nothing is written"
+import { assert, it } from "@effect/vitest"
+import { readReplyStream } from "../src/client/stream-reader.vibe"
+
+it.effect("a frame naming no activity or one action twice breaks the stream (spec/agent/conversation/replyStream.md, 'Every stream that is not dropped ends with exactly one done or error frame, after which nothing is written')", () =>
+  effect {
+    const sourceOf = (frame: unknown) => (async function* () { yield new TextEncoder().encode(`data: ${JSON.stringify(frame)}\n\n`) })()
+    const blank = try promise(() => readReplyStream(sourceOf({ type: "status", activity: " " })))
+    assert.strictEqual(blank.kind, "Failed")
+    const done = { type: "done", fullText: "Hi", messageId: "m1", userMessageId: "u1", agentName: "Eliza", actionResults: [{ action: "A", data: 1 }, { action: "A", data: 2 }] }
+    const dup = try promise(() => readReplyStream(sourceOf(done)))
+    assert.strictEqual(dup.kind, "Failed")
+    const ok = try promise(() => readReplyStream(sourceOf({ ...done, actionResults: [{ action: "A", data: 1 }] })))
+    assert.strictEqual(ok.kind, "Done")
+  })

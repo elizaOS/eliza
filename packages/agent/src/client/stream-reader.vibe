@@ -127,7 +127,11 @@ effect function read(bytes: AsyncIterable<Uint8Array>, hooks: ReplyStreamHooks):
       case "tool": hooks.onTool?.(frame.name, frame.label); break
       case "steps": hooks.onSteps?.(frame.steps); break
       case "reply_ready": hooks.onReady?.(frame.fullText, frame.actionResults); break
-      case "done": ending = done(frame); break
+      case "done": {
+        const actions = frame.actionResults.map((result) => result.action)
+        if (new Set(actions).size !== actions.length) { refused = malformed; break }
+        ending = done(frame); break
+      }
       case "error": ending = { kind: "Failed", code: frame.code, message: frame.message }; break
     }
   }
