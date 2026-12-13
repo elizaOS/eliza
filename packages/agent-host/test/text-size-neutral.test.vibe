@@ -1,0 +1,11 @@
+// spec/agent/deviceActions/operations.md, "A system control changes one volume, the appearance or the text size as the owner asked, and reports only what the phone read back"
+import { assert, it } from "@effect/vitest"
+import { systemFamily } from "../src/device-actions/proposal/families/system.vibe"
+
+it.effect("a text size proposal naming no direction is not described as larger (spec/agent/deviceActions/operations.md, 'A system control changes one volume, the appearance or the text size as the owner asked, and reports only what the phone read back')", () =>
+  effect {
+    const text = systemFamily.proposedText({ type: "system_text_size" } as never, { direct: true } as never)
+    assert.strictEqual(text?.forOwner, "Changing the text size.")
+    const smaller = systemFamily.proposedText({ type: "system_text_size", change: "smaller" } as never, { direct: true } as never)
+    assert.strictEqual(smaller?.forOwner, "Making the text smaller.")
+  })

@@ -71,7 +71,7 @@ function doing(operation: SystemOperation): string {
     case "system_volume": return volumeDoing(operation)
     case "system_appearance": return `Switching the display to ${themeWords[operation.theme]}.`
     case "system_text_size": return operation.percent !== undefined ? `Setting the text size to ${operation.percent}%.`
-      : operation.change === "smaller" ? "Making the text smaller." : "Making the text larger."
+      : operation.change === "smaller" ? "Making the text smaller." : operation.change === "larger" ? "Making the text larger." : "Changing the text size."
   }
 }
 
