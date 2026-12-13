@@ -42,8 +42,22 @@ export const DEFAULT_SMALL_MODEL = "claude-sonnet-5"
 export const DEFAULT_LARGE_MODEL = "claude-opus-4-8"
 export const DEFAULT_BASE_URL = "https://api.anthropic.com/v1"
 
+// Blank-rendering characters (zero-width, Braille blank, NEL, control
+// or format controls) name no model, endpoint or profile: trim() alone
+// lets a setting made only of them through as a model name or base URL,
+// so it reads as unset and the caller falls back to its default. The
+// same characters mixed into a visible value are stripped too, so a
+// control embedded in a model name or endpoint is never sent as part
+// of it. The same set plugin-embeddings and plugin-openai use.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+function stripBlankRendering(value: string | undefined): string {
+  return value === undefined ? "" : value.replace(BLANK_RENDERING, "")
+}
+
 effect function createModelNameEffect(name: string): ModelName!ElizaError {
-  const trimmed = name.trim()
+  const trimmed = stripBlankRendering(name)
   if (trimmed.length === 0) {
     throw new ElizaError("Model name cannot be empty", { code: "ANTHROPIC_INVALID_MODEL_NAME" })
   }
@@ -54,13 +68,14 @@ export const createModelName = thrown(createModelNameEffect)
 
 function envValue(key: string): string | undefined {
   const raw = processEnv()[key]
-  return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : undefined
+  const cleaned = typeof raw === "string" ? stripBlankRendering(raw) : ""
+  return cleaned.length > 0 ? cleaned : undefined
 }
 
 function getRawSetting(runtime: IAgentRuntime, key: string): string | undefined {
   const runtimeValue = runtime.getSetting(key)
-  if (typeof runtimeValue === "string" && runtimeValue.trim().length > 0) {
-    return runtimeValue.trim()
+  if (typeof runtimeValue === "string" && stripBlankRendering(runtimeValue).length > 0) {
+    return stripBlankRendering(runtimeValue)
   }
   if (typeof runtimeValue === "number" && Number.isFinite(runtimeValue)) {
     return String(runtimeValue)
@@ -85,7 +100,7 @@ export function anthropicApiKeyFrom(text: string): AnthropicApiKey | undefined {
 }
 
 export function resolveAnthropicBaseURL(readSetting: EndpointSettingReader): string {
-  return readSetting("ANTHROPIC_BASE_URL")?.trim() || DEFAULT_BASE_URL
+  return stripBlankRendering(readSetting("ANTHROPIC_BASE_URL")) || DEFAULT_BASE_URL
 }
 
 export function getBaseURL(runtime: IAgentRuntime): string {
@@ -173,8 +188,8 @@ export function getImageModel(runtime: IAgentRuntime): ModelName {
 
 export function resolveRequestedModelName(params: GenerateTextParams, fallback: ModelName): ModelName {
   const requested = params.model
-  return typeof requested === "string" && requested.trim().length > 0
-    ? (requested.trim() as ModelName)
+  return typeof requested === "string" && stripBlankRendering(requested).length > 0
+    ? (stripBlankRendering(requested) as ModelName)
     : fallback
 }
 

@@ -21,7 +21,9 @@ import {
 import { assert, describe, it } from "@effect/vitest"
 import {
   getAnthropicModelOutputLimit,
+  getSmallModel,
   isTemperatureLockedModel,
+  resolveAnthropicBaseURL,
   supportsExtendedEffort,
 } from "../src/config.vibe"
 import {
@@ -224,6 +226,26 @@ function makeRuntime(
   runtime.reportError = () => undefined
   return runtime
 }
+
+it('reads a blank-rendering Anthropic model or endpoint setting as unset (spec/anthropic/index.md, "Story: Ask an Anthropic model for a complete response")', () => {
+  // A base URL or model setting of only blank-rendering characters names
+  // no endpoint or model: it reads as unset instead of being sent as-is,
+  // and blank-rendering characters mixed into a URL are stripped.
+  for (const blank of ["\u200b", "\u2800", "\u0085", "\u0007", "\uFFF9", "\u{13430}"]) {
+    assert.strictEqual(
+      resolveAnthropicBaseURL((k) => ({ ANTHROPIC_BASE_URL: blank }[k])),
+      "https://api.anthropic.com/v1",
+    )
+    assert.strictEqual(
+      getSmallModel(makeRuntime("https://api.anthropic.com/v1", { ANTHROPIC_SMALL_MODEL: blank })),
+      "claude-sonnet-5",
+    )
+  }
+  assert.strictEqual(
+    resolveAnthropicBaseURL((k) => ({ ANTHROPIC_BASE_URL: "https://proxy.example.com\u0007/v1\u200b" }[k])),
+    "https://proxy.example.com/v1",
+  )
+})
 
 function makeFakeSdkSchema(schema: Record<string, unknown>, validate?: (value: unknown) => unknown) {
   const obj: Record<string | symbol, unknown> = {
