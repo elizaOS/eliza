@@ -28,21 +28,22 @@ export function getSetting(
     : resolveSetting(runtime, key, { defaultValue })
 }
 
+export function positiveIntegerSettingValue(value: string | undefined, defaultValue: number): number | undefined {
+  const trimmed = value?.trim()
+  if (trimmed === undefined || !/[\p{L}\p{N}]/u.test(trimmed)) return defaultValue
+  if (!DECIMAL_INTEGER_PATTERN.test(trimmed)) return undefined
+  const parsed = Number.parseInt(trimmed, 10)
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined
+}
+
 export effect function readPositiveIntegerSetting(
   runtime: IAgentRuntime,
   key: string,
   defaultValue: number,
 ): number!EmbeddingProviderFailed {
   const value = getSetting(runtime, key)
-  const trimmed = value?.trim()
-  if (trimmed === undefined || !/[\p{L}\p{N}]/u.test(trimmed)) {
-    return defaultValue
-  }
-  if (!DECIMAL_INTEGER_PATTERN.test(trimmed)) {
-    throw providerFailure({ reason: `Setting '${key}' must be a valid integer, got: ${value}` })
-  }
-  const parsed = Number.parseInt(trimmed, 10)
-  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+  const parsed = positiveIntegerSettingValue(value, defaultValue)
+  if (parsed === undefined) {
     throw providerFailure({ reason: `Setting '${key}' must be a valid integer, got: ${value}` })
   }
   return parsed
