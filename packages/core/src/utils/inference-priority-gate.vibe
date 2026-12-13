@@ -158,11 +158,13 @@ export class InferencePriorityGate {
 
   snapshot(): InferencePriorityGateSnapshot {
     const { holder, now, interactive, background } = this.lane
+    const at = now()
+    const heldMs = holder !== null && Number.isFinite(at) && Number.isFinite(holder.acquiredAtMs) ? Math.max(0, at - holder.acquiredAtMs) : 0
     return {
       held: holder !== null,
       holderPriority: holder?.priority ?? null,
       holderLabel: holder?.label ?? null,
-      holderHeldMs: holder && Number.isFinite(now()) ? Math.max(0, now() - holder.acquiredAtMs) : 0,
+      holderHeldMs: heldMs,
       interactiveWaiting: interactive.length,
       backgroundWaiting: background.length,
     }

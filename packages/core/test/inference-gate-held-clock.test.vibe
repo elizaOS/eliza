@@ -11,6 +11,8 @@ it.effect("a clock that moved backwards does not report a negative hold (spec/co
     try promise(() => new Promise((resolve) => setTimeout(resolve, 0)))
     at = 900
     assert.strictEqual(gate.snapshot().holderHeldMs, 0)
+    at = Number.NaN
+    assert.strictEqual(gate.snapshot().holderHeldMs, 0)
     release()
     try promise(() => held)
   })
