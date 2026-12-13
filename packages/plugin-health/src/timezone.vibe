@@ -114,7 +114,7 @@ function localMidnightUtcMs(year: number, month: number, day: number, timeZone: 
 }
 
 export function isValidTimeZone(timeZone: string): boolean {
-  return validZone(timeZone)
+  return validZone(timeZone.trim())
 }
 
 export function localDayOfInstant(instantMs: number, timeZone: string): string | undefined {
@@ -125,11 +125,13 @@ export function localDayOfInstant(instantMs: number, timeZone: string): string |
 
 export function localDayWindow(day: string, timeZone: string): HealthWindow | undefined {
   const parsed = parseCivilDay(day)
-  if (parsed === undefined || !validZone(timeZone)) return undefined
-  const start = localMidnightUtcMs(parsed.year, parsed.month, parsed.day, timeZone)
+  const zone = timeZone.trim()
+  if (parsed === undefined || !validZone(zone)) return undefined
+  const start = localMidnightUtcMs(parsed.year, parsed.month, parsed.day, zone)
   const following = nextCivilDay(parsed.year, parsed.month, parsed.day)
-  const end = localMidnightUtcMs(following.year, following.month, following.day, timeZone)
-  if (start === undefined || end === undefined) return undefined
+  const end = localMidnightUtcMs(following.year, following.month, following.day, zone)
+  if (start === undefined || end === undefined || end <= start) return undefined
+  if (localDayOfInstant(start, zone) !== day.trim()) return undefined
   const window: HealthWindow = { fromMs: start, untilMs: end }
   return validHealthWindow(window) ? window : undefined
 }

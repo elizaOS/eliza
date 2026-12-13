@@ -1,0 +1,11 @@
+// spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"
+import { assert, it } from "@effect/vitest"
+import { isValidTimeZone, localDayWindow } from "../src/timezone.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(localDayWindow("2011-12-30", "Pacific/Apia"), undefined)
+    assert.strictEqual(localDayWindow("2011-12-29", "Pacific/Apia") !== undefined, true)
+    assert.strictEqual(isValidTimeZone(" America/New_York "), true)
+  })
+})
