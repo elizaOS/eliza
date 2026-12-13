@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { isoEpochDay } from "../src/dates.vibe"
+
+it.effect("an offset no time zone has reads as an unreadable day", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(isoEpochDay("2026-12-13T10:00:00+14:01"), -2)
+    assert.strictEqual(isoEpochDay("2026-12-13T10:00:00-12:01"), -2)
+    assert.notStrictEqual(isoEpochDay("2026-12-13T10:00:00+14:00"), -2)
+    assert.notStrictEqual(isoEpochDay("2026-12-13T10:00:00-12:00"), -2)
+    assert.strictEqual(isoEpochDay("2026-12-13T10:00:00+07:60"), -2)
+  })
+})
