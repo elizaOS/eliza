@@ -1,0 +1,23 @@
+import { assert, it } from "@effect/vitest"
+import { ActionJournalRefused, nativeActionJournalMachine, reserveJournalEntry } from "../src/index.vibe"
+
+it.effect("a reserve reply naming another entry is refused, the named reply reserves", effect () => {
+  const held = { ownerScope: "owner-1", proposalId: "prop-42", operationId: "op-42", operationHash: "sha256:op42", recordDigest: "sha256:rec42" }
+  let scope = "other-owner"
+  const client = {
+    reserve: async (input: { scope: string; proposalId: string; operationId: string; operationHash: string; record: Record<string, unknown> }) => ({
+      created: true,
+      entry: { phase: "reserved", scope, proposalId: input.proposalId, operationId: input.operationId, operationHash: input.operationHash, record: input.record, createdAt: 1 },
+    }),
+  }
+  provide nativeActionJournalMachine() {
+    const refused = reserveJournalEntry(held, client as never) catch (error) =>
+      error instanceof ActionJournalRefused ? "refused" : "unexpected"
+    scope = "owner-1"
+    const reserved = try reserveJournalEntry(held, client as never)
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.strictEqual(reserved.tag, "Reserved")
+    })
+  }
+})

@@ -44,13 +44,20 @@ export effect function reserveJournalEntry(
     })
   }
   if (client !== undefined) {
-    try tryPromise(() => client.reserve({
+    const reply = try tryPromise(() => client.reserve({
       scope: held.ownerScope,
       proposalId: held.proposalId,
       operationId: held.operationId,
       operationHash: held.operationHash,
       record,
     }))
+    const entry = reply.entry
+    if (entry.scope !== held.ownerScope || entry.proposalId !== held.proposalId ||
+        entry.operationId !== held.operationId || entry.operationHash !== held.operationHash) {
+      throw new ActionJournalRefused({
+        reason: `Durable reserve reply names a different entry than proposal "${held.proposalId}" in scope "${held.ownerScope}".`,
+      })
+    }
   }
   return next
 }
