@@ -1,0 +1,11 @@
+// spec/os/android/secureStore.md, "A write is acknowledged only after it reads back exactly, and a removal only after every file of the slot is gone"
+import { assert, it } from "@effect/vitest"
+import { secureStoreOutcomeProblem } from "../../src/bridges/secure-store.vibe"
+
+it("a set answered Removed and a removal answered Written are refused and matching outcomes stand (spec/os/android/secureStore.md, 'A write is acknowledged only after it reads back exactly, and a removal only after every file of the slot is gone')", () => {
+    assert.strictEqual(secureStoreOutcomeProblem("Written", { ok: true, outcome: "Written" }), undefined)
+    assert.strictEqual(secureStoreOutcomeProblem("Removed", { ok: true, outcome: "Removed" }), undefined)
+    assert.isTrue(secureStoreOutcomeProblem("Written", { ok: true, outcome: "Removed" }) !== undefined)
+    assert.isTrue(secureStoreOutcomeProblem("Removed", { ok: true, outcome: "Written" }) !== undefined)
+    assert.strictEqual(secureStoreOutcomeProblem("Written", { ok: false, outcome: "Conflict" }), undefined)
+})
