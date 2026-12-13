@@ -57,8 +57,8 @@ function listed(text: string): string[] {
 export function allowedRecipients(setting: Setting): readonly string[] {
   const seen = new Set<string>()
   return listed(setting("WALLET_TRANSFER_RECIPIENTS")).filter((entry) => {
-    const key = entry.toLowerCase()
-    if (seen.has(key) || entry.replace(/[\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}]/gu, "") === "") return false
+    const key = /^0x/i.test(entry) ? entry.toLowerCase() : entry
+    if (seen.has(key) || entry.replace(/[\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}]/gu, "") !== entry) return false
     seen.add(key)
     return true
   })

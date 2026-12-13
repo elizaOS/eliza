@@ -3,8 +3,8 @@ import { assert, it } from "@effect/vitest"
 import { allowedRecipients } from "../src/networks.vibe"
 
 it.effect("regression", effect () => {
-  const setting = (key: string) => key === "WALLET_TRANSFER_RECIPIENTS" ? "0xABC, 0xabc, \u200b, 0xDEF" : ""
   try Effect.try(() => {
-    assert.deepStrictEqual(allowedRecipients(setting), ["0xABC", "0xDEF"])
+    const setting = (key: string) => key === "WALLET_TRANSFER_RECIPIENTS" ? "0xABC, 0xabc, AbC123, aBc123, 0xAB\u200bC, \u200b" : ""
+    assert.deepStrictEqual(allowedRecipients(setting), ["0xABC", "AbC123", "aBc123"])
   })
 })
