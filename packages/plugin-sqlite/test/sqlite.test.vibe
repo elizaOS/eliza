@@ -2,9 +2,19 @@
 import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { ChannelType, type UUID } from "@elizaos/core"
-import { fenceSqliteLease, openSqlite, openSqliteAdapter, sqlitePlugin } from "../src/index.vibe"
+import { fenceSqliteLease, openSqlite, openSqliteAdapter, SqliteDatabaseAdapter, sqlitePlugin } from "../src/index.vibe"
+
+module node {
+  import { DatabaseSync } from "node:sqlite"
+  export function openSharedMemoryDb() {
+    return new DatabaseSync(":memory:")
+  }
+}
+
+import { openSharedMemoryDb } from node
 
 const AGENT_A = "00000000-0000-0000-0000-000000000001" as UUID
+const AGENT_B = "00000000-0000-0000-0000-000000000002" as UUID
 const WORLD_1 = "00000000-0000-0000-0000-000000000010" as UUID
 const ROOM_1 = "00000000-0000-0000-0000-000000000020" as UUID
 const ENTITY_1 = "00000000-0000-0000-0000-000000000030" as UUID
@@ -13,6 +23,10 @@ const COMP_1 = "00000000-0000-0000-0000-000000000040" as UUID
 const MEM_1 = "00000000-0000-0000-0000-000000000050" as UUID
 const MEM_2 = "00000000-0000-0000-0000-000000000051" as UUID
 const TASK_1 = "00000000-0000-0000-0000-000000000060" as UUID
+const ENT_11 = "00000000-0000-0000-0000-00000000003a" as UUID
+const ENT_12 = "00000000-0000-0000-0000-00000000003b" as UUID
+const COMP_9 = "00000000-0000-0000-0000-000000000048" as UUID
+const COMP_10 = "00000000-0000-0000-0000-000000000049" as UUID
 
 effect function tempDbPath(fileName: string) {
   const fs = try FileSystem.FileSystem
@@ -163,4 +177,47 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
       }), orDie(tryPromise(() => reopened.close())))
     })
   }
+})
+
+it.effect(`Reading components by id stays inside the owning agent (spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions")`, effect () => {
+  try tryPromise(async () => {
+    const db = openSharedMemoryDb()
+    try {
+      const adapterA = new SqliteDatabaseAdapter(db, AGENT_A)
+      const adapterB = new SqliteDatabaseAdapter(db, AGENT_B)
+      await adapterA.createEntities([
+        { id: ENT_11, agentId: AGENT_A, names: ["Ada Lovelace"] },
+      ])
+      await adapterB.createEntities([
+        { id: ENT_12, agentId: AGENT_B, names: ["Grace Hopper"] },
+      ])
+      await adapterA.createComponents([{
+        id: COMP_9,
+        entityId: ENT_11,
+        agentId: AGENT_A,
+        roomId: ROOM_1,
+        worldId: WORLD_1,
+        sourceEntityId: ENT_11,
+        type: "profile",
+        createdAt: 1000,
+        data: { visits: 1 },
+      }])
+      await adapterB.createComponents([{
+        id: COMP_10,
+        entityId: ENT_12,
+        agentId: AGENT_B,
+        roomId: ROOM_1,
+        worldId: WORLD_1,
+        sourceEntityId: ENT_12,
+        type: "profile",
+        createdAt: 1000,
+        data: { visits: 2 },
+      }])
+      assert.deepStrictEqual((await adapterA.getComponentsByIds([COMP_10])).map((comp) => comp.id), [])
+      assert.deepStrictEqual((await adapterA.getComponentsByIds([COMP_9, COMP_10])).map((comp) => comp.id), [COMP_9])
+      assert.deepStrictEqual((await adapterB.getComponentsByIds([COMP_10])).map((comp) => comp.id), [COMP_10])
+    } finally {
+      db.close()
+    }
+  })
 })
