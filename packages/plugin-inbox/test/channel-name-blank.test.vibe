@@ -6,5 +6,6 @@ it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(resolveChannelName("discord", "\u200b", "Ana"), "Ana (discord)")
     assert.strictEqual(resolveChannelName("discord", " general "), "general")
+    assert.strictEqual(resolveChannelName("discord", "🎉", "Ana"), "🎉")
   })
 })
