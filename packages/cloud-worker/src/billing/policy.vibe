@@ -31,16 +31,21 @@ effect function heldGrants(tx: Tx, organizationId: string): (HeldGrant[] | undef
     [organizationId]
   )
   const grants: HeldGrant[] = []
+  const seen = new Set<string>()
   for (const row of rows) {
     const planKey = parsePlanKey(row.plan_key)
     const grantId = toText(row.id)
-    if (planKey === undefined || grantId === undefined) return undefined
+    if (planKey === undefined || grantId === undefined || grantId.trim() === "" || seen.has(grantId)) return undefined
+    seen.add(grantId)
+    const startsAt = toInt(row.effective_from)
+    const endsAt = row.effective_until === null ? undefined : toInt(row.effective_until)
+    if (!Number.isSafeInteger(startsAt) || (endsAt !== undefined && (!Number.isSafeInteger(endsAt) || endsAt <= startsAt))) return undefined
     grants.push({
       planKey,
       sponsoredInference: row.sponsored_inference === true,
       grant: {
-        grantId, organizationId, idempotencyKey: toText(row.idempotency_key) ?? "", startsAt: toInt(row.effective_from),
-        ends: row.effective_until === null ? { tag: "NeverEnds" } : { tag: "EndsAt", endsAtMs: toInt(row.effective_until) },
+        grantId, organizationId, idempotencyKey: toText(row.idempotency_key) ?? "", startsAt,
+        ends: endsAt === undefined ? { tag: "NeverEnds" } : { tag: "EndsAt", endsAtMs: endsAt },
         standing: { tag: "InForce" }
       }
     })

@@ -1,0 +1,7 @@
+// spec/cloud/billing/entitlements.md, "Story: Read my plan without substituting another account or source"
+import { assert, it } from "@effect/vitest"
+import { planSummary } from "../src/billing/policy.vibe"
+
+it("the policy module reads a plan summary only from a coherent policy (spec/cloud/billing/entitlements.md, 'Story: Read my plan without substituting another account or source')", () => {
+    assert.deepStrictEqual(planSummary({ planKey: "Free", source: "FromFree", ends: { tag: "PlanNeverEnds" } } as never), { key: "free", source: "free", effectiveUntil: null })
+})
