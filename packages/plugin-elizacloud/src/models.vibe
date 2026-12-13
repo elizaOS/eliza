@@ -138,6 +138,15 @@ function buildChatMessages(params: GenerateTextParams): CloudChatMessage[] {
   return messages
 }
 
+export function normalizeCloudResponseFormat(
+  responseFormat: GenerateTextParams["responseFormat"],
+): "json_object" | "text" | undefined {
+  const format = (typeof responseFormat === "string" ? responseFormat : responseFormat?.type)
+    ?.trim()
+    .toLowerCase()
+  return format === "json_object" || format === "text" ? format : undefined
+}
+
 effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, params: GenerateTextParams): string!CloudModelFailed {
   const access = try requireCloudAccess(runtime)
   const [firstMessage, ...restMessages] = buildChatMessages(params)
@@ -146,7 +155,7 @@ effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, param
   }
   const client = createElizaCloudClient(access.origin, access.key, access.fetchFn)
   const [firstStop, ...restStop] = params.stopSequences ?? []
-  const format = typeof params.responseFormat === "string" ? params.responseFormat : params.responseFormat?.type
+  const format = normalizeCloudResponseFormat(params.responseFormat)
   const request: ChatRequest = {
     model: params.model !== undefined && params.model.trim() !== "" ? params.model.trim() : modelId,
     messages: [firstMessage, ...restMessages],
