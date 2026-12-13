@@ -1,0 +1,11 @@
+// spec/x/index.md, "Story: Read recent X direct messages without replaying old messages on first connection"
+import { assert, it } from "@effect/vitest"
+import { shouldEnableX } from "../src/parity.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(shouldEnableX({ config: { connectors: { x: { enabled: "false" } } } } as never), false)
+    assert.strictEqual(shouldEnableX({ config: { connectors: { x: { enabled: 0 } } } } as never), false)
+    assert.strictEqual(shouldEnableX({ config: { connectors: { x: { enabled: true } } } } as never), true)
+  })
+})
