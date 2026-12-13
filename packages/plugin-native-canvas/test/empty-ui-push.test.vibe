@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { CanvasOperationRefused, pushCanvasUi, type CanvasFrame } from "../src/index.vibe"
+
+it.effect("an empty canvas UI push is refused before the device is asked", effect () => {
+  const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+  const sent: string[] = []
+  const port = { a2uiPush: async () => { sent.push("push") } }
+  const refused = pushCanvasUi({ frame, canvasId: "drawing", options: { messages: [], jsonl: "  " } }, port as never) catch (error) =>
+    error instanceof CanvasOperationRefused ? "refused" : "unexpected"
+  try pushCanvasUi({ frame, canvasId: "drawing", options: { jsonl: "{\"type\":\"text\"}" } }, port as never)
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.deepStrictEqual(sent, ["push"])
+  })
+})

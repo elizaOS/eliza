@@ -113,7 +113,8 @@ export effect function snapshotCanvas(input: { frame: CanvasFrame; canvasId: str
 
 export effect function pushCanvasUi(input: { frame: CanvasFrame; canvasId: string; options: A2UIPushOptions }, port: CanvasPlugin = Canvas) {
   const { frame, canvasId, options } = input
-  if (!hasValidFrameDimensions(frame) || !mayUseCanvas(frame, canvasId, "PushCanvasUi", true)) {
+  const carries = (options.messages?.length ?? 0) > 0 || (options.jsonl?.trim() ?? "") !== "" || options.payload !== undefined
+  if (!carries || !hasValidFrameDimensions(frame) || !mayUseCanvas(frame, canvasId, "PushCanvasUi", true)) {
     throw new CanvasOperationRefused({ canvasId, operation: "PushCanvasUi" })
   }
   try nativeCall("ElizaCanvas", "a2uiPush", () => port.a2uiPush(options))
