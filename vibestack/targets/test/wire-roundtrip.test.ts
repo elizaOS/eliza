@@ -12,14 +12,13 @@ import { rustCrateName } from "../../gen/rust.ts";
 import type { Json } from "../../gen/types.ts";
 import { readSpecs, type Spec } from "../../parse.ts";
 import * as helpers from "./_helpers.ts";
+import { emitAndPrepareRustRoot, emitAndRunPythonScript } from "./_wire.ts";
 
 const temps = helpers.createTempTracker();
 const makeTempDir = temps.makeTempDir;
 const canonicalJson = helpers.canonicalWireJson;
 const {
   compileSpecsWithQuint,
-  emitAndPrepareRustRoot,
-  emitAndRunPythonScript,
   loadGeneratedTsModule,
   runCargoTestWithFallback,
 } = helpers;

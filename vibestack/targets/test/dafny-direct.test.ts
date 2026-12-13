@@ -10,7 +10,7 @@ import { escapeDafny } from "../../gen/dafny.ts";
 import { mutateSpec } from "../../mutate.ts";
 import { located, readSpecs } from "../../parse.ts";
 import { check } from "../../pipeline.ts";
-import { pendingContracts, reviewedLock } from "../../review.ts";
+import { moved, pendingContracts, reviewedLock } from "../../review.ts";
 import { findDafny, onPath } from "../../run.ts";
 import { fileDigest, readSrc } from "../../util.ts";
 import { createBatchAuditor, LIB_FILE, prove, referencedImports } from "../../prove.ts";
@@ -131,8 +131,18 @@ for x in values:
             if y <= z:
                 assert proof.Py1(x, y, z) == limits.clamp(x, y, z)
 `], { cwd: root });
-    expect(pendingContracts(root)[0]?.lines).toContain("residue: #@ ensures x == (x // y) * y + result");
-    const lock = reviewedLock(root, [], readSrc(root), { version: 1, specs: {}, contracts: {}, unproved: {} });
+    const pending = pendingContracts(root);
+    expect(moved(pending).join("\n")).toContain("its #@ lines");
+    expect(pending[0]?.lines).toContain("residue: #@ ensures x == (x // y) * y + result");
+    const original = readSrc(root);
+    const lock = reviewedLock(root, [], original, { version: 1, specs: {}, contracts: {}, unproved: {} });
+    fs.writeFileSync(file, source.replaceAll("#@", "# @"));
+    fileDigest(file);
+    const formatted = readSrc(root);
+    expect(pendingContracts(root, formatted, lock)).toEqual([]);
+    expect(formatted.find((src) => src.python)?.python).toEqual(original.find((src) => src.python)?.python);
+    fs.writeFileSync(file, "# @dataclass\nclass Unchecked: pass\n");
+    expect(readSrc(root).some((src) => src.python)).toBe(false);
     fs.writeFileSync(file, source.replace("return hi", "return hi + 1"));
     expect(pendingContracts(root, readSrc(root), lock)).toEqual([]);
     const wrong = await run();

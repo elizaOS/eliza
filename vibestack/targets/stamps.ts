@@ -93,20 +93,25 @@ const KOTLIN_SKIP = new Set([".gradle", "build", ".git", "node_modules"]);
 const RUST_ENV = [
   "VIBESTACK_OFFLINE", "CARGO_NET_OFFLINE", "CARGO_BUILD_TARGET", "CARGO_ENCODED_RUSTFLAGS", "RUSTFLAGS", "RUSTUP_TOOLCHAIN", "RUSTUP_HOME",
   "RUSTC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "RUSTDOCFLAGS", "KANI_HOME", "CARGO_HOME",
-  "CARGO_BUILD_RUSTFLAGS", "CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS", "CARGO_PROFILE_DEV_OVERFLOW_CHECKS",
+  "CARGO_BUILD_RUSTFLAGS", "CARGO_BUILD_RUSTC", "CARGO_BUILD_RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
+  "CARGO_ENCODED_RUSTDOCFLAGS", "RUSTDOC", "RUSTC_BOOTSTRAP",
 ];
 const PYTHON_ENV = [
   "PYENV_VERSION", "PYTHONPATH", "PYTHONHOME", "PYTHONOPTIMIZE", "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT", "UV_PYTHON",
   "PYTHONHASHSEED", "PYTHONNOUSERSITE", "MYPYPATH", "RUFF_CONFIG",
 ];
 
+export function pageEnvironment(): string {
+  const keys = ["VIBESTACK_EXPLORE_DEV", ...Object.keys(process.env).filter((key) => key.startsWith("VITE_")).sort()];
+  return createHash("sha256").update(JSON.stringify(keys.map((key) => [key, process.env[key]]))).digest("hex");
+}
+
 export function targetEnvironment(lang: TargetLang, tests = true): string {
   const keys = lang === "rust" || lang === "solana"
-    ? [...RUST_ENV, ...(tests ? [
-      "CARGO_PROFILE_TEST_OVERFLOW_CHECKS", "NEXTEST_PROFILE", "NEXTEST_RETRIES", "NEXTEST_FLAKY_RESULT", "NEXTEST_NO_TESTS",
-      "NEXTEST_USER_CONFIG_FILE", "NEXTEST_TEST_THREADS", "NEXTEST_MESSAGE_FORMAT", "NEXTEST_MESSAGE_FORMAT_VERSION",
-      ...Object.keys(process.env).filter((key) => /^(?:PROPTEST|RUST_TEST)_/.test(key)).sort(),
-    ] : [])]
+    ? [...RUST_ENV, ...Object.keys(process.env).filter((key) =>
+      /^CARGO_TARGET_\w+_(?:LINKER|RUNNER|RUSTFLAGS|RUSTDOCFLAGS)$/.test(key)
+      || (/^CARGO_PROFILE_/.test(key) && (tests || !key.startsWith("CARGO_PROFILE_TEST_")))
+      || (tests && /^(?:NEXTEST|PROPTEST|RUST_TEST)_/.test(key))).sort()]
     : lang === "python"
       ? [...PYTHON_ENV, ...(tests ? ["PYTEST_ADDOPTS", "HYPOTHESIS_PROFILE", "PYTEST_PLUGINS", "PYTEST_DISABLE_PLUGIN_AUTOLOAD"] : [])]
       : [];
@@ -149,6 +154,7 @@ function walkMatchingFiles(
   skipDirs: ReadonlySet<string>,
   matchFile: (name: string) => boolean,
   skipHiddenDirs = false,
+  links?: string[],
 ): string[] {
   const collected: string[] = [];
   const visit = (dir: string) => {
@@ -165,6 +171,8 @@ function walkMatchingFiles(
         visit(path.join(dir, item.name));
       } else if (item.isFile() && matchFile(item.name)) {
         collected.push(path.join(dir, item.name));
+      } else if (item.isSymbolicLink() && links && !skipDirs.has(item.name) && !(skipHiddenDirs && item.name.startsWith(".") && !matchFile(item.name))) {
+        links.push(path.join(dir, item.name));
       }
     }
   };
@@ -178,8 +186,13 @@ function stampPaths(
   clock?: { maxCtimeMs: number },
   genPrefixes?: readonly string[],
   bins?: readonly { readonly name: string; readonly path: string | undefined }[],
+  links?: readonly string[],
 ): [string, string][] {
   const out: [string, string][] = [];
+  for (const file of links ?? []) {
+    const stat = fs.lstatSync(file, { bigint: true, throwIfNoEntry: false });
+    if (stat) out.push([`link:${path.relative(root, file).replaceAll(path.sep, "/")}`, formatStamp(stat)]);
+  }
   for (const file of files) {
     try {
       const stat = fs.statSync(file, { bigint: true });
@@ -262,9 +275,10 @@ export function collectTargetFastStamps(
   switch (lang) {
     case "rust": {
       const extraDirs = [path.join(process.env.CARGO_HOME || path.join(home, ".cargo"), "bin"), path.join(home, ".local", "bin")];
-      const walked = walkMatchingFiles(ownerDir, RUST_SKIP, (n) => n.endsWith(".rs") || RUST_CONFIG_FILES.has(n));
+      const links: string[] = [];
+      const walked = walkMatchingFiles(ownerDir, RUST_SKIP, (n) => n.endsWith(".rs") || RUST_CONFIG_FILES.has(n), false, links);
       const files = [...new Set([...walked, ...rustSettingsFiles(ownerDir, true)])].sort((a, b) => a.localeCompare(b));
-      return stampPaths(root, files, clock, [genPrefix], RUST_BINS.map((name) => ({ name, path: locateExecutable(name, extraDirs) })));
+      return stampPaths(root, files, clock, [genPrefix], RUST_BINS.map((name) => ({ name, path: locateExecutable(name, extraDirs) })), links);
     }
     case "python": {
       const venvBin = path.join(ownerDir, ".venv", process.platform === "win32" ? "Scripts" : "bin");
@@ -275,9 +289,10 @@ export function collectTargetFastStamps(
         path.join(ownerDir, ".venv", "pyvenv.cfg"),
         path.join(root, ".venv", "pyvenv.cfg"),
       ].filter((f) => fs.existsSync(f));
-      const walked = walkMatchingFiles(ownerDir, PYTHON_SKIP, isPythonInput, true);
+      const links: string[] = [];
+      const walked = walkMatchingFiles(ownerDir, PYTHON_SKIP, isPythonInput, true, links);
       const unique = [...new Set([...rootFiles, ...walked])].sort((a, b) => a.localeCompare(b));
-      return stampPaths(root, unique, clock, [genPrefix], PYTHON_BINS.map((name) => ({ name, path: locateExecutable(name, extraDirs, true) })));
+      return stampPaths(root, unique, clock, [genPrefix], PYTHON_BINS.map((name) => ({ name, path: locateExecutable(name, extraDirs, true) })), links);
     }
     case "solidity": {
       const extraDirs = [

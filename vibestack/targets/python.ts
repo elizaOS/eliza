@@ -6,7 +6,7 @@ import { entry, recall, store, withTestsTools } from "../cache.ts";
 import { cacheDirectory, isRecord } from "../config.ts";
 import { emitPythonOwner } from "../gen/python.ts";
 import { lintPolyglotOwner } from "../lint-polyglot.ts";
-import { pythonContract } from "../python-contracts.ts";
+import { hasPythonDirective, pythonContract } from "../python-contracts.ts";
 import { exec, formatStamp, onPath, writeWhole } from "../run.ts";
 import { parseJunitXml } from "../testing/junit.ts";
 import type { TestProfile } from "../testing/profile.ts";
@@ -55,33 +55,42 @@ function wireJson(value: unknown): string {
   return JSON.stringify(value, (_k, v) => (typeof v === "bigint" ? v.toString() : v));
 }
 
-function walkPythonFiles(dir: string, relBase: string, out: string[]): void {
+interface PythonFiles {
+  files: string[];
+  cacheable: boolean;
+}
+
+function walkPythonFiles(dir: string, relBase: string, out: PythonFiles): void {
   let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
   } catch {
+    out.cacheable = false;
     return;
   }
   entries.sort((a, b) => a.name.localeCompare(b.name));
   for (const item of entries) {
+    if (PY_IGNORE_SET.has(item.name)) continue;
+    const rel = relBase ? `${relBase}/${item.name}` : item.name;
     if (item.isDirectory()) {
-      if (PY_IGNORE_SET.has(item.name) || item.name.startsWith(".")) continue;
-      walkPythonFiles(path.join(dir, item.name), relBase ? `${relBase}/${item.name}` : item.name, out);
-    } else if (item.isFile()) {
-      const rel = relBase ? `${relBase}/${item.name}` : item.name;
-      if (isPythonInput(item.name)) out.push(rel);
-    }
+      if (!item.name.startsWith(".")) walkPythonFiles(path.join(dir, item.name), rel, out);
+    } else if (item.isSymbolicLink()) {
+      const target = fs.statSync(path.join(dir, item.name), { throwIfNoEntry: false });
+      if (isPythonInput(item.name) || target?.isDirectory()) out.cacheable = false;
+      if (isPythonInput(item.name) && target?.isFile()) out.files.push(rel);
+    } else if (item.isFile() && isPythonInput(item.name)) out.files.push(rel);
   }
 }
 
-function collectOwnerFiles(ownerDir: string, root?: string): string[] {
+function collectOwnerFiles(ownerDir: string, root?: string): PythonFiles {
   const files: string[] = [];
   if (root) files.push(...inheritedPytestFiles(root, ownerDir).map((file) => path.relative(ownerDir, file).replaceAll(path.sep, "/")));
   for (const name of [...PY_MANIFESTS, ...PY_LOCKFILES, ...PY_CONFIG_FILES]) {
     if (fs.existsSync(path.join(ownerDir, name))) files.push(name);
   }
-  walkPythonFiles(ownerDir, "", files);
-  return [...new Set(files)].sort();
+  const out = { files, cacheable: !fs.lstatSync(ownerDir, { throwIfNoEntry: false })?.isSymbolicLink() };
+  walkPythonFiles(ownerDir, "", out);
+  return { files: [...new Set(files)].sort(), cacheable: out.cacheable };
 }
 
 function isPythonTestFile(relPosixPath: string): boolean {
@@ -93,15 +102,17 @@ function isPythonDriverOrExploreFile(relPosixPath: string): boolean {
   return /(?:^|\/)(?:tests?\/drivers\/|driver_[^/]+\.py$)/.test(relPosixPath) || /^tests?\/bombadil\./.test(relPosixPath);
 }
 
-function computePythonFingerprint(ownerDir: string, kind: "types" | "tests" | "driver", mode: string, knownFiles?: string[]): string | undefined {
+function computePythonFingerprint(ownerDir: string, kind: "types" | "tests" | "driver", mode: string, knownFiles?: PythonFiles): string | undefined {
   if (!fs.existsSync(ownerDir)) return undefined;
-  let files = knownFiles ?? collectOwnerFiles(ownerDir);
+  const inputs = knownFiles ?? collectOwnerFiles(ownerDir);
+  if (!inputs.cacheable) return undefined;
+  let files = inputs.files;
   if (kind === "driver") {
     files = files.filter((rel) => !isPythonTestFile(rel));
   } else if (kind === "tests") {
     files = files.filter((rel) => !isPythonDriverOrExploreFile(rel));
   }
-  const parts = [`python-inputs-v5:${kind}:${mode}`, targetEnvironment("python", kind === "tests")];
+  const parts = [`python-inputs-v6:${kind}:${mode}`, targetEnvironment("python", kind === "tests")];
   for (const rel of files) {
     const abs = path.join(ownerDir, rel);
     parts.push(`${rel}:${fileDigestIfExists(abs)}`);
@@ -111,7 +122,7 @@ function computePythonFingerprint(ownerDir: string, kind: "types" | "tests" | "d
 
 function collectPythonStamps(root: string, ownerDir: string, clock?: { maxCtimeMs: number }): readonly [string, string][] {
   const out: [string, string][] = [];
-  for (const rel of collectOwnerFiles(ownerDir, root)) {
+  for (const rel of collectOwnerFiles(ownerDir, root).files) {
     const abs = path.join(ownerDir, rel);
     try {
       const stat = fs.statSync(abs, { bigint: true });
@@ -213,14 +224,14 @@ function pyrightTomlConfig(text: string, checker: "pyright" | "basedpyright"): R
 }
 
 function omittedPythonInput(ownerDir: string, include: readonly unknown[] | undefined, exclude: readonly unknown[]): string | undefined {
-  const files: string[] = [];
-  for (const dir of ["gen", "src", "tests", "test"]) walkPythonFiles(path.join(ownerDir, dir), dir, files);
+  const inputs: PythonFiles = { files: [], cacheable: true };
+  for (const dir of ["gen", "src", "tests", "test"]) walkPythonFiles(path.join(ownerDir, dir), dir, inputs);
   const matches = (file: string, pattern: unknown): boolean => {
     if (typeof pattern !== "string") return false;
     const glob = path.posix.normalize(pattern.trim().replaceAll("\\", "/")).replace(/\/+$/, "");
     return glob === "." || path.posix.matchesGlob(file, glob) || path.posix.matchesGlob(file, glob + "/**");
   };
-  return files.find((file) => /\.pyi?$/.test(file) && (exclude.some((glob) => matches(file, glob))
+  return inputs.files.find((file) => /\.pyi?$/.test(file) && (exclude.some((glob) => matches(file, glob))
     || (include !== undefined && !include.some((glob) => matches(file, glob)))));
 }
 
@@ -526,7 +537,7 @@ async function runPythonReplayItems(items: readonly ReplayItem[]): Promise<void>
   if (ok) {
     for (const item of items) {
       if (item.kept) store(item.req.memory, item.kept, true);
-      item.resolve({ ok: true, summary: item.okSummary, detail, cacheable: true });
+      item.resolve({ ok: true, summary: item.okSummary, detail, cacheable: !!item.kept });
     }
     return;
   }
@@ -630,7 +641,7 @@ async function lookupPythonStageCache(
   fresh = false,
   extraKey?: Record<string, string>,
   fpScope?: PythonFingerprintScope,
-  files?: string[],
+  files?: PythonFiles,
 ): Promise<{ kept: Awaited<ReturnType<typeof entry>> | undefined; cached?: StageOutcome; fp: TargetFingerprint }> {
   const fpKind = stage === "tests" ? "tests" : "types";
   const inputs = computePythonFingerprint(ownerDir, fpKind, mode, files);
@@ -882,14 +893,16 @@ async function checkPythonSources(req: TypecheckRequest): Promise<StageOutcome> 
   if (ok && kept) {
     store(req.memory, kept, { ok, summary, detail } satisfies PythonStageCache);
   }
-  return { ok, summary, detail, cacheable: ok };
+  return { ok, summary, detail, cacheable: ok && !!kept };
 }
 
-const PYTEST_COLLECTION = String.raw`
-import json, os, shlex
+const pytestCollectionPlugin = (root: string) => String.raw`
+import json, os, shlex, sys
 from pathlib import Path
 
 base = Path.cwd()
+root = Path(${JSON.stringify(root)})
+venv = (sys.prefix + os.sep, str(Path(sys.prefix).resolve()) + os.sep) if sys.prefix != sys.base_prefix else ()
 dropped = set()
 passed = set()
 
@@ -906,9 +919,17 @@ def pytest_runtest_logreport(report):
 def pytest_sessionfinish(session):
     config = session.config
     opts = [*shlex.split(os.getenv("PYTEST_ADDOPTS", "")), *config.getini("addopts")]
+    paths = {root, *config.getini("pythonpath"), *map(Path, os.getenv("PYTHONPATH", "").split(os.pathsep))}
+    projects = tuple(str(p) + os.sep for path in paths for p in (path, Path(path).resolve()))
+    imports = set()
+    for module in tuple(sys.modules.values()):
+        file = getattr(module, "__file__", None)
+        if isinstance(file, str) and file != __file__ and file.endswith(".py") and file.startswith(projects) and not file.startswith(venv):
+            imports.add(relative(Path(file).resolve()))
     receipt = dict(
         passed=sorted({relative(item.path) for item in session.items if item.nodeid in passed}),
         files=sorted({relative(item.path) for item in session.items}),
+        imports=sorted(imports),
         dropped=sorted(dropped),
         config=relative(config.inipath) if config.inipath else "",
         volatile=bool(config.getoption("lf", False) or config.getoption("stepwise", False) or any(arg.startswith("@") for arg in opts)),
@@ -920,33 +941,34 @@ function pytestCollection(dir: string, plugin: string, inputs: readonly string[]
   const files = new Set<string>();
   const dropped = new Set<string>();
   const passed = new Set<string>();
+  const known = new Set(inputs.filter((file) => !isPythonDriverOrExploreFile(file)));
   let cacheable = true;
   for (const file of fs.readdirSync(dir)) {
     if (!file.startsWith(plugin + ".") || !file.endsWith(".json")) continue;
     const record: unknown = JSON.parse(fs.readFileSync(path.join(dir, file), "utf8"));
     if (!isRecord(record) || typeof record.config !== "string" || typeof record.volatile !== "boolean"
         || !Array.isArray(record.passed) || !Array.isArray(record.files) || !Array.isArray(record.dropped)
-        || ![...record.files, ...record.dropped, ...record.passed].every((item) => typeof item === "string")) {
+        || !Array.isArray(record.imports) || ![...record.files, ...record.dropped, ...record.passed, ...record.imports].every((item) => typeof item === "string")) {
       throw new Error("Invalid pytest collection report");
     }
     for (const item of record.files) files.add(item);
     for (const item of record.dropped) dropped.add(item);
     for (const item of record.passed) passed.add(item);
-    if (record.volatile || (record.config && !inputs.includes(record.config))) cacheable = false;
+    if (record.volatile || (record.config && !known.has(record.config)) || record.imports.some((file) => !known.has(file))) cacheable = false;
   }
-  const known = new Set(inputs);
   if ([...files].some((file) => !known.has(file))) cacheable = false;
   return { files, dropped, passed, cacheable };
 }
 
 async function runPythonTests(req: TestRequest): Promise<StageOutcome | undefined> {
   if (req.owner.stages.tests === "skip") return undefined;
-  const allFiles = collectOwnerFiles(req.ownerDir, req.root);
+  const inputs = collectOwnerFiles(req.ownerDir, req.root);
+  const allFiles = inputs.files;
   const testFiles = allFiles.filter((rel) => isPythonTestFile(rel));
   const genPropsPath = path.join(req.ownerDir, "gen", "test_properties.py");
   const hasGenProps = req.owner.faces.hypothesis !== false && fs.existsSync(genPropsPath);
   if (!testFiles.length && !hasGenProps) {
-    return { ok: true, summary: "no Python test files found", cacheable: true };
+    return { ok: true, summary: "no Python test files found", cacheable: inputs.cacheable };
   }
   const cmd = resolvePytestCommand(req.ownerDir, req.root);
   if (!cmd) {
@@ -959,7 +981,7 @@ async function runPythonTests(req: TestRequest): Promise<StageOutcome | undefine
     req.root,
     "tests",
     req.dirPrefix,
-    "py-tests-v6",
+    "py-tests-v7",
     req.ownerDir,
     req.mode,
     req.memory,
@@ -970,13 +992,13 @@ async function runPythonTests(req: TestRequest): Promise<StageOutcome | undefine
       xdist: String(xdist),
     },
     {},
-    allFiles,
+    inputs,
   );
   if (cached) return cached;
 
   using bytecode = runtimePycache();
   const plugin = `vibestack_collection_${digest(bytecode.path).slice(0, 16)}`;
-  fs.writeFileSync(path.join(bytecode.path, `${plugin}.py`), PYTEST_COLLECTION);
+  fs.writeFileSync(path.join(bytecode.path, `${plugin}.py`), pytestCollectionPlugin(req.root));
   const env = buildPythonEnv(
     req.ownerDir,
     { PYTHONPYCACHEPREFIX: bytecode.path, ...(req.mode === "nightly" ? { VIBESTACK_NIGHTLY: "1" } : {}) },
@@ -1005,7 +1027,7 @@ async function runPythonTests(req: TestRequest): Promise<StageOutcome | undefine
   let cacheable = false;
   if (r.ok) {
     const collection = pytestCollection(bytecode.path, plugin, allFiles);
-    cacheable = collection.cacheable;
+    cacheable = inputs.cacheable && collection.cacheable;
     const cases = fs.existsSync(reportPath) ? parseJunitXml(fs.readFileSync(reportPath, "utf8")) : [];
     const executed = collection.passed.size > 0 && cases.some((item) => item.status === "passed");
     const generated = collection.passed.has("gen/test_properties.py");
@@ -1071,7 +1093,7 @@ async function verifyPythonOwner(req: VerifyRequest): Promise<StageOutcome | und
       if (!file.endsWith(".py") || snapshot.has(file)) continue;
       try {
         const bytes = fs.readFileSync(path.resolve(req.root, file));
-        if (!bytes.includes("#@")) continue;
+        if (!hasPythonDirective(bytes)) continue;
         const code = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
         if (pythonContract(req.root, req.ownerDir, file, code)) return changed(file);
       } catch {
@@ -1088,7 +1110,7 @@ async function verifyPythonOwner(req: VerifyRequest): Promise<StageOutcome | und
     req.root,
     "action",
     `py-verify:${req.dirPrefix}`,
-    "py-verify-crosshair-v3",
+    "py-verify-crosshair-v4",
     req.ownerDir,
     "normal",
     req.memory,
@@ -1158,7 +1180,7 @@ async function verifyPythonOwner(req: VerifyRequest): Promise<StageOutcome | und
     ok,
     summary,
     detail,
-    cacheable: ok && identifiable,
+    cacheable: ok && !!kept,
   };
 }
 

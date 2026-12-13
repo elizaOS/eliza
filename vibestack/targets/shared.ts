@@ -96,6 +96,7 @@ export function collectOwnerFiles(
   skipDirs: ReadonlySet<string>,
   predicate: (name: string) => boolean,
   out: string[] = [],
+  onSymlink?: (file: string) => void,
 ): string[] {
   if (!fs.existsSync(dir)) return out;
   const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
@@ -103,7 +104,9 @@ export function collectOwnerFiles(
     if (skipDirs.has(item.name)) continue;
     const full = path.join(dir, item.name);
     if (item.isDirectory()) {
-      collectOwnerFiles(full, skipDirs, predicate, out);
+      collectOwnerFiles(full, skipDirs, predicate, out, onSymlink);
+    } else if (item.isSymbolicLink()) {
+      onSymlink?.(full);
     } else if (item.isFile() && predicate(item.name)) {
       out.push(full);
     }

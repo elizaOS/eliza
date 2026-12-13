@@ -132,9 +132,21 @@ interface RustInclude {
 }
 
 export function rustIncludes(text: string, code?: string): (RustInclude | undefined)[] {
-  if (!text.includes("include")) return [];
+  if (!text.includes("include") && !text.includes("path")) return [];
   const files: (RustInclude | undefined)[] = [];
-  for (const call of (code ?? rustCodeLines(text).join("\n")).matchAll(/\binclude(_str|_bytes)?\s*!\s*[([{]/g)) {
+  const source = code ?? rustCodeLines(text).join("\n");
+  if (source.includes("path")) {
+    let depth = 0;
+    for (const attr of source.matchAll(/[{}]|#\s*\[\s*(?:cfg_attr\s*\([^\]]*?,\s*)?path\s*=/g)) {
+      if (attr[0] === "{") depth++;
+      else if (attr[0] === "}") depth--;
+      else {
+        const literal = depth === 0 && rustPathLiteral(text.slice(attr.index + attr[0].length));
+        files.push(literal ? { path: literal, manifest: false, source: true } : undefined);
+      }
+    }
+  }
+  for (const call of source.matchAll(/\binclude(_str|_bytes)?\s*!\s*[([{]/g)) {
     const expr = text.slice(call.index + call[0].length);
     const literal = rustPathLiteral(expr);
     if (literal) {

@@ -2505,6 +2505,21 @@ it.effect("a till", effect () => {
     callHook(tokenPlugin.hotUpdate, { file: tokensFile, modules: [], server });
     assert.ok(sent.some((m) => (m as { type?: string; event?: string; data?: { css?: string } }).event === "vibestack:tokens" && (m as { data?: { css?: string } }).data?.css === ""), JSON.stringify(sent));
     assert.ok(fs.readFileSync(generatedThemeFile, "utf8").includes("--color-brand"), "structural edit must regenerate theme.css");
+    const latestColor = "oklch(0.48 0.2 70)";
+    parsed.color.light.primary = latestColor;
+    fs.writeFileSync(tokensFile, JSON.stringify(parsed, null, 2));
+    callHook(tokenPlugin.hotUpdate, { file: tokensFile, modules: [], server });
+    await until(() => read("generated/tokens.css", root).includes(latestColor), () => "second tokens.css write did not finish");
+    for (const file of [generatedThemeFile, generatedTokensFile]) {
+      const update = () => callHook(tokenPlugin.hotUpdate, { file, modules: [virtualMod], server });
+      assert.deepEqual(update(), [], `late echo from ${path.basename(file)}`);
+      assert.deepEqual(update(), [], "each environment sees the same echo");
+      const saved = fs.readFileSync(file, "utf8");
+      fs.writeFileSync(file, saved + "\n");
+      assert.equal(update(), undefined, "external change reaches the module graph");
+      fs.writeFileSync(file, saved);
+      assert.equal(update(), undefined, "restoring externally changed CSS also reaches the module graph");
+    }
     callHook(tokenPlugin.closeWatcher);
 
     let hotCalls = 0;

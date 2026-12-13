@@ -16,7 +16,7 @@ import { androidToolchainIdentity, currentCheckMemo, evaluatorIdentity, invalida
 import { badSpecName, heading, type Spec } from "./parse.ts";
 import type { Result } from "./pipeline.ts";
 import { REGISTRY, shellQuote } from "./skill-links.ts";
-import { pythonContract, type PythonContract } from "./python-contracts.ts";
+import { hasPythonDirective, pythonContract, type PythonContract } from "./python-contracts.ts";
 import { profile, type TestProfile } from "./testing/profile.ts";
 
 export { invalidateCheckInputs, parsePnpmWorkspacePackages, shellQuote, workspaceGlobs, workspaceMemberDirs, writeWhole, type WorkspaceGlobs };
@@ -93,6 +93,7 @@ const FILE_DIGEST_CACHE_LIMIT = 16_384;
 const NAMES_CACHE_LIMIT = 2_048;
 const CITATIONS_CACHE_LIMIT = 4_096;
 const FORMAL_TOOL_REF = /(?:vibestack\/(?:src|dist|bin|formal)|@informalsystems\/quint|\blemmascript\b|\bspec\.(?:ts|js)\b)/;
+const contractMarker = (file: string, bytes: Buffer) => file.endsWith(".py") ? hasPythonDirective(bytes) : bytes.includes("//@");
 /** What a file is known to be while its stamp holds: its digest and lightweight boolean flags. */
 interface Stamped { stamp: string | undefined; sha: string; genImport?: boolean; externalGen: readonly string[]; hasContract?: boolean; mayRunTools?: boolean; shelled?: string[]; rustInputs?: unknown; cargoInputs?: unknown }
 const fileDigestCache = new Map<string, Stamped>();
@@ -162,7 +163,7 @@ function statEntry(file: string, checkGen?: (text: string) => boolean, wantNames
   const entry: Stamped = {
     stamp: at,
     sha: createHash("sha256").update(bytes).digest("hex"),
-    hasContract: bytes.includes(file.endsWith(".py") ? "#@" : "//@"),
+    hasContract: contractMarker(file, bytes),
     externalGen: generatedImports(file, bytes, text),
     ...(checkGen ? { genImport: checkGen(text!) } : {}),
     ...(text !== undefined ? { mayRunTools: FORMAL_TOOL_REF.test(text) } : {}),
@@ -180,12 +181,12 @@ export function readFileWithDigest(file: string): { sha: string; text: string } 
   const text = bytes.toString("utf8");
   if (cached && cached.stamp === at && heldStamp(fs.statSync(file, { bigint: true })) === at) {
     if (cached.mayRunTools === undefined) cached.mayRunTools = FORMAL_TOOL_REF.test(text);
-    if (cached.hasContract === undefined) cached.hasContract = bytes.includes(file.endsWith(".py") ? "#@" : "//@");
+    if (cached.hasContract === undefined) cached.hasContract = contractMarker(file, bytes);
     putDigestCache(file, cached);
     return { sha: cached.sha, text };
   }
   const sha = createHash("sha256").update(bytes).digest("hex");
-  putDigestCache(file, { stamp: at, sha, externalGen: generatedImports(file, bytes, text), hasContract: bytes.includes(file.endsWith(".py") ? "#@" : "//@"), mayRunTools: FORMAL_TOOL_REF.test(text) });
+  putDigestCache(file, { stamp: at, sha, externalGen: generatedImports(file, bytes, text), hasContract: contractMarker(file, bytes), mayRunTools: FORMAL_TOOL_REF.test(text) });
   return { sha, text };
 }
 
@@ -214,7 +215,7 @@ export function fileMayRunFormalTools(file: string): boolean {
     putDigestCache(file, {
       stamp: at,
       sha: createHash("sha256").update(bytes).digest("hex"),
-      hasContract: bytes.includes(file.endsWith(".py") ? "#@" : "//@"),
+      hasContract: contractMarker(file, bytes),
       mayRunTools: mayRun,
       externalGen: generatedImports(file, bytes, text),
     });
@@ -681,7 +682,7 @@ export function readSrc(root: string): SrcFile[] {
     }
     const buf = fs.readFileSync(full);
     const python = f.endsWith(".py");
-    const hasContract = buf.includes(python ? "#@" : "//@");
+    const hasContract = contractMarker(f, buf);
     if (cached && cached.stamp === at) {
       cached.hasContract = hasContract;
       putDigestCache(full, cached);
@@ -1393,7 +1394,7 @@ function citationMatches(file: string, text: string, specDir: string, includeDoc
   else if (file.endsWith(".py")) {
     const { comments, docstrings } = scanPythonLines(text.split("\n"));
     ranges = includeDocs ? [...comments, ...docstrings].sort(([a], [b]) => a - b) : comments;
-  } else if (/\.(?:[cm]?[jt]sx?|vibex?)$/i.test(file)) ranges = scriptCitationRanges(file, text, script);
+  } else if (/\.(?:[cm]?[jt]sx?|vibex?|java)$/i.test(file)) ranges = scriptCitationRanges(file, text, script);
   else ranges = [[0, text.length]];
   const pattern = citationMatcher(specDir).global;
   let line = 1;
@@ -1487,7 +1488,7 @@ export const UNREAD = /^(node_modules|dist|build|out|coverage|storybook-static|_
  * with `fixtures`, those under a test/ directory, which its tests read; and in no directory `enters` refuses.
  */
 export function packageFiles(root: string, keep: (file: string) => boolean,
-  { dir = "", fixtures = false, enters = () => true }: { dir?: string; fixtures?: boolean; enters?: (dir: string) => boolean } = {}): string[] {
+  { dir = "", fixtures = false, enters = () => true, onSymlink }: { dir?: string; fixtures?: boolean; enters?: (dir: string) => boolean; onSymlink?: (file: string) => void } = {}): string[] {
   const out: string[] = [];
   let declaredOwners: Set<string> | undefined;
   let specDir = "spec";
@@ -1508,6 +1509,7 @@ export function packageFiles(root: string, keep: (file: string) => boolean,
         if (keep(rel)) out.push(rel);
         continue;
       }
+      if (e.isSymbolicLink() && (!UNREAD.test(e.name) || e.name.startsWith(".env"))) onSymlink?.(rel);
       if (!e.isDirectory() || (UNREAD.test(e.name) && rel !== "src/build")) continue;
       if (rel === "gen") continue;
       const isDeclared = Boolean(declaredOwners?.has(rel));

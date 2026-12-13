@@ -682,7 +682,8 @@ console.log("pyright 1.1.400");
     expect(fs.readFileSync(counterPath, "utf8")).toBe("1");
   });
 
-  it("excludes Rust/Python tests and drivers from nonTsExploreInputs while tracking app sources and bombadil spec", () => {
+  it("excludes Rust/Python tests and drivers from nonTsExploreInputs while tracking app sources and bombadil spec", async () => {
+    await loadTarget("rust");
     expect(isExploreExcludedPath("crates/vaultbound/tests/gameplay.rs")).toBe(true);
     expect(isExploreExcludedPath("tests/integration.rs")).toBe(true);
     expect(isExploreExcludedPath("crates/vaultbound/src/bin/driver.rs")).toBe(true);
@@ -720,6 +721,16 @@ console.log("pyright 1.1.400");
 
     fs.writeFileSync(path.join(root, "tests/bombadil.ts"), "export const ok = false;\n");
     expect(nonTsExploreInputs(root, plan, "normal")).not.toBe(fp2);
+    const server = path.join(root, "crates/app/src/server.rs");
+    const data = path.join(root, "crates/app/src/data.txt");
+    fs.writeFileSync(server, 'const DATA: &str = include_str!("data.txt");');
+    fs.writeFileSync(data, "first");
+    const embedded = nonTsExploreInputs(root, plan, "normal");
+    expect(embedded).toBeDefined();
+    fs.writeFileSync(data, "other");
+    expect(nonTsExploreInputs(root, plan, "normal")).not.toBe(embedded);
+    fs.writeFileSync(server, 'const DATA: &str = env!("BUILD_DATA");');
+    expect(nonTsExploreInputs(root, plan, "normal")).toBeUndefined();
   });
 
   it("parses cargo run --bin commands and resolves CARGO_TARGET_DIR binary paths cleanly", () => {
@@ -1141,9 +1152,14 @@ describe("runtime lazy-loading, manifest scoping, and zero-oracle TS debloat", (
     const pastMs = Date.now() + 60_000;
     writeCheckManifest(root, [""], cfg.spec, [], [{ ok: true, stage: "model", summary: "ok", detail: "" }], "all green", pastMs, [], true);
     const saved = JSON.parse(fs.readFileSync(path.join(root, ".spec-cache/check-manifest.json"), "utf8")) as {
+      extraFiles: [string, string][];
       toolStamps: [string, string][];
       toolchainStamps: [string, string][];
     };
+    expect(saved.extraFiles.map(([file]) => file)).toEqual(expect.arrayContaining([
+      path.resolve(fs.realpathSync(root), "test/__traces__/bombadil"),
+      path.resolve(fs.realpathSync(root), "node_modules/.modules.yaml"),
+    ]));
     expect(saved.toolStamps.some(([k]) => k.startsWith("targets/rust."))).toBe(false);
     expect(saved.toolStamps.some(([k]) => k.startsWith("targets/python."))).toBe(false);
     expect(saved.toolStamps.some(([k]) => k.startsWith("gen/rust."))).toBe(false);
