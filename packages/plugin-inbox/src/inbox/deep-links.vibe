@@ -54,6 +54,9 @@ export function buildDeepLink(args: {
     const guildId = str(world.guildId) ?? str(world.serverId) ?? str(room.guildId) ?? str(room.serverId)
     const channelId = str(room.channelId)
     if (!channelId) return null
+    if (!/^\d{5,20}$/.test(channelId)) return null
+    if (guildId !== null && !/^\d{5,20}$/.test(guildId)) return null
+    if (args.messageId !== undefined && !/^\d{5,20}$/.test(args.messageId)) return null
     const scope = guildId ?? "@me"
     return args.messageId
       ? `https://discord.com/channels/${encodeURIComponent(scope)}/${encodeURIComponent(channelId)}/${encodeURIComponent(args.messageId)}`
@@ -63,14 +66,16 @@ export function buildDeepLink(args: {
   if (source === "telegram") {
     const username = [str(room.username), str(world.username)]
       .map((candidate) => candidate?.trim().replace(/^@+/, ""))
-      .find((candidate) => candidate !== undefined && /^[A-Za-z0-9_]+$/.test(candidate))
+      .find((candidate) => candidate !== undefined && /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(candidate))
     if (username) {
+      if (args.messageId !== undefined && !/^\d+$/.test(args.messageId)) return null
       return args.messageId ? `https://t.me/${encodeURIComponent(username)}/${encodeURIComponent(args.messageId)}` : `https://t.me/${encodeURIComponent(username)}`
     }
     const chatId = [str(room.chatId), telegramChatIdFromChannelId(room.channelId)]
       .find((candidate) => candidate !== null && /^-100\d+$/.test(candidate))
     if (chatId) {
       const bare = chatId.slice(4)
+      if (args.messageId !== undefined && !/^\d+$/.test(args.messageId)) return null
       return args.messageId ? `https://t.me/c/${bare}/${encodeURIComponent(args.messageId)}` : `https://t.me/c/${bare}`
     }
     return null

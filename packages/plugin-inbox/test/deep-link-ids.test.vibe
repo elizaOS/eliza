@@ -1,0 +1,15 @@
+// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+import { assert, it } from "@effect/vitest"
+import { buildDeepLink } from "../src/inbox/deep-links.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(buildDeepLink({ source: "discord", room: { channelId: "general" } }), null)
+    assert.strictEqual(buildDeepLink({ source: "discord", world: { guildId: "my-server" }, room: { channelId: "123456789012345678" } }), null)
+    assert.strictEqual(buildDeepLink({ source: "discord", room: { channelId: "123456789012345678" }, messageId: "latest" }), null)
+    assert.strictEqual(buildDeepLink({ source: "discord", room: { channelId: "123456789012345678" } }), "https://discord.com/channels/@me/123456789012345678")
+    assert.strictEqual(buildDeepLink({ source: "telegram", room: { username: "a" } }), null)
+    assert.strictEqual(buildDeepLink({ source: "telegram", room: { username: "ana_channel" }, messageId: "latest" }), null)
+    assert.strictEqual(buildDeepLink({ source: "telegram", room: { username: "ana_channel" }, messageId: "42" }), "https://t.me/ana_channel/42")
+  })
+})
