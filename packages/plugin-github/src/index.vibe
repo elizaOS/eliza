@@ -130,7 +130,7 @@ type Mutating = Exclude<GithubActionInput, { readonly tag: "PrList" | "Notificat
 type Adapter = Sender<"GitHubAdapter">
 
 function given(value: MaybeText): string { return value.tag === "SomeText" ? value.given.trim() : "" }
-function names(value: MaybeNames): string[] {
+export function names(value: MaybeNames): string[] {
   if (value.tag !== "SomeNames") return []
   const seen = new Set<string>()
   return value.given.map((name) => name.trim()).filter((name) => {

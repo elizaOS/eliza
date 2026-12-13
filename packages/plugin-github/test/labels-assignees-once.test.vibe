@@ -1,9 +1,10 @@
 // spec/github/index.md, "Each GitHub mutation requires the fields appropriate to its operation"
 import { assert, it } from "@effect/vitest"
-import { githubChange } from "../src/index.vibe"
+import { names } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof githubChange, "function")
+    assert.deepStrictEqual(names({ tag: "SomeNames", given: [" Bug ", "bug", "---"] } as never), ["Bug"])
+    assert.deepStrictEqual(names({ tag: "NoNames" } as never), [])
   })
 })
