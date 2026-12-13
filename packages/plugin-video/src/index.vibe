@@ -220,7 +220,7 @@ function supportedVideoPage(url: URL): boolean {
   return ["www.youtube.com", "youtube.com", "m.youtube.com", "youtu.be", "www.vimeo.com", "vimeo.com"].includes(url.hostname)
 }
 
-function directAudio(raw: unknown): URL | undefined {
+export function directAudio(raw: unknown): URL | undefined {
   const offered = Schema.decodeUnknownOption(OfferedFormats)(raw)
   if (Option.isNone(offered)) return undefined
   for (const candidate of offered.value.formats.toReversed()) {

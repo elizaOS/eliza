@@ -1,9 +1,10 @@
 // spec/video/index.md, "Story: Read metadata and captions from a video"
 import { assert, it } from "@effect/vitest"
-import { pinVideoCaption } from "../src/artifact.vibe"
+import { directAudio, pinVideoCaption } from "../src/artifact.vibe"
 
-it.effect("regression", effect () => {
-  try Effect.try(() => {
+it("a direct audio format reads past its spelling and uppercase NONE is no audio", () => {
+    const spelled = directAudio({ formats: [{ url: "https://example.com/audio.m4a", protocol: " HTTPS ", vcodec: " NONE ", acodec: "AAC" }] })
+    assert.strictEqual(spelled?.href, "https://example.com/audio.m4a")
+    assert.strictEqual(directAudio({ formats: [{ url: "https://example.com/audio.m4a", protocol: "https", vcodec: "none", acodec: "NONE" }] }), undefined)
     assert.strictEqual(typeof pinVideoCaption, "function")
-  })
 })
