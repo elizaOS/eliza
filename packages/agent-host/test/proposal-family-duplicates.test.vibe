@@ -5,7 +5,8 @@ import { offeredForms, registerDeviceProposalFamily } from "../src/device-action
 it.effect("the same form listed twice is offered once (spec/agent/deviceActions/index.md, 'Each wire type belongs to at most one proposal family, and a family offers forms only of its own types')", () =>
   effect {
     const form = { types: ["a"], offered: () => true }
+    const twin = { types: ["a"], offered: () => true }
     const runtime = {} as never
-    try registerDeviceProposalFamily(runtime, { name: "f", types: ["a"], forms: [form, form] } as never)
+    try registerDeviceProposalFamily(runtime, { name: "f", types: ["a"], forms: [form, form, twin] } as never)
     assert.strictEqual(offeredForms(runtime, {} as never).length, 1)
   })
