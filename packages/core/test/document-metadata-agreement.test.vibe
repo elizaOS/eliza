@@ -1,0 +1,10 @@
+// spec/core/storage.md, "A stale or malformed revision, or invalid pagination, exposes no page"
+import { assert, it } from "@effect/vitest"
+import { requireDocumentSourceReadMetadataOrThrow } from "../src/database/document-source-segments.vibe"
+
+it.effect("metadata whose counts or fingerprint disagree is corrupt (spec/core/storage.md, 'A stale or malformed revision, or invalid pagination, exposes no page')", () =>
+  effect {
+    const base = { sourceSegmentVersion: 1, documentRevision: 1, sourceByteLength: 5, sourceLineCount: 1, sourceFragmentCount: 1, sourceSegmentCount: 1, sourceFingerprint: `sha256:${"a".repeat(64)}`, sourceSha256: "a".repeat(64) }
+    const outcome = (patch: Record<string, unknown>) => { try { requireDocumentSourceReadMetadataOrThrow({ ...base, ...patch }, "doc-1" as never); return "read" } catch { return "refused" } }
+    assert.deepStrictEqual([outcome({}), outcome({ sourceByteLength: 0 }), outcome({ sourceSegmentCount: 6 }), outcome({ sourceSha256: "b".repeat(64) }), outcome({ revisionAttemptId: " attempt " })], ["read", "refused", "refused", "refused", "refused"])
+  })

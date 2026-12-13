@@ -290,7 +290,14 @@ effect function requireDocumentSourceReadMetadata(
     || sourceSegmentCount === null
     || typeof metadata.sourceFingerprint !== "string"
     || !/^sha256:[a-f0-9]{64}$/u.test(metadata.sourceFingerprint)
-    || (sourceByteLength > 0 && sourceSegmentCount === 0)
+    || (sourceByteLength === 0) !== (sourceSegmentCount === 0)
+    || (sourceByteLength === 0 && (sourceLineCount !== 0 || sourceFragmentCount !== 0))
+    || (sourceByteLength > 0 && (sourceLineCount === 0 || sourceFragmentCount === 0
+      || sourceSegmentCount < Math.ceil(sourceByteLength / DOCUMENT_SOURCE_SEGMENT_MAX_BYTES)
+      || sourceSegmentCount > sourceByteLength))
+    || (metadata.sourceSha256 !== undefined && metadata.sourceSha256 !== metadata.sourceFingerprint.slice("sha256:".length))
+    || (metadata.revisionAttemptId !== undefined
+      && (typeof metadata.revisionAttemptId !== "string" || metadata.revisionAttemptId.trim() === "" || metadata.revisionAttemptId !== metadata.revisionAttemptId.trim()))
   ) {
     throw new ElizaError("Canonical document source metadata is invalid", {
       code: "DOCUMENT_SOURCE_CORRUPT",
