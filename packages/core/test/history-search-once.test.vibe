@@ -1,0 +1,10 @@
+// spec/core/context.md, "Story: Keep a long conversation within reach on a host with no reviewer"
+import { assert, it } from "@effect/vitest"
+import { searchHistory } from "../src/runtime/history-window.vibe"
+
+it.effect("one source id matches once however often it is listed (spec/core/context.md, 'Story: Keep a long conversation within reach on a host with no reviewer')", () =>
+  effect {
+    const source = (id: string, text: string) => ({ id, fromUser: true, text })
+    const literal = searchHistory([source("a", "alpha beta"), source("a", "alpha beta"), source("b", "alpha beta")], "alpha beta", () => false)
+    assert.deepStrictEqual(literal.matches.map(({ id }) => id), ["a", "b"])
+  })
