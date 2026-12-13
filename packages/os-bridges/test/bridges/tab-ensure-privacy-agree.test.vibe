@@ -1,0 +1,12 @@
+// spec/os/browser/tabHost/document.md, "A tab reserves an identity only in the session the host bound"
+import { assert, it } from "@effect/vitest"
+import { BrowserTabSession } from "../../src/bridges/tab-host.vibe"
+
+it.effect("ensuring a held tab in the other privacy is refused (spec/os/browser/tabHost/document.md, 'A tab reserves an identity only in the session the host bound')", () =>
+  effect {
+    const tabs = new BrowserTabSession({ session: "s1" })
+    await tabs.ensure("t1", false, async () => undefined)
+    await assert.rejects(tabs.ensure("t1", true, async () => undefined))
+    await tabs.ensure("t1", false, async () => undefined)
+    assert.strictEqual(tabs.isPrivate("t1"), false)
+  })
