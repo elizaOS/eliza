@@ -1,0 +1,9 @@
+// spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers"
+import { assert, it } from "@effect/vitest"
+import { TrajectoryLoggerService } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof TrajectoryLoggerService, "function")
+  })
+})

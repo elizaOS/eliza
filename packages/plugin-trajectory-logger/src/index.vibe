@@ -396,10 +396,10 @@ export class TrajectoryLoggerService extends Service {
       details: { success: action.success, error: action.error },
     }))
     if (!target) return
-    if (typeof reward === "number" && Number.isFinite(reward)) {
+    const step = target.steps.find((s) => s.stepId === stepId)
+    if (step && step.action === undefined && typeof reward === "number" && Number.isFinite(reward)) {
       target.reward += reward
     }
-    const step = target.steps.find((s) => s.stepId === stepId)
     if (step) {
       this.seq += 1
       step.action = {
