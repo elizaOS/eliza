@@ -82,7 +82,7 @@ export effect function rewriteFstabAvbOwners(content: string, sourceLabel: strin
       out.push(line)
       continue
     }
-    if (!/,avb=vbmeta(?=,|\s|$)/.test(line)) {
+    if (!/,avb=vbmeta(?=,|\s|$)/.test(line) || line.match(/,avb=/g)?.length !== 1 || seen.has(part)) {
       throw new VerifiedBootStagingRefused({ target: sourceLabel, message: `Unexpected AVB mount flags for ${block} in ${sourceLabel}` })
     }
     seen.add(part)

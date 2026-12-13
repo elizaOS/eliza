@@ -1,0 +1,15 @@
+// spec/os/image/product.md, "Story: Compose my product from a pinned device profile"
+import { assert, it } from "@effect/vitest"
+import { rewriteFstabAvbOwners } from "../src/image/verified-boot.vibe"
+
+it.effect("a duplicated mount or a second avb flag is refused, and a whole table rewrites (spec/os/image/product.md, 'Story: Compose my product from a pinned device profile')", () =>
+  effect {
+    const parts = ["system", "system_dlkm", "system_ext", "product", "vendor", "vendor_dlkm", "boot", "init_boot"]
+    const table = parts.map((part) => `/dev/block/by-name/${part} /${part} ext4 ro,avb=vbmeta,first_stage_mount`).join("\n")
+    const rewritten = try rewriteFstabAvbOwners(table, "fstab.test")
+    assert.isTrue(rewritten.includes("avb=vbmeta_system"))
+    const duplicated = rewriteFstabAvbOwners(`${table}\n/dev/block/by-name/system /system ext4 ro,avb=vbmeta`, "fstab.test") catch (failure) => failure._tag
+    assert.strictEqual(duplicated, "VerifiedBootStagingRefused")
+    const twice = rewriteFstabAvbOwners(table.replace("avb=vbmeta,first", "avb=vbmeta,avb=vbmeta,first"), "fstab.test") catch (failure) => failure._tag
+    assert.strictEqual(twice, "VerifiedBootStagingRefused")
+  })
