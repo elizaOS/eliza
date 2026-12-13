@@ -13,17 +13,33 @@ interface PhoneRecord {
   readonly what: string
 }
 
-const asking = /^(?:(?:hey|ok(?:ay)?|so|and|also|alpha|now)[\s,]+)*(?:(?:(?:can|could|would|will)\s+you|please)\s+(?:please\s+)?)?(?:summari[sz]e|recap|read|check|list|show|tell\s+me|go\s+through|catch\s+me\s+up|who|what(?:['’]s)?|when|which|did|do|does|have|has|had|how\s+many|any|were|are|is|was)\b/i
+const politeLead = /^(?:(?:hey|ok(?:ay)?|so|and|also|alpha|now)[\s,]+)*(?:(?:(?:can|could|would|will)\s+you|please)\s+(?:please\s+)?)?/i
+const asking = /^(?:summari[sz]e|recap|read|check|list|show|tell\s+me|go\s+through|catch\s+me\s+up|who|what(?:['’]s)?|when|which|did|do|does|have|has|had|how\s+many|any|were|are|is|was)\b/i
 const owners = /\b(?:my|me|i|received|unread|new|missed|recent|latest|last|today|yesterday|tonight|this\s+(?:morning|week)|from)\b/i
 const otherInbox = /\b(?:slack(?:bot)?|telegram|e-?mails?|mail|gmail|inbox|discord|whatsapp|signal|dms?|channels?)\b/i
 const elsewhere = /\b(?:voicemails?|notes?)\b/i
 const sourceJoin = /\s+(?:and|plus|as well as|&)\s+/i
-const phoneSource = /^(?:(?:also|then|please|check|read|show|list|summari[sz]e|recap|both|my|the|recent|unread|new|phone)\s+)*(?:sms|mms|texts|text messages)\b/i
+const readCommand = /^(?:check|read|show|list|summari[sz]e|recap)\s+/i
+const phoneSource = /^(?:(?:sms|mms)(?: messages?)?|texts|text messages)$/i
+
+function requestedBothInboxes(request: string): boolean {
+  const words = request.trim().replace(politeLead, "").replace(/[.!?]+$/, "")
+  if (!readCommand.test(words)) return false
+  const sources = words.split(sourceJoin).map((clause) => clause
+    .replace(readCommand, "")
+    .replace(/^(?:(?:both|my|the|recent|unread|new|phone)\s+)+/i, "")
+    .replace(/\s+(?:today|yesterday|tonight|this morning|this week)$/i, "")
+  )
+  const namedSource = (part: string) => {
+    const name = part.replace(/\s+(?:messages?|dms?)$/i, "")
+    return otherInbox.exec(name)?.[0] === name
+  }
+  return sources.every((part) => phoneSource.test(part) || namedSource(part)) &&
+    sources.some((part) => phoneSource.test(part)) && sources.some(namedSource)
+}
 
 export function phoneReadOutOfScope(request: string): boolean {
-  const sources = request.trim().split(sourceJoin)
-  const both = sources.length > 1 && sources.some((part) => phoneSource.test(part) && !otherInbox.test(part))
-  return !phoneTextsInScope(otherInbox.test(request), both)
+  return !phoneTextsInScope(otherInbox.test(request), requestedBothInboxes(request))
 }
 
 const sendStatus = /(?:^(?:(?:hey|ok(?:ay)?|so|and|also|alpha|now)[\s,]+)*(?:did|was|were|has|have|is|are)\b|\b(?:whether|if)\b).*\b(?:sent|send|deliver(?:ed|y)?|went\s+through|go(?:ne)?\s+through)\b/i
@@ -35,7 +51,7 @@ const records: readonly PhoneRecord[] = [
 ]
 
 function asksAbout(request: string, { verbs, nouns, unless }: PhoneRecord): boolean {
-  return asking.test(request) && !otherInbox.test(request) && !elsewhere.test(request) && unless?.test(request) !== true && !sendStatus.test(request) && !toTheAgent.test(request) && (verbs.test(request) || (nouns.test(request) && owners.test(request)))
+  return asking.test(request.replace(politeLead, "")) && !otherInbox.test(request) && !elsewhere.test(request) && unless?.test(request) !== true && !sendStatus.test(request) && !toTheAgent.test(request) && (verbs.test(request) || (nouns.test(request) && owners.test(request)))
 }
 
 function operationType(params: Record<string, unknown>): string {

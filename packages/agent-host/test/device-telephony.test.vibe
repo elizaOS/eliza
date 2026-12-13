@@ -309,6 +309,10 @@ module node {
     const selected = await ask("Read the conversation I have open in Signal", { type: "messages_read_selected" }, "I could not read Signal.")
     const smsTopic = await ask("What did Slackbot say about SMS?", { type: "messages_read_recent", window: "week" }, slackbotReply)
     const deniedSms = await ask("Use Slack and do not check my SMS", { type: "messages_read_recent", window: "today" }, slackbotReply)
+    const pairedTopics = await ask("What did Slackbot say about email and SMS?", { type: "messages_read_recent", window: "week" }, slackbotReply)
+    const deliveryTopic = await ask("Summarize Slack messages about email and SMS delivery", { type: "messages_read_recent", window: "week" }, slackbotReply)
+    const excluded = await ask("Check Slack and SMS is off limits.", { type: "messages_read_recent", window: "week" }, slackbotReply)
+    const polite = await ask("Could you check my SMS and Slack?", { type: "messages_read_recent", window: "week" })
     const mixedTexts = await ask("Check Slack and my text messages today", { type: "messages_read_recent", window: "today" })
     const explicitSms = await ask("Check my SMS and Slack messages today", { type: "messages_read_recent", window: "today" })
     const textsToday = await ask("Who messaged me today?", { type: "messages_read_recent", window: "today" })
@@ -418,7 +422,7 @@ module node {
       keypad, keypadInvented, dialNotKeypad, dialName, emergency, needAmbulance, correctedEmergency, questionedEmergency, insistedEmergency, pressedEmergency, deniedEmergency, emergencyWithAlternatives, emergencyWithoutKeypad, emergencyWithFailure, emptyKeypad, writtenEmergency, spokenEmergency, spokenNines, spokenEmergencyByName, nameInNumberWords, nameInNumberWordsInvented, spokenEmergencyOtherNumber, contactNumber, contactEmail, draft, draftToNumber, draftAskFirst, draftReviewDefault, composedNumber,
       contactUpdate, contactAdd, contactDelete, contactNoNumber, contactBare, contactShow, contactRead, simSendToName, threadReply,
       draftToNobody, draftToTwoNumbers, callEveryone, partial, draftOnOlderPhone, lastFour, compound, repeatedCall, repeatedSender,
-      recentTexts: { slackbot, telegram, selected, smsTopic, deniedSms, mixedTexts, explicitSms, textsToday, textsWithNamed, textsWithInvented, textsAskFirst }, recentCalls: { missedAnyDay, missedToday }, conversationOpen, conversationDelete,
+      recentTexts: { slackbot, telegram, selected, smsTopic, deniedSms, pairedTopics, deliveryTopic, excluded, polite, mixedTexts, explicitSms, textsToday, textsWithNamed, textsWithInvented, textsAskFirst }, recentCalls: { missedAnyDay, missedToday }, conversationOpen, conversationDelete,
       unbound: { reply: unbound.text, carriesMessage: reviewedCall === undefined ? undefined : reviewedCall.payload.requestMessageId !== undefined },
       asked, delivered, toThem, copyReference: { reply: swapped.reply, toldReference },
       previousSender: { noSenderRead, lastFourDelivered, afterLastFour, afterEarlierRead, reviewLeftOut, sendToThem },
@@ -575,6 +579,10 @@ it.live(`A call, dial, keypad, text or contact change goes only to the recipient
       selected: { reply: "I could not read Signal.", operation: undefined },
       smsTopic: { reply: "Slack is unavailable.", operation: undefined },
       deniedSms: { reply: "Slack is unavailable.", operation: undefined },
+      pairedTopics: { reply: "Slack is unavailable.", operation: undefined },
+      deliveryTopic: { reply: "Slack is unavailable.", operation: undefined },
+      excluded: { reply: "Slack is unavailable.", operation: undefined },
+      polite: { reply: "Okay.", operation: { type: "messages_read_recent", window: "week" } },
       mixedTexts: { reply: "Okay.", operation: { type: "messages_read_recent", window: "today" } },
       explicitSms: { reply: "Okay.", operation: { type: "messages_read_recent", window: "today" } },
       textsToday: { reply: "Okay.", operation: { type: "messages_read_recent", window: "today" } },
