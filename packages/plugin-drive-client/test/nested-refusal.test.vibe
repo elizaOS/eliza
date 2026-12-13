@@ -1,0 +1,13 @@
+// spec/drive/index.md, "Every managed Drive transport failure classifies into one actionable client failure kind"
+import { assert, it } from "@effect/vitest"
+import { extractCloudRefusalDetails } from "../src/drive/failures.vibe"
+
+it.effect("a Drive refusal written as a nested error object is read", effect () => {
+  try Effect.try(() => {
+    const nested = extractCloudRefusalDetails({ error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "slow down" } }, 0)
+    assert.strictEqual(nested.errorCode, "RESOURCE_EXHAUSTED")
+    assert.strictEqual(nested.reason, "slow down")
+    const flat = extractCloudRefusalDetails({ error: "rate_limited", reason: "provider_rate_limited" }, 0)
+    assert.strictEqual(flat.errorCode, "rate_limited")
+  })
+})
