@@ -1,0 +1,349 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  recentConversationTextsFromState,
+  recentConversationTextsPromise,
+} from "../src/actions/recent-context.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+import type { State } from "../src/types/state.vibe"
+import { CONVERSATION_MESSAGES_HEADER_PREFIX } from "../src/utils.vibe"
+
+function makeRevokedProxy<T extends object>(target: T): T {
+  const { proxy, revoke } = Proxy.revocable(target, {})
+  revoke()
+  return proxy
+}
+
+function makeStateWithRecentMessages(
+  recentMessages: unknown,
+  extras: { recentMessagesText?: unknown; text?: unknown } = {},
+): State {
+  return {
+    values: extras.recentMessagesText !== undefined
+      ? { recentMessages: extras.recentMessagesText }
+      : {},
+    data: {
+      providers: {
+        RECENT_MESSAGES: {
+          data: {
+            recentMessages,
+          },
+        },
+      },
+    },
+    text: (extras.text ?? "") as string,
+  } as unknown as State
+}
+
+describe("recent-context hardening", () => {
+  it("handles sparse arrays, null/primitive entries, and resists Array.prototype poisoning in state and stored memories", async () => {
+    const sparseStateMessages = new Array<unknown>(3)
+    sparseStateMessages[0] = { id: "m-1", roomId: "room-1", content: { text: "hello-state" } }
+    sparseStateMessages[2] = null
+
+    const sparseStored = new Array<unknown>(100_000)
+    sparseStored[0] = { id: "m-0", roomId: "room-1", content: { text: "hello-stored" } }
+    sparseStored[2] = null
+    sparseStored[3] = "primitive-junk"
+
+    Object.defineProperty(Array.prototype, 1, {
+      configurable: true,
+      writable: true,
+      value: { id: "forged-id", roomId: "room-1", content: { text: "forged-from-array-proto" } },
+    })
+    try {
+      const state = makeStateWithRecentMessages(sparseStateMessages)
+      assert.deepStrictEqual(recentConversationTextsFromState(state), ["", "hello-state"])
+
+      const runtime = {
+        async getMemories() {
+          return sparseStored as Memory[]
+        },
+        reportError() {},
+      } as unknown as IAgentRuntime
+      const combined = await recentConversationTextsPromise({
+        runtime,
+        message: { roomId: "room-1" } as unknown as Memory,
+        state,
+      })
+      assert.deepStrictEqual(combined, ["hello-stored", "", "hello-state"])
+    } finally {
+      delete (Array.prototype as unknown as Record<number, unknown>)[1]
+    }
+  })
+
+  it("eliminates getter TOCTOU on stored and state memory fields", async () => {
+    let storedContentReads = 0
+    let storedIdReads = 0
+    const storedMemory: Record<string, unknown> = { roomId: "room-1" }
+    Object.defineProperty(storedMemory, "id", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        storedIdReads += 1
+        return storedIdReads === 1 ? "mem-1" : "mem-mutated"
+      },
+    })
+    Object.defineProperty(storedMemory, "content", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        storedContentReads += 1
+        return storedContentReads === 1 ? { text: "canonical-stored" } : { text: "mutated-stored" }
+      },
+    })
+
+    let stateContentReads = 0
+    let stateIdReads = 0
+    const stateMemory: Record<string, unknown> = { roomId: "room-1" }
+    Object.defineProperty(stateMemory, "id", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        stateIdReads += 1
+        return stateIdReads === 1 ? "mem-2" : "mem-2-mutated"
+      },
+    })
+    Object.defineProperty(stateMemory, "content", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        stateContentReads += 1
+        return stateContentReads === 1 ? { text: "canonical-state" } : { text: "mutated-state" }
+      },
+    })
+
+    const runtime = {
+      async getMemories() {
+        return [storedMemory] as unknown as Memory[]
+      },
+      reportError() {},
+    } as unknown as IAgentRuntime
+
+    const texts = await recentConversationTextsPromise({
+      runtime,
+      message: { roomId: "room-1" } as unknown as Memory,
+      state: makeStateWithRecentMessages([stateMemory]),
+    })
+    assert.strictEqual(storedIdReads, 1)
+    assert.strictEqual(storedContentReads, 1)
+    assert.strictEqual(stateIdReads, 1)
+    assert.strictEqual(stateContentReads, 1)
+    assert.deepStrictEqual(texts, ["canonical-stored", "", "canonical-state"])
+  })
+
+  it("ignores Object.prototype inherited text, recentMessages, providers, id, and roomId", async () => {
+    Object.defineProperty(Object.prototype, "text", {
+      configurable: true,
+      writable: true,
+      value: "leaked-proto-text",
+    })
+    Object.defineProperty(Object.prototype, "recentMessages", {
+      configurable: true,
+      writable: true,
+      value: "leaked-proto-history",
+    })
+    Object.defineProperty(Object.prototype, "id", {
+      configurable: true,
+      writable: true,
+      value: "leaked-proto-id",
+    })
+    Object.defineProperty(Object.prototype, "roomId", {
+      configurable: true,
+      writable: true,
+      value: "room-1",
+    })
+    try {
+      const emptyState = { values: {}, data: {} } as unknown as State
+      assert.deepStrictEqual(recentConversationTextsFromState(emptyState), [])
+
+      const itemWithEmptyContent = { content: {} }
+      const stateWithEmptyContent = {
+        values: {},
+        data: {
+          providers: {
+            RECENT_MESSAGES: {
+              data: {
+                recentMessages: [itemWithEmptyContent],
+              },
+            },
+          },
+        },
+      } as unknown as State
+      assert.deepStrictEqual(recentConversationTextsFromState(stateWithEmptyContent), [])
+
+      let getMemoriesCalls = 0
+      const runtime = {
+        async getMemories() {
+          getMemoriesCalls += 1
+          return []
+        },
+        reportError() {},
+      } as unknown as IAgentRuntime
+      const fromNoRoomMsg = await recentConversationTextsPromise({
+        runtime,
+        message: {} as unknown as Memory,
+        state: emptyState,
+      })
+      assert.strictEqual(getMemoriesCalls, 0)
+      assert.deepStrictEqual(fromNoRoomMsg, [])
+    } finally {
+      delete (Object.prototype as Record<string, unknown>).text
+      delete (Object.prototype as Record<string, unknown>).recentMessages
+      delete (Object.prototype as Record<string, unknown>).id
+      delete (Object.prototype as Record<string, unknown>).roomId
+    }
+  })
+
+  it("fails safely on revoked proxies, throwing getters, null args/runtime, and missing or throwing reportError", async () => {
+    const revoked = makeRevokedProxy({ text: "boom" })
+    assert.deepStrictEqual(recentConversationTextsFromState(revoked as unknown as State), [])
+
+    const throwingState = {
+      get values() {
+        return Object.keys(revoked)
+      },
+      get text() {
+        return Object.keys(revoked)
+      },
+      get data() {
+        return Object.keys(revoked)
+      },
+    } as unknown as State
+    assert.deepStrictEqual(recentConversationTextsFromState(throwingState), [])
+
+    const throwingItem = {
+      get content() {
+        return Object.keys(revoked)
+      },
+    }
+    const mixedState = makeStateWithRecentMessages([
+      throwingItem,
+      revoked,
+      { content: { text: "survived" } },
+    ])
+    assert.deepStrictEqual(recentConversationTextsFromState(mixedState), ["", "survived"])
+
+    assert.deepStrictEqual(
+      await recentConversationTextsPromise(
+        null as unknown as Parameters<typeof recentConversationTextsPromise>[0],
+      ),
+      [],
+    )
+    assert.deepStrictEqual(
+      await recentConversationTextsPromise({
+        runtime: null as unknown as IAgentRuntime,
+        message: { roomId: "room-1" } as unknown as Memory,
+        state: mixedState,
+      }),
+      ["", "survived"],
+    )
+
+    const sentinel = new Error("db-down")
+    const failingRuntimeNoReporter = {
+      async getMemories() {
+        return Promise.reject(sentinel)
+      },
+    } as unknown as IAgentRuntime
+    let caughtNoReporter: unknown
+    try {
+      await recentConversationTextsPromise({
+        runtime: failingRuntimeNoReporter,
+        message: { roomId: "room-1" } as unknown as Memory,
+        state: undefined,
+      })
+    } catch (error) {
+      caughtNoReporter = error
+    }
+    assert.strictEqual(caughtNoReporter, sentinel)
+
+    const failingRuntimeBadReporter = {
+      async getMemories() {
+        return Promise.reject(sentinel)
+      },
+      reportError() {
+        return Object.keys(revoked)
+      },
+    } as unknown as IAgentRuntime
+    let caughtBadReporter: unknown
+    try {
+      await recentConversationTextsPromise({
+        runtime: failingRuntimeBadReporter,
+        message: { roomId: "room-1" } as unknown as Memory,
+        state: undefined,
+      })
+    } catch (error) {
+      caughtBadReporter = error
+    }
+    assert.strictEqual(caughtBadReporter, sentinel)
+  })
+
+  it("preserves rendered history deduplication, sameMemoryData matching, and prototype-based runtime methods", async () => {
+    const renderedHistory = `${CONVERSATION_MESSAGES_HEADER_PREFIX}\nAlice: hi`
+    const composedText = `Intro\n${renderedHistory}\nOutro`
+    const sharedMemory = {
+      id: "m-dup",
+      roomId: "room-1",
+      content: { text: "already-stored" },
+    } as unknown as Memory
+    const uniqueStateMemory = {
+      id: "m-new",
+      roomId: "room-1",
+      content: { text: "only-in-state" },
+    } as unknown as Memory
+
+    class TestRuntime {
+      reported: Array<{ scope: string; roomId: string }> = []
+      async getMemories(): Promise<Memory[]> {
+        return [
+          {
+            id: "m-dup",
+            roomId: "room-1",
+            content: { text: "already-stored" },
+          } as unknown as Memory,
+        ]
+      }
+      reportError(scope: string, _err: unknown, ctx: { roomId: string }) {
+        this.reported.push({ scope, roomId: ctx.roomId })
+      }
+    }
+
+    const state = makeStateWithRecentMessages(
+      [sharedMemory, uniqueStateMemory],
+      { recentMessagesText: renderedHistory, text: composedText },
+    )
+    const runtime = new TestRuntime() as unknown as IAgentRuntime
+    const result = await recentConversationTextsPromise({
+      runtime,
+      message: { roomId: "room-1" } as unknown as Memory,
+      state,
+    })
+    assert.deepStrictEqual(result, ["already-stored", composedText, "only-in-state"])
+
+    const deepA: Record<string, unknown> = {}
+    const deepB: Record<string, unknown> = {}
+    let curA = deepA
+    let curB = deepB
+    for (let i = 0; i < 80; i += 1) {
+      curA.next = {}
+      curB.next = {}
+      curA = curA.next as Record<string, unknown>
+      curB = curB.next as Record<string, unknown>
+    }
+    const deepSaved = { id: "m-deep", roomId: "room-1", content: { text: "deep", meta: deepA } }
+    const deepState = { id: "m-deep", roomId: "room-1", content: { text: "deep", meta: deepB } }
+    const deepRuntime = {
+      async getMemories() {
+        return [deepSaved] as unknown as Memory[]
+      },
+      reportError() {},
+    } as unknown as IAgentRuntime
+    const deepResult = await recentConversationTextsPromise({
+      runtime: deepRuntime,
+      message: { roomId: "room-1" } as unknown as Memory,
+      state: makeStateWithRecentMessages([deepState]),
+    })
+    assert.deepStrictEqual(deepResult, ["deep", "", "deep"])
+  })
+})

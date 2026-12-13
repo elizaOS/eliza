@@ -1,14 +1,117 @@
 // spec/core/execution.md, "Story: Settle an action before publishing its callback"
 import { foreign, promised, thrownValue } from "../edge.vibe"
-import { getRecentMessagesData } from "../recent-messages-state.vibe"
 import type { Memory } from "../types/memory.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 import type { State } from "../types/state.vibe"
 import { CONVERSATION_MESSAGES_HEADER_PREFIX } from "../utils.vibe"
 
+const MAX_MEMORY_COMPARE_DEPTH = 64
+const ARRAY_INDEX_PATTERN = /^(?:0|[1-9]\d*)$/
+
+function readOwnProperty(target: unknown, key: string): unknown {
+  if (!target || typeof target !== "object") return undefined
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(target, key)
+    if (!descriptor) return undefined
+    if ("value" in descriptor) return descriptor.value
+    if (typeof descriptor.get === "function") {
+      return descriptor.get.call(target)
+    }
+    return undefined
+  } catch {
+    return undefined
+  }
+}
+
+function readSafeMethod(
+  target: unknown,
+  key: string,
+): ((...args: unknown[]) => unknown) | undefined {
+  if (!target || typeof target !== "object") return undefined
+  try {
+    const candidate = (target as Record<string, unknown>)[key]
+    return typeof candidate === "function"
+      ? (candidate as (...args: unknown[]) => unknown)
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function collectOwnArrayItems(value: unknown): unknown[] {
+  if (!value || typeof value !== "object") return []
+  try {
+    if (!Array.isArray(value)) return []
+    const lengthDescriptor = Object.getOwnPropertyDescriptor(value, "length")
+    if (!lengthDescriptor || !("value" in lengthDescriptor)) return []
+    const length = lengthDescriptor.value
+    if (!Number.isSafeInteger(length) || length <= 0) return []
+    const keys = Reflect.ownKeys(value)
+    const indices: number[] = []
+    for (const key of keys) {
+      if (typeof key !== "string") continue
+      if (!ARRAY_INDEX_PATTERN.test(key)) continue
+      const index = Number(key)
+      if (Number.isSafeInteger(index) && index >= 0 && index < length) {
+        indices.push(index)
+      }
+    }
+    indices.sort((left, right) => left - right)
+    const items: unknown[] = []
+    for (const index of indices) {
+      try {
+        const descriptor = Object.getOwnPropertyDescriptor(value, String(index))
+        if (!descriptor) continue
+        const entry = "value" in descriptor
+          ? descriptor.value
+          : typeof descriptor.get === "function"
+          ? descriptor.get.call(value)
+          : undefined
+        items.push(entry)
+      } catch {
+        continue
+      }
+    }
+    return items
+  } catch {
+    return []
+  }
+}
+
+function readRecentMessagesFromState(state: State | undefined): unknown[] {
+  const data = readOwnProperty(state, "data")
+  const providers = readOwnProperty(data, "providers")
+  const recentProvider = readOwnProperty(providers, "RECENT_MESSAGES")
+  const providerData = readOwnProperty(recentProvider, "data")
+  const messages = readOwnProperty(providerData, "recentMessages")
+  return collectOwnArrayItems(messages)
+}
+
+function extractMemorySnapshot(item: unknown): {
+  memory: Memory
+  id: string | undefined
+  roomId: string | undefined
+  text: string | undefined
+} | null {
+  if (!item || typeof item !== "object") return null
+  const rawId = readOwnProperty(item, "id")
+  const rawRoomId = readOwnProperty(item, "roomId")
+  const rawContent = readOwnProperty(item, "content")
+  const rawText = rawContent && typeof rawContent === "object"
+    ? readOwnProperty(rawContent, "text")
+    : undefined
+  return {
+    memory: item as Memory,
+    id: typeof rawId === "string" && rawId.length > 0 ? rawId : undefined,
+    roomId: typeof rawRoomId === "string" ? rawRoomId : undefined,
+    text: typeof rawText === "string" ? rawText : undefined,
+  }
+}
+
 function sameMemoryData(left: unknown, right: unknown): boolean {
   const visiting = new Set<object>()
-  const equal = (a: unknown, b: unknown): boolean => {
+  const equal = (a: unknown, b: unknown, depth: number): boolean => {
+    if (depth > MAX_MEMORY_COMPARE_DEPTH) return false
     if (Object.is(a, b)) return true
     if (!a || !b || typeof a !== "object" || typeof b !== "object") {
       return false
@@ -45,7 +148,7 @@ function sameMemoryData(left: unknown, right: unknown): boolean {
             && "value" in x
             && "value" in y
             && x.enumerable === y.enumerable
-            && equal(x.value, y.value),
+            && equal(x.value, y.value, depth + 1),
         )
       })
     } finally {
@@ -54,7 +157,7 @@ function sameMemoryData(left: unknown, right: unknown): boolean {
     }
   }
   try {
-    return equal(left, right)
+    return equal(left, right, 0)
   } catch {
     return false
   }
@@ -70,8 +173,9 @@ function renderedConversationTextsFromState(
     }
   }
 
-  const renderedHistory = state?.values?.recentMessages
-  const composedText = (state as { text?: unknown })?.text
+  const values = readOwnProperty(state, "values")
+  const renderedHistory = readOwnProperty(values, "recentMessages")
+  const composedText = readOwnProperty(state, "text")
 
   if (
     typeof renderedHistory !== "string"
@@ -89,10 +193,10 @@ export function recentConversationTextsFromState(
   state: State | undefined,
 ): string[] {
   const collected = renderedConversationTextsFromState(state)
-  for (const item of getRecentMessagesData(state)) {
-    const content = item.content
+  for (const item of readRecentMessagesFromState(state)) {
+    const content = readOwnProperty(item, "content")
     if (content && typeof content === "object") {
-      const text = (content as Record<string, unknown>).text
+      const text = readOwnProperty(content, "text")
       if (typeof text === "string") collected.push(text)
     }
   }
@@ -100,44 +204,45 @@ export function recentConversationTextsFromState(
   return collected
 }
 
-effect function storedConversationTexts(runtime: IAgentRuntime, roomId: string, state: State | undefined) {
+effect function storedConversationTexts(
+  runtime: IAgentRuntime,
+  getMemories: (...args: unknown[]) => unknown,
+  roomId: string,
+  state: State | undefined,
+) {
   const memories = try foreign(() =>
-    runtime.getMemories({
+    getMemories.call(runtime, {
       roomId,
       tableName: "messages",
       orderBy: "createdAt",
       orderDirection: "asc",
-    })
+    }) as Promise<Memory[]> | Memory[]
   )
-  const stored = Array.isArray(memories) ? memories : []
-  const memoryTexts = stored
-    .map((memory) =>
-      memory.content && typeof memory.content.text === "string"
-        ? memory.content.text
-        : ""
-    )
-    .filter((text) => text.length > 0)
-
+  const stored = collectOwnArrayItems(memories)
+  const memoryTexts: string[] = []
   const byId = new Map<string, Memory[]>()
-  for (const memory of stored) {
-    if (
-      !memory.id
-      || memory.roomId !== roomId
-      || typeof memory.content?.text !== "string"
-      || memory.content.text.length === 0
-    ) {
+  for (const item of stored) {
+    const snapshot = extractMemorySnapshot(item)
+    if (!snapshot || snapshot.text === undefined || snapshot.text.length === 0) {
       continue
     }
-    const matches = byId.get(memory.id) ?? []
-    matches.push(memory)
-    byId.set(memory.id, matches)
+    memoryTexts.push(snapshot.text)
+    if (snapshot.id && snapshot.roomId === roomId) {
+      const matches = byId.get(snapshot.id) ?? []
+      matches.push(snapshot.memory)
+      byId.set(snapshot.id, matches)
+    }
   }
   const stateTexts = renderedConversationTextsFromState(state)
-  for (const memory of getRecentMessagesData(state)) {
-    const matches = memory.id && memory.roomId === roomId ? byId.get(memory.id) : undefined
-    if (matches?.every((saved) => sameMemoryData(saved, memory))) continue
-    if (typeof memory.content?.text === "string") {
-      stateTexts.push(memory.content.text)
+  for (const item of readRecentMessagesFromState(state)) {
+    const snapshot = extractMemorySnapshot(item)
+    if (!snapshot) continue
+    const matches = snapshot.id && snapshot.roomId === roomId
+      ? byId.get(snapshot.id)
+      : undefined
+    if (matches?.every((saved) => sameMemoryData(saved, snapshot.memory))) continue
+    if (snapshot.text !== undefined) {
+      stateTexts.push(snapshot.text)
     }
   }
   return [...memoryTexts, ...stateTexts]
@@ -148,16 +253,28 @@ effect function recentConversationTexts(args: {
   message?: Memory
   state: State | undefined
 }) {
-  const roomId = typeof args.message?.roomId === "string" ? args.message.roomId : ""
+  const state = readOwnProperty(args, "state") as State | undefined
+  const message = readOwnProperty(args, "message")
+  const rawRoomId = readOwnProperty(message, "roomId")
+  const roomId = typeof rawRoomId === "string" ? rawRoomId : ""
+  const runtime = readOwnProperty(args, "runtime") as IAgentRuntime | undefined
+  const getMemories = readSafeMethod(runtime, "getMemories")
 
-  if (!roomId || typeof args.runtime.getMemories !== "function") {
-    return recentConversationTextsFromState(args.state)
+  if (!roomId || !runtime || !getMemories) {
+    return recentConversationTextsFromState(state)
   }
 
-  return try Effect.tapCause(storedConversationTexts(args.runtime, roomId, args.state), (cause) =>
+  const reportError = readSafeMethod(runtime, "reportError")
+
+  return try Effect.tapCause(storedConversationTexts(runtime, getMemories, roomId, state), (cause) =>
     sync(() => {
+      if (!reportError) return
       const error = Cause.squash(cause)
-      args.runtime.reportError("RecentContext.getMemories", thrownValue(error), { roomId })
+      try {
+        reportError.call(runtime, "RecentContext.getMemories", thrownValue(error), { roomId })
+      } catch {
+        return
+      }
     })
   )
 }
