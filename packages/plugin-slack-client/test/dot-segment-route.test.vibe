@@ -1,9 +1,14 @@
 // spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"
 import { assert, it } from "@effect/vitest"
-import { slackAgent } from "../src/client.vibe"
+import { pathPiece } from "../src/client.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof slackAgent, "function")
+    assert.strictEqual(pathPiece("acct 1"), "acct%201")
+    for (const dot of [".", ".."]) {
+      let refused = false
+      try { pathPiece(dot) } catch { refused = true }
+      assert.isTrue(refused, dot)
+    }
   })
 })

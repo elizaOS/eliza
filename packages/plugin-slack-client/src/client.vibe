@@ -51,7 +51,11 @@ function query(entries: Readonly<Record<string, string | undefined>>): string {
   return pairs.length === 0 ? "" : `?${pairs.join("&")}`
 }
 
-const piece = (value: string) => value === "." || value === ".." ? value.replaceAll(".", "%2E") : encodeURIComponent(value)
+export function pathPiece(value: string): string {
+  if (value === "." || value === "..") throw new Error("A route segment cannot be a dot segment")
+  return encodeURIComponent(value)
+}
+const piece = pathPiece
 
 schema Done {
   readonly ok: true
