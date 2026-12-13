@@ -1,9 +1,13 @@
 // spec/nativeMobileSignals/index.md, "Story: Observe only the mobile signals I have authorized"
 import { assert, it } from "@effect/vitest"
-import { classifyMobileSignal } from "../src/index.vibe"
+import { classifyMobileSignal, healthDataPresent } from "../src/index.vibe"
 
-it.effect("regression", effect () => {
-  try Effect.try(() => {
+it("sleep state or a sample time alone counts as health data, and an empty snapshot does not", () => {
+    const empty = { permissions: { sleep: false, biometrics: false }, sleep: { available: false, asleepAt: null, awakeAt: null, isSleeping: false, durationMinutes: null, stage: null }, biometrics: { sampleAt: null, heartRateBpm: null, restingHeartRateBpm: null, heartRateVariabilityMs: null, respiratoryRate: null, bloodOxygenPercent: null } }
+    assert.strictEqual(healthDataPresent(empty as never), false)
+    assert.strictEqual(healthDataPresent({ ...empty, sleep: { ...empty.sleep, isSleeping: true } } as never), true)
+    assert.strictEqual(healthDataPresent({ ...empty, sleep: { ...empty.sleep, durationMinutes: 420 } } as never), true)
+    assert.strictEqual(healthDataPresent({ ...empty, sleep: { ...empty.sleep, stage: "deep" } } as never), true)
+    assert.strictEqual(healthDataPresent({ ...empty, biometrics: { ...empty.biometrics, sampleAt: 1730000000000 } } as never), true)
     assert.strictEqual(typeof classifyMobileSignal, "function")
-  })
 })
