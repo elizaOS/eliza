@@ -1,0 +1,13 @@
+// spec/cloud/index.md, "Story: Ask for a bounded decision about a browser page"
+import { assert, it } from "@effect/vitest"
+import { decodeClefResult } from "../src/clef-decisions.vibe"
+
+it.effect("a clef choice agrees with its probabilities (spec/cloud/index.md, 'Story: Ask for a bounded decision about a browser page')", () =>
+  effect {
+    const request = { kind: "choice", goal: "pick", candidates: [{ id: "a", label: "A" }, { id: "b", label: "B" }] } as const
+    const raw = (choice: string, confidence: number, probabilities: Record<string, number>) => ({ status: "ok", model: "m", kind: "choice", choice, confidence, probabilities })
+    assert.isDefined(decodeClefResult(request, raw("a", 0.8, { a: 0.8, b: 0.1 })))
+    assert.isUndefined(decodeClefResult(request, raw("a", 0.1, { a: 0.2, b: 0.9 })))
+    assert.isUndefined(decodeClefResult(request, raw("a", 0.8, { b: 0.1 })))
+    assert.isUndefined(decodeClefResult(request, raw("a", 0.8, { a: 0.8, b: 0.8 })))
+  })
