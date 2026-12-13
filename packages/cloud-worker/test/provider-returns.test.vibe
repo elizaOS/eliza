@@ -1,0 +1,10 @@
+// spec/cloud/billing/subscriptions.md, "Story: Keep my plan as the provider says it is"
+import { assert, it } from "@effect/vitest"
+import { providerReturns } from "../src/billing/checkout.vibe"
+
+it("a return path already carrying a query gains its result with an ampersand and a plain path with a question mark (spec/cloud/billing/subscriptions.md, 'Story: Keep my plan as the provider says it is')", () => {
+    const returns = providerReturns({ tag: "ToApp", url: { origin: "https://example.com", path: "/return?src=app" } } as never, "https://api.example.com/")
+    assert.isTrue(returns.kind === "hosted" && returns.successUrl === "https://example.com/return?src=app&session_id={CHECKOUT_SESSION_ID}&result=success")
+    const plain = providerReturns({ tag: "ToApp", url: { origin: "https://example.com", path: "/return" } } as never, "https://api.example.com")
+    assert.isTrue(plain.kind === "hosted" && plain.cancelUrl === "https://example.com/return?result=cancel")
+})

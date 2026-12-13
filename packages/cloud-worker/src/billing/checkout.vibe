@@ -242,14 +242,17 @@ effect function pinCustomer(tx: Tx, organizationId: string, customerId: string, 
   }
 }
 
-function providerReturns(returns: CheckoutReturn, api: string): CheckoutReturns {
+export function providerReturns(returns: CheckoutReturn, api: string): CheckoutReturns {
   switch (returns.tag) {
     case "ToApp": {
       const base = `${returns.url.origin}${returns.url.path}`
-      return { kind: "hosted", successUrl: `${base}?session_id={CHECKOUT_SESSION_ID}&result=success`, cancelUrl: `${base}?result=cancel` }
+      const join = base.includes("?") ? "&" : "?"
+      return { kind: "hosted", successUrl: `${base}${join}session_id={CHECKOUT_SESSION_ID}&result=success`, cancelUrl: `${base}${join}result=cancel` }
     }
-    case "ToPayerPage":
-      return { kind: "hosted", successUrl: `${api}${payerPath}?outcome=paid`, cancelUrl: `${api}${payerPath}?outcome=canceled` }
+    case "ToPayerPage": {
+      const origin = api.replace(/\/+$/, "")
+      return { kind: "hosted", successUrl: `${origin}${payerPath}?outcome=paid`, cancelUrl: `${origin}${payerPath}?outcome=canceled` }
+    }
     case "StaysInApp":
       return { kind: "embedded" }
     default: {
