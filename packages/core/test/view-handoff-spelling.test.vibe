@@ -1,0 +1,9 @@
+// spec/core/views.md, "Story: Deliver a completed action to the intended view"
+import { assert, it } from "@effect/vitest"
+import { findViewActionHandoffOrThrow } from "../src/views/view-action-handoff.vibe"
+
+it.effect("a handoff named with hyphens or a cased browser view is still found (spec/core/views.md, 'Story: Deliver a completed action to the intended view')", () =>
+  effect {
+    assert.strictEqual(findViewActionHandoffOrThrow([{ success: true, actionName: "views-show", values: { mode: "show", viewId: "inbox" } }])?.viewId, "inbox")
+    assert.strictEqual(findViewActionHandoffOrThrow([{ success: true, actionName: "APP", values: { mode: "launch", viewId: "Browser" } }])?.viewId, "Browser")
+  })

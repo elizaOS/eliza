@@ -37,19 +37,20 @@ effect function findViewActionHandoff(
     }
     const actionName = asNonEmptyString(
       readOwnValue(result, "actionName"),
-    )?.toUpperCase()
+    )?.toUpperCase().replace(/[\s-]+/g, "_")
     const values = readOwnValue(result, "values")
-    const mode = asNonEmptyString(readOwnValue(values, "mode"))?.toLowerCase()
+    const mode = asNonEmptyString(readOwnValue(values, "mode"))?.toLowerCase().replace(/[\s-]+/g, "_")
     const subaction = asNonEmptyString(
       readOwnValue(values, "subaction"),
-    )?.toLowerCase()
+    )?.toLowerCase().replace(/[\s-]+/g, "_")
     const targetId = asNonEmptyString(
       readOwnValue(values, "targetId"),
     )?.toLowerCase()
     const viewId = asNonEmptyString(readOwnValue(values, "viewId"))
+    const viewKey = viewId?.toLowerCase()
     const isViewsHandoff = (actionName === "VIEWS" && (mode === "show" || mode === "open"))
       || (actionName === "VIEWS_SHOW" && mode === "show")
-    const isAppBrowserHandoff = actionName === "APP" && mode === "launch" && viewId === "browser"
+    const isAppBrowserHandoff = actionName === "APP" && mode === "launch" && viewKey === "browser"
     const isBrowserWorkspaceHandoff = (actionName === "BROWSER"
       || actionName === "BROWSER_OPEN"
       || actionName === "BROWSER_NAVIGATE"
@@ -58,7 +59,7 @@ effect function findViewActionHandoff(
       && (subaction === "open"
         || subaction === "navigate"
         || subaction === "show")
-      && viewId === "browser"
+      && viewKey === "browser"
     if (
       (isViewsHandoff || isAppBrowserHandoff || isBrowserWorkspaceHandoff)
       && viewId
