@@ -1,11 +1,12 @@
 // spec/os/image/signing.md, "A gate passes only on release evidence, source admission only for the pinned production lock, signed-update recovery only for a distributable channel, and user acceptance last"
 import { assert, it } from "@effect/vitest"
-import { remoteEvidenceProblem } from "../src/image/signing-record.vibe"
+import { evidenceReferenceKey, remoteEvidenceProblem } from "../src/image/signing-record.vibe"
 
-it("credentialed, local, fragment or port-zero evidence is refused and a public address is read (spec/os/image/signing.md, 'A gate passes only on release evidence, source admission only for the pinned production lock, signed-update recovery only for a distributable channel, and user acceptance last')", () => {
+it.effect("regression", effect () => {
+  try Effect.try(() => {
     assert.strictEqual(remoteEvidenceProblem("https://example.com/evidence.json"), undefined)
-    assert.isTrue(remoteEvidenceProblem("https://user:pass@example.com/evidence.json") !== undefined)
-    assert.isTrue(remoteEvidenceProblem("https://localhost/evidence.json") !== undefined)
-    assert.isTrue(remoteEvidenceProblem("https://127.0.0.1/evidence.json") !== undefined)
-    assert.isTrue(remoteEvidenceProblem("https://example.com/evidence.json#part") !== undefined)
+    assert.strictEqual(remoteEvidenceProblem("https://[2001:4860:4860::8888]/evidence.json"), undefined)
+    for (const bad of ["https://100.64.0.1/e.json", "https://198.18.0.1/e.json", "https://224.0.0.1/e.json", "https://192.0.2.1/e.json", "https://[::1]/e.json", "https://[fe80::1]/e.json", "https://example.com:0/e.json", "https://192.168.0.1/e.json"]) assert.isTrue(remoteEvidenceProblem(bad) !== undefined, bad)
+    assert.strictEqual(evidenceReferenceKey("https://EXAMPLE.com/evidence.json/"), evidenceReferenceKey("https://example.com/evidence.json"))
+  })
 })

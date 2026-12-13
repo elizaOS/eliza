@@ -206,12 +206,21 @@ export function remoteEvidenceProblem(reference: string): string | undefined {
     const url = new URL(reference)
     const host = url.hostname.toLowerCase().replace(/\.$/, "")
     if (url.protocol !== "https:" || url.username !== "" || url.password !== "" || url.hash !== "" || url.port === "0") return "the evidence is not at a public https address"
+    if (host.startsWith("[")) {
+      const inner = host.slice(1, -1)
+      return inner === "::1" || inner === "::" || inner.startsWith("fe80:") || /^f[cd][0-9a-f]{2}:/.test(inner) ? "the evidence is not at a public https address" : undefined
+    }
     if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") || !host.includes(".")) return "the evidence is not at a public https address"
-    if (/^(?:127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(host) || /^172\.(?:1[6-9]|2\d|3[01])\./.test(host) || host === "::1" || host.startsWith("fe80:")) return "the evidence is not at a public https address"
+    if (/^(?:127\.|10\.|192\.168\.|169\.254\.|0\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|198\.1[89]\.|192\.0\.|198\.51\.|203\.0\.|(?:22[4-9]|23\d|24\d|25[0-5])\.)/.test(host) || /^172\.(?:1[6-9]|2\d|3[01])\./.test(host)) return "the evidence is not at a public https address"
     return undefined
   } catch {
     return "the evidence is not at a public https address"
   }
+}
+
+export function evidenceReferenceKey(reference: string): string {
+  const parsed = URL.parse(reference)
+  return parsed === null ? reference : `${parsed.protocol}//${parsed.host.toLowerCase()}${parsed.pathname.replace(/\/+$/, "")}${parsed.search}`
 }
 
 effect function readReference(root: string, reference: string) {
@@ -237,8 +246,9 @@ export effect function qualificationGateProblems(review: GateReview) {
       const reference = typeof item.ref === "string" ? item.ref : ""
       const remote = reference.startsWith("https://")
       const remoteProblem = remote ? remoteEvidenceProblem(reference) : undefined
-      const duplicate = reference !== "" && seenReferences.has(reference)
-      seenReferences.add(reference)
+      const referenceKey = evidenceReferenceKey(reference)
+      const duplicate = reference !== "" && seenReferences.has(referenceKey)
+      seenReferences.add(referenceKey)
       const local = remote ? undefined : try readReference(review.root, reference)
       const readable = (level === "development" || level === "release") && !duplicate && (remote ? remoteProblem === undefined : local !== undefined)
       if (!readable) unread++
