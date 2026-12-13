@@ -1,0 +1,14 @@
+// spec/agent/conversation/turns.md, "A message is refused, joined, replayed or admitted by its key, its room and the backend"
+import { assert, it } from "@effect/vitest"
+import { TurnAttachment } from "../src/conversation/turns.vibe"
+
+it.effect("an attachment whose bytes, name, or thumbnail type disagree is refused (spec/agent/conversation/turns.md, 'A message is refused, joined, replayed or admitted by its key, its room and the backend')", () =>
+  effect {
+    const decode = Schema.decodeUnknownOption(TurnAttachment)
+    const good = { data: "AAAA", mimeType: " image/png ", name: "photo.png" }
+    assert.strictEqual(decode(good)._tag, "Some")
+    assert.strictEqual(decode({ ...good, data: "AAAAA" })._tag, "None")
+    assert.strictEqual(decode({ ...good, name: "   " })._tag, "None")
+    assert.strictEqual(decode({ ...good, thumbnail: { data: "AAAA", mimeType: "image/" } })._tag, "None")
+    assert.strictEqual(decode({ ...good, thumbnail: { data: "AAAA", mimeType: "image/png" } })._tag, "Some")
+  })
