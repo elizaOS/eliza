@@ -67,7 +67,7 @@ export effect function normalizeControlPath(segments: readonly string[]): string
     const trimmed = segment.trim()
     if (trimmed === "") throw new InvalidFormDefinition({ reason: "Control path contains an empty segment." })
     for (const part of trimmed.split(".")) {
-      const clean = part.trim()
+      const clean = part.normalize("NFKC").trim()
       if (clean === "" || !segmentPattern.test(clean)) {
         throw new InvalidFormDefinition({ reason: `Invalid control path segment "${part}".`, fieldPath: segment })
       }
