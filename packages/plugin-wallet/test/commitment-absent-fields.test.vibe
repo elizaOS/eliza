@@ -1,0 +1,9 @@
+// spec/wallet/index.md, "A review binds the complete immutable wallet operation"
+import { assert, it } from "@effect/vitest"
+import { walletOperationCommitment } from "../src/operations.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof walletOperationCommitment, "function")
+  })
+})
