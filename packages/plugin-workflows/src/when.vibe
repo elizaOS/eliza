@@ -101,5 +101,7 @@ export function occurrencesOn(schedule: Schedule, day: string, ownerZone: string
 }
 
 export function spokenName(value: string): string {
-  return value.normalize("NFKC").toLowerCase().replace(/[“”"‘’']/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim()
+  return value.normalize("NFKC").toLowerCase()
+    .replace(/ß/gu, "ss").replace(/æ/gu, "ae").replace(/œ/gu, "oe").replace(/ø/gu, "o").replace(/đ/gu, "d").replace(/ł/gu, "l").replace(/þ/gu, "th")
+    .replace(/[“”"‘’']/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim()
 }

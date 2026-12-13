@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { spokenName } from "../src/when.vibe"
+
+it.effect("a spoken workflow name matches past sharp s and ligature spellings", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(spokenName("Straße Lauf"), spokenName("strasse lauf"))
+    assert.strictEqual(spokenName("Æsop Œuvre"), "aesop oeuvre")
+  })
+})
