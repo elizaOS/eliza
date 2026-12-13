@@ -189,7 +189,7 @@ export function createContextObject({
     metadata,
     staticPrefix,
     trajectoryPrefix,
-    plannedQueue,
+    plannedQueue: plannedQueue?.map((entry) => ({ ...entry })),
     metrics,
     limits,
     events: [...events],
@@ -202,6 +202,6 @@ export function appendContextEvent(
 ): ContextObject {
   return {
     ...context,
-    events: [...context.events, event],
+    events: [...context.events, { ...event }],
   }
 }

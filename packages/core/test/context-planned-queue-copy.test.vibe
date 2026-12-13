@@ -1,0 +1,15 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { appendContextEvent, createContextObject } from "../src/runtime/context-object.vibe"
+
+it.effect("a context keeps its own planned queue and events (spec/core/execution.md, 'Story: Settle an action before publishing its callback')", () =>
+  effect {
+    const queue = [{ name: "search", status: "queued" as const }]
+    const context = createContextObject({ id: "c1", plannedQueue: queue })
+    queue.push({ name: "send", status: "queued" as const })
+    queue[0].name = "changed"
+    assert.deepStrictEqual(context.plannedQueue?.map((entry) => entry.name), ["search"])
+    const event = { id: "e1", type: "instruction", content: "hi" } as const
+    const next = appendContextEvent(context, event)
+    assert.deepStrictEqual(next.events.map((entry) => entry.id), ["e1"])
+  })
