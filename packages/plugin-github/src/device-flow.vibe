@@ -41,6 +41,9 @@ schema GitHubIdentity {
 }
 
 const activeFlows = new Map<string, GitHubDeviceFlowPublicStatus>()
+const latestStartByAgent = new Map<string, number>()
+const latestFlowByAgent = new Map<string, string>()
+let nextFlowStart = 0
 
 export function getGitHubDeviceFlowStatus(agentKey: string): GitHubDeviceFlowPublicStatus | undefined {
   return activeFlows.get(agentKey)
@@ -77,6 +80,7 @@ export effect function openGitHubDeviceFlow() {
 }
 
 function recordPublicFlow(agentKey: string, userCode: string, verificationUri: string, state: GithubDeviceFlow): void {
+  if (latestFlowByAgent.get(agentKey) !== state.binding.flowId) return
   if (state.phase === "GitHubDevicePending" || state.phase === "GitHubDevicePolling") {
     activeFlows.set(agentKey, {
       flowId: state.binding.flowId,
@@ -96,10 +100,13 @@ export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agent
   const raw = runtime.getSetting("GITHUB_OAUTH_CLIENT_ID")
   const clientId = typeof raw === "string" ? raw.trim() : ""
   if (agentKey.trim() === "" || clientId === "") throw new GitHubDeviceConnectionFailed({ stage: "configuration" })
+  const startOrder = ++nextFlowStart
+  latestStartByAgent.set(agentKey, startOrder)
   const challenge = try Schema.decodeUnknownEffect(ProviderChallenge)(try githubDeviceForm("/login/device/code", new URLSearchParams({ client_id: clientId, scope: "repo read:user notifications" })))
   if (challenge.device_code === "" || challenge.user_code === "" || challenge.expires_in <= 0 || challenge.interval <= 0 || !verificationPage(challenge.verification_uri)) throw new GitHubDeviceConnectionFailed({ stage: "challenge" })
   const deviceCode = Redacted.make(challenge.device_code)
   const binding = { flowId: try Effect.try(() => freshGitHubFlowId()), agentKey }
+  if (latestStartByAgent.get(agentKey) === startOrder) latestFlowByAgent.set(agentKey, binding.flowId)
   const model = try openGitHubDeviceFlow()
   const now = try Clock.currentTimeMillis
   const started = try model.start(binding, now, now + challenge.expires_in * 1000, challenge.interval, From.deviceHost)
@@ -144,7 +151,7 @@ export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agent
         const awaiting = try model.state()
         if (awaiting.phase !== "GitHubDevicePolling" || awaiting.pollStartedAt !== nowMs) throw new GitHubDeviceConnectionFailed({ stage: "expired" })
         const candidateLogin = identity?.login.trim()
-        login = candidateLogin ? candidateLogin : undefined
+        login = candidateLogin && latestFlowByAgent.get(agentKey) === binding.flowId ? candidateLogin : undefined
         if (login) {
           const stored = (effect {
             try Effect.try(() => runtime.setSetting("GITHUB_USER_PAT", Redacted.value(token), true))

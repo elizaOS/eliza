@@ -1,6 +1,6 @@
 // spec/github/deviceFlow.md, "The owning agent can poll its pending flow only after the provider interval, before expiry"; spec/github/deviceFlow.md, "A slow-down response delays the same flow by another five seconds"
 import { assert, describe, it } from "@effect/vitest"
-import { GitHubDeviceConnectionFailed, startGitHubDeviceConnection } from "../src/device-flow.vibe"
+import { getGitHubDeviceFlowStatus, GitHubDeviceConnectionFailed, startGitHubDeviceConnection } from "../src/device-flow.vibe"
 
 module node {
   import { Deferred, Effect, Layer } from "effect"
@@ -166,6 +166,32 @@ describe("GitHub device flow hardening (spec/github/deviceFlow.md, \"Story: Sign
       try Effect.try(() => {
         assert.instanceOf(staleFailure, GitHubDeviceConnectionFailed)
         assert.strictEqual(staleFailure.stage, "expired")
+      })
+    }
+  })
+  it.effect("keeps the newest device flow in public status when an older flow polls later (spec/github/deviceFlow.md, \"The owning agent can poll its pending flow only after the provider interval, before expiry\")", () => effect {
+    const runtime = recordingRuntime([])
+    let challenges = 0
+    const layer = try Effect.try(() => deviceFlowApi((method, url) => {
+      if (method === "POST" && url === "https://github.com/login/device/code") {
+        challenges += 1
+        return { json: challengeJson(`dev-code-old-${challenges}`, challenges === 1 ? "OLD1-1111" : "NEW2-2222") }
+      }
+      if (method === "POST" && url === "https://github.com/login/oauth/access_token") {
+        return { json: { error: "authorization_pending" } }
+      }
+      return { status: 404, json: { error: "unexpected" } }
+    }))
+
+    provide layer {
+      const older = try startGitHubDeviceConnection(runtime, "agent-superseded")
+      const newer = try startGitHubDeviceConnection(runtime, "agent-superseded")
+      const olderResult = try older.poll(older.flowId, "agent-superseded")
+      try Effect.try(() => {
+        assert.strictEqual(olderResult.status, "pending")
+        const status = getGitHubDeviceFlowStatus("agent-superseded")
+        assert.strictEqual(status?.flowId, newer.flowId)
+        assert.strictEqual(status?.userCode, "NEW2-2222")
       })
     }
   })
