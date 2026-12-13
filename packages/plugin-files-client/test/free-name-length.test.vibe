@@ -8,5 +8,8 @@ it.effect("regression", effect () => {
     const offered = freeName(taken, [taken])
     assert.isTrue(offered !== undefined && offered.length <= 255 && offered.endsWith(" (1).txt"))
     assert.strictEqual(freeName("a.txt", ["a.txt"]), "a (1).txt")
+    const longExtension = `a.${"x".repeat(253)}`
+    const copied = freeName(longExtension, [longExtension])
+    assert.isTrue(copied !== undefined && copied.length <= 255 && copied !== longExtension && copied.includes(" (1)"))
   })
 })
