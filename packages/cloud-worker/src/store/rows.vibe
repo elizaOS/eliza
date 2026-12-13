@@ -52,13 +52,18 @@ export function rowColumnsProblem(columns: Columns): string | undefined {
   return undefined
 }
 
+export function loadedRowProblem(rowCount: number, revision: number): string | undefined {
+  return rowCount !== 1 || !Number.isSafeInteger(revision) || revision < 1 ? "machine row revision does not read whole" : undefined
+}
+
 export effect function loadRow<S, Ev, Out, Rejected, Corrupt>(tx: Tx, rows: MachineRows<S, Ev, Out, Rejected, Corrupt>, key: string, lock = true): Loaded<S>!(StoreFailure | RowCorrupt) {
   const foundRows = try tx.query(`SELECT state, revision FROM ${rows.table} WHERE key = $1${lock ? " FOR UPDATE" : ""}`, [key])
   const found = foundRows[0]
   if (found === undefined) return { state: rows.initial, revision: 0, found: false }
   const revision = toInt(found.revision)
-  if (foundRows.length !== 1 || !Number.isSafeInteger(revision) || revision < 1) {
-    throw new RowCorrupt({ table: rows.table, key, cause: "machine row revision does not read whole" })
+  const problem = loadedRowProblem(foundRows.length, revision)
+  if (problem !== undefined) {
+    throw new RowCorrupt({ table: rows.table, key, cause: problem })
   }
   const state = rows.decodeState(found.state) catch effect (cause) => { throw new RowCorrupt({ table: rows.table, key, cause }) }
   return { state, revision, found: true }
