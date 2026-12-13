@@ -39,6 +39,7 @@ import {
   type DiscordHttpRoute,
   type DiscordRouteRequest,
   type DiscordRouteResponse,
+  visibleSettingText,
 } from "./types.vibe"
 
 function isSensitiveRequestDispatchRegistry(value: unknown): value is SensitiveRequestDispatchRegistry {
@@ -91,7 +92,7 @@ export function createDiscordConnectorAccountProvider(
       }
     },
     async startOAuth(): Promise<ConnectorOAuthStartResult> {
-      const appId = String(runtime.getSetting("DISCORD_APPLICATION_ID") ?? "").trim()
+      const appId = visibleSettingText(runtime.getSetting("DISCORD_APPLICATION_ID"))
       if (!appId) throw new Error("DISCORD_APPLICATION_ID is not set.")
       return {
         authUrl: generateInviteUrl(appId, PERMISSIONS_BASIC),
@@ -263,7 +264,7 @@ export class DiscordLocalService extends Service {
 
   static override async start(runtime: IAgentRuntime): Promise<DiscordLocalService> {
     const svc = new DiscordLocalService(runtime)
-    const clientId = runtime.getSetting("DISCORD_LOCAL_CLIENT_ID") ?? readEnvValue("DISCORD_LOCAL_CLIENT_ID")
+    const clientId = visibleSettingText(runtime.getSetting("DISCORD_LOCAL_CLIENT_ID") ?? readEnvValue("DISCORD_LOCAL_CLIENT_ID"))
     const clientSecret = typeof runtime.getSecret === "function"
       ? runtime.getSecret(discordLocalClientSecret.instance, Schemas.SecretDiscordLocalClientSecret)
       : undefined

@@ -29,6 +29,7 @@ import {
   isValidSnowflake,
   lookupRuntimeServices,
   type DiscordSettings,
+  visibleSettingText,
 } from "./types.vibe"
 
 interface SlashCommandDiscordServiceLike {
@@ -549,7 +550,7 @@ function registerBuiltInSlashCommands(): void {
       minRole: "ADMIN",
       guildOnly: true,
       execute: async (ctx) => {
-        const appUrl = String(ctx.runtime.getSetting("ELIZA_APP_URL") ?? "").trim()
+        const appUrl = visibleSettingText(ctx.runtime.getSetting("ELIZA_APP_URL"))
         return appUrl ? `Launch Eliza app: ${appUrl}` : "Embedded Eliza app URL is not configured (set ELIZA_APP_URL)."
       },
     },

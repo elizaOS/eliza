@@ -1,0 +1,29 @@
+// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"
+import { assert, it } from "@effect/vitest"
+import { normalizeDiscordToken, shouldEnable } from "../src/accounts.vibe"
+import { createDiscordConnectorAccountProvider } from "../src/adapters.vibe"
+
+it.effect('a blank-rendering Discord app id, token or local client id reads as unset (spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them")', effect () => {
+  const providerFor = (settings: Record<string, string>) =>
+    createDiscordConnectorAccountProvider({ getSetting: (key: string) => settings[key] } as never)
+  try promise(async () => {
+    // A blank-rendering application id names no app: startOAuth must
+    // refuse as unconfigured instead of building an invite URL whose
+    // client_id only renders blank.
+    for (const blank of ["\u200b", "\u1160", "\u2800", "\uFFA0"]) {
+      const refusal = await providerFor({ DISCORD_APPLICATION_ID: blank }).startOAuth!({} as never, {} as never).then(
+        () => "resolved",
+        (error) => error instanceof Error ? error.message : String(error),
+      )
+      assert.strictEqual(refusal, "DISCORD_APPLICATION_ID is not set.")
+    }
+    const started = await providerFor({ DISCORD_APPLICATION_ID: " 123456789012345678 " }).startOAuth!({} as never, {} as never)
+    assert.include(started.authUrl, "client_id=123456789012345678")
+    assert.isUndefined(normalizeDiscordToken("\u200b\u3164"))
+    assert.isUndefined(normalizeDiscordToken("Bot \u2800"))
+    assert.strictEqual(normalizeDiscordToken(" Bot abc "), "abc")
+    assert.isFalse(shouldEnable({ DISCORD_LOCAL_CLIENT_ID: "\u2800" }, {}))
+    assert.isFalse(shouldEnable({ DISCORD_BOT_TOKENS: "\uFFA0" }, {}))
+    assert.isTrue(shouldEnable({ DISCORD_LOCAL_CLIENT_ID: "cid" }, {}))
+  })
+})

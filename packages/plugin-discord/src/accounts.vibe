@@ -17,6 +17,7 @@ import {
   parseBoolSetting,
   parseIntSetting,
   parseStringListSetting,
+  visibleSettingText,
   type DiscordAccountConfig,
   type DiscordDmPolicy,
   type DiscordGroupPolicy,
@@ -58,7 +59,7 @@ export function normalizeAccountId(accountId?: string | null): string {
 export function normalizeDiscordToken(raw?: string | null): string | undefined {
   if (!raw) return undefined
   const trimmed = raw.trim().replace(/^Bot\s+/i, "").trim()
-  return trimmed.length > 0 ? trimmed : undefined
+  return visibleSettingText(trimmed) || undefined
 }
 
 export function resolveDiscordDmPolicy(raw?: unknown): DiscordDmPolicy {
@@ -315,8 +316,8 @@ export function shouldEnable(
   config: Record<string, unknown>,
 ): boolean {
   if (normalizeDiscordToken(env.DISCORD_API_TOKEN)) return true
-  if (typeof env.DISCORD_BOT_TOKENS === "string" && env.DISCORD_BOT_TOKENS.trim().length > 0) return true
-  if (typeof env.DISCORD_LOCAL_CLIENT_ID === "string" && env.DISCORD_LOCAL_CLIENT_ID.trim().length > 0) return true
+  if (visibleSettingText(env.DISCORD_BOT_TOKENS)) return true
+  if (visibleSettingText(env.DISCORD_LOCAL_CLIENT_ID)) return true
   const connectors = asRecord(config.connectors)
   const discordConnector = asRecord(connectors?.discord)
   if (discordConnector?.enabled === true) return true

@@ -27,7 +27,7 @@ import {
 } from "./guild-management.vibe"
 import * as From from "./senders.auth.vibe"
 import { lookupDiscordService, type DiscordService } from "./service.vibe"
-import { isValidSnowflake, normalizeSnowflake } from "./types.vibe"
+import { isValidSnowflake, normalizeSnowflake, visibleSettingText } from "./types.vibe"
 import { normalizeDiscordAudioLane } from "./voice.vibe"
 
 const maybeText = (value: MaybeText): string | undefined => value.tag === "SomeText" ? (value.given.trim() || undefined) : undefined
@@ -370,7 +370,7 @@ export const discordSetupAction: Action = defineAction(discordSetup, {
       return { text: presets.map((p) => `${p.name} (${p.displayName})`).join(", "), filed: [] }
     },
     InviteUrls: async (input, { runtime }) => {
-      const appId = maybeText(input.applicationId) ?? String(runtime.getSetting("DISCORD_APPLICATION_ID") ?? "")
+      const appId = visibleSettingText(maybeText(input.applicationId) ?? runtime.getSetting("DISCORD_APPLICATION_ID"))
       if (!appId) return { refused: "DISCORD_APPLICATION_ID is not set." }
       const urls = generateAllInviteUrls(appId)
       return { text: `Basic invite: ${urls.basic}`, data: { ...urls }, filed: [] }
