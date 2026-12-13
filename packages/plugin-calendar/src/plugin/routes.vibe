@@ -223,11 +223,11 @@ export function calendarRoutes(host: () => Promise<CalendarHost | undefined>): r
       handler: (input) => withHost(async (calendar) => {
         const expected = input.query.get("expectedProviderVersion") ?? ""
         const key = input.query.get("idempotencyKey") ?? ""
-        const mode = decodeCancellation(input.query.get("cancellationMode"))
+        const mode = decodeCancellation(input.query.get("cancellationMode")?.trim().toLowerCase())
         if (expected === "" || key.trim() === "" || Option.isNone(mode)) {
           return refused(400, "CALENDAR_REQUEST_INVALID", "A deletion needs expectedProviderVersion, an idempotency key and a cancellation mode.")
         }
-        const scope = input.query.has("recurrenceScope") ? decodeScope(input.query.get("recurrenceScope")) : Option.some("instance" as const)
+        const scope = input.query.has("recurrenceScope") ? decodeScope(input.query.get("recurrenceScope")?.trim().toLowerCase()) : Option.some("instance" as const)
         if (Option.isNone(scope)) return refused(400, "CALENDAR_SCOPE_INVALID", "The recurrence scope is instance, this_and_following or series.")
         const declines = cancellationRoute(cancellationModes[mode.value]) === "AnswerDeclined"
         if (declines && scope.value === "this_and_following") return refused(400, "CALENDAR_ANSWER_SCOPE", "An answer covers this event or the whole series, so the event was kept.")
