@@ -64,7 +64,7 @@ export function briefEventLine(event: CalendarEventFacts, zone: string): string 
   const oneLine = (value: string) => [...value].map((character) => {
     const code = character.charCodeAt(0)
     return code < 32 || (code >= 127 && code <= 159) ? " " : character
-  }).join("").replace(/\s+/gu, " ").trim()
+  }).join("").replace(/[\p{Cf}]/gu, "").replace(/\s+/gu, " ").trim()
   const location = event.location === undefined ? "" : oneLine(event.location)
   return `- ${oneLine(event.title)}, ${calendarTime(event, zone)}${location === "" ? "" : `, at ${location}`}`
 }
