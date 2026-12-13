@@ -1,0 +1,13 @@
+// spec/agent/conversation/events.md, "Story: Hear about my conversations while my screen is open"
+import { assert, it } from "@effect/vitest"
+import { createEventHub } from "../src/conversation/events.vibe"
+
+it.effect("a view-interact subscription naming no client is refused (spec/agent/conversation/events.md, 'Story: Hear about my conversations while my screen is open')", () =>
+  effect {
+    const hub = createEventHub()
+    const sink = { deliver: () => {}, end: () => {} } as never
+    assert.deepStrictEqual(hub.hub.subscribe({ streams: ["view-interact"] } as never, sink), { kind: "refused", reason: "invalid_client" })
+    const live = hub.hub.subscribe({ streams: ["view-interact"], clientId: "client-1" } as never, sink)
+    assert.strictEqual(live.kind, "live")
+    if (live.kind === "live") live.close()
+  })

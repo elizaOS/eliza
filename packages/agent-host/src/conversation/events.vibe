@@ -163,7 +163,7 @@ module node {
           names.push(streams[name as keyof typeof streams])
         }
         const clientId = request.clientId
-        if (clientId !== undefined && !clientIdPattern.test(clientId)) return { kind: "refused", reason: "invalid_client" }
+        if ((names.includes("ViewInteractStream") && clientId === undefined) || (clientId !== undefined && !clientIdPattern.test(clientId))) return { kind: "refused", reason: "invalid_client" }
         const subscribed = apply({ type: "subscribe", streams: names, clientId: clientId ?? "" })
         const opened = subscribed?.out.find((frame) => frame.tag === "Subscribed")
         if (subscribed === undefined || opened === undefined) return { kind: "refused", reason: "invalid_streams" }
