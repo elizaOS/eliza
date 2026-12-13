@@ -95,7 +95,8 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
   }
 
   return {
-    listForOwner: (ownerId) => effect {
+    listForOwner: (rawOwnerId) => effect {
+      const ownerId = rawOwnerId.trim()
       if (ownerId === "") return []
       return try readRows(ownerId)
     },
