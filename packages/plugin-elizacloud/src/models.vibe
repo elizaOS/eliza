@@ -284,12 +284,26 @@ export function handleCloudTextEmbedding(runtime: IAgentRuntime, params: TextEmb
   })
 }
 
+export function boundedImageSize(size: string | undefined): string | undefined {
+  const match = /^(\d{1,5})x(\d{1,5})$/.exec(size?.trim() ?? "")
+  if (match === null) return undefined
+  const width = Number(match[1])
+  const height = Number(match[2])
+  return width >= 16 && width <= 4096 && height >= 16 && height <= 4096 ? `${width}x${height}` : undefined
+}
+
+export function generatedImageUrl(item: { readonly url?: string; readonly b64_json?: string }): string | undefined {
+  const parsed = item.url === undefined ? null : URL.parse(item.url.trim())
+  if (parsed !== null && (parsed.protocol === "https:" || parsed.protocol === "http:") && parsed.username === "" && parsed.password === "") return parsed.href
+  return item.b64_json !== undefined && /^[A-Za-z0-9+/]+={0,2}$/.test(item.b64_json) && item.b64_json.length % 4 === 0 ? `data:image/png;base64,${item.b64_json}` : undefined
+}
+
 export function handleCloudImageGeneration(runtime: IAgentRuntime, params: ImageGenerationParams): Promise<ImageGenerationResult[]> {
   return runPromise(effect {
     const access = try requireCloudAccess(runtime)
     const models = resolveEffectiveCloudModels(runtime)
     const boundedCount = params.count !== undefined && Number.isSafeInteger(params.count) && params.count >= 1 && params.count <= 10 ? params.count : undefined
-    const boundedSize = params.size !== undefined && /^\d{2,5}x\d{2,5}$/.test(params.size.trim()) ? params.size.trim() : undefined
+    const boundedSize = boundedImageSize(params.size)
     const payload = {
       model: models.image.modelId,
       prompt: params.prompt,
@@ -302,12 +316,8 @@ export function handleCloudImageGeneration(runtime: IAgentRuntime, params: Image
     }
     const images: ImageGenerationResult[] = []
     for (const item of decoded.data) {
-      const parsed = item.url === undefined ? null : URL.parse(item.url.trim())
-      if (parsed !== null && (parsed.protocol === "https:" || parsed.protocol === "http:") && parsed.username === "" && parsed.password === "") {
-        images.push({ url: parsed.href })
-      } else if (item.b64_json !== undefined && /^[A-Za-z0-9+/]+={0,2}$/.test(item.b64_json) && item.b64_json.length % 4 === 0) {
-        images.push({ url: `data:image/png;base64,${item.b64_json}` })
-      }
+      const url = generatedImageUrl(item)
+      if (url !== undefined) images.push({ url })
     }
     if (images.length === 0) {
       throw new CloudModelFailed({ stage: "image", status: 502, detail: "Cloud image generation returned no image." })

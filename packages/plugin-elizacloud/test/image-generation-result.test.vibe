@@ -1,9 +1,14 @@
 // spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request"
 import { assert, it } from "@effect/vitest"
-import { handleCloudImageGeneration } from "../src/models.vibe"
+import { boundedImageSize, generatedImageUrl } from "../src/models.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof handleCloudImageGeneration, "function")
+    assert.strictEqual(boundedImageSize("00x00"), undefined)
+    assert.strictEqual(boundedImageSize("99999x99999"), undefined)
+    assert.strictEqual(boundedImageSize("1024x1024"), "1024x1024")
+    assert.strictEqual(generatedImageUrl({ url: "https://user:pass@example.test/a.png" }), undefined)
+    assert.strictEqual(generatedImageUrl({ url: "javascript:alert(1)", b64_json: "aGVsbG8=" }), "data:image/png;base64,aGVsbG8=")
+    assert.strictEqual(generatedImageUrl({ url: "https://example.test/a.png" }), "https://example.test/a.png")
   })
 })
