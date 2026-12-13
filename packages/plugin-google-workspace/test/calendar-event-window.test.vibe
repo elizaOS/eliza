@@ -1,9 +1,12 @@
 // spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes"
 import { assert, it } from "@effect/vitest"
-import { calendarCreateEvent } from "../src/api.vibe"
+import { calendarCreateEvent, calendarEventReads } from "../src/api.vibe"
 
-it.effect("regression", effect () => {
-  try Effect.try(() => {
+it("an event ending before it starts does not read and a valid window does", () => {
+    assert.strictEqual(calendarEventReads({ summary: "standup", startIso: "2027-01-01T02:00:00Z", endIso: "2027-01-01T01:00:00Z" }), false)
+    assert.strictEqual(calendarEventReads({ summary: "standup", startIso: "2027-01-01T01:00:00Z", endIso: "2027-01-01T01:00:00Z" }), false)
+    assert.strictEqual(calendarEventReads({ summary: "standup", startIso: "not-a-date", endIso: "2027-01-01T01:00:00Z" }), false)
+    assert.strictEqual(calendarEventReads({ summary: "---", startIso: "2027-01-01T01:00:00Z", endIso: "2027-01-01T02:00:00Z" }), false)
+    assert.strictEqual(calendarEventReads({ summary: "standup", startIso: "2027-01-01T01:00:00Z", endIso: "2027-01-01T02:00:00Z" }), true)
     assert.strictEqual(typeof calendarCreateEvent, "function")
-  })
 })

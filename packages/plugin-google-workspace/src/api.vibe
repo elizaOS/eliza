@@ -180,15 +180,19 @@ export interface CalendarEventCreateInput {
   readonly endIso: string
 }
 
+export function calendarEventReads(event: CalendarEventCreateInput): boolean {
+  const startMs = Date.parse(event.startIso)
+  const endMs = Date.parse(event.endIso)
+  return /[\p{L}\p{N}]/u.test(event.summary) && Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs
+}
+
 export effect function calendarCreateEvent(
   principal: WorkspacePrincipal,
   calendarId: string,
   event: CalendarEventCreateInput,
   endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
 ) {
-  const startMs = Date.parse(event.startIso)
-  const endMs = Date.parse(event.endIso)
-  if (!/[\p{L}\p{N}]/u.test(event.summary) || !Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
+  if (!calendarEventReads(event)) {
     throw new GoogleWorkspaceFailure({ source: "calendar", status: 400 })
   }
   const url = `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events`
