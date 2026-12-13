@@ -1,6 +1,6 @@
 // spec/inbox/managedRead.md, "INBOX_READ reads my connected Gmail for me, bounded by a limit, and changes nothing"
 import { assert, it } from "@effect/vitest"
-import { visibleText } from "../src/agent/read.vibe"
+import { visibleId, visibleText } from "../src/agent/read.vibe"
 
 it.effect('a blank-rendering account or query reads as unspecified (spec/inbox/managedRead.md, "INBOX_READ reads my connected Gmail for me, bounded by a limit, and changes nothing")', effect () => {
   try Effect.try(() => {
@@ -8,5 +8,6 @@ it.effect('a blank-rendering account or query reads as unspecified (spec/inbox/m
     assert.strictEqual(visibleText("\u1160"), undefined)
     assert.strictEqual(visibleText("\u0600"), undefined)
     assert.strictEqual(visibleText(" visible "), "visible")
+    assert.strictEqual(visibleId("work\u200b"), "work")
   })
 })
