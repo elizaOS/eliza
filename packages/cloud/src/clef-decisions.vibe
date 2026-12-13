@@ -67,7 +67,7 @@ export function combineActionMode(floor: ActionMode, suggestion: ActionMode | nu
   return floor === "ask" || suggestion === "ask" ? "ask" : "tell"
 }
 
-const incomplete = /(?:^|\s)(?:and|or|but|so|um+|uh+|er+|like|because|the|a|an|to|of|my|your|for|with|then|point|is|are|was|were|am|be|been|have|has|had|do|does|did|will|would|can|could|should|at|in|on|by|from|into|about|if|when|than|that|this|it)$/i
+const incomplete = /(?:^|\s)(?:and|or|but|so|um+|uh+|er+|like|because|the|a|an|to|of|my|your|for|with|then|point|is|are|was|were|am|be|been|has|had|does|did|will|would|can|could|should|at|in|on|by|from|into|about|if|when|than)$/i
 export function turnLooksComplete(transcript: string): boolean {
   const raw = transcript.trim()
   if (!raw || /(?:\.\.\.|…|-|–|—|\$|\d,)$/u.test(raw)) return false

@@ -8,4 +8,7 @@ it.effect("a turn trailing off on a joining word is not complete (spec/cloud/ind
     assert.isFalse(turnLooksComplete("we are going to"))
     assert.isFalse(turnLooksComplete("I was talking about"))
     assert.isTrue(turnLooksComplete("hello there"))
+    assert.isTrue(turnLooksComplete("I like it"))
+    assert.isTrue(turnLooksComplete("do that"))
+    assert.isTrue(turnLooksComplete("this is it"))
   })
