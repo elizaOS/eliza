@@ -105,6 +105,7 @@ function isNegativeWord(word: string): boolean {
 }
 
 const NEGATIVE_SYMBOLS = /[\u{1F44E}\u274C\u274E\u{1F6AB}\u2716]/u
+const AFFIRMATIVE_SYMBOLS = /[\u{1F44D}\u2705\u2714\u2611]/u
 
 type ConfirmationReply = "affirmative" | "negative" | "unclear"
 
@@ -120,6 +121,9 @@ function classifyConfirmationReply(message: Memory): ConfirmationReply {
     return "negative"
   }
   if (/[?？¿]/u.test(text)) return "unclear"
+  if (AFFIRMATIVE_SYMBOLS.test(text) && words.every((word) => FILLER_WORDS.has(word) || THANKS_WORDS.has(word))) {
+    return "affirmative"
+  }
 
   let i = 0
   while (i < words.length) {

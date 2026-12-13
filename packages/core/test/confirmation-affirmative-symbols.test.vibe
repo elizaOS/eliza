@@ -1,0 +1,12 @@
+// spec/core/confirmation.md, "Story: Settle an explicit confirmation from the user's reply"
+import { assert, it } from "@effect/vitest"
+import { isAffirmativeConfirmationReply } from "../src/utils/confirmation.vibe"
+
+it.effect("a thumbs-up or check settles a confirmation like a thumbs-down refuses it (spec/core/confirmation.md, 'Story: Settle an explicit confirmation from the user's reply')", () =>
+  effect {
+    const reply = (text: string) => isAffirmativeConfirmationReply({ content: { text } } as never)
+    assert.strictEqual(reply("👍"), true)
+    assert.strictEqual(reply("✅ please"), true)
+    assert.strictEqual(reply("👍 no"), false)
+    assert.strictEqual(reply("👎"), false)
+  })
