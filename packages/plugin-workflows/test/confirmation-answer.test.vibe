@@ -9,5 +9,7 @@ it.effect("no problem is heard as the confirmation it is", effect () => {
     assert.strictEqual(confirmationAnswer("no"), "declined")
     assert.strictEqual(confirmationAnswer("no problem, but wait"), "declined")
     assert.strictEqual(confirmationAnswer("yes please"), "yes")
+    assert.strictEqual(confirmationAnswer("no problem the report you sent yesterday had the numbers I needed for tomorrow"), "none")
+    assert.strictEqual(confirmationAnswer("no problem hold on"), "declined")
   })
 })
