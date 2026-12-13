@@ -1,0 +1,22 @@
+import { assert, it } from "@effect/vitest"
+import { answeredChoice, openChoice } from "../src/routing.vibe"
+
+it.effect("a choice answered with its handle in upper case picks that place", effect () => {
+  const runtime = {} as never
+  const asked = { id: "m1", roomId: "room-1", entityId: "owner-1" } as never
+  const next = { id: "m2", roomId: "room-1", entityId: "owner-1" } as never
+  const now = 1_700_000_000_000
+  const handle = "maps_aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+  openChoice(runtime, asked, {
+    operation: "place", field: "placeId", params: {}, askedAt: now,
+    options: [
+      { providerPlaceId: handle, name: "Ferry Building" },
+      { providerPlaceId: "p2", name: "Coit Tower" },
+    ] as never,
+  })
+  const answer = answeredChoice(runtime, next, now + 1000, "place", { placeId: handle.toUpperCase() }, () => false)
+  try Effect.try(() => {
+    assert.strictEqual(answer?.course, "ContinueTheAskedRequest")
+    assert.strictEqual(answer?.course === "ContinueTheAskedRequest" ? answer.place.providerPlaceId : "", handle)
+  })
+})
