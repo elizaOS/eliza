@@ -610,41 +610,43 @@ export class VisionService extends Service {
     ownerRequested: boolean,
   ): Promise<NamedSubject> {
     const trimmed = ownerLabel.trim()
+    const subjectId = subject.subjectId.trim()
     const current = await this.state()
-    if (!subjectNamingAllowed(current, subject, trimmed, ownerRequested)) {
+    if (subjectId === "" || !subjectNamingAllowed(current, { ...subject, subjectId }, trimmed, ownerRequested)) {
       throw new VisionRefused({ reason: "A stale, hidden, empty, or unauthorized subject cannot be named." })
     }
     const named: NamedSubject = {
-      subjectId: subject.subjectId,
+      subjectId,
       label: trimmed,
       frameRef: subject.frameRef,
       revision: subject.revision,
     }
-    this.#namedSubjects.set(subject.subjectId, named)
+    this.#namedSubjects.set(subjectId, named)
     return named
   }
 
   async selectTrackedSubject(subject: SubjectObservation): Promise<TrackedSubject> {
+    const subjectId = subject.subjectId.trim()
     const current = await this.state()
-    if (!subjectIsCurrent(current, subject)) {
+    if (subjectId === "" || !subjectIsCurrent(current, { ...subject, subjectId })) {
       throw new VisionRefused({ reason: "A stale, hidden, or empty subject cannot be selected for tracking." })
     }
     const tracked: TrackedSubject = {
-      subjectId: subject.subjectId,
+      subjectId,
       frameRef: subject.frameRef,
       revision: subject.revision,
-      label: this.#namedSubjects.get(subject.subjectId)?.label,
+      label: this.#namedSubjects.get(subjectId)?.label,
     }
-    this.#trackedSubjects.set(subject.subjectId, tracked)
+    this.#trackedSubjects.set(subjectId, tracked)
     return tracked
   }
 
   getNamedSubject(subjectId: string): NamedSubject | undefined {
-    return this.#namedSubjects.get(subjectId)
+    return this.#namedSubjects.get(subjectId.trim())
   }
 
   getTrackedSubject(subjectId: string): TrackedSubject | undefined {
-    return this.#trackedSubjects.get(subjectId)
+    return this.#trackedSubjects.get(subjectId.trim())
   }
 
   override async stop(): Promise<void> {
