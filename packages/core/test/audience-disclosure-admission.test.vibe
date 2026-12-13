@@ -27,6 +27,8 @@ const ATTACKER_ID: UUID = "00000000-0000-4000-8000-000000000104"
 const WORLD_ID: UUID = "00000000-0000-4000-8000-000000000105"
 const ROOM_ID: UUID = "00000000-0000-4000-8000-000000000106"
 const MSG_ID: UUID = "00000000-0000-4000-8000-000000000107"
+const OTHER_AGENT_ID: UUID = "00000000-0000-4000-8000-000000000108"
+const OTHER_ROOM_ID: UUID = "00000000-0000-4000-8000-000000000109"
 
 function makeRuntime(
   roomType: ChannelType | null,
@@ -187,7 +189,6 @@ it("denies expired, future-dated, and invalid-TTL attestations on audience_admis
       ttlMs: 10_000,
     })
 
-    // Fresh attestation within TTL is admitted on both action-gate and egress/direct admission paths.
     assert.isUndefined(actionGateFailure(OWNER_PRIVATE_ACTION, { message: dmMsg }))
     assert.strictEqual(
       resolveEgressAudienceAdmission({ scope: "owner-private" }, dmAudience).level,
@@ -200,7 +201,6 @@ it("denies expired, future-dated, and invalid-TTL attestations on audience_admis
       "full",
     )
 
-    // At and past expiresAtMs, gate, egress, and direct admission must all fail closed.
     vi.setSystemTime(dmAudience.expiresAtMs)
     const expiredAtBoundary = actionGateFailure(OWNER_PRIVATE_ACTION, { message: dmMsg })
     assert.isDefined(expiredAtBoundary)
@@ -230,7 +230,6 @@ it("denies expired, future-dated, and invalid-TTL attestations on audience_admis
       "none",
     )
 
-    // Within 5s clock skew is admitted; beyond 5s skew is denied as future_attestation on all paths.
     vi.setSystemTime(dmAudience.issuedAtMs - 5_000)
     assert.isUndefined(actionGateFailure(OWNER_PRIVATE_ACTION, { message: dmMsg }))
     assert.strictEqual(
@@ -255,7 +254,6 @@ it("denies expired, future-dated, and invalid-TTL attestations on audience_admis
     )
     assert.strictEqual(viewerCalls, 0)
 
-    // Corrupted / non-finite / backwards-TTL timestamps must fail closed on all paths.
     vi.setSystemTime(baseNow)
     const backwardsTtl: TrustedDeliveryAudience = {
       ...dmAudience,
@@ -301,7 +299,6 @@ it("denies audience_admission when actorEntityId or agentEntityId is absent from
   try {
     vi.setSystemTime(baseNow)
 
-    // Non-member actor in a DM room whose persisted participants are [agent, owner] must be denied.
     const dmRuntime = makeRuntime(ChannelType.DM, [AGENT_ID, OWNER_ID])
     const intruderMsg = makeMessage(ATTACKER_ID)
     const intruderAudience = await attestDeliveryAudienceFromCanonicalRoomPromise(
@@ -320,7 +317,6 @@ it("denies audience_admission when actorEntityId or agentEntityId is absent from
       "none",
     )
 
-    // Census missing agentEntityId must fail closed.
     const noAgentRuntime = makeRuntime(ChannelType.DM, [OWNER_ID])
     const noAgentMsg = makeMessage(OWNER_ID)
     const noAgentAudience = await attestDeliveryAudienceFromCanonicalRoomPromise(
@@ -350,7 +346,6 @@ it("preserves min-over-members admission for fresh closed canonical rooms and au
   try {
     vi.setSystemTime(baseNow)
 
-    // Authenticated owner API (owner_session) admits owner-private when fresh.
     const apiRuntime = makeRuntime(ChannelType.API, [AGENT_ID, OWNER_ID])
     const apiMsg = makeMessage(OWNER_ID)
     const ownerSession: TrustedApiPrincipal = {
@@ -370,7 +365,6 @@ it("preserves min-over-members admission for fresh closed canonical rooms and au
       "full",
     )
 
-    // Voice DM admits owner-private when fresh.
     const voiceDmRuntime = makeRuntime(ChannelType.VOICE_DM, [AGENT_ID, OWNER_ID])
     const voiceDmMsg = makeMessage(OWNER_ID)
     await attestDeliveryAudienceFromCanonicalRoomPromise(voiceDmRuntime, voiceDmMsg, {
@@ -379,7 +373,6 @@ it("preserves min-over-members admission for fresh closed canonical rooms and au
     })
     assert.isUndefined(actionGateFailure(OWNER_PRIVATE_ACTION, { message: voiceDmMsg }))
 
-    // Closed group room evaluates min-over-members across owner + Alice.
     const groupRuntime = makeRuntime(ChannelType.GROUP, [AGENT_ID, OWNER_ID, ALICE_ID])
     const groupMsg = makeMessage(ALICE_ID)
     const groupAudience = await attestDeliveryAudienceFromCanonicalRoomPromise(
@@ -389,14 +382,12 @@ it("preserves min-over-members admission for fresh closed canonical rooms and au
     )
     assert.strictEqual(groupAudience.kind, "group")
 
-    // Without a grant for Alice -> denied (capped at none by 1 member).
     const ungrantedFailure = actionGateFailure(OWNER_PRIVATE_ACTION, { message: groupMsg })
     assert.strictEqual(
       ungrantedFailure,
       "Action READ_OWNER_SECRET is not allowed: Audience-admission disclosure denied: capped at none by 1 member(s)",
     )
 
-    // With a redacted grant for Alice -> denied (capped at redacted by 1 member).
     const redactedAction: GateableAction = {
       name: "READ_OWNER_SECRET",
       disclosureGate: {
@@ -419,7 +410,6 @@ it("preserves min-over-members admission for fresh closed canonical rooms and au
     assert.strictEqual(redactedEgress.level, "redacted")
     assert.deepStrictEqual([...redactedEgress.blockingEntityIds], [ALICE_ID])
 
-    // With a full grant for Alice -> admitted.
     const grantedAction: GateableAction = {
       name: "READ_OWNER_SECRET",
       disclosureGate: {
@@ -438,7 +428,6 @@ it("preserves min-over-members admission for fresh closed canonical rooms and au
     assert.strictEqual(grantedEgress.level, "full")
     assert.deepStrictEqual([...grantedEgress.blockingEntityIds], [])
 
-    // Missing attestation stays fail-closed.
     const unattestedMsg = makeMessage(OWNER_ID)
     assert.isUndefined(getTrustedDeliveryAudience(unattestedMsg))
     assert.strictEqual(
@@ -446,7 +435,6 @@ it("preserves min-over-members admission for fresh closed canonical rooms and au
       "Action READ_OWNER_SECRET is not allowed: Audience-admission disclosure denied: missing_attestation",
     )
 
-    // Agent-only SELF room (no non-agent members) stays fail-closed.
     const selfRuntime = makeRuntime(ChannelType.SELF, [AGENT_ID])
     const selfMsg = makeMessage(AGENT_ID)
     const selfAudience = await attestDeliveryAudienceFromCanonicalRoomPromise(selfRuntime, selfMsg, {
@@ -458,6 +446,98 @@ it("preserves min-over-members admission for fresh closed canonical rooms and au
       "none",
     )
     assert.isDefined(actionGateFailure(OWNER_PRIVATE_ACTION, { message: selfMsg }))
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it("denies audience_admission when message entityId, agentId, or roomId mutates after attestation (spec/core/authorization.md, \"Story: Read only the authorized records\")", async () => {
+  const baseNow = 1_700_000_000_000
+  vi.useFakeTimers({ toFake: ["Date"] })
+  try {
+    vi.setSystemTime(baseNow)
+
+    const dmRuntime = makeRuntime(ChannelType.DM, [AGENT_ID, OWNER_ID])
+
+    const controlMsg = makeMessage(OWNER_ID)
+    const controlAudience = await attestDeliveryAudienceFromCanonicalRoomPromise(
+      dmRuntime,
+      controlMsg,
+      { nowMs: baseNow, ttlMs: 60_000 },
+    )
+    assert.isUndefined(actionGateFailure(OWNER_PRIVATE_ACTION, { message: controlMsg }))
+    assert.isUndefined(
+      audienceAdmissionGateFailure({ scope: "owner-private" }, controlAudience, controlMsg),
+    )
+
+    const actorMutatedMsg = makeMessage(OWNER_ID)
+    await attestDeliveryAudienceFromCanonicalRoomPromise(dmRuntime, actorMutatedMsg, {
+      nowMs: baseNow,
+      ttlMs: 60_000,
+    })
+    actorMutatedMsg.entityId = ATTACKER_ID
+    const actorFailure = actionGateFailure(OWNER_PRIVATE_ACTION, { message: actorMutatedMsg })
+    assert.isDefined(actorFailure, "mutated entityId must deny audience_admission")
+    assert.include(actorFailure as string, "actor_mismatch")
+
+    const agentMutatedMsg = makeMessage(OWNER_ID)
+    await attestDeliveryAudienceFromCanonicalRoomPromise(dmRuntime, agentMutatedMsg, {
+      nowMs: baseNow,
+      ttlMs: 60_000,
+    })
+    agentMutatedMsg.agentId = OTHER_AGENT_ID
+    const agentFailure = actionGateFailure(OWNER_PRIVATE_ACTION, { message: agentMutatedMsg })
+    assert.isDefined(agentFailure, "mutated agentId must deny audience_admission")
+    assert.include(agentFailure as string, "agent_mismatch")
+
+    const missingAgentMsg = makeMessage(OWNER_ID)
+    await attestDeliveryAudienceFromCanonicalRoomPromise(dmRuntime, missingAgentMsg, {
+      nowMs: baseNow,
+      ttlMs: 60_000,
+    })
+    delete missingAgentMsg.agentId
+    const missingAgentFailure = actionGateFailure(OWNER_PRIVATE_ACTION, {
+      message: missingAgentMsg,
+    })
+    assert.isDefined(missingAgentFailure, "cleared agentId must deny audience_admission")
+    assert.include(missingAgentFailure as string, "agent_mismatch")
+
+    const roomMutatedMsg = makeMessage(OWNER_ID)
+    await attestDeliveryAudienceFromCanonicalRoomPromise(dmRuntime, roomMutatedMsg, {
+      nowMs: baseNow,
+      ttlMs: 60_000,
+    })
+    roomMutatedMsg.roomId = OTHER_ROOM_ID
+    const roomFailure = actionGateFailure(OWNER_PRIVATE_ACTION, { message: roomMutatedMsg })
+    assert.isDefined(roomFailure, "mutated roomId must deny audience_admission")
+    assert.include(roomFailure as string, "room_mismatch")
+
+    assert.include(
+      audienceAdmissionGateFailure({ scope: "owner-private" }, controlAudience, {
+        entityId: ATTACKER_ID,
+        agentId: AGENT_ID,
+        roomId: ROOM_ID,
+      }) ?? "",
+      "actor_mismatch",
+    )
+    assert.include(
+      audienceAdmissionGateFailure({ scope: "owner-private" }, controlAudience, {
+        entityId: OWNER_ID,
+        agentId: OTHER_AGENT_ID,
+        roomId: ROOM_ID,
+      }) ?? "",
+      "agent_mismatch",
+    )
+    assert.include(
+      audienceAdmissionGateFailure({ scope: "owner-private" }, controlAudience, {
+        entityId: OWNER_ID,
+        agentId: AGENT_ID,
+        roomId: OTHER_ROOM_ID,
+      }) ?? "",
+      "room_mismatch",
+    )
+
+    assert.isUndefined(actionGateFailure(OWNER_PRIVATE_ACTION, { message: controlMsg }))
   } finally {
     vi.useRealTimers()
   }

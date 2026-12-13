@@ -149,6 +149,7 @@ effect function actionGateRejection(
     ? audienceAdmissionGateFailure(
       gate.subject,
       getTrustedDeliveryAudience(ctx.message),
+      ctx.message,
     )
     : disclosureGateFailure(gate, ctx.message)
   if (disclosureFailure) {
