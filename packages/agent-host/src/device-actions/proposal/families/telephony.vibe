@@ -15,7 +15,7 @@ import { untrustedReturnGuidance, type DeviceProposalFamily, type DeviceTurn, ty
 import { withDialNumber, writesDialNumber } from "../telephony/dial-number.vibe"
 import { groundTelephonyTarget, swappedPhoneReferences, telephonyTargetRefusalReply } from "../telephony/grounding.vibe"
 import { writesContactName } from "../telephony/names.vibe"
-import { latestSenderOnly, phoneReadOutOfScope, phoneRecordRead } from "../reads-first.vibe"
+import { latestSenderOnly, phoneReadOutOfScope, phoneRecordRead, senderAddressRequest } from "../reads-first.vibe"
 import { emergencyServicesRequest } from "../telephony/request.vibe"
 
 type Keypad = Extract<DeviceOperation, { type: "phone_keypad" }>
@@ -544,7 +544,11 @@ export const telephonyFamily: DeviceProposalFamily = {
     if (phoneRecordRead(operation.type) && latestSenderOnly(turn.ownerText)) {
       if (operation.type === "calls_read_recent") return refused("The latest text sender is not in the call log.")
       if (!has(turn, "SmsLatestSenderV1") && !has(turn, "SmsLatestSenderV2")) return refused("The phone can’t check the latest sender.")
-      return senderRead(turn, { disclosure: "last-four", reviewRequested: true })
+      const address = senderAddressRequest(turn.ownerText)
+      if (address === undefined) return senderRead(turn, { disclosure: "last-four", reviewRequested: true })
+      if (!has(turn, "SmsLatestSenderV2")) return refused("This phone can only share the last four digits.")
+      const reviewRequested = address === "review" || operation.type !== "sms_latest_sender" || asked.reviewRequested !== false
+      return senderRead(turn, { disclosure: "address", reviewRequested })
     }
     if (operation.type === "sms_latest_sender") return senderRead(turn, asked)
     if (operation.type === "messages_read_recent") return recentTexts(operation, turn, asked)
