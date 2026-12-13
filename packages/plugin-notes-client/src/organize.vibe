@@ -48,7 +48,7 @@ export function isNotesOrganizeType(value: unknown): value is NotesOrganizeType 
 }
 
 export function notesOrganizeOffered(type: NotesOrganizeType, capabilities: readonly string[] | undefined): boolean {
-  const names = new Set(capabilities ?? [])
+  const names = new Set((capabilities ?? []).map((name) => name.trim().toLowerCase()))
   return organizeOffered(kindOf[type], {
     recordCap: names.has(NOTES_RECORD_CAPABILITY), organizeCap: names.has(NOTES_ORGANIZE_CAPABILITY),
     localRecordCap: names.has(NOTES_LOCAL_RECORD_CAPABILITY), listFilterCap: names.has(NOTES_LIST_FILTER_CAPABILITY),

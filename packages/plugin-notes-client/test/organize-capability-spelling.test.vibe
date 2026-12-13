@@ -1,0 +1,11 @@
+// spec/notes/organize.md, "Recording is offered with its own capability or with the full organize set"
+import { assert, it } from "@effect/vitest"
+import { notesOrganizeOffered } from "../src/organize.vibe"
+
+it.effect("an organize capability is read past its spelling", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(notesOrganizeOffered("notes_move", [" Notes.Organize.V1 "]), true)
+    assert.strictEqual(notesOrganizeOffered("notes_list_filter", ["NOTES.LIST-FILTER.V1", " notes.organize.v1 "]), true)
+    assert.strictEqual(notesOrganizeOffered("notes_move", []), false)
+  })
+})
