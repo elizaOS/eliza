@@ -536,8 +536,9 @@ export function generateInviteUrl(
   scopes: readonly string[] = ["bot", "applications.commands"],
 ): string {
   const safeAppId = encodeURIComponent(applicationId.trim())
-  const scopeStr = encodeURIComponent(scopes.join(" "))
-  return `https://discord.com/oauth2/authorize?client_id=${safeAppId}&permissions=${permissions.toString()}&scope=${scopeStr}`
+  const scopeStr = encodeURIComponent([...new Set(scopes.map((scope) => scope.trim()).filter((scope) => scope !== ""))].join(" "))
+  const safePermissions = permissions > 0n ? permissions : 0n
+  return `https://discord.com/oauth2/authorize?client_id=${safeAppId}&permissions=${safePermissions.toString()}&scope=${scopeStr}`
 }
 
 export function getPermissionValues(): Record<DiscordPermissionTier, string> {

@@ -1,0 +1,9 @@
+// spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"
+import { assert, it } from "@effect/vitest"
+import { generateInviteUrl } from "../src/access.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(generateInviteUrl(" 123 ", -1n, ["bot", " bot ", ""]), "https://discord.com/oauth2/authorize?client_id=123&permissions=0&scope=bot")
+  })
+})
