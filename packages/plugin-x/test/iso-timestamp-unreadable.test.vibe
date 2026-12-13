@@ -1,0 +1,10 @@
+// spec/x/index.md, "X cursors compare complete decimal provider IDs and stay with the selected session"
+import { assert, it } from "@effect/vitest"
+import { parseIsoTimestampSec } from "../src/limits-and-text.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(parseIsoTimestampSec("not a date"), undefined)
+    assert.strictEqual(parseIsoTimestampSec("2026-12-14T00:00:00.000Z"), Date.UTC(2026, 11, 14) / 1000)
+  })
+})

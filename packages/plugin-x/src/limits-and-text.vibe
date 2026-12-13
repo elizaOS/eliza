@@ -278,7 +278,7 @@ export function getEpochMs(ts: number | undefined): number | undefined {
 export function parseIsoTimestampSec(createdAt: string | undefined): number | undefined {
   if (createdAt === undefined) return undefined
   const parsed = Date.parse(createdAt)
-  if (!Number.isFinite(parsed)) return Number.NaN
+  if (!Number.isFinite(parsed)) return undefined
   return parsed / 1000
 }
 
