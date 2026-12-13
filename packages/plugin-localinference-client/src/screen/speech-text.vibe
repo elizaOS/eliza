@@ -46,7 +46,7 @@ module pure {
   const weekdayNames = namesPattern(weekdays)
   const monthNames = `${namesPattern(months)}|Sept|SEPT`
   const namedDate = new RegExp(
-    String.raw`\b(?:(${weekdayNames})\.?,?[ \t]+)?(${monthNames})\.?[ \t]+(0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?(?![\p{L}\d/-]|[.:]\d)`,
+    String.raw`\b(?:(${weekdayNames})\.?,?[ \t]+)?(${monthNames})\.?[ \t]+(0?[1-9]|[12]\d|3[01])(st|nd|rd|th)?(?![\p{L}\d/-]|[.:]\d)`,
     "gu",
   )
   const clock = String.raw`(?:0?[1-9]|1[0-2])(?::[0-5]\d)?`
@@ -127,10 +127,14 @@ module pure {
   /** @throws {never} */
   export function spokenForm(sentence: string): string {
     return sentence
-      .replace(namedDate, (_, day: string | undefined, month: string, date: string) => {
+      .replace(namedDate, (written: string, day: string | undefined, month: string, date: string, suffix: string | undefined) => {
         const fullDay = day === undefined ? undefined : weekdays.find((name) => name.toLowerCase().startsWith(day.toLowerCase()))
         const fullMonth = months.find((name) => name.toLowerCase().startsWith(month.toLowerCase())) ?? month
-        return `${fullDay === undefined ? "" : `${fullDay}, `}${fullMonth} ${ordinals[Number(date)] ?? date}`
+        const dayNumber = Number(date)
+        const monthLength = fullMonth === "February" ? 29 : ["April", "June", "September", "November"].includes(fullMonth) ? 30 : 31
+        const wantedSuffix = dayNumber % 10 === 1 && dayNumber !== 11 ? "st" : dayNumber % 10 === 2 && dayNumber !== 12 ? "nd" : dayNumber % 10 === 3 && dayNumber !== 13 ? "rd" : "th"
+        if (dayNumber > monthLength || (suffix !== undefined && suffix !== wantedSuffix)) return written
+        return `${fullDay === undefined ? "" : `${fullDay}, `}${fullMonth} ${ordinals[dayNumber] ?? date}`
       })
       .replace(clockRange, (_, from?: string, to?: string, fromBare?: string, toBare?: string) => `${clockSaid(from ?? fromBare ?? "")} to ${clockSaid(to ?? toBare ?? "")}`)
       .replace(clockWithMeridiem, clockSaid)
