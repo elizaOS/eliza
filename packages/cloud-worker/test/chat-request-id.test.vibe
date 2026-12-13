@@ -1,0 +1,9 @@
+// spec/cloud/index.md, "Story: Use inference on my subscription or funded pilot account"
+import { assert, it } from "@effect/vitest"
+import { chatRequestId } from "../src/services/chat.vibe"
+
+it("a cased padded idempotency key names the same request once (spec/cloud/index.md, 'Story: Use inference on my subscription or funded pilot account')", () => {
+    assert.strictEqual(chatRequestId(" AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA "), "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+    assert.strictEqual(chatRequestId("not-a-uuid"), undefined)
+    assert.strictEqual(chatRequestId(undefined), undefined)
+})
