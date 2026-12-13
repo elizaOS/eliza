@@ -1,0 +1,15 @@
+// spec/os/android/system.md, "A location fix needs a grant at the time of the read, and a cached fix is never older than asked"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { locationClient } from "../src/bridges/location.vibe"
+
+it.effect("a blank watch id is neither accepted nor cleared (spec/os/android/system.md, 'A location fix needs a grant at the time of the read, and a cached fix is never older than asked')", () =>
+  effect {
+    let cleared = 0
+    const clientOf = (watchId: string) => locationClient({ watchPosition: async () => ({ watchId }), clearWatch: async () => { cleared += 1 } } as never)
+    const ok = try promise(() => clientOf("watch-1").watchPosition())
+    assert.strictEqual(ok.watchId, "watch-1")
+    const blank = try flip(tryPromise(() => clientOf(" ").watchPosition()))
+    const noClear = try flip(tryPromise(() => clientOf("watch-1").clearWatch({ watchId: " " })))
+    assert.deepStrictEqual([blank.cause instanceof MalformedReply, noClear.cause instanceof MalformedReply, cleared], [true, true, 0])
+  })

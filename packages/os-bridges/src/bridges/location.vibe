@@ -1,6 +1,6 @@
 // spec/os/android/system.md, "A location fix needs a grant at the time of the read, and a cached fix is never older than asked"
 import { readLocation, reportedPrecise, type FixFacts, type LocationAccess, type LocationAsk, type LocationRead } from "../../gen/os__android__system.effect.vibe"
-import { nativeCall, nativeReply, settled } from "./bridge.vibe"
+import { MalformedReply, nativeCall, nativeReply, settled } from "./bridge.vibe"
 import type { LocationClient, LocationErrorEvent, LocationOptions, LocationPermissionStatus, LocationPlugin, LocationReading, LocationResult } from "./definitions/location.ts"
 
 export type * from "./definitions/location.ts"
@@ -87,8 +87,12 @@ export function locationClient(plugin: LocationPlugin = locationPlugin(), name =
     checkPermissions: () => settled(nativeReply(name, "checkPermissions", Grant, () => plugin.checkPermissions())),
     requestPermissions: () => settled(nativeReply(name, "requestPermissions", Grant, () => plugin.requestPermissions())),
     getCurrentPosition: (options) => settled(currentPosition(name, plugin, options)),
-    watchPosition: (options) => settled(nativeReply(name, "watchPosition", Schema.Struct({ watchId: Schema.String }), () => plugin.watchPosition(options))),
-    clearWatch: ({ watchId }) => settled(nativeCall(name, "clearWatch", () => plugin.clearWatch({ watchId }))).then(() => undefined),
+    watchPosition: (options) => settled(nativeReply(name, "watchPosition", Schema.Struct({
+      watchId: Schema.String.check(Schema.makeFilter((value: string) => value.trim() !== "")),
+    }), () => plugin.watchPosition(options))),
+    clearWatch: ({ watchId }) => watchId.trim() === ""
+      ? Promise.reject(new MalformedReply({ plugin: name, method: "clearWatch", issue: "The watch names no id" }))
+      : settled(nativeCall(name, "clearWatch", () => plugin.clearWatch({ watchId }))).then(() => undefined),
     onLocation: (listener: (location: LocationResult) => void) => plugin.addListener("locationChange", parsedListener(Position, listener)),
     onError: (listener: (error: LocationErrorEvent) => void) => plugin.addListener("error", parsedListener(Failure, listener)),
   }
