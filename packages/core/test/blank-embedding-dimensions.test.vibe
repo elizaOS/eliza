@@ -1,0 +1,17 @@
+// spec/core/storage.md, "Story: Preserve storage compatibility without hiding unsupported operations"
+import { assert, it } from "@effect/vitest"
+import { ensureEmbeddingDimensionPromise } from "../src/provisioning.vibe"
+
+it('a blank-rendering embedding dimension setting reads as unset (spec/core/storage.md, "Story: Preserve storage compatibility without hiding unsupported operations")', async () => {
+  const calls: number[] = []
+  const runtimeFor = (setting: string) => ({
+    agentId: "agent-1",
+    adapter: { ensureEmbeddingDimension: (dimension: number) => { calls.push(dimension) } },
+    getModel: () => ({}),
+    getSetting: () => setting,
+  }) as never
+  await ensureEmbeddingDimensionPromise(runtimeFor("\u200b\u1160"))
+  assert.deepStrictEqual(calls, [])
+  await ensureEmbeddingDimensionPromise(runtimeFor(" 384 "))
+  assert.deepStrictEqual(calls, [384])
+})
