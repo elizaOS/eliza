@@ -1,0 +1,10 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { modalityForModelType } from "../src/runtime/model-modality.vibe"
+
+it.effect("a padded or lowercase model type still names its modality (spec/core/execution.md, 'Story: Settle an action before publishing its callback')", () =>
+  effect {
+    assert.strictEqual(modalityForModelType(" text_small "), "text")
+    assert.strictEqual(modalityForModelType("Text_Embedding"), "embedding")
+    assert.strictEqual(modalityForModelType("nope"), undefined)
+  })
