@@ -39,9 +39,9 @@ module node {
       if (repeated !== undefined) return repeated
       const reserved = receipt(reply)
       if (reserved?.phase.tag === "ReportSettled") return Promise.resolve(reserved.phase.outcome)
-      const payload: HeardBody = asked.nothingHeard ? { nothingHeard: true } : heardBody(asked.heardText)
+      const payload: HeardBody = asked.nothingHeard || asked.heardText.trim() === "" ? { nothingHeard: true } : heardBody(asked.heardText)
       if (reserved?.phase.tag !== "ReportDue" || reserved.attempts !== 0 ||
-          reserved.nothingHeard !== ("nothingHeard" in payload)) {
+          (reserved.nothingHeard !== ("nothingHeard" in payload) && asked.heardText.trim() !== "")) {
         return Promise.reject(new Error("The report does not match a reserved reply"))
       }
       const complete = Promise.withResolvers<SettledHeard>()

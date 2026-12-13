@@ -1,0 +1,14 @@
+// spec/agent/voice/session.md, "A report is posted at most twice, the second 1,500 ms after a lost or missing answer, and its outcomes stay distinct"
+import { assert, it } from "@effect/vitest"
+import { createHeardReports } from "../src/voice/heard-reports.vibe"
+
+it.effect("a blank heard text posts nothing-heard instead of mismatching its reservation (spec/agent/voice/session.md, 'A report is posted at most twice, the second 1,500 ms after a lost or missing answer, and its outcomes stay distinct')", () =>
+  effect {
+    let posted: unknown
+    let phase: unknown = { tag: "ReportDue" }
+    const machine = { read: () => ({ receipts: [{ reply: 1, attempts: 0, nothingHeard: false, phase }] }), send: (event: { type: string }) => { if (event.type === "heardAnswered") phase = { tag: "ReportSettled", outcome: "Heard" }; return true } }
+    const reports = createHeardReports({ heard: async (_c: string, _m: string, payload: unknown) => { posted = payload; return { status: 200, body: { heard: true } } }, clock: { now: () => 0, after: () => undefined }, machine } as never)
+    const outcome = try promise(() => reports.report({ reply: 1, conversationId: "c1", messageId: "m1", heardText: "  ", nothingHeard: false }))
+    assert.deepStrictEqual(posted, { nothingHeard: true })
+    assert.strictEqual(outcome, "Heard")
+  })
