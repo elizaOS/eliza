@@ -20,13 +20,20 @@ function serializeForm(block: FormInteraction): string {
   return `[FORM]\n${JSON.stringify(body)}\n[/FORM]`
 }
 
+const inlineField = (value: string): boolean => value.trim() !== "" && !/[\r\n\]]/.test(value)
+const headerField = (value: string): boolean => inlineField(value) && !/[\s=]/.test(value)
+
 function serializeChoice(block: ChoiceInteraction): string {
+  if (!headerField(block.scope) || !headerField(block.id)
+    || block.options.some((o) => !inlineField(o.value) || o.value.includes("=") || !inlineField(o.label))) return ""
   const lines = block.options.map((o) => `${o.value}=${o.label}`).join("\n")
   const flags = block.allowCustom ? " allow_custom" : ""
   return `[CHOICE:${block.scope} id=${block.id}${flags}]\n${lines}\n[/CHOICE]`
 }
 
 function serializeFollowups(block: FollowupsInteraction): string {
+  if (!headerField(block.id)
+    || block.options.some((o) => !inlineField(o.payload) || o.payload.includes("=") || !inlineField(o.label))) return ""
   const lines = block.options
     .map(
       (o) => `${o.kind === "reply" ? o.payload : `${o.kind}:${o.payload}`}=${o.label}`,
@@ -36,6 +43,7 @@ function serializeFollowups(block: FollowupsInteraction): string {
 }
 
 function serializeTask(block: TaskInteraction): string {
+  if (!headerField(block.threadId) || !inlineField(block.title) || block.title.includes("[/TASK]")) return ""
   return `[TASK:${block.threadId}]${block.title}[/TASK]`
 }
 

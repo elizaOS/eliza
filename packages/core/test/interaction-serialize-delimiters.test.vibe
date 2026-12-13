@@ -1,0 +1,9 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { serializeInteractionBlock } from "../src/messaging/interaction-serialize.vibe"
+
+it.effect("a field carrying its block delimiter writes no block (spec/core/messaging.md, 'Story: Dispatch through a selected connector account')", () =>
+  effect {
+    const choice = (label: string) => serializeInteractionBlock({ kind: "choice", scope: "s", id: "c1", options: [{ value: "a", label }] } as never)
+    assert.deepStrictEqual([choice("Alpha"), choice("Alpha\n[/CHOICE]"), serializeInteractionBlock({ kind: "task", threadId: "t1", title: "Hi [/TASK] bye" } as never)], ["[CHOICE:s id=c1]\na=Alpha\n[/CHOICE]", "", ""])
+  })
