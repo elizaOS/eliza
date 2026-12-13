@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { observeWakeTranscript, type WakeLease } from "../src/index.vibe"
+
+it.effect("a wake transcript with impossible confidence or segment times is dropped", effect () => {
+  const lease: WakeLease = { leaseId: "listener-1", enabled: true, microphoneGranted: true, ownerEnabled: true }
+  let handler: ((event: unknown) => void) | undefined
+  const port = { addListener: async (_name: string, callback: (event: unknown) => void) => { handler = callback; return { remove: async () => undefined } } }
+  const seen: string[] = []
+  try observeWakeTranscript(() => lease, (event) => { seen.push(event.transcript) }, port as never)
+  handler?.({ transcript: "bad confidence", isFinal: true, confidence: 1.7, segments: [{ text: "bad", start: 0, duration: 1, isFinal: true }] })
+  handler?.({ transcript: "bad segment", isFinal: true, confidence: 0.9, segments: [{ text: "bad", start: -5, duration: -1, isFinal: true }] })
+  handler?.({ transcript: "good", isFinal: true, confidence: 0.9, segments: [{ text: "good", start: 0, duration: 1, isFinal: true }] })
+  try Effect.try(() => assert.deepStrictEqual(seen, ["good"]))
+})
