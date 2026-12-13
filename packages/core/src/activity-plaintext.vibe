@@ -781,10 +781,15 @@ function collectProviderAccesses(
   const direct = Array.isArray(input.providerAccesses)
     ? input.providerAccesses
     : []
+  const seen = new Set<TrajectoryProviderAccessRecord>()
   return [
     ...(direct as TrajectoryProviderAccessRecord[]),
     ...steps.flatMap((step) => step.providerAccesses ?? []),
-  ]
+  ].filter((access) => {
+    if (seen.has(access)) return false
+    seen.add(access)
+    return true
+  })
 }
 
 function collectTrajectoryEvents(
