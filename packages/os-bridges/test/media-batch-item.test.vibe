@@ -1,0 +1,15 @@
+// spec/os/android/media/review.md, "A reply claims success only when every row is verified"
+import { assert, it } from "@effect/vitest"
+import { photosClient } from "../src/bridges/media.vibe"
+
+it.effect("a batch row carrying another item is refused (spec/os/android/media/review.md, 'A reply claims success only when every row is verified')", () =>
+  effect {
+    const item = (id: string) => ({ id, kind: "image", width: 1, height: 1, date: 1, size: 1, revision: "r1" })
+    const clientOf = (row: unknown) => photosClient({ changeMany: async () => ({ status: "complete", outcomes: [row] }) } as never)
+    const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+    const ok = try promise(() => clientOf({ id: "a", status: "favorited", item: item("a") }).changeMany("favorite" as never, [item("a")] as never))
+    assert.strictEqual(ok.outcomes.length, 1)
+    const other = try promise(() => failureOf(clientOf({ id: "a", status: "favorited", item: item("b") }).changeMany("favorite" as never, [item("a")] as never)))
+    const deleted = try promise(() => failureOf(clientOf({ id: "a", status: "deleted", item: item("a") }).changeMany("trash" as never, [item("a")] as never)))
+    assert.deepStrictEqual([other, deleted], ["MalformedReply", "MalformedReply"])
+  })

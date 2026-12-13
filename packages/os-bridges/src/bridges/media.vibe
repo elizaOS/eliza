@@ -111,6 +111,8 @@ function paged<Page extends { readonly next: "" | MediaCursor }>(page: Page): Om
 effect function batch(plugin: string, method: string, items: readonly Reviewed[], call: () => Promise<unknown>) {
   const report = try reply(plugin, method, Batch, call)
   try sameRows(plugin, method, items.map((item) => item.id), report.outcomes.map((row) => row.id))
+  if (report.outcomes.some((row) => row.item !== undefined && (row.item.id !== row.id || (row.status === "deleted" && "kind" in row.item))))
+    throw new MalformedReply({ plugin, method, issue: "A batch row carries another item" })
   const outcomes = report.outcomes.map((row): RowOutcome => row.item !== undefined && "kind" in row.item ? { id: row.id, status: row.status, item: row.item } : { id: row.id, status: row.status })
   const confirmed: BatchReport = { status: rowsComplete(outcomes.map((row) => REPLY[row.status])) ? "complete" : "partial", outcomes }
   return confirmed
