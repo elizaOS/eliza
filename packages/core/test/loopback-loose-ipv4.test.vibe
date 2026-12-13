@@ -8,6 +8,8 @@ it.effect("a short-form loopback address is still this machine (spec/core/securi
     assert.isTrue(isLoopbackBindHost("127.0.1:8080"))
     assert.isTrue(isLoopbackBindHost("2130706433"))
     assert.isTrue(isLoopbackBindHost("0x7f000001"))
+    assert.isTrue(isLoopbackBindHost("0X7F000001"))
+    assert.isTrue(isLoopbackBindHost("0x7F.0.0.1"))
     assert.isFalse(isLoopbackBindHost("126.1"))
     assert.isFalse(isLoopbackBindHost("127.16777216"))
   })

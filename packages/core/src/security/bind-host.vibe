@@ -63,7 +63,7 @@ function looseIpv4FirstOctet(address: string): number | null {
   const values: number[] = []
   for (const part of parts) {
     let value: number
-    if (/^0x[0-9a-f]+$/.test(part)) value = Number.parseInt(part, 16)
+    if (/^0[xX][0-9a-fA-F]+$/.test(part)) value = Number.parseInt(part, 16)
     else if (/^0[0-7]+$/.test(part)) value = Number.parseInt(part, 8)
     else if (/^(?:0|[1-9]\d*)$/.test(part)) value = Number(part)
     else return null
