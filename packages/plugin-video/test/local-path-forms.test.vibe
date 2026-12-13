@@ -1,0 +1,11 @@
+// spec/video/index.md, "Story: Transcribe a video and reuse only completed work"
+import { assert, it } from "@effect/vitest"
+import { parseLocalVideoPath } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(parseLocalVideoPath("FILE:///tmp/a.mp4"), "/tmp/a.mp4")
+    assert.strictEqual((parseLocalVideoPath("~/a.mp4") ?? "").endsWith("/a.mp4"), true)
+    assert.strictEqual((parseLocalVideoPath("~/a.mp4") ?? "").includes("~"), false)
+  })
+})
