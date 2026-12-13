@@ -76,15 +76,18 @@ function referenceKind(reference: unknown): LinkRef {
   return "MalformedRef"
 }
 
+const plainMime = (mime: unknown): string => typeof mime === "string" ? mime.split(";")[0]?.trim().toLowerCase() ?? "" : ""
+
 function descriptorOf(value: unknown): SourceDescriptor {
   const name = field(value, "name"), mime = field(value, "mimeType"), sha = field(value, "sha256"), size = field(value, "size")
+  const digest = typeof sha === "string" ? sha.trim().toLowerCase() : ""
   return {
     schema: field(value, "version") === 1 ? 1 : 0,
     nameUnits: typeof name === "string" ? name.length : 0,
     safeName: typeof name === "string" && !control(name, "\\/"),
-    mime: typeof mime === "string" ? mimes[mime] ?? "Unsupported" : "Unsupported",
-    digest: typeof sha === "string" ? sha : "",
-    hashValid: typeof sha === "string" && hex64.test(sha),
+    mime: mimes[plainMime(mime)] ?? "Unsupported",
+    digest,
+    hashValid: hex64.test(digest),
     bytes: typeof size === "number" && Number.isSafeInteger(size) ? size : -1,
   }
 }
@@ -94,7 +97,7 @@ export function documentSourceOf(value: unknown): DocumentSourceLink | undefined
   if (!validDescriptor(descriptor)) return undefined
   const reference = field(value, "reference")
   return {
-    version: 1, name: field(value, "name") as string, mimeType: field(value, "mimeType") as string, sha256: descriptor.digest, size: descriptor.bytes,
+    version: 1, name: field(value, "name") as string, mimeType: plainMime(field(value, "mimeType")), sha256: descriptor.digest, size: descriptor.bytes,
     ...(keepsReference(descriptor, referenceKind(reference)) ? { reference: reference as string } : {}),
   }
 }

@@ -1,0 +1,15 @@
+// spec/files/sourceReferences.md, "A summary link keeps the kind and authority of its source"
+import { assert, it } from "@effect/vitest"
+import { documentSourceOf } from "../src/documents/source-links.vibe"
+
+it.effect("a document source reads past mime and digest spelling", effect () => {
+  const source = documentSourceOf({
+    version: 1, name: "scan.png", mimeType: " Image/PNG; x=1 ",
+    sha256: "A".repeat(64), size: 12,
+  })
+  try Effect.try(() => {
+    assert.strictEqual(source?.mimeType, "image/png")
+    assert.strictEqual(source?.sha256, "a".repeat(64))
+    assert.strictEqual(source?.size, 12)
+  })
+})
