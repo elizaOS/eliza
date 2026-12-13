@@ -59,10 +59,15 @@ function semanticText(event: LinkedCalendarSemanticEvent, normalize: boolean): s
     endAt: canonicalTime(event.endAt, event.isAllDay, normalize),
     timeZone: event.isAllDay ? null : event.timeZone,
     ...(event.isAllDay ? { isAllDay: true } : {}),
-    attendees: event.attendees.map((attendee) => ({ email: attendee.email.trim().toLowerCase(), optional: attendee.optional }))
+    attendees: [...event.attendees.reduce((byEmail, attendee) => {
+      const email = attendee.email.trim().toLowerCase()
+      const known = byEmail.get(email)
+      if (known === undefined || (known.optional && !attendee.optional)) byEmail.set(email, { email, optional: attendee.optional })
+      return byEmail
+    }, new Map<string, { email: string; optional: boolean }>()).values()]
       .sort((left, right) => left.email < right.email ? -1 : left.email > right.email ? 1 : 0),
     deleted: event.deleted === true,
-    ...(event.recurrence?.length ? { recurrence: event.recurrence.map((line) => line.trim()).sort() } : {}),
+    ...(event.recurrence?.length ? { recurrence: [...new Set(event.recurrence.map((line) => line.trim()))].sort() } : {}),
   })
 }
 
