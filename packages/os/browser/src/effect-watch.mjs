@@ -48,10 +48,11 @@ const normalizeHost = (host) =>
 const isIpLiteral = (host) =>
   /^\d+(?:\.\d+){3}$/.test(host) || host.startsWith("[") || host.includes(":");
 const tail = (host, count) => host.split(".").slice(-count).join(".");
+// Heuristic shared-suffix list (not a full public-suffix database).
 const SHARED_SUFFIXES = new Set([
   "co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "org.au",
   "co.nz", "com.br", "com.cn", "com.tw", "co.jp", "co.kr", "co.in",
-  "github.io", "gitlab.io", "vercel.app", "netlify.app", "appspot.com",
+  "github.io", "gitlab.io", "blogspot.com", "co.id", "com.sg", "vercel.app", "netlify.app", "appspot.com",
   "herokuapp.com", "cloudfront.net", "azurewebsites.net",
   "firebaseapp.com", "web.app", "fly.dev", "onrender.com",
   "railway.app", "amazonaws.com", "s3.amazonaws.com",
