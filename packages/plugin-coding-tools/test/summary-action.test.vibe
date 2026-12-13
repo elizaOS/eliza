@@ -1,0 +1,11 @@
+// spec/codingTools/index.md, "Bounded output projection never exceeds line or byte ceilings and spills to an artifact when truncated"
+import { assert, it } from "@effect/vitest"
+import { summarizeFileOperation } from "../src/lib/format.vibe"
+
+it.effect("a file operation named past padding summarizes on one line", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(summarizeFileOperation({ action: " Write ", path: "src/notes.txt" }), "wrote notes.txt")
+    assert.strictEqual(summarizeFileOperation({ action: "read", path: "src/a\n- fake.txt" }), "read a - fake.txt")
+    assert.strictEqual(summarizeFileOperation({ action: "delete", path: "src/notes.txt" }), undefined)
+  })
+})
