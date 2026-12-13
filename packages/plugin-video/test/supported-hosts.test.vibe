@@ -1,0 +1,12 @@
+// spec/video/index.md, "Story: Read metadata and captions from a video"
+import { assert, it } from "@effect/vitest"
+import { supportedVideoPage } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(supportedVideoPage(new URL("https://music.youtube.com/watch?v=x")), true)
+    assert.strictEqual(supportedVideoPage(new URL("https://www.youtube-nocookie.com/embed/x")), true)
+    assert.strictEqual(supportedVideoPage(new URL("https://player.vimeo.com/video/1")), true)
+    assert.strictEqual(supportedVideoPage(new URL("https://youtube.com.evil.example/watch?v=x")), false)
+  })
+})
