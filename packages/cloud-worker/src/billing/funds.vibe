@@ -49,8 +49,14 @@ export interface CreditRequest {
 
 export type CreditFailure = FundsFailure | OrganizationUnknown | InvalidCreditRequest | IdempotencyConflict
 
+export function creditRequestProblem(input: CreditRequest): string | undefined {
+  const named = (value: string) => value.trim() === value && value.length >= 1 && value.length <= 200 && !/[\u0000-\u001f\u007f]/.test(value)
+  if (!named(input.organizationId) || !named(input.requestKey)) return "the credit request names no organization or request as written"
+  return Number.isSafeInteger(input.amount) && input.amount >= 1 ? undefined : "the credit amount cannot hold"
+}
+
 export effect function addCreditsIn(tx: Tx, input: CreditRequest, now: number): CreditsAdded!CreditFailure {
-  if (!input.requestKey.trim() || !Number.isSafeInteger(input.amount) || input.amount < 1) throw new InvalidCreditRequest()
+  if (creditRequestProblem(input) !== undefined) throw new InvalidCreditRequest()
   const organization = try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [input.organizationId])
   if (organization.length === 0) throw new OrganizationUnknown({ organizationId: input.organizationId })
   const done = try tx.query("SELECT amount FROM credit_entries WHERE organization_id = $1 AND kind = 'add' AND request_key = $2", [input.organizationId, input.requestKey])

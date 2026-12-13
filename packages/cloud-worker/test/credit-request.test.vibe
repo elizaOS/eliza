@@ -1,0 +1,10 @@
+// spec/cloud/billing/funds.md, "Story: Spend only money the account has"
+import { assert, it } from "@effect/vitest"
+import { creditRequestProblem } from "../src/billing/funds.vibe"
+
+it("a padded request key is refused and a written request adds credits (spec/cloud/billing/funds.md, 'Story: Spend only money the account has')", () => {
+    assert.strictEqual(creditRequestProblem({ organizationId: "org", amount: 100, requestKey: "req-1" }), undefined)
+    assert.isTrue(creditRequestProblem({ organizationId: "org", amount: 100, requestKey: " req-1 " }) !== undefined)
+    assert.isTrue(creditRequestProblem({ organizationId: "org", amount: 0, requestKey: "req-1" }) !== undefined)
+    assert.isTrue(creditRequestProblem({ organizationId: " org", amount: 100, requestKey: "req-1" }) !== undefined)
+})
