@@ -248,11 +248,19 @@ export effect function qualificationGateProblems(review: GateReview) {
   return { problems, gates: gateOrder.map((name) => gateNames[name]) }
 }
 
+export function certificateDigestProblem(certificates: Readonly<Record<string, string>>): string | undefined {
+  const digests = Object.values(certificates)
+  if (digests.length === 0) return "The release record names no certificate"
+  return new Set(digests).size === digests.length ? undefined : "The release record names one certificate digest under two keys"
+}
+
 function recordProblems(observed: ReleaseRecord, channel: ReleaseChannel, use: "history" | "release"): string[] {
   const problems = [...observed.problems]
   if (observed.product !== channel.product || observed.device !== channel.device || observed.channel !== channel.name) problems.push("The release belongs to another channel, product, or device")
   const otaCertificate = channel.otaCertificate
   if (otaCertificate.tag !== "Sha256" || observed.certificates.releasekey !== otaCertificate.hex) problems.push("The OTA certificate differs from the channel's pin")
+  const certificateProblem = certificateDigestProblem(observed.certificates)
+  if (certificateProblem !== undefined) problems.push(certificateProblem)
   const avb = channel.avbPublicKey
   if (avb.tag !== "Sha256" || observed.verifiedBoot.publicKeySha256 !== avb.hex) problems.push("The verified-boot public key differs from the channel's pin")
   const boot = observed.verifiedBoot
