@@ -11,9 +11,11 @@ it.effect("regression", effect () => {
   const denied = try moveDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/a.txt"], dest: "/Documents/reports" }, device("denied"))
   const exists = try deleteDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/a.txt"] }, device("exists"))
   const moved = try moveDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/a.txt"], dest: "/Documents/reports" }, device("moved"))
+  const restored = try moveDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/a.txt"], dest: "/Documents/reports" }, device("restored"))
   try Effect.try(() => {
     assert.strictEqual(denied.outcome, "FileDenied")
     assert.strictEqual(exists.outcome, "FileUncertain")
     assert.strictEqual(moved.outcome, "FileApplied")
+    assert.strictEqual(restored.outcome, "FileApplied")
   })
 })

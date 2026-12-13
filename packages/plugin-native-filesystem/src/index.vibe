@@ -59,7 +59,7 @@ function outcomeRowsToEffect(status: FilesStatus, outcomes: readonly FileOutcome
   if (outcomes === undefined || outcomes.length === 0) return "FileApplied"
   if (outcomes.some((row) => row.status === "missing")) return "FileMissing"
   if (outcomes.some((row) => row.status === "invalid" || row.status === "denied")) return "FileDenied"
-  if (outcomes.some((row) => row.status !== "moved" && row.status !== "copied" && row.status !== "trashed")) return "FileUncertain"
+  if (outcomes.some((row) => row.status !== "moved" && row.status !== "copied" && row.status !== "trashed" && row.status !== "restored")) return "FileUncertain"
   return "FileApplied"
 }
 
