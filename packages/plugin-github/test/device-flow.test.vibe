@@ -43,17 +43,42 @@ module node {
     })
   }
   /** @throws {never} */
+  export function clientIdRuntime(clientId: string): IAgentRuntime {
+    return new AgentRuntime({ character: { name: "GitHubDevice", bio: [] }, logLevel: "fatal", settings: { GITHUB_OAUTH_CLIENT_ID: clientId } })
+  }
+
   export function recordingRuntime(stored: string[]): IAgentRuntime {
     const runtime = new AgentRuntime({ character: { name: "GitHubRecorder", bio: [] }, logLevel: "fatal", settings: { GITHUB_OAUTH_CLIENT_ID: "client-id-123" } })
     runtime.setSetting = (key: string) => { stored.push(key) }
     return runtime
   }
 }
-import { deviceFlowApi, failingSetSettingRuntime, gatedPending, recordingRuntime } from node
+import { clientIdRuntime, deviceFlowApi, failingSetSettingRuntime, gatedPending, recordingRuntime } from node
 
 function challengeJson(deviceCode: string, userCode: string, verificationUri = "https://github.com/login/device") {
   return { device_code: deviceCode, user_code: userCode, verification_uri: verificationUri, expires_in: 900, interval: 5 }
 }
+
+describe("GitHub device flow blank identity (spec/github/deviceFlow.md, \"Story: Sign in to GitHub from the account setup screen\")", () => {
+  it.effect("refuses a blank-rendering client id or agent key before any provider call (spec/github/deviceFlow.md, \"Story: Sign in to GitHub from the account setup screen\")", () => effect {
+    // A client id or agent key of only blank-rendering characters names
+    // no client or agent: it fails as unconfigured, like an empty one,
+    // instead of being sent to GitHub or binding a flow to no agent.
+    for (const blank of ["\u200b", "\u2800", "\u0085", "\u0007", "\uFFF9", "\u{13430}", "\u115F"]) {
+      let calls = 0
+      const layer = try Effect.try(() => deviceFlowApi(() => { calls += 1; return { json: challengeJson("dev-code-x", "WXYZ-9876") } }))
+      const blankClient = try Effect.flip(Effect.provide(startGitHubDeviceConnection(clientIdRuntime(blank), "agent-1"), layer))
+      const blankAgent = try Effect.flip(Effect.provide(startGitHubDeviceConnection(recordingRuntime([]), blank), layer))
+      try Effect.try(() => {
+        assert.instanceOf(blankClient, GitHubDeviceConnectionFailed)
+        assert.strictEqual(blankClient.stage, "configuration")
+        assert.instanceOf(blankAgent, GitHubDeviceConnectionFailed)
+        assert.strictEqual(blankAgent.stage, "configuration")
+        assert.strictEqual(calls, 0)
+      })
+    }
+  })
+})
 
 describe("GitHub device flow hardening (spec/github/deviceFlow.md, \"Story: Sign in to GitHub from the account setup screen\")", () => {
   it.effect("rejects verification_uri values with non-default port, query string, or fragment (spec/github/deviceFlow.md, \"Story: Sign in to GitHub from the account setup screen\")", () => effect {
