@@ -148,7 +148,7 @@ effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, param
   const [firstStop, ...restStop] = params.stopSequences ?? []
   const format = typeof params.responseFormat === "string" ? params.responseFormat : params.responseFormat?.type
   const request: ChatRequest = {
-    model: params.model !== undefined && params.model.trim() !== "" ? params.model.trim() : modelId,
+    model: params.model !== undefined && /[\p{L}\p{N}]/u.test(params.model) ? params.model.trim() : modelId,
     messages: [firstMessage, ...restMessages],
     ...(params.maxTokens === undefined ? {} : { max_tokens: params.maxTokens }),
     ...(params.temperature === undefined ? {} : { temperature: params.temperature }),
