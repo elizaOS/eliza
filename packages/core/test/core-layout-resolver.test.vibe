@@ -1,0 +1,14 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { buildInteractionUrlResolver } from "../src/messaging/interaction-layout.vibe"
+
+it.effect("a blank base, blank task, and spaced navigation payload resolve to nothing (spec/core/messaging.md, 'Story: Dispatch through a selected connector account')", () =>
+  effect {
+    assert.deepStrictEqual(buildInteractionUrlResolver("   "), {})
+    assert.deepStrictEqual(buildInteractionUrlResolver("https://app.example?x=1"), {})
+    const resolver = buildInteractionUrlResolver("https://app.example/")
+    assert.strictEqual(resolver.resolveUrl?.({ kind: "task", threadId: " " } as never), undefined)
+    assert.strictEqual(resolver.resolveUrl?.({ kind: "task", threadId: "t1" } as never), "https://app.example/orchestrator?taskId=t1")
+    assert.strictEqual(resolver.resolveNavigateUrl?.("/a b"), undefined)
+    assert.strictEqual(resolver.resolveNavigateUrl?.("notes"), "https://app.example/?view=notes")
+  })

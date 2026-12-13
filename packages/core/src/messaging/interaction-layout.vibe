@@ -302,20 +302,21 @@ export function renderContentInteractionsAsPlainText(
 export function buildInteractionUrlResolver(
   appBaseUrl: string | undefined | null,
 ): Pick<LayoutOptions, "resolveUrl" | "resolveNavigateUrl"> {
-  if (!appBaseUrl) return {}
+  if (!appBaseUrl || appBaseUrl.trim() !== appBaseUrl || /[\s\u0000-\u001f\u007f?#\\]/.test(appBaseUrl)) return {}
   const base = trimEndCharacters(appBaseUrl, "/")
+  if (base === "") return {}
   return {
     resolveUrl: (block) => {
       switch (block.kind) {
         case "task":
-          return `${base}/orchestrator?taskId=${encodeURIComponent(block.threadId)}`
+          return block.threadId.trim() === "" ? undefined : `${base}/orchestrator?taskId=${encodeURIComponent(block.threadId)}`
 
         default:
           return undefined
       }
     },
     resolveNavigateUrl: (payload) => {
-      if (!payload) return undefined
+      if (!payload || payload.trim() !== payload || /[\s\u0000-\u001f\u007f\\]/.test(payload)) return undefined
 
       const path = payload.startsWith("/")
         ? payload
