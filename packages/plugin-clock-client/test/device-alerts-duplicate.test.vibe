@@ -1,0 +1,21 @@
+// spec/clock/index.md, "Story: Hear and prioritize ringing alerts"
+import { assert, it } from "@effect/vitest"
+import { deviceAlerts } from "../src/alerts.vibe"
+
+it.effect("each device alarm and timer alerts once", effect () => {
+  const alarm = {
+    id: 1, hour: 7, minute: 0, daysMask: 0, enabled: true, phase: "Ringing", fireAt: 2000,
+    snoozeMinutes: 10, snoozeUntil: 0, vibrate: true, label: "Wake", sound: "Radar", missed: false, revision: 1,
+  }
+  const snapshot = {
+    now: 1000, zone: "UTC",
+    alarms: { issued: 2, items: [alarm, { ...alarm }] },
+    timers: { issued: 0, items: [] },
+    world: { cities: [] },
+  }
+  const projected = deviceAlerts(snapshot as never)
+  try Effect.try(() => {
+    assert.deepStrictEqual(projected.alerts.map((alert) => alert.remoteId), ["alarm-1"])
+    assert.deepStrictEqual(projected.known.map((entry) => entry.remoteId), ["alarm-1"])
+  })
+})
