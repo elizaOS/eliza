@@ -8,5 +8,13 @@ it.effect("a document tab is headed on one readable line", effect () => {
     { tabProperties: { title: "Notes" }, documentTab: { body: { content: [] } } },
   ] }
   const text = extractDocPlainText(doc as never)
-  try Effect.try(() => assert.strictEqual(text.includes("# Plan # fake"), true))
+  const nel = extractDocPlainText({ tabs: [
+    { tabProperties: { title: "Plan\u0085# fake" }, documentTab: { body: { content: [] } } },
+    { tabProperties: { title: "Notes" }, documentTab: { body: { content: [] } } },
+  ] } as never)
+  try Effect.try(() => {
+    assert.strictEqual(text.includes("# Plan # fake"), true)
+    assert.strictEqual(nel.includes("# Plan # fake"), true)
+    assert.strictEqual(nel.includes("\u0085"), false)
+  })
 })
