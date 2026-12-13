@@ -190,6 +190,30 @@ module edge {
   }
 
   /** @throws {never} */
+  export function makeDescriptorTwin(
+    kind: "data" | "accessor",
+    attrs: { enumerable: boolean; configurable: boolean; writable?: boolean },
+    getter?: () => unknown,
+  ): Content {
+    const obj: Record<string, unknown> = { text: "descriptor body" }
+    if (kind === "data") {
+      Object.defineProperty(obj, "meta", {
+        value: "v1",
+        enumerable: attrs.enumerable,
+        configurable: attrs.configurable,
+        writable: attrs.writable ?? true,
+      })
+    } else {
+      Object.defineProperty(obj, "meta", {
+        get: getter ?? (() => "v1"),
+        enumerable: attrs.enumerable,
+        configurable: attrs.configurable,
+      })
+    }
+    return obj as Content
+  }
+
+  /** @throws {never} */
   export async function catchAsyncError(fn: () => Promise<unknown>): Promise<unknown> {
     try {
       await fn()
@@ -214,6 +238,7 @@ import {
   catchAsyncError,
   catchSyncError,
   makeBuffer,
+  makeDescriptorTwin,
   makeDetachedBuffer,
   makeDetachedView,
   makeFakeBuiltinPrototypes,
@@ -503,6 +528,59 @@ describe('message-content-storage deepEqual and ingress reuse hardening (spec/co
     const blankErr = catchSyncError(() => bindIncomingMessagePersistence(blankIdMemory, blankIdMemory))
     assert.strictEqual(
       blankErr instanceof ElizaError && blankErr.code === "MESSAGE_CONTENT_PUBLICATION_CONFLICT",
+      true,
+    )
+  })
+
+  it("distinguishes own-property enumerable, writable, and configurable descriptor attributes in deepEqual and ingress reuse", async () => {
+    const enumTwin = makeDescriptorTwin("data", { enumerable: true, configurable: true, writable: true })
+    const nonEnumTwin = makeDescriptorTwin("data", { enumerable: false, configurable: true, writable: true })
+    const readOnlyTwin = makeDescriptorTwin("data", { enumerable: true, configurable: true, writable: false })
+    const nonConfigTwin = makeDescriptorTwin("data", { enumerable: true, configurable: false, writable: true })
+    const sameEnumTwin = makeDescriptorTwin("data", { enumerable: true, configurable: true, writable: true })
+
+    assert.strictEqual(deepEqual(enumTwin, sameEnumTwin), true)
+    assert.strictEqual(deepEqual(enumTwin, nonEnumTwin), false)
+    assert.strictEqual(deepEqual(enumTwin, readOnlyTwin), false)
+    assert.strictEqual(deepEqual(enumTwin, nonConfigTwin), false)
+
+    const sharedGet = () => "v1"
+    const accEnum = makeDescriptorTwin("accessor", { enumerable: true, configurable: true }, sharedGet)
+    const accNonEnum = makeDescriptorTwin("accessor", { enumerable: false, configurable: true }, sharedGet)
+    const accNonConfig = makeDescriptorTwin("accessor", { enumerable: true, configurable: false }, sharedGet)
+    const accSame = makeDescriptorTwin("accessor", { enumerable: true, configurable: true }, sharedGet)
+
+    assert.strictEqual(deepEqual(accEnum, accSame), true)
+    assert.strictEqual(deepEqual(accEnum, accNonEnum), false)
+    assert.strictEqual(deepEqual(accEnum, accNonConfig), false)
+
+    const agentId = stringToUuid("mcs-agent-desc")
+    const roomId = stringToUuid("mcs-room-desc")
+    const entityId = stringToUuid("mcs-entity-desc")
+    const msgId = stringToUuid("mcs-msg-desc-conflict")
+    const host = makeRuntime({
+      agentId,
+      messages: [
+        {
+          id: msgId,
+          agentId,
+          roomId,
+          entityId,
+          content: enumTwin,
+        },
+      ],
+    })
+    const conflictErr = await catchAsyncError(() =>
+      persistIncomingMessageMemory(host.runtime, {
+        id: msgId,
+        agentId,
+        roomId,
+        entityId,
+        content: nonEnumTwin,
+      }),
+    )
+    assert.strictEqual(
+      conflictErr instanceof ElizaError && conflictErr.code === "MESSAGE_CONTENT_PUBLICATION_CONFLICT",
       true,
     )
   })

@@ -176,6 +176,12 @@ module node {
       const leftDesc = Object.getOwnPropertyDescriptor(left, key)
       const rightDesc = Object.getOwnPropertyDescriptor(right, key)
       if (!leftDesc || !rightDesc) return false
+      if (
+        leftDesc.enumerable !== rightDesc.enumerable
+        || leftDesc.configurable !== rightDesc.configurable
+      ) {
+        return false
+      }
       const leftIsData = Object.hasOwn(leftDesc, "value")
       const rightIsData = Object.hasOwn(rightDesc, "value")
       if (leftIsData !== rightIsData) return false
@@ -185,6 +191,7 @@ module node {
         }
         continue
       }
+      if (leftDesc.writable !== rightDesc.writable) return false
       if (!equalValues(leftDesc.value, rightDesc.value, seen)) return false
     }
     return true
