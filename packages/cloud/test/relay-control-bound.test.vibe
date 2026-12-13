@@ -1,0 +1,12 @@
+// spec/cloud/services/speechRelay.md, "The wire is version 1 with 16 kHz mono PCM16 and bounded frames"
+import { assert, it } from "@effect/vitest"
+import { readRelay, writeRelay } from "../src/client/relay-frames.ts"
+
+it.effect("an over-bound relay control frame is refused both ways (spec/cloud/services/speechRelay.md, 'The wire is version 1 with 16 kHz mono PCM16 and bounded frames')", () =>
+  effect {
+    const bytes = (text: string) => [...new TextEncoder().encode(text)]
+    const huge = "x".repeat(100000)
+    assert.deepStrictEqual(readRelay(bytes(JSON.stringify({ t: "extended", expiresAt: huge })), false), { kind: "RelayRefused" })
+    assert.deepStrictEqual(writeRelay({ kind: "Extended", expiresAt: bytes(huge) }), { kind: "Unwritable" })
+    assert.deepStrictEqual(readRelay(bytes(JSON.stringify({ t: "extended", expiresAt: "2026-11-19T00:00:00Z" })), false).kind, "Extended")
+  })
