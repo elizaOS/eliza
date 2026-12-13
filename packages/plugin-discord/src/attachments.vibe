@@ -41,7 +41,7 @@ export function isDiscordAvatarUrl(url: string): boolean {
   try {
     const parsed = new URL(url.trim())
     const host = parsed.hostname.toLowerCase().replace(/\.+$/u, "")
-    return parsed.protocol === "https:" && parsed.username === "" && parsed.password === "" && ALLOWED_AVATAR_HOSTS.has(host)
+    return parsed.protocol === "https:" && (parsed.port === "" || parsed.port === "443") && parsed.username === "" && parsed.password === "" && ALLOWED_AVATAR_HOSTS.has(host)
   } catch {
     return false
   }
