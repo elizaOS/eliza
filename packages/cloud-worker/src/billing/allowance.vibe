@@ -74,7 +74,9 @@ export interface GrantMonth {
 
 const lifetimeMonthsAhead = 3
 
-function grantMonths(grant: GrantTerm, now: number): ReadonlyArray<GrantMonth> {
+export function grantMonths(grant: GrantTerm, now: number): ReadonlyArray<GrantMonth> {
+  if (!Number.isSafeInteger(now) || !Number.isSafeInteger(grant.effectiveFrom) || now < grant.effectiveFrom) return []
+  if (grant.effectiveUntil !== null && (!Number.isSafeInteger(grant.effectiveUntil) || grant.effectiveUntil <= grant.effectiveFrom)) return []
   const monthAt = (month: number): GrantMonth => {
     const fullEndsAt = addUtcMonths(grant.effectiveFrom, month + 1)
     return { month, startsAt: addUtcMonths(grant.effectiveFrom, month), endsAt: grant.effectiveUntil === null ? fullEndsAt : Math.min(fullEndsAt, grant.effectiveUntil), fullEndsAt }

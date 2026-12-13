@@ -1,0 +1,12 @@
+// spec/cloud/billing/allowance.md, "Story: Spend my plan's allowance before my credits, and never carry it over"
+import { assert, it } from "@effect/vitest"
+import { grantMonths } from "../src/billing/allowance.vibe"
+
+it("a future, inverted or unreadable grant term opens no months and a begun lifetime grant opens its window (spec/cloud/billing/allowance.md, 'Story: Spend my plan's allowance before my credits, and never carry it over')", () => {
+    const from = Date.UTC(2026, 0, 15)
+    const grant = { id: "grant-1", planKey: "plus_monthly" as never, effectiveFrom: from, effectiveUntil: null }
+    assert.strictEqual(grantMonths(grant, from).length, 3)
+    assert.deepStrictEqual(grantMonths(grant, from - 1), [])
+    assert.deepStrictEqual(grantMonths({ ...grant, effectiveUntil: from }, from), [])
+    assert.deepStrictEqual(grantMonths(grant, Number.NaN), [])
+})
