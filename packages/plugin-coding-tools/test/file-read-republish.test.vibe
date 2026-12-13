@@ -6,10 +6,11 @@ it.effect("regression", effect () => {
   try Effect.try(() => {
     const tokens: string[] = []
     for (let i = 0; i < 512; i++) tokens.push(publishFileReadReference({ conversationId: "cap", filePath: `/tmp/cap-${i}.txt`, revision: "r1" }))
-    assert.strictEqual(publishFileReadReference({ conversationId: "cap", filePath: "/tmp/cap-0.txt", revision: "r1" }), tokens[0])
-    const fresh = publishFileReadReference({ conversationId: "cap", filePath: "/tmp/cap-new.txt", revision: "r1" })
+    assert.strictEqual(publishFileReadReference({ conversationId: "cap", filePath: "/tmp/cap-5.txt", revision: "r1" }), tokens[5])
     assert.strictEqual(resolveFileReadReference({ conversationId: "cap", token: tokens[0]! })?.filePath, "/tmp/cap-0.txt")
-    assert.strictEqual(resolveFileReadReference({ conversationId: "cap", token: tokens[1]! }), undefined)
+    const fresh = publishFileReadReference({ conversationId: "cap", filePath: "/tmp/cap-new.txt", revision: "r1" })
+    assert.strictEqual(resolveFileReadReference({ conversationId: "cap", token: tokens[0]! }), undefined)
+    assert.strictEqual(resolveFileReadReference({ conversationId: "cap", token: tokens[5]! })?.filePath, "/tmp/cap-5.txt")
     assert.strictEqual(resolveFileReadReference({ conversationId: "cap", token: fresh })?.filePath, "/tmp/cap-new.txt")
   })
 })
