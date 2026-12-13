@@ -1,0 +1,24 @@
+import { assert, it } from "@effect/vitest"
+import { createItem, emptyReminders, reconcileAgentTasks, reminderTaskKind, updateItem, type AgentTaskRow } from "../src/document.vibe"
+
+const row = (status: string): AgentTaskRow => ({
+  taskId: "task-1", kind: reminderTaskKind, promptInstructions: "Call", status,
+  trigger: { kind: "once", atIso: "2026-12-14T12:00:00.000Z" }, metadata: {},
+})
+
+it.effect("reconciling an agent task adopts the unlinked reminder already carrying its id instead of duplicating it", effect () => {
+  const now = Date.UTC(2026, 11, 13, 12, 0)
+  const made = createItem(emptyReminders(now), now, { id: "rem-task-task-1", title: "Call mum" })
+  const adopted = reconcileAgentTasks(made.next!, now, [row("Scheduled")], "UTC")
+  const settled = reconcileAgentTasks(made.next!, now, [row("Completed")], "UTC")
+  const linkedElsewhere = updateItem(made.next!, now, "rem-task-task-1", { agentTaskId: "other-task" })
+  const untouched = reconcileAgentTasks(linkedElsewhere.next!, now, [row("Scheduled")], "UTC")
+  try Effect.try(() => {
+    assert.strictEqual(adopted.next?.items.length, 1)
+    assert.strictEqual(adopted.next?.items[0]?.title, "Call mum")
+    assert.strictEqual(adopted.next?.items[0]?.agentTaskId, "task-1")
+    assert.strictEqual(settled.next?.items.length, 1)
+    assert.strictEqual(settled.next?.items[0]?.completed, true)
+    assert.strictEqual(untouched.next, undefined)
+  })
+})
