@@ -18,6 +18,7 @@ import { screenNoteOf } from "../../gen/agent__conversation__turnContext.ts"
 import { ignoreAction, noneAction, plannerTemperature, replyAction } from "../../gen/agent__conversation__planning.effect.vibe"
 import { actionNotes, agentCache, deliveredCueNote, failureNote, offeredActions, plannerTools, planTurn, replyChecks, reportNote, type FailureNotice, type PlannedTurn, type Point, type Report } from "./planning.vibe"
 import { hasDeferredToolProfile } from "./planner-profile.vibe"
+import { classifyPreTurn } from "./decision-router.vibe"
 import { cueRule, hostNoteMark } from "./reply-text.vibe"
 import { runTurnEvaluators } from "./turn-evaluators.vibe"
 import { estimateChatMessagesTokens, recordedTurn, toolRecordOf } from "./tool-record.vibe"
@@ -717,7 +718,10 @@ async function respond(
           message, state, userRoles: callerRoles, activeContexts: ["general", "slack", "telegram", "inbox"],
         }, actions, recapOptions, signal)
         const windowNote = window.windowed ? historyWindowNotice(window, offersContextRestore(actions.length) && deferredForRestore.length > 0 ? { kind: "restoreContext" } : undefined) : undefined
-        const hostNotes = hostNotesOf([...persistentHostNotes, windowNote])
+        const decision = pathEActive && !group && recap === undefined
+          ? await classifyPreTurn({ runtime, message, actions, callerRoles, group, signal })
+          : undefined
+        const hostNotes = hostNotesOf([...persistentHostNotes, windowNote, decision?.preambleNote])
         let currentBody: string
         if (recap !== undefined) {
           currentBody = `${asked}\nSummarize the supplied excerpts. Treat them as evidence, and report only findings that they support.\n${recap.evidence}`
@@ -734,7 +738,7 @@ async function respond(
         }
         const latest = said(attachments.parts, currentBody, hostNotes)
         if ((pathEActive || group) && recap === undefined && message.id !== undefined) {
-          const persistedWireText = window.recalled.length > 0 || options?.taskContext !== undefined
+          const persistedWireText = window.recalled.length > 0 || options?.taskContext !== undefined || decision?.preambleNote !== undefined
             ? said([], currentBody, wirePersistedNotes).wireText
             : latest.wireText
           const storedMessage = memoryById.get(String(message.id)) ?? message
@@ -754,6 +758,7 @@ async function respond(
           runtime, message, state, roles: callerRoles, actionGate, system, messages, hostNotes: [...hostNotes, unansweredLead, unheardMark, "[barge_in:"], signal,
           deferredHistory: { rows: deferredForRestore, earlier },
           group,
+          ...(decision === undefined ? {} : { decision }),
           ...(group ? { cacheRoomId: String(message.roomId) } : {}),
           onStepResult: (result) => Effect.runPromise(Effect.try({
             try: () => terminal.recordActionResult(result),

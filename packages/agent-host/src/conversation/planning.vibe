@@ -21,7 +21,8 @@ import { actionIntent, asksForQuietActions, readTurnContext, unauthoredTurnAllow
 import { ModelRefusal } from "../models/chat.vibe"
 import { asksWhatIs, claimsWork } from "./claims.vibe"
 import type { Ungrounded } from "./clock.vibe"
-import { executeGetLiveContext, executeToolSearch, findDeviceOpType, GET_LIVE_CONTEXT_NAME, hasDeferredToolProfile, pathEMetaTools, plannerProfileOf, RUN_ACTION_NAME, TOOL_SEARCH_NAME, validateActionArguments, validateDeviceOperation } from "./planner-profile.vibe"
+import { executeGetLiveContext, findDeviceOpType, GET_LIVE_CONTEXT_NAME, hasDeferredToolProfile, pathEMetaTools, plannerProfileOf, RUN_ACTION_NAME, TOOL_SEARCH_NAME, validateActionArguments, validateDeviceOperation } from "./planner-profile.vibe"
+import { executeToolSearchWithDecision, selectPlannerModel, shouldSuppressPhoneReadNudge, type PreTurnDecisionResult } from "./decision-router.vibe"
 import { actionNameKey, asksSomething, composeReply, cueOf, declaredOf, draftOf, holdsHostText, hostObjects, shownUpTo, streamable, withCue, withoutOfferedCalls, withoutWrittenCalls, writtenCallFree, writtenCallOf } from "./reply-text.vibe"
 import type { RecordedExchange, RecordedToolResult } from "./tool-record.vibe"
 
@@ -287,6 +288,7 @@ export interface PlanInput {
   readonly deferredHistory: { readonly rows: readonly HistorySource[]; readonly earlier: number }
   readonly cacheRoomId?: string
   readonly group?: boolean
+  readonly decision?: PreTurnDecisionResult
   readonly signal: AbortSignal
   readonly onStreamChunk?: StreamChunkCallback
   readonly onReplyRestart?: (fullText: string) => void
@@ -966,7 +968,7 @@ function plannedToolRunner(input: PlanInput, allActions: readonly Action[], name
       if (item.kind === "done") return { result: item.result, captured: [] }
       if (item.kind === "meta") {
         const result = item.call.name === TOOL_SEARCH_NAME
-          ? executeToolSearch(runtime, message, allActions, item.params, roles, input.group === true)
+          ? await executeToolSearchWithDecision(runtime, message, allActions, item.params, roles, input.group === true, signal)
           : await executeGetLiveContext(runtime, message, state, item.params, roles, input.group === true)
         return { result, captured: [] }
       }
@@ -1099,7 +1101,9 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
   const cueByCall = new WeakMap<ToolCall, string>()
   const runTools = plannedToolRunner(input, actions, named, steps, conversation, cueByCall)
   let canAcknowledge = input.onPlanningAcknowledgment !== undefined && !asksForQuietActions(message.content.text ?? "")
-  const owedReads = actions.flatMap((action) => (turnReadsFirst.get(action)?.(runtime, message) ?? []).map((read) => ({ ...read, action: action.name })))
+  const owedReads = actions.flatMap((action) => shouldSuppressPhoneReadNudge(input.decision, action.name)
+    ? []
+    : (turnReadsFirst.get(action)?.(runtime, message) ?? []).map((read) => ({ ...read, action: action.name })))
   const called: ToolCall[] = []
   let heldAsked = false
   const held = (words: string, toolsLeft: boolean) => {
@@ -1119,7 +1123,8 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
     const onStreamChunk = input.onStreamChunk
     let said: unknown
     try {
-      said = await sentAtMostTwice((bind) => runtime.useModel(ModelType.TEXT_LARGE, bind({
+      const turnModel = selectPlannerModel(runtime, input.decision, steps.length, owedReads.length)
+      said = await sentAtMostTwice((bind) => runtime.useModel(turnModel, bind({
         system: input.system, messages: conversation, reasoning: "off", temperature: plannerTemperature, signal,
         providerOptions: cacheOptions,
         ...(tools.length === 0 ? {} : { tools, toolChoice: "auto" as const }),
