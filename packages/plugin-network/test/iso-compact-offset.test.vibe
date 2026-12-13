@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { isoEpochDay } from "../src/dates.vibe"
+
+it.effect("a compact single-digit offset reads on the same day as the colon form", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(isoEpochDay("2026-12-13T10:00:00+700"), isoEpochDay("2026-12-13T10:00:00+07:00"))
+    assert.strictEqual(isoEpochDay("2026-12-13T10:00:00.123-530"), isoEpochDay("2026-12-13T10:00:00.123-05:30"))
+    assert.notStrictEqual(isoEpochDay("2026-12-13T10:00:00+700"), -2)
+  })
+})
