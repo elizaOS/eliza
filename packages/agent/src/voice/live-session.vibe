@@ -124,8 +124,10 @@ export function createLiveVoiceSession(options: LiveVoiceSessionOptions): LiveVo
         const turn = ongoing(event.turnId)
         if (turn === undefined || event.seq <= turn.lastSeq) return
         turn.lastSeq = event.seq
-        turn.annotation = mayBecomeNonSpeechVoiceTranscript(event.text)
-        recognizer.onPartial(event.text)
+        const partial = event.text.trim()
+        if (partial === "") return
+        turn.annotation = mayBecomeNonSpeechVoiceTranscript(partial)
+        recognizer.onPartial(partial)
         holdIfSpeaking(turn)
         return
       }
