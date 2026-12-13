@@ -279,6 +279,8 @@ it.live('Sign in with a code and the two-factor password, browse and read, send 
     assert.deepStrictEqual([await run(phone.chatPhoto("chat:3001", "906")), await run(phone.chatPhoto("channel:4001", "907"))], [undefined, undefined])
 
     const unread = await run(phone.chats({ filter: "unread", limit: 10 }))
+    const casedUnread = await run(phone.chats({ filter: " UNREAD " as never, limit: 10 }))
+    assert.deepStrictEqual(casedUnread.chats.map((chat) => chat.chat), unread.chats.map((chat) => chat.chat))
     assert.deepStrictEqual(unread.chats.map((chat) => [chat.chat, chat.unread, chat.mentions]), [["user:2001", 2, 0], ["chat:3001", 2, 1], ["user:777000", 1, 0]])
     const newest = await run(phone.history("user:2001", undefined, 2))
     const older = await run(phone.history("user:2001", newest.cursor, 2))
