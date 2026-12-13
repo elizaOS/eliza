@@ -1,0 +1,24 @@
+// spec/assistant/reminders.md, "A reminder is written at most once, and a refusal writes nothing"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime } from "@elizaos/core"
+import { runtimeStore } from "../src/host.vibe"
+
+it.effect(`An assistant record the cache declines to drop is not reported removed, and a record already absent still removes cleanly (spec/assistant/reminders.md, "A reminder is written at most once, and a refusal writes nothing")`, effect () => {
+  const rows = new Map<string, unknown>()
+  let refuseDelete = false
+  const runtime = {
+    async getCache<T>(key: string) { return rows.get(key) as T | undefined },
+    async setCache<T>(key: string, value: T) { rows.set(key, value); return true },
+    async deleteCache(key: string) { return refuseDelete ? false : rows.delete(key) },
+  } as unknown as IAgentRuntime
+  const store = runtimeStore(runtime)
+  try store.set("kept:room-1", `{"plan":"dentist"}`)
+  refuseDelete = true
+  const outcome = store.remove("kept:room-1") catch () => "refused"
+  assert.strictEqual(outcome, "refused")
+  assert.strictEqual(try store.get("kept:room-1"), `{"plan":"dentist"}`)
+  refuseDelete = false
+  try store.remove("kept:room-1")
+  assert.strictEqual(try store.get("kept:room-1"), undefined)
+  try store.remove("missing")
+})

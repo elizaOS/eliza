@@ -116,7 +116,7 @@ export const scheduledTasksServiceType = "scheduled-tasks"
 
 const storePrefix = "eliza:personal-assistant:v1:"
 
-function runtimeStore(runtime: IAgentRuntime): KeyValueStore.KeyValueStore {
+export function runtimeStore(runtime: IAgentRuntime): KeyValueStore.KeyValueStore {
   const refused = (method: string, key?: string) => (cause: unknown) => new KeyValueStore.KeyValueStoreError({ message: `The agent store refused ${method}`, method, key, cause })
   const unlisted = (method: string) => Effect.fail(new KeyValueStore.KeyValueStoreError({ message: "The agent store keeps no key listing", method }))
   return KeyValueStore.makeStringOnly({
@@ -129,7 +129,11 @@ function runtimeStore(runtime: IAgentRuntime): KeyValueStore.KeyValueStore {
       if (!kept) throw refused("set", key)(undefined)
     },
     remove: (key) => effect {
-      try tryPromise({ try: () => runtime.deleteCache(storePrefix + key), catch: refused("remove", key) })
+      const dropped = try tryPromise({ try: () => runtime.deleteCache(storePrefix + key), catch: refused("remove", key) })
+      if (!dropped) {
+        const remaining = try tryPromise({ try: () => runtime.getCache<unknown>(storePrefix + key), catch: refused("remove", key) })
+        if (typeof remaining === "string") throw refused("remove", key)(undefined)
+      }
     },
     clear: unlisted("clear"),
     size: unlisted("size"),
