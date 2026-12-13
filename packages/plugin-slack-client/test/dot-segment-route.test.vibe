@@ -1,0 +1,9 @@
+// spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"
+import { assert, it } from "@effect/vitest"
+import { slackAgent } from "../src/client.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof slackAgent, "function")
+  })
+})
