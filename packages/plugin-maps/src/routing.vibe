@@ -71,7 +71,15 @@ function questionFor(runtime: IAgentRuntime, message: Memory, now: number): { re
 
 export function pendingChoice(runtime: IAgentRuntime, message: Memory, now: number): PlaceChoice | undefined {
   const open = questionFor(runtime, message, now)
-  return open !== undefined && open.turn === "NextOwnerTurn" && open.choice.options.length > 0 ? open.choice : undefined
+  if (open === undefined || open.turn !== "NextOwnerTurn") return undefined
+  const seenOptions = new Set<string>()
+  const options = open.choice.options.flatMap((option) => {
+    const providerPlaceId = option.providerPlaceId.trim()
+    if (providerPlaceId === "" || seenOptions.has(providerPlaceId)) return []
+    seenOptions.add(providerPlaceId)
+    return [{ ...option, providerPlaceId }]
+  })
+  return options.length > 0 ? { ...open.choice, options } : undefined
 }
 
 export type ChoiceAnswer =
