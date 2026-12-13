@@ -35,15 +35,17 @@ const operationOf = { gmail_change: "GmailChange", calendar_edit: "CalendarEdit"
 const managedGoogle = "/api/v1/eliza/google/"
 const driveDownloadPath = /^drive\/files\/[^/]+\/download$/
 
-function googleChangeOf(method: CloudLinkRequest["method"], pathname: string): GoogleChange | undefined {
-  if (!pathname.startsWith(managedGoogle)) return undefined
-  if (method === "GET") return "read"
-  const rest = pathname.slice(managedGoogle.length)
+export function googleChangeOf(method: CloudLinkRequest["method"], pathname: string): GoogleChange | undefined {
+  const decoded = pathname.split("/").map((segment) => { try { return decodeURIComponent(segment) } catch { return segment } }).join("/").replace(/\/{2,}/g, "/").toLowerCase()
+  if (!decoded.startsWith(managedGoogle)) return undefined
+  const verb = String(method).trim().toUpperCase()
+  if (verb === "GET" || verb === "HEAD") return "read"
+  const rest = decoded.slice(managedGoogle.length)
   const area = rest.split("/")[0]
   if (area === "gmail") return "gmail_change"
   if (area === "calendar") return "calendar_edit"
-  if (area === "drive") return method === "POST" && driveDownloadPath.test(rest) ? "read" : "drive_change"
-  return "read"
+  if (area === "drive") return verb === "POST" && driveDownloadPath.test(rest.replace(/\/$/, "")) ? "read" : "drive_change"
+  return undefined
 }
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
@@ -110,6 +112,7 @@ export function cloudLinkServices(launch: LaunchDocument, credential: () => Reda
       const target = targetOf(link.origin, request.path)
       if (target === undefined || !pluginCloudPathAllowed(target.pathname)) return Promise.reject(new CloudLinkRequestRefused({ path: request.path, reason: "path" }))
       const change = googleChangeOf(request.method, target.pathname)
+      if (change === undefined && target.pathname.toLowerCase().includes(managedGoogle) && request.method !== "GET") return Promise.reject(new CloudLinkRequestRefused({ path: request.path, reason: "path" }))
       if (change !== undefined && admitGoogle(change).kind === "refused") return Promise.resolve({ kind: "changes-off", operation: change })
       return runSquashed(Effect.provide(send(link, request, target), FetchHttpClient.layer), { signal: request.signal, message: "The cloud call was aborted" })
     }

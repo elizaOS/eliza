@@ -1,0 +1,11 @@
+// spec/agent/models/binding.md, "Plugins reach the cloud only through the cloud service of a cloud backend, and a managed Google change needs the owner's consent"
+import { assert, it } from "@effect/vitest"
+import { googleChangeOf } from "../src/models/cloud-link.vibe"
+
+it("an encoded or cased managed Google area still needs its consent, and an unknown area is no read (spec/agent/models/binding.md, 'Plugins reach the cloud only through the cloud service of a cloud backend, and a managed Google change needs the owner's consent')", () => {
+    assert.strictEqual(googleChangeOf("POST", "/api/v1/eliza/google/%67mail/send"), "gmail_change")
+    assert.strictEqual(googleChangeOf("POST", "/api/v1/eliza/google/GMAIL/send"), "gmail_change")
+    assert.strictEqual(googleChangeOf("POST", "/api/v1/eliza/google/drive/files/abc/download/"), "read")
+    assert.strictEqual(googleChangeOf("POST", "/api/v1/eliza/google/unknown/change"), undefined)
+    assert.strictEqual(googleChangeOf("GET", "/api/v1/eliza/google/gmail/list"), "read")
+})
