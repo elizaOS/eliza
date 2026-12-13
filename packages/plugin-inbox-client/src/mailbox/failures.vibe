@@ -43,7 +43,8 @@ function sourceOf(error: unknown): FailureSource {
   if (attachmentRefused(error)) return { tag: "AttachmentRefusal" }
   if (error instanceof MailProtocolFailed) {
     if (error.code === "invalid-response") return { tag: "UnreadableAnswer" }
-    return { tag: "CloudRefusal", status: error.status, code: error.reason === "" ? "NoCloudCode" : cloudCodes.get(error.reason) ?? "OtherCode" }
+    const reason = error.reason.trim().toLowerCase().replace(/[\s-]+/gu, "_")
+    return { tag: "CloudRefusal", status: error.status, code: reason === "" ? "NoCloudCode" : cloudCodes.get(reason) ?? "OtherCode" }
   }
   if (error instanceof MailUnreachable) return { tag: "ConnectionLost" }
   return { tag: "OtherFault" }

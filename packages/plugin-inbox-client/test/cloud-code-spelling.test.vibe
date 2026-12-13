@@ -1,0 +1,12 @@
+// spec/inbox/failures.md, "A failure is classified by the client's own refusal first, then by being offline, then by Cloud's code and status"
+import { assert, it } from "@effect/vitest"
+import { classifyGmailFailure, MailProtocolFailed } from "../src/mailbox/failures.vibe"
+
+it.effect("a mail failure is classified by its cloud code past spelling", effect () => {
+  try Effect.try(() => {
+    const spelled = new MailProtocolFailed({ code: "http", status: 404, reason: " Not-Found " })
+    const plain = new MailProtocolFailed({ code: "http", status: 404, reason: "not_found" })
+    assert.strictEqual(classifyGmailFailure(spelled, "read", true), classifyGmailFailure(plain, "read", true))
+    assert.notStrictEqual(classifyGmailFailure(plain, "read", true), "rejected")
+  })
+})
