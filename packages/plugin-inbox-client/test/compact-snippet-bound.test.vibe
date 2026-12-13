@@ -1,0 +1,13 @@
+// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+import { assert, it } from "@effect/vitest"
+import { compactMailSnippet } from "../src/mailbox/preview.vibe"
+
+it.effect("a compact mail snippet stays inside its bound", effect () => {
+  try Effect.try(() => {
+    const long = "word ".repeat(80)
+    assert.isTrue(compactMailSnippet(long, 10).length <= 10)
+    assert.strictEqual(compactMailSnippet(long, -5), "")
+    assert.isTrue(compactMailSnippet(long, Number.NaN).length <= 180)
+    assert.strictEqual(compactMailSnippet("short", 10), "short")
+  })
+})
