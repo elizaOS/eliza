@@ -7,4 +7,7 @@ it("a blank label and an empty capability list are refused and a named enrollmen
     assert.strictEqual(registrationProblem(undefined, undefined), undefined)
     assert.isTrue(registrationProblem("   ", ["messages"]) !== undefined)
     assert.isTrue(registrationProblem("Phone", []) !== undefined)
+    assert.isTrue(registrationProblem(" Phone ", ["messages"]) !== undefined)
+    assert.isTrue(registrationProblem("Pho\u0001ne", ["messages"]) !== undefined)
+    assert.isTrue(registrationProblem("Pho\u202Ene", ["messages"]) !== undefined)
 })
