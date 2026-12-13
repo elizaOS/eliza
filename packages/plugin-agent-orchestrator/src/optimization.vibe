@@ -279,9 +279,13 @@ export function sanitizeCompletionRelay(text: string): string {
 
 export function cleanForChat(text: string, maxChars = 4_000): string {
   const cleaned = sanitizeCompletionRelay(text).replace(/\n{3,}/gu, "\n\n")
-  const bound = Number.isSafeInteger(maxChars) && maxChars > 0 ? maxChars : 4_000
+  const bound = Number.isFinite(maxChars) && maxChars > 0 ? Math.floor(maxChars) : 4_000
   if (cleaned.length <= bound) return cleaned
-  if (bound <= 3) return cleaned.slice(0, bound)
+  if (bound <= 3) {
+    const small = cleaned.slice(0, bound)
+    const lead = small.charCodeAt(small.length - 1)
+    return lead >= 0xd800 && lead <= 0xdbff ? small.slice(0, -1) : small
+  }
   let cut = cleaned.slice(0, bound - 3)
   const last = cut.charCodeAt(cut.length - 1)
   if (last >= 0xd800 && last <= 0xdbff) cut = cut.slice(0, -1)

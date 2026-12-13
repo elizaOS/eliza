@@ -9,5 +9,8 @@ it.effect("a cleaned chat reply stays inside its bound and whole", effect () => 
     assert.strictEqual(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(cut), false)
     assert.strictEqual(cleanForChat("abcdef", 2), "ab")
     assert.strictEqual(cleanForChat("short", 4000), "short")
+    assert.strictEqual(cleanForChat("\u{1F600}abc", 1), "")
+    assert.strictEqual(cleanForChat("abcdef", 2.5), "ab")
+    assert.strictEqual(cleanForChat("abcdef", 5.5).length <= 5, true)
   })
 })
