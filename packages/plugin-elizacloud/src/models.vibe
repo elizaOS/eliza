@@ -251,6 +251,12 @@ export function handleCloudTextLarge(runtime: IAgentRuntime, params: GenerateTex
   return runPromise(runChatCompletion(runtime, models.large.modelId, params))
 }
 
+export function embeddingVectorProblem(embedding: readonly number[], dims: number | undefined): string | undefined {
+  return (dims !== undefined && embedding.length !== dims) || embedding.some((value) => !Number.isFinite(value))
+    ? "Cloud embedding response returned a vector outside the requested space."
+    : undefined
+}
+
 export function handleCloudTextEmbedding(runtime: IAgentRuntime, params: TextEmbeddingParams | string | null): Promise<number[]> {
   return runPromise(effect {
     const text = params === null ? "" : typeof params === "string" ? params : params.text
@@ -280,8 +286,9 @@ export function handleCloudTextEmbedding(runtime: IAgentRuntime, params: TextEmb
     if (first === undefined || first.embedding.length === 0) {
       throw new CloudModelFailed({ stage: "embedding", status: 502, detail: "Cloud embedding response returned no vector." })
     }
-    if ((dims !== undefined && first.embedding.length !== dims) || first.embedding.some((value) => !Number.isFinite(value))) {
-      throw new CloudModelFailed({ stage: "embedding", status: 502, detail: "Cloud embedding response returned a vector outside the requested space." })
+    const vectorProblem = embeddingVectorProblem(first.embedding, dims)
+    if (vectorProblem !== undefined) {
+      throw new CloudModelFailed({ stage: "embedding", status: 502, detail: vectorProblem })
     }
     return [...first.embedding]
   })

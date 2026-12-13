@@ -1,9 +1,11 @@
 // spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request"
 import { assert, it } from "@effect/vitest"
-import { handleCloudTextEmbedding } from "../src/models.vibe"
+import { embeddingVectorProblem } from "../src/models.vibe"
 
-it.effect("regression", effect () => {
-  try Effect.try(() => {
-    assert.strictEqual(typeof handleCloudTextEmbedding, "function")
-  })
+it("a wrong-length or non-finite embedding vector is refused and a well-shaped vector returns (spec/elizaCloud/index.md, 'Story: See which configured Cloud models can answer my request')", () => {
+    assert.isTrue(embeddingVectorProblem([0.1, 0.2], 3) !== undefined)
+    assert.isTrue(embeddingVectorProblem([0.1, Number.NaN, 0.3], 3) !== undefined)
+    assert.isTrue(embeddingVectorProblem([0.1, Number.POSITIVE_INFINITY, 0.3], 3) !== undefined)
+    assert.strictEqual(embeddingVectorProblem([0.25, 0.5, 0.08], 3), undefined)
+    assert.strictEqual(embeddingVectorProblem([0.25, 0.5], undefined), undefined)
 })

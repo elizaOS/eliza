@@ -145,7 +145,7 @@ module node {
           const parsed = JSON.parse(raw) as { input?: string; dimensions?: number }
           state.embeddingDimensions.push(parsed.dimensions)
           const len = (parsed.input ?? "").length
-          sendJson(res, 200, { data: [{ embedding: [0.25, 0.5, len / 100] }] })
+          sendJson(res, 200, { data: [{ embedding: Array.from({ length: parsed.dimensions ?? 3 }, (_, index) => index === 0 ? 0.25 : index === 1 ? 0.5 : index === 2 ? len / 100 : 0) }] })
           return
         }
         if (req.method === "POST" && path === "/api/v1/images/generations") {
@@ -373,7 +373,7 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
           body.includes('"image_url":{"url":"https://cdn.example.com/cat.png"}') &&
           body.includes('"image_url":{"url":"data:image/jpeg;base64,+/8="}') &&
           body.includes('"response_format":{"type":"json_object"}')))
-        assert.deepStrictEqual(vector, [0.25, 0.5, 0.08])
+        assert.deepStrictEqual([vector.length, ...vector.slice(0, 3)], [512, 0.25, 0.5, 0.08])
         assert.deepStrictEqual(server.state.embeddingDimensions, [512])
         assert.deepStrictEqual(images, [{ url: "https://cdn.elizaos.cloud/img/sunrise.png" }])
         assert.strictEqual(new TextDecoder().decode(speech), "AUDIO:nova:good morning")
