@@ -70,8 +70,10 @@ function sha256Hex(text: string): string {
 }
 
 function hasNonFinite(value: unknown, seen: Set<object>): boolean {
-  if (typeof value === "number") return !Number.isFinite(value)
+  if (typeof value === "number") return !Number.isFinite(value) || Object.is(value, -0)
+  if (value === undefined || typeof value === "function" || typeof value === "symbol" || typeof value === "bigint") return true
   if (typeof value !== "object" || value === null || seen.has(value)) return false
+  if (typeof (value as { toJSON?: unknown }).toJSON === "function") return true
   seen.add(value)
   return Object.values(value).some((entry) => hasNonFinite(entry, seen))
 }
