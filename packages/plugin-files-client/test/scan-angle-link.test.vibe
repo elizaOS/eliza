@@ -6,5 +6,6 @@ it.effect("a scanned link inside angle brackets is recognized", effect () => {
   try Effect.try(() => {
     assert.deepStrictEqual(scannedLinks("see <https://example.com/path> now"), ["https://example.com/path"])
     assert.deepStrictEqual(scannedLinks("see (https://example.com/path) now"), ["https://example.com/path"])
+    assert.deepStrictEqual(scannedLinks("see<https://example.com/path> now"), ["https://example.com/path"])
   })
 })
