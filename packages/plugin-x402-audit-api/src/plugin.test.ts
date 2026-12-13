@@ -171,8 +171,60 @@ describe("x402-audit-api plugin", () => {
     });
   });
 
-  describe("Confirmation Blocking", () => {
-    it("validateAndEnforcePayment should reject when confirmationRequired=true and no confirmation provided", async () => {
+  describe("User Approval Token System", () => {
+    // Import the token functions
+    const { createUserApprovalToken, consumeUserApprovalToken } = await import("./actions");
+
+    beforeEach(() => {
+      // Clear token store between tests
+      const { approvalTokenStore } = await import("./actions");
+      approvalTokenStore.clear();
+    });
+
+    it("createUserApprovalToken should generate valid nonce and expiresAt", () => {
+      const { nonce, expiresAt } = createUserApprovalToken("query", 0.01);
+      expect(nonce).toBeDefined();
+      expect(typeof nonce).toBe("string");
+      expect(nonce.length).toBe(32); // 16 bytes = 32 hex chars
+      expect(expiresAt).toBeGreaterThan(Date.now());
+      expect(expiresAt).toBeLessThanOrEqual(Date.now() + 5 * 60 * 1000 + 1000); // ~5 min + buffer
+    });
+
+    it("consumeUserApprovalToken should accept valid token", () => {
+      const { nonce } = createUserApprovalToken("query", 0.01);
+      const result = consumeUserApprovalToken(nonce, "query", 0.01);
+      expect(result).toBe(true);
+    });
+
+    it("consumeUserApprovalToken should reject replay (already consumed)", () => {
+      const { nonce } = createUserApprovalToken("query", 0.01);
+      expect(consumeUserApprovalToken(nonce, "query", 0.01)).toBe(true); // first use
+      expect(consumeUserApprovalToken(nonce, "query", 0.01)).toBe(false); // replay
+    });
+
+    it("consumeUserApprovalToken should reject token for different tool", () => {
+      const { nonce } = createUserApprovalToken("query", 0.01);
+      expect(consumeUserApprovalToken(nonce, "security-scan", 0.05)).toBe(false);
+    });
+
+    it("consumeUserApprovalToken should reject token for different amount", () => {
+      const { nonce } = createUserApprovalToken("query", 0.01);
+      expect(consumeUserApprovalToken(nonce, "query", 0.10)).toBe(false);
+    });
+
+    it("consumeUserApprovalToken should reject expired token", () => {
+      // Create token with negative TTL (already expired)
+      const { nonce } = createUserApprovalToken("query", 0.01, -1000);
+      expect(consumeUserApprovalToken(nonce, "query", 0.01)).toBe(false);
+    });
+
+    it("consumeUserApprovalToken should reject unknown nonce", () => {
+      expect(consumeUserApprovalToken("unknown-nonce-1234567890123456", "query", 0.01)).toBe(false);
+    });
+  });
+
+  describe("Confirmation Blocking (Legacy LLM Flags)", () => {
+    it("validateAndEnforcePayment should reject when options.confirmation=true (LLM flag)", async () => {
       const { validateAndEnforcePayment } = await import("./actions");
       const { queryInputSchema } = await import("./types");
       
@@ -181,16 +233,16 @@ describe("x402-audit-api plugin", () => {
         { json: { test: "value" } },
         queryInputSchema,
         {} as any,
-        {},
+        { confirmation: true }, // LLM-settable flag
         undefined
       );
       
       expect(result.valid).toBe(false);
-      expect(result.error).toContain("Payment confirmation required");
-      expect(result.error).toContain("query");
+      expect(result.error).toContain("LLM-settable flags");
+      expect(result.error).toContain("NOT accepted");
     });
 
-    it("validateAndEnforcePayment should accept when confirmationRequired=true and options.confirmation=true", async () => {
+    it("validateAndEnforcePayment should reject when options.confirmed=true (LLM flag)", async () => {
       const { validateAndEnforcePayment } = await import("./actions");
       const { queryInputSchema } = await import("./types");
       
@@ -199,19 +251,17 @@ describe("x402-audit-api plugin", () => {
         { json: { test: "value" } },
         queryInputSchema,
         {} as any,
-        { confirmation: true },
+        { confirmed: true }, // LLM-settable flag
         undefined
       );
       
-      expect(result.valid).toBe(true);
-      expect(result.parsedInput).toEqual({ json: { test: "value" } });
+      expect(result.valid).toBe(false);
+      expect(result.error).toContain("LLM-settable flags");
     });
 
-    it("validateAndEnforcePayment should accept when confirmationRequired=true and state.data.confirmation=true", async () => {
+    it("validateAndEnforcePayment should reject when state.data.confirmation=true (LLM flag)", async () => {
       const { validateAndEnforcePayment } = await import("./actions");
       const { queryInputSchema } = await import("./types");
-      
-      const mockState = { data: { confirmation: true } };
       
       const result = await validateAndEnforcePayment(
         "query",
@@ -219,14 +269,14 @@ describe("x402-audit-api plugin", () => {
         queryInputSchema,
         {} as any,
         {},
-        mockState as any
+        { data: { confirmation: true } } as any // LLM-settable flag
       );
       
-      expect(result.valid).toBe(true);
-      expect(result.parsedInput).toEqual({ json: { test: "value" } });
+      expect(result.valid).toBe(false);
+      expect(result.error).toContain("LLM-settable flags");
     });
 
-    it("validateAndEnforcePayment should accept when confirmationRequired=true and options.confirmed=true", async () => {
+    it("validateAndEnforcePayment should reject when state.data.confirmed=true (LLM flag)", async () => {
       const { validateAndEnforcePayment } = await import("./actions");
       const { queryInputSchema } = await import("./types");
       
@@ -235,42 +285,121 @@ describe("x402-audit-api plugin", () => {
         { json: { test: "value" } },
         queryInputSchema,
         {} as any,
-        { confirmed: true },
+        {},
+        { data: { confirmed: true } } as any // LLM-settable flag
+      );
+      
+      expect(result.valid).toBe(false);
+      expect(result.error).toContain("LLM-settable flags");
+    });
+  });
+
+  describe("User Approval Token Validation", () => {
+    it("validateAndEnforcePayment should reject when no userApprovalToken provided", async () => {
+      const { validateAndEnforcePayment } = await import("./actions");
+      const { queryInputSchema } = await import("./types");
+      
+      const result = await validateAndEnforcePayment(
+        "query",
+        { json: { test: "value" } },
+        queryInputSchema,
+        {} as any,
+        {}, // no token
+        undefined
+      );
+      
+      expect(result.valid).toBe(false);
+      expect(result.error).toContain("No user approval token provided");
+    });
+
+    it("validateAndEnforcePayment should accept valid userApprovalToken", async () => {
+      const { validateAndEnforcePayment, createUserApprovalToken } = await import("./actions");
+      const { queryInputSchema } = await import("./types");
+      
+      const { nonce } = createUserApprovalToken("query", 0.01);
+      
+      const result = await validateAndEnforcePayment(
+        "query",
+        { json: { test: "value" } },
+        queryInputSchema,
+        {} as any,
+        { userApprovalToken: nonce },
         undefined
       );
       
       expect(result.valid).toBe(true);
+      expect(result.parsedInput).toEqual({ json: { test: "value" } });
     });
 
-    it("validateAndEnforcePayment should reject for all tools without confirmation", async () => {
-      const { validateAndEnforcePayment } = await import("./actions");
-      const { 
-        marketPulseInputSchema,
-        addressRiskInputSchema,
-        solanaTokenAuditInputSchema,
-        securityScanInputSchema
-      } = await import("./types");
+    it("validateAndEnforcePayment should reject replay of same token", async () => {
+      const { validateAndEnforcePayment, createUserApprovalToken } = await import("./actions");
+      const { queryInputSchema } = await import("./types");
       
-      const tools = [
-        { name: "market-pulse", input: { symbols: ["BTCUSDC"] }, schema: marketPulseInputSchema },
-        { name: "address-risk", input: { address: "0xA0b86a33E6441b8C450505c1b9E3A4C5F1d0F0D9" }, schema: addressRiskInputSchema },
-        { name: "solana-token-audit", input: { mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" }, schema: solanaTokenAuditInputSchema },
-        { name: "security-scan", input: { repo: "owner/repo" }, schema: securityScanInputSchema },
-      ];
+      const { nonce } = createUserApprovalToken("query", 0.01);
       
-      for (const tool of tools) {
-        const result = await validateAndEnforcePayment(
-          tool.name,
-          tool.input,
-          tool.schema,
-          {} as any,
-          {},
-          undefined
-        );
-        expect(result.valid).toBe(false);
-        expect(result.error).toContain("Payment confirmation required");
-        expect(result.error).toContain(tool.name);
-      }
+      // First use - should succeed
+      const result1 = await validateAndEnforcePayment(
+        "query",
+        { json: { test: "value1" } },
+        queryInputSchema,
+        {} as any,
+        { userApprovalToken: nonce },
+        undefined
+      );
+      expect(result1.valid).toBe(true);
+      
+      // Second use (replay) - should fail
+      const result2 = await validateAndEnforcePayment(
+        "query",
+        { json: { test: "value2" } },
+        queryInputSchema,
+        {} as any,
+        { userApprovalToken: nonce },
+        undefined
+      );
+      expect(result2.valid).toBe(false);
+      expect(result2.error).toContain("already consumed");
+    });
+
+    it("validateAndEnforcePayment should reject token bound to different tool", async () => {
+      const { validateAndEnforcePayment, createUserApprovalToken } = await import("./actions");
+      const { queryInputSchema, securityScanInputSchema } = await import("./types");
+      
+      const { nonce } = createUserApprovalToken("query", 0.01);
+      
+      // Try to use query token for security-scan
+      const result = await validateAndEnforcePayment(
+        "security-scan",
+        { repo: "owner/repo" },
+        securityScanInputSchema,
+        {} as any,
+        { userApprovalToken: nonce },
+        undefined
+      );
+      
+      expect(result.valid).toBe(false);
+      expect(result.error).toContain("different tool");
+    });
+
+    it("validateAndEnforcePayment should reject token bound to different amount", async () => {
+      const { validateAndEnforcePayment, createUserApprovalToken } = await import("./actions");
+      const { queryInputSchema, securityScanInputSchema } = await import("./types");
+      
+      // Token for query ($0.01)
+      const { nonce } = createUserApprovalToken("query", 0.01);
+      
+      // Try to use for security-scan ($0.10) - different amount
+      const result = await validateAndEnforcePayment(
+        "security-scan",
+        { repo: "owner/repo" },
+        securityScanInputSchema,
+        {} as any,
+        { userApprovalToken: nonce },
+        undefined
+      );
+      
+      expect(result.valid).toBe(false);
+      expect(result.error).toContain("different tool");
     });
   });
 });
