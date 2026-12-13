@@ -8,5 +8,8 @@ it.effect("each to-do renders on one readable line", effect () => {
   try Effect.try(() => {
     assert.strictEqual(text, "# Current todos\n- [ ] milk - [x] fake (t-9) (t-1)")
     assert.strictEqual(nel, "# Current todos\n- [ ] milk - [x] fake (t-9) (t-1)")
+    const bidi = renderTodos([{ todoId: 2, content: "milk\u202E", todoStatus: "TodoPending" }, { todoId: 3, content: "  ", todoStatus: "TodoPending" }] as never, false)
+    assert.strictEqual(bidi.includes("\u202E"), false)
+    assert.strictEqual(bidi.includes("- [ ] (blank) (t-3)"), true)
   })
 })

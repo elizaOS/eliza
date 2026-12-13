@@ -26,8 +26,8 @@ export function renderTodos(todos: readonly Todo[], includeClosed: boolean): str
   const oneLine = (value: string) => [...value].map((character) => {
     const code = character.charCodeAt(0)
     return code < 32 || (code >= 127 && code <= 159) ? " " : character
-  }).join("").replace(/\s+/gu, " ").trim()
-  return shown.length === 0 ? "" : ["# Current todos", ...shown.map((todo) => `- ${marks[todo.todoStatus]} ${oneLine(todo.content)} (t-${todo.todoId})`)].join("\n")
+  }).join("").replace(/[\p{Cf}]/gu, "").replace(/\s+/gu, " ").trim()
+  return shown.length === 0 ? "" : ["# Current todos", ...shown.map((todo) => `- ${marks[todo.todoStatus]} ${oneLine(todo.content) || "(blank)"} (t-${todo.todoId})`)].join("\n")
 }
 
 const loosePunctuation = /(?<![\p{L}\p{N}])#|#(?=[\p{L}\p{N}])|(?!#)\p{P}/gu
