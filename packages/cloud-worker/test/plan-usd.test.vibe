@@ -1,0 +1,13 @@
+// spec/cloud/billing/plans.md, "Story: Offer the paid plans as the provider sells them"
+import { assert, it } from "@effect/vitest"
+import { allowanceUsd } from "../src/billing/plans.vibe"
+
+it("whole micros format as USD and negative or fractional micros are refused (spec/cloud/billing/plans.md, 'Story: Offer the paid plans as the provider sells them')", () => {
+    assert.strictEqual(allowanceUsd(0), "0.000000")
+    assert.strictEqual(allowanceUsd(1234567), "1.234567")
+    for (const micros of [-1, 1.5, Number.NaN]) {
+      let failed = false
+      try { allowanceUsd(micros) } catch { failed = true }
+      assert.isTrue(failed)
+    }
+})

@@ -28,7 +28,8 @@ export function parsePlanKey(input: unknown): PlanKey | undefined {
 export const planRpm = requestsPerMinute
 export { isPaid }
 
-function usd(micros: number): string {
+export function allowanceUsd(micros: number): string {
+  if (!Number.isSafeInteger(micros) || micros < 0) throw new RangeError("a plan allowance needs whole nonnegative USD micros")
   return `${Math.floor(micros / 1_000_000)}.${String(micros % 1_000_000).padStart(6, "0")}`
 }
 
@@ -55,7 +56,7 @@ export effect function plansAnswer(): PlansAnswer!Refused!Deployment {
       currency: "usd",
       interval: "month",
       ...(billing.planIncludesUsage === true ? { includedPlanUsage: true as const } : {}),
-      allowance: { amountUsd: usd(plan.allowanceMicros) }
+      allowance: { amountUsd: allowanceUsd(plan.allowanceMicros) }
     }))
   }
 }
