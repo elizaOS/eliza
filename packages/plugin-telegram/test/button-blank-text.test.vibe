@@ -1,0 +1,9 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { extractReplyMarkup } from "../src/account/rich-content.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(extractReplyMarkup({ _: "replyKeyboardMarkup", rows: [{ buttons: [{ text: "   " }] }] } as never), undefined)
+  })
+})

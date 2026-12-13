@@ -119,7 +119,7 @@ export function extractWebPage(
 
 function mapInlineButton(button: tl.RawKeyboardInlineButton): TelegramInlineButton | undefined {
   const text = button.text
-  if (text === "") return undefined
+  if (text.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() === "") return undefined
   switch (button.type._) {
     case "inlineButtonTypeCallback": {
       if (button.type.data.length === 0 || button.type.data.length > maxCallbackBytes) return undefined
@@ -169,7 +169,7 @@ export function extractReplyMarkup(markup: tl.TypeReplyMarkup | undefined): Tele
     }
     case "replyKeyboardMarkup": {
       const rows = markup.rows
-        .map((row) => row.buttons.map((button) => button.text).filter((text) => text !== ""))
+        .map((row) => row.buttons.map((button) => button.text).filter((text) => text.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() !== ""))
         .filter((row) => row.length > 0)
       if (rows.length === 0) return undefined
       return {
