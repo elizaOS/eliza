@@ -299,11 +299,21 @@ function storedRecord(value: unknown): ToolRecord | undefined {
     return [{ action, args: [...cue, ...kept], outcome }]
   })
   if (read.length !== decoded.value.steps.length) return undefined
-  const transcript = decoded.value.transcript?.map((exchange): RecordedExchange => ({
-    content: exchange.content,
-    toolCalls: exchange.toolCalls.map((call) => ({ id: call.id, name: call.name, arguments: recordArgsOf(call.arguments) })),
-    toolResults: exchange.toolResults.map((result) => ({ toolCallId: result.toolCallId, name: result.name, content: result.content })),
-  }))
+  const transcript = decoded.value.transcript?.map((exchange): RecordedExchange => {
+    const callIds = new Set<string>()
+    const toolCalls = exchange.toolCalls.flatMap((call) => {
+      if (call.id.trim() === "" || callIds.has(call.id)) return []
+      callIds.add(call.id)
+      return [{ id: call.id, name: call.name, arguments: recordArgsOf(call.arguments) }]
+    })
+    const resultIds = new Set<string>()
+    const toolResults = exchange.toolResults.flatMap((result) => {
+      if (!callIds.has(result.toolCallId) || resultIds.has(result.toolCallId)) return []
+      resultIds.add(result.toolCallId)
+      return [{ toolCallId: result.toolCallId, name: result.name, content: result.content }]
+    })
+    return { content: exchange.content, toolCalls, toolResults }
+  })
   return {
     steps: read.slice(0, recordedSteps(read.length)),
     more: decoded.value.more,
