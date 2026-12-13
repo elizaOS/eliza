@@ -50,7 +50,13 @@ export function feedRow(event: FeedEvent): ShownRead {
 export function feedRows(feed: typeof FeedAnswer.Type, asked: { readonly timeMin: string; readonly timeMax: string }): { readonly rows: ReadonlyArray<ShownRead>; readonly partial: boolean; readonly exact: boolean } | undefined {
   if (feed.state === "unavailable") return undefined
   const exact = Date.parse(feed.timeMin) === Date.parse(asked.timeMin) && Date.parse(feed.timeMax) === Date.parse(asked.timeMax)
-  return { rows: feed.events.map(feedRow).filter((row) => Number.isFinite(row.begin) && Number.isFinite(row.end)), partial: feed.state === "partial", exact }
+  const seen = new Set<string>()
+  const rows = feed.events.map(feedRow).filter((row) => {
+    if (!Number.isFinite(row.begin) || !Number.isFinite(row.end) || row.end < row.begin || seen.has(row.key)) return false
+    seen.add(row.key)
+    return true
+  })
+  return { rows, partial: feed.state === "partial", exact }
 }
 
 export function phoneRow(event: AndroidCalendarEvent): ShownRead {

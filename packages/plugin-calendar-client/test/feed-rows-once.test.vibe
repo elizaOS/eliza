@@ -1,0 +1,12 @@
+// spec/calendar/screen/index.md, "Only the newest answer for each source is shown, and only while it may still be read"
+import { assert, it } from "@effect/vitest"
+import { feedRows } from "../src/screen/feed.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const event = (extra) => ({ id: "e1", externalId: "x1", agentId: "a1", provider: "google", side: "owner", calendarId: "c1", title: "Meet", description: "", location: "", status: "confirmed", startAt: "2026-12-14T10:00:00Z", endAt: "2026-12-14T11:00:00Z", isAllDay: false, timezone: null, htmlLink: null, conferenceLink: null, organizer: null, attendees: [], metadata: {}, syncedAt: "2026-12-14T09:00:00Z", updatedAt: "2026-12-14T09:00:00Z", ...extra })
+    const feed = { state: "complete", timeMin: "2026-12-14T00:00:00Z", timeMax: "2026-12-15T00:00:00Z", events: [event({}), event({ title: "Again" }), event({ id: "e2", endAt: "2026-12-14T09:00:00Z" })] }
+    const shown = feedRows(feed as never, { timeMin: feed.timeMin, timeMax: feed.timeMax })
+    assert.strictEqual(shown?.rows.length, 1)
+  })
+})
