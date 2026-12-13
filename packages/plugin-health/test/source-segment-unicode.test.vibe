@@ -1,9 +1,12 @@
 // spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"
 import { assert, it } from "@effect/vitest"
-import { decodeAppleHealthPayload } from "../src/connectors.vibe"
+import { decodeAppleHealthPayload, normalizeSourceSegment } from "../src/connectors.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(typeof decodeAppleHealthPayload, "function")
+    assert.strictEqual(normalizeSourceSegment("Ｗａｔｃｈ", "unknown"), "watch")
+    assert.strictEqual(normalizeSourceSegment("Café Watch", "unknown"), "cafe-watch")
+    assert.strictEqual(normalizeSourceSegment("!!!", "unknown"), "unknown")
   })
 })
