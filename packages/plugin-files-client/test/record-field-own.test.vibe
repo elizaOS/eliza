@@ -1,0 +1,12 @@
+// spec/files/scan/drafts.md, "A stored draft decodes to complete, ordered pages"
+import { assert, it } from "@effect/vitest"
+import { field } from "../src/documents/record-field.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(field({}, "toString"), undefined)
+    assert.strictEqual(field({}, "constructor"), undefined)
+    assert.strictEqual(field({ toString: "stored" }, "toString"), "stored")
+    assert.strictEqual(field({ pages: 2 }, "pages"), 2)
+  })
+})
