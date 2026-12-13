@@ -56,6 +56,6 @@ export effect function declareViews(plugins: readonly Plugin[], launched: readon
   if (!viewsDistinct(views)) throw refuse("Two views share a name or a path, or a view lacks one")
   return {
     views,
-    labels: new Map(declared.map((view) => [foldName(view.viewId), view.label])),
+    labels: new Map(declared.map((view) => [foldName(view.viewId), view.label.trim()])),
   } satisfies Declarations
 }
