@@ -1,0 +1,12 @@
+// spec/computerUse/index.md, "Story: Control an authorized computer session"
+import { assert, it } from "@effect/vitest"
+import { PARITY_MATRIX, validateParityMatrix } from "../src/parity.vibe"
+
+it.effect("a registered action named past case and padding counts", effect () => {
+  const verbs = [...new Set(PARITY_MATRIX.map((cap) => cap.elizaVerb).filter((verb) => verb !== undefined))]
+  const spelled = verbs.map((verb) => ` ${verb.toLowerCase()} `)
+  try Effect.try(() => {
+    assert.strictEqual(validateParityMatrix(spelled).valid, true)
+    assert.strictEqual(validateParityMatrix([]).valid, false)
+  })
+})

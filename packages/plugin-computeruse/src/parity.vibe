@@ -56,7 +56,7 @@ export interface ParityValidationResult {
 }
 
 export function validateParityMatrix(registeredActionNames: readonly string[]): ParityValidationResult {
-  const registered = new Set(registeredActionNames)
+  const registered = new Set(registeredActionNames.map((name) => name.trim().toUpperCase()))
   const problems: ParityValidationProblem[] = []
   for (const cap of PARITY_MATRIX) {
     if ((cap.status === "have" || cap.status === "partial") && cap.elizaVerb && !registered.has(cap.elizaVerb)) {
