@@ -170,8 +170,14 @@ export effect function commandsFromResponse(body: unknown): CommandsPage!CloudEr
   return try decode(commandsPageSchema, "commands", body)
 }
 
+export function reviewTimeProblem(effectiveAt: number, expiresAt: number): string | undefined {
+  return expiresAt > effectiveAt ? undefined : "the review expires before it takes effect"
+}
+
 export effect function reviewFromResponse(body: unknown): PlanChangeReview!CloudError {
-  return try decode(planChangeReviewSchema, "review", body)
+  const review = try decode(planChangeReviewSchema, "review", body)
+  if (reviewTimeProblem(review.review.effectiveAt, review.review.expiresAt) !== undefined) throw unreadable("review", "expiresAt")
+  return review
 }
 
 export effect function paymentFromResponse(body: unknown): PaymentContinuation!CloudError {

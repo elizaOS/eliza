@@ -1,0 +1,9 @@
+// spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"
+import { assert, it } from "@effect/vitest"
+import { reviewTimeProblem } from "../src/client/views.vibe"
+
+it("a review expiring at or before its effect is refused and a later expiry is read (spec/cloud/client.md, 'Story: Tell an account that needs attention from a failing service')", () => {
+    assert.strictEqual(reviewTimeProblem(1000, 2000), undefined)
+    assert.isTrue(reviewTimeProblem(2000, 1000) !== undefined)
+    assert.isTrue(reviewTimeProblem(1000, 1000) !== undefined)
+})
