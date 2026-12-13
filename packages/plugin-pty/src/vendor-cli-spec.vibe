@@ -33,10 +33,10 @@ module node {
       throw new Error("claude interactive session requires a resolved binPath (the claude launcher).")
     }
     return {
-      command: opts.binPath,
+      command: opts.binPath.trim(),
       args: [],
-      cwd: path.resolve(opts.cwd),
-      env: { ...(opts.extraEnv ?? {}) },
+      cwd: path.resolve(opts.cwd.trim()),
+      env: Object.fromEntries(Object.entries(opts.extraEnv ?? {}).filter(([key]) => !/(?:api[_-]?key|oauth|token|secret|password|credential)/i.test(key))),
       credentials: opts.oauthToken === undefined ? {} : { CLAUDE_CODE_OAUTH_TOKEN: opts.oauthToken },
       label: "claude · interactive",
       kind: "claude",
@@ -51,15 +51,15 @@ module node {
     if (!opts.binPath?.trim()) {
       throw new Error("codex interactive session requires a resolved binPath (the codex launcher).")
     }
-    const cwd = path.resolve(opts.cwd)
+    const cwd = path.resolve(opts.cwd.trim())
     const codexHome = opts.codexHome?.trim()
     return {
-      command: opts.binPath,
+      command: opts.binPath.trim(),
       args: [],
       cwd,
       env: {
+        ...Object.fromEntries(Object.entries(opts.extraEnv ?? {}).filter(([key]) => key !== "CODEX_HOME" && !/(?:api[_-]?key|oauth|token|secret|password|credential)/i.test(key))),
         ...(codexHome ? { CODEX_HOME: codexHome } : {}),
-        ...(opts.extraEnv ?? {}),
       },
       label: "codex · interactive",
       kind: "codex",
