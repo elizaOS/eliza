@@ -26,7 +26,8 @@ export function receiptOf(outcome: HandoffOutcome | WriteOutcome): Receipt {
 
 export function rejectionCode(cause: unknown): string | undefined {
   const code = typeof cause === "object" && cause !== null && "code" in cause ? cause.code : undefined
-  return typeof code === "string" ? code : undefined
+  const trimmed = typeof code === "string" ? code.trim() : ""
+  return /^[A-Za-z0-9_.-]+$/.test(trimmed) ? trimmed.toUpperCase() : undefined
 }
 
 function rejectionReason(cause: unknown): string {

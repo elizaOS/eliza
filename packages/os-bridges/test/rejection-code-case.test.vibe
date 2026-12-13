@@ -1,0 +1,8 @@
+// spec/os/android/bridge.md, "Story: Report a device change only as Android confirmed it"
+import { assert, it } from "@effect/vitest"
+import { rejectionCode } from "../src/bridges/bridge.vibe"
+
+it.effect("a lower-case unimplemented code reads as the code it names (spec/os/android/bridge.md, 'Story: Report a device change only as Android confirmed it')", () =>
+  effect {
+    assert.deepStrictEqual([rejectionCode({ code: " unimplemented " }), rejectionCode({ code: " " }), rejectionCode({ code: 7 })], ["UNIMPLEMENTED", undefined, undefined])
+  })
