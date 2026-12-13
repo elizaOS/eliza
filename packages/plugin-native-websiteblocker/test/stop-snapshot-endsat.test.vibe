@@ -1,0 +1,26 @@
+import { assert, it } from "@effect/vitest"
+import { stopBlock } from "../src/index.vibe"
+
+it.effect("a stop snapshot past its padded end reports inactive with the end trimmed", effect () => {
+  const status = {
+    status: "inactive", available: true, active: false, hostsFilePath: null, endsAt: null,
+    websites: [], requestedWebsites: [], blockedWebsites: [], allowedWebsites: [],
+    matchMode: "exact", canUnblockEarly: true, requiresElevation: false, engine: "vpn-dns",
+    platform: "android", supportsElevationPrompt: false, elevationPromptMethod: null, permissionStatus: "granted",
+  }
+  const port = {
+    getStatus: async () => status,
+    stopBlock: async () => ({
+      success: true, removed: true,
+      status: { active: true, endsAt: " 2000-01-01T00:00:00Z ", websites: [], canUnblockEarly: true, requiresElevation: false },
+    }),
+  }
+  const stopped = try stopBlock(port as never)
+  try Effect.try(() => {
+    assert.strictEqual(stopped.success, true)
+    if (stopped.success) {
+      assert.strictEqual(stopped.status.endsAt, "2000-01-01T00:00:00Z")
+      assert.strictEqual(stopped.status.active, false)
+    }
+  })
+})

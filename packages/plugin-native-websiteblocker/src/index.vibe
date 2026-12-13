@@ -172,7 +172,12 @@ export effect function stopBlock(port: WebsiteBlockerPlugin = WebsiteBlocker) {
   if (!status.available || (status.active && !status.canUnblockEarly)) {
     throw new WebsiteBlockSelectionRefused()
   }
-  return try nativeReply("ElizaWebsiteBlocker", "stopBlock", StopBlockResult, () => port.stopBlock())
+  const reply = try nativeReply("ElizaWebsiteBlocker", "stopBlock", StopBlockResult, () => port.stopBlock())
+  if (reply.status === undefined) return reply
+  const endsAt = reply.status.endsAt === null || reply.status.endsAt.trim() === "" ? null : reply.status.endsAt.trim()
+  const nowMs = try Clock.currentTimeMillis
+  const active = reply.status.active && activeWebsiteWindow(websiteWindow(endsAt), nowMs)
+  return { ...reply, status: { ...reply.status, endsAt, active } }
 }
 
 export effect function blockWebsite(domain: string, port: WebsiteBlockerPlugin = WebsiteBlocker) {
