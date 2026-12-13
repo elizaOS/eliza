@@ -298,15 +298,30 @@ effect function dispatchJournaledDm(
   }
   if (runtimeKey !== undefined) {
     if (journal.phase === "XNoAttempt") {
-      try tryPromise({
+      const released = try tryPromise({
         try: () => runtime.deleteCache(runtimeKey),
         catch: () => new XRequestFailed({ stage: "journal-release" }),
       })
+      if (!released) {
+        const remaining = try tryPromise({
+          try: () => runtime.getCache<string>(runtimeKey),
+          catch: () => new XRequestFailed({ stage: "journal-release" }),
+        })
+        if (remaining !== undefined && remaining !== null) {
+          throw new XRequestFailed({ stage: "journal-release" })
+        }
+      }
     } else {
-      try tryPromise({
+      const settled = try tryPromise({
         try: () => runtime.setCache(runtimeKey, journal.phase),
         catch: () => new XRequestFailed({ stage: "journal-settle" }),
       })
+      if (!settled) {
+        logger.warn(
+          { src: "plugin:x", phase: journal.phase },
+          "X DM journal phase was not persisted; the egress marker still blocks duplicate sends",
+        )
+      }
     }
   }
   const [first, ...rest] = journal.acceptedIds

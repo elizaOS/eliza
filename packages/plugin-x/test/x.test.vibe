@@ -1123,4 +1123,58 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
       },
     )
   })
+
+  it.live(
+    'Reports a DM journal the cache declines to release after a transient refusal (spec/x/index.md, "The X direct-message journal retries only a confirmed transient refusal before any part was accepted")',
+    () =>
+      effect {
+        const server = try promise(() =>
+          startLoopbackXServer((req: RecordedXRequest): { readonly status?: number; readonly body: unknown } => {
+            if (req.path === "/2/users/me") {
+              return { body: { data: { id: "900", username: "eliza_x", name: "Eliza X" } } }
+            }
+            if (req.method === "POST" && req.path.includes("/2/dm_conversations/")) {
+              return { status: 429, body: { detail: "rate limited" } }
+            }
+            return { status: 404, body: { error: "not found" } }
+          }),
+        )
+        try ensuring(
+          effect {
+            const { runtime, cache } = makeRuntime()
+            runtime.deleteCache = async () => false
+            const conn = try connectXAccount(
+              runtime,
+              {
+                binding: { accountId: "acct-journal", epoch: 1, auth: "XOauth" },
+                credentials: { kind: "oauth2", accessToken: mustSeal("tok-journal") },
+                policy: {
+                  dryRun: false,
+                  postsEnabled: true,
+                  repliesEnabled: true,
+                  directEnabled: true,
+                  timelineActionsEnabled: true,
+                },
+                dmMode: "XDmAllowlist",
+                allowedSenders: new Set(["42"]),
+                pollSeconds: 60,
+                apiBaseUrl: server.baseUrl,
+              },
+              { allowLoopback: true, autoStartPoller: false },
+            )
+            const failure = try (conn.send({ source: "twitter", channelId: "42" }, { text: "hello journal" }, "journal-key-1") catch (err) => err)
+            try Effect.try(() => {
+              assert.strictEqual((failure as { stage?: string }).stage, "journal-release")
+              assert.strictEqual(cache.get("journal-key-1"), "egress_started")
+            })
+            const retry = try conn.send({ source: "twitter", channelId: "42" }, { text: "hello journal" }, "journal-key-1")
+            try Effect.try(() => {
+              assert.strictEqual(retry.kind, "duplicate")
+            })
+            try conn.stop()
+          },
+          promise(() => server.close()),
+        )
+      },
+  )
 })
