@@ -870,7 +870,8 @@ module node {
     }
 
     async deleteMemories(memoryIds: Core.UUID[]): Promise<void> {
-      this.deleteRowsByIds("eliza_memories", memoryIds)
+      if (memoryIds.length === 0) return
+      this.openDb().prepare(`DELETE FROM eliza_memories WHERE id IN (${qMarks(memoryIds.length)}) AND agent_id = ?`).run(...memoryIds, this.agentId)
     }
 
     async deleteAllMemories(roomIds: Core.UUID[], tableName: string): Promise<void> {
