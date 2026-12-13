@@ -1,0 +1,15 @@
+// spec/drive/index.md, "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval"
+import { assert, it } from "@effect/vitest"
+import { matchDriveAccount } from "../src/agent/cloud.vibe"
+
+it.effect("a Drive account matches by its label past diacritics and spacing", effect () => {
+  const grants = [
+    { connectionId: "c1", email: null, label: "Café  Team" },
+    { connectionId: "c2", email: null, label: "Personal" },
+  ]
+  try Effect.try(() => {
+    assert.strictEqual(matchDriveAccount(grants as never, "cafe team")?.connectionId, "c1")
+    assert.strictEqual(matchDriveAccount(grants as never, "personal")?.connectionId, "c2")
+    assert.strictEqual(matchDriveAccount(grants as never, "missing"), undefined)
+  })
+})
