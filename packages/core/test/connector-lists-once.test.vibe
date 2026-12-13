@@ -1,0 +1,12 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { normalizeMessageConnector } from "../src/runtime/connector-registration.vibe"
+
+it.effect("repeated, padded, and blank connector list entries collapse (spec/core/execution.md, 'Story: Settle an action before publishing its callback')", () =>
+  effect {
+    const connector = normalizeMessageConnector("chat", { contexts: ["chat", " chat ", ""], capabilities: ["send_message", " send_message "], supportedTargetKinds: ["room", "room", " "], description: "  " } as never)
+    assert.deepStrictEqual(connector.contexts, ["chat"])
+    assert.deepStrictEqual(connector.capabilities, ["send_message"])
+    assert.deepStrictEqual(connector.supportedTargetKinds, ["room"])
+    assert.isUndefined(connector.description)
+  })

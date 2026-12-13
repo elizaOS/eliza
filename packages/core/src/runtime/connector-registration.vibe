@@ -124,6 +124,10 @@ const POST_CONNECTOR_HANDLERS = [
   "searchPosts",
 ] as const satisfies readonly (keyof PostConnector)[]
 
+function listed(values: readonly string[] | undefined): string[] {
+  return [...new Set((values ?? []).map((value) => value.trim()).filter((value) => value !== ""))]
+}
+
 function presentFields<T, K extends keyof T>(source: T, keys: readonly K[]): Partial<Pick<T, K>> {
   const picked: Partial<Pick<T, K>> = {}
   for (const key of keys) {
@@ -174,9 +178,9 @@ function normalizeConnector<K extends object, H extends object>(
     account: normalizeConnectorAccountRef(source, metadata.account, accountId),
     label: metadata.label?.trim() || labelFromMessageConnectorSource(source),
     ...kindFields,
-    contexts: metadata.contexts ? [...metadata.contexts] : [],
+    contexts: listed(metadata.contexts),
     ...(metadata.accountRouting === "connector" && !accountId && { accountRouting: metadata.accountRouting }),
-    ...(metadata.description && { description: metadata.description }),
+    ...(metadata.description?.trim() ? { description: metadata.description.trim() } : {}),
     ...(metadata.metadata && { metadata: { ...metadata.metadata } }),
     ...handlers,
     ...(metadata.contentShaping && { contentShaping: cloneContentShaping(metadata.contentShaping) }),
@@ -191,12 +195,8 @@ export function normalizeMessageConnector(
     source,
     metadata,
     {
-      capabilities: metadata.capabilities
-        ? [...metadata.capabilities]
-        : ["send_message"],
-      supportedTargetKinds: metadata.supportedTargetKinds
-        ? [...metadata.supportedTargetKinds]
-        : [],
+      capabilities: metadata.capabilities ? listed(metadata.capabilities) : ["send_message"],
+      supportedTargetKinds: listed(metadata.supportedTargetKinds),
     },
     presentFields(metadata, MESSAGE_CONNECTOR_HANDLERS),
   )
@@ -209,7 +209,7 @@ export function normalizePostConnector(
   return normalizeConnector(
     source,
     metadata,
-    { capabilities: metadata.capabilities ? [...metadata.capabilities] : ["post"] },
+    { capabilities: metadata.capabilities ? listed(metadata.capabilities) : ["post"] },
     presentFields(metadata, POST_CONNECTOR_HANDLERS),
   )
 }
