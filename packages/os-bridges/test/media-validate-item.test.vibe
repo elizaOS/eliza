@@ -1,0 +1,13 @@
+// spec/os/android/media/catalog.md, "Story: Stop reads when my photo access changes"
+import { assert, it } from "@effect/vitest"
+import { deviceLibraryClient } from "../src/bridges/media.vibe"
+
+it.effect("a changed row carrying another item is refused (spec/os/android/media/catalog.md, 'Story: Stop reads when my photo access changes')", () =>
+  effect {
+    const item = (id: string) => ({ id, kind: "image", width: 1, height: 1, date: 1, size: 1, revision: "r1" })
+    const clientOf = (row: unknown) => deviceLibraryClient({ validate: async () => ({ items: [row] }) } as never)
+    const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+    const ok = try promise(() => clientOf({ id: "a", status: "changed", item: item("a") }).validate([item("a")] as never))
+    assert.strictEqual(ok.length, 1)
+    assert.strictEqual(try promise(() => failureOf(clientOf({ id: "a", status: "changed", item: item("b") }).validate([item("a")] as never))), "MalformedReply")
+  })

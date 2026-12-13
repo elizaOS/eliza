@@ -202,6 +202,8 @@ export function deviceLibraryClient(plugin: DeviceLibraryPlugin = deviceLibraryP
     validate: async (items) => {
       const answered = await settled(reply(name, "validate", Validated, () => plugin.validate({ items })))
       await settled(sameRows(name, "validate", items.map((item) => item.id), answered.items.map((row) => row.id)))
+      if (answered.items.some((row) => row.status === "changed" && row.item.id !== row.id))
+        throw new MalformedReply({ plugin: name, method: "validate", issue: "A changed row carries another item" })
       return answered.items
     },
     changes: () => settled(reply(name, "changes", Reset, () => plugin.changes())),
