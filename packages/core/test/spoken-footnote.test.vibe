@@ -6,4 +6,5 @@ it.effect("a footnote reference and its definition are markup, not speech (spec/
   effect {
     assert.strictEqual(sanitizeSpeechText("Done[^1] today\n\n[^1]: secret note"), "Done today")
     assert.strictEqual(sanitizeSpeechText("Keep [this] word"), "Keep word")
+    assert.strictEqual(sanitizeSpeechText("Done[^1] today\n\n[^1]: first para\n\n    second para\n\nAfter"), "Done today After")
   })
