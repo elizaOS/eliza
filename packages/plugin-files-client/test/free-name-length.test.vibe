@@ -1,0 +1,12 @@
+// spec/files/screen/shared.md, "A file has a number, a name, a revision that changes whenever the file does, a kind, its size, and the storage volume it is on"
+import { assert, it } from "@effect/vitest"
+import { freeName } from "../src/storage/model.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const taken = `${"a".repeat(251)}.txt`
+    const offered = freeName(taken, [taken])
+    assert.isTrue(offered !== undefined && offered.length <= 255 && offered.endsWith(" (1).txt"))
+    assert.strictEqual(freeName("a.txt", ["a.txt"]), "a (1).txt")
+  })
+})
