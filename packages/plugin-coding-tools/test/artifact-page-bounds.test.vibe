@@ -1,9 +1,12 @@
 // spec/codingTools/shellSession.md, "Leased output artifacts allow bounded paging until lease expiration"
 import { assert, it } from "@effect/vitest"
-import { readShellOutputArtifactPage } from "../src/lib/artifacts.vibe"
+import { artifactPageBounds } from "../src/lib/artifacts.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof readShellOutputArtifactPage, "function")
+    assert.deepStrictEqual(artifactPageBounds(Number.NaN, Number.NaN), { offset: 0, limit: 12000 })
+    assert.deepStrictEqual(artifactPageBounds(Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY), { offset: 0, limit: 12000 })
+    assert.deepStrictEqual(artifactPageBounds(5.9, 999999), { offset: 5, limit: 20000 })
+    assert.deepStrictEqual(artifactPageBounds(undefined, undefined), { offset: 0, limit: 12000 })
   })
 })

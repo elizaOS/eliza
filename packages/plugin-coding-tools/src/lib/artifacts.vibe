@@ -209,6 +209,13 @@ export async function persistShellOutputArtifact(options: {
   return artifact
 }
 
+export function artifactPageBounds(offset: number | undefined, limit: number | undefined): { readonly offset: number; readonly limit: number } {
+  return {
+    offset: Math.max(0, Math.floor(offset !== undefined && Number.isFinite(offset) ? offset : 0)),
+    limit: Math.min(Math.max(1, Math.floor(limit !== undefined && Number.isFinite(limit) ? limit : ARTIFACT_PAGE_DEFAULT_CHARS)), ARTIFACT_PAGE_MAX_CHARS),
+  }
+}
+
 export async function readShellOutputArtifactPage(options: {
   readonly conversationId: string
   readonly handle: string
@@ -232,8 +239,7 @@ export async function readShellOutputArtifactPage(options: {
   if (raw === undefined) {
     return { ok: false, message: `shell output artifact stream missing: ${options.handle}` }
   }
-  const offset = Math.max(0, Math.floor(options.offset !== undefined && Number.isFinite(options.offset) ? options.offset : 0))
-  const limit = Math.min(Math.max(1, Math.floor(options.limit !== undefined && Number.isFinite(options.limit) ? options.limit : ARTIFACT_PAGE_DEFAULT_CHARS)), ARTIFACT_PAGE_MAX_CHARS)
+  const { offset, limit } = artifactPageBounds(options.offset, options.limit)
   const specSize = Math.min(Math.max(1, raw.length), 10_000)
   const specOffset = Math.min(offset, specSize)
   if (canCreateArtifact(initialShellSession, specSize)) {
