@@ -10,6 +10,7 @@ import type { ModuleContext } from "@elizaos/agent-host"
 import { openWallet, walletModule, walletPlugin, type RemoteSignerBackend, type Wallet, type WalletHost, type WalletRoute } from "../src/index.vibe"
 import type { AssetTransfer, WalletNetwork } from "../src/chain.vibe"
 import { openSolanaAccount, openSolanaSigner, solanaAccountOf } from "../src/solana.vibe"
+import { networkPlan } from "../src/networks.vibe"
 import { scratch, signedHash, startChain, storageKey, type Chain, type Gateway, type Scratch } from "./support/evm-chain.ts"
 import { startSolanaChain, type SolanaChain, type SolanaGateway, type TokenProgram } from "./support/solana-chain.ts"
 
@@ -852,6 +853,11 @@ effect function outcome<A, E>(run: A!E): { readonly value?: A; readonly reason?:
 it.effect('A review refuses terms outside the wallet\'s limits and an approval that arrives after its minute (spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it"; spec/wallet/index.md, "An approval and fresh quote belong to the same operation")', () => effect {
   provide NodeServices.layer {
     const limited = try world({ WALLET_EVM_MAX_FEE_ATOMIC: "1" })
+      const feeSetting = (feeCap: string) => (key: string) => (({ WALLET_EVM_RPC_URL: "http://localhost", WALLET_EVM_CHAIN_ID: "31337", WALLET_EVM_MAX_FEE_ATOMIC: feeCap }) as Record<string, string>)[key] ?? ""
+    assert.isUndefined(networkPlan(feeSetting("0100"), "EvmWallet"))
+    assert.isUndefined(networkPlan(feeSetting("1e18"), "EvmWallet"))
+    assert.equal(networkPlan(feeSetting("100"), "EvmWallet")?.feeCap, "100")
+      assert.equal(networkPlan(feeSetting(""), "EvmWallet")?.feeCap, "20000000000000000")
     const fenced = try world({ WALLET_TRANSFER_RECIPIENTS: "0x000000000000000000000000000000000000dEaD" })
     const { wallet, chain } = try world()
     const transfer = (to: Chain) => ({ family: "EvmWallet" as const, token: "", recipient: to.recipient, amount: "0.001" })
