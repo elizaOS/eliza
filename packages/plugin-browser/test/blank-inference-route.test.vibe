@@ -1,0 +1,18 @@
+// spec/browser/inference.md, "Each call binds one route and credential from the current account, and redacts non-system text, before sending"
+import { assert, it } from "@effect/vitest"
+import { makeInferenceSession } from "../src/inference.vibe"
+
+it.effect('a blank-rendering inference credential or endpoint binds no route (spec/browser/inference.md, "Each call binds one route and credential from the current account, and redacts non-system text, before sending")', effect () => {
+  const blankCredential = try makeInferenceSession()
+  const refusedCredential = try blankCredential.prepare(1, { routeId: 1, endpoint: "https://api.example/v1", credential: "\u200b" }, [{ role: "user", content: "hi" }])
+  const blankEndpoint = try makeInferenceSession()
+  const refusedEndpoint = try blankEndpoint.prepare(2, { routeId: 1, endpoint: "\u1160", credential: "acct-token" }, [{ role: "user", content: "hi" }])
+  const visible = try makeInferenceSession()
+  const prepared = try visible.prepare(3, { routeId: 1, endpoint: "https://api.example/v1", credential: " acct-token " }, [{ role: "user", content: "hi" }])
+  try Effect.try(() => {
+    assert.strictEqual(refusedCredential, undefined)
+    assert.strictEqual(refusedEndpoint, undefined)
+    assert.notStrictEqual(prepared, undefined)
+    assert.strictEqual(prepared?.route.credential, " acct-token ")
+  })
+})
