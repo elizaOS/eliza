@@ -23,6 +23,10 @@ function wordCount(text: string): number {
   return text === "" ? 0 : text.split(" ").length
 }
 
+export function speechAbbreviationEnds(text: string, marks: string): boolean {
+  return marks.startsWith(".") && marks[1] !== "." && abbreviation.test(text)
+}
+
 function naturalCut(text: string, limit: number, first: boolean): number {
   const least = first ? firstPhraseMinUnits : limit / 2
   let phrase = -1
@@ -32,7 +36,7 @@ function naturalCut(text: string, limit: number, first: boolean): number {
     const end = match.index + match[0].length
     if (end > limit) break
     if (end < least) continue
-    if (marks.endsWith(".") && abbreviation.test(text.slice(0, match.index + marks.length))) continue
+    if (speechAbbreviationEnds(text.slice(0, match.index + marks.indexOf(".") + 1), marks)) continue
     if (/[.!?]$/.test(marks)) {
       if (first) return end
       sentence = end
