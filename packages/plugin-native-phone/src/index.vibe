@@ -15,13 +15,22 @@ export interface PhoneAuthorityOptions {
   readonly telecomAvailable?: boolean
 }
 
+function spelled(value: unknown): string {
+  return typeof value === "string" ? value.trim().toLowerCase() : ""
+}
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+function visibleText(value: string): string {
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : ""
+}
+
 export function phoneAuthorityFromStatus(status: TelephonyStatus, options: PhoneAuthorityOptions = {}): PhoneAuthority {
   return {
     supported: status.voiceCapable,
-    dialerAvailable: status.roles.dialer.available || status.defaultDialer !== null,
+    dialerAvailable: status.roles.dialer.available || (typeof status.defaultDialer === "string" && visibleText(status.defaultDialer) !== ""),
     telecomAvailable: options.telecomAvailable ?? (status.voiceCapable && status.roles.dialer.held),
-    callGrant: options.callGrant ?? (status.permissions.phoneState === "granted"),
-    historyGrant: status.permissions.callLog === "granted",
+    callGrant: options.callGrant ?? (spelled(status.permissions.phoneState) === "granted"),
+    historyGrant: spelled(status.permissions.callLog) === "granted",
     owner: options.owner ?? true,
   }
 }

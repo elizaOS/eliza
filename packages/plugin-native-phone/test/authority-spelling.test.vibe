@@ -1,0 +1,22 @@
+// spec/nativePhone/index.md, "Opening the dialer and placing a call require different authority"
+import { assert, it } from "@effect/vitest"
+import { phoneAuthorityFromStatus } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  const granted = phoneAuthorityFromStatus({
+    voiceCapable: true,
+    defaultDialer: "com.example.dialer",
+    roles: { dialer: { available: false, held: true } },
+    permissions: { phoneState: " Granted ", callLog: "GRANTED" },
+  } as never)
+  const blankDialer = phoneAuthorityFromStatus({
+    voiceCapable: true,
+    defaultDialer: "\u200b",
+    roles: { dialer: { available: false, held: false } },
+    permissions: { phoneState: "denied", callLog: "denied" },
+  } as never)
+  try Effect.try(() => {
+    assert.deepStrictEqual(granted, { supported: true, dialerAvailable: true, telecomAvailable: true, callGrant: true, historyGrant: true, owner: true })
+    assert.strictEqual(blankDialer.dialerAvailable, false)
+  })
+})
