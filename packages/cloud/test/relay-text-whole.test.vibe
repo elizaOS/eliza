@@ -1,0 +1,9 @@
+// spec/cloud/services/speechRelay.md, "The wire is version 1 with 16 kHz mono PCM16 and bounded frames"
+import { assert, it } from "@effect/vitest"
+import { encodeClientFrame, encodeRelayAudio } from "../src/client/relay-codec.vibe"
+
+it("a lone surrogate in a frame id is unwritable instead of becoming a replacement character (spec/cloud/services/speechRelay.md, 'The wire is version 1 with 16 kHz mono PCM16 and bounded frames')", () => {
+    assert.strictEqual(encodeClientFrame({ kind: "prepare", id: "\ud800" }), undefined)
+    assert.isTrue(encodeClientFrame({ kind: "prepare", id: "turn-1" }) !== undefined)
+    assert.strictEqual(encodeRelayAudio({ id: "\udc00", pcm: new Uint8Array([0, 0]) }), undefined)
+})

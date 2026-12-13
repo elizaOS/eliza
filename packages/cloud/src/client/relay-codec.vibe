@@ -22,10 +22,12 @@ export type WireServerFrame =
 export type WireData = string | Uint8Array
 
 const encoder = new TextEncoder()
-const decoder = new TextDecoder()
+const decoder = new TextDecoder("utf-8", { fatal: true })
 
 const bytesOf = (text: string): number[] => Array.from(encoder.encode(text))
 const textOf = (bytes: number[]): string => decoder.decode(Uint8Array.from(bytes))
+const loneSurrogate = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+const unwritableText = (value: unknown): boolean => loneSurrogate.test(JSON.stringify(value) ?? "")
 const isBinary = (data: WireData): data is Uint8Array => typeof data !== "string"
 const numbersOf = (data: WireData): number[] => Array.from(isBinary(data) ? data : encoder.encode(data))
 
@@ -41,6 +43,14 @@ function sent(written: Written, binary: boolean): WireData | undefined {
 }
 
 export function decodeDeviceFrame(data: WireData): ClientFrame | undefined {
+  try {
+    return decodeDeviceFrameWhole(data)
+  } catch {
+    return undefined
+  }
+}
+
+function decodeDeviceFrameWhole(data: WireData): ClientFrame | undefined {
   const wire = readDevice(numbersOf(data), isBinary(data))
   switch (wire.kind) {
     case "Hello": return { kind: "hello", token: textOf(wire.token), errorReasons: wire.errorReasons, extend: wire.extend }
@@ -75,10 +85,18 @@ function deviceWireOf(frame: ClientFrame): DeviceWire {
 }
 
 export function encodeClientFrame(frame: ClientFrame): WireData | undefined {
-  return sent(writeDevice(deviceWireOf(frame)), frame.kind === "audio")
+  return unwritableText(frame) ? undefined : sent(writeDevice(deviceWireOf(frame)), frame.kind === "audio")
 }
 
 export function decodeServerFrame(data: WireData): WireServerFrame | undefined {
+  try {
+    return decodeServerFrameWhole(data)
+  } catch {
+    return undefined
+  }
+}
+
+function decodeServerFrameWhole(data: WireData): WireServerFrame | undefined {
   const wire = readRelay(numbersOf(data), isBinary(data))
   switch (wire.kind) {
     case "Ready": return { kind: "ready", expiresAt: textOf(wire.expiresAt) }
@@ -115,7 +133,7 @@ function relayWireOf(frame: WireServerFrame): RelayWire {
 }
 
 export function encodeWireFrame(frame: WireServerFrame): WireData | undefined {
-  return sent(writeRelay(relayWireOf(frame)), frame.kind === "audio")
+  return unwritableText(frame) ? undefined : sent(writeRelay(relayWireOf(frame)), frame.kind === "audio")
 }
 
 export const relayCloseCodes = { normal: normalClose, violation: violationClose, unauthorized: unauthorizedClose, funding: fundingClose, sessionClosed: sessionClosedClose } as const
@@ -123,11 +141,16 @@ export const relayCloseCodes = { normal: normalClose, violation: violationClose,
 export type RelayAudio = { readonly id: string; readonly pcm: Uint8Array }
 
 export function decodeRelayFrame(frame: Uint8Array): RelayAudio | undefined {
-  const wire = readAudio(Array.from(frame))
-  return wire.kind === "Audio" ? { id: textOf(wire.id), pcm: Uint8Array.from(wire.pcm) } : undefined
+  try {
+    const wire = readAudio(Array.from(frame))
+    return wire.kind === "Audio" ? { id: textOf(wire.id), pcm: Uint8Array.from(wire.pcm) } : undefined
+  } catch {
+    return undefined
+  }
 }
 
 export function encodeRelayAudio(audio: RelayAudio): Uint8Array | undefined {
+  if (unwritableText(audio.id)) return undefined
   const written = writeRelay({ kind: "Audio", id: bytesOf(audio.id), pcm: Array.from(audio.pcm) })
   return written.kind === "Written" ? Uint8Array.from(written.bytes) : undefined
 }
