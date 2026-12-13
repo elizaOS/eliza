@@ -1,0 +1,18 @@
+// spec/nativeSharedTypes/index.md, "Story: Read the speech updates the platform actually delivered"
+import { assert, it } from "@effect/vitest"
+import { changedSpeechResults } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const event = {
+      resultIndex: 0,
+      results: [
+        [{ transcript: "\u200b\ufeff", confidence: 0.9 }],
+        [{ transcript: " hello ", confidence: 0.9 }],
+      ],
+    }
+    for (const entry of event.results) Object.assign(entry, { isFinal: true })
+    const changed = changedSpeechResults(event as never)
+    assert.deepStrictEqual(changed.map((segment) => segment.transcript), ["hello"])
+  })
+})
