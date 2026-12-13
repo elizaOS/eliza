@@ -253,8 +253,9 @@ export function validateCoordinate(
   height = 32_768,
 ): readonly [number, number] | undefined {
   if (typeof x !== "number" || typeof y !== "number") return undefined
-  const rx = Math.round(x)
-  const ry = Math.round(y)
+  if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y)) return undefined
+  const rx = x
+  const ry = y
   if (!Number.isSafeInteger(rx) || !Number.isSafeInteger(ry)) return undefined
   if (!pointInDisplayBounds(rx, ry, width, height)) return undefined
   return [rx, ry]

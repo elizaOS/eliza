@@ -1,0 +1,10 @@
+// spec/computerUse/observation.md, "coordinate bounds obey pure safety laws"
+import { assert, it } from "@effect/vitest"
+import { validateCoordinate } from "../src/security.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(validateCoordinate(-0.4, 10), undefined)
+    assert.deepStrictEqual(validateCoordinate(10, 10), [10, 10])
+  })
+})
