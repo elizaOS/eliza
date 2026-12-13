@@ -183,7 +183,9 @@ function parameterDescription(node: unknown): string {
 
 export function mcpToolParameters(inputSchema: SchemaNode): ActionParameter[] {
   const properties = isSchemaNode(inputSchema.properties) ? inputSchema.properties : {}
-  const required = Array.isArray(inputSchema.required) ? inputSchema.required : []
+  const required = Array.isArray(inputSchema.required)
+    ? inputSchema.required.map((name) => typeof name === "string" ? name.trim() : name)
+    : []
   return Object.entries(properties).map(([name, node]) => ({
     name,
     description: parameterDescription(node),
