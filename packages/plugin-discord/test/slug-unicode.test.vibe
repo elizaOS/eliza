@@ -1,0 +1,12 @@
+// spec/discord/index.md, "Story: Answer only where the owner configured the bot to answer"
+import { assert, it } from "@effect/vitest"
+import { normalizeDiscordAllowList, normalizeDiscordSlug } from "../src/access.vibe"
+
+it.effect("regression", effect () => {
+  const list = normalizeDiscordAllowList(["Discord:123456"])
+  try Effect.try(() => {
+    assert.strictEqual(normalizeDiscordSlug("Café Straße"), "cafe-strasse")
+    assert.strictEqual(normalizeDiscordSlug("general"), "general")
+    assert.strictEqual(list?.ids.has("123456"), true)
+  })
+})
