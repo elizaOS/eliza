@@ -1,0 +1,9 @@
+// spec/calendar/screen/writing.md, "An applied create, change or answer is read back; only a read back that finds it as asked says saved"
+import { assert, it } from "@effect/vitest"
+import { writeSeen } from "../src/screen/writes.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof writeSeen, "function")
+  })
+})

@@ -58,9 +58,10 @@ function updatedMatches(event: ReadBackEvent, form: EventForm): boolean {
 
 export function writeSeen(found: ReadonlyArray<ReadBackEvent> | undefined, row: ShownRow, kind: WriteKind, reply: string, form?: EventForm): WriteSeen {
   const event = found?.find((candidate) => candidate.id === row.key)
-  const answered = (status: string) => event?.attendees.some((person) => person.self && person.responseStatus === status) ?? false
+  const spelled = (value: string | null) => (value ?? "").trim().toLowerCase()
+  const answered = (status: string) => event?.attendees.some((person) => person.self && spelled(person.responseStatus) === spelled(status)) ?? false
   const readback: Readback = found === undefined ? "ReadbackFailed"
-    : kind === "AnswerKind" ? (reply === "declined" && event === undefined ? "ReadbackFound" : answerReadback(event !== undefined, answered(reply)))
+    : kind === "AnswerKind" ? (reply.trim().toLowerCase() === "declined" && event === undefined ? "ReadbackFound" : answerReadback(event !== undefined, answered(reply)))
     : kind === "ChangeKind" ? (event !== undefined && (form === undefined || updatedMatches(event, form)) ? "ReadbackFound" : "ReadbackMissing")
     : event === undefined || (row.cancel === "DeclineInvitation" && answered("declined")) ? "ReadbackMissing" : "ReadbackFound"
   return readbackSeen(kind, readback)
