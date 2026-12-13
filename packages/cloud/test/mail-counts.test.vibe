@@ -1,0 +1,17 @@
+// spec/cloud/services/google/mailRead.md, "Story: Notice new mail while I sign in privately"
+import { assert, it } from "@effect/vitest"
+import { Option, Schema } from "effect"
+import { mailCapabilitiesSchema, mailCardSchema, mailMessageSchema } from "../src/client/google.vibe"
+
+it("a negative or fractional mail score, size or byte cap is refused and real counts stand (spec/cloud/services/google/mailRead.md, 'Story: Notice new mail while I sign in privately')", () => {
+    const card = { id: "1", threadId: "t", subject: "s", from: "a@b.c", to: [], cc: [], snippet: "", receivedAt: "2026-01-01T00:00:00Z", labels: [], isUnread: true, isImportant: false, likelyReplyNeeded: false, triageScore: 3, triageReason: "r", metadata: {} }
+    assert.isTrue(Option.isSome(Schema.decodeUnknownOption(mailCardSchema)(card)))
+    assert.isTrue(Option.isNone(Schema.decodeUnknownOption(mailCardSchema)({ ...card, triageScore: -1 })))
+    assert.isTrue(Option.isNone(Schema.decodeUnknownOption(mailCardSchema)({ ...card, triageScore: Number.NaN })))
+    const message = { message: card, bodyText: "", attachments: [{ partId: "p", name: "f", mimeType: "text/plain", size: 10, supported: true }] }
+    assert.isTrue(Option.isSome(Schema.decodeUnknownOption(mailMessageSchema)(message)))
+    assert.isTrue(Option.isNone(Schema.decodeUnknownOption(mailMessageSchema)({ ...message, attachments: [{ ...message.attachments[0], size: 1.5 }] })))
+    const caps = { version: 1, from: "a@b.c", kinds: [], attachmentPolicy: { mimeTypes: [], maxBytes: 1024 } }
+    assert.isTrue(Option.isSome(Schema.decodeUnknownOption(mailCapabilitiesSchema)(caps)))
+    assert.isTrue(Option.isNone(Schema.decodeUnknownOption(mailCapabilitiesSchema)({ ...caps, attachmentPolicy: { mimeTypes: [], maxBytes: 0 } })))
+})
