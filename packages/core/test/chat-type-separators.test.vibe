@@ -8,4 +8,7 @@ it.effect("a chat type joined by spaces or hyphens is still that type (spec/core
     assert.strictEqual(normalizeChatType("Direct Message"), "direct")
     assert.strictEqual(normalizeChatType("private_chat"), "direct")
     assert.strictEqual(normalizeChatType("channel"), "channel")
+    assert.strictEqual(normalizeChatType("direct - message"), "direct")
+    assert.strictEqual(normalizeChatType("group - chat"), "group")
+    assert.strictEqual(normalizeChatType("direct-chat"), "direct")
   })
