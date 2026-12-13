@@ -180,7 +180,7 @@ export function onSurfaceNotice(realm: SurfaceOwnerOptions, listener: (notice: S
       if (sameRealm(realm, event)) listener({ kind: "surface-closed", event })
     })),
     plugin.addListener("keyboardChanged", heard(Keyboard, (event) => {
-      if (event.height >= 0) listener({ kind: "keyboard-changed", event: { visible: event.visible, height: event.visible ? event.height : 0 } })
+      if (Number.isSafeInteger(event.height) && event.height >= 0 && event.height <= 10000 && (!event.visible || event.height > 0)) listener({ kind: "keyboard-changed", event: { visible: event.visible, height: event.visible ? event.height : 0 } })
     })),
   ])
 }
