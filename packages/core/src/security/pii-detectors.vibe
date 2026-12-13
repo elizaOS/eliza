@@ -333,7 +333,12 @@ export const PII_DETECTORS: readonly PiiDetector[] = [
   },
 
   {
-    kind: "basic-auth-header",
+    kind: "discord-webhook-url",
+  pattern: /https:\/\/(?:canary\.|ptb\.)?discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/\d{17,20}\/[A-Za-z0-9_-]{40,}/g,
+},
+
+{
+  kind: "basic-auth-header",
     pattern: /\bAuthorization\s*:\s*Basic\s+([A-Za-z0-9+/]{4,}={0,2})/gi,
     validate: (_match, groups) => typeof groups[0] === "string" && basicAuthValid(groups[0]),
   },
