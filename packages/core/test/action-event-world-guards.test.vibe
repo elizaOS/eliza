@@ -198,3 +198,69 @@ it.effect(
     assert.strictEqual(lookupFailureReports[0]?.code, "ACTION_EVENT_WORLD_LOOKUP_FAILED")
   },
 )
+
+it.effect(
+  'resolveActionEventWorldId trims padded UUIDs and rejects non-UUID or invisible-whitespace IDs (spec/core/execution.md, "Story: Settle an action before publishing its callback"; spec/core/execution.md, "Callbacks wait for a valid admitted result")',
+  () => effect {
+    const queriedRooms: unknown[] = []
+    const reports: ReportedFailure[] = []
+    const runtime = makeActionWorldRuntime({
+      agentId: AGENT_ID,
+      room: { id: ROOM_ID, worldId: `  ${WORLD_ID}  ` },
+      onGetRoom: (id) => queriedRooms.push(id),
+      onReport: (entry) => reports.push(entry),
+    })
+
+    const fromPaddedMessageWorld = try resolveActionEventWorldId(
+      runtime,
+      { roomId: ROOM_ID, worldId: `  ${WORLD_ID}  ` as UUID },
+      "Test.paddedMessageWorld",
+    )
+    const fromPaddedRoomAndWorld = try resolveActionEventWorldId(
+      runtime,
+      { roomId: `  ${ROOM_ID}  ` as UUID },
+      "Test.paddedRoomAndWorld",
+    )
+    const fromInvalidMessageWorld = try resolveActionEventWorldId(
+      runtime,
+      { roomId: ROOM_ID, worldId: "hello" as UUID },
+      "Test.invalidMessageWorld",
+    )
+    const fromZeroWidthMessageWorld = try resolveActionEventWorldId(
+      runtime,
+      { roomId: ROOM_ID, worldId: "\u200B" as UUID },
+      "Test.zeroWidthMessageWorld",
+    )
+    const fromInvalidRoomId = try resolveActionEventWorldId(
+      runtime,
+      { roomId: "not-a-uuid" as UUID },
+      "Test.invalidRoomId",
+    )
+
+    assert.strictEqual(fromPaddedMessageWorld, WORLD_ID)
+    assert.strictEqual(fromPaddedRoomAndWorld, WORLD_ID)
+    assert.strictEqual(fromInvalidMessageWorld, WORLD_ID)
+    assert.strictEqual(fromZeroWidthMessageWorld, WORLD_ID)
+    assert.strictEqual(fromInvalidRoomId, AGENT_ID)
+    assert.deepStrictEqual(queriedRooms, [ROOM_ID, ROOM_ID, ROOM_ID])
+    assert.deepStrictEqual(reports, [
+      { scope: "Test.invalidRoomId", code: "ACTION_EVENT_ROOM_NOT_FOUND", roomId: undefined },
+    ])
+
+    const invalidRoomWorldReports: ReportedFailure[] = []
+    const invalidRoomWorldRuntime = makeActionWorldRuntime({
+      agentId: AGENT_ID,
+      room: { id: ROOM_ID, worldId: "\u200B" },
+      onReport: (entry) => invalidRoomWorldReports.push(entry),
+    })
+    const fromZeroWidthRoomWorld = try resolveActionEventWorldId(
+      invalidRoomWorldRuntime,
+      { roomId: ROOM_ID },
+      "Test.zeroWidthRoomWorld",
+    )
+    assert.strictEqual(fromZeroWidthRoomWorld, AGENT_ID)
+    assert.deepStrictEqual(invalidRoomWorldReports, [
+      { scope: "Test.zeroWidthRoomWorld", code: "ACTION_EVENT_ROOM_WORLD_MISSING", roomId: ROOM_ID },
+    ])
+  },
+)

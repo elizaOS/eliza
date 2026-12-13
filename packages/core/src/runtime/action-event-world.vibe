@@ -1,5 +1,6 @@
 // spec/core/execution.md, "Story: Settle an action before publishing its callback"; spec/core/execution.md, "Callbacks wait for a valid admitted result"
 import { asError } from "../utils/errors.vibe"
+import { validateUuid } from "../utils/uuid.vibe"
 import { foreign, foreignSync, type Foreign } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
 import type { Memory } from "../types/memory.vibe"
@@ -17,10 +18,9 @@ function isObjectRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-function readNonBlankUuid(value: unknown): UUID | undefined {
-  return typeof value === "string" && value.trim().length > 0
-    ? (value as UUID)
-    : undefined
+function readValidUuid(value: unknown): UUID | undefined {
+  if (typeof value !== "string") return undefined
+  return validateUuid(value.trim()) ?? undefined
 }
 
 effect function fallBackToAgentWorld(
@@ -49,12 +49,12 @@ export effect function resolveActionEventWorldId(
   reportScope: string,
 ): UUID!Foreign {
   const safeMessage = isObjectRecord(message) ? message : undefined
-  const messageWorldId = safeMessage ? readNonBlankUuid(safeMessage.worldId) : undefined
+  const messageWorldId = safeMessage ? readValidUuid(safeMessage.worldId) : undefined
   if (messageWorldId) {
     return messageWorldId
   }
 
-  const roomId = safeMessage ? readNonBlankUuid(safeMessage.roomId) : undefined
+  const roomId = safeMessage ? readValidUuid(safeMessage.roomId) : undefined
   if (!roomId) {
     return try fallBackToAgentWorld(
       runtime,
@@ -89,7 +89,7 @@ export effect function resolveActionEventWorldId(
     )
   }
 
-  const roomWorldId = readNonBlankUuid(room.worldId)
+  const roomWorldId = readValidUuid(room.worldId)
   if (!roomWorldId) {
     return try fallBackToAgentWorld(
       runtime,
