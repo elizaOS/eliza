@@ -1,0 +1,12 @@
+// spec/maps/guidanceRecovery.md, "A maneuver is passed only on a nearby position or two clearing fixes"
+import { assert, it } from "@effect/vitest"
+import { routeProgress } from "../src/client/route-distance.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const route = { geometry: [{ latitude: 0, longitude: 0 }, { latitude: 0, longitude: 0.01 }], steps: [], durationSeconds: -60 }
+    assert.strictEqual(routeProgress({ latitude: 0, longitude: 0 }, route).remainingSeconds, 0)
+    assert.strictEqual(routeProgress({ latitude: 0, longitude: 0 }, { ...route, durationSeconds: Number.NaN }).remainingSeconds, 0)
+    assert.isTrue(routeProgress({ latitude: 0, longitude: 0 }, { ...route, durationSeconds: 60 }).remainingSeconds > 0)
+  })
+})
