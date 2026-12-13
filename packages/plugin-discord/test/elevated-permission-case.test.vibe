@@ -1,0 +1,11 @@
+// spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"
+import { assert, it } from "@effect/vitest"
+import { hasElevatedPermissions } from "../src/access.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(hasElevatedPermissions(["administrator"]), true)
+    assert.strictEqual(hasElevatedPermissions([" ManageGuild "]), true)
+    assert.strictEqual(hasElevatedPermissions(["SendMessages"]), false)
+  })
+})

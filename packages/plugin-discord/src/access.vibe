@@ -574,7 +574,8 @@ export const ELEVATED_PERMISSIONS: ReadonlySet<string> = new Set([
 ])
 
 export function hasElevatedPermissions(permissions: readonly string[]): boolean {
-  return permissions.some((p) => ELEVATED_PERMISSIONS.has(p))
+  const elevated = new Set([...ELEVATED_PERMISSIONS].map((name) => name.toLowerCase()))
+  return permissions.some((p) => elevated.has(p.trim().toLowerCase()))
 }
 
 export function isElevatedRole(role: { readonly permissions?: { readonly toArray?: () => string[] } }): boolean {
