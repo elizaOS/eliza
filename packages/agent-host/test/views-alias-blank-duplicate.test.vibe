@@ -1,0 +1,9 @@
+// spec/agent/views.md, "Views are declared once at boot with distinct ids, paths and names, and never change after"
+import { assert, it } from "@effect/vitest"
+import { declareViews } from "../src/views/declarations.vibe"
+
+it.effect("blank and repeated aliases do not clash a view with itself (spec/agent/views.md, 'Views are declared once at boot with distinct ids, paths and names, and never change after')", () =>
+  effect {
+    const declared = try declareViews([], [{ id: "home", label: "Home", path: "/home", aliases: ["", " House ", "house"] }] as never)
+    assert.deepStrictEqual(declared.views[0]?.aliases, ["house"])
+  })
