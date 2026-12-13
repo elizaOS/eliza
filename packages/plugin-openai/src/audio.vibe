@@ -326,16 +326,18 @@ export function handleTextToSpeech(
     if (text.length > 4096) {
       throw new OpenAiFailure({ reason: "TEXT_TO_SPEECH text exceeds 4096 character limit.", retryable: false })
     }
-    const model = request.model ?? getTTSModel(runtime)
-    const voice = request.voice ?? getTTSVoice(runtime)
+    const named = (value: string | undefined) => value !== undefined && value.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").trim() !== "" ? value.trim() : undefined
+    const model = named(request.model) ?? getTTSModel(runtime)
+    const voice = named(request.voice) ?? getTTSVoice(runtime)
     const format: TTSOutputFormat = request.format ?? "mp3"
-    const instructions = request.instructions ?? getTTSInstructions(runtime)
+    const instructions = named(request.instructions) ?? getTTSInstructions(runtime)
+    const speed = request.speed !== undefined && Number.isFinite(request.speed) && request.speed >= 0.25 && request.speed <= 4 ? request.speed : undefined
     const payload: Record<string, string | number> = {
       model,
       voice,
       input: text,
       response_format: format,
-      ...(request.speed !== undefined ? { speed: request.speed } : {}),
+      ...(speed !== undefined ? { speed } : {}),
       ...(instructions.length > 0 ? { instructions } : {}),
     }
     const baseURL = getBaseURL(runtime)
