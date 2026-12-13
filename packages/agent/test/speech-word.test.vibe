@@ -1,0 +1,9 @@
+// spec/agent/voice/clientAudio.md, "Cloud speech goes in pieces, a short first one and none larger than one request"
+import { assert, it } from "@effect/vitest"
+import { cloudSpeechCut } from "../src/voice/speech-pieces.vibe"
+
+it("a single word longer than the first limit is cut whole and a spaced text at its space (spec/agent/voice/clientAudio.md, 'Cloud speech goes in pieces, a short first one and none larger than one request')", () => {
+    const word = "x".repeat(500)
+    assert.strictEqual(cloudSpeechCut(word, 100, true), 500)
+    assert.strictEqual(cloudSpeechCut("hello there friend", 8, false), 5)
+})

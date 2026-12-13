@@ -41,11 +41,17 @@ function naturalCut(text: string, limit: number, first: boolean): number {
   return sentence > 0 ? sentence : phrase
 }
 
-function cutAt(text: string, limit: number, first: boolean): number {
+export function cloudSpeechCut(text: string, limit: number, first: boolean): number {
   const natural = naturalCut(text, limit, first)
   if (natural > 0) return natural
   const space = text.lastIndexOf(" ", limit)
-  return space > 0 ? space : text.indexOf(" ")
+  if (space > 0) return space
+  const wordEnd = text.indexOf(" ")
+  return wordEnd > 0 ? wordEnd : text.length
+}
+
+function cutAt(text: string, limit: number, first: boolean): number {
+  return cloudSpeechCut(text, limit, first)
 }
 
 export effect function planCloudSpeechChunks(text: string): string[]!CloudSpeechWordTooLong {
