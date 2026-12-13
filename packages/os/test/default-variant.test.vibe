@@ -1,0 +1,11 @@
+// spec/os/image/product.md, "Story: Enroll my product's update channel"
+import { assert, it } from "@effect/vitest"
+import { validateApkIndexManifest } from "../src/release/manifest.vibe"
+
+it("a padded default variant names its variant and an absent one is refused (spec/os/image/product.md, 'Story: Enroll my product's update channel')", () => {
+    const digest = "a".repeat(64)
+    const entry = { schema: "eliza-update/v1", variant: "phone", versionCode: 2, versionName: "2.0", apkUrl: "https://example.com/app.apk", sha256: digest, sizeBytes: 10, signerSha256: digest }
+    const policy = { allowedHosts: ["example.com"], pinnedSignerSha256: digest }
+    assert.isTrue(validateApkIndexManifest({ schema: "eliza-update/index-v1", defaultVariant: " phone ", variants: { phone: entry } }, policy).ok)
+    assert.isFalse(validateApkIndexManifest({ schema: "eliza-update/index-v1", defaultVariant: " tablet ", variants: { phone: entry } }, policy).ok)
+})

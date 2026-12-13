@@ -244,7 +244,7 @@ export function validateApkIndexManifest(
       variants[key] = verdict.value
     }
   }
-  const defaultVariant = raw.defaultVariant === undefined ? undefined : typeof raw.defaultVariant === "string" ? raw.defaultVariant : ""
+  const defaultVariant = raw.defaultVariant === undefined ? undefined : typeof raw.defaultVariant === "string" ? raw.defaultVariant.trim() : ""
   if (defaultVariant !== undefined && !Object.hasOwn(variants, defaultVariant)) {
     problems.push(`defaultVariant ${defaultVariant} is not present in variants`)
   }
