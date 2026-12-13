@@ -38,10 +38,16 @@ const tierNames = {
   DriveWriteTier: "write",
 } as const satisfies Record<DriveGrantTier, DriveAccountTier>
 
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+function visibleText(value: string): string {
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : ""
+}
+
 function heldDriveCapabilities(granted: readonly string[]): DriveCapability[] {
   const found = new Set<DriveCapability>()
   for (const name of granted) {
-    const cap = capabilityByName.get(name)
+    const cap = capabilityByName.get(name.trim().toLowerCase())
     if (cap !== undefined) found.add(cap)
   }
   return capabilityOrder.filter((cap) => found.has(cap))
@@ -50,7 +56,7 @@ function heldDriveCapabilities(granted: readonly string[]): DriveCapability[] {
 function grantOf(account: DriveAccount | null | undefined) {
   return {
     connected: account?.connected === true,
-    hasConnection: typeof account?.connectionId === "string" && account.connectionId !== "",
+    hasConnection: typeof account?.connectionId === "string" && visibleText(account.connectionId) !== "",
     held: heldDriveCapabilities(account?.grantedCapabilities ?? []),
   }
 }
@@ -83,8 +89,8 @@ export function driveAccountGrantTier(account: DriveAccount | null | undefined):
 
 function cacheIdentityOf(sessionId: string | null | undefined, account: DriveAccount | null | undefined): DriveCacheIdentity {
   return {
-    session: sessionId ?? "",
-    connection: account?.connectionId ?? "",
+    session: visibleText(sessionId ?? ""),
+    connection: visibleText(account?.connectionId ?? ""),
     readable: driveAccountIsReadable(account),
   }
 }

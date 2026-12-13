@@ -1,0 +1,22 @@
+// spec/drive/index.md, "Drive requests read first, upgrades to write without losing held capabilities, and scopes caches to one session and connection"
+import { assert, it } from "@effect/vitest"
+import { driveAccountGrantTier, driveAccountIsReadable, driveCacheKey } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  const account = {
+    configured: true,
+    connected: true,
+    reason: "connected",
+    connectionId: " conn-1 ",
+    grantedCapabilities: [" Google.Drive.Read ", "GOOGLE.DRIVE.WRITE"],
+    label: "owner@example.com",
+    email: "owner@example.com",
+  } as never
+  const blankConnection = { ...(account as object), connectionId: "\u200b" } as never
+  try Effect.try(() => {
+    assert.isTrue(driveAccountIsReadable(account))
+    assert.strictEqual(driveAccountGrantTier(account), "write")
+    assert.strictEqual(driveCacheKey(" sess-1 ", account), driveCacheKey("sess-1", { ...(account as object), connectionId: "conn-1" } as never))
+    assert.isFalse(driveAccountIsReadable(blankConnection))
+  })
+})
