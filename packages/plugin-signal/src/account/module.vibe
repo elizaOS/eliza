@@ -28,9 +28,22 @@ export interface SignalAccountOptions {
   readonly stateDirectory?: string
 }
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// NEL, control or format controls) name no URL: trim() alone lets a value
+// made only of them through as configured, so a blank SIGNAL_SERVICE_URL
+// threw SIGNAL_INVALID_SERVICE_URL instead of falling back to
+// https://chat.signal.org and a blank bridge URL blocked the service URL.
+// Only an all-blank value reads as unset; a visible value is returned
+// unmutated apart from trimming the ends.
 function setting(runtime: IAgentRuntime, key: string): string {
   const value = runtime.getSetting(key)
-  return typeof value === "string" ? value.trim() : typeof value === "number" ? String(value) : ""
+  if (typeof value === "number") return String(value)
+  if (typeof value !== "string") return ""
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : ""
 }
 
 function storeCipherFor(runtime: IAgentRuntime): SignalStoreCipher | undefined {

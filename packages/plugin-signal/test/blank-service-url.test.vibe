@@ -1,0 +1,21 @@
+// spec/signal/index.md, "Loopback bridge and keystore secrets leave only to their named sinks"; spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"
+import { assert, it } from "@effect/vitest"
+import { configuredSignalApi } from "../src/account/module.vibe"
+
+it.effect('a blank-rendering Signal service or bridge setting reads as unset (spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely")', effect () => {
+  const runtimeFor = (settings: Record<string, string>, bridgeToken: unknown = undefined) => ({
+    getSetting: (key: string) => settings[key],
+    getSecret: () => bridgeToken,
+  }) as never
+  // A blank service URL must fall back to the default Signal service
+  // instead of throwing SIGNAL_INVALID_SERVICE_URL, and a blank bridge
+  // URL must not block a visible service URL.
+  const blankService = configuredSignalApi(runtimeFor({ SIGNAL_SERVICE_URL: "\u200b\u1160" }))
+  const blankBridge = configuredSignalApi(
+    runtimeFor({ ALPHA_SIGNAL_BRIDGE_URL: "\u2800\uFFA0", SIGNAL_SERVICE_URL: " https://chat.signal.org " }, {}),
+  )
+  try Effect.try(() => {
+    assert.isDefined(blankService)
+    assert.isDefined(blankBridge)
+  })
+})
