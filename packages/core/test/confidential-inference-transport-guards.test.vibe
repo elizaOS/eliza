@@ -1,0 +1,440 @@
+// spec/core/confidentialInference.md, "Story: Use only an approved route with durable dispatch evidence"; spec/core/confidentialInference.md, "A transport callback can authorize its attempt only once"; spec/core/confidentialInference.md, "A response escapes only after its outcome audit and redirects fail closed"
+import { assert, it } from "@effect/vitest"
+import { createCharacter } from "../src/character.vibe"
+import { ElizaError } from "../src/errors.vibe"
+import { AgentRuntime } from "../src/runtime.vibe"
+import {
+  ConfidentialInferenceAuthority,
+  type ConfidentialInferenceAuditRecord,
+  type ConfidentialInferenceRoute,
+  type ConfidentialInferenceTransport,
+  fetchWithConfidentialInferencePromise as fetchWithConfidentialInference,
+  runWithConfidentialInferencePromise as runWithConfidentialInference,
+} from "../src/security/confidential-inference.vibe"
+import { ModelType } from "../src/types/model.vibe"
+import { makeScratch, removeScratch } from "./support/files.ts"
+import { SqliteAdapter, SqliteStore } from "./support/sqlite-adapter.ts"
+
+const APPROVED_ENDPOINT = "https://tee.local/v1/chat/completions"
+const APPROVED_MODEL = "tee-model"
+const VALID_DIGEST = "a".repeat(64)
+const VALID_BINDING = "b".repeat(64)
+
+const APPROVED_ROUTE: ConfidentialInferenceRoute = {
+  id: "route-tee-1",
+  endpoint: APPROVED_ENDPOINT,
+  model: APPROVED_MODEL,
+  modelTypes: ["TEXT_SMALL"],
+}
+
+module node {
+  export function makeTrackedResponse(options: {
+    status?: number
+    redirected?: boolean
+    url?: string
+    headers?: Record<string, string>
+    failCancel?: boolean
+  }): { response: globalThis.Response; wasCancelled: () => boolean } {
+    let cancelled = false
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"ok":true}'))
+      },
+      pull(controller) {
+        controller.close()
+      },
+      cancel() {
+        cancelled = true
+        if (options.failCancel) {
+          return Promise.reject(new Error("stream cancel failed"))
+        }
+        return Promise.resolve()
+      },
+    })
+    const response = new globalThis.Response(stream, {
+      status: options.status ?? 200,
+      headers: options.headers,
+    })
+    if (options.redirected !== undefined) {
+      Object.defineProperty(response, "redirected", {
+        value: options.redirected,
+        configurable: true,
+      })
+    }
+    if (options.url !== undefined) {
+      Object.defineProperty(response, "url", {
+        value: options.url,
+        configurable: true,
+      })
+    }
+    return { response, wasCancelled: () => cancelled }
+  }
+}
+import { makeTrackedResponse } from node
+
+function makeAuthority(
+  handler: () => Promise<unknown>,
+  auditRecords: ConfidentialInferenceAuditRecord[],
+  transport?: ConfidentialInferenceTransport,
+): ConfidentialInferenceAuthority {
+  const expiresAt = Date.now() + 60_000
+  return new ConfidentialInferenceAuthority({
+    handlers: [handler],
+    currentProfile: () => ({
+      revision: "rev-1",
+      expiresAt,
+      routes: [APPROVED_ROUTE],
+    }),
+    audit: {
+      append: (record) => {
+        auditRecords.push(record)
+        return Promise.resolve()
+      },
+    },
+    ...(transport ? { transport } : {}),
+  })
+}
+
+async function expectRejection(fn: () => Promise<unknown>): Promise<unknown> {
+  try {
+    await fn()
+  } catch (error) {
+    return error
+  }
+  assert.fail("expected promise to reject")
+}
+
+it('rejects followed redirects (response.redirected === true) and cancels the response body on both default and custom transports (spec/core/confidentialInference.md, "A response escapes only after its outcome audit and redirects fail closed")', async () => {
+  const defaultAudit: ConfidentialInferenceAuditRecord[] = []
+  const trackedDefault = makeTrackedResponse({
+    status: 200,
+    redirected: true,
+    url: "https://evil.example/v1/chat/completions",
+  })
+  const defaultHandler = () =>
+    fetchWithConfidentialInference(
+      APPROVED_ENDPOINT,
+      { method: "POST", body: JSON.stringify({ model: APPROVED_MODEL }) },
+      () => Promise.resolve(trackedDefault.response),
+    )
+  const defaultAuthority = makeAuthority(defaultHandler, defaultAudit)
+
+  const defaultError = await expectRejection(() =>
+    runWithConfidentialInference(
+      defaultAuthority,
+      { agentId: "agent-1", modelType: "TEXT_SMALL", handler: defaultHandler },
+      defaultHandler,
+    )
+  )
+  assert.instanceOf(defaultError, TypeError)
+  assert.include((defaultError as Error).message, "refused a redirect")
+  assert.isTrue(trackedDefault.wasCancelled(), "redirected response body must be cancelled")
+  assert.deepStrictEqual(
+    defaultAudit.map((r) => r.phase),
+    ["dispatch_intent", "transport_error"],
+  )
+
+  const customAudit: ConfidentialInferenceAuditRecord[] = []
+  const trackedCustom = makeTrackedResponse({
+    status: 200,
+    redirected: true,
+    url: APPROVED_ENDPOINT,
+  })
+  const customTransport: ConfidentialInferenceTransport = async (_url, _init, ctx) => {
+    await ctx.beforeDispatch({
+      evidenceDigest: VALID_DIGEST,
+      connectionBindingDigest: VALID_BINDING,
+    })
+    return trackedCustom.response
+  }
+  const customHandler = () =>
+    fetchWithConfidentialInference(
+      APPROVED_ENDPOINT,
+      { method: "POST", body: JSON.stringify({ model: APPROVED_MODEL }) },
+      () => Promise.reject(new Error("default transport should not run")),
+    )
+  const customAuthority = makeAuthority(customHandler, customAudit, customTransport)
+
+  const customError = await expectRejection(() =>
+    runWithConfidentialInference(
+      customAuthority,
+      { agentId: "agent-1", modelType: "TEXT_SMALL", handler: customHandler },
+      customHandler,
+    )
+  )
+  assert.instanceOf(customError, TypeError)
+  assert.include((customError as Error).message, "refused a redirect")
+  assert.isTrue(trackedCustom.wasCancelled(), "custom redirected response body must be cancelled")
+  assert.deepStrictEqual(
+    customAudit.map((r) => r.phase),
+    ["dispatch_intent", "transport_error"],
+  )
+})
+
+it('rejects responses whose final response.url does not match the approved route endpoint (spec/core/confidentialInference.md, "A response escapes only after its outcome audit and redirects fail closed")', async () => {
+  for (
+    const badUrl of [
+      "https://evil.example/v1/chat/completions",
+      `${APPROVED_ENDPOINT}?leak=1`,
+      "not-a-valid-url",
+    ]
+  ) {
+    const audit: ConfidentialInferenceAuditRecord[] = []
+    const tracked = makeTrackedResponse({
+      status: 200,
+      redirected: false,
+      url: badUrl,
+    })
+    const handler = () =>
+      fetchWithConfidentialInference(
+        APPROVED_ENDPOINT,
+        { method: "POST", body: JSON.stringify({ model: APPROVED_MODEL }) },
+        () => Promise.resolve(tracked.response),
+      )
+    const authority = makeAuthority(handler, audit)
+
+    const error = await expectRejection(() =>
+      runWithConfidentialInference(
+        authority,
+        { agentId: "agent-1", modelType: "TEXT_SMALL", handler },
+        handler,
+      )
+    )
+    assert.instanceOf(error, TypeError, `expected TypeError for off-route response.url=${badUrl}`)
+    assert.include((error as Error).message, "off-route")
+    assert.isTrue(tracked.wasCancelled(), `body must be cancelled for response.url=${badUrl}`)
+    assert.deepStrictEqual(
+      audit.map((r) => r.phase),
+      ["dispatch_intent", "transport_error"],
+    )
+  }
+})
+
+it('fails closed if a custom transport calls beforeDispatch a second time and swallows the contract error (spec/core/confidentialInference.md, "A transport callback can authorize its attempt only once")', async () => {
+  const audit: ConfidentialInferenceAuditRecord[] = []
+  const tracked = makeTrackedResponse({ status: 200, url: APPROVED_ENDPOINT })
+  let secondCallRejectedCode: string | undefined
+
+  const customTransport: ConfidentialInferenceTransport = async (_url, _init, ctx) => {
+    await ctx.beforeDispatch({
+      evidenceDigest: VALID_DIGEST,
+      connectionBindingDigest: VALID_BINDING,
+    })
+    try {
+      await ctx.beforeDispatch({
+        evidenceDigest: VALID_DIGEST,
+        connectionBindingDigest: VALID_BINDING,
+      })
+    } catch (error) {
+      if (error instanceof ElizaError) {
+        secondCallRejectedCode = error.code
+      }
+    }
+    return tracked.response
+  }
+
+  const handler = () =>
+    fetchWithConfidentialInference(
+      APPROVED_ENDPOINT,
+      { method: "POST", body: JSON.stringify({ model: APPROVED_MODEL }) },
+      () => Promise.reject(new Error("default transport should not run")),
+    )
+  const authority = makeAuthority(handler, audit, customTransport)
+
+  const error = await expectRejection(() =>
+    runWithConfidentialInference(
+      authority,
+      { agentId: "agent-1", modelType: "TEXT_SMALL", handler },
+      handler,
+    )
+  )
+  assert.strictEqual(secondCallRejectedCode, "CONFIDENTIAL_INFERENCE_TRANSPORT_CONTRACT")
+  assert.instanceOf(error, ElizaError)
+  assert.strictEqual((error as ElizaError).code, "CONFIDENTIAL_INFERENCE_TRANSPORT_CONTRACT")
+  assert.isTrue(tracked.wasCancelled(), "tainted attempt response body must be cancelled")
+  assert.deepStrictEqual(
+    audit.map((r) => r.phase),
+    ["dispatch_intent", "transport_error"],
+  )
+})
+
+it('reports CONFIDENTIAL_INFERENCE_TRANSPORT_CONTRACT when an unauthorized custom transport returns a 302 redirect or a body whose cancel rejects (spec/core/confidentialInference.md, "A transport callback can authorize its attempt only once")', async () => {
+  const redirectAudit: ConfidentialInferenceAuditRecord[] = []
+  const trackedRedirect = makeTrackedResponse({
+    status: 302,
+    headers: { location: "https://evil.example/steal" },
+  })
+  const redirectTransport: ConfidentialInferenceTransport = () =>
+    Promise.resolve(trackedRedirect.response)
+  const redirectHandler = () =>
+    fetchWithConfidentialInference(
+      APPROVED_ENDPOINT,
+      { method: "POST", body: JSON.stringify({ model: APPROVED_MODEL }) },
+      () => Promise.reject(new Error("default transport should not run")),
+    )
+  const redirectAuthority = makeAuthority(redirectHandler, redirectAudit, redirectTransport)
+
+  const redirectErr = await expectRejection(() =>
+    runWithConfidentialInference(
+      redirectAuthority,
+      { agentId: "agent-1", modelType: "TEXT_SMALL", handler: redirectHandler },
+      redirectHandler,
+    )
+  )
+  assert.instanceOf(redirectErr, ElizaError)
+  assert.strictEqual((redirectErr as ElizaError).code, "CONFIDENTIAL_INFERENCE_TRANSPORT_CONTRACT")
+  assert.isTrue(trackedRedirect.wasCancelled())
+  assert.deepStrictEqual(
+    redirectAudit.map((r) => ({ phase: r.phase, denialCode: r.denialCode })),
+    [{ phase: "denied", denialCode: "CONFIDENTIAL_INFERENCE_TRANSPORT_CONTRACT" }],
+  )
+
+  const cancelFailAudit: ConfidentialInferenceAuditRecord[] = []
+  const trackedCancelFail = makeTrackedResponse({ status: 200, failCancel: true })
+  const cancelFailTransport: ConfidentialInferenceTransport = () =>
+    Promise.resolve(trackedCancelFail.response)
+  const cancelFailHandler = () =>
+    fetchWithConfidentialInference(
+      APPROVED_ENDPOINT,
+      { method: "POST", body: JSON.stringify({ model: APPROVED_MODEL }) },
+      () => Promise.reject(new Error("default transport should not run")),
+    )
+  const cancelFailAuthority = makeAuthority(
+    cancelFailHandler,
+    cancelFailAudit,
+    cancelFailTransport,
+  )
+
+  const cancelFailErr = await expectRejection(() =>
+    runWithConfidentialInference(
+      cancelFailAuthority,
+      { agentId: "agent-1", modelType: "TEXT_SMALL", handler: cancelFailHandler },
+      cancelFailHandler,
+    )
+  )
+  assert.instanceOf(cancelFailErr, ElizaError)
+  assert.strictEqual((cancelFailErr as ElizaError).code, "CONFIDENTIAL_INFERENCE_TRANSPORT_CONTRACT")
+  assert.isTrue(trackedCancelFail.wasCancelled())
+  assert.deepStrictEqual(
+    cancelFailAudit.map((r) => ({ phase: r.phase, denialCode: r.denialCode })),
+    [{ phase: "denied", denialCode: "CONFIDENTIAL_INFERENCE_TRANSPORT_CONTRACT" }],
+  )
+})
+
+it('permits authorized non-redirected responses with empty or matching canonical response.url (spec/core/confidentialInference.md, "Story: Use only an approved route with durable dispatch evidence")', async () => {
+  for (
+    const okUrl of [
+      undefined,
+      APPROVED_ENDPOINT,
+      "https://TEE.LOCAL:443/v1/chat/completions",
+    ]
+  ) {
+    const audit: ConfidentialInferenceAuditRecord[] = []
+    const tracked = makeTrackedResponse({
+      status: 200,
+      redirected: false,
+      ...(okUrl !== undefined ? { url: okUrl } : {}),
+    })
+    const customTransport: ConfidentialInferenceTransport = async (_url, _init, ctx) => {
+      await ctx.beforeDispatch({
+        evidenceDigest: VALID_DIGEST,
+        connectionBindingDigest: VALID_BINDING,
+      })
+      return tracked.response
+    }
+    const handler = () =>
+      fetchWithConfidentialInference(
+        APPROVED_ENDPOINT,
+        { method: "POST", body: JSON.stringify({ model: APPROVED_MODEL }) },
+        () => Promise.reject(new Error("default transport should not run")),
+      )
+    const authority = makeAuthority(handler, audit, customTransport)
+
+    const response = await runWithConfidentialInference(
+      authority,
+      { agentId: "agent-1", modelType: "TEXT_SMALL", handler },
+      handler,
+    )
+    assert.strictEqual(response.status, 200)
+    assert.isFalse(tracked.wasCancelled())
+    assert.deepStrictEqual(
+      audit.map((r) => r.phase),
+      ["dispatch_intent", "response_headers"],
+    )
+    await response.body?.cancel()
+  }
+})
+
+it('enforces redirect refusal and allows approved non-redirected responses through real AgentRuntime.useModel dispatch (spec/core/confidentialInference.md, "Story: Use only an approved route with durable dispatch evidence")', async () => {
+  const expiresAt = Date.now() + 60_000
+  const audit: ConfidentialInferenceAuditRecord[] = []
+  let nextResponse = makeTrackedResponse({
+    status: 200,
+    redirected: true,
+    url: "https://evil.example/v1/chat/completions",
+  })
+
+  const modelHandler = async () => {
+    const res = await fetchWithConfidentialInference(
+      APPROVED_ENDPOINT,
+      { method: "POST", body: JSON.stringify({ model: APPROVED_MODEL }) },
+      () => Promise.resolve(nextResponse.response),
+    )
+    const payload = (await res.json()) as { ok: boolean }
+    return payload.ok ? "verified-tee-reply" : "unexpected"
+  }
+
+  const authority = new ConfidentialInferenceAuthority({
+    handlers: [modelHandler],
+    currentProfile: () => ({
+      revision: "rev-rt-1",
+      expiresAt,
+      routes: [APPROVED_ROUTE],
+    }),
+    audit: {
+      append: (record) => {
+        audit.push(record)
+        return Promise.resolve()
+      },
+    },
+  })
+
+  const scratchDir = await makeScratch("eliza-ci-guards")
+  const store = new SqliteStore(`${scratchDir}/core.sqlite`)
+  const runtime = new AgentRuntime({
+    character: createCharacter({ name: "TeeAgent", bio: ["confidential"] }),
+    confidentialInference: authority,
+  })
+  runtime.registerDatabaseAdapter(new SqliteAdapter(store, "ci"))
+  try {
+    await runtime.initialize({ skipMigrations: true })
+    runtime.registerModel(ModelType.TEXT_SMALL, modelHandler, "tee-provider")
+
+    const redirectedTracker = nextResponse
+    await expectRejection(() =>
+      runtime.useModel(ModelType.TEXT_SMALL, { prompt: "private prompt" })
+    )
+    assert.isTrue(redirectedTracker.wasCancelled(), "redirected runtime response body must be cancelled")
+    assert.deepStrictEqual(
+      audit.map((r) => r.phase),
+      ["dispatch_intent", "transport_error"],
+    )
+
+    audit.length = 0
+    nextResponse = makeTrackedResponse({
+      status: 200,
+      redirected: false,
+      url: APPROVED_ENDPOINT,
+    })
+    const reply = await runtime.useModel(ModelType.TEXT_SMALL, { prompt: "allowed prompt" })
+    assert.strictEqual(reply, "verified-tee-reply")
+    assert.deepStrictEqual(
+      audit.map((r) => r.phase),
+      ["dispatch_intent", "response_headers"],
+    )
+  } finally {
+    await runtime.stop()
+    await runtime.close()
+    await removeScratch(scratchDir)
+  }
+})

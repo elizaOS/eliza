@@ -240,6 +240,29 @@ interface Attempt {
   record: ConfidentialInferenceAuditRecord
   authorized: boolean
   callbackEntered: boolean
+  contractViolated: boolean
+}
+
+effect function cancelResponseBody(response: unknown) {
+  if (!response || typeof response !== "object" || !("body" in response)) return
+  const body = (response as { body?: { cancel?: () => Promise<void> } | null }).body
+  const cancel = body?.cancel
+  if (body && typeof cancel === "function") {
+    foreign(() => cancel.call(body)) catch () => undefined
+  }
+}
+
+function responseUrlMatchesEndpoint(
+  responseUrl: unknown,
+  endpoint: URL,
+): boolean {
+  if (responseUrl === undefined || responseUrl === "") return true
+  if (typeof responseUrl !== "string") return false
+  try {
+    return new URL(responseUrl).href === endpoint.href
+  } catch {
+    return false
+  }
 }
 
 effect function denyAttempt(attempt: Attempt, code: string) {
@@ -263,7 +286,8 @@ effect function authorizeDispatch(
   attempt: Attempt,
   evidence?: ConfidentialInferenceTransportEvidence,
 ) {
-  if (attempt.callbackEntered) {
+  if (attempt.callbackEntered || attempt.contractViolated) {
+    attempt.contractViolated = true
     throw rejection("CONFIDENTIAL_INFERENCE_TRANSPORT_CONTRACT")
   }
   attempt.callbackEntered = true
@@ -286,6 +310,9 @@ effect function authorizeDispatch(
     )
   }
   try requireCurrentPolicy(attempt)
+  if (attempt.contractViolated) {
+    return try denyAttempt(attempt, "CONFIDENTIAL_INFERENCE_TRANSPORT_CONTRACT")
+  }
   attempt.record = {
     ...attempt.record,
     timestamp: Date.now(),
@@ -295,6 +322,9 @@ effect function authorizeDispatch(
   }
   try recordAudit(authority, attempt.record, false)
   try requireCurrentPolicy(attempt)
+  if (attempt.contractViolated) {
+    return try denyAttempt(attempt, "CONFIDENTIAL_INFERENCE_TRANSPORT_CONTRACT")
+  }
   attempt.authorized = true
 }
 
@@ -319,19 +349,31 @@ effect function transmit(
     try authorizeDispatch(attempt)
     response = try foreign(() => transport(endpoint.href, request))
   }
-  if (
-    response.type === "opaqueredirect"
-    || (response.status >= 300 && response.status < 400)
-  ) {
-    foreign(() => response.body?.cancel()) catch () => undefined
-    throw new RedirectRefused({
-      message: `Confidential inference refused a redirect (HTTP ${response.status})`,
-    })
-  }
   if (!attempt.authorized) {
-    const body = response.body
-    if (body) try foreign(() => body.cancel())
+    attempt.contractViolated = true
+    try cancelResponseBody(response)
     return try denyAttempt(attempt, "CONFIDENTIAL_INFERENCE_TRANSPORT_CONTRACT")
+  }
+  if (
+    attempt.contractViolated
+    || !response
+    || typeof response !== "object"
+    || !Number.isInteger(response.status)
+  ) {
+    try cancelResponseBody(response)
+    throw rejection("CONFIDENTIAL_INFERENCE_TRANSPORT_CONTRACT")
+  }
+  const isRedirect = response.type === "opaqueredirect"
+    || response.redirected === true
+    || (response.status >= 300 && response.status < 400)
+  const urlMatches = responseUrlMatchesEndpoint(response.url, endpoint)
+  if (isRedirect || !urlMatches) {
+    try cancelResponseBody(response)
+    throw new RedirectRefused({
+      message: isRedirect
+        ? `Confidential inference refused a redirect (HTTP ${response.status})`
+        : `Confidential inference refused an off-route response URL (HTTP ${response.status})`,
+    })
   }
   return response
 }
@@ -399,6 +441,7 @@ effect function fetchWithConfidentialInference(
     },
     authorized: false,
     callbackEntered: false,
+    contractViolated: false,
   }
   const response = transmit(attempt, endpoint, request, transport) catch effect (failure) => {
     if (!attempt.authorized) {
