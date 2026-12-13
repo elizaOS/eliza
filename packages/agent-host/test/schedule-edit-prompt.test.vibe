@@ -1,0 +1,11 @@
+// spec/agent/schedule/scheduledTasks.md, "Each verb does only what it names, and only to a row it applies to"
+import { assert, it } from "@effect/vitest"
+import { editProblem } from "../src/schedule/scheduled-tasks.vibe"
+
+it.effect("an edit naming no prompt or no change is refused (spec/agent/schedule/scheduledTasks.md, 'Each verb does only what it names, and only to a row it applies to')", () =>
+  effect {
+    assert.notStrictEqual(editProblem({ promptInstructions: "   " } as never), undefined)
+    assert.notStrictEqual(editProblem({} as never), undefined)
+    assert.strictEqual(editProblem({ promptInstructions: "Drink water" } as never), undefined)
+    assert.strictEqual(editProblem({ trigger: { kind: "manual" } } as never), undefined)
+  })

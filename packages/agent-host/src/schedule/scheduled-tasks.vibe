@@ -116,6 +116,12 @@ function nextDue(trigger: TaskTrigger, after: number): Due {
   }
 }
 
+export function editProblem(edit: TaskEdit): string | undefined {
+  if (edit.promptInstructions !== undefined && edit.promptInstructions.trim() === "") return "The edit names no prompt"
+  if (edit.promptInstructions === undefined && edit.trigger === undefined) return "The edit names no change"
+  return edit.trigger === undefined ? undefined : usable(edit.trigger)
+}
+
 function editVerb(edit: TaskEdit): Verb {
   const body = JSON.stringify({ promptInstructions: edit.promptInstructions, trigger: edit.trigger })
   return edit.trigger === undefined ? { tag: "EditInstructions", body } : { tag: "EditTrigger", body }
@@ -271,7 +277,7 @@ export function scheduledTaskService(host: ScheduledTaskHost) {
     const now = try Clock.currentTimeMillis
     const edit = request.kind === "edit" ? request.edit : undefined
     const verb = verbOf(request)
-    if (edit?.trigger !== undefined && usable(edit.trigger) !== undefined) return { kind: "refused", reason: "Malformed" } satisfies VerbResult
+    if (edit !== undefined && editProblem(edit) !== undefined) return { kind: "refused", reason: "Malformed" } satisfies VerbResult
     const following = edit?.trigger !== undefined ? firstDue(edit.trigger, now) : nextDue(row.details.trigger, dueInstant(task.due))
     const reply = verbReply(task, seen, key, verb, now, following)
     switch (reply.tag) {
