@@ -6,6 +6,8 @@ it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(exactNumbers({ last: 10, numbers: [["a", 1], ["a", 2]] }), undefined)
     assert.strictEqual(exactNumbers({ last: 10, numbers: [["a", 1], ["b", 1]] }), undefined)
-    assert.ok(exactNumbers({ last: 10, numbers: [["a", 1], ["b", 2]] }) !== undefined)
+    assert.strictEqual(exactNumbers({ last: 10, numbers: [[" ", 1]] }), undefined)
+    assert.strictEqual(exactNumbers({ last: 10, numbers: [["a", 1]], seen: [["a", 1], ["a", 2]] }), undefined)
+    assert.ok(exactNumbers({ last: 10, numbers: [["a", 1], ["b", 2]], seen: [["a", 1]] }) !== undefined)
   })
 })
