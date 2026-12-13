@@ -1,0 +1,23 @@
+// spec/health/index.md, "An inactivity signal does not count as active use"
+import { assert, it } from "@effect/vitest"
+import { createMemoryHealthCache, runtimeHealthStore } from "../src/index.vibe"
+
+it.effect("screen events differing only by process or platform are not deduplicated away", () => effect {
+  const ownerId = "owner-1"
+  const store = try runtimeHealthStore(createMemoryHealthCache())
+  const base = { subjectId: ownerId, sourceId: "windows:pc", fromMs: 1000, untilMs: 2000, platform: "windows", foreground: true }
+  const added = try store.addScreenEvents(ownerId, [
+    { ...base, processName: "LockApp.exe" },
+    { ...base, processName: "Code.exe" },
+    { ...base, processName: "Code.exe" },
+    { ...base, platform: "macos", processName: "Code.exe" },
+  ])
+  const delimiterAdded = try store.addScreenEvents(ownerId, [
+    { ...base, fromMs: 3000, untilMs: 4000, appId: "a|b", bundleId: "c" },
+    { ...base, fromMs: 3000, untilMs: 4000, appId: "a", bundleId: "b|c" },
+  ])
+  try Effect.try(() => {
+    assert.strictEqual(added, 3)
+    assert.strictEqual(delimiterAdded, 2)
+  })
+})
