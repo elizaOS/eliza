@@ -299,7 +299,7 @@ export class VisionService extends Service {
     this.#captureProvider = options.captureProvider ?? captureNative
     this.#resourceProbe = options.resourceProbe ?? (() => ({ memoryCritical: false, modelAvailable: true }))
     this.#subjectDetector = options.subjectDetector
-    this.#concurrencyLimit = options.concurrencyLimit ?? 2
+    this.#concurrencyLimit = options.concurrencyLimit !== undefined && Number.isSafeInteger(options.concurrencyLimit) && options.concurrencyLimit > 0 ? options.concurrencyLimit : 2
     this.#screenAvailableOverride = options.screenAvailable
     if (runtime !== undefined) activeVisionServices.set(runtime, this)
   }

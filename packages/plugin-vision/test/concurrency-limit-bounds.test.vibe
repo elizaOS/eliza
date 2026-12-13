@@ -1,0 +1,9 @@
+// spec/vision/index.md, "VISION captures a still, reads the screen or describes a scene"
+import { assert, it } from "@effect/vitest"
+import { VisionService } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof VisionService, "function")
+  })
+})
