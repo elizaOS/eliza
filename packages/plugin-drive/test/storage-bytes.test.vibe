@@ -1,0 +1,12 @@
+// spec/drive/index.md, "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval"
+import { assert, it } from "@effect/vitest"
+import { formatStorageBytes } from "../src/agent/safety.vibe"
+
+it.effect("no storage size is reported for bytes that cannot exist", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(formatStorageBytes(Number.NaN), "unknown size")
+    assert.strictEqual(formatStorageBytes(-5), "unknown size")
+    assert.strictEqual(formatStorageBytes(1.5), "unknown size")
+    assert.strictEqual(formatStorageBytes(2048), "2.0 KB")
+  })
+})
