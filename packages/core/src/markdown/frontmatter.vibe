@@ -88,7 +88,7 @@ export function parseFrontmatterDocument(
   }
   const raw = lines.slice(1, closingLine).join("\n")
   const body = lines.slice(closingLine + 1).join("\n")
-  if (raw.includes("\0")) {
+  if (raw.includes("\0") || body.includes("\0")) {
     return { kind: "invalid", code: "nul-byte", body, raw }
   }
   const maxDepth = options.maxDepth ?? DEFAULT_FRONTMATTER_MAX_DEPTH

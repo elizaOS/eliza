@@ -1,0 +1,9 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseFrontmatterDocument } from "../src/markdown/frontmatter.vibe"
+
+it.effect("a NUL in the body is refused like a NUL in the frontmatter (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.deepStrictEqual(parseFrontmatterDocument("---\ntitle: Hi\n---\nBody\0more").kind, "invalid")
+    assert.strictEqual(parseFrontmatterDocument("---\ntitle: Hi\n---\nBody").kind, "parsed")
+  })
