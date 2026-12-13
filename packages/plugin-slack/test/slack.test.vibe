@@ -1520,3 +1520,23 @@ describe('Slack security hardening for webhooks and inbound file downloads (spec
     assert.strictEqual(try failureCode("https://files.slack.com/files-pri/T1-F1/report.png", "oversized", 16), "SLACK_FILE_TOO_LARGE")
   })
 })
+
+describe("Slack sign-in configuration (spec/slack/accounts.md, \"Story: Connect my Slack account in each of my workspaces\")", () => {
+  it.live("reads a blank-rendering SLACK_CLIENT_ID as unconfigured (spec/slack/accounts.md, \"Story: Connect my Slack account in each of my workspaces\")", () => scoped(effect {
+    // A client id made only of blank-rendering characters names no
+    // client: sign-in must report itself unconfigured instead of
+    // starting an OAuth flow with a blank client_id.
+    const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
+    const host = try promise(() => hostFor(slack))
+    const { plugin } = try slackModuleWith({ api: slack.api, authorize: slack.authorize })(host.context)
+    try promise(() => Promise.resolve(plugin.init?.({}, host.runtime)))
+    const served = try acquireRelease(promise(() => serve(plugin.routes ?? [])), (started) => sync(() => started.close()))
+    const agent = slackAgent({ base: served.base }, FetchHttpClient.layer)
+    try promise(async () => {
+      for (const blank of ["\u200b", "\u2800", "\u1160", "\uFFA0"]) {
+        host.runtime.setSetting("SLACK_CLIENT_ID", blank)
+        assert.equal(await refused(agent.startSignIn()), "SLACK_SIGN_IN_UNCONFIGURED")
+      }
+    })
+  }))
+})
