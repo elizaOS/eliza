@@ -38,8 +38,15 @@ const clientIdOf = Schema.decodeUnknownOption(ClientId)
 
 const failure = (status: number, error: string) => ({ status, body: { error } })
 
+export function viewClientId(header: string | undefined, sent: string | undefined): string | undefined {
+  const fromHeader = Option.getOrUndefined(clientIdOf(header))
+  const fromBody = Option.getOrUndefined(clientIdOf(sent))
+  if (fromHeader !== undefined && fromBody !== undefined && fromHeader !== fromBody) return undefined
+  return fromHeader ?? fromBody
+}
+
 function clientOf(input: RouteInput, sent: { readonly clientId?: string }): string | undefined {
-  return Option.getOrUndefined(clientIdOf(input.headers.get("x-elizaos-client-id") ?? sent.clientId))
+  return viewClientId(input.headers.get("x-elizaos-client-id") ?? undefined, sent.clientId)
 }
 
 function bindingOf(input: RouteInput, sent: typeof BindingBody.Type): ViewBinding | undefined {

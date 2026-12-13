@@ -1,0 +1,10 @@
+// spec/agent/views.md, "A claim names its request's exact binding and succeeds once"
+import { assert, it } from "@effect/vitest"
+import { viewClientId } from "../src/views/routes.vibe"
+
+it("a header and body naming different clients bind nothing and agreeing names stand (spec/agent/views.md, 'A claim names its request's exact binding and succeeds once')", () => {
+    assert.strictEqual(viewClientId("client-a", "client-a"), "client-a")
+    assert.strictEqual(viewClientId("client-a", undefined), "client-a")
+    assert.strictEqual(viewClientId(undefined, "client-b"), "client-b")
+    assert.strictEqual(viewClientId("client-a", "client-b"), undefined)
+})
