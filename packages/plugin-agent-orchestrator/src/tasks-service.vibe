@@ -654,6 +654,7 @@ export class OrchestratorTaskService extends Service {
     readonly diffExcerpt: string
     readonly testSummary: string
     readonly env?: Readonly<Record<string, string | undefined>>
+    readonly evidenceCurrent?: (passing: boolean) => boolean!!
   }): { readonly task: OrchestratorTaskDocument; readonly verdict: IndependentVerifierVerdict }!TaskLifecycleError {
     const doc = this.store.getDocument(taskId)
     if (!doc) throw new TaskLifecycleError({ taskId, code: "TASK_NOT_FOUND", reason: `Task ${taskId} not found.` })
@@ -674,9 +675,12 @@ export class OrchestratorTaskService extends Service {
     }) catch effect (failure) => {
       throw new TaskLifecycleError({ taskId, code: "EVALUATION_FAILED", reason: `Independent verification could not run; the task stays validating: ${failure.reason}` })
     }
+    const current = input.evidenceCurrent && this.getLifecycleState(taskId) === doc.task.lifecycle
+      ? try input.evidenceCurrent(verdict.passed) : true
     if (this.getLifecycleState(taskId) !== doc.task.lifecycle) {
       throw new TaskLifecycleError({ taskId, code: "STALE_VALIDATION", reason: "Task changed while the evaluator was working." })
     }
+    if (!current) throw new TaskLifecycleError({ taskId, code: "STALE_EVIDENCE", reason: "The session or workspace changed during verification. No verdict was recorded." })
     const generation = doc.task.lifecycle.generation
     const required = doc.task.acceptanceCriteria
     const evidence: Evidence = {

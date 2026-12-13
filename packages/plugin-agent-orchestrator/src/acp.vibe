@@ -969,16 +969,11 @@ export class AcpService extends Service {
       }
       throw failure
     }
+    const cancelled = (status: SessionStatus = "cancelled"): PromptResult => ({
+      sessionId, status, output: "", stopReason: "cancelled", durationMs: Date.now() - startedAt,
+    })
     const settled = this.store.get(sessionId)
-    if (!settled || isSessionTerminal(settled.status)) {
-      return {
-        sessionId,
-        status: settled?.status ?? "cancelled",
-        output: "",
-        stopReason: "cancelled",
-        durationMs: Date.now() - startedAt,
-      }
-    }
+    if (!settled || isSessionTerminal(settled.status)) return cancelled(settled?.status)
     const reviewed = result.changes && reviewDiff(result.changes)
     const changes = reviewed && !reviewed.findings.some((finding) => finding.severity === "critical") ? result.changes : undefined
     const safeOutput = redactCodingMemoryText(result.output)
@@ -1004,11 +999,13 @@ export class AcpService extends Service {
         }
       } else if (review && changes) {
         const note = review.sessionIds.length === 1
-          ? try this.verifyTaskChanges(review.sessionIds, changes)
+          ? try this.verifyTaskChanges(review, changes)
           : try this.verifyWave(review)
         if (note) output += `\n${note}`
       }
     }
+    const status = this.store.get(sessionId)?.status ?? "cancelled"
+    if (status !== "completed" && isSessionTerminal(status)) return cancelled(status)
     this.appendOutput(sessionId, output)
     this.emitSessionEvent(sessionId, "message", { text: output })
     if (completed) {
@@ -1067,10 +1064,10 @@ export class AcpService extends Service {
       try this.finishReviewSessions(review.sessionIds)
       return summary
     }
-    if (changes) return try this.verifyTaskChanges(review.sessionIds, changes)
+    if (changes) return try this.verifyTaskChanges(review, changes)
   }
 
-  private effect verifyTaskChanges(sessionIds: readonly string[], changes: WorkspaceChangeSet): (string | undefined)!! {
+  private effect verifyTaskChanges({ sessionIds, baseline }: NativeTaskReview, changes: WorkspaceChangeSet): (string | undefined)!! {
     const tasks = taskServiceForRuntime(this.runtime)
     const taskId = sessionIds[0] && this.store.get(sessionIds[0])?.taskId
     const task = taskId ? tasks?.getTask(taskId)?.task : undefined
@@ -1102,12 +1099,21 @@ export class AcpService extends Service {
     const criteria = reports.flatMap((report) => report.criteria)
     if (!task.acceptanceCriteria.every((criterion) => criteria.some((entry) => entry.criterion === criterion && entry.satisfied && entry.evidence?.trim()))) return
     const summary = cleanForChat(reports.map((report) => report.summary).join("\n"))
+    const members = sessionIds.map((id) => this.store.get(id))
+    const unchanged = () => members.every((member, index) => this.store.get(sessionIds[index]) === member)
     const validating = tasks.reportSessionCompletion(task.id, coordinator, summary) catch () => undefined
     if (!validating) return
     const validation = tasks.autoValidateTaskEffect(task.id, {
       changedFiles: changes.changedFiles,
       diffExcerpt: changes.diff,
       testSummary: JSON.stringify({ reportedTests: reports.flatMap((report) => report.tests), reportedEvidence: criteria }),
+      evidenceCurrent: effect (passing: boolean) => {
+        if (!unchanged()) return false
+        if (!passing) return true
+        const latest = captureWorkspaceChangeSet(changes.workdir, baseline) catch () => undefined
+        return unchanged() && latest?.branch === changes.branch && latest.diff === changes.diff
+          && latest.changedFiles.length === changes.changedFiles.length && latest.changedFiles.every((file, index) => file === changes.changedFiles[index])
+      },
     }) catch (failure) => ({ failure })
     let note: string | undefined
     let status: typeof task.status
@@ -1115,12 +1121,14 @@ export class AcpService extends Service {
       status = validation.task.task.status
     } else {
       const context = { sessionId: coordinator, taskId: task.id }
-      if (validation.failure.code !== "EVALUATION_FAILED") {
+      if (validation.failure.code !== "EVALUATION_FAILED" && validation.failure.code !== "STALE_EVIDENCE") {
         this.runtime?.reportError("AcpService.verify", validation.failure, context)
         return
       }
       if (tasks.getLifecycleState(task.id) !== validating.task.lifecycle) return
-      const summary = "Independent verification was unavailable. No verdict was recorded."
+      const summary = validation.failure.code === "STALE_EVIDENCE"
+        ? validation.failure.reason
+        : "Independent verification was unavailable. No verdict was recorded."
       const saved = tasks.transitionTask(task.id, { type: "failValidation" }, summary) catch (failure) => {
         this.runtime?.reportError("AcpService.verify", failure, context)
         return undefined

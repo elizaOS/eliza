@@ -937,6 +937,40 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
     const afterRetry = try tryPromise(() => codingSessionChangesProvider.get(launched, makeMessage("changes"), {} as State))
     assert.deepStrictEqual((afterRetry.data?.recentCodingChanges as { changedFiles: readonly string[] })?.changedFiles, ["one.ts"])
     assert.ok(afterRetry.text?.includes("+export const implemented = true"))
+    for (const change of ["cancel", "edit"]) {
+      const workdir = initTempGitRepo(makeTempDir("judging-", realPath(dir)))
+      const held = createDeferredPrompt()
+      const completedIds: string[] = []
+      const unsubscribe = resumed.onSessionEvent((id, event) => { if (event === "task_complete") completedIds.push(id) })
+      judge = async () => (await held.wait()).output
+      const running = try Effect.try(() => tasksAction.handler(launched, makeMessage("finish"), undefined, {
+        parameters: { action: "spawn_agent", task: "lane-one", workdir },
+      }))
+      try tryPromise(() => held.started)
+      const current = durable.listTasks().find((doc) => doc.task.boundWorkdir === workdir)
+      assert.ok(current && current.task.status === "validating")
+      const heldId = current.task.id
+      if (change === "cancel") {
+        const cancelled = try tryPromise(() => tasksAction.handler(launched, makeMessage("cancel"), undefined, { parameters: { action: "cancel", taskId: heldId } }))
+        assert.strictEqual(cancelled.success, true)
+      } else writeTempFile(workdir, "one.ts", "owner changed the file during verification")
+      try Effect.try(() => held.release({ output: validVerdict, stopReason: "end_turn" }))
+      const result = try tryPromise(() => running)
+      unsubscribe()
+      const after = durable.getTask(heldId)
+      assert.ok(after)
+      assert.deepStrictEqual([result.promptData?.taskStatus, after.task.status, after.decisions.length, after.task.metadata.acceptanceEvidence, after.sessions[0]?.status],
+        ["active", "active", 0, undefined, change === "cancel" ? "cancelled" : "ready"], change)
+      assert.deepStrictEqual([result.promptData?.stopReason, completedIds], change === "cancel" ? ["cancelled", []] : ["end_turn", [result.promptData?.sessionId]])
+      if (change === "edit") {
+        judge = async () => validVerdict
+        const retried = try tryPromise(() => tasksAction.handler(launched, makeMessage("verify again"), undefined, {
+          parameters: { action: "send", sessionId: String(result.promptData?.sessionId), input: "lane-one" },
+        }))
+        assert.strictEqual(retried.promptData?.taskStatus, "done")
+      }
+    }
+    judge = async () => validVerdict
     const shared = initTempGitRepo(makeTempDir("waves-", realPath(dir)))
     workspaceGit(shared, "config", "diff.noprefix", "true")
     writeTempFile(shared, "README.md", "owner change")
