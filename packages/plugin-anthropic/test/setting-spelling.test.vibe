@@ -1,0 +1,12 @@
+// spec/anthropic/index.md, "Reported usage carries the cache read and cache write tokens the provider reports"
+import { assert, it } from "@effect/vitest"
+import { getAuthMode, getRuntimeCacheControl, isStreamDisabledEnv } from "../src/config.vibe"
+
+it.effect("auth, cache, and stream settings are read past spelling", effect () => {
+  try Effect.try(() => {
+    const runtime = (settings: Record<string, string>) => ({ getSetting: (key: string) => settings[key] ?? null }) as never
+    assert.strictEqual(getAuthMode(runtime({ ANTHROPIC_AUTH_MODE: " oauth " })), "oauth")
+    assert.deepStrictEqual(getRuntimeCacheControl(runtime({ ANTHROPIC_PROMPT_CACHE_TTL: " 1h " })), { type: "ephemeral", ttl: "1h" })
+    assert.strictEqual(isStreamDisabledEnv(runtime({ ELIZA_ANTHROPIC_DISABLE_STREAM: " on " })), true)
+  })
+})

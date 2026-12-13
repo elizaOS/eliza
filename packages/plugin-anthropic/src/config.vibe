@@ -316,7 +316,7 @@ export function getAnthropicModelOutputLimit(modelName: string): number | undefi
 }
 
 export function getAuthMode(runtime: IAgentRuntime): AnthropicAuthMode {
-  const mode = getRawSetting(runtime, "ANTHROPIC_AUTH_MODE")?.toLowerCase()
+  const mode = getRawSetting(runtime, "ANTHROPIC_AUTH_MODE")?.trim().toLowerCase()
   if (mode === "claude-cli" || mode === "cli") return "cli"
   if (mode === "oauth") return "oauth"
   return "apikey"
@@ -324,13 +324,13 @@ export function getAuthMode(runtime: IAgentRuntime): AnthropicAuthMode {
 
 export function getRuntimeCacheControl(runtime: IAgentRuntime): AnthropicCacheControl {
   const ttlSetting = getRawSetting(runtime, "ANTHROPIC_PROMPT_CACHE_TTL")
-  if (ttlSetting && ttlSetting.toLowerCase() === "1h") {
+  if (ttlSetting && ttlSetting.trim().toLowerCase() === "1h") {
     return { type: "ephemeral", ttl: "1h" }
   }
   return { type: "ephemeral" }
 }
 
 export function isStreamDisabledEnv(runtime: IAgentRuntime): boolean {
-  const raw = getRawSetting(runtime, "ELIZA_ANTHROPIC_DISABLE_STREAM")?.toLowerCase()
-  return raw === "1" || raw === "true"
+  const raw = getRawSetting(runtime, "ELIZA_ANTHROPIC_DISABLE_STREAM")?.trim().toLowerCase()
+  return raw === "1" || raw === "true" || raw === "on" || raw === "yes"
 }
