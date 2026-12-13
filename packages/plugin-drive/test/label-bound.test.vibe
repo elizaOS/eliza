@@ -4,7 +4,10 @@ import { sanitizeDriveLabel } from "../src/agent/safety.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(sanitizeDriveLabel("abcdef", 0), "abcdef")
+    assert.strictEqual(sanitizeDriveLabel("abcdef", 0), "")
+    assert.strictEqual(sanitizeDriveLabel("abcdef", -3), "")
+    assert.strictEqual(sanitizeDriveLabel("abcdef", 1), "…")
+    assert.strictEqual(sanitizeDriveLabel("abcdef", Number.NaN), "abcdef")
     assert.strictEqual(sanitizeDriveLabel("abcdef", 4), "abc…")
   })
 })
