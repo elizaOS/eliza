@@ -1,0 +1,10 @@
+// spec/os/android/bridge.md, "Story: Admit a bridge call only with current evidence"
+import { assert, it } from "@effect/vitest"
+import { isUnimplemented } from "../src/bridges/bridge.vibe"
+
+it("a cased padded unimplemented code reads as the plugin being absent (spec/os/android/bridge.md, 'Story: Admit a bridge call only with current evidence')", () => {
+    assert.isTrue(isUnimplemented({ code: " unimplemented " }))
+    assert.isTrue(isUnimplemented({ code: "UNIMPLEMENTED" }))
+    assert.isFalse(isUnimplemented({ code: "denied" }))
+    assert.isFalse(isUnimplemented(undefined))
+})

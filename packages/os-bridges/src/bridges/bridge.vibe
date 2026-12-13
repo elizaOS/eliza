@@ -29,6 +29,10 @@ export function rejectionCode(cause: unknown): string | undefined {
   return typeof code === "string" ? code : undefined
 }
 
+export function isUnimplemented(cause: unknown): boolean {
+  return rejectionCode(cause)?.trim().toUpperCase() === UNIMPLEMENTED
+}
+
 function rejectionReason(cause: unknown): string {
   const reason = typeof cause === "object" && cause !== null && "message" in cause ? cause.message : cause
   return typeof reason === "string" ? reason : ""
@@ -37,7 +41,7 @@ function rejectionReason(cause: unknown): string {
 export effect function nativeCall(plugin: string, method: string, call: () => Promise<unknown>): unknown!(BridgeUnavailable | NativeRejection) {
   return try tryPromise({
     try: () => call(),
-    catch: (cause) => rejectionCode(cause) === UNIMPLEMENTED
+    catch: (cause) => isUnimplemented(cause)
       ? new BridgeUnavailable({ plugin, method })
       : new NativeRejection({ plugin, method, code: rejectionCode(cause), reason: rejectionReason(cause), cause }),
   })
