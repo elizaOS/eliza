@@ -1,0 +1,12 @@
+// spec/cloud/client.md, "Story: Use the cloud from the device as configured"
+import { assert, it } from "@effect/vitest"
+import { lookupPath } from "../src/client/routes.vibe"
+
+it.effect("a pathname without its leading slash does not drop its first segment (spec/cloud/client.md, 'Story: Use the cloud from the device as configured')", () =>
+  effect {
+    assert.strictEqual(lookupPath("Get", "/api/v1/models").tag, "Listed")
+    assert.notStrictEqual(lookupPath("Get", "api/v1/models").tag, "Listed")
+    assert.notStrictEqual(lookupPath("Get", "/api/v1/models/").tag, "Listed")
+    assert.notStrictEqual(lookupPath("Get", "/api//v1/models").tag, "Listed")
+    assert.notStrictEqual(lookupPath("Get", "/api/v1/models?x=1").tag, "Listed")
+  })
