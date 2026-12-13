@@ -1,0 +1,14 @@
+// spec/os/android/files/storage.md, "A row answers copied, moved or trashed only for an admitted row whose own write was acknowledged"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { filesClient } from "../src/bridges/files.vibe"
+
+it.effect("a ready rename with no path and a blank selection are refused (spec/os/android/files/storage.md, 'A row answers copied, moved or trashed only for an admitted row whose own write was acknowledged')", () =>
+  effect {
+    const clientOf = (placed: unknown, selected: unknown) => filesClient({ storageRename: async () => placed, storageSelect: async () => selected } as never)
+    const ok = try promise(() => clientOf({ status: "ready", path: "Docs/b.txt" }, { status: "selected", action: "files", selectionId: "s1", name: "b.txt", mimeType: "text/plain", canRename: true }).storageRename({ path: "Docs/a.txt", name: "b.txt" } as never))
+    assert.strictEqual(ok.path, "Docs/b.txt")
+    const noPath = try flip(tryPromise(() => clientOf({ status: "ready" }, {}).storageRename({ path: "Docs/a.txt", name: "b.txt" } as never)))
+    const blank = try flip(tryPromise(() => clientOf({}, { status: "selected", action: "files", selectionId: " ", name: "b.txt", mimeType: "text/plain", canRename: true }).storageSelect({ path: "Docs/b.txt" } as never)))
+    assert.deepStrictEqual([noPath.cause instanceof MalformedReply, blank.cause instanceof MalformedReply], [true, true])
+  })
