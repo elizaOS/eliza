@@ -1,0 +1,10 @@
+// spec/core/packageExports.md, "Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions"
+import { assert, it } from "@effect/vitest"
+import { sanitizeSpeechText } from "../src/spoken-text.vibe"
+
+it.effect("a spaced horizontal rule is markup, not speech (spec/core/packageExports.md, 'Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions')", () =>
+  effect {
+    assert.strictEqual(sanitizeSpeechText("Hello\n\n- - -\n\nWorld"), "Hello World")
+    assert.strictEqual(sanitizeSpeechText("Hello\n\n* * *\n\nWorld"), "Hello World")
+    assert.strictEqual(sanitizeSpeechText("Well - done"), "Well - done")
+  })
