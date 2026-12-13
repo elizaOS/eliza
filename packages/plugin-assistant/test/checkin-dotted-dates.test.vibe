@@ -1,0 +1,11 @@
+// spec/assistant/checkin.md, "A summary is stored only after the model returns text for the reported day"
+import { assert, it } from "@effect/vitest"
+import { judgeSummary } from "../src/checkin.vibe"
+
+it('Judge a dotted numeric date in a check-in summary like a slashed one (spec/assistant/checkin.md, text for the reported day)', () => {
+  assert.strictEqual(judgeSummary("Done on 2025.06.04.", "2025-06-05"), "WrongDaySummary")
+  assert.strictEqual(judgeSummary("Done on 04.06.2025.", "2025-06-05"), "WrongDaySummary")
+  assert.strictEqual(judgeSummary("Done on 05.06.2025.", "2025-06-05"), "WrongDaySummary")
+  assert.strictEqual(judgeSummary("Done on 2025.06.05.", "2025-06-05"), "ValidSummary")
+  assert.strictEqual(judgeSummary("Done on 13.06.2025.", "2025-06-13"), "ValidSummary")
+})
