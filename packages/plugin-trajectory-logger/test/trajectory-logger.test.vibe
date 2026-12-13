@@ -168,3 +168,16 @@ it.effect(`Read the latest completed run when a trajectory id is reused (spec/tr
     )
   })
 })
+
+it.effect(`Mark the handling phase errored when a turn fails before any record (spec/trajectoryLogger/index.md, "Story: Inspect the phases of an agent turn")`, effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+  service.startTrajectory("agent-1", { trajectoryId: "turn-empty-error", source: "chat" })
+  try tryPromise(() => service.endTrajectory("turn-empty-error", "error"))
+  try Effect.try(() => {
+    const inspection = service.inspectTrajectory("turn-empty-error")
+    assert.strictEqual(inspection?.status.handling, "PhaseErrored")
+    assert.strictEqual(inspection?.status.planning, "PhaseIdle")
+    assert.strictEqual(inspection?.status.acting, "PhaseIdle")
+    assert.strictEqual(inspection?.status.evaluating, "PhaseIdle")
+  })
+})
