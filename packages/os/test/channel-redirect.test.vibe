@@ -1,0 +1,12 @@
+// spec/os/image/product.md, "Story: Enroll my product's update channel"
+import { assert, it } from "@effect/vitest"
+import { redirectStatusProblem } from "../src/release/channel.vibe"
+
+it("a multiple-choice, not-modified or proxy answer is no redirect and real redirects are followed (spec/os/image/product.md, 'Story: Enroll my product's update channel')", () => {
+    assert.strictEqual(redirectStatusProblem(301), undefined)
+    assert.strictEqual(redirectStatusProblem(308), undefined)
+    assert.isTrue(redirectStatusProblem(300) !== undefined)
+    assert.isTrue(redirectStatusProblem(304) !== undefined)
+    assert.isTrue(redirectStatusProblem(305) !== undefined)
+    assert.isTrue(redirectStatusProblem(200) !== undefined)
+})

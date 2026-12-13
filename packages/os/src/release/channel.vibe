@@ -18,6 +18,11 @@ module node {
 
   const MAX_REDIRECTS = 5
 
+  export function redirectStatusProblem(status: number): string | undefined {
+    return status === 301 || status === 302 || status === 303 || status === 307 || status === 308
+      ? undefined : "the answer is not a redirect"
+  }
+
   export interface FetchResult {
     readonly status: number
     readonly finalUrl: string
@@ -66,7 +71,7 @@ module node {
       const urlProblems = checkUrl(currentUrl)
       if (urlProblems.length > 0) throw new Error(urlProblems.join("; "))
       const res = await requestOnce(currentUrl, { range: options.range, timeoutMs })
-      if (res.status >= 300 && res.status < 400 && typeof res.headers.location === "string") {
+      if (redirectStatusProblem(res.status) === undefined && typeof res.headers.location === "string") {
         res.stream.resume()
         if (redirects === MAX_REDIRECTS) throw new Error("Too many redirects")
         currentUrl = new URL(res.headers.location, currentUrl).toString()
@@ -98,7 +103,8 @@ module node {
     throw new Error("Redirect limit exceeded")
   }
 }
-import { fetchConstrained } from node
+import { fetchConstrained, redirectStatusProblem } from node
+export { redirectStatusProblem }
 
 export interface VerifyApkChannelOptions {
   readonly manifestUrl: string
