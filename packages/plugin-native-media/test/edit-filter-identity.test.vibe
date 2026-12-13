@@ -1,0 +1,26 @@
+import { assert, it } from "@effect/vitest"
+import { MediaSelectionRefused, saveReviewedEdit } from "../src/index.vibe"
+
+it.effect("a reviewed edit saves under its trimmed filter, a blank filter is refused", effect () => {
+  const fence = { itemId: "photo42", userScope: "owner", volumeId: "primary", providerRevision: 3, accessEpoch: 7 }
+  const filters: string[] = []
+  const device = {
+    libraryAccess: async () => ({ scope: "full", images: "full", videos: "full" }),
+    saveEdit: async (edit: { filter: string }) => {
+      filters.push(edit.filter)
+      return { status: "saved", replaced: false }
+    },
+  }
+  const inputFor = (filter: string) => ({
+    reviewed: fence, observed: { ...fence },
+    edit: { sessionId: "sess-1", rotation: 90, filter },
+  })
+  const refused = saveReviewedEdit(inputFor("   ") as never, device as never) catch (error) =>
+    error instanceof MediaSelectionRefused ? "refused" : "unexpected"
+  const saved = try saveReviewedEdit(inputFor(" vivid ") as never, device as never)
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.deepStrictEqual(filters, ["vivid"])
+    assert.strictEqual(saved.status, "saved")
+  })
+})
