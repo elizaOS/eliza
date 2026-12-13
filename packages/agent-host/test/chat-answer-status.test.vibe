@@ -1,0 +1,11 @@
+// spec/agent/models/binding.md, "Each refusal is one account state, and the last failure records its kind and time without text"
+import { assert, it } from "@effect/vitest"
+import { modelAnswerStatusProblem } from "../src/models/chat.vibe"
+
+it("a NaN or fractional model answer status is refused and a real success status stands (spec/agent/models/binding.md, 'Each refusal is one account state, and the last failure records its kind and time without text')", () => {
+    assert.strictEqual(modelAnswerStatusProblem(200), undefined)
+    assert.strictEqual(modelAnswerStatusProblem(204), undefined)
+    assert.isTrue(modelAnswerStatusProblem(Number.NaN) !== undefined)
+    assert.isTrue(modelAnswerStatusProblem(200.5) !== undefined)
+    assert.isTrue(modelAnswerStatusProblem(500) !== undefined)
+})

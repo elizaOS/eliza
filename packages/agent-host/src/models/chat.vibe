@@ -522,6 +522,10 @@ effect function refusalFrom(result: HttpClientResponse.HttpClientResponse, cloud
   return new Refused({ cloud: read.failure, ...(funds === "NoFundsCode" ? {} : { funds }), ...(origin === "NoLimitOrigin" ? {} : { origin }) })
 }
 
+export function modelAnswerStatusProblem(status: number): string | undefined {
+  return Number.isInteger(status) && status >= 200 && status < 300 ? undefined : "the answer status is not a success status"
+}
+
 function usageOf(usage: WireUsage | null | undefined): TokenUsage | undefined {
   if (usage === undefined || usage === null) return undefined
   const cached = usage.prompt_tokens_details?.cached_tokens
@@ -605,7 +609,7 @@ effect function send(endpoint: Endpoint, credential: Redacted.Redacted<string>, 
     if (streamed && Cause.isTimeoutError(failure)) throw new ShellRefused({ refusal: "SilentStream" })
     throw new Refused({ cloud: { tag: "CloudNetwork" } })
   }
-  if (result.status < 200 || result.status >= 300) throw try refusalFrom(result, endpoint.cloudRoute, callKey)
+  if (modelAnswerStatusProblem(result.status) !== undefined) throw try refusalFrom(result, endpoint.cloudRoute, callKey)
   if (sink.stream && result.headers["content-type"]?.startsWith("text/event-stream")) return try collectStream(result, sink, ask)
   const raw = timeout(result.json, "20 seconds") catch effect () => { throw new Refused({ cloud: { tag: "CloudNetwork" } }) }
   const decoded = decode(raw) catch effect () => { throw providerIssue() }
@@ -818,7 +822,7 @@ export effect function listModels(baseUrl: string, credential: Redacted.Redacted
   const request = HttpClientRequest.setHeader(HttpClientRequest.get(baseUrl + "/models"), "authorization", "Bearer " + Redacted.value(credential))
   const response = Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "error" })
   const result = timeout(response, "20 seconds") catch effect () => { throw new Refused({ cloud: { tag: "CloudNetwork" } }) }
-  if (result.status < 200 || result.status >= 300) throw try refusalFrom(result, false)
+  if (modelAnswerStatusProblem(result.status) !== undefined) throw try refusalFrom(result, false)
   const raw = timeout(result.json, "20 seconds") catch effect () => { throw new Refused({ cloud: { tag: "CloudNetwork" } }) }
   const listing = decodeListing(raw)
   if (listing._tag !== "Some") throw providerIssue()
