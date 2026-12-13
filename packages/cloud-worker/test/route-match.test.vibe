@@ -1,0 +1,14 @@
+// spec/cloud/deployment.md, "Story: Answer only the deployment's own callers"
+import { assert, it } from "@effect/vitest"
+import { matchRoute } from "../src/http/routes.vibe"
+
+it("a route naming one parameter twice matches nothing, and a method is read past its case (spec/cloud/deployment.md, 'Story: Answer only the deployment's own callers')", () => {
+    const routes = [{ method: "GET", path: "/items/:id", auth: "Public", handler: () => undefined }, { method: "GET", path: "/items/:id", auth: "Public", handler: () => undefined }, { method: "GET", path: "/pair/:id/:id", auth: "Public", handler: () => undefined }] as never
+    const found = matchRoute(routes, " get ", "/items/abc")
+    assert.strictEqual(found.kind, "route")
+    if (found.kind === "route") assert.deepStrictEqual(found.params, { id: "abc" })
+    assert.strictEqual(matchRoute(routes, "GET", "/pair/a/b").kind, "none")
+    const refused = matchRoute(routes, "POST", "/items/abc")
+    assert.strictEqual(refused.kind, "methodNotAllowed")
+    if (refused.kind === "methodNotAllowed") assert.deepStrictEqual(refused.allowed, ["GET"])
+})

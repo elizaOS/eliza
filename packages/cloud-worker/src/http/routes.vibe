@@ -101,8 +101,9 @@ function matchSegments(expected: ReadonlyArray<string>, actual: ReadonlyArray<st
     if (segment.startsWith(":")) {
       if (given === "") return undefined
       const decoded = decodeSegment(given)
-      if (decoded === undefined) return undefined
-      params[segment.slice(1)] = decoded
+      const name = segment.slice(1)
+      if (decoded === undefined || name === "" || Object.hasOwn(params, name)) return undefined
+      params[name] = decoded
     } else if (segment !== given) {
       return undefined
     }
@@ -146,15 +147,16 @@ function routeTableFor(routes: ReadonlyArray<Route>): CompiledRoutes {
 }
 
 export function matchRoute(routes: ReadonlyArray<Route>, method: string, pathname: string): Matched {
+  const verb = method.trim().toUpperCase()
   const table = routeTableFor(routes)
   const fast = table.staticOnly.get(pathname)
   if (fast !== undefined) {
     for (const route of fast) {
-      if (routeMethodMatches(route.method, method, route.upgrade === "websocket")) {
+      if (routeMethodMatches(route.method, verb, route.upgrade === "websocket")) {
         return { kind: "route", route, params: emptyParams }
       }
     }
-    return { kind: "methodNotAllowed", allowed: fast.map((route) => route.method) }
+    return { kind: "methodNotAllowed", allowed: [...new Set(fast.map((route) => route.method))] }
   }
   if (table.paramByLength.size === 0) return { kind: "none" }
   const actual = pathname.split("/")
@@ -175,9 +177,9 @@ export function matchRoute(routes: ReadonlyArray<Route>, method: string, pathnam
   if (staticCandidates !== undefined && paramCandidates !== undefined && matches.length > 1) {
     matches.sort((left, right) => left.index - right.index)
   }
-  const exact = matches.find((candidate) => routeMethodMatches(candidate.route.method, method, candidate.route.upgrade === "websocket"))
+  const exact = matches.find((candidate) => routeMethodMatches(candidate.route.method, verb, candidate.route.upgrade === "websocket"))
   if (exact !== undefined) return { kind: "route", route: exact.route, params: exact.params }
-  return { kind: "methodNotAllowed", allowed: matches.map((candidate) => candidate.route.method) }
+  return { kind: "methodNotAllowed", allowed: [...new Set(matches.map((candidate) => candidate.route.method))] }
 }
 
 export function json(body: unknown, options: { readonly status?: number; readonly headers?: Readonly<Record<string, string>> } = {}): HttpServerResponse.HttpServerResponse {
