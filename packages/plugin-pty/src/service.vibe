@@ -23,13 +23,17 @@ module node {
   const MAX_TIMER_DELAY_MS = 2_147_483_647
   const PTY_IDLE_TIMEOUT_SETTING = "PTY_IDLE_TIMEOUT_MS"
 
-  function resolveAllowedRoot(runtime?: IAgentRuntime): string {
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+function visibleText(value: string): string {
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : ""
+}
+
+  export function resolveAllowedRoot(runtime?: IAgentRuntime): string {
     const fromSetting = runtime?.getSetting?.("PTY_ALLOWED_DIRECTORY")
-    return (
-      (typeof fromSetting === "string" && fromSetting.trim()) ||
-      process.env.PTY_ALLOWED_DIRECTORY?.trim() ||
-      process.cwd()
-    )
+    const setting = typeof fromSetting === "string" ? visibleText(fromSetting) : ""
+    const fromEnv = process.env.PTY_ALLOWED_DIRECTORY === undefined ? "" : visibleText(process.env.PTY_ALLOWED_DIRECTORY)
+    return setting || fromEnv || process.cwd()
   }
 
   /** @throws {ElizaError} */
@@ -141,5 +145,5 @@ module node {
   )
 }
 
-import { PtyService, ptyServiceKey, resolveIdleTimeoutMs } from node
-export { PtyService, ptyServiceKey, resolveIdleTimeoutMs }
+import { PtyService, ptyServiceKey, resolveAllowedRoot, resolveIdleTimeoutMs } from node
+export { PtyService, ptyServiceKey, resolveAllowedRoot, resolveIdleTimeoutMs }

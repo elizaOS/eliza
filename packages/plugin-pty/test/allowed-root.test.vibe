@@ -1,0 +1,12 @@
+// spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown"
+import { assert, it } from "@effect/vitest"
+import { resolveAllowedRoot } from "../src/service.vibe"
+
+it.effect("regression", effect () => {
+  const blank = resolveAllowedRoot({ getSetting: () => "\u200b" } as never)
+  const named = resolveAllowedRoot({ getSetting: () => " /srv/work " } as never)
+  try Effect.try(() => {
+    assert.notStrictEqual(blank, "\u200b")
+    assert.strictEqual(named, "/srv/work")
+  })
+})
