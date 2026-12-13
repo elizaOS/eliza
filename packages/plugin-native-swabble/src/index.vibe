@@ -119,6 +119,13 @@ export function forwardBrowserWakeSpeech(
 }
 
 export effect function startWakeListening(lease: WakeLease, options: SwabbleStartOptions, port: SwabblePlugin = Swabble) {
+  const config = options.config
+  if ((config.minPostTriggerGap !== undefined && (!Number.isFinite(config.minPostTriggerGap) || config.minPostTriggerGap < 0)) ||
+      (config.minCommandLength !== undefined && (!Number.isSafeInteger(config.minCommandLength) || config.minCommandLength < 0)) ||
+      (config.sampleRate !== undefined && (!Number.isSafeInteger(config.sampleRate) || config.sampleRate <= 0)) ||
+      (config.locale !== undefined && config.locale.trim() === "")) {
+    throw new SwabbleLeaseRefused()
+  }
   const triggers = options.config.triggers.map((trigger) => trigger.trim()).filter((trigger) => trigger !== "")
   if (triggers.length === 0 || !mayReportWakeObservation(lease, lease.leaseId, "WakePhrase")) {
     throw new SwabbleLeaseRefused()
@@ -128,7 +135,7 @@ export effect function startWakeListening(lease: WakeLease, options: SwabbleStar
     throw new SwabbleLeaseRefused()
   }
   return try callSwabble("start", StartResultPayload, () => port.start({
-    config: { ...options.config, triggers },
+    config: { ...options.config, triggers, ...(config.locale === undefined ? {} : { locale: config.locale.trim() }) },
   }))
 }
 

@@ -1,0 +1,20 @@
+// spec/nativeSwabble/index.md, "Story: Listen for a wake phrase only during the current authorized session"
+import { assert, it } from "@effect/vitest"
+import { startWakeListening, SwabbleLeaseRefused, type WakeLease } from "../src/index.vibe"
+
+it.effect("wake listening starts only under a config that can hold", effect () => {
+  const lease: WakeLease = { leaseId: "listener-1", enabled: true, microphoneGranted: true, ownerEnabled: true }
+  const asked: string[] = []
+  const port = {
+    checkPermissions: async () => ({ microphone: "granted", speechRecognition: "granted" }),
+    start: async () => { asked.push("start"); return { started: true } },
+  }
+  const refused = startWakeListening(lease, { config: { triggers: ["hey eliza"], minPostTriggerGap: -5, sampleRate: 0, minCommandLength: -1, locale: "  " } } as never, port as never) catch (error) =>
+    error instanceof SwabbleLeaseRefused ? "refused" : "unexpected"
+  const started = try startWakeListening(lease, { config: { triggers: ["hey eliza"], minPostTriggerGap: 250, sampleRate: 16000, minCommandLength: 2, locale: " en-US " } } as never, port as never)
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.deepStrictEqual(asked, ["start"])
+    assert.strictEqual(started.started, true)
+  })
+})
