@@ -50,13 +50,20 @@ export effect function readNativePhoneStatus(
   return try authorizePhoneOperation(device, options, "PhoneStatus")
 }
 
+function phoneNumberWellFormed(number: string): boolean {
+  const trimmed = number.trim()
+  const digits = trimmed.replace(/\D/g, "")
+  return /^\+?[0-9][0-9 .()-]*$/.test(trimmed) && digits.length >= 3 && digits.length <= 15
+}
+
 export effect function openNativePhoneDialer(
   number: string,
   device: PhoneClient = phoneClient(),
   options: PhoneAuthorityOptions = {},
 ) {
-  try authorizePhoneOperation(device, options, "OpenPhoneDialer")
-  return try tryPromise(() => device.dial(number))
+  const { authority } = try authorizePhoneOperation(device, options, "OpenPhoneDialer")
+  if (!phoneNumberWellFormed(number)) throw new NativePhoneRefused({ operation: "OpenPhoneDialer", authority })
+  return try tryPromise(() => device.dial(number.trim()))
 }
 
 export effect function placeNativePhoneCall(
@@ -64,8 +71,9 @@ export effect function placeNativePhoneCall(
   device: PhoneClient = phoneClient(),
   options: PhoneAuthorityOptions = {},
 ) {
-  try authorizePhoneOperation(device, options, "PlaceNativeCall")
-  return try tryPromise(() => device.placeCall(number))
+  const { authority } = try authorizePhoneOperation(device, options, "PlaceNativeCall")
+  if (!phoneNumberWellFormed(number)) throw new NativePhoneRefused({ operation: "PlaceNativeCall", authority })
+  return try tryPromise(() => device.placeCall(number.trim()))
 }
 
 export effect function readNativeCallHistory(

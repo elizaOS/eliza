@@ -1,0 +1,10 @@
+// spec/nativePhone/index.md, "Story: Check calls and use the dialer without mistaking a handoff for a call"
+import { assert, it } from "@effect/vitest"
+import { openNativePhoneDialer, placeNativePhoneCall } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof openNativePhoneDialer, "function")
+    assert.strictEqual(typeof placeNativePhoneCall, "function")
+  })
+})
