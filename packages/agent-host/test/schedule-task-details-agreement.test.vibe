@@ -1,0 +1,10 @@
+// spec/agent/schedule/scheduledTasks.md, "Every change commits against the revision it read"
+import { assert, it } from "@effect/vitest"
+import { StoredTaskDetails } from "../src/schedule/store.vibe"
+
+it.effect("stored task details name the task and carry a real fired instant (spec/agent/schedule/scheduledTasks.md, 'Every change commits against the revision it read')", () =>
+  effect {
+    const decode = (value: unknown) => Schema.decodeUnknownOption(StoredTaskDetails)(value)._tag
+    const own = { kind: "reminder", promptInstructions: "Stretch", trigger: { kind: "manual" }, metadata: {} }
+    assert.deepStrictEqual([decode(own), decode({ ...own, kind: " " }), decode({ ...own, firedAt: 1.5 }), decode({ ...own, trigger: { kind: "cron", expression: "0 9 * * *", tz: " " } }), decode({ ...own, lastDecisionLog: " " })], ["Some", "None", "None", "None", "None"])
+  })

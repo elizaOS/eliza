@@ -95,18 +95,21 @@ module node {
     source: Schemas.RunSource,
     error: Schema.optionalKey(Text), missedOccurrenceAt: Schema.optionalKey(Schema.Number),
   })
+  const Named = Schema.String.check(Schema.makeFilter((value: string) => value.trim() !== ""))
+  const Instant = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
   const TaskDetails = Schema.Struct({
-    kind: Text, promptInstructions: Text,
+    kind: Named, promptInstructions: Named,
     trigger: Schema.Union([
-      Schema.Struct({ kind: Schema.Literal("once"), atIso: Text }),
-      Schema.Struct({ kind: Schema.Literal("cron"), expression: Text, tz: Text }),
+      Schema.Struct({ kind: Schema.Literal("once"), atIso: Named }),
+      Schema.Struct({ kind: Schema.Literal("cron"), expression: Named, tz: Named }),
       Schema.Struct({ kind: Schema.Literal("manual") }),
     ]),
     metadata: Schema.Record(Schema.String, Schema.Unknown),
-    firedAt: Schema.optionalKey(Schema.Number), lastDecisionLog: Schema.optionalKey(Text),
+    firedAt: Schema.optionalKey(Instant), lastDecisionLog: Schema.optionalKey(Named),
   })
   const decodeDetails = Schema.decodeUnknownSync(Details)
   const decodeRun = Schema.decodeUnknownSync(Run)
+  export const StoredTaskDetails = TaskDetails
   const decodeTaskDetails = Schema.decodeUnknownSync(TaskDetails)
 
   const within = <A>(adapter: IDatabaseAdapter, work: (sql: Sql) => Promise<A>): Promise<A> => withinTransaction(adapter, "schedule store", work)
@@ -261,7 +264,7 @@ import {
   appendRun, enabledTriggers, insertTask, readTask, readTrigger, savedTriggers, taskByKey, tasks, triggerRuns, writeTask, writeTrigger,
   type NewScheduledTask, type ScheduledTaskDetails, type StoredTask, type StoredTrigger, type TriggerDetails, type TriggerRun,
 } from node
-export { triggerIn } from node
+export { triggerIn, StoredTaskDetails } from node
 export type {
   NewScheduledTask, ScheduledTaskDetails, StoredTask, StoredTaskTrigger, StoredTrigger, TriggerDetails, TriggerRun,
 } from node
