@@ -1,0 +1,17 @@
+// spec/nativeCanvas/index.md, "Story: Render and interact with the current canvas only"
+import { assert, it } from "@effect/vitest"
+import { CanvasOperationRefused, snapshotCanvas, type CanvasFrame } from "../src/index.vibe"
+
+it.effect("a snapshot taller than the canvas frame is refused", effect () => {
+  const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+  let height = 1200
+  const port = { snapshot: async () => ({ base64: "AAAA", width: 800, height, format: "png" }) }
+  const refused = snapshotCanvas({ frame, canvasId: "drawing" }, port as never) catch (error) =>
+    error instanceof CanvasOperationRefused ? "refused" : "unexpected"
+  height = 600
+  const snapshot = try snapshotCanvas({ frame, canvasId: "drawing" }, port as never)
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(snapshot.height, 600)
+  })
+})
