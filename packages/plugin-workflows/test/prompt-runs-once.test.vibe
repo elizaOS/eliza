@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { promptRunRows } from "../src/automations.vibe"
+
+it.effect("each prompt run is reported once as it ended", effect () => {
+  const rows = promptRunRows([
+    { startedAt: 1000, record: { tag: "Ran", turn: "Completed" }, error: "stale failure" },
+    { startedAt: 1000, record: { tag: "Ran", turn: "Completed" }, error: "stale failure" },
+    { startedAt: -5, record: { tag: "Missed" } },
+    { startedAt: 2000, record: { tag: "Missed" } },
+  ])
+  try Effect.try(() => assert.deepStrictEqual(rows, [
+    { startedAt: 2000, missed: true, ok: false, error: undefined },
+    { startedAt: 1000, missed: false, ok: true, error: undefined },
+  ]))
+})

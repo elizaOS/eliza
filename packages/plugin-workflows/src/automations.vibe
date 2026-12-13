@@ -219,17 +219,24 @@ export interface PromptRuns {
   readonly runs: readonly { readonly startedAt: number; readonly ok: boolean; readonly missed: boolean; readonly error: string | undefined }[]
 }
 
+export function promptRunRows(runs: readonly { readonly startedAt: number; readonly record: { readonly tag: string; readonly turn?: string }; readonly error?: string }[]): PromptRuns["runs"] {
+  const seenRuns = new Set<string>()
+  return [...runs].reverse().flatMap((run) => {
+    const missed = run.record.tag === "Missed"
+    const ok = run.record.tag === "Ran" && run.record.turn === "Completed"
+    const key = `${run.startedAt}\u0000${run.record.tag}\u0000${run.record.turn ?? ""}`
+    if (!Number.isSafeInteger(run.startedAt) || run.startedAt < 0 || seenRuns.has(key)) return []
+    seenRuns.add(key)
+    return [{ startedAt: run.startedAt, missed, ok, error: ok || missed ? undefined : run.error }]
+  })
+}
+
 export effect function promptRuns(runtime: IAgentRuntime, row: AutomationRow): (PromptRuns | undefined)!! {
   const prompts = promptsOf(runtime)
   if (prompts === undefined || row.kind !== "prompt") return undefined
   const runs = (tryPromise(() => prompts.runs(row.id)) catch () => undefined)
   if (runs === undefined) return undefined
-  return {
-    kind: "runs",
-    runs: [...runs].reverse().map((run) => ({
-      startedAt: run.startedAt, missed: run.record.tag === "Missed", ok: run.record.tag === "Ran" && run.record.turn === "Completed", error: run.error,
-    })),
-  }
+  return { kind: "runs", runs: promptRunRows(runs) }
 }
 
 const enableRefusals: Readonly<Record<string, string>> = {
