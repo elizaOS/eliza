@@ -18,6 +18,67 @@ export interface PiiScrubDoneMarker {
 
 error MissingRulesetVersion { message: string }
 error MissingContentHash { message: string }
+error InvalidScrubMarker { message: string }
+
+function hasControlChar(value: string): boolean {
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index)
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true
+  }
+  return false
+}
+
+function isValidKeySegment(value: unknown): value is string {
+  return (
+    typeof value === "string"
+    && value.length > 0
+    && value.trim() === value
+    && !value.includes(":")
+    && !hasControlChar(value)
+  )
+}
+
+function own(record: Record<string, unknown>, key: string): unknown {
+  return Object.hasOwn(record, key) ? record[key] : undefined
+}
+
+function isValidCompletedAt(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+}
+
+function isValidModelId(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0 && !hasControlChar(value)
+}
+
+function parseScrubDoneMarker(
+  value: unknown,
+  expectedContentHash: string,
+  expectedRulesetVersion: string,
+): PiiScrubDoneMarker | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined
+  const record = value as Record<string, unknown>
+  const contentHash = own(record, "contentHash")
+  const rulesetVersion = own(record, "rulesetVersion")
+  const modelId = own(record, "modelId")
+  const completedAt = own(record, "completedAt")
+  const tier0Only = own(record, "tier0Only")
+  if (
+    contentHash !== expectedContentHash
+    || rulesetVersion !== expectedRulesetVersion
+    || !isValidModelId(modelId)
+    || !isValidCompletedAt(completedAt)
+    || typeof tier0Only !== "boolean"
+  ) {
+    return undefined
+  }
+  return {
+    contentHash,
+    rulesetVersion,
+    modelId,
+    completedAt,
+    tier0Only,
+  }
+}
 
 export function hashScrubContent(content: string): string {
   return sha256Hex(content)
@@ -27,14 +88,14 @@ effect function scrubMarkerKey(
   contentHash: string,
   rulesetVersion: string,
 ) {
-  if (typeof rulesetVersion !== "string" || rulesetVersion.length === 0) {
+  if (!isValidKeySegment(rulesetVersion)) {
     throw new MissingRulesetVersion({
-      message: "[pii-scrub-markers] rulesetVersion must be a non-empty string; refusing to build a version-collapsed marker key",
+      message: "[pii-scrub-markers] rulesetVersion must be a non-empty string without ':' or control characters; refusing to build a version-collapsed marker key",
     })
   }
-  if (typeof contentHash !== "string" || contentHash.length === 0) {
+  if (!isValidKeySegment(contentHash)) {
     throw new MissingContentHash({
-      message: "[pii-scrub-markers] contentHash must be a non-empty string",
+      message: "[pii-scrub-markers] contentHash must be a non-empty string without ':' or control characters",
     })
   }
   return `${PII_SCRUB_MARKER_PREFIX}:${contentHash}:v${rulesetVersion}`
@@ -74,14 +135,30 @@ export effect function markScrubDone(
     completedAt?: number
   },
 ) {
+  if (typeof marker !== "object" || marker === null || Array.isArray(marker)) {
+    throw new InvalidScrubMarker({
+      message: "[pii-scrub-markers] marker must be an object",
+    })
+  }
+  const raw = marker as Record<string, unknown>
+  const rulesetVersion = own(raw, "rulesetVersion")
+  const modelId = own(raw, "modelId")
+  const tier0Only = own(raw, "tier0Only")
+  const rawCompletedAt = own(raw, "completedAt")
+  const completedAt = rawCompletedAt === undefined ? Date.now() : rawCompletedAt
   const contentHash = hashScrubContent(content)
-  const key = try scrubMarkerKey(contentHash, marker.rulesetVersion)
+  const key = try scrubMarkerKey(contentHash, rulesetVersion as string)
+  if (!isValidModelId(modelId) || typeof tier0Only !== "boolean" || !isValidCompletedAt(completedAt)) {
+    throw new InvalidScrubMarker({
+      message: "[pii-scrub-markers] marker must declare a valid modelId, boolean tier0Only, and non-negative finite completedAt",
+    })
+  }
   const record: PiiScrubDoneMarker = {
     contentHash,
-    rulesetVersion: marker.rulesetVersion,
-    modelId: marker.modelId,
-    tier0Only: marker.tier0Only,
-    completedAt: marker.completedAt ?? Date.now(),
+    rulesetVersion: rulesetVersion as string,
+    modelId,
+    tier0Only,
+    completedAt,
   }
   return try foreign(() => cache.setCache<PiiScrubDoneMarker>(key, record))
 }
@@ -93,9 +170,10 @@ effect function getScrubMarker(
   content: string,
   rulesetVersion: string,
 ) {
-  const key = try scrubMarkerKeyForContent(content, rulesetVersion)
+  const expectedContentHash = hashScrubContent(content)
+  const key = try scrubMarkerKey(expectedContentHash, rulesetVersion)
   const marker = try foreign(() => cache.getCache<PiiScrubDoneMarker>(key))
-  return marker ?? undefined
+  return parseScrubDoneMarker(marker, expectedContentHash, rulesetVersion)
 }
 
 export const getScrubMarkerPromise = promised(failingAs(Error, getScrubMarker))

@@ -1,0 +1,191 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/privacy.md, "A marker follows successful scrub and persisted pseudonym assignments"
+import { assert, it } from "@effect/vitest"
+import {
+  getScrubMarkerPromise,
+  hashScrubContent,
+  isScrubDonePromise,
+  markScrubDonePromise,
+  type PiiScrubDoneMarker,
+  type ScrubMarkerCache,
+  scrubMarkerKeyForContentOrThrow,
+  scrubMarkerKeyOrThrow,
+} from "../src/security/pii-scrub-markers.vibe"
+
+function memoryCache(initial?: Record<string, unknown>): {
+  cache: ScrubMarkerCache
+  store: Map<string, unknown>
+} {
+  const store = new Map<string, unknown>(Object.entries(initial ?? {}))
+  const cache: ScrubMarkerCache = {
+    async getCache<T>(key: string): Promise<T | undefined> {
+      return store.get(key) as T | undefined
+    },
+    async setCache<T>(key: string, value: T): Promise<boolean> {
+      store.set(key, value)
+      return true
+    },
+    async deleteCache(key: string): Promise<boolean> {
+      return store.delete(key)
+    },
+  }
+  return { cache, store }
+}
+
+function assertThrowsError(fn: () => unknown): void {
+  let threw = false
+  try {
+    fn()
+  } catch (error) {
+    threw = error instanceof Error
+  }
+  assert.isTrue(threw)
+}
+
+async function assertRejectsError(fn: () => Promise<unknown>): Promise<void> {
+  let rejected = false
+  try {
+    await fn()
+  } catch (error) {
+    rejected = error instanceof Error
+  }
+  assert.isTrue(rejected)
+}
+
+it('scrubMarkerKey rejects delimiter-injected, whitespace-padded, and control-character segments while preserving exact pii:<hash>:v<version> format (spec/core/privacy.md, "A marker follows successful scrub and persisted pseudonym assignments")', () => {
+  const hash = hashScrubContent("Alice SSN 123-45-6789")
+  assert.strictEqual(scrubMarkerKeyOrThrow(hash, "1.0.0"), `pii:${hash}:v1.0.0`)
+  assert.strictEqual(scrubMarkerKeyForContentOrThrow("Alice SSN 123-45-6789", "j05-ruleset-1"), `pii:${hash}:vj05-ruleset-1`)
+
+  assertThrowsError(() => scrubMarkerKeyOrThrow("abc:v2", "1"))
+  assertThrowsError(() => scrubMarkerKeyOrThrow("abc", "2:v1"))
+  assertThrowsError(() => scrubMarkerKeyOrThrow("   ", "1"))
+  assertThrowsError(() => scrubMarkerKeyOrThrow(hash, "   "))
+  assertThrowsError(() => scrubMarkerKeyOrThrow(` ${hash}`, "1"))
+  assertThrowsError(() => scrubMarkerKeyOrThrow(hash, "1 "))
+  assertThrowsError(() => scrubMarkerKeyOrThrow(`${hash}\u0000`, "1"))
+  assertThrowsError(() => scrubMarkerKeyOrThrow(hash, "1\n2"))
+  assertThrowsError(() => scrubMarkerKeyOrThrow(hash, "1\u001b[31m"))
+})
+
+it('getScrubMarker and isScrubDone fail closed on mismatched contentHash or rulesetVersion cache entries (spec/core/privacy.md, "A marker follows successful scrub and persisted pseudonym assignments")', async () => {
+  const content = "Priya Raman private record"
+  const ruleset = "ruleset-v2"
+  const key = scrubMarkerKeyForContentOrThrow(content, ruleset)
+  const expectedHash = hashScrubContent(content)
+
+  const wrongHashMarker: PiiScrubDoneMarker = {
+    contentHash: hashScrubContent("different content"),
+    rulesetVersion: ruleset,
+    modelId: "tier0",
+    completedAt: 1_700_000_000_000,
+    tier0Only: true,
+  }
+  const wrongVersionMarker: PiiScrubDoneMarker = {
+    contentHash: expectedHash,
+    rulesetVersion: "ruleset-v1",
+    modelId: "tier0",
+    completedAt: 1_700_000_000_000,
+    tier0Only: true,
+  }
+
+  const mismatchHash = memoryCache({ [key]: wrongHashMarker })
+  assert.strictEqual(await getScrubMarkerPromise(mismatchHash.cache, content, ruleset), undefined)
+  assert.strictEqual(await isScrubDonePromise(mismatchHash.cache, content, ruleset), false)
+
+  const mismatchVersion = memoryCache({ [key]: wrongVersionMarker })
+  assert.strictEqual(await getScrubMarkerPromise(mismatchVersion.cache, content, ruleset), undefined)
+  assert.strictEqual(await isScrubDonePromise(mismatchVersion.cache, content, ruleset), false)
+})
+
+it('getScrubMarker and isScrubDone fail closed on corrupted, malformed, or prototype-inherited cache values (spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work")', async () => {
+  const content = "Grace Hopper private record"
+  const ruleset = "ruleset-v2"
+  const key = scrubMarkerKeyForContentOrThrow(content, ruleset)
+  const expectedHash = hashScrubContent(content)
+
+  const validMarker: PiiScrubDoneMarker = {
+    contentHash: expectedHash,
+    rulesetVersion: ruleset,
+    modelId: "tier0",
+    completedAt: 1_700_000_000_000,
+    tier0Only: true,
+  }
+  const badEntries: unknown[] = [
+    "corrupted-string",
+    true,
+    [],
+    {},
+    { ...validMarker, completedAt: Number.NaN },
+    { ...validMarker, completedAt: -1 },
+    { ...validMarker, tier0Only: "true" },
+    { ...validMarker, modelId: "   " },
+    Object.create(validMarker),
+  ]
+
+  for (const bad of badEntries) {
+    const { cache } = memoryCache({ [key]: bad })
+    assert.strictEqual(await getScrubMarkerPromise(cache, content, ruleset), undefined)
+    assert.strictEqual(await isScrubDonePromise(cache, content, ruleset), false)
+  }
+
+  const good = memoryCache({ [key]: validMarker })
+  assert.deepStrictEqual(await getScrubMarkerPromise(good.cache, content, ruleset), validMarker)
+  assert.strictEqual(await isScrubDonePromise(good.cache, content, ruleset), true)
+})
+
+it('markScrubDone rejects malformed marker payloads before writing to cache and persists valid markers (spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work")', async () => {
+  const content = "Ada Lovelace private record"
+  const ruleset = "ruleset-v2"
+  const { cache, store } = memoryCache()
+
+  await assertRejectsError(() =>
+    markScrubDonePromise(cache, content, null as never),
+  )
+  await assertRejectsError(() =>
+    markScrubDonePromise(cache, content, {
+      rulesetVersion: ruleset,
+      modelId: "   ",
+      tier0Only: true,
+    }),
+  )
+  await assertRejectsError(() =>
+    markScrubDonePromise(cache, content, {
+      rulesetVersion: ruleset,
+      modelId: "tier0",
+      tier0Only: "yes" as never,
+    }),
+  )
+  await assertRejectsError(() =>
+    markScrubDonePromise(cache, content, {
+      rulesetVersion: ruleset,
+      modelId: "tier0",
+      tier0Only: true,
+      completedAt: Number.NaN,
+    }),
+  )
+  await assertRejectsError(() =>
+    markScrubDonePromise(cache, content, {
+      rulesetVersion: ruleset,
+      modelId: "tier0",
+      tier0Only: true,
+      completedAt: -5,
+    }),
+  )
+  assert.strictEqual(store.size, 0)
+
+  const ok = await markScrubDonePromise(cache, content, {
+    rulesetVersion: ruleset,
+    modelId: "j05-scrubber",
+    tier0Only: false,
+    completedAt: 1_700_000_000_123,
+  })
+  assert.strictEqual(ok, true)
+  assert.strictEqual(store.size, 1)
+  assert.deepStrictEqual(await getScrubMarkerPromise(cache, content, ruleset), {
+    contentHash: hashScrubContent(content),
+    rulesetVersion: ruleset,
+    modelId: "j05-scrubber",
+    tier0Only: false,
+    completedAt: 1_700_000_000_123,
+  })
+})
