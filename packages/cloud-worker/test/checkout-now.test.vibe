@@ -1,0 +1,11 @@
+// spec/cloud/billing/checkout.md, "Story: Subscribe once, whichever screen or payer finishes it"
+import { assert, it } from "@effect/vitest"
+import { checkoutNowProblem } from "../src/billing/checkout.vibe"
+
+it("an infinite, fractional or negative checkout time is refused and a whole time is read (spec/cloud/billing/checkout.md, 'Story: Subscribe once, whichever screen or payer finishes it')", () => {
+    assert.strictEqual(checkoutNowProblem(1730000000000), undefined)
+    assert.isTrue(checkoutNowProblem(Number.POSITIVE_INFINITY) !== undefined)
+    assert.isTrue(checkoutNowProblem(Number.NaN) !== undefined)
+    assert.isTrue(checkoutNowProblem(1.5) !== undefined)
+    assert.isTrue(checkoutNowProblem(-1) !== undefined)
+})

@@ -87,8 +87,12 @@ function checkoutIdOf(organizationId: string, idempotencyKey: string): string {
   return `cmd_${sha256Hex(`${organizationId}\n${idempotencyKey}`).slice(0, 32)}`
 }
 
+export function checkoutNowProblem(now: number): string | undefined {
+  return Number.isSafeInteger(now) && now >= 0 ? undefined : "the checkout time cannot hold"
+}
+
 export function checkoutAt(state: Checkout, now: number): Checkout {
-  return now > nowOf(state) ? elapse(state, now - nowOf(state)) : state
+  return checkoutNowProblem(now) === undefined && now > nowOf(state) ? elapse(state, now - nowOf(state)) : state
 }
 
 type CheckoutStepped = Proven<CheckoutStep, "cloud__billing__checkout", Event>
