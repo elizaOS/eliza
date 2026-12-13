@@ -8,4 +8,5 @@ it("a repeating or empty line page is refused and an advancing page is read (spe
     assert.isTrue(linePageProblem("il_1", [], true) !== undefined)
     assert.isTrue(linePageProblem("il_1", [""], false) !== undefined)
     assert.isTrue(linePageProblem("il_2", ["il_1"], true, new Set(["il_1", "il_2"])) !== undefined)
+    assert.isTrue(linePageProblem("il_1", ["il_2", "il_2"], true, new Set(["il_1"])) !== undefined)
 })

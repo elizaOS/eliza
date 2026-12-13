@@ -203,6 +203,7 @@ effect function listInvoices(organizationId: string, limit: number, cursor: stri
 export function linePageProblem(cursor: string, ids: ReadonlyArray<string>, hasMore: boolean, seen?: ReadonlySet<string>): string | undefined {
   if (ids.some((id) => id === "")) return "the provider page names no line"
   if (seen !== undefined && ids.some((id) => seen.has(id))) return "the provider page names one line twice"
+  if (new Set(ids).size !== ids.length) return "the provider page names one line twice"
   if (hasMore && (ids.length === 0 || ids.at(-1) === cursor)) return "the provider page cannot advance"
   return undefined
 }
