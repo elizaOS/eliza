@@ -1,0 +1,8 @@
+// spec/kinds/setting.md, "A setting is a key, its aliases, whether it is a credential and whether the process may supply it"
+import { assert, it } from "@effect/vitest"
+import { settingNames } from "../src/kinds/setting.vibe"
+
+it.effect("repeated, padded, and blank setting names collapse (spec/kinds/setting.md, 'A setting is a key, its aliases, whether it is a credential and whether the process may supply it')", () =>
+  effect {
+    assert.deepStrictEqual(settingNames({ key: " key ", aliases: ["key", " alias ", "", "alias"], secret: false, fromProcess: false }), ["key", "alias"])
+  })
