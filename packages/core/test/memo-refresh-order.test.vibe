@@ -1,0 +1,15 @@
+// spec/core/memo.md, "Entries retain insertion order and each put installs its own rejection observer"
+import { assert, it } from "@effect/vitest"
+import { SingleFlightMemo } from "../src/runtime/single-flight-memo.vibe"
+
+it.effect("re-putting an entry makes it the newest for eviction (spec/core/memo.md, 'Entries retain insertion order and each put installs its own rejection observer')", () =>
+  effect {
+    const memo = new SingleFlightMemo<number>(1000, 2)
+    memo.put("a", undefined, Promise.resolve(1))
+    memo.put("b", undefined, Promise.resolve(2))
+    memo.put("a", undefined, Promise.resolve(3))
+    memo.put("c", undefined, Promise.resolve(4))
+    assert.notStrictEqual(memo.peek("a"), null)
+    assert.strictEqual(memo.peek("b"), null)
+    assert.notStrictEqual(memo.peek("c"), null)
+  })
