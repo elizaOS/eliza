@@ -75,6 +75,12 @@ const decodeBody = Schema.decodeUnknownOption(Schema.Struct({
 
 const refused = (status: number, error: string, code?: string): Answer => ({ status, body: { error, ...(code === undefined ? {} : { code }) } })
 
+export function liveFrameProblem(frame: Frame, byteLength: number): string | undefined {
+  if (!Number.isSafeInteger(frame.samples) || frame.samples < 0 || frame.samples * 2 !== byteLength) return "frame samples do not match its PCM bytes"
+  if (!Number.isSafeInteger(frame.timestamp) || frame.timestamp < 0) return "frame timestamp cannot stand"
+  return undefined
+}
+
 function pcmOf(frame: Frame): Uint8Array | string {
   if (frame.channels !== 1) return `expected mono (channels=1); got channels=${frame.channels}`
   if (frame.sampleRate !== sampleRate) return `expected ${sampleRate} Hz; got ${frame.sampleRate} Hz`
@@ -82,7 +88,7 @@ function pcmOf(frame: Frame): Uint8Array | string {
   if (Result.isFailure(decoded)) return "pcm16 must be base64"
   const bytes = decoded.success
   if (bytes.length % 2 !== 0) return `PCM byte length ${bytes.length} is odd`
-  return bytes
+  return liveFrameProblem(frame, bytes.length) ?? bytes
 }
 
 function levelDbfsOf(chunks: readonly Uint8Array[]): number {

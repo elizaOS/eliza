@@ -1,0 +1,10 @@
+// spec/agent/voice/clientAudio.md, "A live session recognises each segment once, from its speech start through the speech end or close that ends it, and at most four sessions are open"
+import { assert, it } from "@effect/vitest"
+import { liveFrameProblem } from "../src/voice/live-asr.vibe"
+
+it("a frame whose samples or timestamp disagree with its bytes is refused and a whole frame is heard (spec/agent/voice/clientAudio.md, 'A live session recognises each segment once, from its speech start through the speech end or close that ends it, and at most four sessions are open')", () => {
+    const frame = { pcm16: "AAA=", sampleRate: 16000, channels: 1, samples: 1, timestamp: 100 }
+    assert.strictEqual(liveFrameProblem(frame, 2), undefined)
+    assert.isTrue(liveFrameProblem({ ...frame, samples: 999 }, 2) !== undefined)
+    assert.isTrue(liveFrameProblem({ ...frame, timestamp: Number.NaN }, 2) !== undefined)
+})
