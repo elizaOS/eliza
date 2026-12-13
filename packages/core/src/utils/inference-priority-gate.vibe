@@ -162,7 +162,7 @@ export class InferencePriorityGate {
       held: holder !== null,
       holderPriority: holder?.priority ?? null,
       holderLabel: holder?.label ?? null,
-      holderHeldMs: holder ? now() - holder.acquiredAtMs : 0,
+      holderHeldMs: holder && Number.isFinite(now()) ? Math.max(0, now() - holder.acquiredAtMs) : 0,
       interactiveWaiting: interactive.length,
       backgroundWaiting: background.length,
     }

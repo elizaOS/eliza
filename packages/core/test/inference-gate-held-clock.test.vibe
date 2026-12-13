@@ -1,0 +1,16 @@
+// spec/core/inferenceGate.md, "Story: Prioritize interactive inference without changing requests"
+import { assert, it } from "@effect/vitest"
+import { InferencePriorityGate } from "../src/utils/inference-priority-gate.vibe"
+
+it.effect("a clock that moved backwards does not report a negative hold (spec/core/inferenceGate.md, 'Story: Prioritize interactive inference without changing requests')", () =>
+  effect {
+    let at = 1000
+    const gate = new InferencePriorityGate({ now: () => at })
+    let release = () => {}
+    const held = gate.runExclusive({ priority: "interactive", label: "turn" }, () => new Promise<void>((resolve) => { release = resolve }))
+    try promise(() => new Promise((resolve) => setTimeout(resolve, 0)))
+    at = 900
+    assert.strictEqual(gate.snapshot().holderHeldMs, 0)
+    release()
+    try promise(() => held)
+  })
