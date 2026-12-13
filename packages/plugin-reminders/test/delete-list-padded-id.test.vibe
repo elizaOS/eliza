@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { createList, deleteList, emptyReminders } from "../src/document.vibe"
+
+it.effect("deleting a list named past padding deletes the named list", effect () => {
+  const now = Date.UTC(2026, 11, 13, 12, 0)
+  const made = createList(emptyReminders(now), now, { id: "list-work", name: "Work" })
+  const deleted = deleteList(made.next!, now, " list-work ", "CascadeItems" as never)
+  try Effect.try(() => {
+    assert.strictEqual(deleted.value?.id, "list-work")
+    assert.strictEqual(deleted.next?.lists.some((entry) => entry.id === "list-work"), false)
+  })
+})

@@ -225,8 +225,9 @@ export function updateList(document: RemindersSnapshot, now: number, id: string,
   return { next: saved(document, now, { lists: document.lists.map((entry) => entry.id === id ? updated : entry) }), value: updated }
 }
 
-export function deleteList(document: RemindersSnapshot, now: number, id: string, removal: ListRemoval): Changed<ReminderList | undefined> {
-  const existing = document.lists.find((entry) => entry.id === id)
+export function deleteList(document: RemindersSnapshot, now: number, rawId: string, removal: ListRemoval): Changed<ReminderList | undefined> {
+  const id = rawId.trim()
+  const existing = document.lists.find((entry) => entry.id.trim() === id)
   if (!mayDeleteList(id, existing !== undefined) || existing === undefined) return unchanged(undefined)
   const leaving = document.items.filter((item) => !itemKept(item.listId, id, removal))
   const items = document.items.filter((item) => itemKept(item.listId, id, removal)).map((item) => {
@@ -234,7 +235,7 @@ export function deleteList(document: RemindersSnapshot, now: number, id: string,
     return listId === item.listId ? item : { ...item, listId, revision: item.revision + 1, updatedAtMs: now }
   })
   const deletedAgentTaskIds = leaving.reduce((ids, item) => item.agentTaskId === null ? ids : tombstoned(ids, item.agentTaskId), [...(document.deletedAgentTaskIds ?? [])])
-  return { next: saved(document, now, { lists: withDefaultList(document.lists.filter((entry) => entry.id !== id), now), items, deletedAgentTaskIds }), value: existing }
+  return { next: saved(document, now, { lists: withDefaultList(document.lists.filter((entry) => entry.id.trim() !== id), now), items, deletedAgentTaskIds }), value: existing }
 }
 
 export interface NewItem {
