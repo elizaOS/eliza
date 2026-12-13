@@ -4,6 +4,7 @@ import { Exit } from "effect"
 import {
   ACTION_PARAMETER_UNBOUNDED,
   MAX_ACTION_PARAMETER_DEPTH,
+  MAX_ACTION_PARAMETER_NODES,
   parseActionParamsOrThrow,
   toActionParameterValue,
 } from "../src/action-parameter-value.vibe"
@@ -200,5 +201,53 @@ describe("action-parameter-value hardening", () => {
         target: "prod",
         items: [null, "ok"],
       })
+    })
+
+  it.effect("bounds huge and cumulative sparse arrays against MAX_ACTION_PARAMETER_NODES before densifying holes", () =>
+    effect {
+      let elementInspections = 0
+      const hugeSparseProxy = new Proxy(new Array<unknown>(1_000_000), {
+        getOwnPropertyDescriptor(target, prop) {
+          if (prop !== "length") elementInspections += 1
+          return Reflect.getOwnPropertyDescriptor(target, prop)
+        },
+      })
+      const hugeExit = try Effect.exit(toActionParameterValue(hugeSparseProxy))
+      assert.strictEqual(elementInspections, 0)
+      assert.isTrue(Exit.isFailure(hugeExit))
+      if (Exit.isFailure(hugeExit)) {
+        const failure = hugeExit.cause.reasons.find((reason) => reason._tag === "Fail")
+        assert.isDefined(failure)
+        assert.instanceOf(failure.error, ElizaError)
+        assert.strictEqual((failure.error as ElizaError).code, ACTION_PARAMETER_UNBOUNDED)
+      }
+
+      const overBudgetExit = try Effect.exit(
+        toActionParameterValue(makeSparseArray(MAX_ACTION_PARAMETER_NODES, [])),
+      )
+      assert.isTrue(Exit.isFailure(overBudgetExit))
+      if (Exit.isFailure(overBudgetExit)) {
+        const failure = overBudgetExit.cause.reasons.find((reason) => reason._tag === "Fail")
+        assert.isDefined(failure)
+        assert.instanceOf(failure.error, ElizaError)
+        assert.strictEqual((failure.error as ElizaError).code, ACTION_PARAMETER_UNBOUNDED)
+      }
+
+      const cumulativeExit = try Effect.exit(
+        toActionParameterValue([
+          makeSparseArray(Math.floor(MAX_ACTION_PARAMETER_NODES / 2), []),
+          makeSparseArray(Math.floor(MAX_ACTION_PARAMETER_NODES / 2), []),
+        ]),
+      )
+      assert.isTrue(Exit.isFailure(cumulativeExit))
+
+      const atBudget = try toActionParameterValue(
+        makeSparseArray(MAX_ACTION_PARAMETER_NODES - 1, []),
+      )
+      assert.isTrue(Array.isArray(atBudget))
+      assert.strictEqual((atBudget as unknown[]).length, MAX_ACTION_PARAMETER_NODES - 1)
+      assert.strictEqual((atBudget as unknown[])[0], null)
+      assert.strictEqual((atBudget as unknown[])[MAX_ACTION_PARAMETER_NODES - 2], null)
+      assert.isTrue(Object.prototype.hasOwnProperty.call(atBudget, 0))
     })
 })
