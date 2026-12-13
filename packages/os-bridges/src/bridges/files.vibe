@@ -1,6 +1,6 @@
 // spec/os/android/files/storage.md, "A row answers copied, moved or trashed only for an admitted row whose own write was acknowledged"; spec/os/android/files/storage.md, "Erasing forever takes the owner's confirmation and is counted only when both data and record are gone"; spec/os/android/files/handoff.md, "A chooser reply reports dispatch only, and a start that comes after the timeout never changes it"; spec/os/android/files/storageWatch.md, "Only the watch of the newest ticket publishes a change"; spec/files/reviewedOperations.md, "A trash record that cannot be read is listed as unreadable, refuses only its own restore, and can be emptied"
 import { nativeAcknowledged, receiptOutcome, type FilesOp, type WriteResult } from "../../gen/os__android__files__storage.effect.vibe"
-import { nativeReply, settled } from "./bridge.vibe"
+import { MalformedReply, nativeReply, settled } from "./bridge.vibe"
 import type { ElizaFilesPlugin, FileOutcomeRow, FilesResult } from "./definitions/files.ts"
 
 export type * from "./definitions/files.ts"
@@ -56,8 +56,15 @@ function acknowledged(op: FilesOp, row: FileOutcomeRow): FileOutcomeRow {
   return receiptOutcome(op, "Admitted", nativeAcknowledged(op, write), row.to ?? "") === "Failed" ? { path: row.path, status: "failed" } : row
 }
 
-function receipts<Reply extends { readonly outcomes?: readonly FileOutcomeRow[] }>(op: FilesOp, reply: Reply): Reply {
-  return reply.outcomes === undefined ? reply : { ...reply, outcomes: reply.outcomes.map((row) => acknowledged(op, row)) }
+function receipts<Reply extends { readonly status: string; readonly outcomes?: readonly FileOutcomeRow[] }>(name: string, method: string, op: FilesOp, asked: readonly string[], reply: Reply): Reply {
+  if (reply.outcomes === undefined) {
+    if (reply.status === "ready") throw new MalformedReply({ plugin: name, method, issue: "The reply answers no asked row" })
+    return reply
+  }
+  const answered = reply.outcomes.map((row) => row.path).sort()
+  if (answered.length !== asked.length || answered.some((path, at) => path !== [...asked].sort()[at]))
+    throw new MalformedReply({ plugin: name, method, issue: "The reply answers rows that were not asked" })
+  return { ...reply, outcomes: reply.outcomes.map((row) => acknowledged(op, row)) }
 }
 
 export function filesClient(plugin: ElizaFilesPlugin = filesPlugin(), name = "ElizaFiles"): ElizaFilesPlugin {
@@ -68,12 +75,12 @@ export function filesClient(plugin: ElizaFilesPlugin = filesPlugin(), name = "El
     storageCategory: (input) => settled(nativeReply(name, "storageCategory", Category, () => plugin.storageCategory(input))),
     storageQuery: (input) => settled(nativeReply(name, "storageQuery", Listing, () => plugin.storageQuery(input))),
     storageReviewedIdentities: (input) => settled(nativeReply(name, "storageReviewedIdentities", Reviewed, () => plugin.storageReviewedIdentities(input))),
-    storageTransfer: async (input) => receipts(input.copy ? "Copy" : "Move", await settled(nativeReply(name, "storageTransfer", Outcomes, () => plugin.storageTransfer(input)))),
+    storageTransfer: async (input) => receipts(name, "storageTransfer", input.copy ? "Copy" : "Move", input.paths, await settled(nativeReply(name, "storageTransfer", Outcomes, () => plugin.storageTransfer(input)))),
     storageRename: (input) => settled(nativeReply(name, "storageRename", Placed, () => plugin.storageRename(input))),
     storageCreateFolder: (input) => settled(nativeReply(name, "storageCreateFolder", Placed, () => plugin.storageCreateFolder(input))),
-    storageTrash: async (input) => receipts("Trash", await settled(nativeReply(name, "storageTrash", Outcomes, () => plugin.storageTrash(input)))),
+    storageTrash: async (input) => receipts(name, "storageTrash", "Trash", input.paths, await settled(nativeReply(name, "storageTrash", Outcomes, () => plugin.storageTrash(input)))),
     storageTrashList: (input) => settled(nativeReply(name, "storageTrashList", Trash, () => plugin.storageTrashList(input))),
-    storageRestore: (input) => settled(nativeReply(name, "storageRestore", Outcomes, () => plugin.storageRestore(input))),
+    storageRestore: async (input) => receipts(name, "storageRestore", "Move", input.ids, await settled(nativeReply(name, "storageRestore", Outcomes, () => plugin.storageRestore(input)))),
     storageEmptyTrash: async (input) => input.confirmed ? settled(nativeReply(name, "storageEmptyTrash", Erased, () => plugin.storageEmptyTrash(input))) : UNCONFIRMED,
     storageShare: (input) => settled(nativeReply(name, "storageShare", Handoff, () => plugin.storageShare(input))),
     storageOpen: (input) => settled(nativeReply(name, "storageOpen", Handoff, () => plugin.storageOpen(input))),

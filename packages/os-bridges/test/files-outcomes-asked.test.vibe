@@ -1,0 +1,13 @@
+// spec/os/android/files/storage.md, "A row answers copied, moved or trashed only for an admitted row whose own write was acknowledged"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { filesClient } from "../src/bridges/files.vibe"
+
+it.effect("an outcome naming a row that was not asked is refused (spec/os/android/files/storage.md, 'A row answers copied, moved or trashed only for an admitted row whose own write was acknowledged')", () =>
+  effect {
+    const clientOf = (outcomes: unknown) => filesClient({ storageTransfer: async () => ({ status: "ready", outcomes }) } as never)
+    const ok = try promise(() => clientOf([{ path: "Docs/a.txt", status: "copied", to: "Docs/b.txt" }]).storageTransfer({ paths: ["Docs/a.txt"], dest: "Docs", copy: true } as never))
+    assert.strictEqual(ok.outcomes?.[0]?.status, "copied")
+    const other = try flip(tryPromise(() => clientOf([{ path: "Docs/other.txt", status: "copied", to: "Docs/b.txt" }]).storageTransfer({ paths: ["Docs/a.txt"], dest: "Docs", copy: true } as never)))
+    assert.strictEqual(other.cause instanceof MalformedReply, true)
+  })
