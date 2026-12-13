@@ -1,0 +1,11 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import { detectAudioMimeType } from "../src/audio.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const ftyp = (brand: string) => { const buf = new Uint8Array(16); buf.set([0, 0, 0, 24], 0); buf.set([... "ftyp"].map((c) => c.charCodeAt(0)), 4); buf.set([...brand].map((c) => c.charCodeAt(0)), 8); return buf }
+    assert.strictEqual(detectAudioMimeType(ftyp("isom")), "application/octet-stream")
+    assert.strictEqual(detectAudioMimeType(ftyp("M4A ")), "audio/mp4")
+  })
+})

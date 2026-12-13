@@ -134,7 +134,10 @@ export function detectAudioMimeType(buffer: Uint8Array): AudioMimeType {
   }
   if (matchBytes(buffer, 0, OGG_HEADER)) return "audio/ogg"
   if (matchBytes(buffer, 0, FLAC_HEADER)) return "audio/flac"
-  if (matchBytes(buffer, 4, FTYP_HEADER)) return "audio/mp4"
+  if (matchBytes(buffer, 4, FTYP_HEADER)) {
+    const brand = String.fromCharCode(buffer[8] ?? 0, buffer[9] ?? 0, buffer[10] ?? 0, buffer[11] ?? 0)
+    if (brand === "M4A " || brand === "M4B " || brand === "M4P " || brand === "mp41" || brand === "mp42" || brand === "dash") return "audio/mp4"
+  }
   if (matchBytes(buffer, 0, WEBM_EBML)) return "audio/webm"
   logger.debug("[OpenAI] Could not detect audio format from buffer; using generic binary type")
   return "application/octet-stream"
