@@ -38,11 +38,17 @@ export async function answerOf<A>(answer: CloudAnswer, schema: Schema.Codec<A>):
 }
 
 export async function bytesOf(answer: CloudAnswer): Promise<Uint8Array> {
+  let bytes: Uint8Array
   try {
-    return new Uint8Array(await answer.arrayBuffer())
+    bytes = new Uint8Array(await answer.arrayBuffer())
   } catch (cause) {
     throw networkError(cause)
   }
+  const stated = answer.headers.get("content-length")
+  if (stated !== null && (!/^\d+$/.test(stated.trim()) || Number(stated.trim()) !== bytes.length)) {
+    throw unreadable(new Error("Answer bytes do not match their stated length"))
+  }
+  return bytes
 }
 
 export function queryOf(entries: Readonly<Record<string, string | number | undefined>>): Readonly<Record<string, string>> {

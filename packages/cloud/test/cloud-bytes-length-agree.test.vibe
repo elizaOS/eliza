@@ -1,0 +1,12 @@
+// spec/cloud/client.md, "Story: Use the cloud from the device as configured"
+import { assert, it } from "@effect/vitest"
+import { bytesOf } from "../src/client/answer.vibe"
+
+it.effect("bytes shorter than their content-length are unreadable (spec/cloud/client.md, 'Story: Use the cloud from the device as configured')", () =>
+  effect {
+    const answer = (length: string | null) => ({ headers: { get: () => length }, text: async () => "", arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer })
+    await assert.rejects(bytesOf(answer("5")))
+    await assert.rejects(bytesOf(answer("three")))
+    assert.strictEqual((await bytesOf(answer("3"))).length, 3)
+    assert.strictEqual((await bytesOf(answer(null))).length, 3)
+  })
