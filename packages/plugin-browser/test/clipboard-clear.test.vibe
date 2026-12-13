@@ -1,0 +1,35 @@
+// spec/browser/clipboardLease.md, "Story: A copied credential is erased by the command that wrote it"
+import { assert, it } from "@effect/vitest"
+import { makeClipboardLease } from "../src/clipboard-lease.vibe"
+
+it.effect("regression", effect () => {
+  let stored = "initial-other"
+  let clearAllowed = false
+  const port = {
+    port: 0,
+    executable: "/usr/bin/pbcopy",
+    env: {},
+    isAvailable: () => Effect.sync(() => true),
+    read: () => Effect.sync(() => stored),
+    write: (value: string) => Effect.sync(() => { stored = value; return true }),
+    clear: () => Effect.sync(() => {
+      if (!clearAllowed) return false
+      stored = ""
+      return true
+    }),
+  } as never
+  const lease = try makeClipboardLease([port])
+  try lease.admit("secret-clear")
+  const refused = try lease.finish()
+  const stillHeld = try lease.activeSecret()
+  const stillActive = try lease.state()
+  clearAllowed = true
+  const finished = try lease.finish()
+  try Effect.try(() => {
+    assert.isUndefined(refused)
+    assert.strictEqual(stillHeld, "secret-clear")
+    assert.strictEqual(stillActive.phase, "LeaseActive")
+    assert.strictEqual(stored, "")
+    assert.strictEqual(finished?.phase, "LeaseFinished")
+  })
+})
