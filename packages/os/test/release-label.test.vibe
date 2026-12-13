@@ -7,5 +7,6 @@ it("a trailing or doubled separator label is refused and a plain label is bound 
     assert.strictEqual(releaseLabelProblem("target-files.zip"), undefined)
     assert.isTrue(releaseLabelProblem("phone..") !== undefined)
     assert.isTrue(releaseLabelProblem("phone-") !== undefined)
+    assert.isTrue(releaseLabelProblem("phone_") !== undefined)
     assert.isTrue(releaseLabelProblem("a..b") !== undefined)
 })

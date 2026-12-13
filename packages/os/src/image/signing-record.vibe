@@ -30,7 +30,7 @@ import { keyName, readSigningJson, SigningRefused } from "./signing-keys.vibe"
 const releaseRecordKind = "aosp-release-compatibility"
 const hex = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))
 const nonEmpty = Schema.String.check(Schema.isMinLength(1))
-const labelPattern = /^[A-Za-z0-9](?:[A-Za-z0-9_-]|\.(?=[A-Za-z0-9]))*$/
+const labelPattern = /^[A-Za-z0-9](?:(?:[A-Za-z0-9_-]|\.(?=[A-Za-z0-9]))*[A-Za-z0-9])?$/
 const label = Schema.String.check(Schema.isPattern(labelPattern))
 
 export function releaseLabelProblem(value: string): string | undefined {
