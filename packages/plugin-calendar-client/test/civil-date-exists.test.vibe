@@ -7,5 +7,7 @@ it.effect("regression", effect () => {
     assert.strictEqual(civilDateOf("2026-02-30", null), undefined)
     assert.strictEqual(civilDateOf("2026-02-28", null), "2026-02-28")
     assert.strictEqual(civilDateOf("2024-02-29", null), "2024-02-29")
+    assert.strictEqual(civilDateOf("0099-01-15", null), "0099-01-15")
+    assert.strictEqual(civilDateOf("0001-01-01", null), "0001-01-01")
   })
 })

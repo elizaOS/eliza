@@ -52,7 +52,9 @@ export function civilDateOf(value: string, zone: string | null): string | undefi
   const civil = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
   if (civil !== null) {
     const [year, month, day] = [Number(civil[1]), Number(civil[2]), Number(civil[3])]
-    const at = new Date(Date.UTC(year, month - 1, day))
+    const at = new Date(0)
+    at.setUTCHours(0, 0, 0, 0)
+    at.setUTCFullYear(year, month - 1, day)
     return at.getUTCFullYear() === year && at.getUTCMonth() === month - 1 && at.getUTCDate() === day ? value : undefined
   }
   const stamp = Date.parse(value)
