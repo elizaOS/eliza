@@ -1,0 +1,10 @@
+// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+import { assert, it } from "@effect/vitest"
+import { buildDeepLink } from "../src/inbox/deep-links.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(buildDeepLink({ source: "imessage", room: { handle: "a?b@example.com" } }), "imessage://a%3Fb%40example.com")
+    assert.strictEqual(buildDeepLink({ source: "imessage", room: { handle: "+15551234567" } }), "imessage://%2B15551234567")
+  })
+})
