@@ -1,0 +1,8 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { resolveTraceCorrelationFromEnv } from "../src/runtime/trace-correlation.vibe"
+
+it.effect("an id with inner whitespace names no correlation, a padded one still does (spec/core/execution.md, 'Story: Settle an action before publishing its callback')", () =>
+  effect {
+    assert.deepStrictEqual(resolveTraceCorrelationFromEnv({ ELIZA_TRACE_ID: " a b ", ELIZA_TASK_ID: " task-1 " }), { taskId: "task-1" })
+  })
