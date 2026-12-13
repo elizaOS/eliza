@@ -171,6 +171,8 @@ export function isEmail(input: string): boolean {
   if (at <= 0 || at !== input.lastIndexOf("@")) return false
   const local = input.slice(0, at)
   if (local.startsWith(".") || local.endsWith(".") || local.includes("..")) return false
+  const domain = input.slice(at + 1)
+  if (domain.startsWith(".") || domain.endsWith(".") || domain.includes("..")) return false
   const dot = input.indexOf(".", at + 2)
   if (dot < 0 || dot === input.length - 1) return false
   for (let index = 0; index < input.length; index += 1) {

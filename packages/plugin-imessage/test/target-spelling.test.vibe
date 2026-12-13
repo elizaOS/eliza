@@ -11,5 +11,7 @@ it.effect("regression", effect () => {
     assert.strictEqual(normalizeIMessageTarget(" Chat_Id: 42 "), "chat_id:42")
     assert.isFalse(isValidIMessageTarget("a..b@example.com"))
     assert.isTrue(isValidIMessageTarget("a.b@example.com"))
+    assert.isFalse(isValidIMessageTarget("a@b..com"))
+    assert.isFalse(isValidIMessageTarget("a@.example.com"))
   })
 })
