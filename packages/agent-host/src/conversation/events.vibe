@@ -59,7 +59,9 @@ module node {
   export function eventPayloadProblem(payload: unknown): string | undefined {
     try {
       JSON.stringify({ payload }, (_key, value: unknown) => {
-        if (typeof value === "bigint" || typeof value === "function" || typeof value === "symbol") throw new Error("unwritable")
+        if (value === undefined || typeof value === "bigint" || typeof value === "function" || typeof value === "symbol"
+          || value instanceof Map || value instanceof Set
+          || (typeof value === "number" && !Number.isFinite(value))) throw new Error("unwritable")
         return value
       })
       return undefined

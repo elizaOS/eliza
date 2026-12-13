@@ -9,4 +9,9 @@ it("a BigInt, circular or function payload is refused and a plain payload is pub
     loop.self = loop
     assert.isTrue(eventPayloadProblem(loop) !== undefined)
     assert.isTrue(eventPayloadProblem({ run: () => 1 }) !== undefined)
+    assert.isTrue(eventPayloadProblem({ payload: undefined }) !== undefined)
+    assert.isTrue(eventPayloadProblem({ table: new Map([["a", 1]]) }) !== undefined)
+    assert.isTrue(eventPayloadProblem({ tags: new Set(["a"]) }) !== undefined)
+    assert.isTrue(eventPayloadProblem({ count: Number.NaN }) !== undefined)
+    assert.isTrue(eventPayloadProblem(undefined) !== undefined)
 })
