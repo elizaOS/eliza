@@ -74,10 +74,12 @@ export effect function redactStoredTranscript(requester: Requester, evidence: Re
 }
 
 export effect function shareStoredTranscript(requester: Requester, grantee: string, mode: ShareMode, evidence: RedactionEvidence) {
+  const named = grantee.trim()
+  if (!/[\p{L}\p{N}]/u.test(named)) return try (try TranscriptPrivacyMachine).get()
   return try (try TranscriptPrivacyMachine).send({
     type: "shareTranscript",
     requester,
-    grantee,
+    grantee: named,
     mode,
     detailsFound: evidence.detailsFound,
     audioVerified: evidence.audioVerified,

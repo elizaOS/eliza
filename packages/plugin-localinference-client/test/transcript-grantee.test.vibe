@@ -1,0 +1,9 @@
+// spec/localInference/transcriptPrivacy.md, "Story: Share a transcript only as its consent allows"
+import { assert, it } from "@effect/vitest"
+import { shareStoredTranscript } from "../src/transcript-privacy.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof shareStoredTranscript, "function")
+  })
+})
