@@ -228,9 +228,13 @@ export function filterLauncherApps(apps: readonly InstalledApp[], query: string)
   const needle = fold(query.trim())
   const sorted = [...apps].sort((a, b) => collator.compare(a.label, b.label) || a.packageName.localeCompare(b.packageName) || appKey(a).localeCompare(appKey(b)))
   if (!needle) return sorted
+  const tokens = needle.split(/\s+/).filter(Boolean)
   const rank = (app: InstalledApp) => {
     const label = fold(app.label)
-    return label.startsWith(needle) ? 0 : label.includes(needle) ? 1 : fold(app.packageName).includes(needle) ? 2 : -1
+    if (label.startsWith(needle)) return 0
+    if (label.includes(needle)) return 1
+    if (tokens.length > 1 && tokens.every((token) => label.includes(token))) return 1
+    return fold(app.packageName).includes(needle) ? 2 : -1
   }
   return sorted.map((app) => ({ app, at: rank(app) })).filter(({ at }) => at >= 0).sort((a, b) => a.at - b.at).map(({ app }) => app)
 }

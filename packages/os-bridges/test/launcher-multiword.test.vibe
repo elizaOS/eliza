@@ -1,0 +1,10 @@
+// spec/os/system.md, "Story: Read the device as it reports itself"
+import { assert, it } from "@effect/vitest"
+import { filterLauncherApps } from "../src/bridges/system.vibe"
+
+it.effect("a multi-word query matches a label holding those words in another order (spec/os/system.md, 'Story: Read the device as it reports itself')", () =>
+  effect {
+    const apps = [{ packageName: "com.example.maps", label: "Maps by Google" }, { packageName: "com.example.mail", label: "Mail" }] as never
+    assert.deepStrictEqual(filterLauncherApps(apps, "google maps").map((app) => app.label), ["Maps by Google"])
+    assert.deepStrictEqual(filterLauncherApps(apps, "maps").map((app) => app.label), ["Maps by Google"])
+  })
