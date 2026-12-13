@@ -44,8 +44,9 @@ const publicProperty = Schema.String.check(Schema.isPattern(/^(?!.*(?:password|p
 const publicProperties = Schema.Record(publicProperty, Schema.String)
 const artifact = Schema.Struct({ file: label, sha256: hex, sizeBytes: Schema.optionalKey(bytes), type: Schema.Literals(["full", "incremental"]),
   incrementalFrom: Schema.NullOr(file) })
+const fingerprintText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096), Schema.isPattern(/^[^\s\u0000-\u001f\u007f]+$/))
 const build = Schema.Struct({
-  fingerprint: nonEmpty,
+  fingerprint: fingerprintText,
   vendorFingerprint: nullable,
   id: nullable,
   incremental: nullable,
@@ -61,7 +62,7 @@ const record = Schema.Struct({
   product: label,
   device: label,
   channel: label,
-  createdAt: Schema.optionalKey(Schema.String),
+  createdAt: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/))),
   build,
   inputs: Schema.optionalKey(Schema.Struct({
     unsignedTargetFilesSha256: hex,
