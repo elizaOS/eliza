@@ -187,7 +187,7 @@ export function unwrapWholeCodeFence(
   value: string,
   languages: readonly string[],
 ): WholeCodeFenceBodies {
-  const allowed = languages.map((language) => language.toLowerCase()).sort((left, right) => right.length - left.length)
+  const allowed = [...new Set(languages.map((language) => language.trim().toLowerCase()).filter((language) => language !== ""))].sort((left, right) => right.length - left.length)
   const spans = value.includes("\n") ? parseClosedFenceSpans(value) : []
   if (spans.length > 1) return {}
   const span = spans[0]
