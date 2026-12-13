@@ -1,0 +1,12 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { trimActionResultForPromptState } from "../src/utils/action-results.vibe"
+
+it.effect("a blank explicit reference does not drop the recorded full-output path (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    const kept = trimActionResultForPromptState({ success: true, text: "hi", data: { fullOutputPath: "/tmp/full.txt" } }, { text: "  " })
+    assert.strictEqual(kept.data?.fullOutputPath, "/tmp/full.txt")
+    assert.isTrue(kept.text?.includes("Full output: /tmp/full.txt"))
+    const named = trimActionResultForPromptState({ success: true, text: "hi" }, { text: " /tmp/x.txt " })
+    assert.strictEqual(named.data?.fullOutputPath, "/tmp/x.txt")
+  })
