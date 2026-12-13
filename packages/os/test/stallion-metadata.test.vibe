@@ -2,9 +2,12 @@
 import { assert, it } from "@effect/vitest"
 import { stallionSigningMetadata } from "../src/image/signing-archive.vibe"
 
-it("a non-numeric rollback index or traversal vendor directory is refused and plain metadata is admitted (spec/os/image/signing.md, 'Verified boot signs the enrolled device's complete chain with SHA256_RSA4096')", () => {
+it.effect("regression", effect () => {
+  try Effect.try(() => {
     const meta = (root: string, vendor: string) => ({ avb_vbmeta_args: `--rollback_index ${root} --include_descriptors_from_image vendor/${vendor}/brand/image-features/verified-boot/alpha-stallion-stock-firmware.avbmeta`, avb_vbmeta_algorithm: "SHA256_RSA4096", avb_vbmeta_system_algorithm: "SHA256_RSA4096", avb_vbmeta_system_rollback_index_location: "2", avb_boot_algorithm: "SHA256_RSA4096", avb_boot_rollback_index_location: "3", avb_vbmeta_vendor_algorithm: "SHA256_RSA4096", avb_vbmeta_vendor_rollback_index_location: "4", avb_init_boot_algorithm: "SHA256_RSA4096", avb_init_boot_rollback_index_location: "5" })
+    assert.isTrue(stallionSigningMetadata(meta("1", "vendor"), "1", "vendor"))
     assert.isFalse(stallionSigningMetadata(meta("abc", "vendor"), "abc", "vendor"))
     assert.isFalse(stallionSigningMetadata(meta("1", "../evil"), "1", "../evil"))
     assert.isFalse(stallionSigningMetadata(meta("18446744073709551616", "vendor"), "18446744073709551616", "vendor"))
+  })
 })
