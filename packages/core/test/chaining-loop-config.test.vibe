@@ -14,4 +14,7 @@ it.effect("a chaining-loop limit given as undefined, NaN or negative keeps its d
   assert.strictEqual(merged.maxRepeatedToolCalls, 2)
   assert.strictEqual(merged.contextWindowTokens, 200_000)
   assert.strictEqual(mergeChainingLoopConfig({ maxToolCalls: 5 }).maxToolCalls, 5)
+  assert.strictEqual(mergeChainingLoopConfig({ maxRepeatedFailures: 2.5 }).maxRepeatedFailures, 2)
+  assert.strictEqual(mergeChainingLoopConfig({ compactionReserveTokens: Number.NaN }).compactionReserveTokensExplicit, false)
+  assert.strictEqual(mergeChainingLoopConfig({ compactionReserveTokens: 50 }).compactionReserveTokensExplicit, true)
 })

@@ -92,11 +92,14 @@ export function mergeChainingLoopConfig(
     const value = merged[field]
     if (typeof value !== "number" || Number.isNaN(value) || value < 0) {
       merged[field] = DEFAULT_CHAINING_LOOP_CONFIG[field]
+    } else if (Number.isFinite(value)) {
+      merged[field] = Math.floor(value)
     }
   }
   return {
     ...merged,
-    compactionReserveTokensExplicit: config?.compactionReserveTokens !== undefined
+    compactionReserveTokensExplicit: (typeof config?.compactionReserveTokens === "number"
+        && !Number.isNaN(config.compactionReserveTokens) && config.compactionReserveTokens >= 0)
       || config?.compactionReserveTokensExplicit === true,
   }
 }
