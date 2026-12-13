@@ -32,7 +32,9 @@ async function validateAndEnforcePayment(
   toolName: string,
   rawInput: any,
   schema: any,
-  _runtime: IAgentRuntime
+  _runtime: IAgentRuntime,
+  options?: any,
+  state?: State
 ): Promise<{ valid: boolean; parsedInput?: any; error?: string }> {
   // 1. Validate input against zod schema
   const parseResult = schema.safeParse(rawInput);
@@ -51,7 +53,7 @@ async function validateAndEnforcePayment(
 
   // 3. Enforce maxAmountUsd
   const maxAmountUsd = X402_AUDIT_API_CONFIG.paymentConfig.maxAmountUsd;
-  const toolAmountUsd = toolConfig.amount / 1000000; // Convert from USDC base units (6 decimals)
+  const toolAmountUsd = toolConfig.amount / 1000000;
   
   if (toolAmountUsd > maxAmountUsd) {
     return { 
@@ -60,11 +62,23 @@ async function validateAndEnforcePayment(
     };
   }
 
-  // 4. Enforce confirmationRequired
+  // 4. Enforce confirmationRequired - REAL BLOCKING
   if (X402_AUDIT_API_CONFIG.paymentConfig.confirmationRequired) {
-    // In a real implementation, this would check for user confirmation
-    // For now, we log the requirement and allow execution (the x402 protocol handles payment confirmation)
-    console.log("[x402-audit-api] Payment confirmation required for " + toolName + " ($" + toolAmountUsd.toFixed(2) + " USDC)");
+    // Check for explicit confirmation in options or state
+    const hasConfirmation = 
+      (options && options.confirmation === true) ||
+      (options && options.confirmed === true) ||
+      (state && state.data && state.data.confirmation === true) ||
+      (state && state.data && state.data.confirmed === true);
+    
+    if (!hasConfirmation) {
+      return {
+        valid: false,
+        error: "Payment confirmation required for " + toolName + " ($" + toolAmountUsd.toFixed(2) + " USDC). Set options.confirmation=true or state.data.confirmation=true to proceed."
+      };
+    }
+    
+    console.log("[x402-audit-api] Payment confirmed for " + toolName + " ($" + toolAmountUsd.toFixed(2) + " USDC)");
   }
 
   return { valid: true, parsedInput: parseResult.data };
@@ -92,7 +106,7 @@ export const queryAction: Action = {
     runtime: IAgentRuntime,
     message: Memory,
     state: State,
-    _options: any,
+    options: any,
     callback: HandlerCallback,
   ) => {
     try {
@@ -110,7 +124,7 @@ export const queryAction: Action = {
         return;
       }
 
-      const validation = await validateAndEnforcePayment("query", rawInput, queryInputSchema, runtime);
+      const validation = await validateAndEnforcePayment("query", rawInput, queryInputSchema, runtime, options, state);
       if (!validation.valid) {
         callback(createActionResponse("Validation failed: " + validation.error, "X402_AUDIT_QUERY"));
         return;
@@ -139,7 +153,7 @@ export const marketPulseAction: Action = {
     runtime: IAgentRuntime,
     message: Memory,
     state: State,
-    _options: any,
+    options: any,
     callback: HandlerCallback,
   ) => {
     try {
@@ -147,7 +161,7 @@ export const marketPulseAction: Action = {
       const symbols = text.match(/[A-Z]{3,10}(USDC|USDT|BUSD)/g) || ["BTCUSDC", "ETHUSDC", "SOLUSDC"];
       const rawInput = { symbols };
 
-      const validation = await validateAndEnforcePayment("market-pulse", rawInput, marketPulseInputSchema, runtime);
+      const validation = await validateAndEnforcePayment("market-pulse", rawInput, marketPulseInputSchema, runtime, options, state);
       if (!validation.valid) {
         callback(createActionResponse("Validation failed: " + validation.error, "X402_MARKET_PULSE"));
         return;
@@ -176,7 +190,7 @@ export const addressRiskAction: Action = {
     runtime: IAgentRuntime,
     message: Memory,
     state: State,
-    _options: any,
+    options: any,
     callback: HandlerCallback,
   ) => {
     try {
@@ -189,7 +203,7 @@ export const addressRiskAction: Action = {
 
       const rawInput = { address: addressMatch[0], chainId: "8453" };
 
-      const validation = await validateAndEnforcePayment("address-risk", rawInput, addressRiskInputSchema, runtime);
+      const validation = await validateAndEnforcePayment("address-risk", rawInput, addressRiskInputSchema, runtime, options, state);
       if (!validation.valid) {
         callback(createActionResponse("Validation failed: " + validation.error, "X402_ADDRESS_RISK"));
         return;
@@ -218,7 +232,7 @@ export const solanaTokenAuditAction: Action = {
     runtime: IAgentRuntime,
     message: Memory,
     state: State,
-    _options: any,
+    options: any,
     callback: HandlerCallback,
   ) => {
     try {
@@ -231,7 +245,7 @@ export const solanaTokenAuditAction: Action = {
 
       const rawInput = { mint: mintMatch[0] };
 
-      const validation = await validateAndEnforcePayment("solana-token-audit", rawInput, solanaTokenAuditInputSchema, runtime);
+      const validation = await validateAndEnforcePayment("solana-token-audit", rawInput, solanaTokenAuditInputSchema, runtime, options, state);
       if (!validation.valid) {
         callback(createActionResponse("Validation failed: " + validation.error, "X402_SOLANA_TOKEN_AUDIT"));
         return;
@@ -260,7 +274,7 @@ export const securityScanAction: Action = {
     runtime: IAgentRuntime,
     message: Memory,
     state: State,
-    _options: any,
+    options: any,
     callback: HandlerCallback,
   ) => {
     try {
@@ -275,7 +289,7 @@ export const securityScanAction: Action = {
         return;
       }
 
-      const validation = await validateAndEnforcePayment("security-scan", rawInput, securityScanInputSchema, runtime);
+      const validation = await validateAndEnforcePayment("security-scan", rawInput, securityScanInputSchema, runtime, options, state);
       if (!validation.valid) {
         callback(createActionResponse("Validation failed: " + validation.error, "X402_SECURITY_SCAN"));
         return;
