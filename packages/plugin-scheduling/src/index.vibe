@@ -281,32 +281,42 @@ export class SchedulingService extends Service {
   }
 
   registerGate(gate: ScheduleGate): boolean {
+    const id = gate.id.trim()
+    if (id === "" || this.gates.has(id)) return false
     if (!this.stepSync({ type: "registerPort", registry: "GateRegistry" })) return false
-    this.gates.set(gate.id, gate)
+    this.gates.set(id, gate)
     return true
   }
 
   registerCompletionCheck(check: CompletionCheck): boolean {
+    const id = check.id.trim()
+    if (id === "" || this.completionChecks.has(id)) return false
     if (!this.stepSync({ type: "registerPort", registry: "CompletionCheckRegistry" })) return false
-    this.completionChecks.set(check.id, check)
+    this.completionChecks.set(id, check)
     return true
   }
 
   registerEscalationLadder(ladder: EscalationLadder): boolean {
+    const id = ladder.id.trim()
+    if (id === "" || this.escalationLadders.has(id)) return false
     if (!this.stepSync({ type: "registerPort", registry: "EscalationLadderRegistry" })) return false
-    this.escalationLadders.set(ladder.id, ladder)
+    this.escalationLadders.set(id, ladder)
     return true
   }
 
   registerAnchorProvider(provider: AnchorProvider): boolean {
+    const id = provider.id.trim()
+    if (id === "" || this.anchorProviders.has(id)) return false
     if (!this.stepSync({ type: "registerPort", registry: "AnchorRegistry" })) return false
-    this.anchorProviders.set(provider.id, provider)
+    this.anchorProviders.set(id, provider)
     return true
   }
 
   registerConsolidationPolicy(policy: ConsolidationPolicy): boolean {
+    const id = policy.id.trim()
+    if (id === "" || this.consolidationPolicies.has(id)) return false
     if (!this.stepSync({ type: "registerPort", registry: "ConsolidationRegistry" })) return false
-    this.consolidationPolicies.set(policy.id, policy)
+    this.consolidationPolicies.set(id, policy)
     return true
   }
 

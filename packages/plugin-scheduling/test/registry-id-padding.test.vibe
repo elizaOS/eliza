@@ -1,0 +1,17 @@
+// spec/scheduling/index.md, "The scheduling spine enforces exclusive ticks, CAS anchor claims, and typed port registries"
+import { assert, it } from "@effect/vitest"
+import { SchedulingService } from "../src/index.vibe"
+
+it.effect("a registry entry named past padding or not at all is refused", effect () => {
+  const service = new SchedulingService()
+  const first = service.registerGate({ id: "allow", evaluate: () => true })
+  const padded = service.registerGate({ id: " allow ", evaluate: () => false })
+  const blank = service.registerGate({ id: "  ", evaluate: () => false })
+  const allowed = try tryPromise(() => service.evaluateGates("dossier", 1000))
+  try Effect.try(() => {
+    assert.strictEqual(first, true)
+    assert.strictEqual(padded, false)
+    assert.strictEqual(blank, false)
+    assert.strictEqual(allowed, true)
+  })
+})
