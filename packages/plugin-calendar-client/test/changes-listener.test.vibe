@@ -1,0 +1,15 @@
+// spec/calendar/screen/index.md, "Rows shown are for the day the calendar is anchored to, from a source it may read"
+import { assert, it } from "@effect/vitest"
+import { changes } from "../src/screen/changes.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const feed = changes()
+    let told = 0
+    feed.subscribe(() => { throw new Error("listener failed") })
+    feed.subscribe(() => { told += 1 })
+    feed.told()
+    assert.strictEqual(feed.snapshot(), 1)
+    assert.strictEqual(told, 1)
+  })
+})
