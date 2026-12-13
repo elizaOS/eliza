@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { getClientChatRoomsPromise } from "../src/client-chat-rooms.vibe"
+
+it.effect("a room answered twice or never asked for is listed once or not at all (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    const room = (id: string) => ({ id, source: "client_chat" })
+    const runtime = { agentId: "agent", getRoomsForParticipant: async () => ["a", "a", "b"], getRoomsByIds: async () => [room("a"), room("a"), room("z"), { id: "b", source: "owner_chat" }] } as never
+    const rooms = try promise(() => getClientChatRoomsPromise(runtime))
+    assert.deepStrictEqual(rooms.map((entry) => entry.id), ["a"])
+  })
