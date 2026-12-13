@@ -1,0 +1,10 @@
+// spec/core/contexts.md, "The first-party contexts are one closed list"
+import { assert, it } from "@effect/vitest"
+import { resolveProviderContextGate, satisfiesContextGate } from "../src/runtime/context-gates.vibe"
+
+it.effect("a blank gate term names no context and blocks nothing (spec/core/contexts.md, 'The first-party contexts are one closed list')", () =>
+  effect {
+    assert.strictEqual(satisfiesContextGate([], { contexts: [" "] } as never), true)
+    assert.strictEqual(satisfiesContextGate(["finance"] as never, { allOf: [" ", "finance"] } as never), true)
+    assert.deepStrictEqual(resolveProviderContextGate({ name: "time", contexts: [" "] } as never).contexts, ["general"])
+  })

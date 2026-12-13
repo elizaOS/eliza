@@ -4,6 +4,10 @@ import type { AgentContext, ContextGate, RoleGate, RoleGateRole } from "../types
 import { lookupProviderCatalogContexts } from "../utils/context-catalog.vibe"
 import { normalizeContextList } from "./context-normalization.vibe"
 
+function namedContexts(contexts: readonly AgentContext[] | undefined): AgentContext[] {
+  return normalizeContextList(contexts).filter((context) => context !== "")
+}
+
 export { normalizeGateRole, roleRank, satisfiesRoleGate } from "../access-control/role-primitives.vibe"
 
 export function satisfiesContextGate(
@@ -18,14 +22,14 @@ export function satisfiesContextGate(
     return false
   }
 
-  const active = new Set(normalizeContextList(activeContexts))
+  const active = new Set(namedContexts(activeContexts))
 
-  const denied = normalizeContextList(gate.noneOf)
+  const denied = namedContexts(gate.noneOf)
   if (denied.some((context) => active.has(context))) {
     return false
   }
 
-  const required = normalizeContextList(gate.allOf)
+  const required = namedContexts(gate.allOf)
   if (
     required.length > 0
     && !required.every((context) => active.has(context))
@@ -33,7 +37,7 @@ export function satisfiesContextGate(
     return false
   }
 
-  const anyOf = normalizeContextList([
+  const anyOf = namedContexts([
     ...(gate.contexts ?? []),
     ...(gate.anyOf ?? []),
   ])
@@ -77,10 +81,10 @@ export function resolveProviderContextGate(
 ): ContextGate {
   const explicit = provider.contextGate
   const roleGate = explicit?.roleGate ?? provider.roleGate
-  const declaresContextTerms = (explicit?.contexts?.length ?? 0) > 0
-    || (explicit?.anyOf?.length ?? 0) > 0
-    || (explicit?.allOf?.length ?? 0) > 0
-    || (explicit?.noneOf?.length ?? 0) > 0
+  const declaresContextTerms = namedContexts(explicit?.contexts).length > 0
+    || namedContexts(explicit?.anyOf).length > 0
+    || namedContexts(explicit?.allOf).length > 0
+    || namedContexts(explicit?.noneOf).length > 0
 
   if (explicit && declaresContextTerms) {
     return {
@@ -92,7 +96,7 @@ export function resolveProviderContextGate(
     }
   }
 
-  const declared = (provider.contexts ?? []).filter((context) => Boolean(context))
+  const declared = (provider.contexts ?? []).filter((context) => typeof context === "string" && context.trim() !== "")
   return {
     contexts: declared.length > 0
       ? declared
