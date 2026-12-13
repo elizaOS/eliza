@@ -190,8 +190,10 @@ export function extractAssistantReplyText(input: string): string | null {
       const parsed = tryParseObject(candidate)
       if (!parsed || !isResponseHandlerPayload(parsed)) continue
       const replyText = parsed.replyText.trim()
-      if (!replyText) return null
-      return stripAssistantStageDirections(replyText).trim() || null
+      if (!replyText) break
+      const spoken = stripAssistantStageDirections(replyText).trim()
+      if (spoken) return spoken
+      break
     }
   }
 
