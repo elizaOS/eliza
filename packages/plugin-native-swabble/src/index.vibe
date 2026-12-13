@@ -118,8 +118,12 @@ export function forwardBrowserWakeSpeech(
   return delivered
 }
 
+export function wakeTriggersOf(triggers: readonly string[]): string[] {
+  return triggers.map((trigger) => trigger.trim()).filter((trigger) => trigger.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]/gu, "").trim() !== "")
+}
+
 export effect function startWakeListening(lease: WakeLease, options: SwabbleStartOptions, port: SwabblePlugin = Swabble) {
-  const triggers = options.config.triggers.map((trigger) => trigger.trim()).filter((trigger) => trigger.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() !== "")
+  const triggers = wakeTriggersOf(options.config.triggers)
   if (triggers.length === 0 || !mayReportWakeObservation(lease, lease.leaseId, "WakePhrase")) {
     throw new SwabbleLeaseRefused()
   }
