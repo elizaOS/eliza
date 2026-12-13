@@ -23,19 +23,23 @@ module egressMocks {
     agentEntityId: UUID
     canonicalOwnerEntityId: UUID | null
     participantEntityIds: readonly UUID[]
+    attestationId?: string
+    provenance?: TrustedDeliveryAudience["provenance"]
+    roomId?: UUID
+    expiresAtMs?: number
   }): TrustedDeliveryAudience {
     return ({
-      attestationId: "1:1",
+      attestationId: config.attestationId ?? "1:1",
       kind: "direct",
-      provenance: "canonical_room",
+      provenance: config.provenance ?? "canonical_room",
       actorEntityId: config.participantEntityIds[0] ?? config.agentEntityId,
       canonicalOwnerEntityId: config.canonicalOwnerEntityId,
       agentEntityId: config.agentEntityId,
-      roomId: "44444444-4444-4444-8444-444444444444" as UUID,
+      roomId: config.roomId ?? ("44444444-4444-4444-8444-444444444444" as UUID),
       participantEntityIds: config.participantEntityIds,
       membershipVersion: JSON.stringify(config.participantEntityIds),
       issuedAtMs: 1000,
-      expiresAtMs: 60000,
+      expiresAtMs: config.expiresAtMs ?? 60000,
     } as unknown) as TrustedDeliveryAudience
   }
 
@@ -139,7 +143,7 @@ it.effect(
     })
 
     const withBadGrants = parseEgressDisclosureSubject({
-      scope: "owner-private",
+      scope: "shared",
       grants: makeSparseGrants(
         { entityId: GUEST_ID, mode: "redacted", grantedBy: OWNER_ID, grantedAtMs: Number.NaN },
         makeInheritedGrant(OWNER_ID, "full"),
@@ -147,7 +151,30 @@ it.effect(
     })
     assert.deepStrictEqual(withBadGrants, {
       scope: "owner-private",
-      grants: [{ entityId: GUEST_ID, mode: "redacted", grantedBy: OWNER_ID }],
+    })
+
+    const withNonFiniteTimestamp = parseEgressDisclosureSubject({
+      scope: "shared",
+      grants: [{ entityId: GUEST_ID, mode: "redacted", grantedBy: OWNER_ID, grantedAtMs: Number.NaN }],
+    })
+    assert.deepStrictEqual(withNonFiniteTimestamp, {
+      scope: "owner-private",
+    })
+
+    const withInvalidGrantedBy = parseEgressDisclosureSubject({
+      scope: "room",
+      grants: [{ entityId: GUEST_ID, mode: "redacted", grantedBy: "not-a-uuid" }],
+    })
+    assert.deepStrictEqual(withInvalidGrantedBy, {
+      scope: "owner-private",
+    })
+
+    const withInvalidMode = parseEgressDisclosureSubject({
+      scope: "global",
+      grants: [{ entityId: GUEST_ID, mode: "invalid-mode" }],
+    })
+    assert.deepStrictEqual(withInvalidMode, {
+      scope: "owner-private",
     })
 
     const nullProtoValid = parseEgressDisclosureSubject(
@@ -226,9 +253,79 @@ it.effect(
       groupAudience,
     )
     assert.strictEqual(inheritedGrantAdmission.level, "none")
-    assert.strictEqual(inheritedGrantAdmission.perEntity.get(OWNER_ID), "full")
+    assert.strictEqual(inheritedGrantAdmission.perEntity.get(OWNER_ID), "none")
     assert.strictEqual(inheritedGrantAdmission.perEntity.get(GUEST_ID), "none")
-    assert.deepStrictEqual(inheritedGrantAdmission.blockingEntityIds, [GUEST_ID])
+    assert.deepStrictEqual(inheritedGrantAdmission.blockingEntityIds, [OWNER_ID, GUEST_ID])
+
+    const sharedInheritedRedactedAdmission = resolveEgressAudienceAdmission(
+      {
+        scope: "shared",
+        grants: [makeInheritedGrant(GUEST_ID, "redacted")] as unknown as DisclosureSubject["grants"],
+      },
+      groupAudience,
+    )
+    assert.strictEqual(sharedInheritedRedactedAdmission.level, "none")
+    assert.strictEqual(sharedInheritedRedactedAdmission.perEntity.get(GUEST_ID), "none")
+    assert.deepStrictEqual(sharedInheritedRedactedAdmission.blockingEntityIds, [OWNER_ID, GUEST_ID])
+
+    const sharedSparseRedactedAdmission = resolveEgressAudienceAdmission(
+      {
+        scope: "shared",
+        grants: makeSparseGrants(
+          { entityId: GUEST_ID, mode: "redacted", grantedBy: OWNER_ID },
+          { entityId: OWNER_ID, mode: "full" },
+        ) as unknown as DisclosureSubject["grants"],
+      },
+      groupAudience,
+    )
+    assert.strictEqual(sharedSparseRedactedAdmission.level, "none")
+    assert.strictEqual(sharedSparseRedactedAdmission.perEntity.get(GUEST_ID), "none")
+    assert.deepStrictEqual(sharedSparseRedactedAdmission.blockingEntityIds, [OWNER_ID, GUEST_ID])
+
+    const globalBadGrantAdmission = resolveEgressAudienceAdmission(
+      {
+        scope: "global",
+        grants: [
+          { entityId: GUEST_ID, mode: "redacted", grantedBy: OWNER_ID, grantedAtMs: Number.POSITIVE_INFINITY },
+        ] as unknown as DisclosureSubject["grants"],
+      },
+      groupAudience,
+    )
+    assert.strictEqual(globalBadGrantAdmission.level, "none")
+    assert.strictEqual(globalBadGrantAdmission.perEntity.get(GUEST_ID), "none")
+    assert.deepStrictEqual(globalBadGrantAdmission.blockingEntityIds, [OWNER_ID, GUEST_ID])
+
+    const roomInvalidGrantAdmission = resolveEgressAudienceAdmission(
+      {
+        scope: "room",
+        grants: [
+          { entityId: "not-a-uuid", mode: "redacted" },
+        ] as unknown as DisclosureSubject["grants"],
+      },
+      groupAudience,
+    )
+    assert.strictEqual(roomInvalidGrantAdmission.level, "none")
+    assert.deepStrictEqual(roomInvalidGrantAdmission.blockingEntityIds, [OWNER_ID, GUEST_ID])
+
+    const alternateMetadataAudience = makeAudience({
+      agentEntityId: AGENT_ID,
+      canonicalOwnerEntityId: OWNER_ID,
+      participantEntityIds: [AGENT_ID, OWNER_ID, GUEST_ID],
+      attestationId: "99:expired",
+      provenance: "service_gateway",
+      roomId: "55555555-5555-4555-8555-555555555555" as UUID,
+      expiresAtMs: 0,
+    })
+    const baselineShared = resolveEgressAudienceAdmission(
+      { scope: "shared", grants: [{ entityId: GUEST_ID, mode: "redacted", grantedBy: OWNER_ID }] },
+      groupAudience,
+    )
+    const alternateShared = resolveEgressAudienceAdmission(
+      { scope: "shared", grants: [{ entityId: GUEST_ID, mode: "redacted", grantedBy: OWNER_ID }] },
+      alternateMetadataAudience,
+    )
+    assert.strictEqual(alternateShared.level, baselineShared.level)
+    assert.deepStrictEqual(alternateShared.blockingEntityIds, baselineShared.blockingEntityIds)
 
     const inheritedOwnerAudience = makeInheritedOwnerAudience(
       AGENT_ID,

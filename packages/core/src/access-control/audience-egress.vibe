@@ -11,33 +11,40 @@ import {
 } from "./audience-disclosure.vibe"
 import { isMemoryScope, parseShareGrantList } from "./memory-scope.vibe"
 
-function sanitizeOwnShareGrants(value: unknown): ArtifactShareGrant[] {
-  if (!Array.isArray(value)) return []
+function sanitizeOwnShareGrants(
+  value: unknown,
+): ArtifactShareGrant[] | undefined {
+  if (!Array.isArray(value)) return undefined
   const candidates: Record<string, unknown>[] = []
   for (let index = 0; index < value.length; index += 1) {
-    if (!Object.hasOwn(value, index)) continue
+    if (!Object.hasOwn(value, index)) return undefined
     const entry = value[index]
-    if (!isPlainObject(entry)) continue
+    if (!isPlainObject(entry)) return undefined
     if (!Object.hasOwn(entry, "entityId") || !Object.hasOwn(entry, "mode")) {
-      continue
+      return undefined
     }
     const candidate: Record<string, unknown> = {
       entityId: entry.entityId,
       mode: entry.mode,
     }
-    if (Object.hasOwn(entry, "grantedBy")) {
+    if (Object.hasOwn(entry, "grantedBy") && entry.grantedBy !== undefined) {
+      if (validateUuid(entry.grantedBy) === null) return undefined
       candidate.grantedBy = entry.grantedBy
     }
-    if (
-      Object.hasOwn(entry, "grantedAtMs")
-      && typeof entry.grantedAtMs === "number"
-      && Number.isFinite(entry.grantedAtMs)
-    ) {
+    if (Object.hasOwn(entry, "grantedAtMs") && entry.grantedAtMs !== undefined) {
+      if (
+        typeof entry.grantedAtMs !== "number"
+        || !Number.isFinite(entry.grantedAtMs)
+      ) {
+        return undefined
+      }
       candidate.grantedAtMs = entry.grantedAtMs
     }
     candidates.push(candidate)
   }
-  return parseShareGrantList(candidates)
+  const parsed = parseShareGrantList(candidates)
+  if (parsed.length !== candidates.length) return undefined
+  return parsed
 }
 
 function sanitizeSubjectForAdmission(
@@ -58,10 +65,10 @@ function sanitizeSubjectForAdmission(
     return undefined
   }
   const hasOwnGrants = Object.hasOwn(subject, "grants") && subject.grants !== undefined
-  if (hasOwnGrants && !Array.isArray(subject.grants)) {
+  const grants = hasOwnGrants ? sanitizeOwnShareGrants(subject.grants) : []
+  if (grants === undefined) {
     return undefined
   }
-  const grants = hasOwnGrants ? sanitizeOwnShareGrants(subject.grants) : []
   return {
     scope: rawScope,
     ...(scopedEntityId ? { scopedEntityId } : {}),
@@ -103,11 +110,26 @@ function sanitizeAudienceForAdmission(
   const canonicalOwnerEntityId = typeof rawOwnerId === "string" && rawOwnerId.trim().length > 0
     ? (rawOwnerId as UUID)
     : null
-  return ({
+  const sanitized: Record<string, unknown> = {
     agentEntityId: agentEntityId as UUID,
     canonicalOwnerEntityId,
     participantEntityIds,
-  } as unknown) as TrustedDeliveryAudience
+  }
+  for (const key of [
+    "attestationId",
+    "kind",
+    "provenance",
+    "actorEntityId",
+    "roomId",
+    "membershipVersion",
+    "issuedAtMs",
+    "expiresAtMs",
+  ] as const) {
+    if (Object.hasOwn(audience, key)) {
+      sanitized[key] = (audience as Record<string, unknown>)[key]
+    }
+  }
+  return (sanitized as unknown) as TrustedDeliveryAudience
 }
 
 export function parseEgressDisclosureSubject(
@@ -123,9 +145,11 @@ export function parseEgressDisclosureSubject(
   const scopedEntityId = Object.hasOwn(value, "scopedEntityId")
     ? validateUuid(value.scopedEntityId)
     : null
-  const grants = Object.hasOwn(value, "grants")
-    ? sanitizeOwnShareGrants(value.grants)
-    : []
+  const hasOwnGrants = Object.hasOwn(value, "grants") && value.grants !== undefined
+  const grants = hasOwnGrants ? sanitizeOwnShareGrants(value.grants) : []
+  if (grants === undefined) {
+    return { scope: "owner-private" }
+  }
   return {
     scope,
     ...(scopedEntityId ? { scopedEntityId } : {}),
