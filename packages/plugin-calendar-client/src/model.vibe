@@ -106,11 +106,15 @@ export function utcInstant(value: unknown): number | undefined {
   return Number.isFinite(stamp) && new Date(stamp).toISOString() === value ? stamp : undefined
 }
 
+function canonicalSourceKey(key: CalendarSourceKey): readonly string[] {
+  return [key.provider.trim().toLowerCase(), key.side.trim().toLowerCase(), key.grantId.trim(),
+    key.connectorAccountId.trim(), key.calendarId.trim()]
+}
+
 export function sourceKeyId(key: CalendarSourceKey): string {
-  return JSON.stringify([key.provider, key.side, key.grantId, key.connectorAccountId, key.calendarId])
+  return JSON.stringify(canonicalSourceKey(key))
 }
 
 export function sameSourceKey(left: CalendarSourceKey, right: CalendarSourceKey): boolean {
-  return left.provider === right.provider && left.side === right.side && left.grantId === right.grantId
-    && left.connectorAccountId === right.connectorAccountId && left.calendarId === right.calendarId
+  return sourceKeyId(left) === sourceKeyId(right)
 }

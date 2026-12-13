@@ -1,0 +1,12 @@
+// spec/calendar/managedFeed.md, "Keep each cached copy under its own source and its provider's edit time"
+import { assert, it } from "@effect/vitest"
+import { sameSourceKey, sourceKeyId } from "../src/model.vibe"
+
+it.effect("one source keeps one key however it is spelled", effect () => {
+  const plain = { provider: "google", side: "owner", grantId: "g1", connectorAccountId: "a1", calendarId: "c1" } as never
+  const spelled = { provider: " Google ", side: "OWNER", grantId: " g1 ", connectorAccountId: "a1", calendarId: "c1" } as never
+  try Effect.try(() => {
+    assert.strictEqual(sameSourceKey(plain, spelled), true)
+    assert.strictEqual(sourceKeyId(plain), sourceKeyId(spelled))
+  })
+})
