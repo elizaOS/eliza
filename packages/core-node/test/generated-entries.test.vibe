@@ -1,8 +1,10 @@
 // spec/core/catalog.md, "Story: Discover and register first-party capabilities"
 import { assert, it } from "@effect/vitest"
-import { generatedEntryProblem } from "../src/catalog/registry.vibe"
+import { generatedEntryProblem, generatedRawEntryProblem } from "../src/catalog/registry.vibe"
 
 it("a generated registry naming one entry twice is refused and distinct entries load (spec/core/catalog.md, 'Story: Discover and register first-party capabilities')", () => {
     assert.strictEqual(generatedEntryProblem([{ id: "a" }, { id: "b" }]), undefined)
     assert.isTrue(generatedEntryProblem([{ id: "a" }, { id: "a" }]) !== undefined)
+    assert.isTrue(generatedRawEntryProblem([{ id: "a", kind: "x" }, { id: "a", kind: "y" }]) !== undefined)
+    assert.strictEqual(generatedRawEntryProblem([{ id: "a" }, { id: "b" }]), undefined)
 })

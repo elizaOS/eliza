@@ -87,6 +87,11 @@ export function generatedEntryProblem(entries: ReadonlyArray<{ readonly id: stri
   return new Set(entries.map((entry) => entry.id)).size === entries.length ? undefined : "the generated registry names one entry twice"
 }
 
+export function generatedRawEntryProblem(raws: readonly unknown[]): string | undefined {
+  const ids = raws.flatMap((raw) => typeof raw === "object" && raw !== null && "id" in raw && typeof raw.id === "string" ? [raw.id] : [])
+  return generatedEntryProblem(ids.map((id) => ({ id })))
+}
+
 effect function readEntriesFromDisk() {
   const path = generatedPath(import.meta.resolve("@elizaos/core/catalog/generated.json"))
   if (!isPresent(path)) {
@@ -105,6 +110,7 @@ effect function readEntriesFromDisk() {
       "expected an object with an entries array",
     )
   }
+  if (generatedRawEntryProblem(parsed.entries) !== undefined) throw new RegistryValidationError(path, "generated registry names one entry twice")
   const raws = parsed.entries.map((data: unknown, i: number) => ({
     file: `${path}#${i}`,
     data,
