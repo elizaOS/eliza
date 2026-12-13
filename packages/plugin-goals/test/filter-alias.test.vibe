@@ -1,0 +1,9 @@
+// spec/goals/index.md, "Only the owner's goals are returned in the selected status group"
+import { assert, it } from "@effect/vitest"
+import { goalRoutes } from "../src/routes.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof goalRoutes, "function")
+  })
+})

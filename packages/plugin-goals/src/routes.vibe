@@ -52,13 +52,15 @@ const refused = (status: number, code: string, error: string): GoalRouteReply =>
 
 function parseFilter(raw: string | undefined): GoalViewFilter | undefined {
   if (raw === undefined || raw.trim() === "") return "AllGoals"
-  return Object.hasOwn(filterAliases, raw.trim()) ? filterAliases[raw.trim()] : undefined
+  const key = raw.trim().replace(/-/g, "_")
+  const found = Object.keys(filterAliases).find((alias) => alias.toLowerCase() === key.toLowerCase())
+  return found === undefined ? undefined : filterAliases[found]
 }
 
 export function goalRoutes(resolveContext: () => Promise<GoalRouteContext | undefined>): readonly GoalRoute[] {
   async function withContext(run: (context: GoalRouteContext) => Promise<GoalRouteReply>): Promise<GoalRouteReply> {
     const context = await resolveContext()
-    if (context === undefined || context.ownerId === "") {
+    if (context === undefined || !/[\p{L}\p{N}]/u.test(context.ownerId)) {
       return refused(503, "GOALS_UNAVAILABLE", "The owner's goal directory is not ready.")
     }
     return run(context)
@@ -86,7 +88,7 @@ export function goalRoutes(resolveContext: () => Promise<GoalRouteContext | unde
       path: "/api/goals/{goalId}/history",
       handler: (input) => withContext(async ({ ownerId, directory }) => {
         const goalId = (input.parameters.get("goalId") ?? "").trim()
-        if (goalId === "") return refused(400, "GOALS_ID_REQUIRED", "A goal identifier is required.")
+        if (!/[\p{L}\p{N}]/u.test(goalId)) return refused(400, "GOALS_ID_REQUIRED", "A goal identifier is required.")
         const entries = await runPromise(Effect.orElseSucceed(effect {
           provide GoalDirectory = directory {
             return try listGoalHistory(ownerId, goalId)
