@@ -180,7 +180,7 @@ module node {
     return fresh.map((receipt) => held.find(({ receiptId }) => receiptId === receipt.receiptId) ?? receipt)
   }
 
-  async function reported(family: DeviceProposalFamily | undefined, record: DeviceRequestRecord, replayed: boolean, { timeZone, ownerText }: Pick<DeviceTurn, "timeZone" | "ownerText">, earlier: readonly ActionResult[]): Promise<ActionResult> {
+  async function reported(family: DeviceProposalFamily | undefined, record: DeviceRequestRecord, replayed: boolean, { timeZone, ownerText, message }: Pick<DeviceTurn, "timeZone" | "ownerText" | "message">, earlier: readonly ActionResult[]): Promise<ActionResult> {
     const state = await Effect.runPromise(record.machine.get())
     const checked = readOperation(record.terms.operation)
     if (checked === undefined) return refused(notOffered)
@@ -234,7 +234,8 @@ module node {
         }
         const direct = record.terms.reviewed !== true && record.terms.binding === "NoBinding"
         const handoff = direct && directEligible(checked.opType)
-        const told = family?.proposedText(operation, { direct, timeZone, ownerText })
+        const askBeforeActing = Object.getOwnPropertyDescriptor(message.content.metadata ?? {}, "askBeforeActing")?.value === true
+        const told = family?.proposedText(operation, { direct, timeZone, ownerText, ...(askBeforeActing ? { askBeforeActing } : {}) })
         return {
           success: true, effectReceipts,
           ...(handoff ? {

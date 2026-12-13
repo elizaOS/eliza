@@ -388,6 +388,24 @@ it.effect(`Read the days I asked about, offer to delete the one event I pointed 
   const byTitle = { type: "calendar_edit_local", event: { title: "test event" }, change: { time: "19:00" } }
   const fiveToSix = turn("Change the 5pm calendar event today to be at 6pm")
   const named = turn("Change the “test event” time to be at 7pm")
+  const review = []
+  for (const [request, at, asks] of [
+    [today, turn("What's on my calendar today?"), /share.*calendar events?\?$/i],
+    [{ type: "calendar_read_next" }, turn("What's my next event?"), /share.*next.*event\?$/i],
+    [byTime, fiveToSix, /open.*event.*edit.*\?$/i],
+  ] as const) {
+    const operation = try grounded(request, at)
+    if (typeof operation === "string") {
+      review.push(operation)
+      continue
+    }
+    const pending = { direct: true, timeZone: at.timeZone, ownerText: at.ownerText }
+    const asking = { ...pending, askBeforeActing: true } as const
+    const question = family.proposedText(operation, asking)?.forOwner
+    const handoff = family.proposedText(operation, pending)?.forOwner
+    review.push({ asks: asks.test(question ?? ""), immediate: /^(Checking|Finding)\b/.test(handoff ?? "") })
+  }
+  assert.deepStrictEqual(review, Array.from({ length: 3 }, () => ({ asks: true, immediate: true })))
   assert.deepStrictEqual([
     try grounded(byTime, fiveToSix), try grounded(byTitle, named), try grounded({ ...byTime, event: { ...byTime.event, title: "test event" } }, fiveToSix),
     try grounded({ ...byTitle, change: { time: "19:00", location: "Room 4", title: "test event" } }, named),
@@ -441,6 +459,54 @@ it.effect(`Read the days I asked about, offer to delete the one event I pointed 
     "Calendar is still holding another event you haven't finished. Save or discard it there, then ask again; no new event opened.",
   ])
   assert.deepStrictEqual(asked, [])
+
+  const date = "2026-12-14"
+  const zone = "America/Los_Angeles"
+  const early = { title: "Early Oak", start: "2026-12-14T17:00:00.000Z", end: "2026-12-14T18:00:00.000Z", allDay: false }
+  const late = { title: "Indigo Elm", start: "2026-12-15T01:00:00.000Z", end: "2026-12-15T01:15:00.000Z", allDay: false }
+  const request = "What is on my calendar tomorrow between 5:00 PM and 5:15 PM"
+  const windowRead = effect (words: string, events: readonly unknown[], day = date, complete = true, days = 1) => {
+    const model = try phoneModel(['{"event":null}'])
+    const result = { ...dayResult, days, date: day, timeZone: zone, events, complete }
+    const operation = days === 1 ? { ...today, date: day } : { ...today, date: day, days }
+    const original = { ...turn(words, { ...onHome, timeZone: zone }), timeZone: zone, startedAt: Date.parse("2026-12-13T12:49:05.078Z") }
+    return try (model.family.continueAfterRead?.(earlier(operation, result), original) ?? succeed(undefined))
+  }
+  const range = try windowRead(request, [early, late])
+  assert.deepStrictEqual(range, { text: "Your phone's calendar has 1 event on Monday, December 14 from 5:00 PM to 5:15 PM:\n• “Indigo Elm”, 5:00 PM – 5:15 PM" })
+  assert.deepStrictEqual(try windowRead("What's on my calendar on 12-14?", [early, late]),
+    { text: "Your phone's calendar has 2 events on Monday, December 14:\n• “Early Oak”, 9:00 AM – 10:00 AM\n• “Indigo Elm”, 5:00 PM – 5:15 PM" })
+  const crossing = { ...late, title: "Overlap", start: "2026-12-15T00:50:00.000Z", end: "2026-12-15T01:03:00.000Z" }
+  const prior = { ...crossing, title: "Prior", end: late.start }
+  const following = { ...late, title: "Following", start: late.end, end: "2026-12-15T01:30:00.000Z" }
+  const point = { ...late, title: "Point", end: late.start }
+  const allDay = { ...early, title: "All day", allDay: true, start: "2026-12-14T08:00:00.000Z", end: "2026-12-15T08:00:00.000Z" }
+  assert.deepStrictEqual([
+    try windowRead("What's on tomorrow from 17:00 to 17:15?", [early, late]),
+    try windowRead("What's on tomorrow from 5 to 5:15 PM?", [late]),
+    try windowRead(request, [prior, crossing, following]),
+    try windowRead(request, [allDay, point, { ...following, end: following.start }]),
+    try windowRead(request, [early]),
+    try windowRead(request, [early], date, false),
+    try windowRead(request, [early, late], date, false),
+  ], [
+    range, range,
+    { text: "Your phone's calendar has 1 event on Monday, December 14 from 5:00 PM to 5:15 PM:\n• “Overlap”, 4:50 PM – 5:03 PM" },
+    { text: "Your phone's calendar has 2 events on Monday, December 14 from 5:00 PM to 5:15 PM:\n• “All day”, all day\n• “Point”, 5:00 PM" },
+    { text: "Nothing is on your phone's calendar on Monday, December 14 from 5:00 PM to 5:15 PM." },
+    { text: "Your phone found no events on Monday, December 14 from 5:00 PM to 5:15 PM in the calendars it could read. There may be more." },
+    { text: `${range?.text} Your phone could not read every calendar, so there may be more.` },
+  ])
+  for (const result of [
+    try windowRead("What's on between 5 and 6?", [early, late]),
+    try windowRead("What's on tomorrow 5-6?", [early, late]),
+    try windowRead("What's on between 5 PM and 6 PM UTC?", [early, late]),
+    try windowRead("What's on from 9 to 10 AM and 5 to 6 PM?", [early, late]),
+    try windowRead("What's on from 10 PM to 2 AM?", [early, late]),
+    try windowRead("What's on from 1:15 AM to 1:30 AM?", [], "2026-11-01"),
+    try windowRead("What's on from 2:15 AM to 2:30 AM?", [], "2026-03-08"),
+    try windowRead(request, [early, late], date, true, 2),
+  ]) assert.deepStrictEqual(result, { text: "Which day and time range do you mean? Please give one start and end time on your phone’s clock, including AM or PM." })
 
   const lunchAtNoon = { title: "Lunch", start: "2026-11-22T11:00:00.000Z", end: "2026-11-22T12:00:00.000Z", allDay: false }
   const dinner = { title: "Team dinner", start: "2026-11-22T17:00:00.000Z", end: "2026-11-22T18:30:00.000Z", allDay: false }
