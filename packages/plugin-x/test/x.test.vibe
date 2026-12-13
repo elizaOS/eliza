@@ -348,6 +348,14 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
                 countTwitterWeightedLength(`${"a".repeat(256)} https://example.com.`),
                 281,
               )
+                            assert.strictEqual(countTwitterWeightedLength("see example.com"), 27)
+              assert.strictEqual(countTwitterWeightedLength("see www.example.com/path"), 27)
+              assert.strictEqual(countTwitterWeightedLength("open bit.ly/abc now"), 32)
+              assert.strictEqual(countTwitterWeightedLength(`${"a".repeat(257)} x.com`), 281)
+              assert.strictEqual(splitTweetContent(`${"a".repeat(257)} x.com`, 280).length, 2)
+              assert.strictEqual(countTwitterWeightedLength("mail ada@example.com today"), 26)
+              assert.strictEqual(countTwitterWeightedLength("e.g. this thing"), 15)
+              assert.strictEqual(countTwitterWeightedLength("see example.comm"), 16)
               assert.strictEqual(isDuplicateTweetText("gm frens", ["GM ☀️"]), true)
               assert.strictEqual(
                 isDuplicateTweetText("Ahead: shift, paradigm!", ["Paradigm shift ahead."]),
