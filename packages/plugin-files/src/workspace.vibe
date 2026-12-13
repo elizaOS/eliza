@@ -75,7 +75,7 @@ export type DirectoryEntry = { readonly name: string; readonly type: "file" | "d
 export error WorkspaceRefused { path: string; reason: "invalid_path" | "outside_workspace" | "not_found" | "failed" }
 
 export function normalizeWorkspacePath(input: string, folderCall = false): string | undefined {
-  const unified = input.normalize("NFKC").replace(/\\/g, "/")
+  const unified = input.replace(/[／＼．]/gu, (char) => ({ "／": "/", "＼": "\\", "．": "." } as Record<string, string>)[char] ?? char).replace(/\\/g, "/")
   const segments = unified.split("/").filter((segment) => segment !== "" && segment !== ".")
   const admitted = pathAdmitted({
     absolute: unified.startsWith("/") || /^[a-zA-Z]:/.test(segments[0] ?? ""),

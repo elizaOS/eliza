@@ -6,5 +6,6 @@ it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(normalizeWorkspacePath("notes／a.txt"), "notes/a.txt")
     assert.strictEqual(normalizeWorkspacePath("．．/secret"), undefined)
+    assert.strictEqual(normalizeWorkspacePath("ｎｏｔｅｓ/a.txt"), "ｎｏｔｅｓ/a.txt")
   })
 })
