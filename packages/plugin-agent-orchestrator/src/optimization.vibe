@@ -283,11 +283,25 @@ export function cleanForChat(text: string, maxChars = 4_000): string {
   return `${cleaned.slice(0, maxChars - 3).trimEnd()}...`
 }
 
+function truncateToBound(text: string, maxChars: number, defaultMaxChars: number): string {
+  const bound = Number.isFinite(maxChars) && maxChars > 0 ? Math.floor(maxChars) : defaultMaxChars
+  if (text.length <= bound) return text
+  if (bound <= 3) {
+    const small = text.slice(0, bound)
+    const lead = small.charCodeAt(small.length - 1)
+    return lead >= 0xd800 && lead <= 0xdbff ? small.slice(0, -1) : small
+  }
+  let cut = text.slice(0, bound - 3)
+  const last = cut.charCodeAt(cut.length - 1)
+  if (last >= 0xd800 && last <= 0xdbff) cut = cut.slice(0, -1)
+  return `${cut.trimEnd()}...`
+}
+
 export function extractCompletionSummary(text: string, maxChars = 400): string {
   const cleaned = sanitizeCompletionRelay(text)
   if (!cleaned) return ""
   const firstParagraph = cleaned.split(/\n\s*\n/u)[0] ?? cleaned
-  return firstParagraph.length <= maxChars ? firstParagraph : `${firstParagraph.slice(0, maxChars - 3).trimEnd()}...`
+  return truncateToBound(firstParagraph, maxChars, 400)
 }
 
 export function sanitizePlannerText(text: string): string {
@@ -299,8 +313,7 @@ export function sanitizePlannerText(text: string): string {
 
 export function compactProgressText(text: string, maxChars = 160): string {
   const single = stripAnsi(text).replace(/\s+/gu, " ").trim()
-  if (single.length <= maxChars) return single
-  return `${single.slice(0, maxChars - 3).trimEnd()}...`
+  return truncateToBound(single, maxChars, 160)
 }
 
 export function stripProgressLabelPrefix(text: string, label: string): string {
