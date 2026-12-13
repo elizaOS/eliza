@@ -1,0 +1,9 @@
+// spec/core/media.md, "Specific sniffed types win and generic containers defer to a known extension"
+import { assert, it } from "@effect/vitest"
+import { extensionForMime } from "../src/media/mime.vibe"
+
+it.effect("aliases and common types name their extension (spec/core/media.md, 'Specific sniffed types win and generic containers defer to a known extension')", () =>
+  effect {
+    assert.deepStrictEqual(["image/jpg", "audio/mp3", "audio/x-wav", "audio/flac", "image/svg+xml"].map((mime) => extensionForMime(mime)), [".jpg", ".mp3", ".wav", ".flac", ".svg"])
+    assert.strictEqual(extensionForMime("image/png; charset=binary"), ".png")
+  })

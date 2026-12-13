@@ -31,6 +31,20 @@ const EXT_BY_MIME: ReadonlyMap<string, string> = new Map([
   ["text/csv", ".csv"],
   ["text/plain", ".txt"],
   ["text/markdown", ".md"],
+  ["audio/wav", ".wav"],
+  ["audio/flac", ".flac"],
+  ["audio/aac", ".aac"],
+  ["image/avif", ".avif"],
+  ["image/svg+xml", ".svg"],
+  ["text/html", ".html"],
+])
+
+const MIME_ALIASES: ReadonlyMap<string, string> = new Map([
+  ["image/jpg", "image/jpeg"],
+  ["audio/mp3", "audio/mpeg"],
+  ["audio/x-wav", "audio/wav"],
+  ["audio/wave", "audio/wav"],
+  ["text/x-markdown", "text/markdown"],
 ])
 
 const MIME_BY_EXT: ReadonlyMap<string, string> = new Map([
@@ -93,7 +107,7 @@ export const detectMimePromise = promised(detectMime)
 
 export function extensionForMime(mime?: string | null): string | undefined {
   const normalized = normalizeHeaderMime(mime)
-  return normalized ? EXT_BY_MIME.get(normalized) : undefined
+  return normalized ? EXT_BY_MIME.get(MIME_ALIASES.get(normalized) ?? normalized) : undefined
 }
 
 effect function sniffMime(buffer?: Uint8Array) {
