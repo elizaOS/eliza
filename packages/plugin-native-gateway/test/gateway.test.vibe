@@ -4,6 +4,7 @@ import type { PluginListenerHandle } from "@capacitor/core"
 import {
   GatewaySessionRefused,
   currentGatewayConnection,
+  disconnectGatewayConnection,
   discoverGateways,
   gatewayMachine,
   listDiscoveredGateways,
@@ -172,6 +173,48 @@ it.effect('Discovery stays separate from connection, RPCs isolate per-generation
       afterSecondGen: 2,
       disconnects: 1,
       listenerRemoved: 1,
+    })
+  }
+})
+
+it.effect('A gateway disconnect the device refuses is not reported as disconnected, and a later disconnect still cleans up (spec/nativeGateway/index.md, "Story: Connect to the gateway I chose and isolate its replies")', effect () => {
+  let activeUrl: string | null = null
+  let activeSession: string | null = null
+  let disconnectAttempts = 0
+  const port = {
+    connect: async (options: { readonly url: string }) => {
+      activeUrl = options.url
+      activeSession = "sess-1"
+      return { connected: true, sessionId: activeSession }
+    },
+    disconnect: async () => {
+      disconnectAttempts += 1
+      if (disconnectAttempts === 1) throw new Error("device refused disconnect")
+      activeUrl = null
+      activeSession = null
+    },
+    getConnectionInfo: async () => ({ url: activeUrl, sessionId: activeSession }),
+  } as unknown as GatewayPlugin
+  provide gatewayMachine() {
+    try Effect.scoped(effect {
+      const session = try openManagedGatewaySession({ url: "wss://gw-a.local" }, port)
+      const refused = session.disconnect() catch (error) => error instanceof GatewaySessionRefused ? "refused" : "other"
+      const stillConnected = try currentGatewayConnection()
+      const disconnected = try session.disconnect()
+      const repeated = try disconnectGatewayConnection(port)
+      try equal({
+        refused,
+        stillPhase: stillConnected.phase === "NoGateway",
+        disconnectedPhase: disconnected.phase,
+        repeatedPhase: repeated.phase,
+        disconnectAttempts,
+      }, {
+        refused: "refused",
+        stillPhase: false,
+        disconnectedPhase: "NoGateway",
+        repeatedPhase: "NoGateway",
+        disconnectAttempts: 3,
+      })
     })
   }
 })
