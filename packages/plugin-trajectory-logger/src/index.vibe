@@ -121,7 +121,7 @@ function progressForRecords(records: readonly TrajectoryRecord[], errored: boole
     if (evaluating === "PhaseDone") evaluating = "PhaseErrored"
     else if (acting === "PhaseDone") acting = "PhaseErrored"
     else if (planning === "PhaseDone") planning = "PhaseErrored"
-    else if (handling === "PhaseDone") handling = "PhaseErrored"
+    else handling = "PhaseErrored"
   }
   return { handling, planning, acting, evaluating }
 }
