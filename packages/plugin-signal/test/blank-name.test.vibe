@@ -1,0 +1,32 @@
+// spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"
+import { assert, it } from "@effect/vitest"
+import { signalAccountRoutes } from "../src/account/routes.vibe"
+
+it.effect("regression", effect () => {
+  const created: string[] = []
+  const account = {
+    effect createGroup(title: string) {
+      created.push(title)
+      return { chat: "aci:g1" }
+    },
+  } as never
+  const routes = signalAccountRoutes(account, {} as never)
+  const route = routes.find((entry) => entry.method === "POST" && entry.path === "/api/signal/account/groups")
+  const call = (body: unknown) => tryPromise(async () => {
+    const res = await route!.handler({
+      body,
+      query: new Map(),
+      parameters: new Map(),
+      headers: new Map<string, string>(),
+      signal: new AbortController().signal,
+    })
+    return "json" in res ? res.status : res.status
+  })
+  const blank = try call({ title: "\u200b", members: ["aci:c1"] })
+  const named = try call({ title: "Team", members: ["aci:c1"] })
+  try Effect.try(() => {
+    assert.strictEqual(blank, 400)
+    assert.strictEqual(named, 200)
+    assert.deepStrictEqual(created, ["Team"])
+  })
+})

@@ -21,9 +21,10 @@ import type { SignalAccount, SignalAccountRefused } from "./service.vibe"
 const strict = { onExcessProperty: "error" } as const
 const Positive = Schema.Int.check(Schema.isGreaterThan(0))
 const NonNegative = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
-const NonEmptyText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(signalMaxMessageChars))
+const VisibleText = Schema.isPattern(/[^\s\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/u)
+const NonEmptyText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(signalMaxMessageChars), VisibleText)
 const OptionalMessageText = Schema.String.check(Schema.isMaxLength(signalMaxMessageChars))
-const NameText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128))
+const NameText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128), VisibleText)
 const OptionalKey = Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)))
 const FrontChat = Schema.Union([SignalChatIdWire, Schema.Literal("")])
 const RequestDecision = Schema.Literals(["accept", "delete", "block"])
@@ -86,7 +87,7 @@ schema DisappearingBody { readonly seconds: SignalDisappearingTimerWire }
 const SendBody = Schema.Struct({ chat: SignalChatIdWire, text: Schema.optionalKey(OptionalMessageText), key: OptionalKey, attachmentIds: OptionalAttachments })
 const ReplyBody = Schema.Struct({ chat: SignalChatIdWire, replyTo: Positive, text: Schema.optionalKey(OptionalMessageText), key: OptionalKey, attachmentIds: OptionalAttachments })
 schema ForwardBody { readonly fromChat: SignalChatIdWire; readonly toChat: SignalChatIdWire; readonly message: Positive }
-const ReactBody = Schema.Struct({ chat: SignalChatIdWire, message: Positive, emoji: Schema.String.check(Schema.isMaxLength(16)) })
+const ReactBody = Schema.Struct({ chat: SignalChatIdWire, message: Positive, emoji: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(16), VisibleText) })
 schema EditBody { readonly chat: SignalChatIdWire; readonly message: Positive; readonly text: NonEmptyText }
 schema DeleteBody { readonly chat: SignalChatIdWire; readonly message: Positive; readonly forEveryone: boolean }
 schema ReadBody { readonly chat: SignalChatIdWire; readonly upTo: Positive }
