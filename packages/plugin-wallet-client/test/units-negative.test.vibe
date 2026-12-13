@@ -1,0 +1,15 @@
+// spec/wallet/index.md, "A chain amount compares exactly at every digit"
+import { assert, it } from "@effect/vitest"
+import { atomicOf, shownUnits } from "../src/units.vibe"
+
+it.effect("a negative chain amount is written whole and a bare decimal point is read", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(shownUnits("-5", 2), "-0.05")
+    assert.strictEqual(shownUnits("-123", 2), "-1.23")
+    assert.strictEqual(shownUnits("-0", 2), "0")
+    assert.strictEqual(atomicOf(" .5 ", 2), "50")
+    assert.strictEqual(atomicOf("1.", 2), "100")
+    assert.strictEqual(atomicOf("+1.5", 2), "150")
+    assert.strictEqual(atomicOf(".", 2), undefined)
+  })
+})

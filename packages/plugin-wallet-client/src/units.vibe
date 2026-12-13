@@ -1,14 +1,18 @@
 // spec/wallet/index.md, "A chain amount compares exactly at every digit"
 export function shownUnits(atomicUnits: string, decimals: number): string {
-  const digits = atomicUnits.padStart(decimals + 1, "0")
-  const whole = digits.slice(0, digits.length - decimals)
+  const negative = atomicUnits.trim().startsWith("-")
+  const magnitude = atomicUnits.trim().replace(/^[+-]/u, "").replace(/^0+(?=[0-9])/u, "")
+  const digits = magnitude.padStart(decimals + 1, "0")
+  const whole = digits.slice(0, digits.length - decimals).replace(/^0+(?=[0-9])/u, "")
   const fraction = digits.slice(digits.length - decimals).replace(/0+$/, "")
-  return fraction === "" ? whole : `${whole}.${fraction}`
+  const shown = fraction === "" ? whole : `${whole}.${fraction}`
+  return negative && shown !== "0" ? `-${shown}` : shown
 }
 
 export function atomicOf(amount: string, decimals: number): string | undefined {
-  const written = /^([0-9]+)(?:\.([0-9]+))?$/.exec(amount)
+  const written = /^\+?([0-9]*)(?:\.([0-9]*))?$/.exec(amount.trim())
+  if (written !== null && (written[1] ?? "") === "" && (written[2] ?? "") === "") return undefined
   const fraction = (written?.[2] ?? "").replace(/0+$/, "")
   if (written === null || fraction.length > decimals) return undefined
-  return `${written[1] ?? ""}${fraction.padEnd(decimals, "0")}`.replace(/^0+(?=[0-9])/, "")
+  return `${written[1] === "" ? "0" : written[1] ?? ""}${fraction.padEnd(decimals, "0")}`.replace(/^0+(?=[0-9])/, "")
 }
