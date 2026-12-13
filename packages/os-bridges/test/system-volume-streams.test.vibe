@@ -1,0 +1,14 @@
+// spec/os/android/system.md, "A fact is reported only as Android answered it, and unknown is never off"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { systemClient } from "../src/bridges/system.vibe"
+
+it.effect("device settings naming one volume stream twice are refused (spec/os/android/system.md, 'A fact is reported only as Android answered it, and unknown is never off')", () =>
+  effect {
+    const settingsOf = (volumes: unknown) => ({ brightness: 0.5, brightnessMode: "manual", canWriteSettings: true, volumes })
+    const clientOf = (settings: unknown) => systemClient({ getDeviceSettings: async () => settings } as never)
+    const ok = try promise(() => clientOf(settingsOf([{ stream: "music", current: 4, max: 15 }])).getDeviceSettings())
+    assert.strictEqual(ok.volumes.length, 1)
+    const dup = try flip(tryPromise(() => clientOf(settingsOf([{ stream: "music", current: 4, max: 15 }, { stream: "music", current: 2, max: 15 }])).getDeviceSettings()))
+    assert.strictEqual(dup.cause instanceof MalformedReply, true)
+  })
