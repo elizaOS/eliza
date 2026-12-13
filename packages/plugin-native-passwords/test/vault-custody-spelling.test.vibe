@@ -4,6 +4,12 @@ import { vaultAuthorityFromStatus } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof vaultAuthorityFromStatus, "function")
+    const status = (over: Record<string, unknown>) => ({ available: true, locked: false, custody: "locked", unlockRemainingMs: null, ...over }) as never
+    assert.isTrue(vaultAuthorityFromStatus(status({ custody: "DEVICE_UNLOCKED" }), { appOwner: true }).freshUnlock)
+    assert.isTrue(vaultAuthorityFromStatus(status({ custody: " device-unlocked " }), { appOwner: true }).freshUnlock)
+    assert.isFalse(vaultAuthorityFromStatus(status({ custody: "DEVICE_UNLOCKED", locked: true }), { appOwner: true }).freshUnlock)
+    assert.isFalse(vaultAuthorityFromStatus(status({ custody: "DEVICE_UNLOCKED", available: false }), { appOwner: true }).freshUnlock)
+    assert.isFalse(vaultAuthorityFromStatus(status({ unlockRemainingMs: Number.POSITIVE_INFINITY }), { appOwner: true }).freshUnlock)
+    assert.isTrue(vaultAuthorityFromStatus(status({ unlockRemainingMs: 1000 }), { appOwner: true }).freshUnlock)
   })
 })
