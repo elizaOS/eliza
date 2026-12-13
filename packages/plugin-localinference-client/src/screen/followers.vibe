@@ -18,11 +18,19 @@ module pure {
 import { keyNumber, written } from pure
 export { keyNumber }
 
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+function visibleText(value: string): string {
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : ""
+}
+
 export function accountEvent(voice: Voice.Voice, account: CloudSignIn): Voice.Event | undefined {
-  if (account.kind === "unknown") return undefined
+  const kind = typeof account.kind === "string" ? account.kind.trim().toLowerCase() : ""
+  if (kind === "unknown") return undefined
   if (voice.route.account !== "SignedOut" && voice.route.account !== "CloudAccount") return undefined
-  const told: Voice.Event = account.kind === "signedIn"
-    ? { type: "accountChanged", account: "CloudAccount", key: keyNumber(account.credential) }
+  const credential = kind === "signedin" && "credential" in account && typeof account.credential === "string" ? visibleText(account.credential) : ""
+  const told: Voice.Event = credential !== ""
+    ? { type: "accountChanged", account: "CloudAccount", key: keyNumber(credential) }
     : { type: "accountChanged", account: "SignedOut", key: 0 }
   return told.account === voice.route.account && told.key === voice.route.key ? undefined : told
 }

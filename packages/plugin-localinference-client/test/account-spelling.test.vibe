@@ -1,0 +1,15 @@
+// spec/localInference/screen/index.md, "Signing in, out or to another account changes the route, invalidates warmup, and ends a running conversation"
+import { assert, it } from "@effect/vitest"
+import { accountEvent } from "../src/screen/followers.vibe"
+
+it.effect("regression", effect () => {
+  const voice = { route: { account: "SignedOut", key: 0 } } as never
+  const signedIn = accountEvent(voice, { kind: " SignedIn ", credential: "cred-1" } as never)
+  const blankCredential = accountEvent({ route: { account: "CloudAccount", key: 7 } } as never, { kind: "signedIn", credential: "\u200b" } as never)
+  const unknown = accountEvent(voice, { kind: " Unknown " } as never)
+  try Effect.try(() => {
+    assert.strictEqual(signedIn?.account, "CloudAccount")
+    assert.deepStrictEqual(blankCredential, { type: "accountChanged", account: "SignedOut", key: 0 })
+    assert.isUndefined(unknown)
+  })
+})
