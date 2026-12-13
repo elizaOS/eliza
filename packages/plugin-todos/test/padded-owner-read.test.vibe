@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { createTodoItem, findTodo, listTodos, makeMemoryTodoStoreLayer } from "../src/index.vibe"
+
+it.effect("reading past padding reads the named owner's to-dos", effect () => {
+  provide makeMemoryTodoStoreLayer() {
+    try createTodoItem("owner-a", "k1", "Buy milk")
+    const listed = try listTodos(" owner-a ", { tag: "EveryTodo" })
+    const found = try findTodo(" owner-a ", 1)
+    const blank = try listTodos("   ", { tag: "EveryTodo" })
+    try Effect.try(() => {
+      assert.deepStrictEqual(listed.map((row) => row.value.content), ["Buy milk"])
+      assert.strictEqual(found?.value.content, "Buy milk")
+      assert.deepStrictEqual(blank, [])
+    })
+  }
+})
