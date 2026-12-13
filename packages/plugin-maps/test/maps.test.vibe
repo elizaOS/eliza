@@ -1466,3 +1466,15 @@ it.live(`Hear Maps answer in its own words and isolate navigation relays per run
     isolated: [200, 409],
   }))
 })
+
+it.live('Search with a limit that is not a number at the default bound (spec/maps/phonePosition.md, "Story: Search near me with where my phone is now")', effect () => {
+  const { link, bodies } = linkFake()
+  const service = mapsService(link)
+  try service.search("Ferry Building", undefined, Number.NaN)
+  try service.search("Ferry Building", undefined, 99)
+  try service.search("Ferry Building", undefined, 0)
+  try Effect.try(() => assert.deepStrictEqual(
+    bodies.filter(({ path }) => path.endsWith("/places/search")).map(({ body }) => body),
+    [{ query: "Ferry Building" }, { query: "Ferry Building", limit: 20 }, { query: "Ferry Building", limit: 1 }],
+  ))
+})
