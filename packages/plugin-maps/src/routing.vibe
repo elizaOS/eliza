@@ -81,7 +81,8 @@ export type ChoiceAnswer =
 export function answeredChoice(runtime: IAgentRuntime, message: Memory, now: number, operation: ChoiceOperation, params: Readonly<Record<string, unknown>>, named: (field: PlaceChoice["field"]) => boolean): ChoiceAnswer | undefined {
   const open = questionFor(runtime, message, now)
   if (open === undefined || open.choice.operation !== operation) return undefined
-  const { choice, turn } = open
+  const { turn } = open
+  const choice = { ...open.choice, options: open.choice.options.filter((option) => option.providerPlaceId.trim() !== "") }
   const raw = params[choice.field]
   const id = typeof raw === "string" && raw.trim() !== "" ? raw.trim() : undefined
   const position = id === undefined ? 0 : choice.options.findIndex((option) => option.providerPlaceId === id) + 1
