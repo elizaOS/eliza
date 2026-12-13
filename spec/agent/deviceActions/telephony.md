@@ -489,6 +489,10 @@ A denial or a question about a previous request is not permission for a
 fresh read. An unrelated call-log lookup cannot substitute for the latest
 text sender. Only the current turn's own pending sender review may end
 planning immediately. The review cannot disclose anything before approval.
+An explicit request for the latest sender's full number can use only the
+address variant on a device offering it. If a history lookup was proposed
+instead, this narrower operation still requires review. A request to see
+it first always requires review, even when the model omitted that request.
 
 ```quint
 type SenderScope = WholeSenderAsked | LastFourAsked | SenderScopeUnclear
@@ -573,7 +577,10 @@ The answer counts messages separately from conversations. A summary of
 received messages covers distinct incoming topics even when the newest
 text in a thread changed the subject. Outgoing replies are context only.
 A message without text still counts, but establishes no subject. When
-the read is limited, the answer describes the shared portion only.
+the read is limited, the answer describes the shared portion only. For one direct text read
+on a profile that supports it, the initial reply hands off to the phone
+immediately. The answer follows its receipt. A request combining sources
+continues planning so that the other source is also addressed.
 
 ```quint
 type ReadPerson = NoPersonNamed | PersonWritten | PersonNotWritten

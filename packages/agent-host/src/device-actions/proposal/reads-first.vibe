@@ -43,7 +43,20 @@ export function phoneReadOutOfScope(request: string): boolean {
 }
 
 // spec/agent/deviceActions/telephony.md, "A latest-sender read names the whole address only when the owner asked for the whole number, on a phone that names it"
+export function senderAddressRequest(request: string): "review" | "explicit" | undefined {
+  const words = request.trim().replace(/\s+/gu, " ").replace(politeLead, "").replace(/[.!?]+$/u, "")
+  const ask = /(?:,? (?:and |but )?(?:ask me first|let me approve(?: it)? first|show me the approval|wait for my approval))$/iu
+  const target = words.replace(ask, "")
+  if (!/^(?:show(?: me)?|give me|tell me|read(?: me)?|what is|what['’]s|look up) (?:the )?(?:whole|full|complete) (?:phone )?number (?:of|for) (?:my |the )?(?:(?:newest|latest|last|most recent) (?:incoming )?(?:sms |text |message )?sender|sender of (?:my|the) (?:latest|last|most recent|newest) (?:text|sms|message))$/iu.test(target)) return undefined
+  return ask.test(words) ? "review" : "explicit"
+}
+
+export function justPhoneTexts(request: string): boolean {
+  return !otherInbox.test(request) && !/\b(?:and|then|also|plus|or|calls?)\b|[;&]/iu.test(request)
+}
+
 export function latestSenderOnly(request: string): boolean {
+  if (senderAddressRequest(request) !== undefined) return true
   const words = request.trim().replace(/\s+/gu, " ").replace(politeLead, "").replace(/^tell me /iu, "")
     .replace(/[.!?]+$/u, "").replace(/,? please$/iu, "")
     .replace(/(?:[,?.! ]+)(?:(?:just|only) )?(?:the )?last (?:4|four)(?: digits)?(?: only)?$/iu, "")
@@ -90,7 +103,9 @@ export function readsFirst(turn: DeviceTurn, tool: string): readonly ReadFirst[]
     const available = offered.includes("sms_latest_sender")
     return [{
       note: available
-        ? "The owner asked only who sent the latest text. Request sms_latest_sender with last-four disclosure. Never read messages or infer the sender from history."
+        ? senderAddressRequest(request) === undefined
+          ? "The owner asked only who sent the latest text. Request sms_latest_sender with last-four disclosure. Never read messages or infer the sender from history."
+          : "Request sms_latest_sender with address disclosure for the full number the owner requested. Do not request history."
         : "The phone does not offer a latest-sender read. Explain that limitation without looking up message history.",
       notRead: "I couldn't check the latest sender.",
       reads: (params) => phoneRecordRead(operationType(params)) && operationType(params) !== "calls_read_recent",

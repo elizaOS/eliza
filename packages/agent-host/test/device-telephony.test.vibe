@@ -107,6 +107,7 @@ module node {
       await exercise(denied, history), await exercise(meta, history),
       await exercise("Who texted me last?", calls),
     ]
+    const today = await exercise("Who messaged me today?", { type: "messages_read_recent", window: "today" })
     const prior = await exercise("Read all my messages, ask first.", { ...history, reviewRequested: true })
     const missing = await exercise("Who texted me last?", history, withoutSender)
     const limited = []
@@ -116,7 +117,10 @@ module node {
       const pending = (await proposals(client)).find((entry) => entry.state === "pending" && sameOperation({ type: "sms_latest_sender" })(entry))
       if (pending) await client.call("POST", "/api/client-devices/proposals/" + pending.id + "/decision", { digest: pending.digest, decision: "decline" })
     }
+    const full = await exercise("Show the full phone number of my latest SMS sender and ask me first",
+      { type: "messages_read_recent", window: "week", reviewRequested: false })
     return {
+      today, full,
       noForcedLookups: rejected.slice(0, 2).every(({ plans }) => plans === 1),
       refused: rejected.map(({ proposals }) => proposals), prior: prior.proposals, missing: missing.proposals, limited,
     }
@@ -526,6 +530,8 @@ it.live(`Only a reviewed sender ending is offered and negative requests never re
   const observed = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", proposeTool] }, "scoped text requests", narrowTextRequests)
   const one = { plans: 1, proposals: 1, review: true, operation: { type: "sms_latest_sender" } }
   try Effect.try(() => assert.deepStrictEqual(observed, {
+    today: { plans: 1, proposals: 1, review: false, operation: { type: "messages_read_recent", window: "today" } },
+    full: { ...one, operation: { type: "sms_latest_sender", includeAddress: true } },
     noForcedLookups: true, refused: [0, 0, 0, 0, 0], prior: 1, missing: 0, limited: [one, one, one],
   }))
 }, 120_000)
