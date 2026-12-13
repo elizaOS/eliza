@@ -1,0 +1,10 @@
+// spec/drive/index.md, "Every managed Drive transport failure classifies into one actionable client failure kind"
+import { assert, it } from "@effect/vitest"
+import { extractCloudRefusalDetails } from "../src/drive/failures.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(extractCloudRefusalDetails({ error: " FAILED_PRECONDITION ", reason: " stale ", retryAt: 1000 }, Number.NaN), { errorCode: "FAILED_PRECONDITION", reason: "stale" })
+    assert.deepStrictEqual(extractCloudRefusalDetails({ error: "rate_limited", reason: "provider_rate_limited", retryAt: 5000 }, 1000), { errorCode: "rate_limited", reason: "provider_rate_limited", retryAfterSeconds: 4 })
+  })
+})

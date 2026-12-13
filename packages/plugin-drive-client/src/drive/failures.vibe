@@ -47,8 +47,9 @@ function normalizeCloudStatus(error: DriveProtocolFailed): DriveFailureSource {
   if (error.code === "invalid-response") {
     return { tag: "SrcCloudStatus", httpStatus: 502, codeName: "invalid_response", reasonName: error.reason }
   }
-  const normalizedCode = error.errorCode === "FAILED_PRECONDITION" ? "stale_revision" : error.errorCode
-  const normalizedStatus = error.status === 400 && error.errorCode === "FAILED_PRECONDITION" ? 412 : error.status
+  const namedCode = error.errorCode.trim()
+  const normalizedCode = namedCode.toUpperCase() === "FAILED_PRECONDITION" ? "stale_revision" : namedCode
+  const normalizedStatus = error.status === 400 && namedCode.toUpperCase() === "FAILED_PRECONDITION" ? 412 : error.status
   return {
     tag: "SrcCloudStatus",
     httpStatus: normalizedStatus,
@@ -61,7 +62,7 @@ function sourceOfError(error: unknown): DriveFailureSource {
   if (error instanceof DriveChangesDisabled) return { tag: "SrcChangesOff" }
   if (error instanceof DriveUnreachable) return { tag: "SrcConnectionLost" }
   if (error instanceof DriveProtocolFailed) {
-    if (error.reason === "changes_off") return { tag: "SrcChangesOff" }
+    if (error.reason.trim().toLowerCase() === "changes_off") return { tag: "SrcChangesOff" }
     return normalizeCloudStatus(error)
   }
   if (error instanceof DriveValidationFailed) {
@@ -114,12 +115,12 @@ export function extractCloudRefusalDetails(body: unknown, nowMs = Date.now()): {
   let retryAfter: number | undefined
   if (typeof record.retryAfterSeconds === "number" && Number.isFinite(record.retryAfterSeconds) && record.retryAfterSeconds >= 0) {
     retryAfter = record.retryAfterSeconds
-  } else if (typeof record.retryAt === "number" && Number.isFinite(record.retryAt)) {
+  } else if (typeof record.retryAt === "number" && Number.isFinite(record.retryAt) && Number.isFinite(nowMs)) {
     retryAfter = Math.max(0, Math.ceil((record.retryAt - nowMs) / 1000))
   }
   return {
-    errorCode: rawError,
-    reason: rawReason,
+    errorCode: rawError.trim(),
+    reason: rawReason.trim(),
     ...(retryAfter === undefined ? {} : { retryAfterSeconds: retryAfter }),
   }
 }
