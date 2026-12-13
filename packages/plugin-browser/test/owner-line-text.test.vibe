@@ -1,9 +1,12 @@
 // spec/browser/control.md, "Story: Propose a Browser control in my own words"
 import { assert, it } from "@effect/vitest"
-import { browserProposalFamily } from "../src/proposal.vibe"
+import { browserProposalFamily, directText, oneLine } from "../src/proposal.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(typeof browserProposalFamily, "object")
+    assert.strictEqual(oneLine("a\nb\u2028c"), "a b c")
+    assert.strictEqual(directText({ type: "browser_search", query: "cats\ndogs" })?.forOwner, "Searching the web for \u201ccats dogs\u201d.")
+    assert.strictEqual(directText({ type: "browser_navigate", url: "not a\nurl" })?.forOwner, "Opening not a url.")
   })
 })
