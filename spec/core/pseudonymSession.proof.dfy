@@ -143,6 +143,7 @@ lemma PseudonymRestoreBound(s: Pseudonyms, passes: seq<PseudonymEntry>, atoms: s
 }
 
 lemma assignPseudonym_ensures(s: Pseudonyms, value: string, surrogate: string, kind: string)
+  ensures (inv(s) ==> canAssignPseudonym(s, value, surrogate, kind) ==> alwaysNoSurrogateRevealsItsValue(assignPseudonym(s, value, surrogate, kind)))
   ensures (inv(s) ==> canAssignPseudonym(s, value, surrogate, kind) ==> alwaysRestorationDependenciesAreAcyclic(assignPseudonym(s, value, surrogate, kind)))
   ensures (inv(s) ==> canAssignPseudonym(s, value, surrogate, kind) ==> alwaysMappingVersionsAreValid(assignPseudonym(s, value, surrogate, kind)))
   ensures (inv(s) ==> canAssignPseudonym(s, value, surrogate, kind) ==> alwaysMapsAreBijective(assignPseudonym(s, value, surrogate, kind)))
@@ -152,6 +153,7 @@ lemma assignPseudonym_ensures(s: Pseudonyms, value: string, surrogate: string, k
     var t := assignPseudonym(s,value,surrogate,kind);
     var row := t.entries[|s.entries|];
     PseudonymAppend(s,t,row);
+    assert row.value == value && row.surrogate == surrogate && !revealsValue(value,surrogate);
     var variants := ProofLib.Filter((span: LearningSpan) => span.value == value,s.knownSpans);
     if |variants| > 0 {
       ProofLib.FilterMember((span: LearningSpan) => span.value == value,s.knownSpans,variants[0]);

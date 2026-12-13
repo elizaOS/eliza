@@ -278,7 +278,7 @@ it.live(
 )
 
 it.live(
-  'Direct stream:true iterator without onStreamChunk restores split surrogates and redacts ML-routed credentials while CachingEntityRecognizer caches repeated leaves (spec/core/guardedStream.md, "Story: Retain incomplete sensitive text across stream chunks"; spec/core/pseudonymSession.md, "Story: Keep substitutions reversible across repeated model calls")',
+  'Direct stream:true iterator without onStreamChunk restores split surrogates and redacts ML-routed credentials while CachingEntityRecognizer caches repeated leaves (spec/core/guardedStream.md, "Story: Retain incomplete sensitive text across stream chunks"; spec/core/pseudonymSession.md, "Story: Keep substitutions reversible across repeated model calls"; spec/core/pseudonymSession.md, "A surrogate never reveals the real value it replaces")',
   () =>
     effect {
       let recognizeCalls = 0
@@ -385,12 +385,13 @@ it.live(
         assert.strictEqual(canonicalKind("I-MEDICAL_RECORD_NUMBER"), "medical_id")
         assert.strictEqual(isSecretEntityKind("B-CREDIT_DEBIT_CARD"), true)
         assert.strictEqual(isSecretEntityKind("B-SSN"), false)
-        for (const [kind, value] of [["person", "Nadia"], ["phone", "555"], ["email", "example.com"]] as const) {
-          const session = new PseudonymSession({ salt: "case23" })
+        for (const [salt, kind, value] of [["case23", "person", "Nadia"], ["case23", "phone", "555"], ["case23", "email", "example.com"], ["case22", "person", "Lena Okafor"], ["case41", "person", "Lena Okafor"]] as const) {
+          const session = new PseudonymSession({ salt })
           const input = `Patient ${value} arrived.`
           session.learnSpans(input, [{ kind, value, start: 8, end: 8 + value.length }])
           const outgoing = session.substituteText(input)
           assert.isFalse(outgoing.toLowerCase().includes(value.toLowerCase()))
+          for (const word of value.toLowerCase().split(" ")) assert.isFalse(outgoing.toLowerCase().includes(word), `${salt} ${outgoing}`)
           assert.strictEqual(session.restoreText(outgoing), input)
         }
         assert.match(mintSurrogate("salt", "ssn", "321-54-9876", 0), /^900-\d{2}-\d{4}$/)
