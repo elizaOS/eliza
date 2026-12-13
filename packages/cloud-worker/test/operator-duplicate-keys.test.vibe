@@ -1,0 +1,10 @@
+// spec/cloud/operator.md, "Story: Operate the deployment without reading secrets"
+import { assert, it } from "@effect/vitest"
+import { duplicateJsonKeyProblem } from "../src/operator/admin.vibe"
+
+it("a document naming one key twice is refused and distinct keys stand (spec/cloud/operator.md, 'Story: Operate the deployment without reading secrets')", () => {
+    assert.strictEqual(duplicateJsonKeyProblem("{\"clients\":[1],\"grants\":[2]}"), undefined)
+    assert.isTrue(duplicateJsonKeyProblem("{\"clients\":[1],\"clients\":[2]}") !== undefined)
+    assert.isTrue(duplicateJsonKeyProblem("{\"a\":{\"b\":1,\"b\":2}}") !== undefined)
+    assert.strictEqual(duplicateJsonKeyProblem("{\"a\":\"b:c\",\"b\":1}"), undefined)
+})

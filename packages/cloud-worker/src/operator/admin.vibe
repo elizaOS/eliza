@@ -173,11 +173,43 @@ export effect function operate(args: ReadonlyArray<string>, table: ReadonlyArray
   return try carryOut(handler, try parseFlags(args.slice(handler.words.length), handler, []), document)
 }
 
+export function duplicateJsonKeyProblem(text: string): string | undefined {
+  const stack: Array<Set<string> | null> = []
+  let index = 0
+  const readString = (): string => {
+    let value = ""
+    index += 1
+    while (index < text.length && text[index] !== '"') {
+      if (text[index] === "\\") { value += text[index + 1] ?? ""; index += 2 } else { value += text[index]; index += 1 }
+    }
+    index += 1
+    return value
+  }
+  while (index < text.length) {
+    const char = text[index]
+    if (char === '"') {
+      const value = readString()
+      let next = index
+      while (next < text.length && /\\s/.test(text[next] ?? "")) next += 1
+      const top = stack.at(-1)
+      if (text[next] === ":" && top instanceof Set) {
+        if (top.has(value)) return "the document names one key twice"
+        top.add(value)
+      }
+    } else if (char === "{") { stack.push(new Set()); index += 1 }
+    else if (char === "[") { stack.push(null); index += 1 }
+    else if (char === "}" || char === "]") { stack.pop(); index += 1 }
+    else index += 1
+  }
+  return undefined
+}
+
 effect function readDocument(handler: OperatorCommandHandler, flags: OperatorFlags) {
   if (handler.document === undefined) return undefined
   const file = try flags.required(handler.document)
   const fs = try FileSystem.FileSystem
   const text = fs.readFileString(file) catch effect () => { throw new OperatorUsageInvalid({ problem: `cannot read ${file}` }) }
+  if (duplicateJsonKeyProblem(text) !== undefined) throw new OperatorUsageInvalid({ problem: `${file} names one key twice` })
   const value = try Effect.try({ try: () => JSON.parse(text) as unknown, catch: () => new OperatorUsageInvalid({ problem: `${file} is not JSON` }) })
   const document: OperatorDocument = { value, digest: `sha256:${sha256Hex(text)}` }
   return document
@@ -227,6 +259,7 @@ export effect function applySeed(file: string) {
   if ((try Deployment).environment !== "staging") throw new SeedInvalid({ problem: "a seed is applied only in staging" })
   const fs = try FileSystem.FileSystem
   const text = fs.readFileString(file) catch effect () => { throw new SeedInvalid({ problem: `cannot read ${file}` }) }
+  if (duplicateJsonKeyProblem(text) !== undefined) throw new SeedInvalid({ problem: `${file} names one key twice` })
   const parsed = try Effect.try({ try: () => JSON.parse(text) as unknown, catch: () => new SeedInvalid({ problem: `${file} is not JSON` }) })
   const sections = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Unknown))(parsed) catch effect () => { throw new SeedInvalid({ problem: `${file} is not an object of seed sections` }) }
   const table = seedTable()
