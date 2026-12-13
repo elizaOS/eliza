@@ -1,0 +1,11 @@
+// spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"
+import { assert, it } from "@effect/vitest"
+import { troubleOf } from "../src/account/api.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(troubleOf({ code: " session_revoked ", retryAfter: -5, status: 99.5 }), { code: "SESSION_REVOKED", seconds: 0 })
+    assert.deepStrictEqual(troubleOf({ code: "  ", retryAfter: 2 }), { code: "UNREACHABLE", seconds: 0 })
+    assert.deepStrictEqual(troubleOf({ code: "RATE_LIMITED", retryAfter: 2, status: 429 }), { code: "RATE_LIMITED", seconds: 2, status: 429 })
+  })
+})
