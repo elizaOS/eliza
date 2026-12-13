@@ -80,21 +80,23 @@ effect function run<A>(operation: TrustOperation, options: unknown, output: Sche
 }
 
 const named = (value: string | undefined) => value !== undefined && /\S/.test(value) && !/[\p{Cc}\p{Cf}]/u.test(value)
+const packageName = (value: string | undefined) => value !== undefined && /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/.test(value)
+const domainName = (value: string | undefined) => value !== undefined && /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i.test(value)
 
 export function trustOptionsProblem(options: ComposeTrustOptions | BuildAndroidTrustOptions): string | undefined {
   if ("hostPolicy" in options) {
     const policy = options.hostPolicy
     if (!named(options.sharedSource) || !named(options.cacheDirectory)) return "compose needs a shared source and cache directory"
     if (options.testDirectory !== undefined && !named(options.testDirectory)) return "test directory names nothing"
-    if (!named(policy.product) || !named(policy.package) || !named(policy.cohortDomain)) return "host policy names no product, package or cohort"
+    if (!named(policy.product) || !packageName(policy.package) || !domainName(policy.cohortDomain)) return "host policy names no product, package or cohort"
     if (policy.schema === 2 && (!named(policy.runtimeInventoryHeader) || new Set(policy.runtimeExcludedAgentDirectories).size !== policy.runtimeExcludedAgentDirectories.length || policy.runtimeExcludedAgentDirectories.some((entry) => !named(entry)))) return "host policy runtime inventory does not read whole"
     return undefined
   }
   const toolchain = options.toolchain
   if (!named(options.source) || !named(options.output)) return "build needs a source and output"
-  if (!named(toolchain.go) || !named(toolchain.ndk) || !named(toolchain.target) || !named(toolchain.javaPackage)) return "toolchain names no go, ndk, target or java package"
+  if (!named(toolchain.go) || !named(toolchain.ndk) || !named(toolchain.target) || !packageName(toolchain.javaPackage)) return "toolchain names no go, ndk, target or java package"
   if (!Number.isSafeInteger(toolchain.androidApi) || toolchain.androidApi < 21 || toolchain.androidApi > 100) return "android api cannot exist"
-  if (options.env !== undefined && Object.keys(options.env).some((key) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key))) return "environment names a variable that cannot exist"
+  if (options.env !== undefined && (Object.keys(options.env).some((key) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) || Object.values(options.env).some((value) => /[\p{Cc}\p{Cf}]/u.test(value)))) return "environment names a variable that cannot exist"
   return undefined
 }
 

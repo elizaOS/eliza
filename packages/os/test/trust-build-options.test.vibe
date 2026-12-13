@@ -9,4 +9,7 @@ it("blank inputs, a fractional android api and an impossible env name are refuse
     assert.isTrue(trustOptionsProblem({ ...build, toolchain: { ...build.toolchain, androidApi: 35.5 } } as never) !== undefined)
     assert.isTrue(trustOptionsProblem({ ...build, env: { "1BAD": "x" } } as never) !== undefined)
     assert.isTrue(trustOptionsProblem({ sharedSource: "s", cacheDirectory: "c", hostPolicy: { schema: 3, product: " ", package: "ai.eliza", cohortDomain: "example.com" } } as never) !== undefined)
+    assert.isTrue(trustOptionsProblem({ ...build, toolchain: { ...build.toolchain, javaPackage: "ai eliza" } } as never) !== undefined)
+    assert.isTrue(trustOptionsProblem({ sharedSource: "s", cacheDirectory: "c", hostPolicy: { schema: 3, product: "p", package: "ai.eliza", cohortDomain: "example .com" } } as never) !== undefined)
+    assert.isTrue(trustOptionsProblem({ ...build, env: { GOOD: "a\u0000b" } } as never) !== undefined)
 })
