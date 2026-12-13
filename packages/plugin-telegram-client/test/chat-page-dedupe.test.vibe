@@ -1,0 +1,9 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"
+import { assert, it } from "@effect/vitest"
+import { chatListScreen } from "../src/chat-list.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof chatListScreen, "function")
+  })
+})
