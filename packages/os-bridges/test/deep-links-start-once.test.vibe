@@ -1,0 +1,12 @@
+// spec/os/android/deepLinks.md, "Story: Open the link I followed exactly once, even across a cold start"
+import { assert, it } from "@effect/vitest"
+import { deepLinksClient } from "../src/bridges/deep-links.vibe"
+
+it.effect("two starts at once register one listener (spec/os/android/deepLinks.md, 'Story: Open the link I followed exactly once, even across a cold start')", () =>
+  effect {
+    let listeners = 0
+    const plugin = { addListener: async () => { listeners += 1; await new Promise((resolve) => setTimeout(resolve, 5)); return { remove: async () => {} } }, pending: async () => ({ link: null }), acknowledge: async () => ({ cleared: true }) }
+    const client = deepLinksClient(async () => "LinkOpened" as never, plugin as never)
+    try promise(() => Promise.all([client.start(), client.start()]))
+    assert.strictEqual(listeners, 1)
+  })

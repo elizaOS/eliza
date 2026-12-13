@@ -30,6 +30,7 @@ interface Session {
   readonly plugin: DeepLinksNativePlugin
   readonly open: LinkOpener
   handle: PluginListenerHandle | undefined
+  starting: Promise<void> | undefined
 }
 
 effect function held() {
@@ -109,9 +110,9 @@ effect function stop(session: Session) {
 }
 
 export function deepLinksClient(open: LinkOpener, plugin: DeepLinksNativePlugin = deepLinksPlugin()): DeepLinksClient {
-  const session: Session = { links: Effect.runSync(held()), urls: new Map(), plugin, open, handle: undefined }
+  const session: Session = { links: Effect.runSync(held()), urls: new Map(), plugin, open, handle: undefined, starting: undefined }
   return {
-    start: () => settled(start(session)),
+    start: () => session.starting ??= settled(start(session)).finally(() => { session.starting = undefined }),
     ready: () => settled(ready(session)),
     poll: () => settled(poll(session)),
     state: () => settled(session.links.get()),
