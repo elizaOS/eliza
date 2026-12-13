@@ -495,9 +495,10 @@ Google connection (`connect/native`) and disconnecting one admit the device
 key or a session, bound to the credential's own owner and organization.
 Because `connect/initiate` uses MailAccess, it admits a signed-in browser
 session or the tablet's device lease and refuses the on-device agent's device
-key (`403 access_denied` with reason `device_key_not_allowed`), so the
-on-device agent can never start a Google link, while a session or device lease
-may bind a mailbox (`emailBinding`) or leave the choice to the owner at Google
+key (`403 access_denied` with reason `device_key_not_allowed`). The agent
+cannot use that key to start the browser flow. The native flow requires the
+owner's Google server authorization code. A session or device lease may
+bind a mailbox (`emailBinding`) or leave the choice to the owner at Google
 for additional Google accounts and phone-only accounts. Changes to Gmail,
 calendar or Drive require a signed-in browser session. An active account's
 device key on a mail route is refused `403 access_denied` with reason `device_key_not_allowed`: the

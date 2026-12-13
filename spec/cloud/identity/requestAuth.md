@@ -160,7 +160,7 @@ pure def grantAdmission(route: RouteClass, grant: Dk::Grant, standing: Standing,
 pure def liveFamily(family: S::Family, generation: int, standing: Standing, now: Millis): bool =
   S::accepts({ ...family, now: now }, generation, standing.personEpoch)
 pure def liveGrant(grant: Dk::Grant, standing: Standing, now: Millis): bool =
-  Dk::isLive({ ...grant, now: now }) and not(Dk::revokedSince(grant, standing.deviceEpoch))
+  Dk::isLive({ ...grant, now: now }) and grant.epoch == standing.deviceEpoch
 pure def liveLookup(familyLookup: SessionLookup, standing: Standing, now: Millis): bool =
   match familyLookup { | FamilyRow(x) => not(S::isLease(x.family)) and liveFamily(x.family, x.generation, standing, now) | NoFamily => false }
 pure def liveKeyLookup(lookup: KeyLookup, standing: Standing, now: Millis): bool =
@@ -293,7 +293,7 @@ pure def grantEnded(g: Dk::Grant): bool = Dk::isClosed(g) and g.phase != Dk::Exp
 pure def boundGrantRefusal(grantLookup: KeyLookup, standing: Standing): RefusalReason =
   match grantLookup {
     | NoGrant => CredentialRevoked
-    | GrantRow(x) => if (Dk::revokedSince(x.grant, standing.deviceEpoch) or grantEnded(x.grant)) CredentialRevoked else NoReason
+    | GrantRow(x) => if (grantEnded(x.grant)) CredentialRevoked else Dk::epochRefusal(x.grant.epoch, standing.deviceEpoch)
   }
 pure def leaseFamilyAdmission(route: RouteClass, family: S::Family, generation: int, grantLookup: KeyLookup, standing: Standing, now: Millis): Admission = {
   val f = { ...family, now: now }

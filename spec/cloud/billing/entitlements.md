@@ -391,9 +391,11 @@ pure def billingSnapshot(billing: BillingRead, now: Millis): SnapshotAnswer = ma
 
 ### An account is usable exactly when it is active and the cloud would fund a call of one micro-dollar
 
-The device decides from the snapshot whether the account needs attention
-(`spec/cloud/client.md`): usable when the account is Active and its
-inference lane funds a 1 µUSD quote. Sponsorship can fund this call while
+The ordinary snapshot below precedes the deployment's funding decision.
+An account is usable on these terms when it is Active and its inference lane
+funds a 1 µUSD quote. The device uses the final view in `spec/cloud/client.md`.
+When the deployment includes usage for a live paid plan, that view can fund
+inference even if the ordinary snapshot has no available credits or allowance. Sponsorship can fund this call while
 both account balances are empty. A personal grant applies to its viewer. An
 organization inference sponsorship applies independently. Both leave the
 ordinary plan, allowance and Maps funding intact.

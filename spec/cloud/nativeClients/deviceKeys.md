@@ -151,19 +151,23 @@ verifier. A wrong return, state or verifier is `401 credential_proof_invalid`
 and spends nothing; a code past its deadline is `credential_expired`, one
 whose person's device keys were revoked since `credential_revoked`, and a
 spent code or a lease renewal without a code `credential_unknown`.
+An exchange, acknowledgement or active grant requires the account's current
+device epoch. A grant ahead of that epoch is inconsistent and cannot authorize
+a request. Its epoch check returns `credential_unknown`.
 
 ```quint
 type GrantOutcome = Granted | GrantRefused({ refusal: Refusal })
 type TokenAnswer = { credentialId: str, expiresAt: Millis, acknowledgeBy: Millis }
 pure def isCodePending(g: Grant): bool = g.phase == CodeIssued or g.phase == Exchanged
-pure def revokedSince(g: Grant, deviceEpoch: int): bool = deviceEpoch > g.epoch
+pure def epochRefusal(epoch: int, deviceEpoch: int): RefusalReason =
+  if (epoch < deviceEpoch) CredentialRevoked else if (epoch > deviceEpoch) CredentialUnknown else NoReason
 pure def refusedFor(reason: RefusalReason): GrantOutcome = GrantRefused({ refusal: refuseFor(AuthenticationRequired, reason) })
 pure def lapsed(g: Grant): bool = g.phase == Ended({ endedBy: NeverExchanged }) or g.phase == Ended({ endedBy: NeverAcknowledged })
 pure def tokenOutcome(g: Grant, client: N::ClientCheck, binding: G::CodeBinding, deviceEpoch: int): GrantOutcome =
   if (client != N::ClientAdmitted) GrantRefused({ refusal: clientRefusal(client) })
   else if (not(isCodePending(g)) or isRenewal(g)) refusedFor(if (lapsed(g)) CredentialExpired else CredentialUnknown)
   else if (g.now >= g.codeExpiresAt) refusedFor(CredentialExpired)
-  else if (revokedSince(g, deviceEpoch)) refusedFor(CredentialRevoked)
+  else if (g.epoch != deviceEpoch) refusedFor(epochRefusal(g.epoch, deviceEpoch))
   else if (binding != G::BindingMatches) GrantRefused({ refusal: refuse(CredentialProofInvalid) })
   else Granted
 pure def canToken(g: Grant, client: N::ClientCheck, binding: G::CodeBinding, credentialId: str, deviceEpoch: int): bool =
@@ -212,12 +216,12 @@ pure def ackOutcome(g: Grant, client: N::ClientCheck, proofMatches: bool, device
   val p = g.phase
   if (client != N::ClientAdmitted) GrantRefused({ refusal: clientRefusal(client) })
   else match p {
-    | Exchanged => if (g.now >= g.codeExpiresAt) refusedFor(CredentialExpired) else if (revokedSince(g, deviceEpoch)) refusedFor(CredentialRevoked)
+    | Exchanged => if (g.now >= g.codeExpiresAt) refusedFor(CredentialExpired) else if (g.epoch != deviceEpoch) refusedFor(epochRefusal(g.epoch, deviceEpoch))
         else if (proofMatches) Granted else GrantRefused({ refusal: refuse(CredentialProofInvalid) })
-    | LegacyActive(a) => if (revokedSince(g, deviceEpoch)) refusedFor(CredentialRevoked) else if (g.now >= a.keyExpiresAt) refusedFor(CredentialExpired)
+    | LegacyActive(a) => if (g.epoch != deviceEpoch) refusedFor(epochRefusal(g.epoch, deviceEpoch)) else if (g.now >= a.keyExpiresAt) refusedFor(CredentialExpired)
         else if (not(hasRecordedClient(g))) refusedFor(CredentialUnknown)
         else if (proofMatches) Granted else GrantRefused({ refusal: refuse(CredentialProofInvalid) })
-    | Active(a) => if (revokedSince(g, deviceEpoch)) refusedFor(CredentialRevoked) else if (g.now >= a.keyExpiresAt) refusedFor(CredentialExpired)
+    | Active(a) => if (g.epoch != deviceEpoch) refusedFor(epochRefusal(g.epoch, deviceEpoch)) else if (g.now >= a.keyExpiresAt) refusedFor(CredentialExpired)
         else if (proofMatches) Granted else GrantRefused({ refusal: refuse(CredentialProofInvalid) })
     | CodeIssued => if (g.now >= g.codeExpiresAt) refusedFor(CredentialExpired) else GrantRefused({ refusal: refuse(CredentialProofInvalid) })
     | Ended(e) => refusedFor(if (endedByRevocation(e.endedBy)) CredentialRevoked else CredentialExpired)
@@ -381,7 +385,8 @@ type RecordedKeyPhase = RecordedPending | RecordedActive | RecordedExpired | Rec
 type RecordedKey = { phase: RecordedKeyPhase, lifetime: KeyLifetime }
 type KeyAuthority = GrantAuthority({ grant: Grant }) | RecordedAuthority({ key: RecordedKey })
 pure def lifetimeRefusal(lifetime: KeyLifetime, now: Millis, deviceEpoch: int): RefusalReason =
-  if (lifetime.epoch < deviceEpoch) CredentialRevoked else if (now >= lifetime.keyExpiresAt) CredentialExpired else NoReason
+  if (lifetime.epoch != deviceEpoch) epochRefusal(lifetime.epoch, deviceEpoch)
+  else if (now >= lifetime.keyExpiresAt) CredentialExpired else NoReason
 pure def recordedKeyRefusal(key: RecordedKey, now: Millis, deviceEpoch: int): RefusalReason = {
   val phase = key.phase
   match phase {
@@ -396,7 +401,7 @@ pure def keyRefusal(g: Grant, now: Millis, deviceEpoch: int): RefusalReason = {
   match p {
     | Active(a) => lifetimeRefusal({ epoch: g.epoch, keyExpiresAt: a.keyExpiresAt }, now, deviceEpoch)
     | LegacyActive(a) => lifetimeRefusal({ epoch: g.epoch, keyExpiresAt: a.keyExpiresAt }, now, deviceEpoch)
-    | Expired => if (revokedSince(g, deviceEpoch)) CredentialRevoked else CredentialExpired
+    | Expired => if (g.epoch != deviceEpoch) epochRefusal(g.epoch, deviceEpoch) else CredentialExpired
     | Ended(e) => if (endedByRevocation(e.endedBy)) CredentialRevoked else CredentialUnknown
     | _ => CredentialUnknown
   }
@@ -419,6 +424,8 @@ pure val keyValues: Set[RecordedKey] = Set(
 pure def lawRecordedAuthorityKeepsItsLifetime(key: RecordedKey, now: Millis, deviceEpoch: int): bool =
   (recordedKeyRefusal(key, now, deviceEpoch) == NoReason) iff
     (key.phase == RecordedActive and key.lifetime.epoch == deviceEpoch and now < key.lifetime.keyExpiresAt)
+pure def lawOnlyTheCurrentEpochAuthorizesAGrant(g: Grant, now: Millis, deviceEpoch: int, client: N::ClientCheck, binding: G::CodeBinding, proofMatches: bool): bool =
+  (keyRefusal(g, now, deviceEpoch) == NoReason or tokenOutcome(g, client, binding, deviceEpoch) == Granted or ackOutcome(g, client, proofMatches, deviceEpoch) == Granted) implies g.epoch == deviceEpoch
 pure def lawNoLaterEpochRevivesAKey(g: Grant, now: Millis, deviceEpoch: int, laterEpoch: int): bool =
   (laterEpoch >= deviceEpoch and keyRefusal(g, now, deviceEpoch) == CredentialRevoked) implies keyRefusal(g, now, laterEpoch) == CredentialRevoked
 ```
