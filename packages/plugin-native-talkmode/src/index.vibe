@@ -140,7 +140,8 @@ export function forwardBrowserTalkSpeech(
 }
 
 export effect function startTalkMode(session: TalkSession, options?: { config?: TalkModeConfig }, port: TalkModePlugin = TalkMode) {
-  if (!mayPublishTalkEvent(session, session.conversationId, "TalkStateChange")) {
+  if (session.conversationId.trim() === "" || session.conversationId !== session.conversationId.trim() ||
+      !mayPublishTalkEvent(session, session.conversationId, "TalkStateChange")) {
     throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkStateChange" })
   }
   return try callTalkMode("start", TalkStartReply, () => port.start(options))
