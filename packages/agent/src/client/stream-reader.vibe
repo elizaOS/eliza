@@ -15,8 +15,9 @@ export interface ReplyStreamHooks {
 }
 
 export function actionIntent(name: string, label: string): string {
-  const app = label.startsWith("Using ") ? label.slice(6) : undefined
-  switch (name) {
+  const named = /^using\s+(.+)$/i.exec(label.trim())?.[1]?.trim().replace(/\s+/g, " ")
+  const app = named === undefined || named === "" ? undefined : named
+  switch (name.trim().toUpperCase()) {
     case "VIEWS": return app === undefined ? "check the view" : `open ${app}`
     case "PROPOSE_DEVICE_ACTION": return "prepare the phone action"
     case "DECIDE_PENDING_REVIEW": return "check the pending review"
@@ -50,7 +51,7 @@ export function actionIntent(name: string, label: string): string {
     case "WEB_SEARCH": return "search the web"
   }
   if (app === undefined) return "work on that"
-  const words = name.split("_")
+  const words = name.trim().toUpperCase().split("_")
   if (words.includes("SEARCH")) return `search ${app}`
   if (words.some((word) => word === "LIST" || word === "GET" || word === "READ")) return `check ${app}`
   return `work in ${app}`

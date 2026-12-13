@@ -1,0 +1,10 @@
+// spec/agent/conversation/replyStream.md, "Story: See a reply as it is written"
+import { assert, it } from "@effect/vitest"
+import { actionIntent } from "../src/client/stream-reader.vibe"
+
+it.effect("a padded action name and a lowercase using label still name the app (spec/agent/conversation/replyStream.md, 'Story: See a reply as it is written')", () =>
+  effect {
+    assert.strictEqual(actionIntent(" views ", "using Photos"), "open Photos")
+    assert.strictEqual(actionIntent("VIEWS", "Using  Calendar"), "open Calendar")
+    assert.strictEqual(actionIntent("notes_list", "Using Notes"), "check your notes")
+  })
