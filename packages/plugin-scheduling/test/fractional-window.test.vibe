@@ -1,0 +1,20 @@
+import { assert, it } from "@effect/vitest"
+import { evaluateTrigger } from "../src/index.vibe"
+
+it.effect("a fractional window bound is never due and has no next fire", effect () => {
+  const now = Date.UTC(2026, 5, 1, 12, 0, 0)
+  try Effect.try(() => {
+    assert.deepStrictEqual(
+      evaluateTrigger({ kind: "during_window", windowStartMs: now + 1000.5, windowEndMs: now + 2000 }, now),
+      { due: false, nextFireAtMs: null },
+    )
+    assert.deepStrictEqual(
+      evaluateTrigger({ kind: "during_window", windowStartMs: now - 1000, windowEndMs: now + 1000.5 }, now),
+      { due: false, nextFireAtMs: null },
+    )
+    assert.deepStrictEqual(
+      evaluateTrigger({ kind: "during_window", windowStartMs: now + 1000, windowEndMs: now + 2000 }, now),
+      { due: false, nextFireAtMs: now + 1000 },
+    )
+  })
+})
