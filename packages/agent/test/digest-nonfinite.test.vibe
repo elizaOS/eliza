@@ -1,0 +1,12 @@
+// spec/agent/deviceActions/operations.md, "A receipt is admitted only when its evidence agrees with what it reports"
+import { assert, it } from "@effect/vitest"
+import { digestOf } from "../src/device-actions/operation-schemas/digest.vibe"
+
+it.effect("non-finite numbers have no digest instead of the digest of null (spec/agent/deviceActions/operations.md, 'A receipt is admitted only when its evidence agrees with what it reports')", () =>
+  effect {
+    assert.isUndefined(digestOf(Number.NaN))
+    assert.isUndefined(digestOf({ amount: Number.POSITIVE_INFINITY }))
+    assert.isUndefined(digestOf([1, Number.NEGATIVE_INFINITY]))
+    assert.isDefined(digestOf({ amount: 1 }))
+    assert.notStrictEqual(digestOf(null), digestOf(0))
+  })

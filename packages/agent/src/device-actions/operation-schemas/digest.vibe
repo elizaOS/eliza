@@ -69,7 +69,15 @@ function sha256Hex(text: string): string {
   return hash.map((word) => word.toString(16).padStart(8, "0")).join("")
 }
 
+function hasNonFinite(value: unknown, seen: Set<object>): boolean {
+  if (typeof value === "number") return !Number.isFinite(value)
+  if (typeof value !== "object" || value === null || seen.has(value)) return false
+  seen.add(value)
+  return Object.values(value).some((entry) => hasNonFinite(entry, seen))
+}
+
 export function digestOf(value: unknown): string | undefined {
+  if (hasNonFinite(value, new Set())) return undefined
   let text: string | undefined
   try {
     text = JSON.stringify(value)
