@@ -1,0 +1,14 @@
+// spec/os/launcherUpdate/page.md, "A page answers each activation at most once"
+import { assert, it } from "@effect/vitest"
+import { activationOf } from "../src/bridges/launcher-update.vibe"
+
+it.effect("a blank activation identity reads as none (spec/os/launcherUpdate/page.md, 'A page answers each activation at most once')", () =>
+  effect {
+    const blank = activationOf({ pending: true, activationId: " ", bridgeId: "b1", outcome: "  ", canContinue: true, resume: true, idle: true })
+    assert.strictEqual(blank.ids._tag, "None")
+    assert.strictEqual(blank.outcome._tag, "None")
+    assert.deepStrictEqual([blank.canContinue, blank.resume, blank.idle], [false, false, false])
+    const real = activationOf({ activationId: " a1 ", bridgeId: "b1", outcome: "installed", idle: true })
+    assert.deepStrictEqual(real.ids, { _tag: "Some", value: { activationId: "a1", bridgeId: "b1" } })
+    assert.strictEqual(real.idle, true)
+  })

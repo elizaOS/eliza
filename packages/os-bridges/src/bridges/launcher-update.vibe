@@ -220,12 +220,18 @@ effect function releaseOf(row: Row): Release!!UpdateNames {
   }
 }
 
-function activationOf(state: UpdateState): LauncherActivation {
-  const ids = state.activationId !== undefined && state.bridgeId !== undefined
-    ? Option.some({ activationId: state.activationId, bridgeId: state.bridgeId }) : Option.none<LauncherActivationIds>()
+export function activationOf(state: UpdateState): LauncherActivation {
+  const activationId = state.activationId?.trim() ?? ""
+  const bridgeId = state.bridgeId?.trim() ?? ""
+  const ids = activationId !== "" && bridgeId !== ""
+    ? Option.some({ activationId, bridgeId }) : Option.none<LauncherActivationIds>()
+  const outcome = state.outcome?.trim() ?? ""
+  const pending = state.pending === true
   return {
-    pending: state.pending === true, paused: state.phase === "paused", automatic: state.automatic === true, canContinue: state.canContinue === true,
-    outcome: Option.fromNullishOr(state.outcome), resume: state.resume === true, idle: state.idle === true, ids,
+    pending, paused: state.phase === "paused", automatic: state.automatic === true,
+    canContinue: state.canContinue === true && Option.isSome(ids),
+    outcome: outcome === "" ? Option.none() : Option.some(outcome),
+    resume: state.resume === true && Option.isSome(ids), idle: state.idle === true && !pending, ids,
   }
 }
 
