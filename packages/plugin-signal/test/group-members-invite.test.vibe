@@ -1,0 +1,27 @@
+// spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"
+import { assert, it } from "@effect/vitest"
+import { signalAccountRoutes } from "../src/account/routes.vibe"
+
+it.effect("regression", effect () => {
+  const created: string[][] = []
+  const joined: string[] = []
+  const inviteLink = "https://SIGNAL" + ".GROUP./#abcd1234"
+  const account = {
+    createGroup: async (_title: string, members: readonly string[]) => { created.push([...members]); return { chat: "aci:g1" } },
+    joinGroupByLink: async (link: string) => { joined.push(link); return { chat: "aci:g2" } },
+  } as never
+  const routes = signalAccountRoutes(account, {} as never)
+  const call = (path: string, body: unknown) => tryPromise(async () => {
+    const route = routes.find((entry) => entry.method === "POST" && entry.path === path)!
+    const res = await route.handler({ body, query: new Map(), parameters: new Map(), headers: new Map<string, string>(), signal: new AbortController().signal })
+    return res.status
+  })
+  const group = try call("/api/signal/account/groups", { title: "Team", members: [" aci:c1 ", "aci:c1", "aci:c2"] })
+  const invite = try call("/api/signal/account/groups/join", { inviteLink })
+  try Effect.try(() => {
+    assert.strictEqual(group, 200)
+    assert.deepStrictEqual(created, [["aci:c1", "aci:c2"]])
+    assert.strictEqual(invite, 200)
+    assert.deepStrictEqual(joined, [inviteLink])
+  })
+})
