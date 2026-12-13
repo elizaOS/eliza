@@ -7,4 +7,6 @@ it.effect("an empty or padded path still builds a rooted local URL (spec/core/me
     assert.isTrue(getLocalServerUrl("").endsWith("/"))
     assert.isTrue(getLocalServerUrl(" api/media ").endsWith("/api/media"))
     assert.isTrue(getLocalServerUrl("/api/media").endsWith("/api/media"))
+    assert.isTrue(getLocalServerUrl("/a b").endsWith("/a%20b"))
+    assert.isTrue(getLocalServerUrl("/a\nb").endsWith("/a%0Ab"))
   })
