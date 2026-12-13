@@ -1,0 +1,421 @@
+// spec/core/trajectories.md, "Story: Record a turn's trajectory"
+import { assert, describe, it } from "@effect/vitest"
+import { ElizaError } from "../src/errors.vibe"
+import type { RecordedStage } from "../src/runtime/trajectory-recorder.vibe"
+import {
+  parseTrajectorySemanticStageOrThrow,
+  parseTrajectorySemanticStagesOrThrow,
+  recordedStagesToSemanticStagesOrThrow,
+  recordedStageToSemanticStageOrThrow,
+  TRAJECTORY_SEMANTIC_STAGE_SCHEMA_VERSION,
+} from "../src/services/trajectory-semantic-stage.vibe"
+
+function validSemanticStage(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    schemaVersion: TRAJECTORY_SEMANTIC_STAGE_SCHEMA_VERSION,
+    stageId: "stage-1",
+    kind: "planner",
+    startedAt: 100,
+    endedAt: 125,
+    latencyMs: 25,
+    payload: { model: { response: "ok" } },
+    ...overrides,
+  }
+}
+
+function validRecordedStage(overrides: Partial<RecordedStage> = {}): RecordedStage {
+  return {
+    stageId: "stage-1",
+    kind: "planner",
+    startedAt: 100,
+    endedAt: 125,
+    latencyMs: 25,
+    model: { modelType: "small", response: "ok" },
+    ...overrides,
+  }
+}
+
+function expectInvalidSemanticStage(fn: () => unknown, expectedField?: string): ElizaError {
+  let caught: unknown
+  let threw = false
+  try {
+    fn()
+  } catch (error) {
+    threw = true
+    caught = error
+  }
+  assert.strictEqual(threw, true)
+  assert.instanceOf(caught, ElizaError)
+  const err = caught as ElizaError
+  assert.strictEqual(err.code, "TRAJECTORY_SEMANTIC_STAGE_INVALID")
+  if (expectedField !== undefined) {
+    assert.strictEqual(err.context?.field, expectedField)
+  }
+  return err
+}
+
+function makeSparseArray(length: number, entries: ReadonlyArray<readonly [number, unknown]>): unknown[] {
+  const arr = new Array<unknown>(length)
+  for (const [index, value] of entries) {
+    arr[index] = value
+  }
+  return arr
+}
+
+function makeRevokedProxy<T extends object>(target: T): T {
+  const { proxy, revoke } = Proxy.revocable(target, {})
+  revoke()
+  return proxy
+}
+
+describe("trajectory-semantic-stage hardening", () => {
+  it("rejects sparse arrays and ignores Array.prototype pollution across stage lists and payload arrays", () => {
+    const stage1 = validSemanticStage({ stageId: "stage-1" })
+    const stage2 = validSemanticStage({ stageId: "stage-2" })
+    const sparseSemantic = makeSparseArray(3, [[0, stage1], [2, stage2]])
+    expectInvalidSemanticStage(() => parseTrajectorySemanticStagesOrThrow(sparseSemantic), "stage")
+
+    const hugeSparse = [stage1]
+    hugeSparse.length = 1_000_000
+    expectInvalidSemanticStage(() => parseTrajectorySemanticStagesOrThrow(hugeSparse), "stage")
+
+    const rec1 = validRecordedStage({ stageId: "rec-1" })
+    const rec2 = validRecordedStage({ stageId: "rec-2" })
+    const sparseRecorded = makeSparseArray(3, [[0, rec1], [2, rec2]]) as RecordedStage[]
+    expectInvalidSemanticStage(() => recordedStagesToSemanticStagesOrThrow(sparseRecorded), "stage")
+
+    const sparsePayloadStage = validSemanticStage({
+      payload: { model: makeSparseArray(3, [[0, 1], [2, 3]]) },
+    })
+    expectInvalidSemanticStage(() => parseTrajectorySemanticStageOrThrow(sparsePayloadStage), "payload")
+
+    let protoSetterHits = 0
+    Object.defineProperty(Array.prototype, "1", {
+      configurable: true,
+      enumerable: false,
+      writable: true,
+      value: validSemanticStage({ stageId: "forged-from-proto" }),
+    })
+    try {
+      expectInvalidSemanticStage(() => parseTrajectorySemanticStagesOrThrow(sparseSemantic), "stage")
+      expectInvalidSemanticStage(() => recordedStagesToSemanticStagesOrThrow(sparseRecorded), "stage")
+      expectInvalidSemanticStage(() => parseTrajectorySemanticStageOrThrow(sparsePayloadStage), "payload")
+    } finally {
+      delete (Array.prototype as unknown as Record<string, unknown>)["1"]
+    }
+
+    Object.defineProperty(Array.prototype, "5", {
+      configurable: true,
+      get() {
+        return undefined
+      },
+      set() {
+        protoSetterHits += 1
+      },
+    })
+    let denseParsed: ReturnType<typeof parseTrajectorySemanticStagesOrThrow>
+    try {
+      denseParsed = parseTrajectorySemanticStagesOrThrow([
+        validSemanticStage({ stageId: "dense-1", payload: { model: [0, 1, 2, 3, 4, 5] } }),
+      ])
+    } finally {
+      delete (Array.prototype as unknown as Record<string, unknown>)["5"]
+    }
+    assert.strictEqual(denseParsed?.length, 1)
+    assert.deepStrictEqual(denseParsed?.[0].payload, { model: [0, 1, 2, 3, 4, 5] })
+    assert.strictEqual(protoSetterHits, 0)
+  })
+
+  it("snapshots stage and payload properties once to block getter TOCTOU, shared mutation, and Object.prototype injection", () => {
+    let kindReads = 0
+    let parentReads = 0
+    let modelReads = 0
+    const mutableNested = { flag: true }
+    const stageWithGetters: Record<string, unknown> = {
+      schemaVersion: TRAJECTORY_SEMANTIC_STAGE_SCHEMA_VERSION,
+      stageId: "stage-toctou",
+      startedAt: 10,
+      endedAt: 15,
+      latencyMs: 5,
+      get kind() {
+        kindReads += 1
+        return kindReads <= 2 ? "planner" : "forged-kind"
+      },
+      get parentStageId() {
+        parentReads += 1
+        return parentReads === 1 ? "parent-ok" : "stage-toctou"
+      },
+      payload: {
+        get model() {
+          modelReads += 1
+          return modelReads === 1 ? { nested: mutableNested } : { bad: Number.NaN }
+        },
+      },
+    }
+
+    const parsed = parseTrajectorySemanticStageOrThrow(stageWithGetters)
+    assert.strictEqual(kindReads, 1)
+    assert.strictEqual(parentReads, 1)
+    assert.strictEqual(modelReads, 1)
+    assert.strictEqual(parsed.kind, "planner")
+    assert.strictEqual(parsed.parentStageId, "parent-ok")
+    assert.deepStrictEqual(parsed.payload, { model: { nested: { flag: true } } })
+
+    mutableNested.flag = false
+    assert.deepStrictEqual(parsed.payload, { model: { nested: { flag: true } } })
+
+    const protoPayload: Record<string, unknown> = {}
+    Object.defineProperty(protoPayload, "__proto__", {
+      configurable: true,
+      enumerable: true,
+      value: { polluted: true },
+      writable: true,
+    })
+    const parsedProto = parseTrajectorySemanticStageOrThrow(
+      validSemanticStage({ payload: { model: protoPayload } }),
+    )
+    const clonedModel = parsedProto.payload.model as Record<string, unknown>
+    assert.strictEqual(Object.getPrototypeOf(clonedModel), Object.prototype)
+    assert.strictEqual(Object.prototype.hasOwnProperty.call(clonedModel, "__proto__"), true)
+    assert.deepStrictEqual(
+      Object.getOwnPropertyDescriptor(clonedModel, "__proto__")?.value,
+      { polluted: true },
+    )
+
+    Object.defineProperty(Object.prototype, "parentStageId", {
+      configurable: true,
+      enumerable: false,
+      writable: true,
+      value: "injected-parent",
+    })
+    Object.defineProperty(Object.prototype, "iteration", {
+      configurable: true,
+      enumerable: false,
+      writable: true,
+      value: 7,
+    })
+    Object.defineProperty(Object.prototype, "toolSearch", {
+      configurable: true,
+      enumerable: false,
+      writable: true,
+      value: { injected: true },
+    })
+    let cleanParsed: ReturnType<typeof parseTrajectorySemanticStageOrThrow>
+    let cleanRecorded: ReturnType<typeof recordedStageToSemanticStageOrThrow>
+    try {
+      cleanParsed = parseTrajectorySemanticStageOrThrow(validSemanticStage())
+      cleanRecorded = recordedStageToSemanticStageOrThrow(validRecordedStage())
+    } finally {
+      delete (Object.prototype as unknown as Record<string, unknown>).parentStageId
+      delete (Object.prototype as unknown as Record<string, unknown>).iteration
+      delete (Object.prototype as unknown as Record<string, unknown>).toolSearch
+    }
+    assert.strictEqual(cleanParsed.parentStageId, undefined)
+    assert.strictEqual(cleanParsed.iteration, undefined)
+    assert.strictEqual(Object.prototype.hasOwnProperty.call(cleanParsed, "parentStageId"), false)
+    assert.strictEqual(cleanRecorded.parentStageId, undefined)
+    assert.strictEqual(cleanRecorded.iteration, undefined)
+    assert.strictEqual(Object.prototype.hasOwnProperty.call(cleanRecorded.payload, "toolSearch"), false)
+  })
+
+  it("snapshots RecordedStage fields once, rejects non-string falsy parentStageId, and wraps sanitizer failures as ElizaError", () => {
+    let modelReads = 0
+    let parentReads = 0
+    const recordedWithGetters = {
+      stageId: "rec-toctou",
+      kind: "planner",
+      startedAt: 10,
+      endedAt: 20,
+      latencyMs: 10,
+      get parentStageId() {
+        parentReads += 1
+        return parentReads === 1 ? "parent-1" : "rec-toctou"
+      },
+      get model() {
+        modelReads += 1
+        return modelReads === 1
+          ? { modelType: "small", response: "first" }
+          : { modelType: "small", response: "flipped" }
+      },
+    } as unknown as RecordedStage
+
+    const converted = recordedStageToSemanticStageOrThrow(recordedWithGetters)
+    assert.strictEqual(modelReads, 1)
+    assert.strictEqual(parentReads, 1)
+    assert.strictEqual(converted.parentStageId, "parent-1")
+    assert.deepStrictEqual(converted.payload, { model: { modelType: "small", response: "first" } })
+
+    const emptyParent = recordedStageToSemanticStageOrThrow(validRecordedStage({ parentStageId: "" }))
+    assert.strictEqual(emptyParent.parentStageId, undefined)
+    assert.strictEqual(Object.prototype.hasOwnProperty.call(emptyParent, "parentStageId"), false)
+
+    for (const badParent of [null, 0, false, Number.NaN, "   "]) {
+      expectInvalidSemanticStage(
+        () => recordedStageToSemanticStageOrThrow({
+          ...validRecordedStage(),
+          parentStageId: badParent as unknown as string,
+        }),
+        "parentStageId",
+      )
+    }
+
+    const revokedTrigger = makeRevokedProxy({})
+    const throwingModel = validRecordedStage({
+      model: {
+        modelType: "small",
+        get response(): string {
+          return String(Object.keys(revokedTrigger))
+        },
+      },
+    })
+    expectInvalidSemanticStage(() => recordedStageToSemanticStageOrThrow(throwingModel), "payload")
+
+    const revokedNestedStage = validRecordedStage({
+      model: { modelType: "small", response: "ok", tools: revokedTrigger },
+    })
+    expectInvalidSemanticStage(() => recordedStageToSemanticStageOrThrow(revokedNestedStage), "payload")
+  })
+
+  it("fails closed with typed ElizaError on revoked proxies, throwing proxy traps, and non-array recorded stage lists", () => {
+    const revokedObject = makeRevokedProxy({})
+    const revokedArray = makeRevokedProxy([] as unknown[])
+
+    expectInvalidSemanticStage(() => parseTrajectorySemanticStageOrThrow(revokedObject), "stage")
+    expectInvalidSemanticStage(
+      () => parseTrajectorySemanticStageOrThrow(validSemanticStage({ payload: revokedObject })),
+      "payload",
+    )
+    expectInvalidSemanticStage(
+      () => parseTrajectorySemanticStageOrThrow(validSemanticStage({ payload: { model: revokedObject } })),
+      "payload",
+    )
+    expectInvalidSemanticStage(() => parseTrajectorySemanticStagesOrThrow(revokedArray), "semanticStages")
+    expectInvalidSemanticStage(
+      () => recordedStageToSemanticStageOrThrow(revokedObject as unknown as RecordedStage),
+      "stage",
+    )
+    expectInvalidSemanticStage(
+      () => recordedStagesToSemanticStagesOrThrow(revokedArray as unknown as RecordedStage[]),
+      "stages",
+    )
+
+    const hostileKeysProxy = new Proxy(validSemanticStage(), {
+      ownKeys() {
+        return Object.keys(revokedObject)
+      },
+    })
+    expectInvalidSemanticStage(() => parseTrajectorySemanticStageOrThrow(hostileKeysProxy), "stage")
+
+    const hostileGetProxy = new Proxy(validSemanticStage(), {
+      get() {
+        return Object.keys(revokedObject)
+      },
+    })
+    expectInvalidSemanticStage(() => parseTrajectorySemanticStageOrThrow(hostileGetProxy), "stage")
+
+    for (const nonArray of [null, undefined, { length: 1 }, "stages"]) {
+      expectInvalidSemanticStage(
+        () => recordedStagesToSemanticStagesOrThrow(nonArray as unknown as RecordedStage[]),
+        "stages",
+      )
+    }
+  })
+
+  it("rejects negative zero, unsafe integers, extra array properties, and self-referential payloads while preserving valid round-trips", () => {
+    expectInvalidSemanticStage(
+      () => parseTrajectorySemanticStageOrThrow(validSemanticStage({ startedAt: -0, endedAt: 0, latencyMs: 0 })),
+      "startedAt",
+    )
+    expectInvalidSemanticStage(
+      () => parseTrajectorySemanticStageOrThrow(validSemanticStage({ startedAt: 0, endedAt: -0, latencyMs: 0 })),
+      "endedAt",
+    )
+    expectInvalidSemanticStage(
+      () => parseTrajectorySemanticStageOrThrow(validSemanticStage({ startedAt: 0, endedAt: 0, latencyMs: -0 })),
+      "latencyMs",
+    )
+    expectInvalidSemanticStage(
+      () => parseTrajectorySemanticStageOrThrow(validSemanticStage({ iteration: -0 })),
+      "iteration",
+    )
+    expectInvalidSemanticStage(
+      () => parseTrajectorySemanticStageOrThrow(validSemanticStage({ retryIdx: -0 })),
+      "retryIdx",
+    )
+    expectInvalidSemanticStage(
+      () => parseTrajectorySemanticStageOrThrow(validSemanticStage({ iteration: Number.MAX_SAFE_INTEGER + 1 })),
+      "iteration",
+    )
+    expectInvalidSemanticStage(
+      () => parseTrajectorySemanticStageOrThrow(validSemanticStage({ retryIdx: 1e20 })),
+      "retryIdx",
+    )
+
+    const taintedArray = Object.assign([1, 2], { extra: "smuggled" })
+    expectInvalidSemanticStage(
+      () => parseTrajectorySemanticStageOrThrow(validSemanticStage({ payload: { model: taintedArray } })),
+      "payload",
+    )
+
+    const selfPayload: Record<string, unknown> = {}
+    selfPayload.model = selfPayload
+    expectInvalidSemanticStage(
+      () => parseTrajectorySemanticStageOrThrow(validSemanticStage({ payload: selfPayload })),
+      "payload",
+    )
+
+    const selfStage = validSemanticStage()
+    selfStage.payload = { model: selfStage }
+    expectInvalidSemanticStage(() => parseTrajectorySemanticStageOrThrow(selfStage), "payload")
+
+    const shared = { tag: "shared", values: [1, 2] }
+    const valid = parseTrajectorySemanticStageOrThrow(
+      validSemanticStage({
+        stageId: "stage-valid",
+        iteration: 0,
+        retryIdx: 0,
+        startedAt: 10.5,
+        endedAt: 12.75,
+        latencyMs: 2.25,
+        payload: { model: shared, cache: shared },
+      }),
+    )
+    assert.strictEqual(valid.iteration, 0)
+    assert.strictEqual(valid.retryIdx, 0)
+    assert.strictEqual(valid.latencyMs, 2.25)
+    assert.notStrictEqual(valid.payload.model, valid.payload.cache)
+    assert.deepStrictEqual(valid.payload.model, shared)
+
+    assert.strictEqual(parseTrajectorySemanticStagesOrThrow(undefined), undefined)
+
+    const cyclic: Record<string, unknown> = { ok: true, count: 42n, badNum: Number.NaN }
+    cyclic.self = cyclic
+    const roundTripped = recordedStagesToSemanticStagesOrThrow([
+      validRecordedStage({
+        stageId: "s-a",
+        model: { modelType: "small", response: "r", providerOptions: cyclic },
+      }),
+      validRecordedStage({
+        stageId: "s-b",
+        parentStageId: "s-a",
+        startedAt: 0,
+        endedAt: 0,
+        latencyMs: 0,
+      }),
+    ])
+    assert.strictEqual(roundTripped.length, 2)
+    assert.deepStrictEqual(
+      (roundTripped[0].payload.model as Record<string, unknown>).providerOptions,
+      { ok: true, count: "42", badNum: null, self: "[Circular]" },
+    )
+    assert.strictEqual(roundTripped[1].parentStageId, "s-a")
+
+    expectInvalidSemanticStage(
+      () => recordedStagesToSemanticStagesOrThrow([
+        validRecordedStage({ stageId: "dup" }),
+        validRecordedStage({ stageId: "dup" }),
+      ]),
+      "stageId.duplicate",
+    )
+  })
+})

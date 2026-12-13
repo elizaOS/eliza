@@ -2,9 +2,8 @@
 import { thrown } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
 import type { RecordedStage } from "../runtime/trajectory-recorder.vibe"
-import { mapPresent } from "../types/content-manifest.vibe"
 import type { JsonValue } from "../types/primitives.vibe"
-import { asRecord } from "../utils/type-guards.vibe"
+import { asRecord, defineOwnValue } from "../utils/type-guards.vibe"
 import { sanitizeTrajectoryJsonObject } from "./trajectory-json.vibe"
 
 export const RECORDED_STAGE_KINDS = [
@@ -61,6 +60,17 @@ export interface TrajectorySemanticStageRecord {
   payload: Record<string, JsonValue>
 }
 
+type JsonCloneTask =
+  | {
+    readonly kind: "visit"
+    readonly value: unknown
+    readonly assign: (cloned: JsonValue) => void
+  }
+  | {
+    readonly kind: "leave"
+    readonly object: object
+  }
+
 function invalidSemanticStage(field: string, value?: unknown): ElizaError {
   return new ElizaError("Trajectory semantic stage is invalid", {
     code: "TRAJECTORY_SEMANTIC_STAGE_INVALID",
@@ -73,11 +83,102 @@ function invalidSemanticStage(field: string, value?: unknown): ElizaError {
   })
 }
 
-function hasOnlyKeys(
+function pushOwn<T>(list: T[], value: T): void {
+  defineOwnValue(list, list.length, value)
+}
+
+function safeAsRecord(value: unknown): Record<string, unknown> | null {
+  try {
+    return asRecord(value)
+  } catch {
+    return null
+  }
+}
+
+function safeArrayLength(value: unknown): number | null {
+  try {
+    if (!Array.isArray(value)) return null
+    const length = value.length
+    return typeof length === "number" && Number.isSafeInteger(length) && length >= 0
+      ? length
+      : null
+  } catch {
+    return null
+  }
+}
+
+function readOwnElement(
+  values: readonly unknown[],
+  index: number,
+): { readonly ok: true; readonly value: unknown } | { readonly ok: false } {
+  try {
+    if (!Object.prototype.hasOwnProperty.call(values, index)) {
+      return { ok: false }
+    }
+    return { ok: true, value: values[index] }
+  } catch {
+    return { ok: false }
+  }
+}
+
+function safeSanitizeTrajectoryJsonObject(
+  value: Record<string, unknown>,
+): Record<string, JsonValue> | undefined {
+  try {
+    return sanitizeTrajectoryJsonObject(value)
+  } catch {
+    return undefined
+  }
+}
+
+function readOwnProperty(
+  record: Record<string, unknown>,
+  key: string,
+): { readonly ok: true; readonly value: unknown } | { readonly ok: false } {
+  let hasOwn: boolean
+  try {
+    hasOwn = Object.prototype.hasOwnProperty.call(record, key)
+  } catch {
+    return { ok: false }
+  }
+  if (!hasOwn) return { ok: true, value: undefined }
+  try {
+    return { ok: true, value: record[key] }
+  } catch {
+    return { ok: false }
+  }
+}
+
+function snapshotAllowedRecord(
   record: Record<string, unknown>,
   allowed: ReadonlySet<string>,
-): boolean {
-  return Object.keys(record).every((key) => allowed.has(key))
+):
+  | { readonly ok: true; readonly fields: Map<string, unknown> }
+  | { readonly ok: false; readonly reason: "keys" | "read" } {
+  let keys: string[]
+  try {
+    keys = Object.keys(record)
+  } catch {
+    return { ok: false, reason: "read" }
+  }
+  const fields = new Map<string, unknown>()
+  for (let index = 0; index < keys.length; index++) {
+    const key = keys[index]
+    if (!allowed.has(key)) {
+      return { ok: false, reason: "keys" }
+    }
+    if (fields.has(key)) {
+      return { ok: false, reason: "read" }
+    }
+    let entryValue: unknown
+    try {
+      entryValue = record[key]
+    } catch {
+      return { ok: false, reason: "read" }
+    }
+    fields.set(key, entryValue)
+  }
+  return { ok: true, fields }
 }
 
 effect function requiredStageId(value: unknown, field: string): string!ElizaError {
@@ -93,106 +194,189 @@ effect function requiredStageId(value: unknown, field: string): string!ElizaErro
 }
 
 effect function requiredFiniteNumber(
-  record: Record<string, unknown>,
+  value: unknown,
   field: "startedAt" | "endedAt" | "latencyMs",
 ): number!ElizaError {
-  const value = record[field]
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+  if (
+    typeof value !== "number"
+    || !Number.isFinite(value)
+    || value < 0
+    || Object.is(value, -0)
+  ) {
     throw invalidSemanticStage(field, value)
   }
   return value
 }
 
 effect function optionalNonNegativeInteger(
-  record: Record<string, unknown>,
+  value: unknown,
   field: "iteration" | "retryIdx",
 ): (number | undefined)!ElizaError {
-  const value = record[field]
   if (value === undefined) return undefined
-  if (!Number.isInteger(value) || (value as number) < 0) {
+  if (
+    typeof value !== "number"
+    || !Number.isSafeInteger(value)
+    || value < 0
+    || Object.is(value, -0)
+  ) {
     throw invalidSemanticStage(field, value)
   }
-  return value as number
+  return value
 }
 
-function isJsonValue(
-  value: unknown,
-  state: {
-    seen: WeakSet<object>
-  },
-): value is JsonValue {
-  const pending: Array<{ value: unknown } | { leave: object }> = [{ value }]
-  for (let frame = pending.pop(); frame; frame = pending.pop()) {
-    if ("leave" in frame) {
-      state.seen.delete(frame.leave)
+function clonePlainJsonValue(
+  rootValue: unknown,
+  rootAncestors: readonly object[],
+): { readonly ok: true; readonly value: JsonValue } | { readonly ok: false } {
+  const seen = new WeakSet<object>()
+  for (let index = 0; index < rootAncestors.length; index++) {
+    seen.add(rootAncestors[index])
+  }
+  let rootResult: JsonValue = null
+  const pending: JsonCloneTask[] = []
+  pushOwn(pending, {
+    kind: "visit",
+    value: rootValue,
+    assign: (cloned) => {
+      rootResult = cloned
+    },
+  })
+  for (let task = pending.pop(); task; task = pending.pop()) {
+    if (task.kind === "leave") {
+      seen.delete(task.object)
       continue
     }
-    const current = frame.value
+    const current = task.value
     if (
       current === null
       || typeof current === "boolean"
       || typeof current === "string"
     ) {
+      task.assign(current)
       continue
     }
     if (typeof current === "number") {
-      if (!Number.isFinite(current)) return false
+      if (!Number.isFinite(current)) return { ok: false }
+      task.assign(current)
       continue
     }
-    if (typeof current !== "object" || state.seen.has(current)) return false
-    state.seen.add(current)
+    if (typeof current !== "object" || seen.has(current)) return { ok: false }
 
-    pending.push({ leave: current })
-    if (Array.isArray(current)) {
-      for (let index = current.length - 1; index >= 0; index--) {
-        if (index in current) pending.push({ value: current[index] })
+    const arrayLength = safeArrayLength(current)
+    if (arrayLength !== null) {
+      let arrayKeys: string[]
+      try {
+        arrayKeys = Object.keys(current)
+      } catch {
+        return { ok: false }
+      }
+      if (arrayKeys.length !== arrayLength) return { ok: false }
+      const items: unknown[] = []
+      for (let index = 0; index < arrayLength; index++) {
+        const element = readOwnElement(current as readonly unknown[], index)
+        if (!element.ok) return { ok: false }
+        defineOwnValue(items, index, element.value)
+      }
+      const out: JsonValue[] = []
+      task.assign(out)
+      seen.add(current)
+      pushOwn(pending, { kind: "leave", object: current })
+      for (let index = arrayLength - 1; index >= 0; index--) {
+        const slot = index
+        pushOwn(pending, {
+          kind: "visit",
+          value: items[slot],
+          assign: (cloned) => {
+            defineOwnValue(out, slot, cloned)
+          },
+        })
       }
       continue
     }
-    const prototype = Object.getPrototypeOf(current)
-    if (prototype !== Object.prototype && prototype !== null) return false
-    const record = asRecord(current)
-    if (!record) return false
-    const values = Object.values(record)
-    for (let index = values.length - 1; index >= 0; index--) {
-      pending.push({ value: values[index] })
+
+    const record = safeAsRecord(current)
+    if (!record) return { ok: false }
+    let keys: string[]
+    try {
+      keys = Object.keys(record)
+    } catch {
+      return { ok: false }
+    }
+    const values: unknown[] = []
+    for (let index = 0; index < keys.length; index++) {
+      let entryValue: unknown
+      try {
+        entryValue = record[keys[index]]
+      } catch {
+        return { ok: false }
+      }
+      defineOwnValue(values, index, entryValue)
+    }
+    const out: Record<string, JsonValue> = {}
+    task.assign(out)
+    seen.add(current)
+    pushOwn(pending, { kind: "leave", object: current })
+    for (let index = keys.length - 1; index >= 0; index--) {
+      const key = keys[index]
+      pushOwn(pending, {
+        kind: "visit",
+        value: values[index],
+        assign: (cloned) => {
+          defineOwnValue(out, key, cloned)
+        },
+      })
     }
   }
-  return true
-}
-
-function createSemanticStageValidationState(): {
-  seen: WeakSet<object>
-} {
-  return {
-    seen: new WeakSet(),
-  }
+  return { ok: true, value: rootResult }
 }
 
 effect function recordedStageToSemanticStage(
   stage: RecordedStage,
 ): TrajectorySemanticStageRecord!ElizaError {
-  const payload = sanitizeTrajectoryJsonObject({
-    ...(stage.model ? { model: stage.model } : {}),
-    ...(stage.tool ? { tool: stage.tool } : {}),
-    ...(stage.toolSearch ? { toolSearch: stage.toolSearch } : {}),
-    ...(stage.evaluation ? { evaluation: stage.evaluation } : {}),
-    ...(stage.cache ? { cache: stage.cache } : {}),
-    ...(stage.factsAndRelationships
-      ? { factsAndRelationships: stage.factsAndRelationships }
-      : {}),
-  })
+  const record = safeAsRecord(stage)
+  if (!record) throw invalidSemanticStage("stage")
+  const rawPayload: Record<string, unknown> = {}
+  for (const key of SEMANTIC_STAGE_PAYLOAD_KEYS) {
+    const entry = readOwnProperty(record, key)
+    if (!entry.ok) throw invalidSemanticStage("payload")
+    if (entry.value) defineOwnValue(rawPayload, key, entry.value)
+  }
+  const payload = safeSanitizeTrajectoryJsonObject(rawPayload)
   if (!payload) throw invalidSemanticStage("payload")
+
+  const stageId = readOwnProperty(record, "stageId")
+  const kind = readOwnProperty(record, "kind")
+  const iteration = readOwnProperty(record, "iteration")
+  const retryIdx = readOwnProperty(record, "retryIdx")
+  const parentStageId = readOwnProperty(record, "parentStageId")
+  const startedAt = readOwnProperty(record, "startedAt")
+  const endedAt = readOwnProperty(record, "endedAt")
+  const latencyMs = readOwnProperty(record, "latencyMs")
+  if (
+    !stageId.ok
+    || !kind.ok
+    || !iteration.ok
+    || !retryIdx.ok
+    || !parentStageId.ok
+    || !startedAt.ok
+    || !endedAt.ok
+    || !latencyMs.ok
+  ) {
+    throw invalidSemanticStage("stage")
+  }
+
   return try parseTrajectorySemanticStage({
     schemaVersion: TRAJECTORY_SEMANTIC_STAGE_SCHEMA_VERSION,
-    stageId: stage.stageId,
-    kind: stage.kind,
-    ...(stage.iteration !== undefined ? { iteration: stage.iteration } : {}),
-    ...(stage.retryIdx !== undefined ? { retryIdx: stage.retryIdx } : {}),
-    ...(stage.parentStageId ? { parentStageId: stage.parentStageId } : {}),
-    startedAt: stage.startedAt,
-    endedAt: stage.endedAt,
-    latencyMs: stage.latencyMs,
+    stageId: stageId.value,
+    kind: kind.value,
+    ...(iteration.value !== undefined ? { iteration: iteration.value } : {}),
+    ...(retryIdx.value !== undefined ? { retryIdx: retryIdx.value } : {}),
+    ...(parentStageId.value !== undefined && parentStageId.value !== ""
+      ? { parentStageId: parentStageId.value }
+      : {}),
+    startedAt: startedAt.value,
+    endedAt: endedAt.value,
+    latencyMs: latencyMs.value,
     payload,
   })
 }
@@ -201,102 +385,104 @@ export const recordedStageToSemanticStageOrThrow = thrown(recordedStageToSemanti
 effect function recordedStagesToSemanticStages(
   stages: readonly RecordedStage[],
 ): TrajectorySemanticStageRecord[]!ElizaError {
-  const converted = try mapPresent(stages, recordedStageToSemanticStage)
-  try assertUniqueStageIds(converted)
-  return converted
-}
-export const recordedStagesToSemanticStagesOrThrow = thrown(recordedStagesToSemanticStages)
-
-effect function assertUniqueStageIds(
-  stages: readonly TrajectorySemanticStageRecord[],
-): void!ElizaError {
+  const length = safeArrayLength(stages)
+  if (length === null) throw invalidSemanticStage("stages")
   const stageIds = new Set<string>()
-  for (const stage of stages) {
+  const converted: TrajectorySemanticStageRecord[] = []
+  for (let index = 0; index < length; index++) {
+    const rawStage = readOwnElement(stages, index)
+    if (!rawStage.ok) throw invalidSemanticStage("stage")
+    const stage = try recordedStageToSemanticStage(rawStage.value as RecordedStage)
     if (stageIds.has(stage.stageId)) {
       throw invalidSemanticStage("stageId.duplicate", stage.stageId)
     }
     stageIds.add(stage.stageId)
+    defineOwnValue(converted, index, stage)
   }
+  return converted
 }
+export const recordedStagesToSemanticStagesOrThrow = thrown(recordedStagesToSemanticStages)
 
 effect function parseTrajectorySemanticStage(
   value: unknown,
 ): TrajectorySemanticStageRecord!ElizaError {
-  return try parseTrajectorySemanticStageWithState(
-    value,
-    createSemanticStageValidationState(),
-  )
-}
-export const parseTrajectorySemanticStageOrThrow = thrown(parseTrajectorySemanticStage)
-
-effect function parseTrajectorySemanticStageWithState(
-  value: unknown,
-  validationState: ReturnType<typeof createSemanticStageValidationState>,
-): TrajectorySemanticStageRecord!ElizaError {
-  const record = asRecord(value)
+  const record = safeAsRecord(value)
   if (!record) throw invalidSemanticStage("stage")
-  if (!hasOnlyKeys(record, SEMANTIC_STAGE_KEYS)) {
-    throw invalidSemanticStage("stage.keys")
+  const snapshot = snapshotAllowedRecord(record, SEMANTIC_STAGE_KEYS)
+  if (!snapshot.ok) {
+    throw invalidSemanticStage(snapshot.reason === "keys" ? "stage.keys" : "stage")
   }
-  if (record.schemaVersion !== TRAJECTORY_SEMANTIC_STAGE_SCHEMA_VERSION) {
-    throw invalidSemanticStage("schemaVersion", record.schemaVersion)
+  const fields = snapshot.fields
+  const schemaVersion = fields.get("schemaVersion")
+  if (schemaVersion !== TRAJECTORY_SEMANTIC_STAGE_SCHEMA_VERSION) {
+    throw invalidSemanticStage("schemaVersion", schemaVersion)
   }
-  const stageId = try requiredStageId(record.stageId, "stageId")
+  const stageId = try requiredStageId(fields.get("stageId"), "stageId")
+  const rawKind = fields.get("kind")
   if (
-    typeof record.kind !== "string"
-    || !RECORDED_STAGE_KIND_SET.has(record.kind)
+    typeof rawKind !== "string"
+    || !RECORDED_STAGE_KIND_SET.has(rawKind)
   ) {
-    throw invalidSemanticStage("kind", record.kind)
+    throw invalidSemanticStage("kind", rawKind)
   }
-  const startedAt = try requiredFiniteNumber(record, "startedAt")
-  const endedAt = try requiredFiniteNumber(record, "endedAt")
-  const latencyMs = try requiredFiniteNumber(record, "latencyMs")
+  const kind = rawKind as RecordedStageKind
+  const startedAt = try requiredFiniteNumber(fields.get("startedAt"), "startedAt")
+  const endedAt = try requiredFiniteNumber(fields.get("endedAt"), "endedAt")
+  const latencyMs = try requiredFiniteNumber(fields.get("latencyMs"), "latencyMs")
   if (endedAt < startedAt) throw invalidSemanticStage("endedAt", endedAt)
   if (latencyMs !== endedAt - startedAt) {
     throw invalidSemanticStage("latencyMs", latencyMs)
   }
-  const iteration = try optionalNonNegativeInteger(record, "iteration")
-  const retryIdx = try optionalNonNegativeInteger(record, "retryIdx")
-  const parentStageId = record.parentStageId === undefined
+  const iteration = try optionalNonNegativeInteger(fields.get("iteration"), "iteration")
+  const retryIdx = try optionalNonNegativeInteger(fields.get("retryIdx"), "retryIdx")
+  const rawParentStageId = fields.get("parentStageId")
+  const parentStageId = rawParentStageId === undefined
     ? undefined
-    : try requiredStageId(record.parentStageId, "parentStageId")
+    : try requiredStageId(rawParentStageId, "parentStageId")
   if (parentStageId === stageId) throw invalidSemanticStage("parentStageId")
-  const payload = asRecord(record.payload)
-  if (
-    !payload
-    || !hasOnlyKeys(payload, SEMANTIC_STAGE_PAYLOAD_KEYS)
-    || !isJsonValue(payload, validationState)
-  ) {
-    throw invalidSemanticStage("payload")
+
+  const payloadRecord = safeAsRecord(fields.get("payload"))
+  if (!payloadRecord) throw invalidSemanticStage("payload")
+  const payloadSnapshot = snapshotAllowedRecord(payloadRecord, SEMANTIC_STAGE_PAYLOAD_KEYS)
+  if (!payloadSnapshot.ok) throw invalidSemanticStage("payload")
+  const clonedPayload: Record<string, JsonValue> = {}
+  const rootAncestors = [record, payloadRecord]
+  for (const [key, entryValue] of payloadSnapshot.fields) {
+    const cloned = clonePlainJsonValue(entryValue, rootAncestors)
+    if (!cloned.ok) throw invalidSemanticStage("payload")
+    defineOwnValue(clonedPayload, key, cloned.value)
   }
+
   return {
     schemaVersion: TRAJECTORY_SEMANTIC_STAGE_SCHEMA_VERSION,
     stageId,
-    kind: record.kind as RecordedStageKind,
+    kind,
     ...(iteration !== undefined ? { iteration } : {}),
     ...(retryIdx !== undefined ? { retryIdx } : {}),
     ...(parentStageId !== undefined ? { parentStageId } : {}),
     startedAt,
     endedAt,
     latencyMs,
-    payload: payload as Record<string, JsonValue>,
+    payload: clonedPayload,
   }
 }
+export const parseTrajectorySemanticStageOrThrow = thrown(parseTrajectorySemanticStage)
 
 effect function parseTrajectorySemanticStages(
   value: unknown,
 ): (TrajectorySemanticStageRecord[] | undefined)!ElizaError {
   if (value === undefined) return undefined
-  if (!Array.isArray(value)) throw invalidSemanticStage("semanticStages")
-  const validationState = createSemanticStageValidationState()
+  const length = safeArrayLength(value)
+  if (length === null) throw invalidSemanticStage("semanticStages")
   const stageIds = new Set<string>()
-  const parsed: TrajectorySemanticStageRecord[] = new Array(value.length)
-  for (let index = 0; index < parsed.length; index++) {
-    if (!(index in value)) continue
-    const stage = try parseTrajectorySemanticStageWithState(value[index], validationState)
+  const parsed: TrajectorySemanticStageRecord[] = []
+  for (let index = 0; index < length; index++) {
+    const rawStage = readOwnElement(value as readonly unknown[], index)
+    if (!rawStage.ok) throw invalidSemanticStage("stage")
+    const stage = try parseTrajectorySemanticStage(rawStage.value)
     if (stageIds.has(stage.stageId)) throw invalidSemanticStage("stageId.duplicate", stage.stageId)
     stageIds.add(stage.stageId)
-    parsed[index] = stage
+    defineOwnValue(parsed, index, stage)
   }
   return parsed
 }
