@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeCaptionText } from "../src/index.vibe"
+
+it.effect("caption speaker markers stay out of the spoken text", effect () => {
+  const text = normalizeCaptionText("WEBVTT\n\n00:00:01.000 --> 00:00:03.000\n>> Hello there\n\n00:00:04.000 --> 00:00:06.000\n>> General Kenobi")
+  try Effect.try(() => assert.strictEqual(text, "Hello there General Kenobi"))
+})
