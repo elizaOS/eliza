@@ -159,6 +159,7 @@ export const SENSITIVE_TEXT_PATTERNS: readonly string[] = [
   String.raw`(?<![0-9A-Fa-f]{4}-)\b(\d{6,}:[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])`,
   String.raw`/(1\/\/[A-Za-z0-9_\-]{10,})/g`,
   String.raw`/\b(ya29\.[A-Za-z0-9_\-.]{10,})/g`,
+  String.raw`https://(?:canary\.|ptb\.)?discord(?:app)?\.com/api/(?:v\d+/)?webhooks/\d{17,20}/([A-Za-z0-9_-]{40,})`,
 ]
 
 export function compileSensitiveTextPattern(raw: string): RegExp | null {
