@@ -1,0 +1,14 @@
+// spec/agent/conversation/replyStream.md, "Every stream that is not dropped ends with exactly one done or error frame, after which nothing is written"
+import { assert, it } from "@effect/vitest"
+import { ReplyWire, type ReplyFrame } from "../src/conversation/stream.vibe"
+
+it.effect("a ready frame naming one action twice or none is not announced (spec/agent/conversation/replyStream.md, 'Every stream that is not dropped ends with exactly one done or error frame, after which nothing is written')", () =>
+  effect {
+    const frames: ReplyFrame[] = []
+    const wire = new ReplyWire({ write: (frame) => { frames.push(frame) }, abortTurn: () => {} })
+    assert.strictEqual(wire.admit({ tag: "Owner", turn: 1 } as never), true)
+    assert.strictEqual(wire.ready("Hi.", [{ action: "A", data: 1 }, { action: "A", data: 2 }]), false)
+    assert.strictEqual(wire.ready("Hi.", [{ action: " ", data: 1 }]), false)
+    assert.strictEqual(wire.ready("Hi.", [{ action: "A", data: 1 }]), true)
+    assert.deepStrictEqual(frames.map((frame) => frame.type), ["reply_ready"])
+  })
