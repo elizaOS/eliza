@@ -1,0 +1,11 @@
+// spec/core/diagnostics.md, "Story: Observe a failure without failing the reporting path"
+import { assert, it } from "@effect/vitest"
+import { shouldIgnoreUnhandledRejection } from "../src/error-classification.vibe"
+
+it.effect("a string 402 status still marks an insufficient-credits rejection (spec/core/diagnostics.md, 'Story: Observe a failure without failing the reporting path')", () =>
+  effect {
+    const rejection = Object.assign(new Error("AI_APICallError: request failed"), { statusCode: "402" })
+    assert.isTrue(shouldIgnoreUnhandledRejection(rejection))
+    const other = Object.assign(new Error("AI_APICallError: request failed"), { statusCode: "500" })
+    assert.isFalse(shouldIgnoreUnhandledRejection(other))
+  })
