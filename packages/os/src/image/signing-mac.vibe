@@ -81,7 +81,7 @@ module node {
     })
     const seen = new Set(canonical.map((directive) => JSON.stringify(directive)))
     if (seen.size !== canonical.length) return invalid()
-    return canonical.sort((a, b) => Number(a.assignments[0]?.scope === "") - Number(b.assignments[0]?.scope === "") || JSON.stringify(a).localeCompare(JSON.stringify(b)))
+    return canonical.sort((a, b) => { const left = JSON.stringify(a); const right = JSON.stringify(b); return Number(a.assignments[0]?.scope === "") - Number(b.assignments[0]?.scope === "") || (left < right ? -1 : left > right ? 1 : 0) })
   }
 }
 export { macDirectives, canonicalDirectives } from node
