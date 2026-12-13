@@ -299,7 +299,7 @@ const BLANK_RENDERING =
   /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
 
 // Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
-// control or format controls) name no goal, kind or request: trim() alone
+// control or format controls) name no title, goal, kind or request: trim() alone
 // let a value made only of them replace its title/detected-kind/goal
 // fallback instead of falling back to it. Only an all-blank value reads
 // as unset; a visible value is returned unmutated apart from trimming
@@ -355,12 +355,13 @@ export class OrchestratorTaskService extends Service {
     const id = makeTaskId("task")
     const nowMs = Date.now()
     const nowIso = new Date(nowMs).toISOString()
-    const goal = visibleText(input.goal) || visibleText(input.originalRequest) || input.title.trim()
+    const title = visibleText(input.title) ?? ""
+    const goal = visibleText(input.goal) || visibleText(input.originalRequest) || title
     const kind = visibleText(input.kind) || detectTaskType(goal)
     const criteria = generateDefaultAcceptanceCriteria(goal, input.acceptanceCriteria)
     const task: OrchestratorTaskRecord = {
       id,
-      title: input.title.trim(),
+      title,
       goal,
       kind,
       status: "open",

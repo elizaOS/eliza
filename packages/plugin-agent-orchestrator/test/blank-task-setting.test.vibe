@@ -6,6 +6,7 @@ it.effect('a blank-rendering task goal, kind or request reads as unset (spec/age
   const service = new OrchestratorTaskService(undefined)
   const doc = service.createTask({ title: " Ship it ", goal: "\u200b", kind: "\u1160", originalRequest: "\u2800" })
   const kept = service.createTask({ title: "Other", goal: " Real goal ", kind: " coding ", originalRequest: " Asked " })
+  const blankTitle = service.createTask({ title: "\u200b", goal: "\u200b", originalRequest: "\u2800" })
   try Effect.try(() => {
     assert.strictEqual(doc.task.title, "Ship it")
     assert.strictEqual(doc.task.goal, "Ship it")
@@ -14,5 +15,8 @@ it.effect('a blank-rendering task goal, kind or request reads as unset (spec/age
     assert.strictEqual(kept.task.goal, "Real goal")
     assert.strictEqual(kept.task.kind, "coding")
     assert.strictEqual(kept.task.originalRequest, "Asked")
+    assert.strictEqual(blankTitle.task.title, "")
+    assert.strictEqual(blankTitle.task.goal, "")
+    assert.strictEqual(blankTitle.task.originalRequest, "")
   })
 })
