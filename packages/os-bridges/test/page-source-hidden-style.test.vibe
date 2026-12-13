@@ -1,0 +1,13 @@
+// spec/os/browser/tabHost/reading.md, "A sensitive page refuses Ask and an unavailable isolated world opens an empty review"
+import { assert, it } from "@effect/vitest"
+import { pageSourceText } from "../src/bridges/page-source.vibe"
+
+it.effect("a node hidden in capitals or by collapse leaves the source (spec/os/browser/tabHost/reading.md, 'A sensitive page refuses Ask and an unavailable isolated world opens an empty review')", () =>
+  effect {
+    const text = (value: string) => ({ nodeType: 3, nodeValue: value, textContent: value, childNodes: [] })
+    const hidden = (style: Record<string, string>, value: string) => ({ nodeType: 1, tagName: "DIV", textContent: value, style, childNodes: [text(value)], remove() { this.childNodes = [] } })
+    const nodes = [hidden({ display: " NONE " }, "secret one"), hidden({ visibility: "Collapse" }, "secret two")]
+    const root = { nodeType: 1, tagName: "DIV", textContent: "", childNodes: [...nodes, text("shown")], querySelector: () => null, querySelectorAll: (selector: string) => selector === "[style]" ? nodes : [] }
+    assert.strictEqual(pageSourceText(root as never)?.includes("shown"), true)
+    assert.strictEqual(pageSourceText(root as never)?.includes("secret"), false)
+  })
