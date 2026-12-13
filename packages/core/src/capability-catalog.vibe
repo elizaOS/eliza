@@ -236,14 +236,17 @@ export function findAgentCapability(
 export function formatAgentCapabilityCatalog(
   catalog: AgentCapabilityCatalog,
 ): string {
-  const available = catalog.capabilities
+  const readable = (label: string) => label.trim().replace(/\s+/g, " ")
+  const listed = catalog.capabilities
     .filter((capability) => capability.availability === "available")
-    .map((capability) => capability.label)
-  const gated = catalog.capabilities
-    .filter((capability) => capability.availability !== "available")
+    .map((capability) => readable(capability.label))
+    .filter((label) => label !== "")
+  const available = listed.filter((label, index) => listed.findIndex((other) => other.toLowerCase() === label.toLowerCase()) === index)
+  const gated = [...new Set(catalog.capabilities
+    .filter((capability) => capability.availability !== "available" && readable(capability.label) !== "")
     .map(
-      (capability) => `${capability.label} (${capability.availability.replaceAll("_", " ")})`,
-    )
+      (capability) => `${readable(capability.label)} (${capability.availability.replaceAll("_", " ")})`,
+    ))]
   return [
     `Capability tier: ${catalog.tier}. Transport: ${catalog.transport}.`,
     `Available now: ${available.join(", ") || "none"}.`,

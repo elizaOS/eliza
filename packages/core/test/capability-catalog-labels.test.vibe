@@ -1,0 +1,9 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { formatAgentCapabilityCatalog } from "../src/capability-catalog.vibe"
+
+it.effect("blank and repeated capability labels are listed once or not at all (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    const text = formatAgentCapabilityCatalog({ tier: "shared", transport: "cloud", capabilities: [{ id: "calendar", label: "Calendar", availability: "available" }, { id: "notes", label: " calendar ", availability: "available" }, { id: "shell", label: "  ", availability: "available" }] } as never)
+    assert.strictEqual(text.includes("Available now: Calendar."), true)
+  })
