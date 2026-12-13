@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { SwabbleLeaseRefused, setWakeAudioDevice, type WakeLease } from "../src/index.vibe"
+
+it.effect("rotating a padded lease onto itself is refused, a new lease rotates", effect () => {
+  const lease: WakeLease = { leaseId: " listener-1 ", enabled: true, microphoneGranted: true, ownerEnabled: true }
+  const switched: string[] = []
+  const port = { setAudioDevice: async ({ deviceId }: { deviceId: string }) => { switched.push(deviceId) } }
+  const refused = setWakeAudioDevice(lease, "mic-2", "listener-1", port as never) catch (error) =>
+    error instanceof SwabbleLeaseRefused ? "refused" : "unexpected"
+  const rotated = try setWakeAudioDevice(lease, "mic-2", " listener-2 ", port as never)
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(rotated.leaseId, "listener-2")
+    assert.deepStrictEqual(switched, ["mic-2"])
+  })
+})
