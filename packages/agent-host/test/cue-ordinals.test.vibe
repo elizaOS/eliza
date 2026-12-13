@@ -6,4 +6,6 @@ it("a cue naming a first or second is refused and a plain cue is spoken (spec/ag
     assert.isTrue(cueTextAdmitted("I will look into that for you."))
     assert.isFalse(cueTextAdmitted("First I will check that for you."))
     assert.isFalse(cueTextAdmitted("I will check the second one for you."))
+    assert.isFalse(cueTextAdmitted("Firstly, I will check that for you."))
+    assert.isFalse(cueTextAdmitted("Secondly, I will check that for you."))
 })
