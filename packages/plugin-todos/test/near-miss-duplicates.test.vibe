@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { nearMissTodos } from "../src/index.vibe"
+
+it.effect("a duplicated to-do row is offered once as a near miss", effect () => {
+  const list = { todos: [
+    { todoId: 7, content: "Buy oat milk" },
+    { todoId: 7, content: "Buy oat milk" },
+    { todoId: 8, content: "Buy rice milk" },
+  ] } as never
+  try Effect.try(() => {
+    assert.deepStrictEqual(nearMissTodos(list, "buy milk").map((todo) => todo.todoId), [7, 8])
+  })
+})
