@@ -59,6 +59,6 @@ export function normalizeCharacterLanguage(input: unknown): CharacterLanguage {
   if (primary === "zh" && subtags.some((subtag) => subtag === "hant" || subtag === "tw" || subtag === "hk" || subtag === "mo")) {
     return DEFAULT_CHARACTER_LANGUAGE
   }
-  if (primary === "pt" && subtags.includes("pt")) return DEFAULT_CHARACTER_LANGUAGE
+  if (primary === "pt" && subtags.slice(1).includes("pt")) return DEFAULT_CHARACTER_LANGUAGE
   return LANGUAGE_BY_PRIMARY_SUBTAG.get(primary) ?? DEFAULT_CHARACTER_LANGUAGE
 }
