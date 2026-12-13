@@ -92,7 +92,7 @@ export function parseFrontmatterDocument(
     return { kind: "invalid", code: "nul-byte", body, raw }
   }
   const maxDepth = options.maxDepth ?? DEFAULT_FRONTMATTER_MAX_DEPTH
-  if (!Number.isInteger(maxDepth) || maxDepth < 1) {
+  if (!Number.isSafeInteger(maxDepth) || maxDepth < 1 || maxDepth > DEFAULT_FRONTMATTER_MAX_DEPTH) {
     return { kind: "invalid", code: "nest-bound", body, raw }
   }
   let parsed: unknown

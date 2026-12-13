@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseFrontmatterDocument } from "../src/markdown/frontmatter.vibe"
+
+it.effect("a nest bound past the declared maximum is refused (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(parseFrontmatterDocument("---\ntitle: Hi\n---\nBody").kind, "parsed")
+    assert.strictEqual(parseFrontmatterDocument("---\ntitle: Hi\n---\nBody", { maxDepth: 1000 }).kind, "invalid")
+    assert.strictEqual(parseFrontmatterDocument("---\ntitle: Hi\n---\nBody", { maxDepth: Number.POSITIVE_INFINITY }).kind, "invalid")
+  })
