@@ -1,0 +1,14 @@
+// spec/os/image/signing.md, "A signed release's SELinux mac_permissions trust exactly the release certificates that signed its packages"
+import { assert, it } from "@effect/vitest"
+import { canonicalDirectives } from "../src/image/signing-mac.vibe"
+
+it("a duplicated directive, an empty selector list and a repeated scope are refused, and order is signer-independent (spec/os/image/signing.md, 'A signed release's SELinux mac_permissions trust exactly the release certificates that signed its packages')", () => {
+    const a = "a".repeat(64)
+    const b = "b".repeat(64)
+    const one = { selectors: [b, a], assignments: [{ scope: "com.example", seinfo: "platform" }, { scope: "", seinfo: "default" }] }
+    const two = { selectors: [a], assignments: [{ scope: "com.other", seinfo: "platform" }] }
+    assert.deepStrictEqual(canonicalDirectives([one, two] as never, new Map()), canonicalDirectives([two, one] as never, new Map()))
+    assert.throws(() => canonicalDirectives([one, one] as never, new Map()))
+    assert.throws(() => canonicalDirectives([{ selectors: [], assignments: [{ scope: "", seinfo: "default" }] }] as never, new Map()))
+    assert.throws(() => canonicalDirectives([{ selectors: [a], assignments: [{ scope: "x", seinfo: "a" }, { scope: "x", seinfo: "b" }] }] as never, new Map()))
+})
