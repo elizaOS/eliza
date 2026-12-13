@@ -51,6 +51,14 @@ function sameOwner(a: SessionOwner, b: SessionOwner): boolean {
   return a.agentId === b.agentId && a.actorId === b.actorId && a.connector === b.connector
 }
 
+export function registrationProblem(label: string | undefined, capabilities: ReadonlyArray<string> | undefined): string | undefined {
+  if (label !== undefined && (label.trim() === "" || label.trim() !== label || /[\p{Cc}\p{Cf}]/u.test(label))) {
+    return "the enrollment label is not written as a name"
+  }
+  if (capabilities !== undefined && capabilities.length === 0) return "the enrollment names no capability"
+  return undefined
+}
+
 export function enrollmentId(state: DeviceRequest): string {
   const by = enrolledOwner(state.enrollment)
   return hashOf(JSON.stringify([by.agentId, by.actorId, by.connector, enrolledKey(state.enrollment)]))
@@ -90,6 +98,7 @@ export function deviceEnrollment(context: Pick<ModuleContext, "runtime" | "launc
     if (keyHash === undefined) return failure(401, "device_unauthorized")
     const sent = decodeRegistration(input.body ?? {})
     if (Option.isNone(sent)) return failure(400, "invalid_registration")
+    if (registrationProblem(sent.value.label, sent.value.capabilities) !== undefined) return failure(400, "invalid_registration")
     const workflowProtocol = sent.value.workflowProtocol ?? 0
     const capabilities = sent.value.capabilities ?? offeredCapabilities
     if (!capabilities.every(isCapabilityName) || !distinctNames([...capabilities])) return failure(400, "invalid_capabilities")

@@ -1,0 +1,10 @@
+// spec/agent/deviceActions/index.md, "A device enrolls under its own key as the agent's installation"
+import { assert, it } from "@effect/vitest"
+import { registrationProblem } from "../src/device-actions/enrollment.vibe"
+
+it("a blank label and an empty capability list are refused and a named enrollment stands (spec/agent/deviceActions/index.md, 'A device enrolls under its own key as the agent's installation')", () => {
+    assert.strictEqual(registrationProblem("Phone", ["messages"]), undefined)
+    assert.strictEqual(registrationProblem(undefined, undefined), undefined)
+    assert.isTrue(registrationProblem("   ", ["messages"]) !== undefined)
+    assert.isTrue(registrationProblem("Phone", []) !== undefined)
+})
