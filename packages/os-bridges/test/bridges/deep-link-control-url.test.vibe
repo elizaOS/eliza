@@ -1,0 +1,17 @@
+// spec/os/android/deepLinks.md, "Story: Open the link I followed exactly once, even across a cold start"
+import { assert, it } from "@effect/vitest"
+import { deepLinksClient } from "../../src/bridges/deep-links.vibe"
+
+it.live("a followed link holding control characters is never opened", () => effect {
+  const opened: string[] = []
+  const plugin = {
+    pending: async () => ({ link: { receipt: 1, url: "https://links.example.test/\u0000open" } }),
+    acknowledge: async () => ({ cleared: true }),
+    addListener: async () => ({ remove: async () => {} }),
+  }
+  const links = deepLinksClient(async (url: string) => { opened.push(url); return "LinkApplied" as const }, plugin as never)
+  try promise(() => links.start().catch(() => undefined))
+  try promise(() => links.ready().catch(() => undefined))
+  try sleep("20 millis")
+  assert.deepStrictEqual(opened, [])
+})
