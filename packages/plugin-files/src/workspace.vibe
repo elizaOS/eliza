@@ -82,7 +82,8 @@ export function normalizeWorkspacePath(input: string, folderCall = false): strin
     parentSegment: segments.includes(".."),
     nul: input.includes("\0"),
     namesRoot: segments.length === 0,
-  }, folderCall)
+  }, folderCall) && segments.every((segment) => segment.trim() !== "" &&
+    ![...segment].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127))
   return admitted ? segments.join("/") : undefined
 }
 
