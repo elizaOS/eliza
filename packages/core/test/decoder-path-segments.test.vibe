@@ -1,0 +1,11 @@
+// spec/core/capabilityRouting.md, "Story: Route to a local or remote runner"
+import { assert, it } from "@effect/vitest"
+import { validateRemotePluginPath } from "../src/capabilities/decoder.vibe"
+
+it.effect("an encoded parent segment or a spaced segment is refused (spec/core/capabilityRouting.md, 'Story: Route to a local or remote runner')", () =>
+  effect {
+    const refused = (path: string) => Effect.flip(validateRemotePluginPath(path, "path", "test"))
+    assert.isDefined(try refused("/%2e%2e/admin"))
+    assert.isDefined(try refused("/a b"))
+    try validateRemotePluginPath("/views/home", "path", "test")
+  })
