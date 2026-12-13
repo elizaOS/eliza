@@ -87,7 +87,7 @@ export function spendCaps(setting: Setting, family: WalletFamily, service = "def
 export function networkPlan(setting: Setting, family: WalletFamily): NetworkPlan | undefined {
   const evm = family === "EvmWallet"
   const prefix = evm ? "WALLET_EVM" : "WALLET_SOLANA"
-  const renders = (value: string) => value.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim()
+  const renders = (value: string) => value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]/gu, "").trim()
   const rpc = renders(setting(`${prefix}_RPC_URL`))
   const chainId = renders(setting(`${prefix}_CHAIN_ID`))
   if (rpc === "" || chainId === "") return undefined

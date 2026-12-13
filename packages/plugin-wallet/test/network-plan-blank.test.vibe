@@ -5,5 +5,7 @@ import { networkPlan } from "../src/networks.vibe"
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(networkPlan(() => "\u200b", "EvmWallet"), undefined)
+    assert.strictEqual(networkPlan(() => "\u00ad", "EvmWallet"), undefined)
+    assert.strictEqual(networkPlan(() => "\ufe0f", "EvmWallet"), undefined)
   })
 })
