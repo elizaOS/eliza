@@ -337,7 +337,7 @@ export function routineRoutes(agent: () => IAgentRuntime | undefined): LocalRout
       method: "POST", path: "/api/personal-assistant/routines",
       handler: ({ body }) => {
         const input = decodeCreate(body)
-        return Option.isNone(input) || input.value.title.trim() === "" || routineCrons(input.value) === undefined ? malformed : run(async (runtime) => {
+        return Option.isNone(input) || visibleText(input.value.title) === undefined || routineCrons(input.value) === undefined ? malformed : run(async (runtime) => {
           const made = await onAgent(runtime, createRoutine(input.value))
           return { status: made.created ? 201 : 200, body: { routine: made.routine, idempotency: { key: input.value.idempotencyKey, replayed: !made.created } } }
         })
