@@ -1,0 +1,10 @@
+// spec/x/index.md, "X cursors compare complete decimal provider IDs and stay with the selected session"
+import { assert, it } from "@effect/vitest"
+import { getEpochMs } from "../src/limits-and-text.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(getEpochMs(0.5), undefined)
+    assert.strictEqual(getEpochMs(1_700_000_000), 1_700_000_000_000)
+  })
+})

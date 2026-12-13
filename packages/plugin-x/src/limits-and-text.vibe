@@ -263,7 +263,7 @@ export function parseActionResponseFromText(text: string): ActionResponse {
 
 export function getEpochMs(ts: number | undefined): number | undefined {
   if (ts === undefined || ts === 0) return Date.now()
-  if (!Number.isFinite(ts) || ts < 0) return undefined
+  if (!Number.isFinite(ts) || ts < 1) return undefined
   const digits = Math.floor(Math.log10(ts)) + 1
   if (digits <= 12) return Math.floor(ts * 1000)
   if (digits === 13) return Math.floor(ts)
