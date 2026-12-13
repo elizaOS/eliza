@@ -304,7 +304,7 @@ export function noteRateLimitCooldown(
 export function resolveFallbackModelName(runtime: IAgentRuntime, primaryModelName: string): string | undefined {
   const fallback = getTrimmedSetting(runtime, "OPENAI_FALLBACK_MODEL")
     || getTrimmedSetting(runtime, "CEREBRAS_FALLBACK_MODEL")
-  if (!fallback || fallback === primaryModelName) return undefined
+  if (!fallback || fallback === primaryModelName.trim()) return undefined
   return fallback
 }
 

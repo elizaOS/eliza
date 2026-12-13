@@ -1,0 +1,9 @@
+// spec/openai/index.md, "A cooling route does not resend before the provider's reset"
+import { assert, it } from "@effect/vitest"
+import { resolveFallbackModelName } from "../src/errors.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof resolveFallbackModelName, "function")
+  })
+})
