@@ -183,7 +183,16 @@ function validateObject(
       childSchema.default !== undefined
       && !(schema.required ?? []).includes(key)
     ) {
-      defineOwnValue(output, key, childSchema.default)
+      const before = errors.length
+      const childValue = validateSchema(
+        childSchema,
+        childSchema.default,
+        path ? `${path}.${key}` : key,
+        errors,
+      )
+      if (errors.length === before) {
+        defineOwnValue(output, key, childValue)
+      }
     }
   }
 

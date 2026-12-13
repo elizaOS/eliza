@@ -1,0 +1,11 @@
+// spec/core/actionPlanning.md, "Story: Plan and execute tool calls"
+import { assert, it } from "@effect/vitest"
+import { validateSchema } from "../src/actions/validate-tool-args.vibe"
+
+it.effect("a default outside its schema is not admitted (spec/core/actionPlanning.md, 'Story: Plan and execute tool calls')", () =>
+  effect {
+    const errors: string[] = []
+    const out = validateSchema({ type: "object", properties: { mode: { type: "string", enum: ["a"], default: "zzz" }, n: { type: "integer", default: 1.5 }, ok: { type: "string", default: "a" } } }, {}, "", errors)
+    assert.deepStrictEqual(out, { ok: "a" })
+    assert.strictEqual(errors.length, 2)
+  })
