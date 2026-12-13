@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { createList, emptyReminders } from "../src/document.vibe"
+
+it.effect("creating a list already named keeps it, a blank list stores nothing", effect () => {
+  const now = Date.UTC(2026, 11, 13, 12, 0)
+  const made = createList(emptyReminders(now), now, { id: "list-work", name: "Work" })
+  const replayed = createList(made.next!, now, { id: " list-work ", name: "Other" })
+  const blank = createList(made.next!, now, { id: "list-blank", name: "   " })
+  try Effect.try(() => {
+    assert.strictEqual(made.value.id, "list-work")
+    assert.strictEqual(replayed.next, undefined)
+    assert.strictEqual(replayed.value.name, "Work")
+    assert.strictEqual(blank.next, undefined)
+  })
+})

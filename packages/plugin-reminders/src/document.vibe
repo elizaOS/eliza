@@ -202,10 +202,15 @@ export interface NewList {
 }
 
 export function createList(document: RemindersSnapshot, now: number, input: NewList): Changed<ReminderList> {
+  const id = input.id.trim()
+  const name = capped(input.name.trim(), 80)
+  const existing = document.lists.find((entry) => entry.id === id)
+  if (existing !== undefined) return unchanged(existing)
   const list: ReminderList = {
-    id: input.id, name: capped(input.name.trim(), 80), color: input.color ?? "accent", icon: input.icon ?? "list",
+    id, name, color: input.color ?? "accent", icon: input.icon ?? "list",
     isDefault: false, order: document.lists.length, createdAtMs: now, updatedAtMs: now,
   }
+  if (id === "" || name === "") return unchanged(document.lists.find((entry) => entry.isDefault) ?? list)
   const lists = withDefaultList([...document.lists.filter((entry) => entry.id !== list.id), list], now)
   return { next: saved(document, now, { lists }), value: lists.find((entry) => entry.id === list.id) ?? list }
 }
