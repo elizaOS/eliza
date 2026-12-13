@@ -224,7 +224,15 @@ function directAudio(raw: unknown): URL | undefined {
   const offered = Schema.decodeUnknownOption(OfferedFormats)(raw)
   if (Option.isNone(offered)) return undefined
   for (const candidate of offered.value.formats.toReversed()) {
-    const format = Schema.decodeUnknownOption(AudioFormat)(candidate)
+    const spelled = candidate !== null && typeof candidate === "object"
+      ? {
+          ...(candidate as Record<string, unknown>),
+          protocol: typeof (candidate as Record<string, unknown>).protocol === "string" ? ((candidate as Record<string, unknown>).protocol as string).trim().toLowerCase() : (candidate as Record<string, unknown>).protocol,
+          vcodec: typeof (candidate as Record<string, unknown>).vcodec === "string" ? ((candidate as Record<string, unknown>).vcodec as string).trim().toLowerCase() : (candidate as Record<string, unknown>).vcodec,
+          acodec: typeof (candidate as Record<string, unknown>).acodec === "string" ? ((candidate as Record<string, unknown>).acodec as string).trim().toLowerCase() : (candidate as Record<string, unknown>).acodec,
+        }
+      : candidate
+    const format = Schema.decodeUnknownOption(AudioFormat)(spelled)
     if (Option.isSome(format) && format.value.acodec !== "none" && format.value.acodec !== "") {
       const url = approvedVideoSource(format.value.url)
       if (url !== undefined) return url
