@@ -138,6 +138,10 @@ function buildChatMessages(params: GenerateTextParams): CloudChatMessage[] {
   return messages
 }
 
+export function stopSequencesOf(stops: readonly string[] | undefined): string[] {
+  return [...new Set((stops ?? []).filter((stop) => stop !== ""))]
+}
+
 effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, params: GenerateTextParams): string!CloudModelFailed {
   const access = try requireCloudAccess(runtime)
   const [firstMessage, ...restMessages] = buildChatMessages(params)
@@ -145,7 +149,7 @@ effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, param
     throw new CloudModelFailed({ stage: "request", status: 400, detail: "Chat request requires a prompt or messages." })
   }
   const client = createElizaCloudClient(access.origin, access.key, access.fetchFn)
-  const [firstStop, ...restStop] = [...new Set((params.stopSequences ?? []).filter((stop) => /[\p{L}\p{N}]/u.test(stop)))]
+  const [firstStop, ...restStop] = stopSequencesOf(params.stopSequences)
   const format = typeof params.responseFormat === "string" ? params.responseFormat : params.responseFormat?.type
   const request: ChatRequest = {
     model: params.model !== undefined && params.model.trim() !== "" ? params.model.trim() : modelId,

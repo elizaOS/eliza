@@ -1,9 +1,10 @@
 // spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request"
 import { assert, it } from "@effect/vitest"
-import { handleCloudTextSmall } from "../src/models.vibe"
+import { stopSequencesOf } from "../src/models.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof handleCloudTextSmall, "function")
+    assert.deepStrictEqual(stopSequencesOf(["\n\n", "\n", "```", "---", "###", "\n\n", ""]), ["\n\n", "\n", "```", "---", "###"])
+    assert.deepStrictEqual(stopSequencesOf(undefined), [])
   })
 })
