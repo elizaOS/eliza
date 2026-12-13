@@ -1,0 +1,11 @@
+// spec/calendar/screen/presentation.md, "A day is free only when the read covering it was complete"
+import { assert, it } from "@effect/vitest"
+import { feedVersion } from "../src/screen/feed.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const event = (extra) => ({ id: "e1", externalId: "x1", agentId: "a1", provider: "google", side: "owner", calendarId: "c1", title: "Meet", description: "", location: "", status: "confirmed", startAt: "2026-12-14T10:00:00Z", endAt: "2026-12-14T11:00:00Z", isAllDay: false, timezone: null, htmlLink: null, conferenceLink: null, organizer: null, attendees: [], metadata: {}, syncedAt: "2026-12-14T09:00:00Z", updatedAt: "2026-12-14T09:00:00Z", ...extra })
+    assert.strictEqual(feedVersion(event({ metadata: { etag: "\u200b" } }) as never), "2026-12-14T09:00:00Z")
+    assert.strictEqual(feedVersion(event({ metadata: { etag: " abc " } }) as never), "abc")
+  })
+})

@@ -18,8 +18,9 @@ const providers: Readonly<Record<string, Provider>> = {
 }
 
 export function feedVersion(event: FeedEvent): string {
-  const etag = typeof event.metadata["etag"] === "string" ? event.metadata["etag"] : ""
-  return etag !== "" ? etag : event.updatedAt
+  const etag = typeof event.metadata["etag"] === "string" ? event.metadata["etag"].replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").trim() : ""
+  if (etag !== "") return etag
+  return event.updatedAt.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").trim()
 }
 
 const managed = (event: FeedEvent): boolean => event.metadata["managed"] === true
