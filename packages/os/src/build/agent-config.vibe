@@ -115,9 +115,23 @@ function shownWords(notice: ReturnType<typeof noticeWords>): AdmittedNoticeWords
   return { channel: notice.channel.words, title: notice.title.words, text: notice.text.words }
 }
 
+export function agentUrlShape(url: string): UrlShape {
+  if (!HTTPS_URL.test(url) || url.includes("\\") || !URL.canParse(url)) return "NotHttps"
+  const parsed = new URL(url)
+  const host = parsed.hostname
+  const labels = host.split(".")
+  const hostOk = host.length > 0 && !host.endsWith(".") &&
+    labels.every((label) => /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(label))
+  const portText = /^https:\/\/[^/?#]+:(\d+)(?:[/?#]|$)/.exec(url)?.[1]
+  const portOk = portText === undefined || (/^(0|[1-9]\d*)$/.test(portText) && Number(portText) >= 1 && Number(portText) <= 65535)
+  if (parsed.protocol !== "https:" || parsed.username !== "" || parsed.password !== "" || parsed.hash !== "" || !hostOk || !portOk) {
+    return "NotHttps"
+  }
+  return ORIGIN.test(url) && parsed.origin === url ? "HttpsOrigin" : "HttpsWithPath"
+}
+
 function urlShape(url: string): UrlShape {
-  if (ORIGIN.test(url) && URL.canParse(url)) return "HttpsOrigin"
-  return HTTPS_URL.test(url) && URL.canParse(url) ? "HttpsWithPath" : "NotHttps"
+  return agentUrlShape(url)
 }
 
 function backend(host: HostFile): Backend {

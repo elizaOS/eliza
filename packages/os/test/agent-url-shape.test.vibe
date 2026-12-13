@@ -1,0 +1,12 @@
+// spec/os/agentService/config.md, "Story: Start my agent with my character, policy and model"
+import { assert, it } from "@effect/vitest"
+import { agentUrlShape } from "../src/build/agent-config.vibe"
+
+it("a hyphen-edged host, padded port, trailing-dot host or backslash path is not an admitted model URL (spec/os/agentService/config.md, 'Story: Start my agent with my character, policy and model')", () => {
+    assert.strictEqual(agentUrlShape("https://api.example.com"), "HttpsOrigin")
+    assert.strictEqual(agentUrlShape("https://api.example.com/v1"), "HttpsWithPath")
+    assert.strictEqual(agentUrlShape("https://-bad-.example.com"), "NotHttps")
+    assert.strictEqual(agentUrlShape("https://example.com:000443"), "NotHttps")
+    assert.strictEqual(agentUrlShape("https://example.com./v1"), "NotHttps")
+    assert.strictEqual(agentUrlShape("https://example.com\\v1"), "NotHttps")
+})
