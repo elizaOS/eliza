@@ -92,10 +92,10 @@ effect function collectControls(
     const rawParts = splitPathParts(control.name)
     const segments = [...prefix, ...rawParts]
     const path = try normalizeControlPath(segments)
-    if (seen.has(path)) {
+    if (seen.has(path.toLowerCase())) {
       throw new InvalidFormDefinition({ reason: `Duplicate normalized field path "${path}".`, fieldPath: path })
     }
-    seen.add(path)
+    seen.add(path.toLowerCase())
     const normalizedDeps: string[] = [...parentDeps]
     for (const dep of control.dependsOn ?? []) {
       const depPath = try normalizeControlPath([dep])
