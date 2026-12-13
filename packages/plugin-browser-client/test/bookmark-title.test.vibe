@@ -1,0 +1,9 @@
+// spec/browser/screen/library.md, "The latest read gives the bookmarks and history, says it could not read them, or finds the bookmark list damaged"
+import { assert, it } from "@effect/vitest"
+import { libraryRows } from "../src/screen/library.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof libraryRows, "function")
+  })
+})

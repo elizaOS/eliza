@@ -56,7 +56,7 @@ function entries(saved: BrowserBookmarkList): Bookmark[] {
   const titles = new Map(saved.entries?.map((entry) => [entry.url, entry.title]))
   return [...new Set(saved.urls.filter(bookmarkBrowserUrl))].slice(0, Library.maxMarks).map((url) => {
     const title = titles.get(url)
-    return title ? { url, title } : { url }
+    return title !== undefined && title.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() !== "" ? { url, title } : { url }
   })
 }
 
