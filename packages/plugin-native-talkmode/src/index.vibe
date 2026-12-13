@@ -158,7 +158,11 @@ export effect function speakTalkMode(session: TalkSession, options: SpeakOptions
   if (options.text.trim() === "" || !mayPublishTalkEvent(session, session.conversationId, "TalkPlaybackFrame")) {
     throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkPlaybackFrame" })
   }
-  return try callTalkMode("speak", SpeakReply, () => port.speak(options))
+  const reply = try callTalkMode("speak", SpeakReply, () => port.speak(options))
+  if (!reply.completed && !reply.interrupted) {
+    throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkPlaybackFrame" })
+  }
+  return reply
 }
 
 export effect function startTalkAudioFrames(session: TalkSession, options?: AudioFrameOptions, port: TalkModePlugin = TalkMode) {

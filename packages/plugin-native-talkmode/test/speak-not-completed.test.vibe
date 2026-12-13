@@ -1,0 +1,18 @@
+import { assert, it } from "@effect/vitest"
+import { speakTalkMode, TalkSessionRefused, type TalkSession } from "../src/index.vibe"
+
+it.effect("speech neither completed nor interrupted is refused, interrupted speech returns", effect () => {
+  const session: TalkSession = { conversationId: "talk-1", ownerSession: true, active: true, captureLease: true, outputFocus: true, onCall: false }
+  const portFor = (completed: boolean, interrupted: boolean) => ({
+    speak: async () => ({ completed, interrupted, usedSystemTts: false, ...(completed || interrupted ? {} : { error: "no audio route" }) }),
+  })
+  const refused = speakTalkMode(session, { text: "hello" } as never, portFor(false, false) as never) catch (error) =>
+    error instanceof TalkSessionRefused ? "refused" : "unexpected"
+  const interrupted = try speakTalkMode(session, { text: "hello" } as never, portFor(false, true) as never)
+  const completed = try speakTalkMode(session, { text: "hello" } as never, portFor(true, false) as never)
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(interrupted.interrupted, true)
+    assert.strictEqual(completed.completed, true)
+  })
+})
