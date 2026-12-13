@@ -553,7 +553,11 @@ module node {
     }
 
     async getRoomsByIds(roomIds: Core.UUID[]): Promise<Core.Room[]> {
-      return this.selectJsonByIds<Core.Room>("eliza_rooms", roomIds)
+      if (roomIds.length === 0) return []
+      return this.openDb()
+        .prepare(`SELECT data FROM eliza_rooms WHERE agent_id = ? AND id IN (${qMarks(roomIds.length)})`)
+        .all(this.agentId, ...roomIds)
+        .map((row) => decodeJson<Core.Room>(row.data))
     }
 
     async getRoomsByWorlds(worldIds: Core.UUID[], limit?: number, offset = 0): Promise<Core.Room[]> {
