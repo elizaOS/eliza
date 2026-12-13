@@ -304,7 +304,13 @@ function avoidGraphemeSplit(text: string, index: number): number {
   let boundary = 0
   for (const { segment } of graphemeSegmenter.segment(text)) {
     if (boundary + segment.length > index) {
-      return boundary > 0 ? boundary : index
+      if (boundary > 0) return boundary
+      let cut = 0
+      for (const ch of segment) {
+        if (cut + ch.length > index) break
+        cut += ch.length
+      }
+      return cut > 0 ? cut : index
     }
     boundary += segment.length
   }
