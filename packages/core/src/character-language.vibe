@@ -54,6 +54,6 @@ export function normalizeCharacterLanguage(input: unknown): CharacterLanguage {
     return trimmed as CharacterLanguage
   }
 
-  const primary = trimmed.toLowerCase().split(/[-_]/u)[0] ?? ""
+  const primary = (trimmed.toLowerCase().split(/[-_]/u)[0] ?? "").trim()
   return LANGUAGE_BY_PRIMARY_SUBTAG.get(primary) ?? DEFAULT_CHARACTER_LANGUAGE
 }
