@@ -139,8 +139,12 @@ export function createProtectionAdvisory(
     ) ||
     !Array.isArray(referenceDomains) ||
     referenceDomains.length > 100 ||
-    referenceDomains.some((value) => typeof value !== "string" || value.trim() !== value || !value.includes(".")) ||
-    new Set(referenceDomains).size !== referenceDomains.length
+    referenceDomains.some(
+      (value) =>
+        typeof value !== "string" ||
+        !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i.test(value),
+    ) ||
+    new Set(referenceDomains.map((value) => String(value).toLowerCase())).size !== referenceDomains.length
   )
     throw Error("Invalid advisory policy");
   let owner = null;

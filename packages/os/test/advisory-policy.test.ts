@@ -7,5 +7,7 @@ it("a prototype copy key or a blank, repeated or unnamed reference domain is ref
   expect(() => createProtectionAdvisory(api, { copy: { toString: "x" } })).toThrow();
   expect(() => createProtectionAdvisory(api, { referenceDomains: [""] })).toThrow();
   expect(() => createProtectionAdvisory(api, { referenceDomains: ["amazon.com", "amazon.com"] })).toThrow();
+  expect(() => createProtectionAdvisory(api, { referenceDomains: ["Amazon.com", "amazon.com"] })).toThrow();
+  for (const bad of [".", ".com", "com.", "a..com"]) expect(() => createProtectionAdvisory(api, { referenceDomains: [bad] })).toThrow();
   expect(createProtectionAdvisory(api, { referenceDomains: ["amazon.com"] })).toBeDefined();
 });
