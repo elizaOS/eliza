@@ -1,0 +1,11 @@
+// spec/agentOrchestrator/lanesAndRouting.md, "Lanes run only when their dependencies and scope allow"
+import { assert, it } from "@effect/vitest"
+import { validateLaneDependencyGraph } from "../src/routing.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const lane = (id: string) => ({ id, task: "t", dependencies: [], scopePaths: [], branchName: "b", estimatedCostCents: 1 })
+    assert.strictEqual(validateLaneDependencyGraph([lane("a"), lane("a")] as never).valid, false)
+    assert.strictEqual(validateLaneDependencyGraph([lane("a"), lane("b")] as never).valid, true)
+  })
+})

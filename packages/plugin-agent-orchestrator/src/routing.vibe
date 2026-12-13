@@ -130,6 +130,9 @@ export function sanitizeLaneBranchName(raw: string): string {
 
 export function validateLaneDependencyGraph(lanes: readonly LaneSpec[]): { readonly valid: boolean; readonly error?: string } {
   const ids = new Set(lanes.map((l) => l.id))
+  if (ids.size !== lanes.length || lanes.some((l) => l.id.trim() === "")) {
+    return { valid: false, error: "Lane ids must be present and unique" }
+  }
   for (const lane of lanes) {
     for (const dep of lane.dependencies) {
       if (!ids.has(dep)) return { valid: false, error: `Unknown lane dependency: ${dep}` }
