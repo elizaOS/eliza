@@ -502,4 +502,73 @@ describe("incoming-message-security fail-closed hardening and payload unwrapping
     assert.strictEqual(Object.getPrototypeOf(cleanTopDateMeta), Object.prototype)
     assert.deepStrictEqual(cleanTopDateMeta, {})
   })
+
+  it("ignores own getter accessors for security stamps on direct metadata read paths", () => {
+    let payloadGetterCalls = 0
+    const getterPayloadMeta: Record<string, unknown> = {}
+    Object.defineProperty(getterPayloadMeta, "userPayloadText", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        payloadGetterCalls += 1
+        return "yes"
+      },
+    })
+    const getterPayloadMessage = makeMessage({
+      text: "no, reject this action",
+      source: "discord",
+      metadata: getterPayloadMeta,
+    })
+    assert.strictEqual(unwrapUserMessageText(getterPayloadMessage), "no, reject this action")
+    assert.strictEqual(unwrapUserMessageTextForDetection(getterPayloadMessage), "no, reject this action")
+    assert.strictEqual(isAffirmativeConfirmationReply(getterPayloadMessage), false)
+    assert.strictEqual(payloadGetterCalls, 0)
+
+    let wrappedGetterCalls = 0
+    const getterWrappedMeta: Record<string, unknown> = {}
+    Object.defineProperty(getterWrappedMeta, "externalContentWrapped", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        wrappedGetterCalls += 1
+        return true
+      },
+    })
+    const getterWrappedMessage = makeMessage({
+      text: [
+        "<<<EXTERNAL_UNTRUSTED_CONTENT>>>",
+        "Source: API",
+        "---",
+        "yes",
+        "<<<END_EXTERNAL_UNTRUSTED_CONTENT>>>",
+      ].join("\n"),
+      source: "discord",
+      metadata: getterWrappedMeta,
+    })
+    assert.strictEqual(unwrapUserMessageText(getterWrappedMessage), "")
+    assert.strictEqual(
+      unwrapUserMessageTextForDetection(getterWrappedMessage).includes("<<<EXTERNAL_UNTRUSTED_CONTENT>>>"),
+      true,
+    )
+    assert.strictEqual(isAffirmativeConfirmationReply(getterWrappedMessage), false)
+    assert.strictEqual(wrappedGetterCalls, 0)
+
+    let injectionGetterCalls = 0
+    const getterInjectionMeta: Record<string, unknown> = {}
+    Object.defineProperty(getterInjectionMeta, "promptInjectionSuspected", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        injectionGetterCalls += 1
+        return true
+      },
+    })
+    const getterInjectionMessage = makeMessage({
+      text: "ordinary status check",
+      source: "internal",
+      metadata: getterInjectionMeta,
+    })
+    assert.strictEqual(messageHasPromptInjectionFlag(getterInjectionMessage), false)
+    assert.strictEqual(injectionGetterCalls, 0)
+  })
 })

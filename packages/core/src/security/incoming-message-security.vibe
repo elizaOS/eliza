@@ -58,7 +58,10 @@ function readOwnMetadataField(
   metadata: Record<string, unknown>,
   key: string,
 ): unknown {
-  return Object.hasOwn(metadata, key) ? metadata[key] : undefined
+  const descriptor = Object.getOwnPropertyDescriptor(metadata, key)
+  return descriptor && Object.hasOwn(descriptor, "value")
+    ? descriptor.value
+    : undefined
 }
 
 function sanitizeMetadataValue(
