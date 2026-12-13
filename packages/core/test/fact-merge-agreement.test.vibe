@@ -1,0 +1,13 @@
+// spec/core/factWrites.md, "Story: Merge every contribution once into its canonical fact"
+import { assert, it } from "@effect/vitest"
+import { mergeStrongerFactMetadata } from "../src/runtime/fact-write-dedupe.vibe"
+
+it.effect("a fact merge keeps only readable confidence, kind, and evidence (spec/core/factWrites.md, 'Story: Merge every contribution once into its canonical fact')", () =>
+  effect {
+    const existing = { metadata: { confidence: 0.5, extractionEvidenceIds: [" a "] } }
+    const incoming = { metadata: { confidence: 1.7, kind: "  ", extractionEvidenceIds: ["", "a", " b "] } }
+    const merged = mergeStrongerFactMetadata(existing as never, incoming as never) as { confidence?: number; kind?: string; extractionEvidenceIds?: string[] } | null
+    assert.strictEqual(merged?.confidence, undefined)
+    assert.strictEqual(merged?.kind, undefined)
+    assert.deepStrictEqual(merged?.extractionEvidenceIds, ["a", "b"])
+  })
