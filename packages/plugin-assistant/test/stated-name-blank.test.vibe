@@ -1,0 +1,10 @@
+// spec/assistant/timezone.md, "A stated zone replaces the stored zone only when the resolver knows it"
+import { assert, it } from "@effect/vitest"
+import { statedName } from "../src/timezone.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(statedName("\u200b"), undefined)
+    assert.strictEqual(statedName("a".repeat(63) + "\u{1f600}x")?.isWellFormed(), true)
+  })
+})
