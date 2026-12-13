@@ -5,5 +5,6 @@ import { mcpToolParameters } from "../src/schema.vibe"
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(mcpToolParameters({ type: "object", properties: { query: { type: "string", description: "\u200b" } }, required: [] } as never)[0]?.description, "The query parameter.")
+    assert.strictEqual(mcpToolParameters({ type: "object", properties: { query: { type: "string", description: "\u0001\u00ad" } }, required: [] } as never)[0]?.description, "The query parameter.")
   })
 })
