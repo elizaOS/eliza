@@ -1,0 +1,13 @@
+// spec/os/browser/surface/commands.md, "Story: Command the browser only as named"
+import { expect, it } from "vitest";
+import { tabIdOf } from "../browser/src/commands.mjs";
+
+it("a tab id in another spelling names no tab and a written id stands (spec/os/browser/surface/commands.md, 'Story: Command the browser only as named')", () => {
+  expect(tabIdOf("12")).toBe(12);
+  expect(tabIdOf("0")).toBe(0);
+  expect(tabIdOf("1e3")).toBeUndefined();
+  expect(tabIdOf("")).toBeUndefined();
+  expect(tabIdOf("0x10")).toBeUndefined();
+  expect(tabIdOf(" 12 ")).toBeUndefined();
+  expect(tabIdOf("0012")).toBeUndefined();
+});

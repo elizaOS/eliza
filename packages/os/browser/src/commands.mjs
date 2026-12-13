@@ -41,6 +41,12 @@ export const answeredInTime = (browser) =>
     },
   });
 
+export function tabIdOf(id) {
+  return typeof id === "string" && /^(?:0|[1-9]\d*)$/.test(id) && Number.isSafeInteger(Number(id))
+    ? Number(id)
+    : undefined;
+}
+
 /** Resolves required browser context without admitting or performing an effect. */
 export async function prepareCommand(api, command) {
   if (command.subaction !== "open") return {};
@@ -128,7 +134,12 @@ export async function executeCommand(
       requiresReadback: true,
     };
   }
-  const tabId = Number(command.id);
+  const tabId = tabIdOf(command.id);
+  if (tabId === undefined)
+    throw new BridgeError(
+      "STALE_REF",
+      "Use a tab id from the latest tab list.",
+    );
   let tab = await read(() => api.tabs.get(tabId));
   if (action === "snapshot") {
     const deadline = Date.now() + 15000;
