@@ -5,4 +5,7 @@ import { duplicateHeaderProblem } from "../src/client/client.vibe"
 it("a header named under two spellings is refused and distinct headers stand (spec/cloud/client.md, 'Story: Use the cloud from the device as configured')", () => {
     assert.strictEqual(duplicateHeaderProblem({ "x-foo": "a", "x-bar": "b" }), undefined)
     assert.isTrue(duplicateHeaderProblem({ "X-Foo": "a", "x-foo": "b" }) !== undefined)
+    assert.isTrue(duplicateHeaderProblem({ " x-foo": "a", "x-foo": "b" }) !== undefined)
+    assert.isTrue(duplicateHeaderProblem({ "x foo": "a" }) !== undefined)
+    assert.isTrue(duplicateHeaderProblem({ "": "a" }) !== undefined)
 })
