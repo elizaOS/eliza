@@ -235,6 +235,29 @@ journey(`Run timers side by side, pause and resume one, hear it finish, add a mi
   await agent.stop()
 })
 
+journey(`Name an alarm or timer the way it is said back, accents and spacing aside, and still reach it (${stories.manage}; ${stories.timers}; ${stories.alarmAction}; ${stories.timerAction})`, async (dir) => {
+  const agent = await startAgent(dir)
+  const cafe = await agent.act(clockAlarmActionName, { action: "create", hour: 7, minute: 30, label: "Café" })
+  assert.isTrue(cafe.success, cafe.text)
+  const gym = await agent.act(clockAlarmActionName, { action: "create", hour: 8, minute: 0, label: "Gym" })
+  assert.isTrue(gym.success, gym.text)
+
+  const off = await agent.act(clockAlarmActionName, { action: "toggle", label: "cafe", enabled: false })
+  assert.isTrue(off.success, off.text)
+  assert.deepStrictEqual((await run(agent.phone.snapshot())).alarms.items.map((alarm) => [alarm.label, alarm.enabled]), [["Café", false], ["Gym", true]])
+
+  const tea = await agent.act(clockTimerActionName, { action: "start", durationSeconds: 300, label: "Mom’s  Weiß Tee" })
+  assert.isTrue(tea.success, tea.text)
+  const eggs = await agent.act(clockTimerActionName, { action: "start", durationSeconds: 600, label: "Eggs" })
+  assert.isTrue(eggs.success, eggs.text)
+
+  agent.at(morning + minute)
+  const paused = await agent.act(clockTimerActionName, { action: "pause", label: "mom's weiss tee" })
+  assert.isTrue(paused.success, paused.text)
+  assert.deepStrictEqual((await run(agent.phone.snapshot())).timers.items.map((timer) => [timer.label, timer.status]), [["Mom’s  Weiß Tee", "Paused"], ["Eggs", "Running"]])
+  await agent.stop()
+})
+
 journey(`A running timer rings at its end with nobody reading Clock, and its notice goes once it is dismissed (${stories.timers})`, async (dir) => {
   const agent = await startAgent(dir, undefined, "live")
   const started = await run(agent.phone.timer({ type: "create", durationMs: 1000, autoStart: true, label: "" }))
