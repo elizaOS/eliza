@@ -8,7 +8,7 @@ function finiteNumber(value: unknown): value is number {
 }
 
 export function navigationFix(position: Position | undefined, now: number): Fix {
-  if (position === undefined || !finiteNumber(position.timestamp) || !finiteNumber(position.accuracyMeters) || position.accuracyMeters < 0) {
+  if (position === undefined || !finiteNumber(position.timestamp) || !finiteNumber(position.accuracyMeters) || position.accuracyMeters < 0 || (Number.isFinite(now) && position.timestamp > now)) {
     return { present: false, precise: false, age: 0, accuracy: 0 }
   }
   const precise = typeof position.precision === "string" && position.precision.trim().toLowerCase() === "precise"
@@ -29,10 +29,10 @@ function watchFix(position: Position, exactCallback: boolean, now: number): Loca
     exactCallback,
     coordinateValid: finiteNumber(latitude) && finiteNumber(longitude) && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180,
     finiteAccuracy: finiteNumber(position.accuracyMeters) && position.accuracyMeters >= 0,
-    finiteTime: finiteNumber(position.timestamp),
+    finiteTime: finiteNumber(position.timestamp) && !(Number.isFinite(now) && position.timestamp > now),
     reportedAccuracy: finiteNumber(position.accuracyMeters) && position.accuracyMeters >= 0 ? Math.ceil(position.accuracyMeters) : -1,
     age: finiteNumber(position.timestamp) && Number.isFinite(now) ? Math.max(0, Math.ceil(now - position.timestamp)) : 0,
-    precise: finiteNumber(position.accuracyMeters) && position.accuracyMeters >= 0 && typeof position.precision === "string" && position.precision.trim().toLowerCase() === "precise",
+    precise: finiteNumber(position.accuracyMeters) && position.accuracyMeters >= 0 && !(Number.isFinite(now) && position.timestamp > now) && typeof position.precision === "string" && position.precision.trim().toLowerCase() === "precise",
   }
 }
 

@@ -15,5 +15,6 @@ it.effect("a navigation fix reads past precision spelling and impossible bounds"
     assert.deepStrictEqual(fix, { present: false, precise: false, age: 0, accuracy: 0 })
     assert.deepStrictEqual(sound, { present: true, precise: true, age: 0, accuracy: 6 })
     assert.strictEqual(usableNavigationFix({ timestamp: 5000, accuracyMeters: -5, precision: "precise" } as never, 1000), false)
+    assert.deepStrictEqual(navigationFix({ timestamp: 5000, accuracyMeters: 5, precision: "precise" } as never, 1000), { present: false, precise: false, age: 0, accuracy: 0 })
   })
 })
