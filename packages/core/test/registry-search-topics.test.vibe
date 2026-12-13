@@ -1,0 +1,10 @@
+// spec/core/catalog.md, "Story: Discover and register first-party capabilities"
+import { assert, it } from "@effect/vitest"
+import { searchRegistryEntries } from "../src/catalog/runtime-kernel.vibe"
+
+it.effect("a repeated topic scores once, not once per repeat (spec/core/catalog.md, 'Story: Discover and register first-party capabilities')", () =>
+  effect {
+    const once = searchRegistryEntries([{ name: "a", description: "", topics: ["chat"], stars: 0 }], "chat", 5)
+    const thrice = searchRegistryEntries([{ name: "a", description: "", topics: ["chat", "Chat", " chat "], stars: 0 }], "chat", 5)
+    assert.strictEqual(thrice[0]?.score, once[0]?.score)
+  })
