@@ -1,0 +1,29 @@
+import { assert, it } from "@effect/vitest"
+import { TalkSessionRefused, observeTalkAudio, type TalkModeAudioFrameEvent, type TalkSession } from "../src/index.vibe"
+
+it.effect("talk audio named past padding is observed, an inactive session is refused", effect () => {
+  let session: TalkSession = {
+    conversationId: " talk-1 ", ownerSession: true, active: true,
+    captureLease: true, outputFocus: true, onCall: false,
+  }
+  const frames: TalkModeAudioFrameEvent[] = []
+  let handler: ((event: TalkModeAudioFrameEvent) => void) | undefined
+  const port = {
+    addListener: async (_name: string, listener: (event: TalkModeAudioFrameEvent) => void) => {
+      handler = listener
+      return { remove: async () => {} }
+    },
+  }
+  try scoped(effect {
+    try observeTalkAudio(() => session, (event) => { frames.push(event) }, port as never)
+    session = { ...session, conversationId: "talk-1" }
+    handler?.({ pcm16: "AAAA", sampleRate: 16000, channels: 1, samples: 320, rms: 0.25, timestamp: 1000, frameIndex: 0 })
+  })
+  const inactive = { ...session, active: false, captureLease: false }
+  const refused = observeTalkAudio(() => inactive, () => {}, port as never) catch (error) =>
+    error instanceof TalkSessionRefused ? "refused" : "unexpected"
+  try Effect.try(() => {
+    assert.strictEqual(frames.length, 1)
+    assert.strictEqual(refused, "refused")
+  })
+})
