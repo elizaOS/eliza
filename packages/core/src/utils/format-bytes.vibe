@@ -23,7 +23,7 @@ export function formatByteSize(
     tbPrecision = precision ?? 1,
   } = options
 
-  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) {
+  if (bytes == null || !Number.isSafeInteger(bytes) || bytes < 0) {
     return unknownLabel
   }
 

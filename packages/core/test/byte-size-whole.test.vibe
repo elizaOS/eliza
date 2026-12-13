@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { formatByteSize } from "../src/utils/format-bytes.vibe"
+
+it.effect("a fractional byte count formats as unknown (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(formatByteSize(1.5), "unknown")
+    assert.strictEqual(formatByteSize(1024.5), "unknown")
+    assert.strictEqual(formatByteSize(512), "512 B")
+    assert.strictEqual(formatByteSize(2048), "2.0 KB")
+  })
