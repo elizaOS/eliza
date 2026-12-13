@@ -49,6 +49,10 @@ const unread: IdTokenReading = { expiresAt: undefined, signatureOk: false, issue
 const failed: CodeExchange = { kind: "TokenExchangeFailed" }
 export const googleSubjectPattern = /^[A-Za-z0-9_-]{1,255}$/
 
+export function googleExchangeStatusProblem(status: number): string | undefined {
+  return Number.isInteger(status) && status >= 200 && status < 300 ? undefined : "the exchange status is not a success status"
+}
+
 const Claims = Schema.Struct({
   iss: Schema.optionalKey(Schema.String),
   aud: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
@@ -127,7 +131,7 @@ export effect function exchangeGoogleCode(google: GoogleProfile, request: { read
   const posted = HttpClientRequest.bodyText(HttpClientRequest.post(google.tokenUrl), form.toString(), "application/x-www-form-urlencoded").pipe(HttpClientRequest.acceptJson)
   const answered = effect {
     const response = Effect.provideService(HttpClient.execute(posted), FetchHttpClient.RequestInit, { redirect: "manual" }) catch () => undefined
-    if (response === undefined || response.status < 200 || response.status >= 300) return failed
+    if (response === undefined || googleExchangeStatusProblem(response.status) !== undefined) return failed
     const text = response.text catch () => ""
     const reply = Option.getOrUndefined(Schema.decodeUnknownOption(TokenReply)(parsedJson(text)))
     if (reply === undefined) return failed

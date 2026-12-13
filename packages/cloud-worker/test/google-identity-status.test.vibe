@@ -1,0 +1,11 @@
+// spec/cloud/identity/federatedSignIn.md, "A callback returns a one-minute code only after Google's verified identity and the code are stored, and otherwise one error of the closed list"
+import { assert, it } from "@effect/vitest"
+import { googleExchangeStatusProblem } from "../src/providers/google-identity.vibe"
+
+it("a NaN or fractional Google exchange status is refused and a real success status stands (spec/cloud/identity/federatedSignIn.md, 'A callback returns a one-minute code only after Google's verified identity and the code are stored, and otherwise one error of the closed list')", () => {
+    assert.strictEqual(googleExchangeStatusProblem(200), undefined)
+    assert.strictEqual(googleExchangeStatusProblem(204), undefined)
+    assert.isTrue(googleExchangeStatusProblem(Number.NaN) !== undefined)
+    assert.isTrue(googleExchangeStatusProblem(200.5) !== undefined)
+    assert.isTrue(googleExchangeStatusProblem(500) !== undefined)
+})
