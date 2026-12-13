@@ -8,5 +8,6 @@ it.effect("a run status reads past case and padding", effect () => {
     assert.strictEqual(statusOf({ status: "done", finished: true, occurrence: { status: " Missed " } } as never), "Missed")
     assert.strictEqual(statusOf({ status: " FAILED ", finished: true } as never), "Failed")
     assert.strictEqual(statusOf({ status: "running", finished: false } as never), "Running")
+    assert.strictEqual(statusOf({ status: 3, finished: true } as never), "Done")
   })
 })

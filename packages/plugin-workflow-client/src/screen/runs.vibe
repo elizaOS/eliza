@@ -10,7 +10,7 @@ import { WorkflowDefinitions } from "./lifecycle.vibe"
 import { WorkflowRows } from "./list.vibe"
 
 export function statusOf(record: WorkflowRun): Status {
-  const plain = (value: string | undefined) => value?.trim().toLowerCase() ?? ""
+  const plain = (value: string | undefined) => typeof value === "string" ? value.trim().toLowerCase() : ""
   if (plain(record.reconciliation?.state) === "outcome-unknown") return "Interrupted"
   if (plain(record.occurrence?.status) === "missed") return "Missed"
   if (plain(record.occurrence?.status) === "overlap") return "Skipped"
