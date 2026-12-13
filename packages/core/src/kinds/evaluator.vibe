@@ -30,7 +30,10 @@ function described(schema: ActionParameterSchema): JSONSchema {
 }
 
 function schemaOf(variants: readonly Variant[]): JSONSchema {
-  const names = [...new Set(variants.flatMap((v) => v.fields.map((f) => f.name)))].filter((name) => variants.length <= 1 || name !== "kind").sort()
+  if (variants.length > 1 && variants.some((v) => v.fields.some((f) => f.name === "kind"))) {
+    throw new TypeError("an evaluator variant field named kind collides with the variant discriminator; rename the field")
+  }
+  const names = [...new Set(variants.flatMap((v) => v.fields.map((f) => f.name)))].sort()
   const tagged = variants.length > 1
   const properties = Object.fromEntries(names.map((name) => [name, described(variants.flatMap((v) => v.fields).find((f) => f.name === name)!.schema)]))
   return {

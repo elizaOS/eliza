@@ -5,7 +5,9 @@ import { defineEvaluator } from "../src/kinds/evaluator.vibe"
 it.effect("a field named kind does not overwrite the variant discriminator (spec/kinds/agent.md, 'An evaluator reads a finished turn into its input, and does what its effects name')", () =>
   effect {
     const input = Schema.Union([Schema.Struct({ tag: Schema.Literal("Alpha"), kind: Schema.Number }), Schema.Struct({ tag: Schema.Literal("Beta"), kind: Schema.String })])
-    const evaluator = defineEvaluator({ instance: { name: "e", machine: { spec: "s" }, effects: [] }, input, receipt: () => undefined, debt: () => undefined } as never, { keep: { Alpha: async () => undefined, Beta: async () => undefined } } as never)
+    assert.throws(() => defineEvaluator({ instance: { name: "e", machine: { spec: "s" }, effects: [] }, input, receipt: () => undefined, debt: () => undefined } as never, { keep: { Alpha: async () => undefined, Beta: async () => undefined } } as never), TypeError)
+    const plain = Schema.Union([Schema.Struct({ tag: Schema.Literal("Alpha"), count: Schema.Number }), Schema.Struct({ tag: Schema.Literal("Beta"), count: Schema.Number })])
+    const evaluator = defineEvaluator({ instance: { name: "e", machine: { spec: "s" }, effects: [] }, input: plain, receipt: () => undefined, debt: () => undefined } as never, { keep: { Alpha: async () => undefined, Beta: async () => undefined } } as never)
     assert.deepStrictEqual(evaluator.schema.properties?.kind, { type: "string", enum: ["alpha", "beta"] })
-    assert.deepStrictEqual(evaluator.schema.required, ["kind"])
+    assert.deepStrictEqual(evaluator.schema.required, ["kind", "count"])
   })
