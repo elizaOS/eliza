@@ -1,0 +1,11 @@
+// spec/agent/voice/clientAudio.md, "The capture keeps a bounded prefix in arrival order while the meter keeps counting"
+import { assert, it } from "@effect/vitest"
+import { captureLevelOf } from "../src/voice/capture.vibe"
+
+it.effect("a level past unreadable samples is still a level (spec/agent/voice/clientAudio.md, 'The capture keeps a bounded prefix in arrival order while the meter keeps counting')", () =>
+  effect {
+    assert.strictEqual(captureLevelOf(new Float32Array([])), 0)
+    assert.strictEqual(captureLevelOf(new Float32Array([Number.NaN, Number.POSITIVE_INFINITY])), 0)
+    assert.isBelow(Math.abs(captureLevelOf(new Float32Array([Number.NaN, 0.5, -0.5])) - 0.5), 1e-6)
+    assert.strictEqual(Number.isFinite(captureLevelOf(new Float32Array([1e30, -1e30]))), true)
+  })
