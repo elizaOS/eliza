@@ -1,9 +1,23 @@
 // spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"
 import { assert, it } from "@effect/vitest"
+import { mkdtempSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { DmChannelRegistry } from "../src/access.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof DmChannelRegistry, "function")
+    const file = join(mkdtempSync(join(tmpdir(), "dm-registry-")), "dm.json")
+    writeFileSync(file, JSON.stringify({ version: 1, entries: [
+      { channelId: "111111111111111111", userId: "222222222222222222", lastSeenAt: -1 },
+      { channelId: "333333333333333333", userId: "222222222222222222", lastSeenAt: 1000 },
+    ] }))
+    const registry = new DmChannelRegistry(file)
+    assert.strictEqual(registry.get("111111111111111111"), undefined)
+    assert.strictEqual(registry.get("333333333333333333")?.lastSeenAt, 1000)
+    registry.record("333333333333333333", "222222222222222222", Number.NaN)
+    assert.isTrue(Number.isFinite(registry.get("333333333333333333")?.lastSeenAt))
+    registry.record("333333333333333333", "222222222222222222", -5)
+    assert.isTrue((registry.get("333333333333333333")?.lastSeenAt ?? 0) > 0)
   })
 })
