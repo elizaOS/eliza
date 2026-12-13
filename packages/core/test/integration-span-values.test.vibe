@@ -10,4 +10,9 @@ it.effect("impossible span values are not recorded as telemetry (spec/core/integ
     span.success({ statusCode: 200.5 })
     const event = JSON.parse(lines[0].slice(lines[0].indexOf("{")))
     assert.deepStrictEqual([event.durationMs, event.timeoutMs, event.statusCode], [0, undefined, undefined])
+    let hugeTick = 0
+    const huge = createIntegrationTelemetrySpan({ boundary: "cloud", operation: "probe", timeoutMs: 10 ** 12 }, { now: () => (hugeTick += 1) === 1 ? 1000 : 1000 + 10 ** 12, sink: { info: (line: string) => lines.push(line), warn: (line: string) => lines.push(line) } } as never)
+    huge.success({ statusCode: 200 })
+    const bounded = JSON.parse(lines[1].slice(lines[1].indexOf("{")))
+    assert.deepStrictEqual([bounded.durationMs, bounded.timeoutMs, bounded.statusCode], [3600000, 3600000, 200])
   })

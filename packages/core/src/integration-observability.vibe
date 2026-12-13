@@ -136,9 +136,9 @@ export function createIntegrationTelemetrySpan(
       boundary: meta.boundary,
       operation: meta.operation,
       outcome,
-      durationMs: Number.isFinite(now() - startedAt) ? Math.max(0, now() - startedAt) : 0,
+      durationMs: Number.isFinite(now() - startedAt) ? Math.min(3600000, Math.max(0, now() - startedAt)) : 0,
     }
-    if (typeof meta.timeoutMs === "number" && Number.isFinite(meta.timeoutMs) && meta.timeoutMs >= 0) event.timeoutMs = meta.timeoutMs
+    if (typeof meta.timeoutMs === "number" && Number.isFinite(meta.timeoutMs) && meta.timeoutMs >= 0) event.timeoutMs = Math.min(3600000, meta.timeoutMs)
     if (typeof args?.statusCode === "number" && Number.isInteger(args.statusCode) && args.statusCode >= 100 && args.statusCode <= 599) {
       event.statusCode = args.statusCode
     }
