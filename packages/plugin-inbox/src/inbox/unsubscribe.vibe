@@ -137,7 +137,7 @@ export function isOneClickPostHeader(value: string | null): boolean {
   const eq = pair.indexOf("=")
   if (eq < 0) return false
   const key = pair.slice(0, eq).trim()
-  const val = pair.slice(eq + 1).trim()
+  const val = pair.slice(eq + 1).trim().replace(/^["']|["']$/gu, "").trim()
   return /^List-Unsubscribe$/i.test(key) && /^One-Click$/i.test(val)
 }
 

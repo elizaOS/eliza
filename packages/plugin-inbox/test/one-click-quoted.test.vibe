@@ -1,0 +1,11 @@
+// spec/inbox/triage.md, "Classifier output is accepted only with closed reasoning and structured JSON, and degraded platforms never claim a clean empty inbox"
+import { assert, it } from "@effect/vitest"
+import { isOneClickPostHeader } from "../src/inbox/unsubscribe.vibe"
+
+it.effect("a one-click unsubscribe header is read past quoting", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(isOneClickPostHeader('List-Unsubscribe="One-Click"'), true)
+    assert.strictEqual(isOneClickPostHeader(" List-Unsubscribe = One-Click "), true)
+    assert.strictEqual(isOneClickPostHeader("List-Unsubscribe=Two-Click"), false)
+  })
+})
