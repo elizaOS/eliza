@@ -1,0 +1,11 @@
+// spec/core/capabilityRouting.md, "A failed request carries a typed failure"
+import { assert, it } from "@effect/vitest"
+import { UnavailableCapabilityRouter } from "../src/capabilities/router.vibe"
+
+it.effect("unavailable capability errors name their endpoint (spec/core/capabilityRouting.md, 'A failed request carries a typed failure')", () =>
+  effect {
+    const router = new UnavailableCapabilityRouter()
+    const detailsOf = async (call: Promise<unknown>) => { try { await call; return undefined } catch (error) { return (error as { details?: unknown }).details } }
+    assert.deepStrictEqual(try promise(() => detailsOf(router.plugin.listModules({ endpointId: "e1", traceSessionId: "t1" }))), { endpointId: "e1", traceSessionId: "t1" })
+    assert.deepStrictEqual(try promise(() => detailsOf(router.fs.list({ path: "/x", endpointId: "e1" }))), { path: "/x", endpointId: "e1" })
+  })

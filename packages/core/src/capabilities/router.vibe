@@ -146,7 +146,7 @@ export class UnavailableCapabilityRouter implements ElizaCapabilityRouter {
         this.unavailable(
           "fs",
           "fs.list",
-          definedFields<FileListParams>(params ?? {}, FILE_LIST_DETAIL_KEYS),
+          definedFields<FileListParams>(params ?? {}, [...FILE_LIST_DETAIL_KEYS, "endpointId", "traceSessionId"]),
         ),
       readText: (params) => this.unavailable("fs", "fs.readText", { path: params.path }),
       writeText: (params) => this.unavailable("fs", "fs.writeText", { path: params.path }),
@@ -174,7 +174,7 @@ export class UnavailableCapabilityRouter implements ElizaCapabilityRouter {
         this.unavailable(
           "plugin",
           "plugin.modules.list",
-          definedFields<FileListParams>(params ?? {}, FILE_LIST_DETAIL_KEYS),
+          definedFields<PluginListModulesParams>(params ?? {}, ["endpointId", "traceSessionId"]),
         ),
       invokeAction: (params) =>
         this.unavailable("plugin", "plugin.action.invoke", {
