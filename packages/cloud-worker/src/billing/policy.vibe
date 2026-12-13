@@ -22,6 +22,25 @@ export function planSummary(policy: Policy) {
   return { key: wirePlanKey(policy.planKey), source: planSources[policy.source], effectiveUntil: policy.ends.tag === "PlanEndsAt" ? policy.ends.endsAtMs : null }
 }
 
+export function heldGrantOf(row: Readonly<Record<string, unknown>>, organizationId: string): HeldGrant | undefined {
+  const planKey = parsePlanKey(row.plan_key)
+  const grantId = toText(row.id)?.trim()
+  const idempotencyKey = toText(row.idempotency_key)?.trim()
+  const startsAt = toInt(row.effective_from)
+  const endsAt = row.effective_until === null ? undefined : toInt(row.effective_until)
+  if (planKey === undefined || !grantId || !idempotencyKey || !Number.isSafeInteger(startsAt) || startsAt < 0 ||
+      (endsAt !== undefined && (!Number.isSafeInteger(endsAt) || endsAt <= startsAt))) return undefined
+  return {
+    planKey,
+    sponsoredInference: row.sponsored_inference === true,
+    grant: {
+      grantId, organizationId, idempotencyKey, startsAt,
+      ends: endsAt === undefined ? { tag: "NeverEnds" } : { tag: "EndsAt", endsAtMs: endsAt },
+      standing: { tag: "InForce" }
+    }
+  }
+}
+
 effect function heldGrants(tx: Tx, organizationId: string): (HeldGrant[] | undefined)!StoreFailure {
   const rows = try tx.query(
     `SELECT g.id, g.idempotency_key, g.plan_key, g.effective_from, g.effective_until, c.sponsored_inference
@@ -32,18 +51,9 @@ effect function heldGrants(tx: Tx, organizationId: string): (HeldGrant[] | undef
   )
   const grants: HeldGrant[] = []
   for (const row of rows) {
-    const planKey = parsePlanKey(row.plan_key)
-    const grantId = toText(row.id)
-    if (planKey === undefined || grantId === undefined) return undefined
-    grants.push({
-      planKey,
-      sponsoredInference: row.sponsored_inference === true,
-      grant: {
-        grantId, organizationId, idempotencyKey: toText(row.idempotency_key) ?? "", startsAt: toInt(row.effective_from),
-        ends: row.effective_until === null ? { tag: "NeverEnds" } : { tag: "EndsAt", endsAtMs: toInt(row.effective_until) },
-        standing: { tag: "InForce" }
-      }
-    })
+    const grant = heldGrantOf(row, organizationId)
+    if (grant === undefined) return undefined
+    grants.push(grant)
   }
   return grants
 }

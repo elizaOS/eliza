@@ -1,0 +1,11 @@
+// spec/cloud/billing/entitlements.md, "Story: Read my plan without substituting another account or source"
+import { assert, it } from "@effect/vitest"
+import { heldGrantOf } from "../src/billing/policy.vibe"
+
+it("a grant ending before it starts, or naming nothing, makes the policy unreadable (spec/cloud/billing/entitlements.md, 'Story: Read my plan without substituting another account or source')", () => {
+    const row = { id: " grant-1 ", idempotency_key: " key-1 ", plan_key: "plus_monthly", effective_from: 1000, effective_until: 2000, sponsored_inference: true }
+    assert.strictEqual(heldGrantOf(row, "org")?.grant.grantId, "grant-1")
+    assert.strictEqual(heldGrantOf({ ...row, effective_until: 500 }, "org"), undefined)
+    assert.strictEqual(heldGrantOf({ ...row, id: "  " }, "org"), undefined)
+    assert.strictEqual(heldGrantOf({ ...row, idempotency_key: "" }, "org"), undefined)
+})
