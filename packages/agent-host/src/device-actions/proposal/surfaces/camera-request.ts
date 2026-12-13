@@ -36,11 +36,13 @@ export function cameraWords(text: string, assistantName: string): CameraWords {
   const noun = match?.[1] ?? "";
   const camera = match?.[2] ?? "";
   const otherCamera = match?.[3] ?? "";
+  const namedFront = FRONT.test(camera) || FRONT.test(otherCamera);
+  const namedBack = BACK.test(camera) || BACK.test(otherCamera);
   return {
     units: text.length,
     hasControl,
     commanded: match !== null,
-    front: noun.toLowerCase() === "selfie" || FRONT.test(camera) || FRONT.test(otherCamera),
-    back: BACK.test(camera) || BACK.test(otherCamera),
+    front: namedFront !== namedBack ? namedFront : !namedFront && noun.toLowerCase() === "selfie",
+    back: namedBack && !namedFront,
   };
 }

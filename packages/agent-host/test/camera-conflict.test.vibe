@@ -1,0 +1,13 @@
+// spec/agent/deviceActions/surfaces.md, "A named camera is captured only as the owner requested and the phone supports"
+import { assert, it } from "@effect/vitest"
+import { cameraWords } from "../src/device-actions/proposal/surfaces/camera-request.ts"
+
+it.effect("a named back camera settles a selfie request, and naming both settles neither (spec/agent/deviceActions/surfaces.md, 'A named camera is captured only as the owner requested and the phone supports')", () =>
+  effect {
+    const back = cameraWords("take a selfie with the back camera", "Eliza")
+    assert.deepStrictEqual([back.commanded, back.front, back.back], [true, false, true])
+    const both = cameraWords("take a photo with the front and back camera", "Eliza")
+    assert.deepStrictEqual([both.commanded, both.front, both.back], [true, false, false])
+    const plain = cameraWords("take a selfie", "Eliza")
+    assert.deepStrictEqual([plain.front, plain.back], [true, false])
+  })
