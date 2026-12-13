@@ -3,6 +3,7 @@ import type { AgentContext } from "../types/contexts.vibe"
 import type { Memory } from "../types/memory.vibe"
 import type { State } from "../types/state.vibe"
 import { getActiveRoutingContextsForTurn, routingContextsOverlap } from "../utils/context-routing.vibe"
+import { escapeRegExp } from "../utils/string-boundaries.vibe"
 
 export interface ActionContextValidationOptions {
   contexts: readonly AgentContext[]
@@ -35,18 +36,20 @@ export function validateActionKeywords(
   recentMessages: Memory[],
   keywords: string[],
 ): boolean {
-  const normalizedKeywords = keywords
-    .filter((keyword) => keyword.trim().length > 0)
-    .map((keyword) => keyword.trim().toLowerCase())
+  const normalizedKeywords = [...new Set(keywords
+    .map((keyword) => keyword.trim().toLowerCase().replace(/\s+/g, " "))
+    .filter((keyword) => keyword.length > 0))]
   if (normalizedKeywords.length === 0) return false
   const combinedText = recentMessageText(
     message,
     recentMessages,
-  )?.toLowerCase()
-  return (
-    combinedText !== undefined
-    && normalizedKeywords.some((keyword) => combinedText.includes(keyword))
-  )
+  )?.toLowerCase().replace(/\s+/g, " ")
+  if (combinedText === undefined) return false
+  return normalizedKeywords.some((keyword) => {
+    const before = /^[\p{L}\p{N}_]/u.test(keyword) ? "(?<![\\p{L}\\p{N}_])" : ""
+    const after = /[\p{L}\p{N}_]$/u.test(keyword) ? "(?![\\p{L}\\p{N}_])" : ""
+    return new RegExp(`${before}${escapeRegExp(keyword)}${after}`, "u").test(combinedText)
+  })
 }
 
 export function validateActionRegex(

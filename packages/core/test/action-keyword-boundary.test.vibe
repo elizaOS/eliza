@@ -1,0 +1,11 @@
+// spec/core/actionPlanning.md, "Story: Plan and execute tool calls"
+import { assert, it } from "@effect/vitest"
+import { validateActionKeywords } from "../src/actions/validation.vibe"
+
+it.effect("a keyword inside another word does not trigger the action (spec/core/actionPlanning.md, 'Story: Plan and execute tool calls')", () =>
+  effect {
+    const message = (text: string) => ({ content: { text } }) as never
+    assert.strictEqual(validateActionKeywords(message("start the car"), [], ["art"]), false)
+    assert.strictEqual(validateActionKeywords(message("art class today"), [], ["art"]), true)
+    assert.strictEqual(validateActionKeywords(message("please open   the app"), [], ["open the app"]), true)
+  })
