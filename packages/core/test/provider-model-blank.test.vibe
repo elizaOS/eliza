@@ -1,0 +1,10 @@
+// spec/core/models.md, "Story: Dispatch a complete admitted request"
+import { assert, it } from "@effect/vitest"
+import { resolveProviderModelString } from "../src/runtime/model-policy.vibe"
+
+it("a provider model is resolved only from a name that reads (spec/core/models.md, 'Story: Dispatch a complete admitted request')", () => {
+    const runtime = { getSetting: (key: string) => key === "SMALL_MODEL" ? " configured-model " : undefined } as never
+    assert.strictEqual(resolveProviderModelString(runtime, "TEXT_SMALL", "   ", "\u200b"), "configured-model")
+    assert.strictEqual(resolveProviderModelString(runtime, "TEXT_SMALL", " options-model "), "options-model")
+    assert.strictEqual(resolveProviderModelString(runtime, "TEXT_SMALL", undefined, " effective-model "), "effective-model")
+})

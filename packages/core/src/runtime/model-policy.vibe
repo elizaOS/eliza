@@ -207,14 +207,22 @@ const PROVIDER_MODEL_SETTING_PREFIXES = [
   "",
 ]
 
+const namedModel = (value: unknown): string | undefined => {
+  if (typeof value !== "string") return undefined
+  const cleaned = value.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").trim()
+  return cleaned === "" ? undefined : cleaned
+}
+
 export function resolveProviderModelString(
   runtime: IAgentRuntime,
   resolvedModelType: string,
   optionsModel?: string,
   effectiveModelId?: string,
 ): string {
-  if (effectiveModelId) return effectiveModelId
-  if (optionsModel) return optionsModel
+  const effective = namedModel(effectiveModelId)
+  if (effective) return effective
+  const options = namedModel(optionsModel)
+  if (options) return options
 
   for (
     const candidate of getModelFallbackChain(
@@ -224,8 +232,8 @@ export function resolveProviderModelString(
     const settingKey = SLOT_MODEL_SETTINGS.get(candidate)
     if (!settingKey) continue
     for (const prefix of PROVIDER_MODEL_SETTING_PREFIXES) {
-      const val = runtime.getSetting(`${prefix}${settingKey}`)
-      if (typeof val === "string" && val) return val
+      const val = namedModel(runtime.getSetting(`${prefix}${settingKey}`))
+      if (val) return val
     }
   }
 
