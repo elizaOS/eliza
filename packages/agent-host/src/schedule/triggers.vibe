@@ -139,6 +139,14 @@ interface Moved {
 
 const scheduleOf = { once: "OnceAt", cron: "CronSchedule", event: "OnRuntimeEvent" } as const satisfies Record<TriggerTiming["kind"], TriggerType>
 
+export function triggerTimingReadable(timing: TriggerTiming): boolean {
+  switch (timing.kind) {
+    case "once": return Number.isSafeInteger(timing.at) && timing.at > 0
+    case "cron": return timing.expression.trim() !== ""
+    case "event": return timing.eventKind.trim() !== ""
+  }
+}
+
 function atOf(facts: ScheduleFacts, timing: TriggerTiming, timezone: string, now: number): number {
   switch (timing.kind) {
     case "once": return timing.at
@@ -318,6 +326,7 @@ export function promptTriggers(deps: TriggerDeps): PromptTriggers {
 
   effect function create(draft: TriggerDraft): TriggerWrite!! {
     return try serial(effect {
+      if (!triggerTimingReadable(draft.timing)) return refusal("Invalid")
       if (draft.program !== undefined && !recapTriggerAdmitted(draft.timing.kind === "cron", draft.deliveryConversationId !== undefined)) return refusal("Invalid")
       const resolved = try promise(() => delivery.resolveRoom(draft.deliveryConversationId))
       const now = try Clock.currentTimeMillis
@@ -338,6 +347,7 @@ export function promptTriggers(deps: TriggerDeps): PromptTriggers {
     return try serial(effect {
       const row = try orDie(getTrigger(host.adapter, id))
       if (row === undefined) return { kind: "notFound" } satisfies TriggerWrite
+      if (!triggerTimingReadable(draft.timing)) return refusal("Invalid")
       const requested = draft.deliveryConversationId
       const program = row.details.program
       if (program !== undefined && !recapEditAdmitted(draft.timing.kind === "cron", requested === undefined || requested === row.state.room, draft.instructions === row.details.instructions)) return refusal("Invalid")

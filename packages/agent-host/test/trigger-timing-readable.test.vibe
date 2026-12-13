@@ -1,0 +1,12 @@
+// spec/agent/schedule/triggers.md, "Story: Run a trigger now or on schedule without losing my edits"
+import { assert, it } from "@effect/vitest"
+import { triggerTimingReadable } from "../src/schedule/triggers.vibe"
+
+it.effect("a timing naming no readable instant, expression, or event is refused (spec/agent/schedule/triggers.md, 'Story: Run a trigger now or on schedule without losing my edits')", () =>
+  effect {
+    assert.strictEqual(triggerTimingReadable({ kind: "once", at: 1_800_000_000_000 }), true)
+    assert.deepStrictEqual([Number.NaN, Number.POSITIVE_INFINITY, 1.5, 0, -1].map((at) => triggerTimingReadable({ kind: "once", at })), [false, false, false, false, false])
+    assert.strictEqual(triggerTimingReadable({ kind: "cron", expression: "  " }), false)
+    assert.strictEqual(triggerTimingReadable({ kind: "event", eventKind: " " }), false)
+    assert.strictEqual(triggerTimingReadable({ kind: "event", eventKind: "ping" }), true)
+  })
