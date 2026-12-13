@@ -34,6 +34,7 @@ import {
   createCodeVerifier,
   fetchMediaDataSafe,
   getEpochMs,
+  getXSetting,
   handleXRoute,
   isDuplicateTweetText,
   isEndpointOwnedByCloudBase,
@@ -1122,5 +1123,18 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
         },
       },
     )
+  })
+})
+
+it.effect('a blank-rendering X client or broker setting reads as unset (spec/x/auth.md, "Story: Enforce fail-closed retry, OAuth state, and Cloud credential boundaries")', effect () => {
+  const { runtime } = makeRuntime({
+    TWITTER_CLIENT_ID: "\u200b\u1160",
+    TWITTER_BROKER_URL: "\u2800\uFFA0",
+    TWITTER_REDIRECT_URI: " https://example.com/callback ",
+  })
+  try Effect.try(() => {
+    assert.strictEqual(getXSetting(runtime, "TWITTER_CLIENT_ID"), undefined)
+    assert.strictEqual(getXSetting(runtime, "TWITTER_BROKER_URL"), undefined)
+    assert.strictEqual(getXSetting(runtime, "TWITTER_REDIRECT_URI"), "https://example.com/callback")
   })
 })

@@ -208,11 +208,21 @@ export class XAuthMachineController {
   }
 }
 
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// NEL, control or format controls) name no client, redirect or endpoint:
+// trim() alone lets a value made only of them through as configured, so a
+// blank TWITTER_CLIENT_ID passed the required-config gate and was sent as
+// the OAuth client_id, and a blank TWITTER_BROKER_URL blocked the default
+// broker endpoint. Only an all-blank value reads as unset; a visible value
+// is returned unmutated apart from trimming the ends.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
 export function getXSetting(runtime: IAgentRuntime, key: string): string | undefined {
   const val = runtime.getSetting(key)
   if (typeof val === "string") {
     const trimmed = val.trim()
-    return trimmed.length > 0 ? trimmed : undefined
+    return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
   }
   if (typeof val === "boolean" || typeof val === "number") return String(val)
   return undefined
