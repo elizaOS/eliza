@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { addGraphEntity, makeMemoryGraphStoreLayer } from "../src/index.vibe"
+
+it.effect("an entity name is stored trimmed", effect () => {
+  provide makeMemoryGraphStoreLayer() {
+    const graph = try addGraphEntity("owner", "ada", "  Ada Lovelace  ")
+    try Effect.try(() => {
+      assert.isTrue(JSON.stringify(graph).includes('"Ada Lovelace"'))
+      assert.isFalse(JSON.stringify(graph).includes('"  Ada Lovelace  "'))
+    })
+  }
+})
