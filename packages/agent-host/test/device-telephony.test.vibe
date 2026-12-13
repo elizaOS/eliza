@@ -89,7 +89,7 @@ module node {
       const previous = new Set((await proposals(client)).map(({ id }) => id))
       const before = cloud.calls.length
       const answer = reply("No phone read.")
-      cloud.script(...(operation === undefined ? [answer] : [toolCalls("", propose(operation)), answer]))
+      cloud.replaceScript(...(operation === undefined ? [answer] : [toolCalls("", propose(operation)), answer]))
       const turn = (await client.call("POST", "/api/conversations/" + conversation.id + "/messages", { text, metadata: direct }, caps)).json as Turn
       const fresh = (await proposals(client)).filter(({ id }) => !previous.has(id))
       const plans = cloud.calls.slice(before).filter(({ path }) => path.endsWith("/chat/completions")).length
@@ -264,7 +264,7 @@ module node {
     const turnWith = async (words: string, operations: readonly unknown[], answer = "Okay.", caps?: string, refused = false) => {
       const before = new Set((await proposals(client)).map(({ id }) => id))
       const sent = cloud.calls.length
-      cloud.script(...operations.map((operation) => toolCalls("", propose(operation))), reply(answer), ...(refused ? [reply(retold)] : []))
+      cloud.replaceScript(...operations.map((operation) => toolCalls("", propose(operation))), reply(answer), ...(refused ? [reply(retold)] : []))
       const turn = (await client.call("POST", path, { text: words, metadata: direct }, caps)).json as Turn
       const offered = (await proposals(client)).find(({ id }) => !before.has(id))
       const told = reportedTo(cloud.calls.slice(sent))

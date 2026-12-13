@@ -237,7 +237,6 @@ module node {
         const handoff = direct && directEligible(checked.opType)
         const askBeforeActing = Object.getOwnPropertyDescriptor(message.content.metadata ?? {}, "askBeforeActing")?.value === true
         const told = family?.proposedText(operation, { direct, timeZone, ownerText, ...(askBeforeActing ? { askBeforeActing } : {}) })
-        // The phone supplies the answer after this handoff. A second model turn here can block the read itself.
         const thisRead = !replayed && earlier.length === 0 && turn.completesReads && showsReadReplyOrigin(state)
           && state.origin.inReplyTo === message.id && state.origin.conversationId === turn.conversationId
           && state.origin.requestId === turn.requestId
@@ -282,7 +281,6 @@ module node {
     if (withheld !== undefined) return withheld === notOffered ? coached(withheld) : refused(withheld)
     const grounded = await Effect.runPromise(family.ground(proposed, turn, input))
     const admitted = grounded.kind === "Grounded" && family.types.includes(grounded.operation.type) ? turn.admit(grounded.operation) : undefined
-    // Never fall back to an older broad request when the narrow read is unavailable.
     if (phoneRead && latestSenderOnly(turn.ownerText) && admitted === undefined) {
       return refused(grounded.kind === "Refused" ? grounded : unavailable)
     }

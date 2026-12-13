@@ -93,7 +93,6 @@ export function readsFirst(turn: DeviceTurn, tool: string): readonly ReadFirst[]
         ? "The owner asked only who sent the latest text. Request sms_latest_sender with last-four disclosure. Never read messages or infer the sender from history."
         : "The phone does not offer a latest-sender read. Explain that limitation without looking up message history.",
       notRead: "I couldn't check the latest sender.",
-      // A requested text read is narrowed during grounding. Refused reads still count as attempts.
       reads: (params) => phoneRecordRead(operationType(params)) && operationType(params) !== "calls_read_recent",
     }]
   }
