@@ -49,8 +49,21 @@ function readProcessEnv(key: string): string | undefined {
   return value === undefined ? undefined : String(value)
 }
 
+// Blank-rendering characters (zero-width, Braille blank, NEL, control
+// or format controls) name no model or endpoint: trim() alone lets a
+// setting made only of them through as a model name or base URL, so it
+// reads as unset and the caller falls back to its default. The same
+// characters mixed into a visible value are stripped too, so a control
+// embedded in a model name or endpoint is never sent as part of it.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+function stripBlankRendering(value: string | undefined): string {
+  return value === undefined ? "" : value.replace(BLANK_RENDERING, "")
+}
+
 function normalizeEndpointSetting(value: string | undefined): string | undefined {
-  const normalized = value?.trim()
+  const normalized = stripBlankRendering(value)
   return normalized ? normalized : undefined
 }
 
@@ -63,8 +76,7 @@ export function getSetting(runtime: IAgentRuntime, key: string, defaultValue?: s
 }
 
 export function getTrimmedSetting(runtime: IAgentRuntime, key: string): string {
-  const value = getSetting(runtime, key)
-  return value === undefined ? "" : value.trim()
+  return stripBlankRendering(getSetting(runtime, key))
 }
 
 export function hasNonEmptySetting(runtime: IAgentRuntime, key: string): boolean {
@@ -479,3 +491,4 @@ export function buildPluginConfig(): Record<string, string | null> {
   }
   return config
 }
+

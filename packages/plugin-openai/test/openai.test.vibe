@@ -24,6 +24,7 @@ import {
   handleImageDescription,
   handleImageGeneration,
   handleResearch,
+  getSmallModel,
   handleTextToSpeech,
   handleTranscription,
   isCerebrasMode,
@@ -471,6 +472,21 @@ it('Cerebras routing, base URL isolation, capability gating, reasoning replay, s
   )
   assert.strictEqual(
     resolveOpenAIBaseURL((k) => ({ ELIZA_PROVIDER: "cerebras", OPENAI_BASE_URL: "https://proxy.example.com/v1" }[k]), () => false),
+    "https://proxy.example.com/v1",
+  )
+
+  // A base URL or model setting of only blank-rendering characters names
+  // no endpoint or model: it reads as unset instead of being sent as-is,
+  // and blank-rendering characters mixed into a URL are stripped.
+  for (const blank of ["\u200b", "\u2800", "\u0085", "\u0007", "\uFFF9", "\u{13430}"]) {
+    assert.strictEqual(
+      resolveOpenAIBaseURL((k) => ({ OPENAI_BASE_URL: blank }[k]), () => false),
+      "https://api.openai.com/v1",
+    )
+    assert.strictEqual(getSmallModel(makeRuntime({ OPENAI_SMALL_MODEL: blank })), "gpt-5.6-luna")
+  }
+  assert.strictEqual(
+    resolveOpenAIBaseURL((k) => ({ OPENAI_BASE_URL: "https://proxy.example.com\u0007/v1\u200b" }[k]), () => false),
     "https://proxy.example.com/v1",
   )
 
@@ -1198,3 +1214,4 @@ it('Wire strict gating inspects objects nested in combinator and definition subs
     await srv.stop()
   }
 })
+
