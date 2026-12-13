@@ -137,7 +137,9 @@ effect function receipt(plugin: string, method: string, operationId: string, cal
 
 effect function deleted(plugin: string, call: () => Promise<unknown>) {
   const answered = try reply(plugin, "deletePreparedTrash", Receipt, call)
-  const settledRows: TrashReceipt = { ...answered, status: answered.skippedIds.length + answered.failedIds.length === 0 ? "deleted" : "partial" }
+  const skippedIds = [...new Set(answered.skippedIds)]
+  const failedIds = [...new Set(answered.failedIds)].filter((id) => !skippedIds.includes(id))
+  const settledRows: TrashReceipt = { ...answered, skippedIds, failedIds, status: skippedIds.length + failedIds.length === 0 ? "deleted" : "partial" }
   return settledRows
 }
 

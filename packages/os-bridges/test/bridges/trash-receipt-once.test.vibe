@@ -1,0 +1,12 @@
+// spec/os/android/media/trash.md, "Deleting uses the consumed snapshot and reports only its rows"
+import { assert, it } from "@effect/vitest"
+import { photosClient } from "../../src/bridges/media.vibe"
+
+it.effect("an item named twice, or as both skipped and failed, counts once (spec/os/android/media/trash.md, 'Deleting uses the consumed snapshot and reports only its rows')", () =>
+  effect {
+    const plugin = { deletePreparedTrash: async () => ({ skippedIds: ["a", "a"], failedIds: ["a", "b", "b"] }) } as never
+    const receipt = try promise(() => photosClient(plugin).deletePreparedTrash("confirm-1" as never))
+    assert.deepStrictEqual(receipt.skippedIds, ["a"])
+    assert.deepStrictEqual(receipt.failedIds, ["b"])
+    assert.strictEqual(receipt.status, "partial")
+  })
