@@ -264,7 +264,7 @@ export class RuntimePipelineHooks {
       )
       this.pipelineHooksByPhase.set(phase, hooks)
     }
-    return hooks
+    return [...hooks]
   }
 
   upsertPipelineHook(entry: ResolvedPipelineHook): void {
