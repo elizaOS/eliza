@@ -57,15 +57,22 @@ function refusalOf(text: string): RefusalRead | undefined {
   } catch {
     return undefined
   }
-  if (typeof body !== "object" || body === null || !("error" in body) || typeof body.error !== "string") return undefined
-  const code = codeOfWire.get(body.error)
+  if (typeof body !== "object" || body === null || !("error" in body)) return undefined
+  const nested = typeof body.error === "object" && body.error !== null ? body.error as Record<string, unknown> : undefined
+  const wire = typeof body.error === "string" ? body.error
+    : typeof nested?.code === "string" ? nested.code
+    : typeof nested?.error === "string" ? nested.error : undefined
+  if (wire === undefined) return undefined
+  const code = codeOfWire.get(wire)
   if (code === undefined) return undefined
-  const reason = "reason" in body && typeof body.reason === "string" ? reasonOfWire.get(body.reason) ?? "NoReason" : "NoReason"
+  const field = (name: string) => name in body ? (body as Record<string, unknown>)[name] : nested?.[name]
+  const reasonValue = field("reason")
+  const reason = typeof reasonValue === "string" ? reasonOfWire.get(reasonValue) ?? "NoReason" : "NoReason"
   return {
     code,
     reason,
-    retryAt: "retryAt" in body ? timeOf(body.retryAt) : 0,
-    resetsAt: "resetsAt" in body ? timeOf(body.resetsAt) : 0
+    retryAt: timeOf(field("retryAt")),
+    resetsAt: timeOf(field("resetsAt"))
   }
 }
 
