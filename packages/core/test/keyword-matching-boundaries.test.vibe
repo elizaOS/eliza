@@ -18,6 +18,17 @@ describe("keyword-matching word boundaries and longest-match ordering", () => {
     assert.strictEqual(textIncludesKeywordTerm("myself- check", "self-"), false)
   })
 
+  it("matches punctuated plain-ASCII labels at a word edge", () => {
+    assert.strictEqual(textIncludesKeywordTerm("@c++ do it", "c++"), true)
+    assert.strictEqual(textIncludesKeywordTerm("@c++: do it", "c++"), true)
+    assert.strictEqual(textIncludesKeywordTerm("@agent#1 do it", "agent#1"), true)
+    assert.strictEqual(textIncludesKeywordTerm("@c++x do it", "c++"), false)
+    assert.strictEqual(textIncludesKeywordTerm("@agent#12 do it", "agent#1"), false)
+    assert.strictEqual(textIncludesKeywordTerm("@xagent#1 do it", "agent#1"), false)
+    assert.strictEqual(textIncludesKeywordTerm("@plain do it", "plain"), true)
+    assert.strictEqual(textIncludesKeywordTerm("@plainx do it", "plain"), false)
+  })
+
   it("ranks candidate terms by normalized length rather than raw padded length in findKeywordTermMatch", () => {
     assert.strictEqual(
       findKeywordTermMatch("hi hello", ["   hi   ", "hello"]),
