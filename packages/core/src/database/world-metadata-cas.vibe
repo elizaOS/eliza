@@ -14,6 +14,7 @@ export function worldMetadataValueEquals(
   right: unknown,
 ): boolean {
   if (left === right) return true
+  if (typeof left === "number" && typeof right === "number" && Number.isNaN(left) && Number.isNaN(right)) return true
   if (Array.isArray(left) && Array.isArray(right)) {
     return (
       left.length === right.length

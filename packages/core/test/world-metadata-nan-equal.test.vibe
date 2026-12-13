@@ -1,0 +1,8 @@
+// spec/core/storage.md, "Story: Preserve storage compatibility without hiding unsupported operations"
+import { assert, it } from "@effect/vitest"
+import { worldMetadataValueEquals } from "../src/database/world-metadata-cas.vibe"
+
+it.effect("NaN equals NaN at any depth and nothing else changes (spec/core/storage.md, 'Story: Preserve storage compatibility without hiding unsupported operations')", () =>
+  effect {
+    assert.deepStrictEqual([worldMetadataValueEquals(Number.NaN, Number.NaN), worldMetadataValueEquals({ a: [Number.NaN] }, { a: [Number.NaN] }), worldMetadataValueEquals(Number.NaN, 0), worldMetadataValueEquals({ a: 1 }, { a: 2 })], [true, true, false, false])
+  })
