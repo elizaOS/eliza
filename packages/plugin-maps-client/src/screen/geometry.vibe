@@ -104,12 +104,15 @@ export interface MapView {
 }
 
 export function normalizedView(view: MapView): MapView {
+  const bound = (value: number) => Number.isFinite(value) ? Math.max(-90, Math.min(90, value)) : 0
+  const north = bound(view.north)
+  const south = bound(view.south)
   return {
-    north: Math.max(-90, Math.min(90, view.north)),
-    south: Math.max(-90, Math.min(90, view.south)),
+    north: Math.max(north, south),
+    south: Math.min(north, south),
     east: normalizeLng(view.east),
     west: normalizeLng(view.west),
-    zoom: view.zoom,
+    zoom: Number.isFinite(view.zoom) ? Math.max(0, view.zoom) : 0,
   }
 }
 
