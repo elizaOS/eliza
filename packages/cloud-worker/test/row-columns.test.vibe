@@ -1,0 +1,10 @@
+// spec/cloud/shared/metering.md, "Story: Settle every call once"
+import { assert, it } from "@effect/vitest"
+import { rowColumnsProblem } from "../src/store/rows.vibe"
+
+it("a reserved or malformed extra column is refused before it reaches SQL (spec/cloud/shared/metering.md, 'Story: Settle every call once')", () => {
+    assert.strictEqual(rowColumnsProblem({ window_end: 1 }), undefined)
+    assert.isTrue(rowColumnsProblem({ state: "{}" }) !== undefined)
+    assert.isTrue(rowColumnsProblem({ revision: 2 }) !== undefined)
+    assert.isTrue(rowColumnsProblem({ "key; DROP": 1 }) !== undefined)
+})
