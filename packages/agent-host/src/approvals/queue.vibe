@@ -43,11 +43,19 @@ schema Kept {
   readonly details: readonly Details[]
 }
 const ResolveFailure = Schema.Struct({ code: Schema.String, retryable: Schema.Boolean, acceptance: Schema.Literals(["not_accepted", "unknown"]) })
-const LedgerOutcome = Schema.Struct({
+export const LedgerOutcome = Schema.Struct({
   result: Schemas.LedgerResult,
   text: Schema.String,
   failure: Schema.optionalKey(ResolveFailure),
-})
+}).check(Schema.makeFilter((outcome) => {
+  if (outcome.text.trim() === "") return false
+  if (outcome.result === "ChangeSucceeded") return outcome.failure === undefined
+  const failure = outcome.failure
+  if (failure === undefined || failure.code.trim() === "" || failure.code.trim() !== failure.code) return false
+  if (outcome.result === "ChangeRetryable") return failure.retryable
+  if (outcome.result === "ChangeUnconfirmed") return failure.acceptance === "unknown"
+  return failure.acceptance === "not_accepted"
+}))
 const decodeNewApproval = Schema.decodeUnknownOption(NewApproval, { onExcessProperty: "error" })
 const decodeKept = Schema.decodeUnknownOption(Kept, { onExcessProperty: "error" })
 const decodeOutcome = Schema.decodeUnknownOption(LedgerOutcome, { onExcessProperty: "error" })

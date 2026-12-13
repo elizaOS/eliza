@@ -1,0 +1,10 @@
+// spec/agent/approvals.md, "Story: Resolve what I reviewed, only on the screen"
+import { assert, it } from "@effect/vitest"
+import { LedgerOutcome } from "../src/approvals/queue.vibe"
+
+it.effect("an outcome whose failure disagrees with its result is not accepted (spec/agent/approvals.md, 'Story: Resolve what I reviewed, only on the screen')", () =>
+  effect {
+    const decode = (value: unknown) => Schema.decodeUnknownOption(LedgerOutcome)(value)._tag
+    const failure = { code: "CALENDAR_BUSY", retryable: true, acceptance: "not_accepted" }
+    assert.deepStrictEqual([decode({ result: "ChangeSucceeded", text: "Made." }), decode({ result: "ChangeSucceeded", text: "Made.", failure }), decode({ result: "ChangeRetryable", text: "Later." }), decode({ result: "ChangeRetryable", text: "Later.", failure }), decode({ result: "ChangeUnconfirmed", text: " ", failure: { ...failure, acceptance: "unknown" } })], ["Some", "None", "None", "Some", "None"])
+  })
