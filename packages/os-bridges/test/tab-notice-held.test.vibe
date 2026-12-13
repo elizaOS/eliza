@@ -1,0 +1,13 @@
+// spec/os/browser/tabHost/document.md, "Only a later event from this live tab replaces its document"
+import { assert, it } from "@effect/vitest"
+import { BrowserTabSession } from "../src/bridges/tab-host.vibe"
+
+it.effect("a notice for no held tab, or naming nothing, is not shown (spec/os/browser/tabHost/document.md, 'Only a later event from this live tab replaces its document')", () =>
+  effect {
+    const tabs = new BrowserTabSession({ session: "s1" })
+    tabs.applyOpened({ session: "s1", id: "t1" })
+    assert.strictEqual(tabs.notice({ session: "s1", id: "t1", message: "Saved" }), "Saved")
+    assert.strictEqual(tabs.notice({ session: "s1", id: "gone", message: "Saved" }), undefined)
+    assert.strictEqual(tabs.notice({ session: "s1", id: "t1", message: "   " }), undefined)
+    assert.strictEqual(tabs.notice({ session: "other", id: "t1", message: "Saved" }), undefined)
+  })

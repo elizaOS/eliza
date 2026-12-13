@@ -250,7 +250,9 @@ export class BrowserTabSession {
 
   notice(raw: unknown): string | undefined {
     const event = decoded(TabNotice, raw)
-    return event !== undefined && this.owns(event) ? event.message : undefined
+    return event !== undefined && this.owns(event) && this.has(event.id) && event.message.trim() !== ""
+      ? event.message
+      : undefined
   }
 
   findResult(raw: unknown, findTab: string | undefined | null): BrowserFindOutcome | undefined {
