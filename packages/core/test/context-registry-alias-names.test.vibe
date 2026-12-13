@@ -1,0 +1,13 @@
+// spec/core/contextRegistry.md, "Story: Register an internally consistent context graph"
+import { assert, it } from "@effect/vitest"
+import { ContextRegistry } from "../src/runtime/context-registry.vibe"
+
+it.effect("a blank id or a borrowed alias registers nothing (spec/core/contextRegistry.md, 'Story: Register an internally consistent context graph')", () =>
+  effect {
+    const attempt = (run: () => void) => { try { run(); return "none" } catch { return "threw" } }
+    assert.strictEqual(attempt(() => new ContextRegistry([{ id: " " } as never])), "threw")
+    assert.strictEqual(attempt(() => new ContextRegistry([{ id: "finance", aliases: ["finance"] } as never])), "threw")
+    assert.strictEqual(attempt(() => new ContextRegistry([{ id: "finance" }, { id: "wallet", aliases: ["Finance"] }] as never)), "threw")
+    const registry = new ContextRegistry([{ id: "finance", aliases: [" Money ", "money", " "] } as never])
+    assert.deepStrictEqual(registry.get("finance" as never)?.aliases, ["money"])
+  })

@@ -22,7 +22,7 @@ function normalizeDefinition(definition: ContextDefinition): ContextDefinition {
       : undefined,
     parents: normalizeContextList(definition.parents),
     subcontexts: normalizeContextList(definition.subcontexts),
-    aliases: definition.aliases?.map((alias) => normalizeContextId(alias)),
+    aliases: [...new Set((definition.aliases ?? []).map((alias) => normalizeContextId(alias)).filter((alias) => alias !== ""))],
   }
 }
 
@@ -85,8 +85,21 @@ export effect function registerContextDefinitions(
   const next = new Map(current)
   for (const definition of definitions) {
     const normalized = normalizeDefinition(definition)
+    if (normalized.id === "") {
+      throw new ContextRegistryError("Context definition names no context")
+    }
     if (next.has(normalized.id)) {
       throw new ContextRegistryError(`Duplicate context definition: ${normalized.id}`)
+    }
+    const taken = new Set<AgentContext>()
+    for (const existing of next.values()) {
+      taken.add(existing.id)
+      for (const alias of existing.aliases ?? []) taken.add(alias)
+    }
+    for (const alias of normalized.aliases ?? []) {
+      if (alias === normalized.id || taken.has(alias)) {
+        throw new ContextRegistryError(`Context alias already names a context: ${alias}`)
+      }
     }
     next.set(normalized.id, normalized)
   }
