@@ -1,0 +1,11 @@
+// spec/calendar/screen/actions.md, "Story: Let the agent change my phone's calendar only through my reviews"
+import { assert, it } from "@effect/vitest"
+import { checkTime } from "../src/screen/operations.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(checkTime("2026-12-14T10:00:00Z", "Not/AZone"), "2026-12-14T10:00:00Z")
+    assert.strictEqual(checkTime("not-a-time", "UTC"), "not-a-time")
+    assert.ok(checkTime("2026-12-14T10:00:00Z", "UTC").includes("2026"))
+  })
+})
