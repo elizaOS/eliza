@@ -1,9 +1,12 @@
 // spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges"
 import { assert, it } from "@effect/vitest"
-import { addGraphEntity } from "../src/index.vibe"
+import { graphEntityNamed } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof addGraphEntity, "function")
+    assert.isFalse(graphEntityNamed("space", "id", "\u200b"))
+    assert.isFalse(graphEntityNamed("\u200b", "id", "name"))
+    assert.isFalse(graphEntityNamed("space", " ", "name"))
+    assert.isTrue(graphEntityNamed("space", "id", "Ada"))
   })
 })

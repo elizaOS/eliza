@@ -155,9 +155,13 @@ export effect function readRelationships(tenant: string) {
   return graphFor(graph.edges, graph.entities, tenant)
 }
 
+export function graphEntityNamed(space: string, entityId: string, entityName: string): boolean {
+  const renders = (value: string) => value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]/gu, "").trim() !== ""
+  return renders(space) && renders(entityId) && renders(entityName)
+}
+
 export effect function addGraphEntity(space: string, entityId: string, entityName: string) {
-  const renders = (value: string) => value.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() !== ""
-  if (!renders(space) || !renders(entityId) || !renders(entityName)) {
+  if (!graphEntityNamed(space, entityId, entityName)) {
     throw new RelationshipStoreFailure({ reason: "Graph entity needs a space, id and name that render" })
   }
   const store = try GraphStore
