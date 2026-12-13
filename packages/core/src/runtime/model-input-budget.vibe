@@ -52,6 +52,7 @@ effect function totalMeasure(values: readonly unknown[], mode: EstimationMode): 
 }
 
 export function estimateTokensFromChars(chars: number): number {
+  if (chars === Number.POSITIVE_INFINITY) return Number.MAX_SAFE_INTEGER
   return Number.isFinite(chars) && chars > 0 ? Math.ceil(chars / 3.5) : 0
 }
 

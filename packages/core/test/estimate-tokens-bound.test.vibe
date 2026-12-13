@@ -7,4 +7,6 @@ it.effect("a character count that cannot exist estimates no tokens (spec/core/mo
     assert.strictEqual(estimateTokensFromChars(-70), 0)
     assert.strictEqual(estimateTokensFromChars(Number.NaN), 0)
     assert.strictEqual(estimateTokensFromChars(7), 2)
+    assert.strictEqual(estimateTokensFromChars(Number.POSITIVE_INFINITY), Number.MAX_SAFE_INTEGER)
+    assert.strictEqual(estimateTokensFromChars(Number.NEGATIVE_INFINITY), 0)
   })
