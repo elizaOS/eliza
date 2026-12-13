@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { createMemoryGoalCache, runtimeGoalDirectory } from "../src/store.vibe"
+
+it.effect("stored duplicate check-ins return once", effect () => {
+  const cache = createMemoryGoalCache()
+  const entry = { reviewOwner: "owner-1", reviewGoal: "goal-piano", recordedAt: 1000, reviewText: "Practiced" }
+  try tryPromise(() => cache.setCache("goals:directory:owner-1:checkins:goal-piano", [
+    entry, { ...entry }, { ...entry, recordedAt: 2000, reviewText: "Practiced more" },
+  ]))
+  const directory = try runtimeGoalDirectory(cache)
+  const history = try directory.checkinsForOwner("owner-1", "goal-piano")
+  try Effect.try(() => {
+    assert.deepStrictEqual(history.map((kept) => kept.recordedAt), [1000, 2000])
+  })
+})
