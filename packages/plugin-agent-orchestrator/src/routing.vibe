@@ -111,11 +111,11 @@ export interface LanePlan {
 }
 
 function normalizeScopePath(path: string): string {
-  return path.trim().replace(/\\/gu, "/").replace(/^(?:\.\/)+/u, "").replace(/\/{2,}/gu, "/").replace(/\/+$/u, "")
+  return path.trim().replace(/\\/gu, "/").replace(/^(?:\.\/)+/u, "").replace(/\/{2,}/gu, "/").replace(/(?:\/\.)+(?=\/|$)/gu, "").replace(/\/+$/u, "")
 }
 
 export function extractScopePaths(text: string): readonly string[] {
-  const matches = text.match(/(?:\.\/)?\b(?:src|packages|spec|test|apps)\/[A-Za-z0-9_./-]+\b/gu) ?? []
+  const matches = text.match(/(?:\.[\\/])?\b(?:src|packages|spec|test|apps)[\\/][A-Za-z0-9_.\\/\\-]+\b/gu) ?? []
   return [...new Set(matches.map(normalizeScopePath).filter((path) => path !== ""))].sort()
 }
 

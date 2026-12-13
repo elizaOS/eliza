@@ -8,5 +8,8 @@ it.effect("lane scopes overlap past path spelling", effect () => {
     assert.strictEqual(scopeSetsOverlap(["src//foo/"], ["src/foo/bar"]), true)
     assert.strictEqual(scopeSetsOverlap(["src/foo"], ["src/foobar"]), false)
     assert.deepStrictEqual(extractScopePaths("touch ./src/foo and src/foo"), ["src/foo"])
+    assert.deepStrictEqual(extractScopePaths("touch src\\foo and src/./bar"), ["src/bar", "src/foo"])
+    assert.strictEqual(scopeSetsOverlap(["src\\foo"], ["src/foo"]), true)
+    assert.strictEqual(scopeSetsOverlap(["src/./foo"], ["src/foo/bar"]), true)
   })
 })
