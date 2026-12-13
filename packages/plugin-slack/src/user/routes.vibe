@@ -157,7 +157,7 @@ export function slackUserRoutes(ports: SlackRoutePorts): LocalRoute[] {
     }) },
     { method: "GET", path: `${account}/conversations`, query: [{ key: "section", accepts: any }, { key: "query", accepts: any }, { key: "cursor", accepts: any }], handler: (input) => answered(effect {
       const sectionText = (input.query.get("section") ?? "all").trim().toLowerCase()
-      const section = Schema.decodeUnknownOption(SlackSectionName)(sectionText === "" ? "all" : sectionText)
+      const section = Schema.decodeUnknownOption(SlackSectionName)(sectionText)
       if (section._tag === "None") throw new SlackBadRequest({ message: "Unknown section." })
       Effect.timeoutOption(workspaces.countSome(parameter(input, "accountId"), countedPerList), countingWait) catch () => undefined
       return try workspaces.conversations(parameter(input, "accountId"), section.value, input.query.get("query") ?? "", input.query.get("cursor"))

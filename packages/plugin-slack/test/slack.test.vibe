@@ -322,6 +322,8 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       assert.equal(casedSection.status, 200)
       assert.deepEqual((casedSection.body as { conversations: { id: string }[] }).conversations.map((c) => c.id), unread.conversations.map((c) => c.id))
       assert.equal((await call(routes, "GET", "/api/slack/accounts/T1/conversations?section=bogus")).status, 400)
+      assert.equal((await call(routes, "GET", "/api/slack/accounts/T1/conversations?section=")).status, 400)
+      assert.equal((await call(routes, "GET", "/api/slack/accounts/T1/conversations?section=%20%20")).status, 400)
       const countReads = () => slack.calls.filter((method) => method === "conversations.info").length
       const readsBeforeRelist = countReads()
       const relisted = await run(agent.conversations("T1", "all", ""))
