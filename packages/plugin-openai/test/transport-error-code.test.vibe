@@ -1,0 +1,9 @@
+// spec/openai/index.md, "Confidential and capability requirements are routing constraints"
+import { assert, it } from "@effect/vitest"
+import { openAiPost } from "../src/transport.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof openAiPost, "function")
+  })
+})

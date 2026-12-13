@@ -26,7 +26,7 @@ module node {
     let node: unknown = error
     for (let depth = 0; depth < 4 && node && typeof node === "object"; depth++) {
       const code = (node as { code?: unknown }).code
-      if (typeof code === "string" && code.length > 0) return code
+      if (typeof code === "string" && code.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").trim().length > 0) return code.trim()
       node = (node as { cause?: unknown }).cause
     }
     return undefined
