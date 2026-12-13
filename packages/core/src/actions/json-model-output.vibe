@@ -13,13 +13,80 @@ function stripReasoningPreamble(candidate: string): string {
   return close ? candidate.slice(close.end).trim() : candidate
 }
 
+function hasDuplicateKeys(text: string): boolean {
+  let at = 0
+  const skip = () => { while (at < text.length && /\s/.test(text[at] ?? "")) at += 1 }
+  const stringToken = (): string | undefined => {
+    if (text[at] !== '"') return undefined
+    const start = at
+    at += 1
+    while (at < text.length && text[at] !== '"') at += text[at] === "\\" ? 2 : 1
+    if (at >= text.length) return undefined
+    at += 1
+    try { return JSON.parse(text.slice(start, at)) as string } catch { return undefined }
+  }
+  const value = (): boolean => {
+    skip()
+    if (text[at] === "{") {
+      at += 1
+      const keys = new Set<string>()
+      skip()
+      if (text[at] === "}") { at += 1; return false }
+      while (at < text.length) {
+        skip()
+        const key = stringToken()
+        if (key === undefined) return false
+        if (keys.has(key)) return true
+        keys.add(key)
+        skip()
+        if (text[at] !== ":") return false
+        at += 1
+        if (value()) return true
+        skip()
+        if (text[at] === "}") { at += 1; return false }
+        if (text[at] !== ",") return false
+        at += 1
+      }
+      return false
+    }
+    if (text[at] === "[") {
+      at += 1
+      skip()
+      if (text[at] === "]") { at += 1; return false }
+      while (at < text.length) {
+        if (value()) return true
+        skip()
+        if (text[at] === "]") { at += 1; return false }
+        if (text[at] !== ",") return false
+        at += 1
+      }
+      return false
+    }
+    if (text[at] === '"') { stringToken(); return false }
+    while (at < text.length && !" ,]}".includes(text[at] ?? "")) at += 1
+    return false
+  }
+  return value()
+}
+
+function allFinite(value: unknown): boolean {
+  const pending: unknown[] = [value]
+  while (pending.length > 0) {
+    const item = pending.pop()
+    if (typeof item === "number" && !Number.isFinite(item)) return false
+    if (typeof item === "object" && item !== null) pending.push(...Object.values(item))
+  }
+  return true
+}
+
 export function parseJsonModelOutput(raw: string): unknown | null {
   const text = stripReasoningPreamble(raw.trim())
   const { formalBody, compactBody, attachedLabelPayload } = unwrapWholeCodeFence(text, ["json", "json5"])
   for (const candidate of [formalBody, compactBody?.body, attachedLabelPayload, text]) {
-    if (!candidate) continue
+    if (!candidate || hasDuplicateKeys(candidate)) continue
     try {
-      return JSON.parse(candidate) as unknown
+      const parsed = JSON.parse(candidate) as unknown
+      if (allFinite(parsed)) return parsed
     } catch {
       continue
     }
