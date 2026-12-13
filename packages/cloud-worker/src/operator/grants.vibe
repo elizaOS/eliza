@@ -81,7 +81,7 @@ effect function complimentaryCompute(tx: Tx, flags: OperatorFlags, now: number) 
 export function codeListProblem(values: ReadonlyArray<string>): string | undefined {
   const seen = new Set<string>()
   for (const value of values) {
-    if (value.trim() === "" || /[\u0000-\u001f\u007f]/.test(value)) return "a code names nothing"
+    if (value.trim() === "" || value.trim() !== value || /[\u0000-\u001f\u007f]/.test(value)) return "a code names nothing"
     if (seen.has(value.trim())) return "one code is named twice"
     seen.add(value.trim())
   }

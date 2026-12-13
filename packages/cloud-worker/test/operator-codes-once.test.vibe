@@ -7,4 +7,5 @@ it("a repeated or blank code is refused and distinct codes are acted on (spec/cl
     assert.isTrue(codeListProblem(["code-a", "code-a"]) !== undefined)
     assert.isTrue(codeListProblem(["code-a", " code-a"]) !== undefined)
     assert.isTrue(codeListProblem([""]) !== undefined)
+    assert.isTrue(codeListProblem([" code-a"]) !== undefined)
 })
