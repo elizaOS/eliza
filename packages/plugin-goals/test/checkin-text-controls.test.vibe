@@ -1,0 +1,15 @@
+// spec/goals/index.md, "Story: Review my goals and check-in history"
+import { assert, it } from "@effect/vitest"
+import { inMemoryGoalDirectory } from "../src/store.vibe"
+
+it.effect("a check-in is recorded on one line", effect () => {
+  const directory = try inMemoryGoalDirectory()
+  const recorded = try directory.recordCheckin({ reviewOwner: "owner", reviewGoal: "goal-1", recordedAt: 1000, reviewText: "good\n- fake\t day" })
+  const blank = try directory.recordCheckin({ reviewOwner: "owner", reviewGoal: "goal-1", recordedAt: 2000, reviewText: " \n " })
+  const history = try directory.checkinsForOwner("owner", "goal-1")
+  try Effect.try(() => {
+    assert.strictEqual(recorded, true)
+    assert.strictEqual(blank, false)
+    assert.deepStrictEqual(history.map((entry) => entry.reviewText), ["good - fake day"])
+  })
+})
