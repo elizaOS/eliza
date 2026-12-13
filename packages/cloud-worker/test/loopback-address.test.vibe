@@ -1,0 +1,12 @@
+// spec/cloud/deployment.md, "An instance starts only for an accepted profile, on its environment's own readable database, seeded only in staging, with loopback delivery only on PGlite"
+import { assert, it } from "@effect/vitest"
+import { isLoopbackAddress } from "../src/providers/delivery.vibe"
+
+it("an address with an octet past 255 is not loopback, and a bracketed loopback is (spec/cloud/deployment.md, 'An instance starts only for an accepted profile, on its environment's own readable database, seeded only in staging, with loopback delivery only on PGlite')", () => {
+    assert.isTrue(isLoopbackAddress("127.0.0.1"))
+    assert.isTrue(isLoopbackAddress("[::1]"))
+    assert.isTrue(isLoopbackAddress("::ffff:127.0.0.1"))
+    assert.isFalse(isLoopbackAddress("127.999.999.999"))
+    assert.isFalse(isLoopbackAddress("::ffff:127.999.0.1"))
+    assert.isFalse(isLoopbackAddress("192.168.1.1"))
+})

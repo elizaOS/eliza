@@ -10,7 +10,13 @@ export type DeliveryContext = Deployment | Store | HttpClient.HttpClient
 
 const deliveryBudget = 10_000
 
-const loopbackAddress = /^(?:127(?:\.\d{1,3}){3}|::1|::ffff:127(?:\.\d{1,3}){3})$/
+export function isLoopbackAddress(remote: string): boolean {
+  const bare = remote.trim().toLowerCase().replace(/^\[(.*)\]$/, "$1").replace(/\.$/, "")
+  if (bare === "::1" || bare === "localhost") return true
+  const ipv4 = bare.startsWith("::ffff:") ? bare.slice(7) : bare
+  const parts = ipv4.split(".")
+  return parts.length === 4 && parts[0] === "127" && parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)
+}
 
 export effect function handed<A, E, R>(delivery: A!E!R): A!Refused!R {
   const delivered = timeoutOrElse(delivery, { duration: deliveryBudget, orElse: () => fail(refused("ProviderUnavailable")) }) catch effect () => { throw refused("ProviderUnavailable") }
@@ -41,7 +47,7 @@ effect function inboxOpen(context: RouteContext): boolean!!(Deployment | Store) 
   return deployment.environment === "staging"
     && usesLoopback(rowOf(deployment.profile.name, deployment.settings))
     && loopbackAllowed(store.location.kind === "pglite" ? "PgliteStore" : "PostgresStore")
-    && loopbackAddress.test(remote)
+    && isLoopbackAddress(remote)
 }
 
 effect function latestMessage(context: RouteContext) {
