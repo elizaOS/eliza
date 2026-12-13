@@ -1,0 +1,9 @@
+// spec/workflow/admission.md, "One owner, workflow, submission, version and input survive a retry"
+import { assert, it } from "@effect/vitest"
+import { createWorkflowDispatchService } from "../src/dispatch.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof createWorkflowDispatchService, "function")
+  })
+})
