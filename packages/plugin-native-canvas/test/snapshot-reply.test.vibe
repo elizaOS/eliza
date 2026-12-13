@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { CanvasOperationRefused, snapshotCanvas, type CanvasFrame } from "../src/index.vibe"
+
+it.effect("a snapshot reply with impossible dimensions or image data is refused", effect () => {
+  const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: false, touchEnabled: true }
+  const port = (reply: unknown) => ({ snapshot: async () => reply })
+  const badSize = snapshotCanvas({ frame, canvasId: "drawing" }, port({ base64: "iVBORw0KGgo=", width: 10.5, height: -2, format: "png" }) as never) catch (error) =>
+    error instanceof CanvasOperationRefused ? error.operation : "unexpected"
+  const badData = snapshotCanvas({ frame, canvasId: "drawing" }, port({ base64: "!!!", width: 800, height: 600, format: "png" }) as never) catch (error) =>
+    error instanceof CanvasOperationRefused ? error.operation : "unexpected"
+  const good = try snapshotCanvas({ frame, canvasId: "drawing" }, port({ base64: "iVBORw0KGgo=", width: 800, height: 600, format: "png" }) as never)
+  try Effect.try(() => {
+    assert.strictEqual(badSize, "ReadCanvasPixels")
+    assert.strictEqual(badData, "ReadCanvasPixels")
+    assert.strictEqual(good.width, 800)
+  })
+})
