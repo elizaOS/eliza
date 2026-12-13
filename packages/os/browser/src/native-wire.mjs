@@ -154,7 +154,7 @@ export class NativeMessageAssembler {
       frame.count < 1 ||
       frame.count > 1024 ||
       frame.id.length > 128 ||
-      this.pending.size > 16 ||
+      (this.pending.size >= 16 && !this.pending.has(frame.id) && frame.count > 1) ||
       frame.index < 0 ||
       frame.index >= frame.count ||
       typeof frame.data !== "string"
