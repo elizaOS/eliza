@@ -152,12 +152,17 @@ async function listening(handles: Promise<SurfaceListeners>[]): Promise<SurfaceL
   return { remove: async () => { await Promise.all(held.map((handle) => handle.remove())) } }
 }
 
+function agreeingState(state: SurfaceState): SurfaceState {
+  return state.exists ? state : { ...state, foregrounded: false, currentUrl: null, canGoBack: false, canGoForward: false }
+}
+
 export function surfaceState(realm: SurfaceOwnerOptions, id: string, plugin: ElizaSurfaceManagerPlugin = surfacePlugin()): Promise<SurfaceState> {
-  return settled(nativeReply(PLUGIN, "getSurfaceState", State, () => plugin.getSurfaceState({ ...realm, id })))
+  return settled(nativeReply(PLUGIN, "getSurfaceState", State, () => plugin.getSurfaceState({ ...realm, id }))).then(agreeingState)
 }
 
 export function surfaceStates(realm: SurfaceOwnerOptions, plugin: ElizaSurfaceManagerPlugin = surfacePlugin()): Promise<SurfaceStateList> {
   return settled(nativeReply(PLUGIN, "listSurfaceStates", StateList, () => plugin.listSurfaceStates(realm)))
+    .then((list) => ({ surfaces: list.surfaces.map((surface) => ({ ...agreeingState(surface), id: surface.id })) }))
 }
 
 export function dockState(plugin: ElizaSurfaceManagerPlugin = surfacePlugin()): Promise<BrowserDockState> {
@@ -166,6 +171,9 @@ export function dockState(plugin: ElizaSurfaceManagerPlugin = surfacePlugin()): 
 
 export function helperEntryState(plugin: ElizaSurfaceManagerPlugin = surfacePlugin()): Promise<{ permissionGranted: boolean; visible: boolean; fullScreen: boolean }> {
   return settled(nativeReply(PLUGIN, "getBrowserHelperEntryState", HelperEntry, () => plugin.getBrowserHelperEntryState()))
+    .then((entry) => entry.permissionGranted
+      ? { ...entry, fullScreen: entry.visible && entry.fullScreen }
+      : { permissionGranted: false, visible: false, fullScreen: false })
 }
 
 export function onSurfaceNotice(realm: SurfaceOwnerOptions, listener: (notice: SurfaceNotice) => void, plugin: ElizaSurfaceManagerPlugin = surfacePlugin()): Promise<SurfaceListeners> {

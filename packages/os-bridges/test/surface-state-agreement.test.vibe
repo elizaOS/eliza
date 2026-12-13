@@ -1,0 +1,12 @@
+// spec/os/browser/surface/lifecycle.md, "Each helper event fires once for the change it reports"
+import { assert, it } from "@effect/vitest"
+import { helperEntryState, surfaceState } from "../src/bridges/surface.vibe"
+
+it.effect("a missing surface and an unpermitted helper report nothing shown (spec/os/browser/surface/lifecycle.md, 'Each helper event fires once for the change it reports')", () =>
+  effect {
+    const plugin = { getSurfaceState: async () => ({ exists: false, foregrounded: true, currentUrl: "https://example.com", process: null, storage: null, owner: null, session: null, epoch: null, canGoBack: true }), getBrowserHelperEntryState: async () => ({ permissionGranted: false, visible: true, fullScreen: true }) }
+    const state = try promise(() => surfaceState({ owner: "o", session: "s", epoch: 1 } as never, "tab-1", plugin as never))
+    assert.deepStrictEqual([state.foregrounded, state.currentUrl, state.canGoBack], [false, null, false])
+    const helper = try promise(() => helperEntryState(plugin as never))
+    assert.deepStrictEqual(helper, { permissionGranted: false, visible: false, fullScreen: false })
+  })
