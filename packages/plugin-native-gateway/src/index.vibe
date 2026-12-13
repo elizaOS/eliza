@@ -164,20 +164,26 @@ export effect function observeGatewayEvents(
   )
 }
 
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+function visibleText(value: string): string {
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : ""
+}
+
 export effect function openManagedGatewaySession(options: GatewayConnectOptions, port: GatewayPlugin = Gateway) {
-  const endpointId = options.url.trim()
+  const endpointId = visibleText(options.url)
   if (endpointId === "") throw new GatewaySessionRefused()
   const permit = sessionPermit(port)
   try acquireRelease(permit.take(1), () => permit.release(1))
   const pending = try connectGatewayEndpoint(endpointId)
   const gateway = try Machine
   const connected = try acquireRelease(
-    nativeReply("Gateway", "connect", ConnectedSchema, () => port.connect(options)),
+    nativeReply("Gateway", "connect", ConnectedSchema, () => port.connect({ ...options, url: endpointId })),
     (opened) => effect {
       const sessionId = opened.sessionId
-      if (opened.connected && sessionId !== undefined && sessionId !== "") {
+      if (opened.connected && sessionId !== undefined && visibleText(sessionId) !== "") {
         const current = nativeReply("Gateway", "getConnectionInfo", ConnectionInfoSchema, () => port.getConnectionInfo()) catch () => undefined
-        if (current?.sessionId === sessionId && current.url === options.url) {
+        if (current?.sessionId === sessionId && current.url !== null && visibleText(current.url) === endpointId) {
           nativeCall("Gateway", "disconnect", () => port.disconnect()) catch () => undefined
         }
       }
@@ -185,7 +191,7 @@ export effect function openManagedGatewaySession(options: GatewayConnectOptions,
     },
   )
   const connection = connected.sessionId
-  if (!connected.connected || connection === undefined || connection === "") throw new GatewaySessionRefused()
+  if (!connected.connected || connection === undefined || visibleText(connection) === "") throw new GatewaySessionRefused()
   const active: GatewayConnection = try confirmGatewayHandshake(endpointId, pending.connectionGeneration, true)
   return {
     sessionId: connection,
