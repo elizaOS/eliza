@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { createItem } from "../src/document.vibe"
+
+it.effect("a created reminder title is stored on one line", effect () => {
+  const document = { lists: [], items: [], deletedAgentTaskIds: [] }
+  const created = createItem(document as never, 1000, {
+    id: "rem-1", title: "call\nben\t today",
+    subtasks: [{ id: "sub-1", title: "bring\r\nkeys", done: false }],
+  })
+  try Effect.try(() => {
+    assert.strictEqual(created.value.title, "call ben today")
+    assert.deepStrictEqual(created.value.subtasks.map((sub) => sub.title), ["bring keys"])
+  })
+})

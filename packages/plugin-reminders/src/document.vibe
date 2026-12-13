@@ -255,8 +255,15 @@ function knownList(document: RemindersSnapshot, listId: string | undefined): str
   return document.lists.find((list) => list.id === listId?.trim())?.id
 }
 
+function cleanTitle(title: string): string {
+  return [...title].map((character) => {
+    const code = character.charCodeAt(0)
+    return code < 32 || code === 127 ? " " : character
+  }).join("").replace(/\s+/gu, " ").trim()
+}
+
 function subtasksOf(subtasks: readonly ReminderSubtask[]): ReminderSubtask[] {
-  return subtasks.map((sub, index) => ({ id: sub.id.trim() || `sub-${index + 1}`, title: sub.title.trim(), done: sub.done }))
+  return subtasks.map((sub, index) => ({ id: sub.id.trim() || `sub-${index + 1}`, title: cleanTitle(sub.title), done: sub.done }))
 }
 
 export function createItem(document: RemindersSnapshot, now: number, input: NewItem): Changed<ReminderItem> {
@@ -264,7 +271,7 @@ export function createItem(document: RemindersSnapshot, now: number, input: NewI
   const item: ReminderItem = {
     id: input.id,
     listId: knownList(document, input.listId) ?? defaultListId,
-    title: capped(input.title.trim(), 240),
+    title: capped(cleanTitle(input.title), 240),
     notes: capped((input.notes ?? "").trim(), 2000),
     dueDate,
     dueMinute: dueDate === null || input.dueMinute == null ? null : clamp(input.dueMinute, 0, 1439),
