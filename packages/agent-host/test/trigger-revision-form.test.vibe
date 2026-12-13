@@ -1,0 +1,13 @@
+// spec/agent/schedule/triggers.md, "Story: Run a trigger now or on schedule without losing my edits"
+import { assert, it } from "@effect/vitest"
+import { expectedRevisionOf, triggerDraftOf } from "../src/schedule/trigger-routes.vibe"
+
+it.effect("a revision in another notation does not name a revision (spec/agent/schedule/triggers.md, 'Story: Run a trigger now or on schedule without losing my edits')", () =>
+  effect {
+    assert.strictEqual(expectedRevisionOf(undefined), undefined)
+    assert.strictEqual(expectedRevisionOf("12"), 12)
+    assert.deepStrictEqual(["1e2", "0x10", "+1", "01", " 1 ", "1.0", ""].map(expectedRevisionOf), [null, null, null, null, null, null, null])
+    const draft = triggerDraftOf({ kind: "prompt", displayName: " Ping ", instructions: " Say hi ", timezone: "UTC", deliveryConversationId: " conv-1 ", triggerType: "event", eventKind: " ping " } as never)
+    assert.strictEqual(draft.deliveryConversationId, "conv-1")
+    assert.strictEqual(draft.displayName, "Ping")
+  })

@@ -116,19 +116,23 @@ const strict = { onExcessProperty: "error" } as const
 const createBody = Schema.decodeUnknownOption(CreateDraft, strict)
 const editBody = Schema.decodeUnknownOption(EditDraft, strict)
 const enableBody = Schema.decodeUnknownOption(Schema.Struct({ enabled: Schema.Boolean, ...expectedField }), strict)
-const removeRevision = Schema.decodeUnknownOption(Revision)
 const executeBody = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Never))
 
 type SentDraft = typeof CreateDraft.Type | typeof EditDraft.Type
 
-function draftOf(sent: SentDraft): TriggerDraft {
+export function triggerDraftOf(sent: SentDraft): TriggerDraft {
   const timing: TriggerTiming = "scheduledAtIso" in sent ? { kind: "once", at: Date.parse(sent.scheduledAtIso) }
     : "cronExpression" in sent ? { kind: "cron", expression: sent.cronExpression.trim() }
     : { kind: "event", eventKind: sent.eventKind.trim() }
   return {
     displayName: sent.displayName.trim(), instructions: sent.instructions.trim(), timezone: sent.timezone, timing,
-    deliveryConversationId: sent.deliveryConversationId,
+    deliveryConversationId: sent.deliveryConversationId?.trim(),
   }
+}
+
+export function expectedRevisionOf(sent: string | undefined): number | undefined | null {
+  if (sent === undefined) return undefined
+  return /^[1-9]\d{0,14}$/.test(sent) ? Number(sent) : null
 }
 
 const expectedOf = (revision: number | undefined): RevisionCheck =>
@@ -188,7 +192,7 @@ effect function updateAnswer(port: TriggerPort, id: string, body: unknown) {
   if (toggle !== undefined) return writeAnswer(try port.setEnabled(id, toggle.enabled, expectedOf(toggle.expectedRevision)), false)
   const sent = Option.getOrUndefined(editBody(body))
   if (sent === undefined) return malformed
-  return writeAnswer(try port.edit(id, draftOf(sent), expectedOf(sent.expectedRevision)), false)
+  return writeAnswer(try port.edit(id, triggerDraftOf(sent), expectedOf(sent.expectedRevision)), false)
 }
 
 effect function runNowAnswer(port: TriggerPort, id: string) {
@@ -211,7 +215,7 @@ function triggerRoutes(port: TriggerPort): LocalRoute[] {
       method: "POST", path: "/api/triggers",
       handler: ({ body }) => {
         const sent = Option.getOrUndefined(createBody(body ?? {}))
-        return sent === undefined ? malformed : runPromise(effect { return writeAnswer(try port.create(draftOf(sent)), true) })
+        return sent === undefined ? malformed : runPromise(effect { return writeAnswer(try port.create(triggerDraftOf(sent)), true) })
       },
     },
     {
@@ -229,10 +233,9 @@ function triggerRoutes(port: TriggerPort): LocalRoute[] {
       method: "DELETE", path: "/api/triggers/{id}",
       query: [{ key: "expectedRevision", accepts: { kind: "any" } }],
       handler: ({ parameters, query }) => {
-        const sent = query.get("expectedRevision")
-        const revision = sent === undefined ? Option.some(undefined) : removeRevision(Number(sent))
-        return Option.isNone(revision) ? malformed
-          : runPromise(effect { return removeAnswer(try port.remove(id(parameters), expectedOf(revision.value))) })
+        const revision = expectedRevisionOf(query.get("expectedRevision"))
+        return revision === null ? malformed
+          : runPromise(effect { return removeAnswer(try port.remove(id(parameters), expectedOf(revision))) })
       },
     },
     {
