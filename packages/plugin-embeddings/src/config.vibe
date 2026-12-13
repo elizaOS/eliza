@@ -18,6 +18,21 @@ export const DEFAULT_EMBEDDING_DIMENSIONS = VECTOR_DIMS.XXL
 const VALID_DIMENSIONS: readonly number[] = Object.values(VECTOR_DIMS)
 const DECIMAL_INTEGER_PATTERN = /^\d+$/
 
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 export function getSetting(
   runtime: IAgentRuntime,
   key: string,
@@ -34,8 +49,8 @@ export effect function readPositiveIntegerSetting(
   defaultValue: number,
 ): number!EmbeddingProviderFailed {
   const value = getSetting(runtime, key)
-  const trimmed = value?.trim()
-  if (trimmed === undefined || trimmed === "") {
+  const trimmed = visibleText(value)
+  if (trimmed === undefined) {
     return defaultValue
   }
   if (!DECIMAL_INTEGER_PATTERN.test(trimmed)) {
@@ -133,7 +148,7 @@ export function getEmbeddingFallbackModel(runtime: IAgentRuntime): string {
 
 export function hasExplicitDimensions(runtime: IAgentRuntime): boolean {
   const value = getSetting(runtime, "EMBEDDING_DIMENSIONS")
-  return typeof value === "string" && value.trim().length > 0
+  return visibleText(value) !== undefined
 }
 
 export effect function resolveEmbeddingDimension(runtime: IAgentRuntime): VectorDimension!EmbeddingProviderFailed {
@@ -146,10 +161,8 @@ export effect function resolveEmbeddingDimension(runtime: IAgentRuntime): Vector
 }
 
 export function shouldEnable(ctx: PluginAutoEnableContext): boolean {
-  const hasBaseUrl = typeof ctx.env.EMBEDDING_BASE_URL === "string"
-    && ctx.env.EMBEDDING_BASE_URL.trim() !== ""
-  const hasApiKey = typeof ctx.env.EMBEDDING_API_KEY === "string"
-    && ctx.env.EMBEDDING_API_KEY.trim() !== ""
+  const hasBaseUrl = visibleText(ctx.env.EMBEDDING_BASE_URL) !== undefined
+  const hasApiKey = visibleText(ctx.env.EMBEDDING_API_KEY) !== undefined
   return autoEnableEmbedding(hasBaseUrl, hasApiKey)
 }
 
@@ -174,7 +187,7 @@ export function logResolvedConfig(runtime: IAgentRuntime): void {
   const baseURL = getEmbeddingBaseURL(runtime)
   const fallbackBaseURL = getEmbeddingFallbackBaseURL(runtime)
   const model = getEmbeddingModel(runtime)
-  const dimensions = getSetting(runtime, "EMBEDDING_DIMENSIONS")?.trim() || String(DEFAULT_EMBEDDING_DIMENSIONS)
+  const dimensions = visibleText(getSetting(runtime, "EMBEDDING_DIMENSIONS")) ?? String(DEFAULT_EMBEDDING_DIMENSIONS)
   logger.info(
     `[Embeddings] model=${model} dimensions=${dimensions} endpoint=${baseURL ?? "(unset)"} fallback=${fallbackBaseURL ?? "(unset)"}`,
   )
