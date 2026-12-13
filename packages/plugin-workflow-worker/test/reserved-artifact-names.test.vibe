@@ -8,5 +8,7 @@ it.effect("regression", effect () => {
     assert.isTrue(reservedArtifactPath("Manifest.json"))
     assert.isTrue(reservedArtifactPath("FILES.SHA256"))
     assert.isFalse(reservedArtifactPath("worker.js"))
+    assert.isTrue(reservedArtifactPath("./Manifest.json"))
+    assert.isTrue(reservedArtifactPath("sub/../FILES.SHA256"))
   })
 })

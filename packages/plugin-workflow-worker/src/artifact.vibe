@@ -276,7 +276,14 @@ module node {
     return { ok: true, value: { entries: unique, dependencies } }
   }
 
-  export function reservedArtifactPath(path: string): boolean { return ["manifest.json", "files.sha256"].includes(path.toLowerCase()) }
+  export function reservedArtifactPath(path: string): boolean {
+    const parts: string[] = []
+    for (const part of path.split("/")) {
+      if (part === "" || part === ".") continue
+      if (part === "..") parts.pop(); else parts.push(part)
+    }
+    return ["manifest.json", "files.sha256"].includes(parts.join("/").toLowerCase())
+  }
 
   export async function build(input: { outputDir: string; identity: WorkerIdentity; entries: readonly { readonly path: string; readonly from: string }[]; generated: Readonly<Record<string, string>>; compiler: CompilerDescriptor }): Promise<Checked<string>> {
     const output = resolve(input.outputDir)
