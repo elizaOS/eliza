@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { lookupMatches } from "../src/lookup.vibe"
+
+it.effect("a note repeated past padding matches once", effect () => {
+  const notes = [
+    { id: "note-1", title: "Groceries", body: "milk", color: "yellow" },
+    { id: " note-1 ", title: "Groceries", body: "milk", color: "yellow" },
+    { id: "note-2", title: "Groceries", body: "eggs", color: "yellow" },
+    { id: "  ", title: "Groceries", body: "blank", color: "yellow" },
+  ]
+  const matches = lookupMatches(notes as never, "title", "groceries")
+  try Effect.try(() => {
+    assert.deepStrictEqual(matches.map((match) => match.note.id.trim()), ["note-1", "note-2"])
+  })
+})

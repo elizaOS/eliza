@@ -52,9 +52,16 @@ function queryMatches(notes: readonly StickyNote[], value: string): Indexed[] {
   return tiers.find((tier) => tier.length > 0) ?? []
 }
 
-export function lookupMatches(notes: readonly StickyNote[], selector: NoteSelector | "read-text", value: string): Indexed[] {
+export function lookupMatches(rawNotes: readonly StickyNote[], selector: NoteSelector | "read-text", value: string): Indexed[] {
   const target = normalizedLookup(value)
   if (target === "") return []
+  const seen = new Set<string>()
+  const notes = rawNotes.filter((note) => {
+    const id = note.id.trim()
+    if (id === "" || seen.has(id)) return false
+    seen.add(id)
+    return true
+  })
   if (selector === "read-text") {
     return notes.flatMap((note, index) => normalizedLookup(searchable(note)).includes(target) ? [{ index, note }] : [])
   }
