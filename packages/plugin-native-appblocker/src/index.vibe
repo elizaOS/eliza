@@ -141,7 +141,7 @@ export effect function applyAppBlock(options: Parameters<AppBlockerPlugin["block
   const engine = toAppBlockEngine(status.engine)
   const grant = toBlockGrant(status)
   const installedIds = [...new Set((options.packageNames ?? []).map((value) => visibleId(value) ?? "").filter((value) => value !== ""))]
-  const pickedTokens = [...new Set((options.appTokens ?? []).map((value) => visibleId(value) ?? "").filter((value) => value !== ""))]
+  const pickedTokens = [...new Set((options.appTokens ?? []).filter((value) => visibleText(value) !== undefined))]
   const nowMs = try Clock.currentTimeMillis
   const delta = (options.durationMinutes ?? 0) * 60000
   if (options.durationMinutes != null && (!Number.isSafeInteger(delta) || delta <= 0 || !Number.isSafeInteger(nowMs + delta))) {
@@ -177,10 +177,18 @@ export effect function selectApps(port: AppBlockerPlugin = AppBlocker) {
     ? [...new Set(result.apps.map((app) => visibleId(app.packageName) ?? "").filter((id) => id !== ""))]
     : []
   const pickedTokens = engine === "FamilyControls"
-    ? [...new Set(result.apps.map((app) => visibleId(app.tokenData) ?? "").filter((token) => token !== ""))]
+    ? [...new Set(result.apps.map((app) => app.tokenData).filter((token): token is string => token !== undefined && visibleText(token) !== undefined))]
     : []
   if (!validAppSelection(engine, { installedIds, pickedTokens })) throw new AppBlockSelectionRefused()
-  return result
+  const seen = new Set<string>()
+  const apps = result.apps.flatMap((app) => {
+    const packageName = visibleId(app.packageName) ?? ""
+    const key = packageName === "" ? app.tokenData ?? "" : packageName
+    if (key === "" || seen.has(key)) return []
+    seen.add(key)
+    return [{ ...app, packageName }]
+  })
+  return { ...result, apps }
 }
 
 export effect function getInstalledApps(port: AppBlockerPlugin = AppBlocker) {
@@ -191,5 +199,11 @@ export effect function getInstalledApps(port: AppBlockerPlugin = AppBlocker) {
     throw new AppBlockSelectionRefused()
   }
   const reply = try nativeReply("ElizaAppBlocker", "getInstalledApps", InstalledAppsReply, () => port.getInstalledApps())
-  return { apps: reply.apps.map((app) => ({ ...app, packageName: visibleId(app.packageName) ?? "" })).filter((app) => app.packageName !== "") }
+  const seen = new Set<string>()
+  return { apps: reply.apps.flatMap((app) => {
+    const packageName = visibleId(app.packageName) ?? ""
+    if (packageName === "" || seen.has(packageName)) return []
+    seen.add(packageName)
+    return [{ ...app, packageName }]
+  }) }
 }
