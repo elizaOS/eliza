@@ -1,0 +1,9 @@
+// spec/cloud/billing/grantCodes.md, "A code is 16 Crockford base32 characters, read without case, spaces or hyphens, with I and L read as 1 and O as 0"
+import { assert, it } from "@effect/vitest"
+import { grantCodeFromDraws, normalizeSubscriptionCode } from "../src/billing/grant-code.vibe"
+
+it("draws that cannot exist read as no code instead of throwing (spec/cloud/billing/grantCodes.md, 'A code is 16 Crockford base32 characters, read without case, spaces or hyphens, with I and L read as 1 and O as 0')", () => {
+    assert.strictEqual(grantCodeFromDraws([1.5, -1]), null)
+    assert.strictEqual(grantCodeFromDraws([Number.NaN]), null)
+    assert.strictEqual(normalizeSubscriptionCode(42 as never), null)
+})

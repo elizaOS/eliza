@@ -24,9 +24,17 @@ function canonical(units: ReadonlyArray<number>): string | null {
 
 export function normalizeSubscriptionCode(text: unknown): string | null {
   if (typeof text !== "string") return null
-  return canonical(declassifyCanonicalGrantCode(normalizeGrantCodeUnits(secretUnits(readUnits(text)))))
+  try {
+    return canonical(declassifyCanonicalGrantCode(normalizeGrantCodeUnits(secretUnits(readUnits(text)))))
+  } catch {
+    return null
+  }
 }
 
 export function grantCodeFromDraws(draws: ReadonlyArray<number>): string | null {
-  return canonical(declassifyCanonicalGrantCode(encodeGrantCodeDraws(secretUnits(draws))))
+  try {
+    return canonical(declassifyCanonicalGrantCode(encodeGrantCodeDraws(secretUnits(draws))))
+  } catch {
+    return null
+  }
 }
