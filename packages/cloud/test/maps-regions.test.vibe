@@ -1,0 +1,14 @@
+// spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"
+import { assert, it } from "@effect/vitest"
+import { Schema } from "effect"
+import { MapsCapabilities } from "../src/services/maps.schema.ts"
+
+it.effect("a region or disclosure role named twice is refused (spec/cloud/services/maps.md, 'Story: Answer a maps request once and pay for it once')", () =>
+  effect {
+    const region = { id: "r1", name: "Region", bounds: [-1, -1, 1, 1] }
+    const offer = { available: true, providerId: "maps-1", connectionId: "conn_1234567890abcdef", revision: "v1", attribution: "Maps", sources: { data: "d", search: "s", routing: "r" }, disclosure: { recipients: [{ role: "gateway", name: "G", operator: "O" }], cloudRecords: "operation-and-result-code" }, regions: [region], capabilities: { map: false, search: true, placeDetails: true, geocode: true, reverseGeocode: true, placeLookup: true, modes: ["drive"], alternatives: false, traffic: "none", transit: "none", offline: { map: false, search: false, routing: false } } }
+    const read = Schema.decodeUnknownOption(MapsCapabilities)
+    assert.strictEqual(read(offer)._tag, "Some")
+    assert.strictEqual(read({ ...offer, regions: [region, region] })._tag, "None")
+    assert.strictEqual(read({ ...offer, disclosure: { ...offer.disclosure, recipients: [...offer.disclosure.recipients, ...offer.disclosure.recipients] } })._tag, "None")
+  })

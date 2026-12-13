@@ -194,7 +194,7 @@ export const MapsSources = Schema.Struct({ data: text(100), search: text(100), r
 export type MapsSources = typeof MapsSources.Type;
 
 export const MapsDisclosure = Schema.Struct({
-  recipients: Schema.NonEmptyArray(Schema.Struct({ role: Schema.Literals(["gateway", "search", "routing"]), name: text(100), operator: text(100) })).check(Schema.isMaxLength(8)),
+  recipients: Schema.NonEmptyArray(Schema.Struct({ role: Schema.Literals(["gateway", "search", "routing"]), name: text(100), operator: text(100) })).check(Schema.isMaxLength(8), Schema.makeFilter((recipients: ReadonlyArray<{ readonly role: string }>) => new Set(recipients.map((recipient) => recipient.role)).size === recipients.length)),
   cloudRecords: Schema.Literal("operation-and-result-code"),
 });
 export type MapsDisclosure = typeof MapsDisclosure.Type;
@@ -240,7 +240,7 @@ export const MapsCapabilities = Schema.Union([
     attribution: Attribution,
     sources: MapsSources,
     disclosure: MapsDisclosure,
-    regions: Schema.NonEmptyArray(MapsRegion).check(Schema.isMaxLength(64)),
+    regions: Schema.NonEmptyArray(MapsRegion).check(Schema.isMaxLength(64), Schema.makeFilter((regions: ReadonlyArray<{ readonly id: string }>) => new Set(regions.map((region) => region.id.trim())).size === regions.length)),
     capabilities: MapsServiceCapabilities,
     tiles: Schema.optionalKey(MapsTiles),
   }).check(Schema.makeFilter((offer: { readonly capabilities: { readonly map: boolean }; readonly tiles?: unknown }) => offer.capabilities.map === (offer.tiles !== undefined))),
