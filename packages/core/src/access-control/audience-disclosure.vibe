@@ -231,7 +231,7 @@ function messageBindingFailure(
 export function audienceAdmissionGateFailure(
   subject: DisclosureSubject,
   audience: TrustedDeliveryAudience | undefined,
-  message?: Pick<Memory, "entityId" | "agentId" | "roomId">,
+  message: Pick<Memory, "entityId" | "agentId" | "roomId"> | undefined,
 ): string | undefined {
   if (!audience) {
     return "Audience-admission disclosure denied: missing_attestation"
@@ -241,11 +241,12 @@ export function audienceAdmissionGateFailure(
   if (freshnessFailure !== undefined) {
     return `Audience-admission disclosure denied: ${freshnessFailure}`
   }
-  if (message !== undefined) {
-    const bindingFailure = messageBindingFailure(audience, message)
-    if (bindingFailure !== undefined) {
-      return `Audience-admission disclosure denied: ${bindingFailure}`
-    }
+  if (!message || typeof message !== "object" || Array.isArray(message)) {
+    return "Audience-admission disclosure denied: missing_message_binding"
+  }
+  const bindingFailure = messageBindingFailure(audience, message)
+  if (bindingFailure !== undefined) {
+    return `Audience-admission disclosure denied: ${bindingFailure}`
   }
   if (!hasClosedAudienceProvenance(audience)) {
     return "Audience-admission disclosure denied: destination_not_private"

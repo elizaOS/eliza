@@ -156,7 +156,7 @@ it("denies audience_admission for open, external, unknown, or mismatched-provena
       provenance: "authenticated_owner_api",
     }
     assert.include(
-      audienceAdmissionGateFailure({ scope: "owner-private" }, mismatchedApi) ?? "",
+      audienceAdmissionGateFailure({ scope: "owner-private" }, mismatchedApi, dmMsg) ?? "",
       "destination_not_private",
     )
     assert.strictEqual(
@@ -164,7 +164,7 @@ it("denies audience_admission for open, external, unknown, or mismatched-provena
       "none",
     )
     assert.include(
-      audienceAdmissionGateFailure({ scope: "owner-private" }, mismatchedDirect) ?? "",
+      audienceAdmissionGateFailure({ scope: "owner-private" }, mismatchedDirect, dmMsg) ?? "",
       "destination_not_private",
     )
     assert.strictEqual(
@@ -265,7 +265,7 @@ it("denies expired, future-dated, and invalid-TTL attestations on audience_admis
       expiresAtMs: Number.NaN,
     }
     assert.include(
-      audienceAdmissionGateFailure({ scope: "owner-private" }, backwardsTtl) ?? "",
+      audienceAdmissionGateFailure({ scope: "owner-private" }, backwardsTtl, dmMsg) ?? "",
       "invalid_attestation",
     )
     assert.strictEqual(
@@ -273,7 +273,7 @@ it("denies expired, future-dated, and invalid-TTL attestations on audience_admis
       "none",
     )
     assert.include(
-      audienceAdmissionGateFailure({ scope: "owner-private" }, nanExpiry) ?? "",
+      audienceAdmissionGateFailure({ scope: "owner-private" }, nanExpiry, dmMsg) ?? "",
       "invalid_attestation",
     )
     assert.strictEqual(
@@ -535,6 +535,20 @@ it("denies audience_admission when message entityId, agentId, or roomId mutates 
         roomId: OTHER_ROOM_ID,
       }) ?? "",
       "room_mismatch",
+    )
+
+    const untypedGate = audienceAdmissionGateFailure as unknown as (
+      subject: { scope: "owner-private" },
+      audience: TrustedDeliveryAudience,
+      message?: unknown,
+    ) => string | undefined
+    assert.include(
+      untypedGate({ scope: "owner-private" }, controlAudience) ?? "",
+      "missing_message_binding",
+    )
+    assert.include(
+      untypedGate({ scope: "owner-private" }, controlAudience, null) ?? "",
+      "missing_message_binding",
     )
 
     assert.isUndefined(actionGateFailure(OWNER_PRIVATE_ACTION, { message: controlMsg }))
