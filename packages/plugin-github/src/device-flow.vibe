@@ -46,6 +46,22 @@ export function getGitHubDeviceFlowStatus(agentKey: string): GitHubDeviceFlowPub
   return activeFlows.get(agentKey)
 }
 
+// Blank-rendering characters (zero-width, Braille blank, NEL, control
+// or format controls) name no client, agent or login: trim() alone lets
+// a value made only of them through, so a blank GITHUB_OAUTH_CLIENT_ID
+// would be sent to GitHub instead of failing as unconfigured, and a
+// blank login would store the token under no identity. Only an
+// all-blank value reads as empty; a visible value is returned
+// unmutated apart from trimming the ends.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+function visibleText(value: string | undefined): string {
+  if (value === undefined) return ""
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : ""
+}
+
 function verificationPage(uri: string): boolean {
   try {
     const parsed = new URL(uri)
@@ -94,8 +110,8 @@ function recordPublicFlow(agentKey: string, userCode: string, verificationUri: s
 
 export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agentKey: string) {
   const raw = runtime.getSetting("GITHUB_OAUTH_CLIENT_ID")
-  const clientId = typeof raw === "string" ? raw.trim() : ""
-  if (agentKey.trim() === "" || clientId === "") throw new GitHubDeviceConnectionFailed({ stage: "configuration" })
+  const clientId = typeof raw === "string" ? visibleText(raw) : ""
+  if (visibleText(agentKey) === "" || clientId === "") throw new GitHubDeviceConnectionFailed({ stage: "configuration" })
   const challenge = try Schema.decodeUnknownEffect(ProviderChallenge)(try githubDeviceForm("/login/device/code", new URLSearchParams({ client_id: clientId, scope: "repo read:user notifications" })))
   if (challenge.device_code === "" || challenge.user_code === "" || challenge.expires_in <= 0 || challenge.interval <= 0 || !verificationPage(challenge.verification_uri)) throw new GitHubDeviceConnectionFailed({ stage: "challenge" })
   const deviceCode = Redacted.make(challenge.device_code)
@@ -143,7 +159,7 @@ export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agent
         }) catch () => undefined
         const awaiting = try model.state()
         if (awaiting.phase !== "GitHubDevicePolling" || awaiting.pollStartedAt !== nowMs) throw new GitHubDeviceConnectionFailed({ stage: "expired" })
-        const candidateLogin = identity?.login.trim()
+        const candidateLogin = identity ? visibleText(identity.login) : undefined
         login = candidateLogin ? candidateLogin : undefined
         if (login) {
           const stored = (effect {
