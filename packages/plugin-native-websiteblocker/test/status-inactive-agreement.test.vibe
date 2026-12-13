@@ -1,0 +1,22 @@
+// spec/nativeWebsiteblocker/index.md, "Story: See which websites my device is actually blocking"
+import { assert, it } from "@effect/vitest"
+import { getStatus } from "../src/index.vibe"
+
+it.effect("a block its status calls inactive reads inactive", effect () => {
+  const base = {
+    status: "inactive", available: true, active: true, hostsFilePath: null, endsAt: null,
+    websites: ["social.example"], requestedWebsites: ["social.example"], blockedWebsites: ["social.example"], allowedWebsites: [],
+    matchMode: "exact", canUnblockEarly: true, requiresElevation: false, engine: "vpn-dns", platform: "android",
+    supportsElevationPrompt: false, elevationPromptMethod: null,
+  }
+  let reply: Record<string, unknown> = { ...base }
+  const port = { getStatus: async () => reply }
+  const disagreeing = try getStatus(port as never)
+  reply = { ...base, status: "active" }
+  const agreeing = try getStatus(port as never)
+  try Effect.try(() => {
+    assert.strictEqual(disagreeing.active, false)
+    assert.strictEqual(disagreeing.status, "inactive")
+    assert.strictEqual(agreeing.active, true)
+  })
+})
