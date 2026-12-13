@@ -1,9 +1,12 @@
 // spec/knowledge/index.md, "Story: Find and manage the documents I am allowed to use"
 import { assert, it } from "@effect/vitest"
-import { KnowledgeService } from "../src/service.vibe"
+import { searchNamed } from "../src/service.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof KnowledgeService, "function")
+    assert.isFalse(searchNamed("viewer", "\u200b"))
+    assert.isFalse(searchNamed("viewer", "\u00ad"))
+    assert.isFalse(searchNamed(" ", "query"))
+    assert.isTrue(searchNamed("viewer", "query"))
   })
 })
