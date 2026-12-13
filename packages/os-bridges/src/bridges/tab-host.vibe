@@ -256,7 +256,11 @@ export class BrowserTabSession {
   findResult(raw: unknown, findTab: string | undefined | null): BrowserFindOutcome | undefined {
     const event = decoded(FindResult, raw)
     if (event === undefined || !this.owns(event) || !findTab || event.id !== findTab) return undefined
-    if (event.cleared === true) return { cleared: true }
+    if (event.cleared === true) {
+      if (event.navigation !== undefined && event.navigation !== this.info(findTab)?.navigation) return undefined
+      if (event.ticket !== undefined && (!Number.isSafeInteger(event.ticket) || event.ticket <= 0)) return undefined
+      return { cleared: true }
+    }
     const { ticket, navigation, count: reported, index } = event
     if (navigation === undefined || navigation !== this.info(findTab)?.navigation) return undefined
     if (ticket === undefined || !Number.isSafeInteger(ticket) || ticket <= 0) return undefined

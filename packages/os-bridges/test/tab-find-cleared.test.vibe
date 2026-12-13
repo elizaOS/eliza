@@ -1,0 +1,14 @@
+// spec/os/browser/tabHost/document.md, "Only a later event from this live tab replaces its document"
+import { assert, it } from "@effect/vitest"
+import { BrowserTabSession } from "../src/bridges/tab-host.vibe"
+
+it.effect("a cleared find from an earlier navigation does not clear the current one (spec/os/browser/tabHost/document.md, 'Only a later event from this live tab replaces its document')", () =>
+  effect {
+    const tabs = new BrowserTabSession({ session: "s1" })
+    tabs.applyOpened({ session: "s1", id: "t1" })
+    tabs.applyState({ session: "s1", id: "t1", sequence: 1, navigation: "2", url: "https://example.test/a", committed: true, loading: false, error: "" })
+    assert.deepStrictEqual(tabs.findResult({ session: "s1", id: "t1", cleared: true, navigation: "2", ticket: 4 }, "t1"), { cleared: true })
+    assert.strictEqual(tabs.findResult({ session: "s1", id: "t1", cleared: true, navigation: "1", ticket: 4 }, "t1"), undefined)
+    assert.strictEqual(tabs.findResult({ session: "s1", id: "t1", cleared: true, ticket: 0 }, "t1"), undefined)
+    assert.deepStrictEqual(tabs.findResult({ session: "s1", id: "t1", cleared: true }, "t1"), { cleared: true })
+  })
