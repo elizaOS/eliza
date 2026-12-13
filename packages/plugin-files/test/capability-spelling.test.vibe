@@ -1,0 +1,34 @@
+module node {
+  import { Effect } from "effect"
+  import { AgentRuntime, stringToUuid } from "@elizaos/core"
+  import { deviceOwner, negotiatedOwnerTurn, type DeviceTurn, type Grounding } from "@elizaos/agent-host"
+  import { readOperation } from "@elizaos/agent"
+  import { filesProposalFamily } from "../src/device-proposals.vibe"
+
+  export async function proposeFiles(capabilities: readonly string[], operation: unknown): Promise<Grounding | undefined> {
+    const runtime = new AgentRuntime({ character: { name: "Eliza", bio: [] } })
+    const id = stringToUuid("files-capability-spelling")
+    const turn: DeviceTurn = negotiatedOwnerTurn(capabilities, {
+      runtime, by: deviceOwner(runtime.agentId, "owner"),
+      message: { id, entityId: id, roomId: id, content: { text: "Trash the first file" } },
+      ownerText: "Trash the first file",
+      observation: { view: "files", revision: 1, sensitive: false },
+      completedActionNavigation: false, completesReads: false,
+      conversationId: "files-chat", requestId: "files-chat-1", startedAt: 0, timeZone: undefined,
+    })
+    const checked = readOperation(operation)
+    return checked === undefined ? undefined : Effect.runPromise(filesProposalFamily.ground(checked, turn))
+  }
+}
+import { proposeFiles } from node
+// spec/files/shownTargets.md, "Files operations need files.browser.v1, and a shown share, move or trash also needs files.shown-target.v1"
+import { assert, it } from "@effect/vitest"
+import { FILES_CAPABILITY, FILES_SHOWN_TARGET_CAPABILITY } from "@elizaos/plugin-files-client"
+
+it.effect("regression", effect () => {
+  const spelled = [` ${FILES_CAPABILITY.toUpperCase()} `, FILES_SHOWN_TARGET_CAPABILITY.toUpperCase()]
+  const grounded = try tryPromise(() => proposeFiles(spelled, { type: "files_trash", shown: [1] }))
+  try Effect.try(() => {
+    assert.strictEqual(grounded?.kind, "Grounded")
+  })
+})
