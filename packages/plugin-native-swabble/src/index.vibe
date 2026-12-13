@@ -181,7 +181,14 @@ export effect function observeWakeTranscript(lease: () => WakeLease, forward: Ev
       const report = parsed.value
       const observation: WakeObservation = report.isFinal ? "FinalWakeTranscript" : "InterimWakeTranscript"
       if (mayReportWakeObservation(lease(), leaseId, observation)) {
-        forward({ ...report, segments: report.segments.map((segment) => ({ ...segment })) })
+        const seen = new Set<string>()
+        const segments = report.segments.flatMap((segment) => {
+          const key = `${segment.text}\u0000${segment.start}\u0000${segment.duration}\u0000${segment.isFinal}`
+          if (seen.has(key)) return []
+          seen.add(key)
+          return [{ ...segment }]
+        })
+        forward({ ...report, segments })
       }
     })), (listener) => effect {
       retired = true

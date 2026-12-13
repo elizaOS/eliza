@@ -1,0 +1,25 @@
+import { assert, it } from "@effect/vitest"
+import { observeWakeTranscript, type SwabbleTranscriptEvent, type WakeLease } from "../src/index.vibe"
+
+it.effect("a repeated wake segment is forwarded once", effect () => {
+  const lease: WakeLease = { leaseId: "listener-1", enabled: true, microphoneGranted: true, ownerEnabled: true }
+  const seen: SwabbleTranscriptEvent[] = []
+  let handler: ((event: SwabbleTranscriptEvent) => void) | undefined
+  const port = {
+    addListener: async (_name: string, listener: (event: SwabbleTranscriptEvent) => void) => {
+      handler = listener
+      return { remove: async () => {} }
+    },
+  }
+  try scoped(effect {
+    try observeWakeTranscript(() => lease, (event) => { seen.push(event) }, port as never)
+    handler?.({ transcript: "hey eliza", isFinal: true, segments: [
+      { text: "hey", start: 0, duration: 1, isFinal: true },
+      { text: "hey", start: 0, duration: 1, isFinal: true },
+      { text: "eliza", start: 1, duration: 1, isFinal: true },
+    ] })
+  })
+  try Effect.try(() => {
+    assert.deepStrictEqual(seen[0]?.segments.map((segment) => segment.text), ["hey", "eliza"])
+  })
+})
