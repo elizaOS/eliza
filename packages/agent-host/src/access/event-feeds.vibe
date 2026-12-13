@@ -43,7 +43,7 @@ module node {
           wake()
           after()
         }
-        const feed = hub.subscribe({ ...request, streams: [...new Set(request.streams)] }, {
+        const feed = hub.subscribe({ ...request, streams: [...new Set(request.streams.map((stream) => stream.trim()).filter((stream) => stream !== ""))] }, {
           deliver: (event, ready) => {
             if (!live || feed.kind !== "live") return
             const bytes = frameBytes(event)
