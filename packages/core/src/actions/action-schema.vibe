@@ -315,6 +315,12 @@ effect function actionParametersToJsonSchema(
   const required: string[] = []
 
   for (const parameter of parameters) {
+    if (parameter.name.trim() === "" || Object.hasOwn(properties, parameter.name)) {
+      throw new ElizaError(`Action parameter '${parameter.name}' is declared more than once or names nothing`, {
+        code: "ACTION_SCHEMA_DUPLICATE_PARAMETER",
+        context: { path: parameter.name },
+      })
+    }
     properties[parameter.name] = try actionParameterSchemaToJsonSchema(
       parameter.schema,
       {
