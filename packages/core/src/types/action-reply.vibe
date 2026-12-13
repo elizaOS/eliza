@@ -1,7 +1,12 @@
-// spec/core/index.md, "Compatibility translates asynchronous results without losing failures"; spec/core/packageExports.md, "An admitted pack serves exactly the declared leaves, each free of host-only code"
+// spec/core/index.md, "Compatibility translates asynchronous results without losing failures"; spec/core/valueGuards.md, "Plain records require the intrinsic object prototype or a null prototype"; spec/core/execution.md, "Callbacks wait for a valid admitted result"; spec/core/packageExports.md, "An admitted pack serves exactly the declared leaves, each free of host-only code"
 import { failingAs, thrown } from "../edge.vibe"
 import { getActionRoutingContext } from "../runtime/action-routing-context.vibe"
+import { asRecord, isPlainObject } from "../utils/type-guards.vibe"
 import type { ActionResult } from "./components.vibe"
+
+function own(record: Record<string, unknown>, key: string): unknown {
+  return Object.hasOwn(record, key) ? record[key] : undefined
+}
 
 export interface ActionReplyFailure {
   kind:
@@ -34,7 +39,8 @@ export function createUnavailableGroundedActionReply(
   return {
     kind: "unavailable",
     failure: {
-      ...args,
+      kind: args.kind,
+      code: typeof args.code === "string" ? args.code.trim() : args.code,
       message:
         "Reply unavailable. Response generation failed; recorded action outcomes are preserved. Do not repeat the request to recover the reply.",
       transient: false,
@@ -47,27 +53,31 @@ export error InvalidActionReplyFailure { message: string }
 export effect function normalizeActionReplyFailure(
   value: unknown,
 ): ActionReplyFailure!InvalidActionReplyFailure {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+  const record = asRecord(value)
+  if (!record) {
     throw new InvalidActionReplyFailure({ message: "ActionResult.replyFailure must be an object." })
   }
-  const record = value as Record<string, unknown>
+  const kind = own(record, "kind")
+  const rawCode = own(record, "code")
+  const rawMessage = own(record, "message")
+  const transient = own(record, "transient")
+  const code = typeof rawCode === "string" ? rawCode.trim() : ""
+  const message = typeof rawMessage === "string" ? rawMessage.trim() : ""
   if (
-    (record.kind !== "provider_issue"
-      && record.kind !== "rate_limited"
-      && record.kind !== "no_provider"
-      && record.kind !== "reply_generation_error")
-    || typeof record.code !== "string"
-    || !record.code.trim()
-    || typeof record.message !== "string"
-    || !record.message.trim()
-    || record.transient !== false
+    (kind !== "provider_issue"
+      && kind !== "rate_limited"
+      && kind !== "no_provider"
+      && kind !== "reply_generation_error")
+    || !code
+    || !message
+    || transient !== false
   ) {
     throw new InvalidActionReplyFailure({ message: "ActionResult.replyFailure must declare a non-replayable reply failure." })
   }
   return {
-    kind: record.kind,
-    code: record.code,
-    message: record.message,
+    kind,
+    code,
+    message,
     transient: false,
   }
 }
@@ -88,13 +98,27 @@ export effect function applyGroundedActionReply(
   result: ActionResult,
   reply: GroundedActionReply,
 ): ActionResult!InvalidActionReplyFailure {
-  const settled = { ...result }
-  if (reply.kind === "deferred") {
-    settled.data = { ...settled.data, replyGrounding: reply.grounding }
+  if (!isPlainObject(result)) {
+    throw new InvalidActionReplyFailure({ message: "ActionResult must be a plain object." })
+  }
+  const replyRecord = asRecord(reply)
+  if (!replyRecord) {
+    throw new InvalidActionReplyFailure({ message: "GroundedActionReply must be a plain object." })
+  }
+  const kind = own(replyRecord, "kind")
+  const settled: ActionResult = { ...result }
+  if (kind === "deferred") {
+    const grounding = own(replyRecord, "grounding")
+    if (typeof grounding !== "string" || !grounding.trim()) {
+      throw new InvalidActionReplyFailure({ message: "Deferred GroundedActionReply.grounding must be a non-empty string." })
+    }
+    const existingData = isPlainObject(settled.data) ? settled.data : {}
+    settled.data = { ...existingData, replyGrounding: grounding }
     if (settled.promptDataMode === "replace-data") {
+      const existingPromptData = isPlainObject(settled.promptData) ? settled.promptData : {}
       settled.promptData = {
-        ...settled.promptData,
-        replyGrounding: reply.grounding,
+        ...existingPromptData,
+        replyGrounding: grounding,
       }
     }
     settled.transcriptVisibility = "internal"
@@ -108,15 +132,22 @@ export effect function applyGroundedActionReply(
     delete settled.continueChain
     return settled
   }
-  if (reply.kind === "model") {
-    settled.text = reply.text
+  if (kind === "model") {
+    const text = own(replyRecord, "text")
+    if (typeof text !== "string") {
+      throw new InvalidActionReplyFailure({ message: "Model GroundedActionReply.text must be a string." })
+    }
+    settled.text = text
     if (settled.userFacingText !== undefined) {
-      settled.userFacingText = reply.text
+      settled.userFacingText = text
     }
     delete settled.replyFailure
     return settled
   }
-  settled.replyFailure = try normalizeActionReplyFailure(reply.failure)
+  if (kind !== "unavailable") {
+    throw new InvalidActionReplyFailure({ message: "GroundedActionReply.kind is not supported." })
+  }
+  settled.replyFailure = try normalizeActionReplyFailure(own(replyRecord, "failure"))
   settled.transcriptVisibility = "internal"
   settled.turnComplete = false
   delete settled.userFacingText

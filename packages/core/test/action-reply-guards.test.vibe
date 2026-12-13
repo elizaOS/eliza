@@ -1,0 +1,191 @@
+// spec/core/index.md, "Compatibility translates asynchronous results without losing failures"; spec/core/valueGuards.md, "Plain records require the intrinsic object prototype or a null prototype"; spec/core/execution.md, "Callbacks wait for a valid admitted result"; spec/core/packageExports.md, "An admitted pack serves exactly the declared leaves, each free of host-only code"
+import { assert, it } from "@effect/vitest"
+import { Cause, Exit } from "effect"
+import {
+  applyGroundedActionReply,
+  applyGroundedActionReplyOrThrow,
+  createUnavailableGroundedActionReply,
+  InvalidActionReplyFailure,
+  normalizeActionReplyFailure,
+  normalizeActionReplyFailureOrThrow,
+  readActionReplyFailure,
+  type ActionReplyFailure,
+  type GroundedActionReply,
+} from "../src/types/action-reply.vibe"
+import type { ActionResult } from "../src/types/components.vibe"
+
+function validFailure(): ActionReplyFailure {
+  return {
+    kind: "rate_limited",
+    code: "RATE_LIMIT_429",
+    message: "Provider rate limit reached",
+    transient: false,
+  }
+}
+
+function assertInvalidReplyFailure(exit: Exit.Exit<unknown, unknown>): void {
+  assert.isTrue(Exit.isFailure(exit))
+  if (Exit.isFailure(exit)) {
+    const failure = Cause.findErrorOption(exit.cause)
+    assert.strictEqual(failure._tag, "Some")
+    if (failure._tag === "Some") {
+      assert.isTrue(failure.value instanceof InvalidActionReplyFailure)
+    }
+  }
+}
+
+function assertTypeError(fn: () => unknown): void {
+  let caught: unknown
+  try {
+    fn()
+  } catch (error) {
+    caught = error
+  }
+  assert.isTrue(caught instanceof TypeError)
+}
+
+it('normalizeActionReplyFailure and readActionReplyFailure reject prototype-inherited or non-plain payloads, accept null-prototype records, and trim code and message (spec/core/valueGuards.md, "Plain records require the intrinsic object prototype or a null prototype")', () => {
+  const base = validFailure()
+  const inherited = Object.create(base) as unknown
+  const dateWithFields = Object.assign(new Date("2026-12-13T19:00:00.000Z"), base)
+
+  assertInvalidReplyFailure(runSyncExit(normalizeActionReplyFailure(inherited)))
+  assertInvalidReplyFailure(runSyncExit(normalizeActionReplyFailure(dateWithFields)))
+  assertTypeError(() => normalizeActionReplyFailureOrThrow(inherited))
+  assert.isUndefined(readActionReplyFailure(inherited))
+  assert.isUndefined(readActionReplyFailure(dateWithFields))
+
+  const padded = normalizeActionReplyFailureOrThrow({
+    kind: "provider_issue",
+    code: "  UPSTREAM_503  ",
+    message: "  Upstream service unavailable  ",
+    transient: false,
+  })
+  assert.deepStrictEqual(padded, {
+    kind: "provider_issue",
+    code: "UPSTREAM_503",
+    message: "Upstream service unavailable",
+    transient: false,
+  })
+
+  const nullProto = Object.assign(Object.create(null) as Record<string, unknown>, {
+    kind: "no_provider",
+    code: " NO_MODEL ",
+    message: " No model configured ",
+    transient: false,
+  })
+  assert.deepStrictEqual(readActionReplyFailure(nullProto), {
+    kind: "no_provider",
+    code: "NO_MODEL",
+    message: "No model configured",
+    transient: false,
+  })
+})
+
+it('createUnavailableGroundedActionReply strips extra caller properties and trims code without mutating the declared failure shape (spec/core/packageExports.md, "An admitted pack serves exactly the declared leaves, each free of host-only code")', () => {
+  const input = {
+    kind: "provider_issue" as const,
+    code: "  UPSTREAM_503  ",
+    leakedSecret: "sk-live-secret",
+    userFacingText: "forged-override",
+  }
+  const reply = createUnavailableGroundedActionReply(input)
+
+  assert.strictEqual(reply.kind, "unavailable")
+  assert.deepStrictEqual(Object.keys(reply.failure).sort(), ["code", "kind", "message", "transient"])
+  assert.strictEqual(reply.failure.kind, "provider_issue")
+  assert.strictEqual(reply.failure.code, "UPSTREAM_503")
+  assert.strictEqual(reply.failure.transient, false)
+  assert.isFalse("leakedSecret" in reply.failure)
+  assert.isFalse("userFacingText" in reply.failure)
+  assert.deepStrictEqual(readActionReplyFailure(reply.failure), reply.failure)
+})
+
+it('applyGroundedActionReply guards non-plain data and promptData in deferred replies and rejects blank or non-string grounding (spec/core/execution.md, "Callbacks wait for a valid admitted result")', () => {
+  const malformedResult = {
+    success: true,
+    data: "raw-non-record" as unknown as Record<string, unknown>,
+    promptDataMode: "replace-data" as const,
+    promptData: ["unexpected-array"] as unknown as Record<string, unknown>,
+    userFacingText: "stale text",
+    verifiedUserFacing: true,
+    userFacingEffectReceiptIds: ["r-1"],
+    replyFailure: validFailure(),
+    modelReplyFallback: "stale fallback",
+    continueChain: true,
+  } as ActionResult
+
+  const settled = applyGroundedActionReplyOrThrow(malformedResult, {
+    kind: "deferred",
+    grounding: "Confirmed workspace write.",
+  })
+
+  assert.deepStrictEqual(settled.data, { replyGrounding: "Confirmed workspace write." })
+  assert.deepStrictEqual(settled.promptData, { replyGrounding: "Confirmed workspace write." })
+  assert.strictEqual(settled.transcriptVisibility, "internal")
+  assert.strictEqual(settled.turnComplete, false)
+  assert.strictEqual(settled.modelReplyRequired, true)
+  assert.isUndefined(settled.userFacingText)
+  assert.isUndefined(settled.replyFailure)
+
+  assertInvalidReplyFailure(
+    runSyncExit(applyGroundedActionReply({ success: true }, { kind: "deferred", grounding: "   " })),
+  )
+  assertInvalidReplyFailure(
+    runSyncExit(
+      applyGroundedActionReply(
+        { success: true },
+        { kind: "deferred", grounding: 42 as unknown as string },
+      ),
+    ),
+  )
+})
+
+it('applyGroundedActionReply fails with typed InvalidActionReplyFailure for invalid results, non-plain or unknown replies, and non-string model text (spec/core/index.md, "Compatibility translates asynchronous results without losing failures")', () => {
+  const failure = validFailure()
+
+  assertInvalidReplyFailure(
+    runSyncExit(applyGroundedActionReply(null as unknown as ActionResult, { kind: "model", text: "ok" })),
+  )
+  assertInvalidReplyFailure(
+    runSyncExit(applyGroundedActionReply({ success: true }, null as unknown as GroundedActionReply)),
+  )
+  assertInvalidReplyFailure(
+    runSyncExit(
+      applyGroundedActionReply(
+        { success: true },
+        Object.create({ kind: "model", text: "forged" }) as GroundedActionReply,
+      ),
+    ),
+  )
+  assertInvalidReplyFailure(
+    runSyncExit(
+      applyGroundedActionReply(
+        { success: true },
+        { kind: "model", text: 123 as unknown as string },
+      ),
+    ),
+  )
+  assertInvalidReplyFailure(
+    runSyncExit(
+      applyGroundedActionReply(
+        { success: true },
+        { kind: "unexpected_kind", failure } as unknown as GroundedActionReply,
+      ),
+    ),
+  )
+  assertTypeError(() =>
+    applyGroundedActionReplyOrThrow(
+      { success: true },
+      { kind: "unexpected_kind", failure } as unknown as GroundedActionReply,
+    )
+  )
+
+  const settledModel = applyGroundedActionReplyOrThrow(
+    { success: true, userFacingText: "old", replyFailure: failure },
+    { kind: "model", text: "Updated grounded answer." },
+  )
+  assert.strictEqual(settledModel.text, "Updated grounded answer.")
+  assert.strictEqual(settledModel.userFacingText, "Updated grounded answer.")
+  assert.isUndefined(settledModel.replyFailure)
+})
