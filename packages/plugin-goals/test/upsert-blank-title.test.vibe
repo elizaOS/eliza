@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { GoalDirectoryFailed, inMemoryGoalDirectory } from "../src/store.vibe"
+
+it.effect("a goal with a blank title is not upserted", effect () => {
+  const directory = try inMemoryGoalDirectory()
+  const row = { ownerId: "owner-1", goalId: "goal-1", title: "   ", goalStatus: "GoalActive", goalReview: "ReviewIdle" } as never
+  const refused = directory.upsertGoal(row) catch (error) =>
+    error instanceof GoalDirectoryFailed ? "refused" : "unexpected"
+  const stored = try directory.upsertGoal({ ...(row as object), title: "  Run daily  " } as never)
+  const listed = try directory.listForOwner("owner-1")
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(stored.title, "Run daily")
+    assert.deepStrictEqual(listed.map((goal) => goal.title), ["Run daily"])
+  })
+})
