@@ -212,12 +212,27 @@ export function createList(document: RemindersSnapshot, now: number, input: NewL
 
 export type ListPatch = Partial<Pick<ReminderList, "name" | "color" | "icon">>
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name no list or reminder: trim() alone
+// let a patched name or title made only of them replace the stored
+// one instead of keeping it like an empty patch does. Only an
+// all-blank value reads as unset; a visible value is returned
+// unmutated apart from trimming the ends.
+function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 export function updateList(document: RemindersSnapshot, now: number, id: string, patch: ListPatch): Changed<ReminderList | undefined> {
   const existing = document.lists.find((entry) => entry.id === id)
   if (existing === undefined) return unchanged(undefined)
   const updated: ReminderList = {
     ...existing,
-    name: patch.name === undefined ? existing.name : capped(patch.name.trim(), 80) || existing.name,
+    name: patch.name === undefined ? existing.name : capped(visibleText(patch.name) ?? "", 80) || existing.name,
     color: patch.color ?? existing.color,
     icon: patch.icon ?? existing.icon,
     updatedAtMs: now,
@@ -293,7 +308,7 @@ function patchedItem(document: RemindersSnapshot, existing: ReminderItem, patch:
   return {
     ...existing,
     listId: knownList(document, patch.listId) ?? existing.listId,
-    title: patch.title === undefined ? existing.title : capped(patch.title.trim(), 240) || existing.title,
+    title: patch.title === undefined ? existing.title : capped(visibleText(patch.title) ?? "", 240) || existing.title,
     notes: patch.notes === undefined ? existing.notes : capped(patch.notes.trim(), 2000),
     dueDate,
     dueMinute: dueDate === null ? null : patch.dueMinute === undefined ? existing.dueMinute : patch.dueMinute === null ? null : clamp(patch.dueMinute, 0, 1439),

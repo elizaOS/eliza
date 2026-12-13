@@ -1,0 +1,19 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"
+import { assert, it } from "@effect/vitest"
+import { createItem, createList, emptyReminders, updateItem, updateList } from "../src/document.vibe"
+
+it.effect('a blank-rendering list name or reminder title patch keeps the stored one (spec/reminders/lists.md, "Story: Keep my reminder lists on the agent")', effect () => {
+  const start = emptyReminders(1000)
+  const listed = createList(start, 1000, { id: "list-1", name: "Home" })
+  const renamed = updateList(listed.next!, 2000, "list-1", { name: "\u200b" })
+  const keptName = updateList(listed.next!, 2000, "list-1", { name: " Work " })
+  const created = createItem(listed.next!, 1000, { id: "item-1", listId: "list-1", title: "Call Sam" })
+  const retitled = updateItem(created.next!, 2000, "item-1", { title: "\u1160" })
+  const keptTitle = updateItem(created.next!, 2000, "item-1", { title: " Call Jo " })
+  try Effect.try(() => {
+    assert.strictEqual(renamed.value?.name, "Home")
+    assert.strictEqual(keptName.value?.name, "Work")
+    assert.strictEqual(retitled.value?.title, "Call Sam")
+    assert.strictEqual(keptTitle.value?.title, "Call Jo")
+  })
+})
