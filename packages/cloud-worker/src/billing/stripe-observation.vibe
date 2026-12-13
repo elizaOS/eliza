@@ -20,6 +20,11 @@ export function stripeClient(secret: string, apiUrl?: string) {
   return new Stripe(secret, { httpClient: client, maxNetworkRetries: 1, timeout: 6000 })
 }
 
+export function laterSubscription<T extends { id: string; created: number }>(held: T | undefined, next: T): T {
+  if (held === undefined || next.created > held.created) return next
+  return next.created === held.created && next.id > held.id ? next : held
+}
+
 function resourceId(value: string | { id: string } | null | undefined) {
   return typeof value === "string" ? value : value?.id
 }
@@ -77,7 +82,7 @@ async function observeCatalog(stripe: Stripe, catalog: readonly [StripeCatalog, 
   let current: Stripe.Subscription | undefined
   for await (const subscription of stripe.subscriptions.list({ customer, ...(price === undefined ? {} : { price }), status:"all", limit:100 })) {
     if (resourceId(subscription.customer) !== customer || subscription.livemode !== live) throw new Error("Unexpected subscription owner or environment")
-    if (!last || last.created < subscription.created) last = subscription
+    last = laterSubscription(last, subscription)
     if (subscription.status === "canceled" || subscription.status === "incomplete_expired") continue
     if (current) throw new Error("Multiple current subscriptions for this customer")
     current = subscription

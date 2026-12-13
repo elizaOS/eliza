@@ -1,0 +1,11 @@
+// spec/cloud/billing/subscriptions.md, "Story: Keep my plan as the provider says it is"
+import { assert, it } from "@effect/vitest"
+import { laterSubscription } from "../src/billing/stripe-observation.vibe"
+
+it("subscriptions created in the same second resolve by id in either listing order (spec/cloud/billing/subscriptions.md, 'Story: Keep my plan as the provider says it is')", () => {
+    const a = { id: "sub_a", created: 100 }
+    const b = { id: "sub_b", created: 100 }
+    assert.strictEqual(laterSubscription(laterSubscription(undefined, a), b).id, "sub_b")
+    assert.strictEqual(laterSubscription(laterSubscription(undefined, b), a).id, "sub_b")
+    assert.strictEqual(laterSubscription(b, { id: "sub_c", created: 99 }).id, "sub_b")
+})
