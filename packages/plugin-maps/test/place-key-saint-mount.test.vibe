@@ -1,0 +1,12 @@
+// spec/maps/routing.md, "Only the owner's next turn answers an open question, with a listed place's id the model passes, within ten minutes"
+import { assert, it } from "@effect/vitest"
+import { placeKey } from "../src/routing.vibe"
+
+it.effect("a place keys the same past its saint and mount abbreviations", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(placeKey("St. Louis"), placeKey("Saint Louis"))
+    assert.strictEqual(placeKey("Mt. Rainier"), placeKey("Mount Rainier"))
+    assert.strictEqual(placeKey("Ft. Worth"), placeKey("Fort Worth"))
+    assert.strictEqual(placeKey("Stanton"), "stanton")
+  })
+})
