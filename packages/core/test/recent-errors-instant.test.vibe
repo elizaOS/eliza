@@ -1,0 +1,15 @@
+// spec/core/diagnostics.md, "Story: Observe a failure without failing the reporting path"
+import { assert, it } from "@effect/vitest"
+import { selectRecentErrors } from "../src/runtime/recent-errors-provider.vibe"
+
+it("a recent error is surfaced only from an instant that has happened (spec/core/diagnostics.md, 'Story: Observe a failure without failing the reporting path')", () => {
+    const now = 1_700_000_000_000
+    const entry = (code: string, at: number) => ({ code, at, scope: "test", message: code }) as never
+    const selected = selectRecentErrors([
+      entry("FUTURE", now + 365 * 24 * 3600 * 1000),
+      entry("NAN", Number.NaN),
+      entry("OLD", now - 31 * 60 * 1000),
+      entry("FRESH", now - 60 * 1000),
+    ], now)
+    assert.deepEqual(selected.map((row) => row.code), ["FRESH"])
+})

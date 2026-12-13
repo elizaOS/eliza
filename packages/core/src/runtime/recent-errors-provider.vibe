@@ -54,13 +54,13 @@ export function serializeContext(
   }
 }
 
-function selectRecentErrors(
+export function selectRecentErrors(
   entries: ReportedError[],
   now: number,
 ): ReportedError[] {
   const newestByCode = new Map<string, ReportedError>()
   for (const entry of entries) {
-    if (now - entry.at > ERROR_MAX_AGE_MS) continue
+    if (!Number.isFinite(entry.at) || entry.at > now || now - entry.at > ERROR_MAX_AGE_MS) continue
     if (entry.context?.diagnosticOnly === true) continue
 
     if (QUIET_ERROR_CODES.has(entry.code)) continue
