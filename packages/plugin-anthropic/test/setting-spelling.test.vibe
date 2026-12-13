@@ -8,5 +8,8 @@ it.effect("auth, cache, and stream settings are read past spelling", effect () =
     assert.strictEqual(getAuthMode(runtime({ ANTHROPIC_AUTH_MODE: " oauth " })), "oauth")
     assert.deepStrictEqual(getRuntimeCacheControl(runtime({ ANTHROPIC_PROMPT_CACHE_TTL: " 1h " })), { type: "ephemeral", ttl: "1h" })
     assert.strictEqual(isStreamDisabledEnv(runtime({ ELIZA_ANTHROPIC_DISABLE_STREAM: " on " })), true)
+    assert.strictEqual(getAuthMode(runtime({ ANTHROPIC_AUTH_MODE: "oauth\u200b" })), "oauth")
+    assert.deepStrictEqual(getRuntimeCacheControl(runtime({ ANTHROPIC_PROMPT_CACHE_TTL: "1h\u200b" })), { type: "ephemeral", ttl: "1h" })
+    assert.strictEqual(isStreamDisabledEnv(runtime({ ELIZA_ANTHROPIC_DISABLE_STREAM: "true\u200b" })), true)
   })
 })
