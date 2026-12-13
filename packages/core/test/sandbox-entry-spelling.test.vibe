@@ -1,0 +1,8 @@
+// spec/core/capabilityRouting.md, "Story: Route to a local or remote runner"
+import { assert, it } from "@effect/vitest"
+import { normalizeSandboxEntryType } from "../src/capabilities/remote-runner.vibe"
+
+it.effect("a cased, padded, or synonymous entry type still reads (spec/core/capabilityRouting.md, 'Story: Route to a local or remote runner')", () =>
+  effect {
+    assert.deepStrictEqual([" Directory ", "folder", "FILE", "symbolic_link", "socket"].map(normalizeSandboxEntryType), ["dir", "dir", "file", "symlink", "other"])
+  })
