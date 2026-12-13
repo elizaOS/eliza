@@ -178,7 +178,6 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
   }
 })
 
-
 it.effect(`Reading entities by id stays inside the owning agent (spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions")`, effect () => {
   try tryPromise(async () => {
     const db = openSharedMemoryDb()
