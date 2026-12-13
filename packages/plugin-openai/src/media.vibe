@@ -50,8 +50,8 @@ const IMAGE_GENERATION_TIMEOUT_MS = 120000
 const IMAGE_DESCRIPTION_TIMEOUT_MS = 45000
 const DEFAULT_IMAGE_DESCRIPTION_PROMPT = "Please analyze this image and provide a title and detailed description."
 const DEFAULT_IMAGE_TITLE = "Image Analysis"
-const LEADING_TITLE_LINE = /^\s*title\s*[:-]\s*(.*?)(?:\r?\n|$)/i
-const LEADING_DESCRIPTION_LABEL = /^\s*description\s*[:-]\s*/i
+const LEADING_TITLE_LINE = /^\s*\*{0,2}title\*{0,2}\s*[:-]\s*\*{0,2}(.*?)(?:\r?\n|$)/i
+const LEADING_DESCRIPTION_LABEL = /^\s*\*{0,2}description\*{0,2}\s*[:-]\s*\*{0,2}/i
 
 const embeddingReplySchema = Schema.Struct({
   data: Schema.NonEmptyArray(Schema.Struct({ embedding: Schema.Array(Schema.Number) })),
