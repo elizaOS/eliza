@@ -269,7 +269,8 @@ export function validateWindowId(windowId: unknown): string | undefined {
 
 export function validateText(text: unknown, maxLength = 16_384): string | undefined {
   if (typeof text !== "string") return undefined
-  if (text.length === 0 || text.length > maxLength || text.includes("\0")) return undefined
+  const limit = Number.isFinite(maxLength) && maxLength >= 1 ? Math.floor(maxLength) : 16_384
+  if (text.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() === "" || text.length > limit || text.includes("\0")) return undefined
   return text
 }
 

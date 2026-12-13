@@ -1,0 +1,9 @@
+// spec/computerUse/observation.md, "Change detection, image attachment policy, pixel budgets, and coordinate bounds obey pure safety laws"
+import { assert, it } from "@effect/vitest"
+import { validateText } from "../src/security.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(validateText("\u200b"), undefined)
+  })
+})
