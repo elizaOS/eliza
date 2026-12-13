@@ -1,0 +1,13 @@
+// spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document's removal state"
+import { assert, it } from "@effect/vitest"
+import { chunkText } from "../src/retrieval.vibe"
+
+it("non-finite chunk bounds fall back to the defaults instead of leaving text unchunked", () => {
+    const longParagraph = "Distributed consensus protocols coordinate state transitions. ".repeat(30)
+    for (const options of [{ maxChars: Number.NaN }, { maxChars: Number.POSITIVE_INFINITY }, { maxChars: 240, overlapChars: Number.NaN }]) {
+      const chunks = chunkText("doc-bounds", longParagraph, options)
+      assert.isTrue(chunks.length > 1)
+      assert.isTrue(chunks.every((chunk) => chunk.text.length <= 602))
+    }
+    assert.strictEqual(chunkText("doc-bounds", "short text", { maxChars: Number.NaN }).length, 1)
+})
