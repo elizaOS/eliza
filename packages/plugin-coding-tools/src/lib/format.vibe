@@ -240,7 +240,7 @@ export function successActionResult(
 }
 
 export function basename(filePath: string): string {
-  const parts = filePath.split(/[\\/]/)
+  const parts = filePath.split(/[\\/]/).filter((part) => part !== "")
   return parts[parts.length - 1] || filePath
 }
 
@@ -263,7 +263,7 @@ export function summarizeShellCommand(redactedCommand: unknown): string | undefi
   if (typeof redactedCommand !== "string" || redactedCommand.trim().length === 0) return undefined
   const compact = preserveSummaryText(redactedCommand)
   const clipped = compact.length > 80 ? `${compact.slice(0, 77)}...` : compact
-  return `ran \`${clipped}\``
+  return `ran \`${clipped.replace(/`/gu, "'")}\``
 }
 
 export function finalLineEnding(text: string): "crlf" | "lf" | "none" {
