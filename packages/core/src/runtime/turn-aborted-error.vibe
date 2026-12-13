@@ -3,7 +3,8 @@ export class TurnAbortedError extends Data.TaggedError("TurnAbortedError")<{ rea
   override readonly name = "Error"
   readonly code = "TURN_ABORTED"
   constructor(reason: string) {
-    super({ reason })
-    this.message = `Turn aborted: ${reason}`
+    const readable = reason.trim() || "no reason given"
+    super({ reason: readable })
+    this.message = `Turn aborted: ${readable}`
   }
 }

@@ -1,0 +1,10 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { TurnAbortedError } from "../src/runtime/turn-aborted-error.vibe"
+
+it.effect("a blank abort reason still says why the turn ended (spec/core/execution.md, 'Story: Settle an action before publishing its callback')", () =>
+  effect {
+    assert.strictEqual(new TurnAbortedError("  ").message, "Turn aborted: no reason given")
+    assert.strictEqual(new TurnAbortedError(" user stopped ").message, "Turn aborted: user stopped")
+    assert.strictEqual(new TurnAbortedError("user stopped").code, "TURN_ABORTED")
+  })
