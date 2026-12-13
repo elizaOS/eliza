@@ -11,7 +11,10 @@ const PluginShape = Schema.Struct({
   name: Name,
   description: Schema.String,
   actions: Schema.optionalKey(Schema.Array(Schema.Struct({ name: Name }))),
-  routes: Schema.optionalKey(Schema.Array(Schema.Struct({ method: Schema.String, path: Schema.String }))),
+  routes: Schema.optionalKey(Schema.Array(Schema.Struct({
+    method: Schema.String.check(Schema.makeFilter((method) => /^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/.test(method))),
+    path: Schema.String.check(Schema.makeFilter((path) => path.startsWith("/") && path.trim() === path && !/\s/.test(path))),
+  }))),
 })
 const pluginShaped = Schema.is(PluginShape)
 

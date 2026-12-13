@@ -1,0 +1,10 @@
+// spec/agent/plugins/profile.md, "The product plugin must be in the bundle"
+import { assert, it } from "@effect/vitest"
+import { isAgentPlugin } from "../src/plugins/product.vibe"
+
+it.effect("a blank or unshaped route is not a product plugin route (spec/agent/plugins/profile.md, 'The product plugin must be in the bundle')", () =>
+  effect {
+    assert.isFalse(isAgentPlugin({ name: "pkg", description: "d", routes: [{ method: "", path: "" }] }))
+    assert.isFalse(isAgentPlugin({ name: "pkg", description: "d", routes: [{ method: "get", path: "api/x" }] }))
+    assert.isTrue(isAgentPlugin({ name: "pkg", description: "d", routes: [{ method: "GET", path: "/api/x" }] }))
+  })
