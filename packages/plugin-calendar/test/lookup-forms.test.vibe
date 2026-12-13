@@ -1,0 +1,16 @@
+// spec/calendar/actions.md, "A lookup finds the events that hold the most asked words, preferring their titles"
+import { assert, it } from "@effect/vitest"
+import { lookupMatches } from "../src/plugin/lookup.vibe"
+
+it.effect("regression", effect () => {
+  const event = (title: string) => ({ title, description: "", location: "", attendees: [] })
+  const events = [event("Child dentist"), event("Man cave tour"), event("Don't panic rehearsal")] as never
+  const children = lookupMatches(events, "children dentist")
+  const men = lookupMatches(events, "men cave")
+  const dont = lookupMatches(events, "dont panic")
+  try Effect.try(() => {
+    assert.deepStrictEqual(children.map((e) => e.title), ["Child dentist"])
+    assert.deepStrictEqual(men.map((e) => e.title), ["Man cave tour"])
+    assert.deepStrictEqual(dont.map((e) => e.title), ["Don't panic rehearsal"])
+  })
+})

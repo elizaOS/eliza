@@ -9,8 +9,18 @@ const folded = (text: string) => text.normalize("NFKC").toLowerCase().trim()
 const latinFolded = (text: string) => text.normalize("NFKC").normalize("NFD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFKC").toLowerCase().trim()
 const words = (text: string, norm: (s: string) => string) => norm(text).split(/[^\p{L}\p{N}'’]+/u).map((word) => word.replace(/^['’]+|['’]+$/gu, "")).filter((word) => word !== "")
 
+const irregularForms: Readonly<Record<string, string>> = {
+  children: "child", men: "man", women: "woman", teeth: "tooth", feet: "foot",
+  people: "person", geese: "goose", mice: "mouse", analyses: "analysis",
+}
+
 function forms(word: string): readonly string[] {
-  const found = new Set([word])
+  const found = new Set([word, word.replace(/['’]/g, "")])
+  const irregular = irregularForms[word]
+  if (irregular !== undefined) found.add(irregular)
+  for (const [plural, singular] of Object.entries(irregularForms)) {
+    if (singular === word) found.add(plural)
+  }
   if (word.length > 3 && word.endsWith("ies")) found.add(`${word.slice(0, -3)}y`)
   if (word.length > 4 && word.endsWith("es")) found.add(word.slice(0, -2))
   if (word.length > 3 && word.endsWith("s") && !word.endsWith("ss")) found.add(word.slice(0, -1))
