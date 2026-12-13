@@ -1,0 +1,10 @@
+// spec/cloud/services/google/mailRead.md, "Story: Notice new mail while I sign in privately"
+import { assert, it } from "@effect/vitest"
+import { inboxWatchInput } from "../src/services/google/inbox-arrival.vibe"
+
+it.effect("a cased padded grant and cursor are read in their canonical form (spec/cloud/services/google/mailRead.md, 'Story: Notice new mail while I sign in privately')", () =>
+  effect {
+    const query = new URLSearchParams({ grantId: " AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA ", cursor: " AB12 " })
+    const input = try inboxWatchInput(query, "DeviceWatch" as never) catch () => undefined
+    assert.deepStrictEqual(input, { grant: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", cursor: "ab12" })
+  })
