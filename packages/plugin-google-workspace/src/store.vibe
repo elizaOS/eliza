@@ -178,7 +178,16 @@ export class GoogleWorkspaceService extends Service {
   }
 
   setEndpoints(overrides: Partial<GoogleApiEndpoints>): void {
-    this.endpoints = { ...this.endpoints, ...overrides }
+    const accepted: Partial<GoogleApiEndpoints> = {}
+    for (const [key, value] of Object.entries(overrides)) {
+      if (typeof value !== "string") continue
+      const parsed = URL.parse(value.trim())
+      if (parsed === null || parsed.username !== "" || parsed.password !== "") continue
+      const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname)
+      if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && loopback)) continue
+      accepted[key as keyof GoogleApiEndpoints] = parsed.href.replace(/\/+$/u, "")
+    }
+    this.endpoints = { ...this.endpoints, ...accepted }
   }
 
   private sealKey(): Redacted.Redacted<SecretGoogleToken> {
