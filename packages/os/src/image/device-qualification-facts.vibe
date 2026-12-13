@@ -30,7 +30,8 @@ export type RawAdbCaptures = Partial<Record<keyof typeof readOnlyCommands, strin
 export type DeviceFacts = Partial<ReturnType<typeof deriveFacts>> & { readonly fastboot?: Readonly<Record<string, string>> }
 
 function propertyFlag(props: ReadonlyMap<string, string>, property: string): boolean | null {
-  return props.size === 0 ? null : props.get(property) === "true"
+  const value = props.get(property)
+  return value === undefined ? null : value.trim().toLowerCase() === "true"
 }
 
 function parseGetprop(text = "") {
@@ -329,8 +330,9 @@ export function deriveFacts(raw: RawAdbCaptures) {
 }
 
 export function compareVersion(a: string, b: string) {
-  const pa = String(a).split(".").map(Number)
-  const pb = String(b).split(".").map(Number)
+  const parts = (value: string) => String(value).trim().replace(/^v/i, "").split(".").map((part) => Number.parseInt(part, 10) || 0)
+  const pa = parts(a)
+  const pb = parts(b)
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
     const d = (pa[i] ?? 0) - (pb[i] ?? 0)
     if (d) return d
@@ -340,7 +342,8 @@ export function compareVersion(a: string, b: string) {
 
 function firstInt(...values: readonly (string | undefined)[]) {
   for (const value of values) {
-    const n = Number.parseInt(value ?? "", 10)
+    const text = (value ?? "").trim()
+    const n = /^-?\d+$/.test(text) ? Number(text) : Number.NaN
     if (Number.isSafeInteger(n)) return n
   }
   return null
