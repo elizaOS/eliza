@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { containsResourceAddress } from "../src/utils/resource-address.vibe"
+
+it.effect("a bare scheme names no resource (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(containsResourceAddress("see https:// now"), false)
+    assert.strictEqual(containsResourceAddress("see ftp://example.com now"), false)
+    assert.strictEqual(containsResourceAddress("see https://example.com/path, ok"), true)
+    assert.strictEqual(containsResourceAddress("see example.com/path ok"), true)
+  })
