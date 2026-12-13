@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { collectorLine } from "../src/index.vibe"
+
+it.effect("an idle sample longer than its instant is malformed", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(collectorLine({ ts: 1000, event: "hid_idle", idleSeconds: 5 }), { tag: "MalformedLine" })
+    assert.deepStrictEqual(
+      collectorLine({ ts: 1_714_000_000_000, event: "hid_idle", idleSeconds: 5 }),
+      { tag: "IdleSample", sampledAtMs: 1_714_000_000_000, idleMs: 5000 },
+    )
+  })
+})
