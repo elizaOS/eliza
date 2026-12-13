@@ -11,7 +11,8 @@ function readReasoning(value: unknown): string {
 }
 
 function promptLine(value: string): string {
-  return value.length > 0 ? value : "(empty)"
+  const flat = value.replace(/[\r\n\u2028\u2029]+/g, " ").trim()
+  return flat.length > 0 ? flat : "(empty)"
 }
 
 export effect function reflectOnSendConfirmation(
