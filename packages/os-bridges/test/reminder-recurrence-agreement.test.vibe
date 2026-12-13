@@ -1,0 +1,10 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"
+import { assert, it } from "@effect/vitest"
+import { remindersClient } from "../src/bridges/reminders.vibe"
+
+it.effect("a recurrence at an impossible date, time or zone is malformed (spec/os/android/reminderAlarms.md, 'Story: Get my reminder at its time, even after a reboot')", () =>
+  effect {
+    const row = (recurrence: Record<string, unknown>) => ({ id: "rem-1", title: "Pills", body: "", occurrenceId: "occ-1", target: { sourceId: "src", sourceRevision: "r1", reminderId: "rem-1", occurrenceId: "occ-1", revision: "r1" }, createdAt: 1, at: 1800000000000, dueAt: 1800000000000, status: "scheduled", mode: "inexact", history: [], recurrence: { rule: "daily", zone: "UTC", date: "2026-12-13", time: "08:00", leadMinutes: 0, ...recurrence } })
+    const outcome = (recurrence: Record<string, unknown>) => remindersClient({ name: "TestReminders", plugin: { listReminders: async () => ({ reminders: [row(recurrence)], notificationsEnabled: true }) } as never }).list().then(() => "read", () => "refused")
+    assert.deepStrictEqual([try promise(() => outcome({})), try promise(() => outcome({ date: "2026-02-30" })), try promise(() => outcome({ time: "24:00" })), try promise(() => outcome({ zone: "Nowhere/Place" }))], ["read", "refused", "refused", "refused"])
+  })

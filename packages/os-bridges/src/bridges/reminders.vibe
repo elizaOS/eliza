@@ -40,7 +40,21 @@ const Target = Schema.Struct({
   revision: Schema.String,
   timingVersion: Schema.optionalKey(Schema.Literal(2)),
 })
-schema Recurrence { rule: "daily" | "weekdays" | "weekly"; zone: string; date: string; time: string; leadMinutes: number }
+const RecurrenceDate = Schema.String.check(Schema.makeFilter((value: string) => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+  if (match === null) return false
+  const [year, month, day] = match.slice(1).map(Number)
+  const days = [31, year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+  return month >= 1 && month <= 12 && day >= 1 && day <= (days[month - 1] ?? 0)
+}))
+const RecurrenceTime = Schema.String.check(Schema.makeFilter((value: string) => {
+  const match = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value)
+  return match !== null && Number(match[1]) <= 23 && Number(match[2]) <= 59 && Number(match[3] ?? 0) <= 59
+}))
+const RecurrenceZone = Schema.String.check(Schema.makeFilter((value: string) => {
+  try { new Intl.DateTimeFormat("en-US", { timeZone: value }); return value.trim() === value && value !== "" } catch { return false }
+}))
+schema Recurrence { rule: "daily" | "weekdays" | "weekly"; zone: RecurrenceZone; date: RecurrenceDate; time: RecurrenceTime; leadMinutes: number }
 const Base = {
   id: Schema.String,
   title: Schema.String,
