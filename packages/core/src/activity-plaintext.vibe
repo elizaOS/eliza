@@ -64,7 +64,9 @@ const DEFAULT_TRAJECTORY_MAX_ITEMS = 6
 const DEFAULT_TRAJECTORY_FIELD_LENGTH = 180
 
 function readString(value: unknown): string | undefined {
-  return typeof value === "string" ? value.trim() : undefined
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  return trimmed === "" ? undefined : trimmed
 }
 
 function formatFiniteCount(value: unknown): string {

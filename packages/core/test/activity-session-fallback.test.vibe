@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { activityEventToPlaintext } from "../src/activity-plaintext.vibe"
+
+it.effect("a blank session key does not hide the session id (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    const summary = activityEventToPlaintext({ type: "agent_event", stream: "assistant", sessionKey: "  ", sessionId: "s1", payload: { type: "message", text: "hi" } })
+    assert.strictEqual(summary?.sessionId, "s1")
+    assert.strictEqual(summary?.plaintext, "hi")
+  })
