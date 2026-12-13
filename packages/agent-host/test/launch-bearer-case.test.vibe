@@ -1,0 +1,13 @@
+// spec/agent/access/auth.md, "Only the token of this launch makes a caller Root"
+import { assert, it } from "@effect/vitest"
+import { Redacted } from "effect"
+import { callerOf } from "../src/access/auth.vibe"
+
+it("a launch token presented under any bearer scheme spelling is Root and another token is not (spec/agent/access/auth.md, 'Only the token of this launch makes a caller Root')", () => {
+    assert.strictEqual(callerOf(Redacted.make("secret"), "Bearer secret"), "Root")
+    assert.strictEqual(callerOf(Redacted.make("secret"), "bearer secret"), "Root")
+    assert.strictEqual(callerOf(Redacted.make("secret"), "Bearer  secret"), "Root")
+    assert.strictEqual(callerOf(Redacted.make("secret"), "Bearer\tsecret"), "Root")
+    assert.strictEqual(callerOf(Redacted.make("secret"), "Bearer other"), "Anonymous")
+    assert.strictEqual(callerOf(Redacted.make("secret"), "Bearer secret extra"), "Anonymous")
+})
