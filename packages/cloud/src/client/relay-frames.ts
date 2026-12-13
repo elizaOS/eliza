@@ -63,6 +63,10 @@ export function validUplink(bytes: number): boolean {
   return validPcm(bytes, maxUplinkChunkBytes)
 }
 
+function bytesValid(values: number[]): boolean {
+  return values.every((value: number) => Number.isInteger(value) && value >= 0 && value <= 255)
+}
+
 //@ pure
 export function encodeAudio(id: number[], pcm: number[]): number[] {
   return [1, id.length].concat(id).concat(pcm)
@@ -425,7 +429,7 @@ export function readDevice(b: number[], binary: boolean): DeviceWire {
   //@ ensures \result.kind === "Prepare" ==> idBytesValid(\result.id)
   //@ ensures \result.kind === "Finish" ==> idBytesValid(\result.id)
   //@ ensures \result.kind === "Cancel" ==> idBytesValid(\result.id)
-  if (binary) return validUplink(b.length) ? { kind: "Uplink", pcm: b } : { kind: "DeviceRefused" }
+  if (binary) return validUplink(b.length) && bytesValid(b) ? { kind: "Uplink", pcm: b } : { kind: "DeviceRefused" }
   if (b.length > maxControlBytes || !utf8Valid(b)) return { kind: "DeviceRefused" }
   const json = readJson(b, 0)
   if (!json.ok) return { kind: "DeviceRefused" }
@@ -460,7 +464,7 @@ export function readAudio(frame: number[]): RelayWire {
   if (n < 1 || n > maxUtteranceIdChars || frame.length < 2 + n) return { kind: "RelayRefused" }
   const id = frame.slice(2, 2 + n)
   const pcm = frame.slice(2 + n)
-  if (!idBytesValid(id) || !validPcm(pcm.length, maxDownlinkPcmBytes)) return { kind: "RelayRefused" }
+  if (!idBytesValid(id) || !validPcm(pcm.length, maxDownlinkPcmBytes) || !bytesValid(pcm)) return { kind: "RelayRefused" }
   return { kind: "Audio", id: id, pcm: pcm }
 }
 
@@ -622,7 +626,7 @@ function control(bytes: number[]): Written {
 export function writeDevice(f: DeviceWire): Written {
   //@ ensures (\result.kind === "Written" && f.kind !== "Uplink") ==> \result.bytes.length <= maxControlBytes
   //@ ensures (f.kind === "Uplink" && validUplink(f.pcm.length)) ==> (\result.kind === "Written" && \result.bytes === f.pcm)
-  if (f.kind === "Uplink") return validUplink(f.pcm.length) ? { kind: "Written", bytes: f.pcm } : { kind: "Unwritable" }
+  if (f.kind === "Uplink") return validUplink(f.pcm.length) && bytesValid(f.pcm) ? { kind: "Written", bytes: f.pcm } : { kind: "Unwritable" }
   if (f.kind === "DeviceRefused") return { kind: "Unwritable" }
   if (f.kind === "Stop") return control(typed("stop", []))
   if (f.kind === "Hello") {
@@ -672,7 +676,7 @@ export function writeRelay(f: RelayWire): Written {
   //@ ensures (f.kind === "Audio" && \result.kind === "Written") ==> audioFrameFits(\result.bytes) && \result.bytes === encodeAudio(f.id, f.pcm)
   //@ ensures (f.kind === "Audio" && idBytesValid(f.id) && validPcm(f.pcm.length, maxDownlinkPcmBytes)) ==> \result.kind === "Written"
   switch (f.kind) {
-    case "Audio": return idBytesValid(f.id) && validPcm(f.pcm.length, maxDownlinkPcmBytes) ? { kind: "Written", bytes: encodeAudio(f.id, f.pcm) } : { kind: "Unwritable" }
+    case "Audio": return idBytesValid(f.id) && validPcm(f.pcm.length, maxDownlinkPcmBytes) && bytesValid(f.pcm) ? { kind: "Written", bytes: encodeAudio(f.id, f.pcm) } : { kind: "Unwritable" }
     case "RelayRefused": return { kind: "Unwritable" }
     case "Ready":
       if (!utf8Valid(f.expiresAt)) return { kind: "Unwritable" }

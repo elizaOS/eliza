@@ -1,0 +1,12 @@
+// spec/cloud/services/speechRelay.md, "The wire is version 1 with 16 kHz mono PCM16 and bounded frames"
+import { assert, it } from "@effect/vitest"
+import { readDevice, readRelay, writeDevice, writeRelay } from "../src/client/relay-frames.ts"
+
+it.effect("audio values outside a byte are refused both ways (spec/cloud/services/speechRelay.md, 'The wire is version 1 with 16 kHz mono PCM16 and bounded frames')", () =>
+  effect {
+    assert.deepStrictEqual(readDevice([0, 0, 999, -1], true), { kind: "DeviceRefused" })
+    assert.deepStrictEqual(writeDevice({ kind: "Uplink", pcm: [0, 0, 1.5, 2] }), { kind: "Unwritable" })
+    assert.deepStrictEqual(readRelay([1, 2, 97, 98, 0, 0, 999, -1], true), { kind: "RelayRefused" })
+    assert.deepStrictEqual(writeRelay({ kind: "Audio", id: [97, 98], pcm: [0, 0, 256, 2] }), { kind: "Unwritable" })
+    assert.deepStrictEqual(readDevice([0, 0, 1, 2], true).kind, "Uplink")
+  })
