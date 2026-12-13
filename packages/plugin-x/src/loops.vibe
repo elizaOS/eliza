@@ -189,15 +189,17 @@ export async function recordRecentPostedTweet(
   profileId: string,
   text: string,
   engagement?: XEngagementController,
-): Promise<void> {
+): Promise<boolean> {
   const key = `twitter/${accountId}/${profileId}/recent_posts`
   const existing = await getRecentPostedTweets(runtime, accountId, profileId)
   const updated = [text, ...existing].slice(0, X_MAX_RECENT_POSTS)
-  await runtime.setCache(key, updated)
+  const stored = await runtime.setCache(key, updated)
+  if (!stored) return false
   engagement?.step(`${accountId}:${profileId}`, {
     type: "recordRecentPost",
     textWeight: Math.max(1, countTwitterWeightedLength(text)),
   })
+  return true
 }
 
 export async function isDuplicateRecentTweet(

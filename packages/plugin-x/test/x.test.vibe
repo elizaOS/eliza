@@ -35,6 +35,7 @@ import {
   fetchMediaDataSafe,
   getEpochMs,
   handleXRoute,
+  isDuplicateRecentTweet,
   isDuplicateTweetText,
   isEndpointOwnedByCloudBase,
   maxResultsFor,
@@ -43,6 +44,7 @@ import {
   quoteThreadFirstChunkMaxLength,
   quoteTweetText,
   readXAccountConfig,
+  recordRecentPostedTweet,
   resolveCloudApiKeyForXEndpoint,
   resolveTwitterAccountConfig,
   resolveTwitterDmPolicy,
@@ -1122,5 +1124,21 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
         },
       },
     )
+  })
+
+  it.effect('Reports a recent-post record the cache declines to store (spec/x/threads.md, "Story: Skip duplicate autonomous posts and clamp X v2 page limits")', effect () => {
+    const { runtime, cache } = makeRuntime()
+    runtime.setCache = async () => false
+    const refused = try promise(() => recordRecentPostedTweet(runtime, "acct", "prof", "hello dedup"))
+    assert.strictEqual(refused, false)
+    assert.strictEqual(cache.has("twitter/acct/prof/recent_posts"), false)
+    runtime.setCache = async (key: string, value: unknown) => {
+      cache.set(key, value)
+      return true
+    }
+    const stored = try promise(() => recordRecentPostedTweet(runtime, "acct", "prof", "hello dedup"))
+    assert.strictEqual(stored, true)
+    const duplicate = try promise(() => isDuplicateRecentTweet(runtime, "acct", "prof", "hello dedup"))
+    assert.strictEqual(duplicate, true)
   })
 })

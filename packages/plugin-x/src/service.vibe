@@ -286,13 +286,19 @@ export class TwitterPostService implements IPostService {
       })
     }
 
-    await recordRecentPostedTweet(
+    const recorded = await recordRecentPostedTweet(
       this.runtime,
       this.handle.accountId,
       profile.id,
       options.text,
       this.engagement,
     )
+    if (!recorded) {
+      logger.warn(
+        { src: "plugin:x", accountId: this.handle.accountId },
+        "X post was delivered but its recent-post record was not persisted; duplicate checks may miss it",
+      )
+    }
 
     return {
       ...basePost,
