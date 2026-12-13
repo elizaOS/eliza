@@ -1,0 +1,11 @@
+// spec/agent/voice/clientAudio.md, "A WAV holds every sample in order as mono PCM16 behind a 44-byte header"
+import { assert, it } from "@effect/vitest"
+import { encodeMonoPcm16BytesWav } from "../src/voice/capture.vibe"
+
+it.effect("an odd PCM16 byte count is refused instead of headed as half a sample (spec/agent/voice/clientAudio.md, 'A WAV holds every sample in order as mono PCM16 behind a 44-byte header')", () =>
+  effect {
+    const whole = try encodeMonoPcm16BytesWav([new Uint8Array([1, 0, 2, 0])], 16_000)
+    assert.strictEqual(whole.length, 48)
+    const refused = try flip(encodeMonoPcm16BytesWav([new Uint8Array([1, 0, 2])], 16_000))
+    assert.strictEqual(typeof refused, "object")
+  })
