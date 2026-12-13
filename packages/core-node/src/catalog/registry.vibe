@@ -64,6 +64,11 @@ function catalog(): CatalogOwned {
   return slot.catalog
 }
 
+export function runtimeEntryProblem(id: string): string | undefined {
+  return id.trim() === id && id.length >= 1 && id.length <= 128 && !/[\u0000-\u001f\u007f]/.test(id)
+    ? undefined : "registerRegistryEntry: entry id is not written whole"
+}
+
 effect function registerRegistryEntry(entry: RegistryEntry) {
   const parsed = try Effect.try({ try: () => registryEntrySchema.safeParse(entry), catch: (cause) => new Foreign({ cause }) })
   if (!parsed.success) {
@@ -71,6 +76,8 @@ effect function registerRegistryEntry(entry: RegistryEntry) {
       message: `registerRegistryEntry: entry failed validation: ${String(parsed.error)}`,
     })
   }
+  const idProblem = runtimeEntryProblem(parsed.data.id)
+  if (idProblem !== undefined) throw new InvalidRegistryEntry({ message: idProblem })
   const normalized = parsed.data.kind === "connector"
     ? normalizeConnectorAuth(parsed.data)
     : parsed.data

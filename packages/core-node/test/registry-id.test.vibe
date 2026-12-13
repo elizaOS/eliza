@@ -1,0 +1,10 @@
+// spec/core/catalog.md, "A valid runtime registration overrides its id and invalidates cached indexes"
+import { assert, it } from "@effect/vitest"
+import { runtimeEntryProblem } from "../src/catalog/registry.vibe"
+
+it("a padded or blank runtime id is refused and a plain id registers (spec/core/catalog.md, 'A valid runtime registration overrides its id and invalidates cached indexes')", () => {
+    assert.strictEqual(runtimeEntryProblem("mail"), undefined)
+    assert.isTrue(runtimeEntryProblem(" mail ") !== undefined)
+    assert.isTrue(runtimeEntryProblem("") !== undefined)
+    assert.isTrue(runtimeEntryProblem("x".repeat(129)) !== undefined)
+})
