@@ -497,6 +497,19 @@ effect function validateMessageInteractionResponse(
       "Interaction response must be an object.",
     )
   }
+  const names = schema.fields.map((field) => field.name)
+  if (
+    new Set(names).size !== names.length
+    || schema.fields.some((field) =>
+      field.name.trim() === ""
+      || (field.maxBytes !== undefined && (!Number.isSafeInteger(field.maxBytes) || field.maxBytes < 1))
+      || (field.options !== undefined && (new Set(field.options).size !== field.options.length || field.options.some((option) => option.trim() === ""))))
+  ) {
+    throw sessionError(
+      "INVALID_MESSAGE_INTERACTION_RESPONSE",
+      "Interaction response schema does not bound its fields.",
+    )
+  }
   const allowed = new Map(schema.fields.map((field) => [field.name, field]))
   for (const key of Object.keys(value)) {
     if (!allowed.has(key)) {
@@ -520,6 +533,12 @@ effect function validateMessageInteractionResponse(
     if (field.type === "file" || field.type === "image") {
       try validateAttachment(responseValue, field)
       continue
+    }
+    if (field.type === "acknowledgement" && responseValue !== true) {
+      throw sessionError(
+        "INVALID_MESSAGE_INTERACTION_RESPONSE",
+        `${field.name} must be acknowledged.`,
+      )
     }
     if (field.type === "checkbox" || field.type === "acknowledgement") {
       if (typeof responseValue !== "boolean") {

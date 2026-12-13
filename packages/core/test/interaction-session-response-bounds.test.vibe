@@ -1,0 +1,12 @@
+// spec/core/sessions.md, "Story: Retry an interaction without repeating its external effect"
+import { assert, it } from "@effect/vitest"
+import { validateMessageInteractionResponseOrThrow } from "../src/messaging/interaction-sessions.vibe"
+
+it.effect("an unacknowledged acknowledgement and an unbounded schema are refused (spec/core/sessions.md, 'Story: Retry an interaction without repeating its external effect')", () =>
+  effect {
+    const schema = { fields: [{ name: "acknowledged", type: "acknowledgement", required: true }], additionalFields: false } as never
+    assert.deepStrictEqual(validateMessageInteractionResponseOrThrow({ acknowledged: true }, schema), { acknowledged: true })
+    assert.throws(() => validateMessageInteractionResponseOrThrow({ acknowledged: false }, schema))
+    assert.throws(() => validateMessageInteractionResponseOrThrow({ note: "hi" }, { fields: [{ name: "note", type: "text", required: true, maxBytes: -1 }], additionalFields: false } as never))
+    assert.throws(() => validateMessageInteractionResponseOrThrow({ note: "hi" }, { fields: [{ name: "note", type: "text", required: true }, { name: "note", type: "text", required: false }], additionalFields: false } as never))
+  })
