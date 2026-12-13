@@ -121,13 +121,22 @@ function identityIn(deployment: Deployment.Shape, read: IdentityRead): StoreIden
   return identityOf(specProfile(deployment.profile), deployment.environment === "production" ? "Production" : "Staging", read)
 }
 
+export function accountStatusOfRows(statuses: readonly AccountStatus[]): AccountStatus {
+  if (statuses.includes("Erased")) return "Erased"
+  if (statuses.includes("Deleting")) return "Deleting"
+  return statuses.includes("Active") ? "Active" : "Unopened"
+}
+
 effect function accountSeen(tx: Tx, named: AccountNamed): AccountStatus!(StoreFailure | RowCorrupt) {
   const key = named.kind === "user" ? named.userId : named.organizationId
-  const row = (try tx.query(`SELECT status FROM accounts WHERE ${named.kind === "user" ? "key" : "organization_id"} = $1 FOR UPDATE`, [key]))[0]
-  if (row === undefined) return "Unopened"
-  const status = statusOfColumn[toText(row.status) ?? ""]
-  if (status === undefined) throw new RowCorrupt({ table: "accounts", key, cause: row.status })
-  return status
+  const rows = try tx.query(`SELECT status FROM accounts WHERE ${named.kind === "user" ? "key" : "organization_id"} = $1 FOR UPDATE`, [key])
+  const statuses: AccountStatus[] = []
+  for (const row of rows) {
+    const status = statusOfColumn[toText(row.status) ?? ""]
+    if (status === undefined) throw new RowCorrupt({ table: "accounts", key, cause: row.status })
+    statuses.push(status)
+  }
+  return accountStatusOfRows(statuses)
 }
 
 effect function verdictIn(tx: Tx, command: OperatorCommand, named: AccountNamed | undefined, confirmed: boolean, count: number): OperatorVerdict!(StoreFailure | RowCorrupt)!Deployment {

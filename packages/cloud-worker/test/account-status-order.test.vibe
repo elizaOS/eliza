@@ -1,0 +1,11 @@
+// spec/cloud/operator.md, "Story: Operate the deployment without reading secrets"
+import { assert, it } from "@effect/vitest"
+import { accountStatusOfRows } from "../src/operator/admin.vibe"
+
+it("the most restrictive account status wins however the rows are listed (spec/cloud/operator.md, 'Story: Operate the deployment without reading secrets')", () => {
+    assert.strictEqual(accountStatusOfRows([]), "Unopened")
+    assert.strictEqual(accountStatusOfRows(["Active", "Active"]), "Active")
+    assert.strictEqual(accountStatusOfRows(["Active", "Deleting"]), "Deleting")
+    assert.strictEqual(accountStatusOfRows(["Erased", "Active"]), "Erased")
+    assert.strictEqual(accountStatusOfRows(["Active", "Erased"]), "Erased")
+})
