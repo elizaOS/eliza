@@ -13,17 +13,18 @@ interface SessionContext {
 }
 
 export function extractSessionContext(memory: Memory): SessionContext | null {
-  const directSessionId = memory.sessionId || undefined
-  const directSessionKey = memory.sessionKey || undefined
+  const clean = (value: unknown): string | undefined => typeof value === "string" && value.trim() !== "" ? value.trim() : undefined
+  const directSessionId = clean(memory.sessionId)
+  const directSessionKey = clean(memory.sessionKey)
 
   const metadata = memory.metadata as
     | (MemoryMetadata & Record<string, unknown>)
     | undefined
-  const metaSessionId = metadata?.sessionId as string | undefined
-  const metaSessionKey = metadata?.sessionKey as string | undefined
-  const metaSession = metadata?.session as SessionEntry | undefined
+  const metaSessionId = clean(metadata?.sessionId)
+  const metaSessionKey = clean(metadata?.sessionKey)
+  const metaSession = metadata?.session && typeof metadata.session === "object" ? metadata.session as SessionEntry : undefined
 
-  const sessionId = directSessionId ?? metaSessionId ?? metaSession?.sessionId
+  const sessionId = directSessionId ?? metaSessionId ?? clean(metaSession?.sessionId)
   const sessionKey = directSessionKey ?? metaSessionKey
 
   if (!sessionId && !sessionKey) {
