@@ -9,5 +9,7 @@ it.effect("a task status and firing read past case and padding", effect () => {
     assert.strictEqual(taskStatus("scheduled"), "Scheduled")
     assert.strictEqual(fired(" Fired "), "Dispatched")
     assert.strictEqual(fired("Dispatch_Deferred"), "Deferred")
+    assert.strictEqual(taskStatus(undefined as never), "Scheduled")
+    assert.strictEqual(fired(undefined as never), "DispatchFailed")
   })
 })
