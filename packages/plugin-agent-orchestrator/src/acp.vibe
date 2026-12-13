@@ -888,7 +888,7 @@ export class AcpService extends Service {
         : undefined
       return { ...reply, changes }
     }
-    const timeoutMs = opts?.timeoutMs ?? 300_000
+    const timeoutMs = opts?.timeoutMs
     const boundedPrompt = timeoutMs !== undefined && timeoutMs > 0
       ? effect {
         const timed = try Effect.timeoutOption(rawPrompt, Duration.millis(timeoutMs))
