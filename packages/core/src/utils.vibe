@@ -347,16 +347,22 @@ export function parseKeyValueXml<T = Record<string, unknown>>(
   const result: Record<string, unknown> = {}
   for (const { tag: key, inner } of children) {
     const value = unescapeBasicXmlEntities(inner).trim()
-    const listItemTag = XML_LIST_ITEM_TAGS[key]
+    const listItemTag = Object.hasOwn(XML_LIST_ITEM_TAGS, key)
+      ? XML_LIST_ITEM_TAGS[key]
+      : undefined
     if (listItemTag) {
       const hasXmlTags = value && listItemTag.test(value)
-      result[key] = hasXmlTags
-        ? value
-        : value
-        ? value.split(",").map((entry) => entry.trim())
-        : []
+      defineOwnValue(
+        result,
+        key,
+        hasXmlTags
+          ? value
+          : value
+          ? value.split(",").map((entry) => entry.trim())
+          : [],
+      )
     } else {
-      result[key] = value
+      defineOwnValue(result, key, value)
     }
   }
 
