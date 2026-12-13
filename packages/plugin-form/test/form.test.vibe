@@ -303,6 +303,28 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
     try Effect.try(() => assert.strictEqual(Exit.isFailure(frozenEdit), true))
   })
 
+  it.effect("Refuses to report a started session the cache declines to index", () => effect {
+    const { runtime } = formRuntime(() => 500)
+    const entries = new Map<string, unknown>()
+    const refusingIndex = new FormService(runtime, {
+      getCache: async <T,>(key: string) => entries.get(key) as T | undefined,
+      setCache: async <T,>(key: string, value: T) => {
+        if (key === "form:sessions:index") return false
+        entries.set(key, value)
+        return true
+      },
+      now: sync(() => 500),
+    })
+    const started = try exit(refusingIndex.startSessionEffect(
+      { ownerId: "owner-index", sessionId: "s-index" },
+      { formId: "survey", visible: ["q1"], required: ["q1"], deadline: 2_000 },
+    ))
+    try Effect.try(() => {
+      assert.strictEqual(Exit.isFailure(started), true)
+      assert.strictEqual(entries.has("form:sessions:index"), false)
+    })
+  })
+
   it.effect("Supports cancelling and expiring sessions as well as KeyValueStore session helpers (spec/form/index.md, \"The participant can shelve and resume an unexpired form, cancel it, or let it expire\")", () => effect {
     let clock = 500
     const { runtime, formService } = formRuntime(() => clock)
