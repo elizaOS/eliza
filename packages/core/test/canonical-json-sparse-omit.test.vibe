@@ -1,0 +1,43 @@
+// spec/core/canonicalJson.md, "Object invisibles are omitted while array invisibles become null"
+import { assert, describe, it } from "@effect/vitest"
+import { canonicalJsonString, type CanonicalJsonOptions } from "../src/canonical-json.vibe"
+
+const omitHoles: CanonicalJsonOptions = {
+  maxDepth: 64,
+  maxNodes: 1024,
+  sparseArrayHoles: "omit",
+  onUnbounded: (context) => {
+    throw new Error(`canonical JSON walk unbounded: ${JSON.stringify(context)}`)
+  },
+}
+
+const nullHoles: CanonicalJsonOptions = { ...omitHoles, sparseArrayHoles: "null" }
+
+describe("canonicalJsonString sparse array holes", () => {
+  it("omits holes without leaving stray commas", () => {
+    const middle: unknown[] = new Array(3)
+    middle[0] = 1
+    middle[2] = 3
+    const leading: unknown[] = new Array(2)
+    leading[1] = 3
+    const trailing: unknown[] = new Array(2)
+    trailing[0] = 1
+    const allHoles: unknown[] = new Array(2)
+
+    assert.strictEqual(canonicalJsonString(middle, omitHoles), "[1,3]")
+    assert.strictEqual(canonicalJsonString(leading, omitHoles), "[3]")
+    assert.strictEqual(canonicalJsonString(trailing, omitHoles), "[1]")
+    assert.strictEqual(canonicalJsonString(allHoles, omitHoles), "[]")
+    assert.strictEqual(canonicalJsonString({ a: leading }, omitHoles), '{"a":[3]}')
+  })
+
+  it("keeps null mode and present-but-undefined entries unchanged", () => {
+    const middle: unknown[] = new Array(3)
+    middle[0] = 1
+    middle[2] = 3
+
+    assert.strictEqual(canonicalJsonString(middle, nullHoles), "[1,null,3]")
+    assert.strictEqual(canonicalJsonString([undefined], omitHoles), "[null]")
+    assert.strictEqual(canonicalJsonString([1, 2], omitHoles), "[1,2]")
+  })
+})
