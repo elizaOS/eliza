@@ -1,0 +1,11 @@
+// spec/webSearch/edge.md, "Provider outages stay distinct from zero-hit searches and prompt projections stay bounded"
+import { assert, it } from "@effect/vitest"
+import { compactWebSearchDigest } from "../src/edge.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const digest = compactWebSearchDigest("q", "parallel", "body", { sources: [{ url: "https://example.com/a", text: JSON.stringify({ title: "\u200b", excerpts: ["\u200b"], description: "Real text" }) }], sourceUrls: ["https://example.com/a"] })
+    assert.strictEqual(digest.results[0]?.title, undefined)
+    assert.strictEqual(digest.results[0]?.snippet, "Real text")
+  })
+})
