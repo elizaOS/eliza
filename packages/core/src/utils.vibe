@@ -346,7 +346,7 @@ export function parseKeyValueXml<T = Record<string, unknown>>(
   if (children === null) return null
   const result: Record<string, unknown> = {}
   for (const { tag: key, inner } of children) {
-    const value = unescapeBasicXmlEntities(inner).trim()
+    const value = decodeXmlValue(inner).trim()
     const listItemTag = XML_LIST_ITEM_TAGS[key]
     if (listItemTag) {
       const hasXmlTags = value && listItemTag.test(value)
@@ -472,6 +472,18 @@ function findMatchingXmlClose(
     const nextOpen = findNextExactXmlOpen(input, tag, cursor)
     const nextClose = input.indexOf(closeSeq, cursor)
     if (nextClose === -1) return -1
+    const cdataStart = input.indexOf("<![CDATA[", cursor)
+    if (
+      cdataStart !== -1
+      && cdataStart < nextClose
+      && (nextOpen === -1 || cdataStart < nextOpen)
+    ) {
+      const cdataEnd = input.indexOf("]]>", cdataStart + "<![CDATA[".length)
+      if (cdataEnd !== -1) {
+        cursor = cdataEnd + "]]>".length
+        continue
+      }
+    }
     if (nextOpen !== -1 && nextOpen < nextClose) {
       const nestedTag = readXmlStartTag(input, nextOpen)
       if (!nestedTag) return -1
@@ -503,6 +515,24 @@ function findNextExactXmlOpen(
       return found
     }
     cursor = found + prefix.length
+  }
+}
+
+function decodeXmlValue(value: string): string {
+  let decoded = ""
+  let cursor = 0
+  for (;;) {
+    const cdataStart = value.indexOf("<![CDATA[", cursor)
+    if (cdataStart === -1) {
+      return decoded + unescapeBasicXmlEntities(value.slice(cursor))
+    }
+    const cdataEnd = value.indexOf("]]>", cdataStart + "<![CDATA[".length)
+    if (cdataEnd === -1) {
+      return decoded + unescapeBasicXmlEntities(value.slice(cursor))
+    }
+    decoded += unescapeBasicXmlEntities(value.slice(cursor, cdataStart))
+    decoded += value.slice(cdataStart + "<![CDATA[".length, cdataEnd)
+    cursor = cdataEnd + "]]>".length
   }
 }
 
