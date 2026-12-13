@@ -35,11 +35,11 @@ export class ElizaError extends Data.Error<{
   readonly _tag: string = "ElizaError"
 
   constructor(message: string, options: ElizaErrorOptions) {
-    const code = options.code.trim() || "UNCLASSIFIED"
+    const code = options.code.replace(/[\u200b-\u200d\u2060\ufe0f\u00ad]/g, "").trim() === "" ? "UNCLASSIFIED" : options.code.trim()
     const retryAt = typeof options.retryAt === "number" && Number.isSafeInteger(options.retryAt) && options.retryAt >= 0 ? options.retryAt : undefined
     const severity = options.severity === "ephemeral" || options.severity === "fatal" ? options.severity : undefined
     super({ name: "ElizaError", code, retryAt, context: options.context, severity })
-    Object.defineProperty(this, "message", { value: message.trim() || "Unspecified failure", writable: true, configurable: true })
+    Object.defineProperty(this, "message", { value: message.replace(/[\u200b-\u200d\u2060\ufe0f\u00ad]/g, "").trim() === "" ? "Unspecified failure" : message.trim(), writable: true, configurable: true })
     if (options.cause !== undefined) {
       Object.defineProperty(this, "cause", { value: options.cause, writable: true, configurable: true })
     }
