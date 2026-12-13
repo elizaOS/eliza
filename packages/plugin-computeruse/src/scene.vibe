@@ -556,7 +556,7 @@ export function serializeSceneForPrompt(scene: Scene, options: SerializeOptions 
   const orderedApps = [...scene.apps].sort((a, b) => b.windows.length - a.windows.length || a.name.localeCompare(b.name))
 
   const capped = <Row>(rows: readonly Row[], cap: number | undefined): readonly Row[] =>
-    cap !== undefined && Number.isFinite(cap) && cap > 0 ? rows.slice(0, Math.floor(cap)) : rows
+    cap === undefined || cap === Number.POSITIVE_INFINITY ? rows : Number.isNaN(cap) ? [] : rows.slice(0, Math.max(0, Math.floor(cap)))
   const ocrSlice = capped(orderedOcr, options.maxOcrBoxes)
   const axSlice = capped(orderedAx, options.maxAxNodes)
   const appSlice = capped(orderedApps, options.maxApps)

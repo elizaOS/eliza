@@ -4,6 +4,14 @@ import { serializeSceneForPrompt } from "../src/scene.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof serializeSceneForPrompt, "function")
+    const scene = { timestamp: 0, displays: [], focused_window: undefined, apps: [{ name: "a", pid: 1, windows: [] }], ocr: [{ text: "hi", bbox: [0, 0, 1, 1], conf: 1, displayId: 0 }], ax: [], vlm_scene: null, vlm_elements: [] }
+    const none = serializeSceneForPrompt(scene as never, { maxOcrBoxes: 0, maxAxNodes: 0, maxApps: 0 })
+    assert.isTrue(none.includes('"apps": []') && none.includes('"ocr": []'))
+    const negative = serializeSceneForPrompt(scene as never, { maxApps: -2 })
+    assert.isTrue(negative.includes('"apps": []'))
+    const fractional = serializeSceneForPrompt(scene as never, { maxApps: 0.9 })
+    assert.isTrue(fractional.includes('"apps": []'))
+    const one = serializeSceneForPrompt(scene as never, { maxApps: 1 })
+    assert.isTrue(one.includes('"name": "a"'))
   })
 })
