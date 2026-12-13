@@ -1,0 +1,21 @@
+import { assert, it } from "@effect/vitest"
+import { openChoice, pendingChoice } from "../src/routing.vibe"
+
+it.effect("a pending choice offers places under trimmed ids only", effect () => {
+  const runtime = {} as never
+  const asked = { id: "m1", roomId: "room-1", entityId: "owner-1" } as never
+  const next = { id: "m2", roomId: "room-1", entityId: "owner-1" } as never
+  const now = 1_700_000_000_000
+  openChoice(runtime, asked, {
+    operation: "place", field: "placeId", params: {}, askedAt: now,
+    options: [
+      { providerPlaceId: " p1 ", name: "Ferry Building" },
+      { providerPlaceId: "   ", name: "Nowhere" },
+      { providerPlaceId: "p2", name: "Coit Tower" },
+    ] as never,
+  })
+  const pending = pendingChoice(runtime, next, now + 1000)
+  try Effect.try(() => {
+    assert.deepStrictEqual(pending?.options.map((option) => option.providerPlaceId), ["p1", "p2"])
+  })
+})
