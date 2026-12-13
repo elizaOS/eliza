@@ -192,7 +192,7 @@ export function parseSystemFacts(value: unknown): SystemFacts {
     const fact = input[key]
     if (typeof fact === "boolean") facts[key] = fact
   }
-  const filter = input.interruptionFilter
+  const filter = typeof input.interruptionFilter === "string" ? input.interruptionFilter.trim().toLowerCase() : input.interruptionFilter
   if (filter === "all" || filter === "priority" || filter === "alarms" || filter === "none") facts.interruptionFilter = filter
   const battery = input.batteryPercent
   if (typeof battery === "number" && Number.isInteger(battery) && battery >= 0 && battery <= 100) facts.batteryPercent = battery

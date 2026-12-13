@@ -1,0 +1,10 @@
+// spec/os/system.md, "Story: Read the device as it reports itself"
+import { assert, it } from "@effect/vitest"
+import { parseSystemFacts } from "../src/bridges/system.vibe"
+
+it.effect("a padded or cased interruption filter is still that filter (spec/os/system.md, 'Story: Read the device as it reports itself')", () =>
+  effect {
+    assert.strictEqual(parseSystemFacts({ interruptionFilter: " All " }).interruptionFilter, "all")
+    assert.strictEqual(parseSystemFacts({ interruptionFilter: "PRIORITY" }).interruptionFilter, "priority")
+    assert.strictEqual(parseSystemFacts({ interruptionFilter: "loud" }).interruptionFilter, undefined)
+  })
