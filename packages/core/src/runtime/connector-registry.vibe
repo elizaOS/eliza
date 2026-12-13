@@ -140,13 +140,14 @@ export effect function registerMessageConnector(
   if (tables.messageConnectors.has(routeKey) || tables.sendHandlers.has(routeKey)) {
     logConnector(tables, "warn", source, accountId, "Message connector already registered, overwriting")
   }
+  const normalized = normalizeMessageConnector(source, { ...registration, accountId })
   if (registration.sendHandler) {
     tables.sendHandlers.set(routeKey, registration.sendHandler)
     logConnector(tables, "debug", source, accountId, "Send handler registered")
   } else if (tables.messageConnectors.has(routeKey)) {
     tables.sendHandlers.delete(routeKey)
   }
-  tables.messageConnectors.set(routeKey, normalizeMessageConnector(source, { ...registration, accountId }))
+  tables.messageConnectors.set(routeKey, normalized)
 }
 
 function removeRoutes<V>(
