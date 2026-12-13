@@ -6,5 +6,7 @@ it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(placeKey("Straße"), placeKey("Strasse"))
     assert.strictEqual(placeKey("Ærø"), "aero")
+    assert.strictEqual(placeKey("Œuvre"), placeKey("Oeuvre"))
+    assert.strictEqual(placeKey("Eið"), "eid")
   })
 })
