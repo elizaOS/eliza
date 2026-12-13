@@ -105,16 +105,15 @@ export function getBooleanSetting(
 // Blank-rendering characters (zero-width, Braille blank, NEL, control
 // or format controls) name no model or endpoint: trim() alone lets a
 // setting made only of them through, so it reads as unset like an empty
-// setting and the caller falls back to its default. The same characters
-// mixed into a visible value are stripped too, so a control embedded in
-// a model name or endpoint is never sent as part of it. Whitespace
-// is only trimmed at the ends, so internal spacing is preserved.
+// setting and the caller falls back to its default. A visible value is
+// returned unmutated apart from trimming the ends, so internal spacing
+// is preserved.
 const BLANK_RENDERING =
   /[\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
 
 function nonEmptySetting(runtime: IAgentRuntime, key: string): string | undefined {
-  const value = getSetting(runtime, key)?.replace(BLANK_RENDERING, "").trim()
-  return value && value.length > 0 ? value : undefined
+  const value = getSetting(runtime, key)?.trim()
+  return value && value.replace(BLANK_RENDERING, "").trim().length > 0 ? value : undefined
 }
 
 export function getEmbeddingBaseURL(runtime: IAgentRuntime): string | undefined {
