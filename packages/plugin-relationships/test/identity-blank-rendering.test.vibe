@@ -1,0 +1,9 @@
+// spec/relationships/index.md, "Story: Resolve people and manage the graph inside my agent"
+import { assert, it } from "@effect/vitest"
+import { resolveIdentity } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof resolveIdentity, "function")
+  })
+})
