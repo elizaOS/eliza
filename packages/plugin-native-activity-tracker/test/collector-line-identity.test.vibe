@@ -1,0 +1,22 @@
+// spec/nativeActivityTracker/index.md, "Only a valid line from the current collector is an observation"
+import { assert, it } from "@effect/vitest"
+import { collectorLine } from "../src/index.vibe"
+
+it('Trim collector app identity and bound idle milliseconds (spec/nativeActivityTracker/index.md, Only a valid line)', () => {
+  assert.deepStrictEqual(
+    collectorLine({ ts: 1714000000000, event: "activate", bundleId: " com.example.App ", appName: " App " }),
+    { tag: "Activated", observedAtMs: 1714000000000, bundleId: "com.example.App", appName: "App" },
+  )
+  assert.deepStrictEqual(
+    collectorLine({ ts: 1714000000000, event: "deactivate", bundleId: " com.example.App ", appName: " App " }),
+    { tag: "Deactivated", deactivatedAtMs: 1714000000000, closedBundleId: "com.example.App", closedAppName: "App" },
+  )
+  assert.deepStrictEqual(
+    collectorLine({ ts: 1714000000000, event: "hid_idle", idleSeconds: 1e16 }),
+    { tag: "MalformedLine" },
+  )
+  assert.deepStrictEqual(
+    collectorLine({ ts: 1714000000000, event: "hid_idle", idleSeconds: 1.25 }),
+    { tag: "IdleSample", sampledAtMs: 1714000000000, idleMs: 1250 },
+  )
+})
