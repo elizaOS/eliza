@@ -1,0 +1,12 @@
+// spec/os/browser/surface/lifecycle.md, "A surface that crashed or lost its profile is closed before it is reported, once, to its owner's live realm"
+import { assert, it } from "@effect/vitest"
+import { onSurfaceNotice } from "../src/bridges/surface.vibe"
+
+it.effect("a failed listener registration removes the listeners that opened (spec/os/browser/surface/lifecycle.md, 'A surface that crashed or lost its profile is closed before it is reported, once, to its owner's live realm')", () =>
+  effect {
+    const removed: string[] = []
+    const plugin = { addListener: async (name: string) => { if (name === "surfaceCrashed") throw new Error("no"); return { remove: async () => { removed.push(name) } } } }
+    const outcome = try promise(() => onSurfaceNotice({ owner: "o", session: "s", epoch: 1 } as never, () => {}, plugin as never).then(() => "opened", () => "refused"))
+    assert.strictEqual(outcome, "refused")
+    assert.deepStrictEqual(removed.sort(), ["keyboardChanged", "navigationChanged", "surfaceClosed"])
+  })
