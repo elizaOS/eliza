@@ -5,4 +5,7 @@ import { seedSectionProblem } from "../src/operator/admin.vibe"
 it("an empty seed is refused and a named section is applied (spec/cloud/operator.md, 'Story: Operate the deployment without reading secrets')", () => {
     assert.strictEqual(seedSectionProblem({ clients: [] }), undefined)
     assert.isTrue(seedSectionProblem({}) !== undefined)
+    assert.isTrue(seedSectionProblem({ "": [] }) !== undefined)
+    assert.isTrue(seedSectionProblem({ nope: [] }) !== undefined)
+    assert.strictEqual(seedSectionProblem({ prices: [] }), undefined)
 })

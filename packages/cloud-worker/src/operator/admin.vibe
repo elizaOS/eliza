@@ -224,7 +224,11 @@ export effect function migrateDeployment(file: string, environment: CloudEnviron
 }
 
 export function seedSectionProblem(sections: Readonly<Record<string, unknown>>): string | undefined {
-  return Object.keys(sections).length === 0 ? "the seed names no section" : undefined
+  const known = seedTable().map((handler) => handler.section)
+  const names = Object.keys(sections)
+  if (names.length === 0) return "the seed names no section"
+  const unknown = names.find((name) => !known.includes(name))
+  return unknown === undefined ? undefined : `no seed handler for the section ${unknown}; the sections are: ${known.join(", ")}`
 }
 
 export effect function applySeed(file: string) {
@@ -233,7 +237,8 @@ export effect function applySeed(file: string) {
   const text = fs.readFileString(file) catch effect () => { throw new SeedInvalid({ problem: `cannot read ${file}` }) }
   const parsed = try Effect.try({ try: () => JSON.parse(text) as unknown, catch: () => new SeedInvalid({ problem: `${file} is not JSON` }) })
   const sections = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Unknown))(parsed) catch effect () => { throw new SeedInvalid({ problem: `${file} is not an object of seed sections` }) }
-  if (seedSectionProblem(sections) !== undefined) throw new SeedInvalid({ problem: "the seed names no section" })
+  const seedProblem = seedSectionProblem(sections)
+  if (seedProblem !== undefined) throw new SeedInvalid({ problem: seedProblem })
   const table = seedTable()
   const work: Array<{ readonly handler: SeedHandler; readonly entries: unknown }> = []
   for (const [section, entries] of Object.entries(sections)) {
