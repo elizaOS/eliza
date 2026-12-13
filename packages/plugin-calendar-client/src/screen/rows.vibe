@@ -76,12 +76,12 @@ export function rowOnDay(row: Pick<ShownRow, "begin" | "end">, day: number): boo
 }
 
 export function searchWords(query: string): ReadonlyArray<string> {
-  return query.toLocaleLowerCase().split(/\s+/).filter((word) => word !== "")
+  return query.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").toLocaleLowerCase().split(/\s+/).filter((word) => word !== "")
 }
 
 export function matchesSearch(row: Pick<ShownRow, "title" | "place" | "notes">, words: ReadonlyArray<string>): boolean {
   const text = `${row.title} ${row.place} ${row.notes}`.toLocaleLowerCase()
-  return words.every((word) => text.includes(word))
+  return words.map((word) => word.trim().toLocaleLowerCase()).filter((word) => word !== "").every((word) => text.includes(word))
 }
 
 export function androidWindowOf({ begin, end, allDay }: Pick<ShownRow, "begin" | "end" | "allDay">): { begin: number; end: number } {

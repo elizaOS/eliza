@@ -1,0 +1,10 @@
+// spec/calendar/screen/index.md, "Rows shown are for the day the calendar is anchored to, from a source it may read"
+import { assert, it } from "@effect/vitest"
+import { matchesSearch, searchWords } from "../src/screen/rows.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(searchWords("\u200b Meet"), ["meet"])
+    assert.strictEqual(matchesSearch({ title: "Team Meet", place: "", notes: "" }, [" MEET "]), true)
+  })
+})
