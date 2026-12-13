@@ -345,6 +345,18 @@ export function executeToolSearch(
   }
 }
 
+export function liveContextScopeKeys(scopes: readonly string[]): string[] {
+  const seen = new Set<string>()
+  const keys: string[] = []
+  for (const scope of scopes) {
+    const key = scope.trim().toLowerCase()
+    if (key === "" || seen.has(key)) continue
+    seen.add(key)
+    keys.push(key)
+  }
+  return keys
+}
+
 export async function executeGetLiveContext(
   runtime: AgentRuntime,
   message: Memory,
@@ -353,7 +365,7 @@ export async function executeGetLiveContext(
   callerRoles: readonly RoleGateRole[] = ["GUEST"],
   group = false,
 ): Promise<ActionResult> {
-  const scopes = Array.isArray(params.scopes) ? params.scopes.filter((scope): scope is string => typeof scope === "string" && scope.trim() !== "") : []
+  const scopes = liveContextScopeKeys(Array.isArray(params.scopes) ? params.scopes.filter((scope): scope is string => typeof scope === "string") : [])
   if (scopes.length === 0) {
     return { success: false, text: "get_live_context requires at least one scope.", data: { readOnlyOperation: true, executionStatus: "not_started" } }
   }

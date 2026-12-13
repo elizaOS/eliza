@@ -1,0 +1,8 @@
+// spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"
+import { assert, it } from "@effect/vitest"
+import { liveContextScopeKeys } from "../src/conversation/planner-profile.vibe"
+
+it("a scope named again in another case or padding is read once under its plain key (spec/agent/conversation/planning.md, 'Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history')", () => {
+    assert.deepStrictEqual(liveContextScopeKeys(["screen", " Screen ", "screen", "browser_page"]), ["screen", "browser_page"])
+    assert.deepStrictEqual(liveContextScopeKeys([" ", ""]), [])
+})
