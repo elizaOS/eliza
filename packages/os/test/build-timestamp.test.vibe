@@ -1,0 +1,12 @@
+// spec/os/image/product.md, "Story: Enroll my product's update channel"
+import { assert, it } from "@effect/vitest"
+import { validateOsOtaManifest } from "../src/release/manifest.vibe"
+
+it("a millisecond or unbounded build time and an unreadable minimum are refused and epoch seconds are read (spec/os/image/product.md, 'Story: Enroll my product's update channel')", () => {
+    const digest = "a".repeat(64)
+    const manifest = { schema: 1, product: "phone", device: "phone", url: "https://example.com/ota.zip", sha256: digest, sizeBytes: 10, buildFingerprint: "brand/phone/phone:14/id/1:user/release-keys", buildTimestamp: 1730000000 }
+    const policy = { allowedHosts: ["example.com"], product: "phone", device: "phone" }
+    assert.isTrue(validateOsOtaManifest(manifest, policy).ok)
+    assert.isFalse(validateOsOtaManifest({ ...manifest, buildTimestamp: 1730000000000 }, policy).ok)
+    assert.isFalse(validateOsOtaManifest(manifest, { ...policy, minBuildTimestamp: Number.NaN }).ok)
+})

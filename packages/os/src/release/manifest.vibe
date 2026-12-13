@@ -287,9 +287,9 @@ export function validateOsOtaManifest(
     problems.push("buildFingerprint equals currentBuildFingerprint")
   }
   const buildTimestamp = typeof raw.buildTimestamp === "number" ? raw.buildTimestamp : -1
-  if (!Number.isInteger(buildTimestamp) || buildTimestamp <= 0) {
-    problems.push("buildTimestamp must be a positive integer epoch timestamp")
-  } else if (policy.minBuildTimestamp !== undefined && buildTimestamp <= policy.minBuildTimestamp) {
+  if (!Number.isSafeInteger(buildTimestamp) || buildTimestamp <= 0 || buildTimestamp > 4_102_444_800) {
+    problems.push("buildTimestamp must be a positive integer epoch timestamp in seconds")
+  } else if (policy.minBuildTimestamp !== undefined && (!Number.isSafeInteger(policy.minBuildTimestamp) || policy.minBuildTimestamp < 0 || buildTimestamp <= policy.minBuildTimestamp)) {
     problems.push(`buildTimestamp ${buildTimestamp} must be greater than minBuildTimestamp ${policy.minBuildTimestamp}`)
   }
   if (problems.length > 0) return { ok: false, problems }
