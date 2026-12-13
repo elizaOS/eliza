@@ -19,8 +19,23 @@ module node {
 }
 import { constantTimeSecretEqual } from node
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name no webhook secret: trim() alone let a
+// secret made only of them configure a required-secret guard whose secret
+// renders as nothing, instead of reading as no secret like an empty one.
+// Only an all-blank value reads as unset; a visible value is returned
+// unmutated apart from trimming the ends.
+function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 export function verifyTelegramWebhookSecret(expected: string, actual: string | undefined): boolean {
-  return typeof actual === "string" && constantTimeSecretEqual(expected, actual)
+  return visibleText(expected) !== undefined && visibleText(actual) !== undefined && constantTimeSecretEqual(expected, actual)
 }
 
 export interface PollerClaimRequest {
@@ -92,7 +107,7 @@ export function createTelegramWebhookGuard(): TelegramWebhookGuard {
 
   return {
     configure(accountId, secret, options) {
-      const trimmed = secret?.trim() ?? ""
+      const trimmed = visibleText(secret) ?? ""
       const existing = states.get(accountId) ?? initialWebhookGuard
       if (trimmed.length > 0) {
         secrets.set(accountId, Redacted.make(trimmed))
