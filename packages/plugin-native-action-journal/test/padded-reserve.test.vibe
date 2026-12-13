@@ -1,0 +1,18 @@
+import { assert, it } from "@effect/vitest"
+import { nativeActionJournalMachine, readJournalEntry, reserveJournalEntry } from "../src/index.vibe"
+
+it.effect("a padded reservation is stored and read under its exact identity", effect () => {
+  const sent: unknown[] = []
+  const client = { reserve: async (input: unknown) => { sent.push(input) } }
+  provide nativeActionJournalMachine() {
+    try reserveJournalEntry(
+      { ownerScope: " owner-1 ", proposalId: " prop-42 ", operationId: "op-42", operationHash: "sha256:op42", recordDigest: "sha256:rec42" },
+      client as never,
+    )
+    const read = try readJournalEntry("owner-1", "prop-42")
+    try Effect.try(() => {
+      assert.isTrue(Option.isSome(read))
+      assert.deepStrictEqual(sent.map((entry) => [(entry as { scope: string }).scope, (entry as { proposalId: string }).proposalId]), [["owner-1", "prop-42"]])
+    })
+  }
+})
