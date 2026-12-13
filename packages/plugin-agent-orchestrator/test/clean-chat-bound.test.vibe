@@ -1,0 +1,13 @@
+// spec/agentOrchestrator/lanesAndRouting.md, "Output truncation and shift-handoff compaction keep context within token budgets"
+import { assert, it } from "@effect/vitest"
+import { cleanForChat } from "../src/optimization.vibe"
+
+it.effect("a cleaned chat reply stays inside its bound and whole", effect () => {
+  const cut = cleanForChat("ab\u{1F600}cdefghij", 6)
+  try Effect.try(() => {
+    assert.ok(cut.length <= 6)
+    assert.strictEqual(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(cut), false)
+    assert.strictEqual(cleanForChat("abcdef", 2), "ab")
+    assert.strictEqual(cleanForChat("short", 4000), "short")
+  })
+})
