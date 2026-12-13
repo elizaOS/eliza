@@ -22,7 +22,7 @@ export function bindEffectDelivery<T extends Content>(
 ): T {
   const binding = Object.freeze({
     text: text.trim(),
-    receiptIds: Object.freeze([...receiptIds]),
+    receiptIds: Object.freeze([...new Set(receiptIds.map((receiptId) => receiptId.trim()).filter((receiptId) => receiptId !== ""))]),
     applied,
   })
   AUTHENTIC_EFFECT_DELIVERY_BINDINGS.add(binding)

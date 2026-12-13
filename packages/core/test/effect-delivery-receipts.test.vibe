@@ -1,0 +1,10 @@
+// spec/core/receiptBindings.md, "Distinct bindings retain exact ordered receipt IDs and text"
+import { assert, it } from "@effect/vitest"
+import { bindEffectDelivery, effectDeliveryBindingProvesApplication, getEffectDeliveryBinding } from "../src/runtime/effect-delivery.vibe"
+
+it.effect("blank and repeated receipt ids are bound once, trimmed (spec/core/receiptBindings.md, 'Distinct bindings retain exact ordered receipt IDs and text')", () =>
+  effect {
+    const bound = bindEffectDelivery({ text: "hi", effectReceiptIds: ["r1"] } as never, "hi", [" r1 ", "", "r1"], true)
+    assert.deepStrictEqual(getEffectDeliveryBinding(bound as never)?.receiptIds, ["r1"])
+    assert.isTrue(effectDeliveryBindingProvesApplication(bound as never))
+  })
