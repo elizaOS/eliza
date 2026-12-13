@@ -1,0 +1,11 @@
+// spec/cloud/client.md, "Story: Use the cloud from the device as configured"
+import { assert, it } from "@effect/vitest"
+import { cacheDirectivesOf } from "../src/client/maps.vibe"
+
+it.effect("a max-age with a second equals sign states no seconds (spec/cloud/client.md, 'Story: Use the cloud from the device as configured')", () =>
+  effect {
+    assert.strictEqual(cacheDirectivesOf("max-age=60=70").maxAge, 0)
+    assert.strictEqual(cacheDirectivesOf("max-age==60").maxAge, 0)
+    assert.strictEqual(cacheDirectivesOf("max-age=60, must-revalidate").maxAge, 60)
+    assert.strictEqual(cacheDirectivesOf("max-age=60, must-revalidate").mustRevalidate, true)
+  })
