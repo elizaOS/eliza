@@ -66,9 +66,9 @@ export effect function storeOver(location: Store.Shape["location"], pool: Pool):
 export function toInt(value: unknown): number {
   const read = typeof value === "number" ? value
     : typeof value === "bigint" ? Number(value)
-    : typeof value === "string" && /^-?(?:0|[1-9]\d*)$/.test(value) ? Number(value)
+    : typeof value === "string" && /^-?\d+$/.test(value) ? Number(value)
     : Number.NaN
-  return Number.isSafeInteger(read) ? read : Number.NaN
+  return Number.isSafeInteger(read) ? (read === 0 ? 0 : read) : Number.NaN
 }
 
 export function toText(value: unknown): string | undefined {
