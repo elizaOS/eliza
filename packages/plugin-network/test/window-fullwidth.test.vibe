@@ -4,6 +4,8 @@ import { statedNetworkWindow } from "../src/dates.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof statedNetworkWindow, "function")
+    const today = Date.UTC(2026, 11, 14)
+    assert.deepStrictEqual(statedNetworkWindow("ｆｒｏｍ ｍｏｎｄａｙ ｕｎｔｉｌ ｆｒｉｄａｙ", today), statedNetworkWindow("from monday until friday", today))
+    assert.deepStrictEqual(statedNetworkWindow("ｕｎｔｉｌ １５", today), statedNetworkWindow("until 15", today))
   })
 })
