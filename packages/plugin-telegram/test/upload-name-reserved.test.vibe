@@ -1,0 +1,12 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { sanitizeUploadFileName } from "../src/account/media-validation.vibe"
+
+it.effect("an upload file name no filesystem can hold is refused", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(sanitizeUploadFileName("CON.txt"), undefined)
+    assert.strictEqual(sanitizeUploadFileName("name..."), undefined)
+    assert.strictEqual(sanitizeUploadFileName("\u200b"), undefined)
+    assert.strictEqual(sanitizeUploadFileName("report.pdf"), "report.pdf")
+  })
+})
