@@ -1,0 +1,14 @@
+// spec/notes/read.md, "Wire and authored content have different boundaries"
+import { assert, it } from "@effect/vitest"
+import { AuthoredEditRefused, editAuthoredNoteFormat } from "../src/format.vibe"
+
+it.effect("authored note text is not replaced with blank text", effect () => {
+  const format = { kind: "list", data: { items: [{ t: "milk", done: false }] } } as never
+  const refused = editAuthoredNoteFormat(format, { field: "checklist", index: 0, expectedText: "milk", text: "   " }) catch (error) =>
+    error instanceof AuthoredEditRefused ? "refused" : "unexpected"
+  const edited = try editAuthoredNoteFormat(format, { field: "checklist", index: 0, expectedText: "milk", text: "oat milk" })
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.deepStrictEqual(edited.data, { items: [{ t: "oat milk", done: false }] })
+  })
+})
