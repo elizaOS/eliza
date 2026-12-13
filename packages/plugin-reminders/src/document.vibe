@@ -140,7 +140,7 @@ function dueInstant(item: ReminderItem | undefined, timeZone: string): number | 
 }
 
 export function alertInstant(item: ReminderItem | undefined, timeZone: string): number | null {
-  if (item === undefined || item.alertMinutes === null) return null
+  if (item === undefined || item.alertMinutes === null || !Number.isFinite(item.alertMinutes)) return null
   const due = dueInstant(item, timeZone)
   return due === null ? null : due - item.alertMinutes * 60_000
 }

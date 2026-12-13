@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { alertInstant } from "../src/document.vibe"
+
+it.effect("an unreadable stored alert lead has no alert instant, a readable one does", effect () => {
+  const item = { dueDate: "2026-12-13", dueMinute: 600, alertMinutes: Number.NaN }
+  const readable = { ...item, alertMinutes: 30 }
+  try Effect.try(() => {
+    assert.strictEqual(alertInstant(item as never, "UTC"), null)
+    assert.strictEqual(alertInstant({ ...item, alertMinutes: Number.POSITIVE_INFINITY } as never, "UTC"), null)
+    assert.strictEqual(alertInstant(readable as never, "UTC"), Date.UTC(2026, 11, 13, 9, 30))
+  })
+})
