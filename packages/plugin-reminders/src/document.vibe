@@ -368,7 +368,8 @@ export function deleteItem(document: RemindersSnapshot, now: number, id: string)
 export function restoreItem(document: RemindersSnapshot, now: number, prior: ReminderItem): Changed<ReminderItem> {
   const current = document.items.find((entry) => entry.id === prior.id)
   const restored: ReminderItem = {
-    ...prior, listId: knownList(document, prior.listId) ?? defaultListId, agentTaskId: current?.agentTaskId ?? null,
+    ...prior, subtasks: subtasksOf(prior.subtasks).filter((sub) => sub.title !== ""),
+    listId: knownList(document, prior.listId) ?? defaultListId, agentTaskId: current?.agentTaskId ?? null,
     revision: Math.max(prior.revision, current?.revision ?? 0) + 1, updatedAtMs: now,
   }
   const items = current === undefined ? [...document.items, restored] : document.items.map((entry) => entry === current ? restored : entry)

@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { createItem, emptyReminders, restoreItem } from "../src/document.vibe"
+
+it.effect("a restored reminder keeps each subtask once", effect () => {
+  const now = Date.UTC(2026, 11, 13, 12, 0)
+  const made = createItem(emptyReminders(now), now, { id: "rem-trip", title: "Trip" })
+  const restored = restoreItem(made.next, now, {
+    ...made.value,
+    subtasks: [
+      { id: "sub-1", title: "Pack bag", done: false },
+      { id: " sub-1 ", title: "Pack bag again", done: true },
+      { id: "sub-2", title: "   ", done: false },
+      { id: "sub-3", title: "Book taxi", done: false },
+    ],
+  })
+  try Effect.try(() => assert.deepStrictEqual(restored.value.subtasks.map((sub) => sub.id), ["sub-1", "sub-3"]))
+})
