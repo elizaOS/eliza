@@ -74,6 +74,18 @@ function dispatchFailure(error: unknown): WorkflowDispatchResult {
   return { ok: false, error: error instanceof Error ? error.message : String(error) }
 }
 
+export function dispatchOptionsProblem(options: WorkflowDispatchOptions): string | undefined {
+  if (options.triggerChainDepth !== undefined
+    && !(Number.isSafeInteger(options.triggerChainDepth) && options.triggerChainDepth >= 0)) {
+    return "triggerChainDepth must be a non-negative safe integer"
+  }
+  if (options.scheduledAtMs !== undefined
+    && !(Number.isFinite(options.scheduledAtMs) && options.scheduledAtMs >= 0)) {
+    return "scheduledAtMs must be a finite non-negative instant"
+  }
+  return undefined
+}
+
 export function createWorkflowDispatchService(resolveService: () => WorkflowService | undefined): WorkflowDispatchService {
   async function runDispatch(
     service: WorkflowService,
@@ -118,6 +130,8 @@ export function createWorkflowDispatchService(resolveService: () => WorkflowServ
     async execute(workflowId, payload = {}, options = {}) {
       const id = workflowId.trim()
       if (id === "") return { ok: false, error: "workflow id required" }
+      const optionsProblem = dispatchOptionsProblem(options)
+      if (optionsProblem !== undefined) return { ok: false, error: optionsProblem }
       const service = resolveService()
       if (service === undefined) return { ok: false, error: "workflow service not registered" }
       const triggerData = options.triggerData ?? payload
@@ -127,8 +141,8 @@ export function createWorkflowDispatchService(resolveService: () => WorkflowServ
         id,
         triggerData,
         key !== undefined && key !== "" ? key : undefined,
-        options.triggerChainDepth !== undefined && Number.isSafeInteger(options.triggerChainDepth) && options.triggerChainDepth >= 0 ? options.triggerChainDepth : undefined,
-        options.scheduledAtMs !== undefined && Number.isFinite(options.scheduledAtMs) && options.scheduledAtMs >= 0 ? options.scheduledAtMs : undefined,
+        options.triggerChainDepth,
+        options.scheduledAtMs,
       )
     },
   }

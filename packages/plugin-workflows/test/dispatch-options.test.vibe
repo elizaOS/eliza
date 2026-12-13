@@ -1,9 +1,13 @@
 // spec/workflow/admission.md, "One owner, workflow, submission, version and input survive a retry"
 import { assert, it } from "@effect/vitest"
-import { createWorkflowDispatchService } from "../src/dispatch.vibe"
+import { dispatchOptionsProblem } from "../src/dispatch.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof createWorkflowDispatchService, "function")
+    assert.ok(dispatchOptionsProblem({ triggerChainDepth: Number.NaN }) !== undefined)
+    assert.ok(dispatchOptionsProblem({ triggerChainDepth: -1 }) !== undefined)
+    assert.ok(dispatchOptionsProblem({ scheduledAtMs: -1 }) !== undefined)
+    assert.strictEqual(dispatchOptionsProblem({ triggerChainDepth: 2, scheduledAtMs: 5 }), undefined)
+    assert.strictEqual(dispatchOptionsProblem({}), undefined)
   })
 })
