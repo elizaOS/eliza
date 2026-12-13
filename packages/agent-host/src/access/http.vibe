@@ -56,15 +56,23 @@ module node {
     }
   }
 
-  function subscription(query: string, authorization: string | undefined): Parsed {
+  export function subscriptionStreams(query: string): string[] | undefined {
     const params = new URLSearchParams(query)
     const keys = [...params.keys()]
-    if (new Set(keys).size !== keys.length) return { kind: "unreadable", id: undefined }
+    if (new Set(keys).size !== keys.length) return undefined
+    const streams = (params.get("streams") ?? "").split(",").map((stream) => stream.trim()).filter((stream) => stream !== "")
+    return [...new Set(streams)]
+  }
+
+  function subscription(query: string, authorization: string | undefined): Parsed {
+    const params = new URLSearchParams(query)
+    const streams = subscriptionStreams(query)
+    if (streams === undefined) return { kind: "unreadable", id: undefined }
     return parseFrame(Buffer.from(JSON.stringify({
       id: "events", method: "events_subscribe",
       payload: {
         ...Object.fromEntries(params),
-        streams: params.get("streams")?.split(",") ?? [],
+        streams,
         ...(authorization === undefined ? {} : { headers: { authorization } }),
       },
     })))
@@ -134,4 +142,4 @@ module node {
     return { port: address.port, close }
   }
 }
-export { listenOnHttp } from node
+export { listenOnHttp, subscriptionStreams } from node

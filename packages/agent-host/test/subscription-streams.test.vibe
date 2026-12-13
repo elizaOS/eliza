@@ -1,0 +1,9 @@
+// spec/agent/access/transport.md, "Story: Answer each local request exactly once"
+import { assert, it } from "@effect/vitest"
+import { subscriptionStreams } from "../src/access/http.vibe"
+
+it("padded, blank and repeated stream names read once, and a repeated key is refused (spec/agent/access/transport.md, 'Story: Answer each local request exactly once')", () => {
+    assert.deepStrictEqual(subscriptionStreams("streams=%20chat%20,,chat,voice"), ["chat", "voice"])
+    assert.deepStrictEqual(subscriptionStreams(""), [])
+    assert.strictEqual(subscriptionStreams("streams=chat&streams=voice"), undefined)
+})
