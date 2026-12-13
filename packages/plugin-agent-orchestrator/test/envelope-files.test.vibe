@@ -1,4 +1,4 @@
-// spec/agentOrchestrator/lanesAndRouting.md, "Multi-lane wave execution prevents scope collisions and enforces concurrency and budget caps"
+// spec/agentOrchestrator/verification.md, "Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly"
 import { assert, it } from "@effect/vitest"
 import { parseCompletionEnvelope } from "../src/verification.vibe"
 
