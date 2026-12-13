@@ -24,9 +24,9 @@ export function registerSignalAccountConnector(runtime: IAgentRuntime, account: 
 
   function memoryOf(message: SignalMessage): Memory {
     return {
-      id: createUniqueUuid(runtime, `${namespace}:message:${message.chat}:${message.id}`),
-      entityId: message.out ? runtime.agentId : createUniqueUuid(runtime, `${namespace}:sender:${message.senderId}`),
-      roomId: createUniqueUuid(runtime, `${namespace}:chat:${message.chat}`),
+      id: createUniqueUuid(runtime, JSON.stringify([namespace, "message", message.chat, message.id])),
+      entityId: message.out ? runtime.agentId : createUniqueUuid(runtime, JSON.stringify([namespace, "sender", message.senderId])),
+      roomId: createUniqueUuid(runtime, JSON.stringify([namespace, "chat", message.chat])),
       agentId: runtime.agentId,
       createdAt: message.timestamp,
       content: { text: message.text, source: "signal", ...(message.senderName === undefined ? {} : { name: message.senderName }) },
