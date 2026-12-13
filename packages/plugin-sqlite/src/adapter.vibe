@@ -945,7 +945,11 @@ module node {
     }
 
     async getRelationshipsByIds(relationshipIds: Core.UUID[]): Promise<Core.Relationship[]> {
-      return this.selectJsonByIds<Core.Relationship>("eliza_relationships", relationshipIds)
+      if (relationshipIds.length === 0) return []
+    return this.openDb()
+      .prepare(`SELECT data FROM eliza_relationships WHERE agent_id = ? AND id IN (${qMarks(relationshipIds.length)})`)
+      .all(this.agentId, ...relationshipIds)
+      .map((row) => decodeJson<Core.Relationship>(row.data))
     }
 
     async getRelationshipsByPairs(pairs: Array<{ sourceEntityId: Core.UUID; targetEntityId: Core.UUID }>): Promise<(Core.Relationship | null)[]> {
