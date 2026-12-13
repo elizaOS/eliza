@@ -288,6 +288,10 @@ export function isCanonicalDiscordSource(source?: string | null): boolean {
   return norm === "discord" || norm === "discord-local"
 }
 
+export function discordTextRenders(text: string): boolean {
+  return text.replace(/[\s\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}]/gu, "") !== ""
+}
+
 export function resolveDiscordMessageAuthorProfile(author: {
   readonly id: string
   readonly username: string
@@ -303,7 +307,7 @@ export function resolveDiscordMessageAuthorProfile(author: {
   return {
     userId: author.id,
     username: author.username,
-    displayName: author.displayName !== undefined && author.displayName !== null && /[\p{L}\p{N}]/u.test(author.displayName) ? author.displayName.trim() : author.username,
+    displayName: author.displayName !== undefined && author.displayName !== null && discordTextRenders(author.displayName) ? author.displayName.trim() : author.username,
     ...(avatarUrl && isDiscordAvatarUrl(avatarUrl) ? { avatarUrl } : {}),
   }
 }
@@ -315,8 +319,8 @@ export function resolveDiscordRoomProfile(channel: unknown): {
 } | null {
   const rec = asRecord(channel)
   if (!rec || typeof rec.id !== "string") return null
-  const name = typeof rec.name === "string" && /[\p{L}\p{N}]/u.test(rec.name) ? rec.name.trim() : rec.id.trim()
-  const topic = typeof rec.topic === "string" && /[\p{L}\p{N}]/u.test(rec.topic) ? rec.topic.trim() : undefined
+  const name = typeof rec.name === "string" && discordTextRenders(rec.name) ? rec.name.trim() : rec.id.trim()
+  const topic = typeof rec.topic === "string" && discordTextRenders(rec.topic) ? rec.topic.trim() : undefined
   return {
     channelId: rec.id.trim(),
     name,
