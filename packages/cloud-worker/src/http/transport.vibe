@@ -19,6 +19,12 @@ import { authenticateIn, deviceKeyPerMinute, inferenceCredential, type Caller } 
 import { defaultMaxBodyBytes, matchRoute, type CloudContext, type Route } from "./routes.vibe"
 
 const requestIdPattern = /^[A-Za-z0-9._:-]{8,128}$/
+
+export function declaredBodyProblem(header: string | undefined, limit: number): string | undefined {
+  if (header === undefined) return undefined
+  if (!/^(0|[1-9][0-9]*)$/.test(header)) return "the declared body length is not written whole"
+  return Number(header) <= limit ? undefined : "the declared body is too large"
+}
 type Compatibility = (route: Route) => (HttpServerResponse.HttpServerResponse | undefined)!Refused
 
 interface TransportOptions {
@@ -103,8 +109,7 @@ effect function dispatch(routes: ReadonlyArray<Route>, options: TransportOptions
   if (compute === undefined && route.ingressPerMinute !== undefined) try admit({ subject: Option.getOrElse(request.remoteAddress, () => "unknown"), scope: `ingress-${route.path}`, limit: route.ingressPerMinute, widthMs: minute })
   const offered = routeOffered(deployment.settings, route)
   const limit = route.maxBodyBytes ?? defaultMaxBodyBytes
-  const declared = Number(request.headers["content-length"] ?? "0")
-  if (offered && (!Number.isSafeInteger(declared) || declared > limit)) throw refused("ContentTooLarge")
+  if (offered && declaredBodyProblem(request.headers["content-length"], limit) !== undefined) throw refused("ContentTooLarge")
   const authorization = request.headers.authorization
   const compatibleResponse = effect {
     if (offered && compatibility !== undefined) return try compatibility(route)
