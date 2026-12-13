@@ -64,6 +64,10 @@ export interface InferenceSession {
 
 import { openScopedMachine } from "./_machine.vibe"
 
+export function credentialRenders(value: string): boolean {
+  return value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff\u1160\u2800\u3164\uffa0]/gu, "").trim().length > 0
+}
+
 export effect function makeInferenceSession(start: InferenceState = Inf.initial): InferenceSession!! {
   const { machine, step, receive } = try openScopedMachine(Inf.machine(start), Inf.Machine)
 
@@ -79,7 +83,7 @@ export effect function makeInferenceSession(start: InferenceState = Inf.initial)
     messages: readonly InferenceMessagePart[],
     redaction: RedactionContext = {},
   ): (PreparedInferencePayload | undefined)!! {
-    const renders = (value: string) => value.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim().length > 0
+    const renders = (value: string) => credentialRenders(value)
     const accountRoute = route !== undefined && renders(route.credential) && renders(route.endpoint) ? route.routeId : 0
     const preparedMessages: Array<{ readonly role: InferenceMessagePart["role"]; readonly content: unknown }> = []
     let dominantKind: InferenceContentKind = "SystemText"
