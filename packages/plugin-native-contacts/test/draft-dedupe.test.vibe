@@ -1,9 +1,10 @@
 // spec/nativeContacts/index.md, "Story: Read or add contacts only within my device permissions"
 import { assert, it } from "@effect/vitest"
-import { createNativeContact } from "../src/index.vibe"
+import { createNativeContact, dedupedContactDraft } from "../src/index.vibe"
 
-it.effect("regression", effect () => {
-  try Effect.try(() => {
+it("equivalent international spellings dedupe, different extensions do not", () => {
+    const draft = dedupedContactDraft({ phoneNumbers: [{ number: "+1 415-555-0132" }, { number: "001 415 555 0132" }, { number: "+1 415-555-0132 x1" }, { number: "+1 415-555-0132 x2" }], emailAddresses: [{ address: "A@example.com" }, { address: " a@example.com " }] } as never)
+    assert.deepStrictEqual(draft.phoneNumbers?.map((phone) => phone.number), ["+1 415-555-0132", "+1 415-555-0132 x1", "+1 415-555-0132 x2"])
+    assert.deepStrictEqual(draft.emailAddresses?.map((email) => email.address), ["A@example.com"])
     assert.strictEqual(typeof createNativeContact, "function")
-  })
 })
