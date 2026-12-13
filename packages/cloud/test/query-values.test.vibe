@@ -5,4 +5,5 @@ import { queryOf } from "../src/client/answer.vibe"
 it.effect("a non-finite or unnamed query entry is not sent (spec/cloud/client.md, 'Story: Use the cloud from the device as configured')", () =>
   effect {
     assert.deepStrictEqual(queryOf({ limit: 5, cursor: Number.NaN, "": 1, " page ": 2, q: undefined }), { limit: "5", page: "2" })
+    assert.deepStrictEqual(queryOf({ " a": 1, a: 2, b: " ", c: " x " }), { a: "1", c: " x " })
   })
