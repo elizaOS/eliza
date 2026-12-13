@@ -26,7 +26,8 @@ export function itemKindOf(entry: { readonly directory: boolean; readonly mimeTy
 }
 
 export function itemChildrenOf(entry: { readonly directory: boolean; readonly children?: number }): number {
-  return entry.directory ? Math.max(0, Math.trunc(entry.children ?? 0)) : 0
+  if (!entry.directory || entry.children === undefined || !Number.isFinite(entry.children)) return 0
+  return Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, Math.trunc(entry.children)))
 }
 
 export function previewKindOf(mimeType: string): PreviewKind {
