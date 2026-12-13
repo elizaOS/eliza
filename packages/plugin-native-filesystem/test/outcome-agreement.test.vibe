@@ -5,7 +5,7 @@ import { deleteDeviceFiles, moveDeviceFiles } from "../src/index.vibe"
 it.effect("a device outcome reads only as the operation it reports", effect () => {
   const device = {
     storageState: async () => ({ status: "ready", access: "granted" }),
-    storageTrash: async () => ({ status: "ready", outcomes: [{ path: "/root/a.txt", status: "copied" }] }),
+    storageTrash: async () => ({ status: "ready", outcomes: [] }),
     storageTransfer: async () => ({ status: "ready", outcomes: [{ path: "/root/a.txt", status: "moved" }] }),
   }
   const deleted = try deleteDeviceFiles({ rootPath: "/root", paths: ["/root/a.txt"] }, device as never)
