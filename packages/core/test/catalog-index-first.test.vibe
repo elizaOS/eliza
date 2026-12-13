@@ -1,10 +1,12 @@
 // spec/core/catalog.md, "Story: Discover and register first-party capabilities"
 import { assert, it } from "@effect/vitest"
-import { getEntry, indexEntries } from "../src/catalog/loader.vibe"
+import { getEntry, getEntryByNpmName, indexEntries } from "../src/catalog/loader.vibe"
 
 it.effect("the first entry under an id stays indexed and a padded id still finds it (spec/core/catalog.md, 'Story: Discover and register first-party capabilities')", () =>
   effect {
-    const entry = (name: string) => ({ id: "plugin-a", name, kind: "plugin", npmName: "@elizaos/plugin-a", render: { group: "g" } }) as never
-    const registry = indexEntries([entry("First"), entry("Second")])
+    const entry = (name: string, id = "plugin-a") => ({ id, name, kind: "plugin", npmName: " @elizaos/plugin-a ", render: { group: "g" } }) as never
+    const registry = indexEntries([entry("First", " plugin-a "), entry("Second")])
     assert.strictEqual(getEntry(registry, " plugin-a ")?.name, "First")
+    assert.strictEqual(getEntry(registry, "plugin-a")?.name, "First")
+    assert.strictEqual(getEntryByNpmName(registry, "@elizaos/plugin-a")?.name, "First")
   })

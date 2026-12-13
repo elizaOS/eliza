@@ -102,7 +102,8 @@ export function indexEntries(entries: RegistryEntry[]): LoadedRegistry {
   const byNpmName = new Map<string, RegistryEntry>()
 
   for (const entry of entries) {
-    if (!byId.has(entry.id)) byId.set(entry.id, entry)
+    const id = entry.id.trim()
+    if (id && !byId.has(id)) byId.set(id, entry)
     byKind.get(entry.kind)?.push(entry)
 
     const groupBucket = byGroup.get(entry.render.group)
@@ -112,8 +113,9 @@ export function indexEntries(entries: RegistryEntry[]): LoadedRegistry {
       byGroup.set(entry.render.group, [entry])
     }
 
-    if (entry.npmName && !byNpmName.has(entry.npmName)) {
-      byNpmName.set(entry.npmName, entry)
+    const npmName = entry.npmName?.trim()
+    if (npmName && !byNpmName.has(npmName)) {
+      byNpmName.set(npmName, entry)
     }
   }
 
