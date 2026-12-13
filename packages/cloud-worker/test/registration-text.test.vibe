@@ -1,0 +1,11 @@
+// spec/cloud/nativeClients/registry.md, "Story: Admit only a registered native client"
+import { assert, it } from "@effect/vitest"
+import { registrationText } from "../src/native-registry.vibe"
+
+it("a newline moved between registration fields does not make two registrations agree (spec/cloud/nativeClients/registry.md, 'Story: Admit only a registered native client')", () => {
+    const base = { androidPackage: "com.example.app", certFingerprints: [], signInReturn: { origin: "https://example.com", path: "/in" }, billingReturn: { origin: "https://example.com", path: "/bill" }, connectReturn: { tag: "NoConnectReturn" }, credentialTtl: 1000, nativeGoogle: false, enabled: true }
+    const first = registrationText({ ...base, clientId: "client\nProduction", environment: "Staging", displayName: "Name" } as never)
+    const second = registrationText({ ...base, clientId: "client", environment: "Production", displayName: "Staging\nName" } as never)
+    assert.notStrictEqual(first, second)
+    assert.strictEqual(first, registrationText({ ...base, clientId: "client\nProduction", environment: "Staging", displayName: "Name" } as never))
+})
