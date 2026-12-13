@@ -1,0 +1,68 @@
+// spec/agent/conversation/conversations.md, "A fork copies every message before the chosen one, and only those, before it is listed"; spec/agent/conversation/conversations.md, "Redacting replaces the message and every exact copy of its text in its conversation with a fixed notice"
+import { assert, it } from "@effect/vitest"
+import { forkService } from "../src/conversation/fork.vibe"
+import { redactRoutes } from "../src/conversation/redact.vibe"
+
+const owner = "00000000-0000-0000-0000-0000000000aa"
+const room = "00000000-0000-0000-0000-0000000000bb"
+const source = { id: "conv-1", roomId: room, title: "Chat", createdAt: 1, updatedAt: 1, seq: 1, publication: "Published" }
+const said = { id: "00000000-0000-0000-0000-0000000000cc", roomId: room, entityId: owner, createdAt: 2, content: { text: "my pin is 1234" } }
+const lease = { withLease: (_room: string, work: () => Promise<unknown>) => work() }
+
+it.effect("a fork whose record the cache declines to persist is not reported forked (spec/agent/conversation/conversations.md, 'A fork copies every message before the chosen one, and only those, before it is listed')", () =>
+  effect {
+    let copied = 0
+    const runtime = {
+      adapter: {
+        getMemories: async () => [said],
+        getCaches: async () => new Map(),
+        setCaches: async () => false,
+        upsertMemories: async () => { copied += 1 },
+      },
+      roomHandlerQueue: lease,
+    }
+    const store = { createPending: async () => ({ ...source, id: "conv-2", roomId: "00000000-0000-0000-0000-0000000000dd", publication: "ForkPending" }) }
+    const outcome = try promise(async () => {
+      try {
+        await forkService(runtime as never, store as never, owner as never)
+          .begin(source as never, { messageId: said.id, requestId: "r1", expectedText: "my pin is 1234" })
+        return "resolved"
+      } catch (error) {
+        return String(error)
+      }
+    })
+    assert.strictEqual(outcome.includes("The fork was not recorded"), true)
+    assert.strictEqual(copied, 0)
+  })
+
+it.effect("a redaction whose checkpoint the cache declines to drop is not reported redacted (spec/agent/conversation/conversations.md, 'Redacting replaces the message and every exact copy of its text in its conversation with a fixed notice')", () =>
+  effect {
+    let updated = 0
+    const adapter = {
+      getMemories: async () => [said],
+      getLogs: async () => [],
+      getCaches: async (keys: string[]) => new Map([[keys[0], { summary: "my pin is 1234" }]]),
+      deleteCaches: async () => false,
+      updateMemories: async () => { updated += 1 },
+      deleteMemories: async () => undefined,
+    }
+    const runtime = {
+      adapter: { ...adapter, transaction: (work: (tx: typeof adapter) => Promise<unknown>) => work(adapter) },
+      roomHandlerQueue: lease,
+    }
+    const store = { find: async () => source }
+    const [route] = redactRoutes(runtime as never, store as never, owner as never)
+    const outcome = try promise(async () => {
+      try {
+        await route.handler({
+          parameters: new Map([["id", "conv-1"], ["messageId", said.id]]),
+          body: { expectedText: "my pin is 1234" },
+        } as never)
+        return "resolved"
+      } catch (error) {
+        return String(error)
+      }
+    })
+    assert.strictEqual(outcome.includes("was not dropped"), true)
+    assert.strictEqual(updated, 0)
+  })

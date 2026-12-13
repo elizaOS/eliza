@@ -60,9 +60,10 @@ module node {
               || (typeof memory.content.wireText === "string" && memory.content.wireText.includes(expectedText))))
           const logs = await scrubLogs(adapter, record, expectedText)
           const checkpointKey = compactionCheckpointCacheKey(String(record.roomId))
-          const cachedCheckpoints = await adapter.getCaches([checkpointKey]).catch(() => new Map<string, unknown>())
+          const cachedCheckpoints = await adapter.getCaches([checkpointKey])
           if (holds(cachedCheckpoints.get(checkpointKey), expectedText)) {
-            await adapter.deleteCaches([checkpointKey]).catch(() => undefined)
+            const dropped = await adapter.deleteCaches([checkpointKey])
+            if (!dropped) throw new Error("The compaction checkpoint holding the redacted text was not dropped")
           }
           await adapter.updateMemories([
             ...changed.map(({ memory }) => ({ id: memory.id, content: noticeOnly(memory.content), embedding: undefined })),

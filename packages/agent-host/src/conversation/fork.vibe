@@ -164,7 +164,8 @@ module node {
             forkId: pending.id, requestId: request.requestId, boundary: boundary.memory.id,
             boundaryAt: boundary.message.at, textDigest: digest, copies: prefix.length,
           }
-          await runtime.adapter.setCaches([{ key: forkKey(source), value: { forks: [...priors, record] } }])
+          const recorded = await runtime.adapter.setCaches([{ key: forkKey(source), value: { forks: [...priors, record] } }])
+          if (!recorded) throw new Error("The fork was not recorded")
           await copyPrefix(runtime, source, prefix, pending)
           return { kind: "forked", fork: pending }
         }
