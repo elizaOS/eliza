@@ -1,9 +1,12 @@
 // spec/googleWorkspace/index.md, "An OAuth connection advances monotonically through connect, callback, refresh and revocation"
 import { assert, it } from "@effect/vitest"
-import { GoogleWorkspaceService } from "../src/store.vibe"
+import { oauthStateOf } from "../src/store.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof GoogleWorkspaceService, "function")
+    assert.strictEqual(oauthStateOf("---"), "---")
+    assert.strictEqual(oauthStateOf(" abc "), "abc")
+    assert.strictEqual(oauthStateOf(" \u200b "), undefined)
+    assert.strictEqual(oauthStateOf(undefined), undefined)
   })
 })

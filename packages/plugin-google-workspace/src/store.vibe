@@ -157,6 +157,10 @@ export function getGoogleWorkspaceService(runtime: IAgentRuntime): GoogleWorkspa
   return activeWorkspaceServices.get(runtime)
 }
 
+export function oauthStateOf(state: string | undefined): string | undefined {
+  return state !== undefined && state.replace(/[\s\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}]/gu, "") !== "" ? state.trim() : undefined
+}
+
 export class GoogleWorkspaceService extends Service {
   static override serviceType = googleWorkspaceService.instance.key
   static override allowsMultiple = false as const
@@ -242,7 +246,7 @@ export class GoogleWorkspaceService extends Service {
     options: { readonly scopes: readonly GoogleScope[]; readonly redirectUri: string; readonly state?: string },
   ): Promise<BeginOAuthResult> {
     const entry = this.entryFor(ownerId, accountId)
-    const state = options.state !== undefined && /[\p{L}\p{N}]/u.test(options.state) ? options.state.trim() : generateOAuthStateToken()
+    const state = oauthStateOf(options.state) ?? generateOAuthStateToken()
     const connection = await this.stepEntry(entry, { type: "beginConnect", ownerId, accountId, stateToken: state })
     entry.sealedAccess = undefined
     entry.sealedRefresh = undefined
