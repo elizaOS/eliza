@@ -76,9 +76,9 @@ const VALID_ENCODINGS: ReadonlySet<string> = new Set([
 function isModernO200kModel(modelName: string): boolean {
   const normalized = modelName.trim().toLowerCase()
   return (
-    normalized.includes("4o")
-    || normalized.includes("gpt-5")
-    || normalized.includes("gpt-4.1")
+    /(?:^|[/:_-])4o(?:$|[/:_-])/.test(normalized)
+    || /(?:^|[/:_-])gpt-5(?:$|[/:_.\-])/.test(normalized)
+    || /(?:^|[/:_-])gpt-4\.1(?:$|[/:_-])/.test(normalized)
     || /(?:^|[/:_-])o[134](?:$|[/:_-])/.test(normalized)
   )
 }

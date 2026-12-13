@@ -1,0 +1,10 @@
+// spec/openai/index.md, "Tokenizer cache keys distinguish concrete model encodings"
+import { assert, it } from "@effect/vitest"
+import { resolveTokenizerEncodingName } from "../src/tokenizer.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(resolveTokenizerEncodingName("foo4obar"), "cl100k_base")
+    assert.strictEqual(resolveTokenizerEncodingName("gpt-4o-mini"), "o200k_base")
+  })
+})
