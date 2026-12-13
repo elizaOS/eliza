@@ -172,7 +172,7 @@ const DraftRecord = Schema.fromJsonString(Schema.Struct({
   target: Schema.optionalKey(Target),
 }))
 
-function timing(trigger: PhoneWorkflowTrigger): When {
+export function timing(trigger: PhoneWorkflowTrigger): When {
   if (trigger.kind === "manual") return Build.initial.when
   const [rawHour, rawMinute] = trigger.localTime.split(":").map(Number)
   const hour = Number.isSafeInteger(rawHour) && rawHour >= 0 && rawHour <= 23 ? rawHour : 8
