@@ -1,5 +1,5 @@
 // spec/os/agentService/channel.md, "Story: Ask the agent only on the routes my app allows"; spec/os/agentService/channel.md, "Story: Stream a reply and stop it"; spec/os/agentService/channel.md, "Story: Receive the agent's live events for my screen"
-import { BridgeUnavailable, nativeReply, settled } from "./bridge.vibe"
+import { BridgeUnavailable, MalformedReply, nativeReply, settled } from "./bridge.vibe"
 import type { AgentEvents, AgentStatus, ElizaAgentPlugin, ScheduledMessagesReviewOutcome, WalletPrivateKeyImport, WalletPrivateKeyReveal } from "./definitions/agent.ts"
 import { Schemas } from "../../gen/os__agentService__channel.effect.vibe"
 
@@ -17,7 +17,7 @@ export { agentPlugin }
 
 const PLUGIN = "ElizaAgent"
 
-const statusFacts = { available: Schema.Boolean, epoch: Schema.Int, requestBodyLimit: Schema.Int }
+const statusFacts = { available: Schema.Boolean, epoch: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), requestBodyLimit: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }
 const Status = Schema.Union([
   Schema.Struct({ ...statusFacts, state: Schema.Literals(["unavailable", "stopped", "starting", "running"]) }),
   Schema.Struct({
@@ -82,7 +82,12 @@ function heard<Name extends keyof AgentEvents>(name: Name, listener: (event: Age
 
 export function agentClient(plugin: ElizaAgentPlugin = agentPlugin()): ElizaAgentPlugin {
   return {
-    getStatus: () => settled(Effect.catchIf(nativeReply(PLUGIN, "getStatus", Status, () => plugin.getStatus()), (failure) => failure instanceof BridgeUnavailable, () => Effect.succeed(noPlugin))),
+    getStatus: () => settled(effect {
+      const status = try Effect.catchIf(nativeReply(PLUGIN, "getStatus", Status, () => plugin.getStatus()), (failure) => failure instanceof BridgeUnavailable, () => Effect.succeed(noPlugin))
+      if (status.state === "running" && status.requestBodyLimit === 0)
+        throw new MalformedReply({ plugin: PLUGIN, method: "getStatus", issue: "A running agent names no request body limit" })
+      return status
+    }),
     start: () => settled(nativeReply(PLUGIN, "start", Status, () => plugin.start())),
     stop: () => settled(nativeReply(PLUGIN, "stop", Status, () => plugin.stop())),
     restart: () => settled(nativeReply(PLUGIN, "restart", Status, () => plugin.restart())),

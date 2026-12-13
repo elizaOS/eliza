@@ -1,0 +1,14 @@
+// spec/os/agentService/channel.md, "Story: Ask the agent only on the routes my app allows"
+import { assert, it } from "@effect/vitest"
+import { agentClient } from "../src/bridges/agent.vibe"
+
+it.effect("a running agent at a negative epoch or no body limit is refused (spec/os/agentService/channel.md, 'Story: Ask the agent only on the routes my app allows')", () =>
+  effect {
+    const status = { available: true, state: "running", epoch: 1, requestBodyLimit: 1024 }
+    const clientOf = (row: unknown) => agentClient({ getStatus: async () => row } as never)
+    const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+    assert.strictEqual((try promise(() => clientOf(status).getStatus())).epoch, 1)
+    const epoch = try promise(() => failureOf(clientOf({ ...status, epoch: -1 }).getStatus()))
+    const limit = try promise(() => failureOf(clientOf({ ...status, requestBodyLimit: 0 }).getStatus()))
+    assert.deepStrictEqual([epoch, limit], ["MalformedReply", "MalformedReply"])
+  })
