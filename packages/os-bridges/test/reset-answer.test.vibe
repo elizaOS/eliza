@@ -1,0 +1,9 @@
+// spec/os/android/reset.md, "The renderer hears only that nothing was reset"
+import { assert, it } from "@effect/vitest"
+import { resetAnswer } from "../src/bridges/reset.vibe"
+
+it("a padded status and a multi-line control-carrying message are read on one line (spec/os/android/reset.md, 'The renderer hears only that nothing was reset')", () => {
+    assert.deepStrictEqual(resetAnswer({ status: " REVIEW ", message: "  line1\nline2\u0000  done " }), { status: "review", message: "line1 line2 done" })
+    assert.deepStrictEqual(resetAnswer(undefined), { status: "", message: "" })
+    assert.strictEqual(resetAnswer({ status: 3, message: null }).message, "")
+})
