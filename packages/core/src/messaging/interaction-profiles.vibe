@@ -245,6 +245,15 @@ effect function validateProfileLimits(profile: ConnectorInteractionCapabilityPro
       code: "INVALID_INTERACTION_CAPABILITY_PROFILE",
     })
   }
+  const mimeTypes = limits.attachments.mimeTypes.map((mime) => mime.trim().toLowerCase())
+  if (
+    new Set(mimeTypes).size !== mimeTypes.length
+    || mimeTypes.some((mime) => !/^(?:\*|[a-z0-9][a-z0-9.+-]*)\/(?:\*|[a-z0-9][a-z0-9.+-]*)$/.test(mime))
+  ) {
+    throw new ElizaError("Attachment MIME types must each name one media type once.", {
+      code: "INVALID_INTERACTION_CAPABILITY_PROFILE",
+    })
+  }
   if (
     profile.blocks.choice.modes.includes("native")
     && !limits.buttons.supported
