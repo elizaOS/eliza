@@ -1,0 +1,16 @@
+// spec/browser/manualActivity.md, "Story: Ask about manual activity when the browser's record leaves it uncertain"
+import { assert, it } from "@effect/vitest"
+import { makeManualActivityGuide } from "../src/manual-activity.vibe"
+
+it.effect("clearing guidance clears every manual-activity answer", effect () => {
+  const guide = makeManualActivityGuide()
+  try Effect.try(() => {
+    assert.strictEqual(guide.acceptPersonAnswer("q-1", 3, 3), true)
+    assert.strictEqual(guide.acceptPersonAnswer("  ", 3, 3), false)
+    assert.strictEqual(guide.acceptPersonAnswer("q-2", 4, 3), false)
+    assert.strictEqual(guide.hasPersonAnswer("q-1"), true)
+    guide.clearGuidance()
+    assert.strictEqual(guide.hasPersonAnswer("q-1"), false)
+    assert.deepStrictEqual(guide.windows(), [])
+  })
+})
