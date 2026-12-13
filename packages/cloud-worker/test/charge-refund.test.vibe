@@ -1,0 +1,11 @@
+// spec/cloud/billing/providerEvents.md, "Story: Apply each payment event once, whatever the delivery order"
+import { assert, it } from "@effect/vitest"
+import { chargeRefundProblem } from "../src/billing/provider-events.vibe"
+
+it("an over-refunded or unpaid charge is refused and a paid refund is settled (spec/cloud/billing/providerEvents.md, 'Story: Apply each payment event once, whatever the delivery order')", () => {
+    const charge = { amount: 1000, amount_refunded: 400, refunded: false, paid: true, captured: true, currency: "usd" }
+    assert.strictEqual(chargeRefundProblem(charge, "refunded"), undefined)
+    assert.isTrue(chargeRefundProblem({ ...charge, amount_refunded: 1500 }, "refunded") !== undefined)
+    assert.isTrue(chargeRefundProblem({ ...charge, paid: false }, "refunded") !== undefined)
+    assert.isTrue(chargeRefundProblem({ ...charge, currency: "eur" }, "withdrawn") !== undefined)
+})

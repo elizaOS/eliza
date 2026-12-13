@@ -232,11 +232,30 @@ effect function reconcileOrganization(tx: Tx, organizationId: string, now: numbe
   return applied
 }
 
+export function chargeRefundProblem(
+  charge: {
+    readonly amount: number
+    readonly amount_refunded: number
+    readonly refunded: boolean
+    readonly paid: boolean
+    readonly captured: boolean
+    readonly currency: string
+  },
+  funds: "refunded" | "withdrawn" | "reinstated",
+): string | undefined {
+  if (charge.currency !== "usd" || !charge.paid || !charge.captured) return "the charge was not paid and captured in USD"
+  if (!Number.isSafeInteger(charge.amount) || charge.amount <= 0) return "the charge names no amount"
+  if (!Number.isSafeInteger(charge.amount_refunded) || charge.amount_refunded < 0 || charge.amount_refunded > charge.amount) return "the charge refunds more than it took"
+  if (charge.refunded !== (charge.amount_refunded === charge.amount)) return "the charge refund flag disagrees with its amount"
+  if (funds === "refunded" && charge.amount_refunded <= 0) return "the charge refunds nothing"
+  return undefined
+}
+
 effect function settleInvoiceCharge(tx: Tx, charge: StripeCharge, funds: "refunded" | "withdrawn" | "reinstated", deadline: number, now: number) {
   const live = (try Deployment).environment === "production"
   const invoiceId = charge.invoice ?? null
   const customerId = charge.customer
-  if (invoiceId === null || customerId === null || charge.livemode !== live || (funds === "refunded" && charge.amount_refunded <= 0)) return nothing
+  if (invoiceId === null || customerId === null || charge.livemode !== live || chargeRefundProblem(charge, funds) !== undefined) return nothing
   const invoice = try retrieveInvoice(invoiceId, { timeout: Math.max(1, deadline - now) })
   if (invoice.id !== invoiceId || invoice.customer !== customerId || invoice.livemode !== live || !invoice.parent?.subscription_details?.subscription) return nothing
   const organizationId = try organizationOf(tx, customerId)
