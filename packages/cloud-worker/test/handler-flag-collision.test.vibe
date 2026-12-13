@@ -1,0 +1,10 @@
+// spec/cloud/operator.md, "Story: Operate the deployment without reading secrets"
+import { assert, it } from "@effect/vitest"
+import { handlerFlagProblem } from "../src/operator/admin.vibe"
+
+it("a flag named as both switch and value is refused and distinct flags run (spec/cloud/operator.md, 'Story: Operate the deployment without reading secrets')", () => {
+    assert.strictEqual(handlerFlagProblem({ valued: ["user"], repeated: [], switches: ["confirmed-with-owner"] }), undefined)
+    assert.isTrue(handlerFlagProblem({ valued: ["confirmed"], repeated: [], switches: ["confirmed"] }) !== undefined)
+    assert.isTrue(handlerFlagProblem({ valued: ["user", "user"], repeated: [], switches: [] }) !== undefined)
+    assert.isTrue(handlerFlagProblem({ valued: ["profile"], repeated: [], switches: [] }, ["profile"]) !== undefined)
+})

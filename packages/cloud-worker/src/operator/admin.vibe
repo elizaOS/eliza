@@ -79,7 +79,18 @@ effect function commandOf(args: ReadonlyArray<string>, table: ReadonlyArray<Oper
   return handler
 }
 
+export function handlerFlagProblem(handler: {
+  readonly valued: readonly string[]; readonly repeated: readonly string[]; readonly switches: readonly string[]
+}, shared: readonly string[] = []): string | undefined {
+  const valued = new Set([...handler.valued, ...handler.repeated, ...shared])
+  if (valued.size !== handler.valued.length + handler.repeated.length + shared.length) return "a flag is named twice"
+  return handler.switches.some((name) => valued.has(name)) || new Set(handler.switches).size !== handler.switches.length
+    ? "a flag is named as both a switch and a value" : undefined
+}
+
 effect function parseFlags(args: ReadonlyArray<string>, handler: OperatorCommandHandler, shared: ReadonlyArray<string>): OperatorFlags!OperatorUsageInvalid {
+  const flagProblem = handlerFlagProblem(handler, shared)
+  if (flagProblem !== undefined) throw new OperatorUsageInvalid({ problem: flagProblem })
   const command = handler.words.join(" ")
   const valued = new Map<string, ReadonlyArray<string>>()
   const switches = new Set<string>()
