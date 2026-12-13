@@ -1,9 +1,12 @@
 // spec/browser/screen/site.md, "Cleared data remembers the site that was cleared; a clearing that fails changes nothing"
 import { assert, it } from "@effect/vitest"
-import { clearSiteShown } from "../src/screen/site.vibe"
+import { sameSitePage } from "../src/screen/site.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof clearSiteShown, "function")
+    const reviewed = { id: "1", host: "example.com", url: "https://example.com/", navigation: 1, revision: 1 } as never
+    assert.strictEqual(sameSitePage(reviewed, reviewed), true)
+    assert.strictEqual(sameSitePage(reviewed, { ...(reviewed as object), host: "other.example.com" } as never), false)
+    assert.strictEqual(sameSitePage(reviewed, undefined), false)
   })
 })

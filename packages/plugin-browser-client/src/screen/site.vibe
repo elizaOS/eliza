@@ -48,10 +48,13 @@ export effect function siteShown(): (SitePage | undefined)!!(Tabs.Machine | Brow
   return { ...binding, host: url.hostname }
 }
 
+export function sameSitePage(reviewed: SitePage, shown: SitePage | undefined): boolean {
+  return shown?.id === reviewed.id && shown.host === reviewed.host && shown.url === reviewed.url && shown.navigation === reviewed.navigation && shown.revision === reviewed.revision
+}
+
 effect function stillShown(reviewed: SitePage): boolean!!(Tabs.Machine | BrowserTabHost | BrowserScreenHost) {
   if (!(try browserInFront())) return false
-  const shown = try siteShown()
-  return shown?.id === reviewed.id && shown.host === reviewed.host && shown.url === reviewed.url && shown.navigation === reviewed.navigation && shown.revision === reviewed.revision
+  return sameSitePage(reviewed, try siteShown())
 }
 
 export effect function clearSiteShown(reviewed: SitePage): boolean!!(Site.Machine | SiteRows | Tabs.Machine | BrowserTabHost | BrowserScreenHost) {
