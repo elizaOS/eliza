@@ -7,6 +7,24 @@ interface RetirementLedger {
   readonly failures: { error: Error; beforeClose: boolean }[]
 }
 
+function readOwnTrueFlag(
+  options: unknown,
+  key: "beforeClose" | "beforeCloseOnly",
+): boolean {
+  return (
+    typeof options === "object"
+    && options !== null
+    && Object.hasOwn(options, key)
+    && (options as Record<string, unknown>)[key] === true
+  )
+}
+
+function normalizeFailureScope(scope: unknown): string {
+  if (typeof scope !== "string") return "unknown"
+  const trimmed = scope.trim()
+  return trimmed.length > 0 ? trimmed : "unknown"
+}
+
 effect function drainRetirement(ledger: RetirementLedger, beforeCloseOnly: boolean): void!ElizaError {
   for (;;) {
     const pending = [...ledger.pending]
@@ -40,8 +58,16 @@ export class RuntimeRetirement {
 
   run<T>(
     operation: () => T | PromiseLike<T>,
-    { beforeClose = false }: { beforeClose?: boolean } = {},
+    options?: { beforeClose?: boolean },
   ): Promise<T> {
+    if (typeof operation !== "function") {
+      const rejected = runDetached(
+        Effect.fail(new TypeError("Runtime retirement operation must be a function")),
+      )
+      rejected.catch(() => {})
+      return rejected
+    }
+    const beforeClose = readOwnTrueFlag(options, "beforeClose")
     const settled = Deferred.makeUnsafe<void>()
     this.ledger.pending.set(settled, { beforeClose })
     this.revision += 1
@@ -56,23 +82,22 @@ export class RuntimeRetirement {
   recordFailure(
     scope: string,
     cause: unknown,
-    { beforeClose = false }: { beforeClose?: boolean } = {},
+    options?: { beforeClose?: boolean },
   ): void {
+    const resolvedScope = normalizeFailureScope(scope)
+    const beforeClose = readOwnTrueFlag(options, "beforeClose")
     this.ledger.failures.push({
       beforeClose,
-      error: new ElizaError(`Runtime retirement failed during ${scope}`, {
+      error: new ElizaError(`Runtime retirement failed during ${resolvedScope}`, {
         code: "RUNTIME_RETIREMENT_FAILED",
         cause,
-        context: { scope },
+        context: { scope: resolvedScope },
       }),
     })
   }
 
-  async drain({
-    beforeCloseOnly = false,
-  }: {
-    beforeCloseOnly?: boolean
-  } = {}): Promise<void> {
+  async drain(options?: { beforeCloseOnly?: boolean }): Promise<void> {
+    const beforeCloseOnly = readOwnTrueFlag(options, "beforeCloseOnly")
     return runDetached(drainRetirement(this.ledger, beforeCloseOnly))
   }
 }

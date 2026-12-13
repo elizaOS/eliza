@@ -1,0 +1,274 @@
+// spec/core/retirementTracker.md, "Story: Drain every owned retirement operation and report retained failures"; spec/core/retirementTracker.md, "Promise publication precedes invocation and drains re-snapshot after settlement"
+import { assert, it } from "@effect/vitest"
+import { Foreign } from "../src/edge.vibe"
+
+module retirementScenarios {
+  import { isElizaError } from "../src/errors.vibe"
+  import { RuntimeRetirement } from "../src/runtime/retirement.vibe"
+
+  async function settleOutcome<T>(
+    invoke: () => Promise<T>,
+  ): Promise<{ syncThrew: boolean; rejected: boolean; error: unknown; value?: T }> {
+    let pending: Promise<T>
+    try {
+      pending = invoke()
+    } catch (error) {
+      return { syncThrew: true, rejected: false, error }
+    }
+    try {
+      const value = await pending
+      return { syncThrew: false, rejected: false, error: undefined, value }
+    } catch (error) {
+      return { syncThrew: false, rejected: true, error }
+    }
+  }
+
+  /** @throws {never} */
+  export async function runNonFunctionOperationScenario() {
+    const retirement = new RuntimeRetirement()
+    const invalidInputs: unknown[] = [null, undefined, "not-a-fn", {}]
+    const outcomes: Array<{ syncThrew: boolean; isTypeError: boolean; generationAfter: number }> = []
+
+    for (const input of invalidInputs) {
+      const outcome = await settleOutcome(() =>
+        retirement.run(input as unknown as () => unknown),
+      )
+      outcomes.push({
+        syncThrew: outcome.syncThrew,
+        isTypeError: outcome.rejected && outcome.error instanceof TypeError,
+        generationAfter: retirement.generation,
+      })
+    }
+
+    const drainAfterInvalid = await settleOutcome(() => retirement.drain())
+
+    let observedGenerationDuringOp = -1
+    const validValue = await retirement.run(async () => {
+      observedGenerationDuringOp = retirement.generation
+      await Promise.resolve()
+      return "ok"
+    })
+    const drainAfterValid = await settleOutcome(() => retirement.drain())
+
+    return {
+      outcomes,
+      drainAfterInvalidOk: !drainAfterInvalid.syncThrew && !drainAfterInvalid.rejected,
+      observedGenerationDuringOp,
+      validValue,
+      finalGeneration: retirement.generation,
+      drainAfterValidOk: !drainAfterValid.syncThrew && !drainAfterValid.rejected,
+    }
+  }
+
+  /** @throws {never} */
+  export async function runOptionsNormalizationScenario() {
+    const retirement = new RuntimeRetirement()
+    const inheritedBeforeClose = Object.create({ beforeClose: true }) as { beforeClose?: boolean }
+    const inheritedBeforeCloseOnly = Object.create({ beforeCloseOnly: true }) as {
+      beforeCloseOnly?: boolean
+    }
+    const nullProtoBeforeCloseOnly = Object.assign(Object.create(null) as Record<string, unknown>, {
+      beforeCloseOnly: true,
+    }) as { beforeCloseOnly?: boolean }
+
+    const gate = Promise.withResolvers<void>()
+    let regularFinished = false
+
+    const nullOptRun = await settleOutcome(() =>
+      retirement.run(() => "from-null-opt", null as unknown as { beforeClose?: boolean }),
+    )
+    const pendingRegular = retirement.run(
+      async () => {
+        await gate.promise
+        regularFinished = true
+      },
+      { beforeClose: "false" as unknown as boolean },
+    )
+    const pendingInherited = retirement.run(async () => {
+      await gate.promise
+    }, inheritedBeforeClose)
+
+    const drainRaceYield = async (): Promise<{
+      syncThrew: boolean
+      rejected: boolean
+      error: unknown
+      value?: void
+    }> => {
+      for (let tick = 0; tick < 16; tick += 1) {
+        await Promise.resolve()
+      }
+      return { syncThrew: false, rejected: true, error: new Error("blocked-on-regular") }
+    }
+    const beforeCloseDrainWhileRegularPending = await Promise.race([
+      settleOutcome(() => retirement.drain(nullProtoBeforeCloseOnly)),
+      drainRaceYield(),
+    ])
+    const regularStillPendingAfterBeforeCloseDrain = !regularFinished
+
+    gate.resolve()
+    await Promise.all([pendingRegular, pendingInherited])
+
+    let recordNullOptThrew = false
+    try {
+      retirement.recordFailure(
+        "stop:null-opt",
+        new Error("null-opt-err"),
+        null as unknown as { beforeClose?: boolean },
+      )
+    } catch {
+      recordNullOptThrew = true
+    }
+    retirement.recordFailure(
+      "stop:truthy-string",
+      new Error("truthy-string-err"),
+      { beforeClose: "false" as unknown as boolean },
+    )
+    retirement.recordFailure(
+      "stop:inherited",
+      new Error("inherited-err"),
+      inheritedBeforeClose,
+    )
+
+    const beforeCloseDrainIgnoresNonBeforeCloseFailures = await settleOutcome(() =>
+      retirement.drain({ beforeCloseOnly: true }),
+    )
+
+    const drainNullOpt = await settleOutcome(() =>
+      retirement.drain(null as unknown as { beforeCloseOnly?: boolean }),
+    )
+    const drainTruthyString = await settleOutcome(() =>
+      retirement.drain({ beforeCloseOnly: "false" as unknown as boolean }),
+    )
+    const drainInherited = await settleOutcome(() =>
+      retirement.drain(inheritedBeforeCloseOnly),
+    )
+
+    const failureCountOf = (err: unknown): number => {
+      if (!isElizaError(err) || err.code !== "RUNTIME_QUIESCENCE_FAILED") return -1
+      return typeof err.context?.failureCount === "number" ? err.context.failureCount : -1
+    }
+
+    return {
+      nullOptRunOk: !nullOptRun.syncThrew && !nullOptRun.rejected && nullOptRun.value === "from-null-opt",
+      recordNullOptThrew,
+      beforeCloseDrainWhileRegularPendingOk:
+        !beforeCloseDrainWhileRegularPending.syncThrew
+        && !beforeCloseDrainWhileRegularPending.rejected,
+      regularStillPendingAfterBeforeCloseDrain,
+      beforeCloseDrainIgnoresNonBeforeCloseFailuresOk:
+        !beforeCloseDrainIgnoresNonBeforeCloseFailures.syncThrew
+        && !beforeCloseDrainIgnoresNonBeforeCloseFailures.rejected,
+      drainNullOptFailureCount: failureCountOf(drainNullOpt.error),
+      drainTruthyStringFailureCount: failureCountOf(drainTruthyString.error),
+      drainInheritedFailureCount: failureCountOf(drainInherited.error),
+    }
+  }
+
+  /** @throws {never} */
+  export async function runScopeRetentionScenario() {
+    const retirement = new RuntimeRetirement()
+    const causes = [
+      new Error("blank-scope"),
+      new Error("spaces-scope"),
+      new Error("symbol-scope"),
+      new Error("null-proto-scope"),
+      new Error("trimmed-scope"),
+    ]
+
+    let threwOnRecord = false
+    try {
+      retirement.recordFailure("", causes[0])
+      retirement.recordFailure("   \t  ", causes[1])
+      retirement.recordFailure(Symbol("teardown") as unknown as string, causes[2])
+      retirement.recordFailure(Object.create(null) as unknown as string, causes[3])
+      retirement.recordFailure("  stop:service  ", causes[4], { beforeClose: true })
+    } catch {
+      threwOnRecord = true
+    }
+
+    const generationAfterFailures = retirement.generation
+    const fullDrain = await settleOutcome(() => retirement.drain())
+    const beforeCloseDrain = await settleOutcome(() => retirement.drain({ beforeCloseOnly: true }))
+
+    const extractScopes = (err: unknown): string[] => {
+      if (!isElizaError(err) || err.code !== "RUNTIME_QUIESCENCE_FAILED") return []
+      if (!(err.cause instanceof AggregateError)) return []
+      return err.cause.errors.map((entry: unknown) =>
+        isElizaError(entry) && typeof entry.context?.scope === "string"
+          ? entry.context.scope
+          : "<invalid>",
+      )
+    }
+
+    return {
+      threwOnRecord,
+      generationAfterFailures,
+      fullScopes: extractScopes(fullDrain.error),
+      beforeCloseScopes: extractScopes(beforeCloseDrain.error),
+    }
+  }
+}
+import {
+  runNonFunctionOperationScenario,
+  runOptionsNormalizationScenario,
+  runScopeRetentionScenario,
+} from retirementScenarios
+
+it.effect(
+  'RuntimeRetirement.run rejects non-function operations with TypeError without incrementing generation (spec/core/retirementTracker.md, "Promise publication precedes invocation and drains re-snapshot after settlement")',
+  () => effect {
+    const result = try Effect.tryPromise({
+      try: () => runNonFunctionOperationScenario(),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    assert.deepStrictEqual(result, {
+      outcomes: [
+        { syncThrew: false, isTypeError: true, generationAfter: 0 },
+        { syncThrew: false, isTypeError: true, generationAfter: 0 },
+        { syncThrew: false, isTypeError: true, generationAfter: 0 },
+        { syncThrew: false, isTypeError: true, generationAfter: 0 },
+      ],
+      drainAfterInvalidOk: true,
+      observedGenerationDuringOp: 1,
+      validValue: "ok",
+      finalGeneration: 1,
+      drainAfterValidOk: true,
+    })
+  },
+)
+
+it.effect(
+  'RuntimeRetirement normalizes null, non-boolean, and prototype-inherited beforeClose and beforeCloseOnly options fail-closed (spec/core/retirementTracker.md, "Story: Drain every owned retirement operation and report retained failures")',
+  () => effect {
+    const result = try Effect.tryPromise({
+      try: () => runOptionsNormalizationScenario(),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    assert.deepStrictEqual(result, {
+      nullOptRunOk: true,
+      recordNullOptThrew: false,
+      beforeCloseDrainWhileRegularPendingOk: true,
+      regularStillPendingAfterBeforeCloseDrain: true,
+      beforeCloseDrainIgnoresNonBeforeCloseFailuresOk: true,
+      drainNullOptFailureCount: 3,
+      drainTruthyStringFailureCount: 3,
+      drainInheritedFailureCount: 3,
+    })
+  },
+)
+
+it.effect(
+  'RuntimeRetirement.recordFailure normalizes blank or non-string scopes without dropping retained failures or advancing generation (spec/core/retirementTracker.md, "Story: Drain every owned retirement operation and report retained failures")',
+  () => effect {
+    const result = try Effect.tryPromise({
+      try: () => runScopeRetentionScenario(),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    assert.deepStrictEqual(result, {
+      threwOnRecord: false,
+      generationAfterFailures: 0,
+      fullScopes: ["unknown", "unknown", "unknown", "unknown", "stop:service"],
+      beforeCloseScopes: ["stop:service"],
+    })
+  },
+)
