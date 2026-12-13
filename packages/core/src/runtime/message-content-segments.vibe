@@ -110,19 +110,26 @@ const UNREADABLE_ATTACHMENT_DESCRIPTIONS: ReadonlySet<string> = new Set([
 ])
 
 function isUnreadableAttachmentDescription(value: string): boolean {
-  return UNREADABLE_ATTACHMENT_DESCRIPTIONS.has(value.trim())
+  const normalized = value.trim().toLowerCase().replace(/\.$/, "")
+  return [...UNREADABLE_ATTACHMENT_DESCRIPTIONS].some(
+    (known) => known.toLowerCase().replace(/\.$/, "") === normalized,
+  )
 }
 
 export function canonicalAttachmentText(attachment: Media): string {
+  const seen = new Set<string>()
   return [attachment.text, attachment.description]
     .filter(
-      (value): value is string =>
-        typeof value === "string"
-        && value.trim().length > 0
-        && !isUnreadableAttachmentDescription(value),
+      (value): value is string => {
+        if (typeof value !== "string" || value.trim().length === 0 || isUnreadableAttachmentDescription(value)) return false
+        const key = value.trim().toLowerCase()
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      },
     )
+    .map((value) => value.trim())
     .join("\n\n")
-    .trim()
 }
 
 effect function safeUtf8End(source: Uint8Array, start: number): number!ElizaError {

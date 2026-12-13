@@ -1,0 +1,10 @@
+// spec/core/context.md, "Story: Keep a long conversation within reach on a host with no reviewer"
+import { assert, it } from "@effect/vitest"
+import { canonicalAttachmentText } from "../src/runtime/message-content-segments.vibe"
+
+it.effect("repeated attachment text is kept once and unreadable notes stay unreadable (spec/core/context.md, 'Story: Keep a long conversation within reach on a host with no reviewer')", () =>
+  effect {
+    assert.strictEqual(canonicalAttachmentText({ text: "Hello", description: " hello " } as never), "Hello")
+    assert.strictEqual(canonicalAttachmentText({ description: "a generic attachment." } as never), "")
+    assert.strictEqual(canonicalAttachmentText({ text: "Body", description: "Caption" } as never), "Body\n\nCaption")
+  })
