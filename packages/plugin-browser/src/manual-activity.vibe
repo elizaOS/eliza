@@ -69,7 +69,7 @@ export function makeManualActivityGuide(): ManualActivityGuide {
 
   function acceptPersonAnswer(questionKey: string, answerEpoch: number, currentEpoch: number): boolean {
     if (questionKey.trim() === "" || !Number.isSafeInteger(answerEpoch) || answerEpoch !== currentEpoch) return false
-    personAnswers.add(questionKey)
+    personAnswers.add(questionKey.trim())
     return true
   }
 
@@ -144,6 +144,6 @@ export function makeManualActivityGuide(): ManualActivityGuide {
       hostAnswers.clear()
     },
     hasHostAnswer: (questionKey) => hostAnswers.has(questionKey),
-    hasPersonAnswer: (questionKey) => personAnswers.has(questionKey),
+    hasPersonAnswer: (questionKey) => personAnswers.has(questionKey.trim()),
   }
 }
