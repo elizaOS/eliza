@@ -448,7 +448,11 @@ module node {
     }
 
     async getComponentsByIds(componentIds: Core.UUID[]): Promise<Core.Component[]> {
-      return this.selectJsonByIds<Core.Component>("eliza_components", componentIds)
+      if (componentIds.length === 0) return []
+      return this.openDb()
+        .prepare(`SELECT data FROM eliza_components WHERE agent_id = ? AND id IN (${qMarks(componentIds.length)})`)
+        .all(this.agentId, ...componentIds)
+        .map((row) => decodeJson<Core.Component>(row.data))
     }
 
     async getComponentsForEntities(entityIds: Core.UUID[], worldId?: Core.UUID, sourceEntityId?: Core.UUID): Promise<Core.Component[]> {
