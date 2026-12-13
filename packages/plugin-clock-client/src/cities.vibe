@@ -152,7 +152,7 @@ export function cityById(id: number): City | undefined {
   return byId.get(id)
 }
 
-const fold = (value: string) => value.normalize("NFD").replace(/\p{Diacritic}/gu, "").trim().toLowerCase()
+const fold = (value: string) => value.normalize("NFD").replace(/\p{Diacritic}/gu, "").trim().toLowerCase().replace(/\s+/gu, " ")
 
 const plain = (value: string) => fold(value).replace(/[.'’]/g, "")
 
