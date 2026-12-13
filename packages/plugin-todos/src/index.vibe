@@ -60,7 +60,7 @@ export function renderTodos(todos: readonly Todo[], includeClosed: boolean): str
 const loosePunctuation = /(?<![\p{L}\p{N}])#|#(?=[\p{L}\p{N}])|(?!#)\p{P}/gu
 
 export function normalizeTodoText(text: string): string {
-  return text.normalize("NFKC").toLowerCase().replace(loosePunctuation, " ").replace(/\s+/gu, " ").trim()
+  return text.normalize("NFKC").toLowerCase().replace(/(\d)\.(\d)/g, "$1\u0001$2").replace(loosePunctuation, " ").replace(/\u0001/g, ".").replace(/\s+/gu, " ").trim()
 }
 
 function wordsOf(text: string): Set<string> {
@@ -154,15 +154,17 @@ export function makeDatabaseTodoStoreLayer(adapter: TodoCacheAdapter, keyPrefix 
 }
 
 export effect function listTodos(ownerId: string, filter: TodoListFilter) {
-  if (ownerId === "") return []
+  const owner = ownerId.trim()
+  if (!/[\p{L}\p{N}]/u.test(owner)) return []
   const store = try TodoStore
-  return listOwnerTodos(try store.list(ownerId), ownerId, filter)
+  return listOwnerTodos(try store.list(owner), owner, filter)
 }
 
 export effect function findTodo(ownerId: string, todoId: number) {
-  if (ownerId === "" || !Number.isSafeInteger(todoId) || todoId < 1) return undefined
+  const owner = ownerId.trim()
+  if (!/[\p{L}\p{N}]/u.test(owner) || !Number.isSafeInteger(todoId) || todoId < 1) return undefined
   const store = try TodoStore
-  const rows = findOwnerTodo(try store.find(ownerId, todoId), ownerId, todoId)
+  const rows = findOwnerTodo(try store.find(owner, todoId), owner, todoId)
   if (rows.length > 1) throw new MultipleTodoRows({ ownerId, todoId })
   return rows[0]
 }

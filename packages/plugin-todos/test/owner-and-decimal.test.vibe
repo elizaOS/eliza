@@ -1,0 +1,10 @@
+// spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"
+import { assert, it } from "@effect/vitest"
+import { normalizeTodoText } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(normalizeTodoText("Pay 3.14 now"), "pay 3.14 now")
+    assert.notStrictEqual(normalizeTodoText("Pay 3.14 now"), normalizeTodoText("Pay 3 14 now"))
+  })
+})
