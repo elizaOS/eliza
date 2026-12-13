@@ -1,0 +1,18 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { getDeterministicNames } from "../src/utils/deterministic.vibe"
+
+describe("deterministic example names count", () => {
+  it("returns no names for a non-finite or non-positive count instead of throwing", () => {
+    assert.deepStrictEqual(getDeterministicNames(Number.POSITIVE_INFINITY, "seed"), [])
+    assert.deepStrictEqual(getDeterministicNames(Number.NaN, "seed"), [])
+    assert.deepStrictEqual(getDeterministicNames(0, "seed"), [])
+    assert.deepStrictEqual(getDeterministicNames(-3, "seed"), [])
+  })
+
+  it("floors a fractional count and keeps the deterministic order", () => {
+    const names = getDeterministicNames(2.9, "seed")
+    assert.strictEqual(names.length, 2)
+    assert.deepStrictEqual(names, getDeterministicNames(2, "seed"))
+  })
+})
