@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { createItem, emptyReminders } from "../src/document.vibe"
+
+it.effect("a subtask repeated under one id is stored once", effect () => {
+  const now = Date.UTC(2026, 11, 13, 12, 0)
+  const made = createItem(emptyReminders(now), now, {
+    id: "rem-trip", title: "Trip",
+    subtasks: [
+      { id: "sub-1", title: "Pack bag", done: false },
+      { id: " sub-1 ", title: "Pack bag again", done: true },
+      { id: "sub-2", title: "Book taxi", done: false },
+    ],
+  })
+  try Effect.try(() => assert.deepStrictEqual(made.value.subtasks.map((sub) => sub.id), ["sub-1", "sub-2"]))
+})

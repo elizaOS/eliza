@@ -256,7 +256,13 @@ function knownList(document: RemindersSnapshot, listId: string | undefined): str
 }
 
 function subtasksOf(subtasks: readonly ReminderSubtask[]): ReminderSubtask[] {
-  return subtasks.map((sub, index) => ({ id: sub.id.trim() || `sub-${index + 1}`, title: sub.title.trim(), done: sub.done }))
+  const seen = new Set<string>()
+  return subtasks.flatMap((sub, index) => {
+    const id = sub.id.trim() || `sub-${index + 1}`
+    if (seen.has(id)) return []
+    seen.add(id)
+    return [{ id, title: sub.title.trim(), done: sub.done }]
+  })
 }
 
 export function createItem(document: RemindersSnapshot, now: number, input: NewItem): Changed<ReminderItem> {
