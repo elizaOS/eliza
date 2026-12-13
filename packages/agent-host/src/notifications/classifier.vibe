@@ -358,6 +358,8 @@ export function buildDeterministicNotificationSummary(notice: NotificationSummar
   if (lead !== "" && !title.toLowerCase().startsWith(lead.toLowerCase())) parts.push(lead)
   if (title !== "") parts.push(title)
   const header = parts.join(" - ")
+  const same = (left: string, right: string) => left.toLowerCase().replace(/[.!?]+$/, "") === right.toLowerCase().replace(/[.!?]+$/, "")
+  if (header !== "" && primary !== "" && (same(primary, title) || same(primary, header) || same(primary, lead))) return sanitizeNotificationSummary(header)
   if (header !== "" && primary !== "") return sanitizeNotificationSummary(`${header}: ${primary}`)
   if (primary !== "") return sanitizeNotificationSummary(primary)
   if (header !== "") return sanitizeNotificationSummary(header)

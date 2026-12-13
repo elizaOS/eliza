@@ -1,0 +1,10 @@
+// spec/agent/notificationSummaries.md, "Conversations stay out of promotional bundles"
+import { assert, it } from "@effect/vitest"
+import { buildDeterministicNotificationSummary } from "../src/notifications/classifier.vibe"
+
+it.effect("a title repeated as the body is summarized once (spec/agent/notificationSummaries.md, 'Conversations stay out of promotional bundles')", () =>
+  effect {
+    const notice = { id: "1", packageName: "com.example.chat", sender: "Sam", title: "Hello", text: "Hello." }
+    assert.strictEqual(buildDeterministicNotificationSummary(notice), "Sam - Hello")
+    assert.strictEqual(buildDeterministicNotificationSummary({ ...notice, text: "See you at six" }), "Sam - Hello: See you at six")
+  })
