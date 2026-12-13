@@ -70,9 +70,11 @@ export function routePrefix(path: string): string {
   for (const raw of path.split(/[?#]/)[0]?.split("/") ?? []) {
     let segment = raw
     try { segment = decodeURIComponent(raw) } catch { segment = raw }
-    if (segment === "" || segment === ".") continue
-    if (segment === "..") segments.pop()
-    else segments.push(segment)
+    for (const part of segment.split("/")) {
+      if (part === "" || part === ".") continue
+      if (part === "..") segments.pop()
+      else segments.push(part)
+    }
   }
   return `/${segments.slice(0, 2).join("/")}`
 }

@@ -7,5 +7,7 @@ it("a query, fragment or dot segment does not disguise the prefix a route claims
     assert.strictEqual(routePrefix("/api//status?ready=1"), "/api/status")
     assert.strictEqual(routePrefix("/api/./status#top"), "/api/status")
     assert.strictEqual(routePrefix("/api/%2e%2e/admin/panel"), "/admin/panel")
+    assert.strictEqual(routePrefix("/api%2Fadmin/panel"), "/api/admin")
+    assert.strictEqual(routePrefix("/api%2f..%2fadmin/panel"), "/admin/panel")
     assert.deepStrictEqual(routePrefixes({ routes: [{ path: "/api/x?a=1" }, { path: "/api/x" }] } as never), ["/api/x"])
 })
