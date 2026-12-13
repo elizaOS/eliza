@@ -274,8 +274,12 @@ function deduplicateScreenEvents(events: readonly RecordedScreenEvent[]): Record
   return unique
 }
 
+export function healthOwnerRenders(ownerId: string): boolean {
+  return /[\p{L}\p{N}]/u.test(ownerId)
+}
+
 export effect function decodeAppleHealthPayload(ownerId: string, payload: unknown): DecodedHealthBatch!HealthPayloadInvalid {
-  if (!/[\p{L}\p{N}]/u.test(ownerId)) throw new HealthPayloadInvalid({ provider: "apple_health", reason: "Owner identifier is required." })
+  if (!healthOwnerRenders(ownerId)) throw new HealthPayloadInvalid({ provider: "apple_health", reason: "Owner identifier is required." })
   const decoded = decodeApplePayload(payload)
   if (Option.isNone(decoded)) throw new HealthPayloadInvalid({ provider: "apple_health", reason: "Payload is not a valid Apple Health export object." })
   const subjectId = ownerId.trim()
@@ -325,7 +329,7 @@ export effect function decodeAppleHealthPayload(ownerId: string, payload: unknow
 }
 
 export effect function decodeHealthConnectPayload(ownerId: string, payload: unknown): DecodedHealthBatch!HealthPayloadInvalid {
-  if (!/[\p{L}\p{N}]/u.test(ownerId)) throw new HealthPayloadInvalid({ provider: "health_connect", reason: "Owner identifier is required." })
+  if (!healthOwnerRenders(ownerId)) throw new HealthPayloadInvalid({ provider: "health_connect", reason: "Owner identifier is required." })
   const decoded = decodeHealthConnect(payload)
   if (Option.isNone(decoded)) throw new HealthPayloadInvalid({ provider: "health_connect", reason: "Payload is not a valid Android Health Connect object." })
   const subjectId = ownerId.trim()
@@ -372,7 +376,7 @@ export effect function decodeHealthConnectPayload(ownerId: string, payload: unkn
 }
 
 export effect function decodeGoogleFitPayload(ownerId: string, payload: unknown): DecodedHealthBatch!HealthPayloadInvalid {
-  if (!/[\p{L}\p{N}]/u.test(ownerId)) throw new HealthPayloadInvalid({ provider: "google_fit", reason: "Owner identifier is required." })
+  if (!healthOwnerRenders(ownerId)) throw new HealthPayloadInvalid({ provider: "google_fit", reason: "Owner identifier is required." })
   const decoded = decodeGoogleFit(payload)
   if (Option.isNone(decoded)) throw new HealthPayloadInvalid({ provider: "google_fit", reason: "Payload is not a valid Google Fit object." })
   const subjectId = ownerId.trim()
@@ -441,7 +445,7 @@ export effect function decodeHealthConnectorPayload(
     case "google_fit":
       return try decodeGoogleFitPayload(ownerId, payload)
     case "raw": {
-      if (!/[\p{L}\p{N}]/u.test(ownerId)) throw new HealthPayloadInvalid({ provider: "raw", reason: "Owner identifier is required." })
+      if (!healthOwnerRenders(ownerId)) throw new HealthPayloadInvalid({ provider: "raw", reason: "Owner identifier is required." })
       const decoded = decodeRawPayload(payload)
       if (Option.isNone(decoded)) throw new HealthPayloadInvalid({ provider: "raw", reason: "Raw health payload must contain observations and/or screenEvents." })
       const subjectId = ownerId.trim()

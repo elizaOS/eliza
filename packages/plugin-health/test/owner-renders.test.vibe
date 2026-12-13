@@ -1,9 +1,12 @@
 // spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"
 import { assert, it } from "@effect/vitest"
-import { decodeHealthConnectorPayload } from "../src/connectors.vibe"
+import { decodeHealthConnectorPayload, healthOwnerRenders } from "../src/connectors.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(typeof decodeHealthConnectorPayload, "function")
+    assert.strictEqual(healthOwnerRenders("---"), false)
+    assert.strictEqual(healthOwnerRenders("\u200b"), false)
+    assert.strictEqual(healthOwnerRenders("owner-1"), true)
   })
 })
