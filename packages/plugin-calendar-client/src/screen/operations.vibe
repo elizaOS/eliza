@@ -37,7 +37,7 @@ export function calendarCapabilities(offered: readonly string[]): string[] {
   return offered.includes("device.named-target.v1") ? [...names, "device.named-target.v1"] : names
 }
 
-const spoken = (at: string, zone: string) => {
+export const spoken = (at: string, zone: string) => {
   const ms = Date.parse(at)
   if (!Number.isFinite(ms)) return at
   try {
