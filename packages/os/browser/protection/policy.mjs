@@ -8,7 +8,8 @@ const validHost = (host) =>
   host.includes(".") &&
   host
     .split(".")
-    .every((l) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(l));
+    .every((l) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(l)) &&
+  !/^\d+$/.test(host.split(".").at(-1));
 /** Reviewed hosts a consumer never blocks (confirmed feed false positives), sorted and
  * deduplicated. Each is a lowercase hostname. Chromium's `excludedRequestDomains` also
  * covers its subdomains, compared by whole labels, so a lookalike or a parent domain is
