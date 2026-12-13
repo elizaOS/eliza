@@ -231,7 +231,7 @@ at the same schema version.
 pure def snapshotCurrent(b: Build): bool = b.schemaVersion > 0 and b.snapshotSchemaVersion == b.schemaVersion
 ```
 
-### A manifest is read only for its own bundle bytes and only when it is one a build could write
+### A readable manifest matches its bundle bytes and schema, and every built bundle has a readable manifest
 
 `readBundleManifest` reads `manifest.json` and accepts schema 1 for Node 26
 with a source commit and a positive schema version, whose `bundleSha256`

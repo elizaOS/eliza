@@ -7,6 +7,7 @@ import { hexOf, type Digest } from "../../gen/os__image__apk.effect.vibe"
 import { stagedDescriptor } from "../../gen/os__image__firstRun.effect.vibe"
 import {
   compositionProblems,
+  orderedUpdaterVersion,
   deviceName,
   enrollmentOutcome,
   enrollmentProblems,
@@ -215,6 +216,7 @@ export interface ComposeRequest {
   readonly provisioning: ProvisioningRequest
   readonly contribution?: ProductContribution
   readonly aapt?: string
+  readonly updaterBuildDateUtc?: number
   readonly bootAnimation?: BootAnimationInput
   readonly aosp?: string
 }
@@ -250,7 +252,7 @@ interface ProductRecord {
   readonly sourceLock: string
   readonly launcher: { readonly moduleName: string; readonly packageName: string; readonly apkSha256: string }
   readonly bootAnimation: { readonly sha256: string; readonly parts: readonly string[] } | null
-  readonly systemUpdater: { readonly enabled: false } | null
+  readonly systemUpdater: { readonly enabled: false; readonly versionCode?: number } | null
   readonly firstRun: { readonly roles: readonly string[] } | null
   readonly artifacts: readonly { readonly path: string; readonly sha256: string; readonly descriptorSha256: string }[]
   readonly claims: readonly RecordClaim[]
@@ -315,7 +317,7 @@ const HEX64 = /^[0-9a-f]{64}$/
 const PRODUCT_PROPERTY = /^[a-zA-Z0-9._-]+=[^\r\n\0]+$/
 const PLACEHOLDER = /^(unset|todo|tbd)$/i
 const UPDATER_DISABLED = /<bool name="os_update_enabled">false<\/bool>/
-const REVIEWED_UPDATER_SHA256 = "7cdf6a0afe7ecab420934245f44d748ec31ab53e62c575fffb2491d4b81329d9"
+const REVIEWED_UPDATER_SHA256 = "2fd9356ff0e341b3e2bc8c33793bbfea264ffd2da665d62425d78ea4b56b4508"
 const MAX_BOOT_ANIMATION_BYTES = 64 * 1024 * 1024
 const BOOT_ANIMATION_DESTINATION = "$(TARGET_COPY_OUT_PRODUCT)/media/bootanimation.zip"
 const CUTTLEFISH_PRODUCTS: Readonly<Record<"CuttlefishX86_64" | "CuttlefishArm64", string>> = {
@@ -847,11 +849,19 @@ effect function publish(output: string, product: string, planned: ReadonlyMap<st
   })
 }
 
+export function systemUpdaterVersionCode(buildDateUtc: number): number | undefined {
+  const code = Number.isSafeInteger(buildDateUtc) ? orderedUpdaterVersion(buildDateUtc) : 0
+  return code === 0 ? undefined : code
+}
+
 export effect function composeProduct(request: ComposeRequest) {
   const files = try FileSystem.FileSystem
   const path = try Path.Path
   const aosp = request.aosp ?? (try packageAosp())
   const { descriptor: d, sha256: descriptorSha256 } = try readDescriptor(request.descriptor)
+  const versionCode = request.updaterBuildDateUtc === undefined ? undefined : systemUpdaterVersionCode(request.updaterBuildDateUtc)
+  if (request.updaterBuildDateUtc !== undefined && (!d.systemUpdater || versionCode === undefined))
+    throw new ProductInputUnreadable({ place: request.descriptor, message: "The OS build date cannot version this product's updater" })
   const features = request.contribution === undefined ? [] : preparedContributions.get(request.contribution)
   if (features === undefined) throw new ProductInputUnreadable({ place: FEATURE_DIRECTORY, message: "The product contribution was not prepared by this process" })
   const entries = try mapError(files.readDirectory(request.output), (cause) => new ProductInputUnreadable({ place: request.output, message: cause.message }))
@@ -881,6 +891,7 @@ export effect function composeProduct(request: ComposeRequest) {
   for (const file of features) add(`${FEATURE_DIRECTORY}/${file.path}`, file.bytes, file.mode)
   for (const file of deviceTemplates(d, templates)) add(file.path, file.bytes, file.mode)
   if (boot.bytes !== undefined) add("brand/bootanimation.zip", boot.bytes)
+  if (d.systemUpdater) add("system-updater-version.mk", utf8(versionCode === undefined ? "" : `$(call soong_config_set,eliza_system_updater,version_code,${versionCode})\n`))
   for (const file of updater) add(`system-updater/${file.path}`, file.bytes, file.mode)
   for (const file of firstRun) add(`first-run/${file.path}`, file.bytes, file.mode)
   if (d.firstRun) add(`first-run/overlay/vendor/${d.vendorDirectory}/first-run/res/values/config.xml`, utf8(firstRunOverlay(roles)))
@@ -918,7 +929,7 @@ export effect function composeProduct(request: ComposeRequest) {
     sourceLock: source.lock.digest,
     launcher: { moduleName: launcher.moduleName, packageName: launcher.packageName, apkSha256: hexOf(launcher.apkSha256) },
     bootAnimation: archive.tag === "BootArchiveRead" ? { sha256: hexOf(archive.sha256), parts: boot.parts } : null,
-    systemUpdater: d.systemUpdater ? { enabled: false } : null,
+    systemUpdater: d.systemUpdater ? { enabled: false, ...(versionCode === undefined ? {} : { versionCode }) } : null,
     firstRun: d.firstRun ? { roles } : null,
     artifacts: [...planned].map(([relative, file]) => ({ path: relative, sha256: sha256Hex(file.bytes), descriptorSha256 })),
     claims,
