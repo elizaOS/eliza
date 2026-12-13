@@ -208,6 +208,9 @@ module node {
       else {
         const owner = await owningPackage(current)
         if (owner === undefined) return refuse(`A worker dependency file has no package: ${current}`)
+        if (Object.hasOwn(dependencies, owner.name) && dependencies[owner.name] !== owner.version) {
+          return refuse(`A worker dependency is reached at two versions: ${owner.name}`)
+        }
         if (!(owner.name in dependencies)) {
           dependencies[owner.name] = owner.version
           entries.push({ path: `node_modules/${owner.name}/package.json`, from: join(owner.root, "package.json") })
