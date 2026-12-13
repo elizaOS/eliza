@@ -86,6 +86,14 @@ export function visibleText(value: string | undefined): string | undefined {
   return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
 }
 
+// An identifier is the value looked up, so blank-rendering characters
+// inside it are stripped, not just checked: "id\u200b1" names the same
+// identifier as "id1", and an all-blank id names none.
+export function visibleId(value: string | undefined): string | undefined {
+  const cleaned = visibleText(value)?.replace(BLANK_RENDERING, "").trim()
+  return cleaned ? cleaned : undefined
+}
+
 export function meetingsRoutes(target: MeetingsRouteTarget): LocalRoute[] {
   const route = routeOver(target)
   const audit = new DisclosureAuditTracker()
@@ -93,10 +101,11 @@ export function meetingsRoutes(target: MeetingsRouteTarget): LocalRoute[] {
     route("POST", "/api/meetings", async (input, service) => {
       if (!isOwnerAccess(accessContextOf(input))) return ownerForbidden()
       const body = (input.body && typeof input.body === "object" ? input.body : undefined) as CreateMeetingRequest | undefined
-      if (!body || typeof body.meetingUrl !== "string" || visibleText(body.meetingUrl) === undefined) {
+      const meetingUrl = body && typeof body.meetingUrl === "string" ? visibleId(body.meetingUrl) : undefined
+      if (!body || meetingUrl === undefined) {
         return { status: 400, body: { error: "meetingUrl is required" } }
       }
-      const parsed = parseMeetingUrl(body.meetingUrl)
+      const parsed = parseMeetingUrl(meetingUrl)
       if (!parsed) {
         return { status: 400, body: { error: "meetingUrl is not a recognizable meeting link" } }
       }
@@ -119,12 +128,12 @@ export function meetingsRoutes(target: MeetingsRouteTarget): LocalRoute[] {
       }
       const request: MeetingJoinRequest = {
         platform: parsed.platform,
-        meetingUrl: body.meetingUrl,
+        meetingUrl,
         botName: visibleText(body.botName),
         language: visibleText(body.language),
         retainAudio: body.retainAudio,
         maxDurationMs: body.maxDurationMs,
-        calendarEventId: visibleText(body.calendarEventId),
+        calendarEventId: visibleId(body.calendarEventId),
       }
       try {
         const session = await service.requestJoin(request)
@@ -147,10 +156,12 @@ export function meetingsRoutes(target: MeetingsRouteTarget): LocalRoute[] {
     route("POST", "/api/meetings/import/zoom", async (input, service) => {
       if (!isOwnerAccess(accessContextOf(input))) return ownerForbidden()
       const body = (input.body && typeof input.body === "object" ? input.body : undefined) as ImportZoomMeetingRequest | undefined
-      if (!body || typeof body.meetingId !== "string" || visibleText(body.meetingId) === undefined) {
+      const meetingId = body && typeof body.meetingId === "string" ? visibleId(body.meetingId) : undefined
+      if (!body || meetingId === undefined) {
         return { status: 400, body: { error: "meetingId is required" } }
       }
-      if (body.accessToken !== undefined && (typeof body.accessToken !== "string" || visibleText(body.accessToken) === undefined)) {
+      const accessToken = typeof body.accessToken === "string" ? visibleId(body.accessToken) : undefined
+      if (body.accessToken !== undefined && accessToken === undefined) {
         return { status: 400, body: { error: "accessToken must be a non-empty string" } }
       }
       if (body.retainRecordings !== undefined && typeof body.retainRecordings !== "boolean") {
@@ -163,7 +174,7 @@ export function meetingsRoutes(target: MeetingsRouteTarget): LocalRoute[] {
         return { status: 400, body: { error: "maxTotalBytes must be a positive safe integer" } }
       }
       try {
-        const result = await service.importZoomMeeting(body)
+        const result = await service.importZoomMeeting({ ...body, meetingId, ...(accessToken === undefined ? {} : { accessToken }) })
         return { status: 201, body: result }
       } catch (error) {
         if (error instanceof ZoomCloudImportError) {
