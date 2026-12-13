@@ -830,6 +830,17 @@ it.effect(`Read the managed inbox fresh for the current account, and hand a new 
   const withTwoAccounts = try promise(openDraft)
   multiCloud.state.connections.splice(1)
   const withOneAccount = try promise(openDraft)
+  const namedOnly = { parameters: { toContacts: ["Bo Lee"] } }
+  const contactDraft = try promise(() => compose.handler(multiRuntime, request, undefined, namedOnly))
+  const withFile = { ...request, content: { ...request.content, attachments: [{ id: "fixture", url: "https://fixture.invalid/document" }] } }
+  const attachedDraft = try promise(() => compose.handler(multiRuntime, withFile, undefined, namedOnly))
+  assert.deepEqual([contactDraft?.success, contactDraft?.verifiedUserFacing, contactDraft?.turnComplete, contactDraft?.userFacingText],
+    [true, true, true, "Opening a new email in Inbox."])
+  const contactOffers = [{ action: inboxComposeActionName, data: contactDraft?.data }]
+  assert.deepEqual(emailDraftIn(contactOffers, request.id), { version: 1, requestMessageId: requestId, contacts: ["Bo Lee"], to: [], subject: "", body: "" })
+  assert.isUndefined(emailDraftIn(contactOffers, "another-turn"))
+  assert.isUndefined(withOneAccount?.turnComplete)
+  assert.isUndefined(attachedDraft?.turnComplete)
   multiCloud.state.connections = []
   const unconnected = try promise(openDraft)
   multiCloud.state.refuse = { status: 503, error: "temporarily_unavailable" }
@@ -843,7 +854,7 @@ it.effect(`Read the managed inbox fresh for the current account, and hand a new 
   assert.equal(unconnected?.userFacingText, "Gmail isn't connected on this phone, so no draft opened. Connect Gmail in Inbox first.")
   assert.equal(unknown?.userFacingText, "Opening a new email in Inbox.")
   assert.match(unknown?.text ?? "", /opens it only while Gmail is connected there/u)
-  assert.deepEqual([multiCloud.state.paths, multiCloud.state.operations.size, multiCloud.state.dispatches], [[accounts, accounts, accounts, accounts], 0, 0])
+  assert.deepEqual([multiCloud.state.paths, multiCloud.state.operations.size, multiCloud.state.dispatches], [[accounts, accounts, accounts, accounts, accounts, accounts], 0, 0])
 })
 
 it.effect(`Read managed mail through the device's broker when the host names one, and through the cloud link otherwise (${story.managed}; ${story.broker}; ${story.bearer}; ${story.brokerRefusals}; spec/inbox/managedRead.md, "A day recap reads a bounded Gmail page per selected account and reports omissions"; ${story.today})`, effect () => {
