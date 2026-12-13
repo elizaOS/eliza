@@ -24,6 +24,9 @@ export interface LimitCheck {
 export const minute = 60_000
 
 export function windowKey(check: LimitCheck): string {
+  // The JSON pair encoding replaced the old "name|subject" key: counts stored
+  // under old keys are orphaned on deploy and limits reset once, bounded by
+  // the longest window (60s), after which every window reads under its own key.
   return JSON.stringify([check.rule.name, check.subject])
 }
 

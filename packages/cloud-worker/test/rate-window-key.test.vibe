@@ -7,4 +7,5 @@ it("a separator inside a name or subject does not merge two windows (spec/cloud/
     const b = windowKey({ subject: "b|c", rule: { name: "a" } } as never)
     assert.isTrue(a !== b)
     assert.strictEqual(a, windowKey({ subject: "c", rule: { name: "a|b" } } as never))
+    assert.isTrue(windowKey({ subject: "b", rule: { name: "a" } } as never) !== "a|b")
 })
