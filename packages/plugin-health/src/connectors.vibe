@@ -191,7 +191,7 @@ const appleSleepValues = new Set(["asleep", "asleepcore", "asleepdeep", "asleepr
 const appleExcludedSleepValues = new Set(["awake", "inbed", "hkcategoryvaluesleepanalysisawake", "hkcategoryvaluesleepanalysisinbed", "0", "2"])
 const googleFitSleepActivities = new Set([72, 109, 110, 111])
 
-function normalizeSourceSegment(raw: string | undefined, fallback: string): string {
+export function normalizeSourceSegment(raw: string | undefined, fallback: string): string {
   const cleaned = (raw ?? "").trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[-.]+|[-.]+$/g, "")
   return cleaned === "" ? fallback : cleaned
 }
