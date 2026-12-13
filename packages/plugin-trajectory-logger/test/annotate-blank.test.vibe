@@ -1,0 +1,17 @@
+// spec/trajectoryLogger/index.md, "Known calls and events are assigned to their canonical phase"
+import { assert, it } from "@effect/vitest"
+import { TrajectoryLoggerService } from "../src/index.vibe"
+
+it.effect("a blank evaluator name annotates the action, not an evaluation (spec/trajectoryLogger/index.md, 'Known calls and events are assigned to their canonical phase')", effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+  const runId = service.startTrajectory("agent-1", { trajectoryId: "turn-blank" })
+  const stepId = service.startStep(runId, { timestamp: 1000 })
+  service.annotateStep({ trajectoryId: runId, stepId, evaluatorName: "  ", actionName: " TODO " })
+  service.annotateStep({ trajectoryId: runId, stepId, evaluatorName: " reflection " })
+  service.annotateStep({ trajectoryId: runId, stepId, actionName: "   " })
+  const inspection = service.inspectTrajectory(runId)
+  try Effect.try(() => {
+    assert.deepStrictEqual(inspection?.groups.ActionPhase.map((record) => record.label), ["TODO", "ToolInvocation"])
+    assert.deepStrictEqual(inspection?.groups.EvaluatePhase.map((record) => record.label), ["reflection"])
+  })
+})
