@@ -245,6 +245,17 @@ it('reads a blank-rendering Anthropic model or endpoint setting as unset (spec/a
     resolveAnthropicBaseURL((k) => ({ ANTHROPIC_BASE_URL: "https://proxy.example.com\u0007/v1\u200b" }[k])),
     "https://proxy.example.com/v1",
   )
+  // Internal whitespace in a visible value is preserved; only the ends
+  // are trimmed, so a spaced model name is not silently rewritten. The
+  // Hangul choseong filler renders blank too and reads as unset.
+  assert.strictEqual(
+    getSmallModel(makeRuntime("https://api.anthropic.com/v1", { ANTHROPIC_SMALL_MODEL: " my model " })),
+    "my model",
+  )
+  assert.strictEqual(
+    resolveAnthropicBaseURL((k) => ({ ANTHROPIC_BASE_URL: "\u115F" }[k])),
+    "https://api.anthropic.com/v1",
+  )
 })
 
 function makeFakeSdkSchema(schema: Record<string, unknown>, validate?: (value: unknown) => unknown) {
