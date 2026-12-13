@@ -58,6 +58,28 @@ export const configFieldSchema = z.object({
   unit: z.string().optional(),
   visible: visibilityCondition.optional(),
   autoEnableProvider: z.boolean().optional(),
+}).superRefine((field, ctx) => {
+  const refuse = (message: string) => ctx.addIssue({ code: "custom", message })
+  if ((field.type === "select" || field.type === "multiselect") && (field.options === undefined || field.options.length === 0)) {
+    refuse("a select field names its options")
+  }
+  if (field.options !== undefined && new Set(field.options.map((option) => option.value)).size !== field.options.length) {
+    refuse("an option value is named once")
+  }
+  if (field.min !== undefined && field.max !== undefined && field.min > field.max) refuse("min does not exceed max")
+  if (field.step !== undefined && (!Number.isFinite(field.step) || field.step <= 0)) refuse("step is a positive number")
+  if (field.pattern !== undefined) {
+    try { new RegExp(field.pattern) } catch { refuse("pattern is a readable expression") }
+  }
+  if (field.default !== undefined && field.default !== null) {
+    if (field.type === "boolean" && typeof field.default !== "boolean") refuse("a boolean default is a boolean")
+    if (field.type === "number" && (typeof field.default !== "number" || !Number.isFinite(field.default)
+      || (field.min !== undefined && field.default < field.min)
+      || (field.max !== undefined && field.default > field.max))) refuse("a number default lies inside its bounds")
+    if (field.type === "select" && !(field.options ?? []).some((option) => option.value === field.default)) {
+      refuse("a select default is one of its options")
+    }
+  }
 })
 
 export type ConfigField = z.infer<typeof configFieldSchema>
