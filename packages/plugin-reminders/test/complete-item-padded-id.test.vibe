@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { completeItem, createItem, emptyReminders } from "../src/document.vibe"
+
+it.effect("completing a reminder named past padding completes the named reminder", effect () => {
+  const now = Date.UTC(2026, 11, 13, 12, 0)
+  const made = createItem(emptyReminders(now), now, { id: "item-1", title: "Call Ana" })
+  const done = completeItem(made.next!, now, " item-1 ", "UTC")
+  const blank = completeItem(made.next!, now, "   ", "UTC")
+  try Effect.try(() => {
+    assert.strictEqual(done.value?.item.completed, true)
+    assert.strictEqual(done.next?.items[0]?.completed, true)
+    assert.strictEqual(blank.value, undefined)
+    assert.strictEqual(blank.next, undefined)
+  })
+})

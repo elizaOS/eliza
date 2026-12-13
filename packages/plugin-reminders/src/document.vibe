@@ -327,8 +327,10 @@ export interface Completed {
   readonly nextItem: ReminderItem | null
 }
 
-export function completeItem(document: RemindersSnapshot, now: number, id: string, timeZone: string): Changed<Completed | undefined> {
-  const existing = document.items.find((entry) => entry.id === id)
+export function completeItem(document: RemindersSnapshot, now: number, rawId: string, timeZone: string): Changed<Completed | undefined> {
+  const id = rawId.trim()
+  if (id === "") return unchanged(undefined)
+  const existing = document.items.find((entry) => entry.id.trim() === id)
   if (existing === undefined) return unchanged(undefined)
   const repeats = existing.recurrence !== "none" && existing.dueDate !== null
   const next = repeats ? nextFutureOccurrence(existing, now, timeZone) : undefined
@@ -337,7 +339,7 @@ export function completeItem(document: RemindersSnapshot, now: number, id: strin
     ...(existing.history ?? []), { revision: existing.revision, dueAtMs, completedAtMs: now, ...(next !== undefined && next.skippedDates > 0 ? { skippedDates: next.skippedDates } : {}) },
   ].slice(-historyLimit)
   const settled = (item: ReminderItem, nextItem: ReminderItem | null): Changed<Completed> => ({
-    next: saved(document, now, { items: document.items.map((entry) => entry.id === id ? item : entry) }), value: { item, nextItem },
+    next: saved(document, now, { items: document.items.map((entry) => entry.id.trim() === id ? item : entry) }), value: { item, nextItem },
   })
   switch (completion(existing.completed, repeats, next !== undefined)) {
     case "AlreadyCompleted":
