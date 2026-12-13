@@ -333,10 +333,16 @@ export class KnowledgeService extends Service {
       const payload = try this.readPayload(docId)
       const machine = try this.machineFor(docId)
       const current = try machine.get()
+      const seen = new Set<string>()
+      const own = chunks.filter((chunk) => {
+        if (chunk.docId !== docId || seen.has(chunk.chunkId)) return false
+        seen.add(chunk.chunkId)
+        return true
+      })
       if (current.doc.documentState === "IndexingDocument") {
-        try this.writePayload(docId, payload.content, chunks)
+        try this.writePayload(docId, payload.content, own)
       }
-      const accepted = try machine.send({ type: "completeIndex", chunkCount: chunks.length })
+      const accepted = try machine.send({ type: "completeIndex", chunkCount: own.length })
       return { docId, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgeStepResult<Extract<Event, { readonly type: "completeIndex" }>>
     })
   }
