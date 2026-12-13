@@ -10,6 +10,20 @@ const DEFAULT_CLOUD_IMAGE_MODEL = "gpt-image-1"
 const DEFAULT_CLOUD_TTS_MODEL = "gpt-4o-mini-tts"
 const DEFAULT_CLOUD_TRANSCRIPTION_MODEL = "whisper-1"
 
+// Blank-rendering characters (zero-width, Braille blank, NEL, control
+// or format controls) name no model, endpoint or profile: trim() alone
+// lets a setting made only of them through as a model name or base URL,
+// so it reads as unset and the caller falls back to its default. The
+// same characters mixed into a visible value are stripped too, so a
+// control embedded in a model name or endpoint is never sent as part
+// of it. The same set plugin-embeddings and plugin-openai use.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+function stripBlankRendering(value: string | undefined): string {
+  return value === undefined ? "" : value.replace(BLANK_RENDERING, "")
+}
+
 const QUALIFIED_PREFIXES = ["openai/", "anthropic/", "google/", "meta-llama/", "elizaos/", "eliza/", "deepseek/", "x-ai/"] as const
 
 export interface EffectiveCloudModels {
@@ -23,14 +37,14 @@ export interface EffectiveCloudModels {
 
 export function readCloudTextSetting(runtime: IAgentRuntime, key: string): string {
   const value = runtime.getSetting(key)
-  return typeof value === "string" ? value.trim() : ""
+  return typeof value === "string" ? stripBlankRendering(value) : ""
 }
 
 export function normalizeCloudModelIdentifier(raw: string): string {
-  const trimmed = raw.trim()
+  const trimmed = stripBlankRendering(raw)
   if (trimmed === "") return ""
   const colonAt = trimmed.indexOf("::")
-  const withoutProviderColon = colonAt > 0 ? trimmed.slice(colonAt + 2).trim() : trimmed
+  const withoutProviderColon = colonAt > 0 ? stripBlankRendering(trimmed.slice(colonAt + 2)) : trimmed
   return withoutProviderColon.toLowerCase()
 }
 

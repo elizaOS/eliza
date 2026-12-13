@@ -1,6 +1,6 @@
 // spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request"; spec/elizaCloud/index.md, "The model request and readiness lookup use the same configured identity"; spec/elizaCloud/index.md, "Only a loaded nonempty catalog establishes a missing model"; spec/elizaCloud/index.md, "Story: Read account state and use Cloud under my current connection"; spec/elizaCloud/index.md, "Credential authority binds the exact owner and service origin"; spec/elizaCloud/index.md, "CLOUD_ACCOUNT_STATUS shows my Cloud funding and model availability"; spec/elizaCloud/index.md, "Whether Cloud is connected is offered to anyone in the general context"; spec/elizaCloud/index.md, "Funding links are scoped to the current account and approved destination"; spec/elizaCloud/index.md, "An Eliza Cloud API key leaves only to Cloud authorization and credential fingerprinting"; spec/elizaCloud/index.md, "The Eliza Cloud service tracks connection state under eliza_cloud"
 import { assert, describe, it } from "@effect/vitest"
-import { AgentRuntime, ModelType, serviceOf, stringToUuid, type Memory, type ServiceTypeName, type UUID } from "@elizaos/core"
+import { AgentRuntime, ModelType, serviceOf, stringToUuid, type IAgentRuntime, type Memory, type ServiceTypeName, type UUID } from "@elizaos/core"
 import {
   accountStatus,
   accountStatusAction,
@@ -20,6 +20,7 @@ import {
   resolveCloudFundingUrl,
   resolveEffectiveCloudModels,
 } from "../src/index.vibe"
+import { normalizeCloudModelIdentifier, readCloudTextSetting } from "../src/catalog.vibe"
 
 module node {
   import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
@@ -401,4 +402,21 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
       })
     }),
   )
+  it('reads a blank-rendering Cloud model setting as unset (spec/elizaCloud/index.md, "The model request and readiness lookup use the same configured identity")', () => {
+    // A model setting of only blank-rendering characters names no model:
+    // it reads as unset so the default applies, a blank catalog id
+    // normalizes to no identifier, and no blank alias is expanded.
+    for (const blank of ["\u200b", "\u2800", "\u0085", "\u0007", "\uFFF9", "\u{13430}"]) {
+      const runtime = { getSetting: () => blank } as unknown as IAgentRuntime
+      assert.strictEqual(readCloudTextSetting(runtime, "ELIZAOS_CLOUD_SMALL_MODEL"), "")
+      assert.strictEqual(normalizeCloudModelIdentifier(blank), "")
+    }
+    assert.deepStrictEqual(
+      expandCatalogAliases(["\u200b", "openai/gpt-4.1-mini"]),
+      ["openai/gpt-4.1-mini", "gpt-4.1-mini"],
+    )
+    const visible = { getSetting: () => " gpt-4.1-mini " } as unknown as IAgentRuntime
+    assert.strictEqual(readCloudTextSetting(visible, "ELIZAOS_CLOUD_SMALL_MODEL"), "gpt-4.1-mini")
+  })
+
 })
