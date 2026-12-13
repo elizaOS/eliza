@@ -1,0 +1,25 @@
+import { assert, it } from "@effect/vitest"
+import { createItem, emptyReminders, restoreItem } from "../src/document.vibe"
+
+it.effect("restoring a reminder stores its fields as a created reminder would", effect () => {
+  const now = Date.UTC(2026, 11, 13, 12, 0)
+  const made = createItem(emptyReminders(now), now, { id: "item-1", title: "Call" })
+  const restored = restoreItem(made.next!, now, {
+    ...made.value, title: " Call Sam ", notes: " bring keys ", dueDate: " 2026-12-20 ",
+    dueMinute: 1500, alertMinutes: 30, recurrence: "daily",
+    subtasks: [{ id: " sub-1 ", title: " Pack ", done: false }],
+  })
+  const undated = restoreItem(restored.next!, now, { ...restored.value, dueDate: "2026-02-30" })
+  try Effect.try(() => {
+    assert.strictEqual(restored.value.title, "Call Sam")
+    assert.strictEqual(restored.value.notes, "bring keys")
+    assert.strictEqual(restored.value.dueDate, "2026-12-20")
+    assert.strictEqual(restored.value.dueMinute, 1439)
+    assert.strictEqual(restored.value.subtasks[0]?.id, "sub-1")
+    assert.strictEqual(restored.value.subtasks[0]?.title, "Pack")
+    assert.strictEqual(undated.value.dueDate, null)
+    assert.strictEqual(undated.value.dueMinute, null)
+    assert.strictEqual(undated.value.alertMinutes, null)
+    assert.strictEqual(undated.value.recurrence, "none")
+  })
+})
