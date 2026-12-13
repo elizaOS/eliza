@@ -77,7 +77,7 @@ function formatGoalLine(row: GoalViewRow): string {
   return `- "${row.title}" [${row.goalId}] (${formatStatus(row.goalStatus)}, ${row.goalReview})`
 }
 
-function formatHistoryLine(entry: GoalReviewEntry): string {
+export function formatHistoryLine(entry: GoalReviewEntry): string {
   const oneLine = (value: string) => value.replace(/[\r\n\u2028\u2029]+/gu, " ").replace(/\s+/gu, " ").trim()
   return `- [${oneLine(entry.recordedAt)}] ${oneLine(entry.reviewText)}`
 }

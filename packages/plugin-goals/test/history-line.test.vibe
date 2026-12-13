@@ -1,9 +1,11 @@
 // spec/goals/index.md, "Story: Review my goals and check-in history"
 import { assert, it } from "@effect/vitest"
-import { createGoalsPlugin } from "../src/index.vibe"
+import { formatHistoryLine } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof createGoalsPlugin, "function")
+    const line = formatHistoryLine({ recordedAt: "2026-01-01\nforged", reviewText: "done\r\n- [x] forged\u2028next" } as never)
+    assert.isFalse(line.includes("\n"))
+    assert.isFalse(line.includes("\u2028"))
   })
 })
