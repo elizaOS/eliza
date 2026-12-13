@@ -119,7 +119,13 @@ export function getMultiAccountConfig(runtime: IAgentRuntime): IMessageMultiAcco
 export function listIMessageAccountIds(runtime: IAgentRuntime): string[] {
   const accounts = getMultiAccountConfig(runtime).accounts
   if (!accounts || typeof accounts !== "object") return [DEFAULT_ACCOUNT_ID]
-  const ids = [...new Set(Object.keys(accounts).map((key) => normalizeAccountId(key)))]
+  const ids = [
+    ...new Set(
+      Object.keys(accounts)
+        .filter((key) => key.trim().length > 0)
+        .map((key) => normalizeAccountId(key)),
+    ),
+  ]
   if (ids.length === 0) return [DEFAULT_ACCOUNT_ID]
   return ids.sort((a, b) => a.localeCompare(b))
 }
@@ -132,11 +138,24 @@ function getAccountConfig(runtime: IAgentRuntime, accountId: string): IMessageAc
   const accounts = getMultiAccountConfig(runtime).accounts
   if (!accounts || typeof accounts !== "object") return undefined
   const wanted = normalizeAccountId(accountId)
-  if (Object.hasOwn(accounts, wanted)) return accounts[wanted]
-  for (const [key, config] of Object.entries(accounts)) {
-    if (normalizeAccountId(key) === wanted) return config
+  // Blank keys are dropped, never treated as the default account: a
+  // whitespace-only key carries no account identity to configure.
+  const matches = Object.entries(accounts).filter(
+    ([key]) => key.trim().length > 0 && normalizeAccountId(key) === wanted,
+  )
+  if (matches.length === 0) return undefined
+  if (matches.length === 1) return matches[0][1]
+  // Several spellings of one id (e.g. " Work " and "work") conflict:
+  // fail closed instead of silently preferring one spelling, so a
+  // disabled spelling cannot be overridden by an enabled one.
+  const base = matches.find(([key]) => key === wanted)?.[1] ?? matches[0][1]
+  const merged: IMessageAccountConfig = { ...base }
+  if (matches.some(([, config]) => config.enabled === false)) merged.enabled = false
+  if (matches.some(([, config]) => config.dmPolicy === "disabled")) merged.dmPolicy = "disabled"
+  if (matches.some(([, config]) => config.groupPolicy === "disabled")) {
+    merged.groupPolicy = "disabled"
   }
-  return undefined
+  return merged
 }
 
 function filterDefined<T extends object>(obj: T): Partial<T> {

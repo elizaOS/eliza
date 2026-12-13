@@ -911,3 +911,38 @@ it.effect(
     })
   },
 )
+
+it.effect(
+  'Conflicting spellings of one account id fail closed, and a blank key is dropped (spec/imessage/index.md, "iMessage direct and group access differ, and passive connectors send no automatic reply")',
+  effect () => {
+    const runtime = {
+      character: {
+        settings: {
+          imessage: {
+            accounts: {
+              " Work ": { enabled: false, dmPolicy: "disabled" },
+              work: { enabled: true, dbPath: "/tmp/work-chat.db" },
+              " ": { enabled: false, dbPath: "/tmp/blank-chat.db", dmPolicy: "disabled" },
+              Personal: { dbPath: "/tmp/personal-chat.db" },
+            },
+          },
+        },
+      },
+      getSetting: () => undefined,
+    } as never
+    try Effect.try(() => {
+      assert.deepStrictEqual(listIMessageAccountIds(runtime), ["personal", "work"])
+      const work = resolveIMessageAccount(runtime, "work")
+      assert.strictEqual(work.enabled, false)
+      assert.strictEqual(work.config.dmPolicy, "disabled")
+      assert.deepStrictEqual(
+        listEnabledIMessageAccounts(runtime).map((account) => account.accountId),
+        ["personal"],
+      )
+      const blank = resolveIMessageAccount(runtime, " ")
+      assert.strictEqual(blank.accountId, "default")
+      assert.strictEqual(blank.dbPath, undefined)
+      assert.strictEqual(blank.config.dmPolicy, undefined)
+    })
+  },
+)
