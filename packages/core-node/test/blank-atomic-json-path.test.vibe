@@ -1,0 +1,13 @@
+// spec/core/atomicWriters.md, "The latest successful rename owns the whole final snapshot"
+import { assert, it } from "@effect/vitest"
+import { visibleText, writeJsonAtomicSyncOrThrow } from "../src/utils/atomic-json.vibe"
+
+it.effect('blank-rendering text reads as unset', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(visibleText("\u200b"), undefined)
+    assert.strictEqual(visibleText("\u1160"), undefined)
+    assert.strictEqual(visibleText("\u0600"), undefined)
+    assert.strictEqual(visibleText(" visible "), "visible")
+    assert.throws(() => writeJsonAtomicSyncOrThrow("\u200b", { ok: true }))
+  })
+})
