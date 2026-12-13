@@ -226,6 +226,23 @@ effect function actionParameterSchemaToJsonSchema(
     jsonSchema.enum = enumValues
   }
 
+  const boundsAgree = (schema.minimum === undefined || Number.isFinite(schema.minimum))
+    && (schema.maximum === undefined || Number.isFinite(schema.maximum))
+    && (schema.minimum === undefined || schema.maximum === undefined || schema.minimum <= schema.maximum)
+    && (schema.minLength === undefined || (Number.isSafeInteger(schema.minLength) && schema.minLength >= 0))
+    && (schema.maxLength === undefined || (Number.isSafeInteger(schema.maxLength) && schema.maxLength >= 0))
+    && (schema.minLength === undefined || schema.maxLength === undefined || schema.minLength <= schema.maxLength)
+  let patternAgrees = true
+  if (schema.pattern !== undefined) {
+    try { new RegExp(schema.pattern) } catch { patternAgrees = false }
+  }
+  if (!boundsAgree || !patternAgrees) {
+    throw new ElizaError(`Action parameter schema at '${path}' states bounds that cannot hold together`, {
+      code: "ACTION_SCHEMA_BOUNDS_INVALID",
+      context: { path },
+    })
+  }
+
   const defaultValue = getSchemaDefault(schema)
   if (defaultValue !== undefined) {
     jsonSchema.default = defaultValue

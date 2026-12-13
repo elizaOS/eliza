@@ -1,0 +1,14 @@
+// spec/core/actionPlanning.md, "Story: Plan and execute tool calls"
+import { assert, it } from "@effect/vitest"
+import { actionToJsonSchemaOrThrow } from "../src/actions/action-schema.vibe"
+
+it.effect("bounds that cannot hold together are refused instead of projected (spec/core/actionPlanning.md, 'Story: Plan and execute tool calls')", () =>
+  effect {
+    const project = (schema: unknown) => { try { actionToJsonSchemaOrThrow({ parameters: [{ name: "value", schema }] } as never); return "ok" } catch { return "refused" } }
+    assert.strictEqual(project({ type: "number", minimum: 1, maximum: 10 }), "ok")
+    assert.strictEqual(project({ type: "number", minimum: 10, maximum: 1 }), "refused")
+    assert.strictEqual(project({ type: "number", minimum: Number.NaN }), "refused")
+    assert.strictEqual(project({ type: "string", minLength: -1 }), "refused")
+    assert.strictEqual(project({ type: "string", minLength: 5, maxLength: 2 }), "refused")
+    assert.strictEqual(project({ type: "string", pattern: "[" }), "refused")
+  })
