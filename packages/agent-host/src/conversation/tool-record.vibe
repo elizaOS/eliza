@@ -304,9 +304,10 @@ function storedRecord(value: unknown): ToolRecord | undefined {
     toolCalls: exchange.toolCalls.map((call) => ({ id: call.id, name: call.name, arguments: recordArgsOf(call.arguments) })),
     toolResults: exchange.toolResults.map((result) => ({ toolCallId: result.toolCallId, name: result.name, content: result.content })),
   }))
+  const keptSteps = read.slice(0, recordedSteps(read.length))
   return {
-    steps: read.slice(0, recordedSteps(read.length)),
-    more: decoded.value.more,
+    steps: keptSteps,
+    more: decoded.value.more + (read.length - keptSteps.length),
     ...(transcript === undefined || transcript.length === 0 ? {} : { transcript }),
   }
 }

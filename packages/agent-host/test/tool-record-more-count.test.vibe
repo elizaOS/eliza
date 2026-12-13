@@ -1,0 +1,12 @@
+// spec/agent/conversation/planning.md, "An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended"
+import { assert, it } from "@effect/vitest"
+import { recordedTurn } from "../src/conversation/tool-record.vibe"
+
+it.effect("steps past the record cap are counted as more calls (spec/agent/conversation/planning.md, 'An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended')", () =>
+  effect {
+    const steps = Array.from({ length: 40 }, () => ({ action: "REPLY", args: [], outcome: "RecordedDone" }))
+    const turn = recordedTurn({ steps, more: 3 }, false, "reply-1")
+    const last = turn.at(-1)
+    assert.strictEqual(typeof last?.content === "string" && /; (\d+) more calls followed/.test(last.content), true)
+    assert.strictEqual(typeof last?.content === "string" && last.content.includes("; 3 more calls"), false)
+  })
