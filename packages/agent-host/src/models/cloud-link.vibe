@@ -112,7 +112,8 @@ export function cloudLinkServices(launch: LaunchDocument, credential: () => Reda
       const target = targetOf(link.origin, request.path)
       if (target === undefined || !pluginCloudPathAllowed(target.pathname)) return Promise.reject(new CloudLinkRequestRefused({ path: request.path, reason: "path" }))
       const change = googleChangeOf(request.method, target.pathname)
-      if (change === undefined && target.pathname.toLowerCase().includes(managedGoogle) && request.method !== "GET") return Promise.reject(new CloudLinkRequestRefused({ path: request.path, reason: "path" }))
+      const decodedPath = target.pathname.split("/").map((segment) => { try { return decodeURIComponent(segment) } catch { return segment } }).join("/").replace(/\/{2,}/g, "/").toLowerCase()
+      if (change === undefined && decodedPath.includes(managedGoogle) && String(request.method).trim().toUpperCase() !== "GET") return Promise.reject(new CloudLinkRequestRefused({ path: request.path, reason: "path" }))
       if (change !== undefined && admitGoogle(change).kind === "refused") return Promise.resolve({ kind: "changes-off", operation: change })
       return runSquashed(Effect.provide(send(link, request, target), FetchHttpClient.layer), { signal: request.signal, message: "The cloud call was aborted" })
     }

@@ -8,4 +8,7 @@ it("an encoded or cased managed Google area still needs its consent, and an unkn
     assert.strictEqual(googleChangeOf("POST", "/api/v1/eliza/google/drive/files/abc/download/"), "read")
     assert.strictEqual(googleChangeOf("POST", "/api/v1/eliza/google/unknown/change"), undefined)
     assert.strictEqual(googleChangeOf("GET", "/api/v1/eliza/google/gmail/list"), "read")
+    assert.strictEqual(googleChangeOf("POST", "/api/v1/eliza/google%2Funknown/change"), undefined)
+    assert.strictEqual(googleChangeOf("POST", "/api/v1/eliza/%67oogle/unknown/change"), undefined)
+    assert.strictEqual(googleChangeOf("POST", "/api//v1/eliza/google/unknown/change"), undefined)
 })
