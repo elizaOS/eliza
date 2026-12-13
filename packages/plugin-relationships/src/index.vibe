@@ -252,6 +252,20 @@ function getService(runtime: IAgentRuntime): RelationshipsService | undefined {
   return runtimeServices.get(runtime)
 }
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 function tenantOf(runtime: IAgentRuntime): string {
   const configured = runtime.getSetting?.("ELIZA_TENANT_ID")
   return typeof configured === "string" && configured.trim() !== "" ? configured.trim() : runtime.agentId
@@ -295,6 +309,7 @@ export const relationshipsAction = defineAction(relationshipsActionInstance, {
       }),
     AddRelationship: (input, tools) =>
       withTenantGraph(tools.runtime, async (service, tenant) => {
+        if (visibleText(input.relation) === undefined) return { refused: "Relationship label must not be blank." }
         try {
           const graph = await service.addRelationship({
             edgeSpace: tenant,
@@ -314,7 +329,7 @@ export const relationshipsAction = defineAction(relationshipsActionInstance, {
     ListRelationships: (input, tools) =>
       withTenantGraph(tools.runtime, async (service, tenant) => {
         const edges = await service.listRelationships(tenant)
-        const filterId = input.entityId.tag === "SomeText" ? input.entityId.given.trim() : ""
+        const filterId = input.entityId.tag === "SomeText" ? visibleText(input.entityId.given) ?? "" : ""
         const filtered = filterId === "" ? edges : edges.filter((e) => e.fromId === filterId || e.toId === filterId)
         const lines = filtered.map((e) => `- ${e.fromId} -[${e.relation}]-> ${e.toId}`)
         return {
