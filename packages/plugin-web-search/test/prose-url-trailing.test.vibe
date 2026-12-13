@@ -1,0 +1,9 @@
+// spec/webSearch/index.md, "A citation needs a usable web destination and a heading"
+import { assert, it } from "@effect/vitest"
+import { webSearchSourceUrls } from "../src/edge.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(webSearchSourceUrls("see https://example.com/a!"), ["https://example.com/a"])
+  })
+})
