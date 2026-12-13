@@ -86,9 +86,9 @@ function stripThinkingAndMarkup(input: string): string {
   text = stripUnclosedTagSuffix(text, NON_SPEECH_TAGS)
   text = stripSelfClosingTags(text, NON_SPEECH_TAGS)
   text = text.replace(INCOMPLETE_NON_SPEECH_TAG, " ")
-  text = text.replace(/```[\s\S]*?```/g, " ")
+  text = text.replace(/(```|~~~)[\s\S]*?\1/g, " ")
 
-  text = text.replace(/```[\s\S]*$/, " ")
+  text = text.replace(/(?:```|~~~)[\s\S]*$/, " ")
   text = text.replace(/`([^`]+)`/g, "$1")
   text = text.replace(/!\[([^[\]]*)\]\((?:[^()]|\([^()]*\))+\)/g, (_match, alt: string) => ` ${alt} `)
   text = text.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
