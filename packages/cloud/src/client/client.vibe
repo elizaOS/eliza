@@ -212,7 +212,12 @@ async function chunkOf(data: Array<number>): Promise<ChatChunk> {
   if (typeof parsed === "object" && parsed !== null && "error" in parsed) throw unreadable(parsed)
   const read = Schema.decodeUnknownExit(chatChunkSchema)(parsed)
   if (read._tag === "Failure") throw unreadable(read.cause)
-  return read.value
+  const chunk = read.value
+  if (chunk.id.trim() === "" || chunk.model.trim() === "" || chunk.choices.length === 0
+    || chunk.choices.some((choice) => (choice.delta.role !== undefined && choice.delta.role.trim() === "")
+      || (choice.finish_reason !== undefined && choice.finish_reason !== null && choice.finish_reason.trim() === "")))
+    throw unreadable("chat chunk identity")
+  return chunk
 }
 
 async function* chunksOf(call: () => Promise<TransportAnswer>, signal: AbortSignal | undefined): AsyncGenerator<ChatChunk, void, undefined> {

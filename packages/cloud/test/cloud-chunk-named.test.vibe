@@ -1,0 +1,14 @@
+// spec/cloud/services/inference.md, "Story: Stream a reply in the shape clients read"
+import { assert, it } from "@effect/vitest"
+import { createCloudClient, type ChatChunk } from "../src/client/client.vibe"
+
+it.effect("a chat chunk naming no reply, model, or choice is refused (spec/cloud/services/inference.md, 'Story: Stream a reply in the shape clients read')", () =>
+  effect {
+    const clientOf = (body: unknown) => createCloudClient({ baseUrl: "https://api.example.com", credential: () => undefined, fetch: (async () => new Response(`data: ${JSON.stringify(body)}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } })) as never })
+    const drain = async (body: unknown) => { const items: ChatChunk[] = []; for await (const item of await clientOf(body).chatCompletionStream({} as never)) items.push(item); return items.length }
+    const outcome = (body: unknown) => drain(body).then(() => "read", () => "refused")
+    const chunk = { id: "chat-1", object: "chat.completion.chunk", created: 1, model: "m1", choices: [{ index: 0, delta: { content: "Hi" }, finish_reason: "stop" }] }
+    assert.strictEqual(try promise(() => outcome(chunk)), "read")
+    assert.strictEqual(try promise(() => outcome({ ...chunk, id: " " })), "refused")
+    assert.strictEqual(try promise(() => outcome({ ...chunk, choices: [] })), "refused")
+  })
