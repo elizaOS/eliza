@@ -1,0 +1,17 @@
+// spec/nativeNotifications/index.md, "Story: View and act on permitted notifications while the screen is current"
+import { assert, it } from "@effect/vitest"
+import { listMirroredNotifications, projectNoticePreview } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  const row = { id: "n1", revision: "r1", source: "external", appLabel: "BankApp", title: "Balance", text: "secret", at: 1, clearable: true, canOpen: true }
+  const redacted = projectNoticePreview(row as never, { liveHandle: true, sameUser: true, signerMatches: true, ownPostingUid: false, secretNotice: true } as never, true)
+  const device = {
+    mirrorStatus: async () => ({ enabled: true, accessGranted: true, connected: true, paused: false, apps: [] }),
+    list: async () => ({ items: [{ ...row, source: " Own " }], scope: "owner" }),
+  } as never
+  const listed = try listMirroredNotifications({ unlocked: true, foreground: true }, device)
+  try Effect.try(() => {
+    assert.deepStrictEqual([redacted.appLabel, redacted.title, redacted.text, redacted.redacted], ["", "", "", true])
+    assert.strictEqual(listed.items[0]?.title, "Balance")
+  })
+})

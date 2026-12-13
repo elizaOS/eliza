@@ -46,14 +46,14 @@ function defaultRowAccess(row: NoticeRow): NoticeRowAccess {
 
 function appAllowsPreview(status: MirrorStatus, row: NoticeRow, previewsEnabled: boolean): boolean {
   if (!previewsEnabled) return false
-  if (row.source === "own") return true
+  if (typeof row.source === "string" && row.source.trim().toLowerCase() === "own") return true
   const matched = status.apps.filter((app) => app.label === row.appLabel)
   return matched.length > 0 && matched.every((app) => app.available && app.preview)
 }
 
 export function projectNoticePreview(row: NoticeRow, access: NoticeRowAccess, previewsEnabled: boolean): NoticeRow {
   if (mayExposeNoticePreview(access, previewsEnabled)) return row
-  return { ...row, title: "", text: "", redacted: true }
+  return { ...row, appLabel: "", title: "", text: "", redacted: true }
 }
 
 export effect function listMirroredNotifications(
