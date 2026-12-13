@@ -1,0 +1,15 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"
+import { assert, it } from "@effect/vitest"
+import { remindersClient } from "../src/bridges/reminders.vibe"
+
+it.effect("a reminder whose target names another reminder is refused (spec/os/android/reminderAlarms.md, 'Story: Get my reminder at its time, even after a reboot')", () =>
+  effect {
+    const row = { id: "rem-1", title: "Pills", body: "", occurrenceId: "occ-1", target: { sourceId: "src", sourceRevision: "r1", reminderId: "rem-1", occurrenceId: "occ-1", revision: "r1" }, createdAt: 1, at: 1800000000000, dueAt: 1800000000000, status: "scheduled", mode: "inexact", history: [] }
+    const clientOf = (reminders: unknown) => remindersClient({ name: "TestReminders", plugin: { listReminders: async () => ({ reminders, notificationsEnabled: true }) } as never })
+    const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+    const ok = try promise(() => clientOf([row]).list())
+    assert.strictEqual(ok.reminders.length, 1)
+    const other = try promise(() => failureOf(clientOf([{ ...row, target: { ...row.target, reminderId: "other" } }]).list()))
+    const blank = try promise(() => failureOf(clientOf([{ ...row, title: " " }]).list()))
+    assert.deepStrictEqual([other, blank], ["MalformedReply", "MalformedReply"])
+  })

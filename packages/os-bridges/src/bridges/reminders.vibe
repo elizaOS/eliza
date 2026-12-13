@@ -76,7 +76,10 @@ const Row = Schema.Union([
     history: Schema.mutable(Schema.Array(Schema.Struct({ occurrenceId: Schema.String, dueAt: Instant, completedAt: Instant, skippedDates: Schema.Int }))),
   }),
 ])
-schema Listing { reminders: Row[]; notificationsEnabled: boolean }
+const Listing = Schema.Struct({ reminders: Schema.Array(Row), notificationsEnabled: Schema.Boolean }).check(Schema.makeFilter((listing) =>
+  listing.reminders.every((row) => row.id.trim() !== "" && row.title.trim() !== "" && row.occurrenceId.trim() !== ""
+    && row.target.reminderId === row.id && row.target.occurrenceId === row.occurrenceId
+    && row.target.sourceId.trim() !== "" && row.target.sourceRevision.trim() !== "" && row.target.revision.trim() !== "")))
 schema Refusal { id: string; status: "failed" | "past" | "permission-denied" | "storage-full"; mode: "inexact"; message: string }
 const Scheduled = Schema.Union([
   Refusal,
