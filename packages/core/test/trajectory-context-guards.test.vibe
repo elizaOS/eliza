@@ -176,11 +176,82 @@ module memoScenarios {
         })
       })
 
+      const throwingManager = {} as Record<string, unknown>
+      Object.defineProperty(throwingManager, "run", {
+        enumerable: true,
+        get() {
+          throw new Error("corrupt-manager-getter")
+        },
+      })
+      throwingManager.active = () => undefined
+
+      setTrajectoryContextManager(throwingManager as unknown as ITrajectoryContextManager)
+      const keptAfterThrowingGetter = getTrajectoryContextManager() === original
+
+      const ambientSlot = Symbol.for("elizaos.trajectoryContextManager")
+      const globalRecord = globalThis as Record<PropertyKey, unknown>
+      globalRecord[ambientSlot] = throwingManager
+      const recoveredFromCorruptSlot = getTrajectoryContextManager()
+      const recoveredValid = typeof recoveredFromCorruptSlot.run === "function"
+        && typeof recoveredFromCorruptSlot.active === "function"
+        && recoveredFromCorruptSlot !== (throwingManager as unknown)
+
+      const revokedMemo = Proxy.revocable(new Map<string, Promise<unknown>>(), {})
+      revokedMemo.revoke()
+      const observedRevokedMemo = await settleOutcome(async () => {
+        const revokedContext = {
+          runId: "run-revoked-memo",
+          turnMemo: revokedMemo.proxy,
+        } satisfies TrajectoryContext
+
+        return await runWithTrajectoryContext(revokedContext, async () => {
+          invalidateTurnMemo("revoked-key")
+          invalidateTurnMemoPrefix("revoked-")
+          return await memoizeTurnWork("k-revoked", () =>
+            Promise.resolve(`safe:${revokedContext.runId}`),
+          )
+        })
+      })
+
+      const spoofedMemo = {
+        [Symbol.toStringTag]: "Map",
+        get() {
+          throw new Error("spoofed-map-get")
+        },
+        set() {
+          return this
+        },
+        delete() {
+          return false
+        },
+        keys() {
+          return [][Symbol.iterator]()
+        },
+      }
+      const observedSpoofedMemo = await settleOutcome(async () => {
+        const spoofedContext = {
+          runId: "run-spoofed-memo",
+          turnMemo: spoofedMemo as unknown as Map<string, Promise<unknown>>,
+        } satisfies TrajectoryContext
+
+        return await runWithTrajectoryContext(spoofedContext, async () => {
+          invalidateTurnMemo("spoofed-key")
+          invalidateTurnMemoPrefix("spoofed-")
+          return await memoizeTurnWork("k-spoofed", () =>
+            Promise.resolve(`safe:${spoofedContext.runId}`),
+          )
+        })
+      })
+
       return {
         keptAfterNull,
         keptAfterPartial,
         keptAfterPrimitive,
+        keptAfterThrowingGetter,
+        recoveredValid,
         observed,
+        observedRevokedMemo,
+        observedSpoofedMemo,
       }
     } finally {
       setTrajectoryContextManager(original)
@@ -240,10 +311,22 @@ it.effect(
       keptAfterNull: true,
       keptAfterPartial: true,
       keptAfterPrimitive: true,
+      keptAfterThrowingGetter: true,
+      recoveredValid: true,
       observed: {
         syncThrew: false,
         rejected: false,
         value: "safe:run-corrupt-memo",
+      },
+      observedRevokedMemo: {
+        syncThrew: false,
+        rejected: false,
+        value: "safe:run-revoked-memo",
+      },
+      observedSpoofedMemo: {
+        syncThrew: false,
+        rejected: false,
+        value: "safe:run-spoofed-memo",
       },
     })
   },

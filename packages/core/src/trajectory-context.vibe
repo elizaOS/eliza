@@ -63,16 +63,25 @@ function createTrajectoryContextManager(): ITrajectoryContextManager {
   return new AsyncContextManager<TrajectoryContext | undefined>()
 }
 
-function isTrajectoryContextManager(
-  value: unknown,
-): value is ITrajectoryContextManager {
-  return (
-    typeof value === "object"
-    && value !== null
-    && typeof (value as Partial<ITrajectoryContextManager>).run === "function"
-    && typeof (value as Partial<ITrajectoryContextManager>).active === "function"
-  )
+module guards {
+  import type { ITrajectoryContextManager } from "./trajectory-context.vibe"
+
+  /** @throws {never} */
+  export function isTrajectoryContextManager(
+    value: unknown,
+  ): value is ITrajectoryContextManager {
+    if (typeof value !== "object" || value === null) return false
+    try {
+      return (
+        typeof (value as Partial<ITrajectoryContextManager>).run === "function"
+        && typeof (value as Partial<ITrajectoryContextManager>).active === "function"
+      )
+    } catch {
+      return false
+    }
+  }
 }
+import { isTrajectoryContextManager } from guards
 
 export function setTrajectoryContextManager(
   manager: ITrajectoryContextManager,
@@ -106,25 +115,32 @@ export function getTrajectoryContext(): TrajectoryContext | undefined {
 module edge {
   import { getTrajectoryContext } from "./trajectory-context.vibe"
 
+  /** @throws {never} */
   function isTurnMemoMap(
     value: unknown,
   ): value is Map<string, Promise<unknown>> {
-    if (value instanceof Map) return true
-    return (
-      typeof value === "object"
-      && value !== null
-      && Object.prototype.toString.call(value) === "[object Map]"
-      && typeof (value as Map<string, Promise<unknown>>).get === "function"
-      && typeof (value as Map<string, Promise<unknown>>).set === "function"
-      && typeof (value as Map<string, Promise<unknown>>).delete === "function"
-      && typeof (value as Map<string, Promise<unknown>>).keys === "function"
-    )
+    if (typeof value !== "object" || value === null) return false
+    try {
+      Map.prototype.has.call(value, "")
+      return (
+        typeof (value as Map<string, Promise<unknown>>).get === "function"
+        && typeof (value as Map<string, Promise<unknown>>).set === "function"
+        && typeof (value as Map<string, Promise<unknown>>).delete === "function"
+        && typeof (value as Map<string, Promise<unknown>>).keys === "function"
+      )
+    } catch {
+      return false
+    }
   }
 
   /** @throws {never} */
   export function getActiveTurnMemo(): Map<string, Promise<unknown>> | undefined {
-    const memo = getTrajectoryContext()?.turnMemo
-    return isTurnMemoMap(memo) ? memo : undefined
+    try {
+      const memo = getTrajectoryContext()?.turnMemo
+      return isTurnMemoMap(memo) ? memo : undefined
+    } catch {
+      return undefined
+    }
   }
 
   /** @throws {never} */
