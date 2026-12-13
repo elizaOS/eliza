@@ -1,0 +1,10 @@
+// spec/os/image/signing.md, "The release record binds the target files, the signed outputs and the certificates by digest and carries no key material"
+import { assert, it } from "@effect/vitest"
+import { apkRecordProblem } from "../src/image/signing-record.vibe"
+
+it("a repeated, traversing or versionless apk row is refused and plain rows are bound (spec/os/image/signing.md, 'The release record binds the target files, the signed outputs and the certificates by digest and carries no key material')", () => {
+    assert.strictEqual(apkRecordProblem([{ file: "app.apk", versionCode: 2 }]), undefined)
+    assert.isTrue(apkRecordProblem([{ file: "app.apk", versionCode: 2 }, { file: "app.apk", versionCode: 3 }]) !== undefined)
+    assert.isTrue(apkRecordProblem([{ file: "../app.apk", versionCode: 2 }]) !== undefined)
+    assert.isTrue(apkRecordProblem([{ file: "app.apk", versionCode: 0 }]) !== undefined)
+})
