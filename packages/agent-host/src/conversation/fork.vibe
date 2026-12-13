@@ -57,13 +57,20 @@ module node {
   const failure = (status: number, error: string) => ({ status, body: { error } })
 
   export async function placedMessages(adapter: IDatabaseAdapter, ownerId: UUID, record: ConversationRecord): Promise<Placed[]> {
+    const seen = new Set<string>()
+    const atOf = (memory: StoredMessage) =>
+      memory.createdAt !== undefined && Number.isSafeInteger(memory.createdAt) && memory.createdAt >= 0 ? memory.createdAt : 0
     const stored = (await adapter.getMemories({ roomId: record.roomId, tableName: "messages" }))
-      .flatMap((memory) => memory.id === undefined ? [] : [memory as StoredMessage])
-      .sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      .flatMap((memory) => {
+        if (memory.id === undefined || seen.has(memory.id)) return []
+        seen.add(memory.id)
+        return [memory as StoredMessage]
+      })
+      .sort((a, b) => atOf(a) - atOf(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     return Promise.all(stored.map(async (memory, index): Promise<Placed> => ({
       memory,
       message: {
-        id: index + 1, conversationId: sourceId, at: memory.createdAt ?? 0,
+        id: index + 1, conversationId: sourceId, at: atOf(memory),
         author: memory.entityId === ownerId ? "User" : "Agent", body: bodyOf(await storedText(adapter, memory)), origin: { tag: "Original" },
       },
     })))

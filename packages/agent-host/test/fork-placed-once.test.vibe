@@ -1,0 +1,11 @@
+// spec/agent/conversation/conversations.md, "A fork copies every message before the chosen one, and only those, before it is listed"
+import { assert, it } from "@effect/vitest"
+import { placedMessages } from "../src/conversation/fork.vibe"
+
+it("a repeated stored message is placed once and an unreadable time reads as the start (spec/agent/conversation/conversations.md, 'A fork copies every message before the chosen one, and only those, before it is listed')", async () => {
+    const row = (id: string, createdAt: number) => ({ id, roomId: "room-1", entityId: "owner-1", createdAt, content: { text: id } })
+    const adapter = { getMemories: async () => [row("m2", 2000), row("m1", Number.NaN), row("m2", 2000)] }
+    const placed = await placedMessages(adapter as never, "owner-1" as never, { roomId: "room-1" } as never)
+    assert.deepStrictEqual(placed.map((entry) => entry.memory.id), ["m1", "m2"])
+    assert.deepStrictEqual(placed.map((entry) => entry.message.at), [0, 2000])
+})
