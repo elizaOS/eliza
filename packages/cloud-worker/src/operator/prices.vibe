@@ -16,15 +16,26 @@ effect function offered(): InferenceSettings!Refused!Deployment {
   return inference
 }
 
+export function flagValue(values: ReadonlyArray<string>): string | undefined {
+  if (values.length !== 1) return undefined
+  const value = values[0]?.trim() ?? ""
+  return value === "" || /[\p{Cc}\p{Cf}]/u.test(value) ? undefined : value
+}
+
+export function per1KValue(text: string): number | undefined {
+  return /^(0|[1-9]\d{0,14})$/.test(text) ? Number(text) : undefined
+}
+
 effect function needed(flags: OperatorFlags, name: string): string!PriceFlagsInvalid {
-  const value = flags.values(name)[0]
-  if (value === undefined) throw new PriceFlagsInvalid({ problem: `--${name} is required` })
+  const value = flagValue(flags.values(name))
+  if (value === undefined) throw new PriceFlagsInvalid({ problem: `--${name} is required once and must name a value` })
   return value
 }
 
 effect function per1K(name: string, text: string): number!PriceFlagsInvalid {
-  if (!/^\d{1,15}$/.test(text)) throw new PriceFlagsInvalid({ problem: `--${name} must be a whole number of µUSD per 1,000 tokens` })
-  return Number(text)
+  const value = per1KValue(text)
+  if (value === undefined) throw new PriceFlagsInvalid({ problem: `--${name} must be a whole number of µUSD per 1,000 tokens` })
+  return value
 }
 
 effect function neededPer1K(flags: OperatorFlags, name: string): number!PriceFlagsInvalid {
@@ -32,7 +43,9 @@ effect function neededPer1K(flags: OperatorFlags, name: string): number!PriceFla
 }
 
 effect function setFromFlags(tx: Tx, flags: OperatorFlags) {
-  const cached = flags.values("cached-input-per-1k")[0]
+  const cachedValues = flags.values("cached-input-per-1k")
+  const cached = cachedValues.length === 0 ? undefined : flagValue(cachedValues)
+  if (cachedValues.length > 0 && cached === undefined) throw new PriceFlagsInvalid({ problem: "--cached-input-per-1k is required once and must name a value" })
   const cachedInputPer1K = cached === undefined ? undefined : try per1K("cached-input-per-1k", cached)
   const row = try setModelPrice(tx, try offered(), {
     modelId: try needed(flags, "model"),
