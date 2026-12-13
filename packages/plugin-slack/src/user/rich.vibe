@@ -73,7 +73,7 @@ const slackShrugSuffix = "\u00af\\_(\u30c4)_/\u00af"
 
 export function formatSlackShrugText(text: string): string {
   const plain = text.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim()
-  return plain === "" ? slackShrugSuffix : `${plain} ${slackShrugSuffix}`
+  return plain === "" ? slackShrugSuffix : `${text.trim()} ${slackShrugSuffix}`
 }
 
 export const slackBuiltinCommands: readonly SlackCommandCatalogEntry[] = [

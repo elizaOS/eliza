@@ -6,5 +6,7 @@ it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(formatSlackShrugText("  ").startsWith(" "), false)
     assert.strictEqual(formatSlackShrugText("ok").startsWith("ok "), true)
+    assert.strictEqual(formatSlackShrugText("Build \u{1F469}\u200D\u{1F4BB}").startsWith("Build \u{1F469}\u200D\u{1F4BB} "), true)
+    assert.strictEqual(formatSlackShrugText("\u200b"), formatSlackShrugText(""))
   })
 })
