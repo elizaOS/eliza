@@ -249,7 +249,9 @@ function browserOverlayModules(descriptor: BrowserOverlayDescriptor): BrowserOve
 }
 
 export function renderBrowserOverlay(descriptor: BrowserOverlayDescriptor): Readonly<Record<string, string>> {
-  const overlay = renderOverlay(descriptorOf(descriptor).spec)
+  const { spec } = descriptorOf(descriptor)
+  if (!spec.namesValid) throw new BrowserOverlayRefused({ reason: "InvalidDescriptor", detail: OVERLAY_DETAIL.InvalidDescriptor })
+  const overlay = renderOverlay(spec)
   const location = overlay.partition === "SystemPartition" ? "" : "    product_specific: true,\n"
   const list = (values: readonly string[]) => `[${values.map((value) => JSON.stringify(value)).join(", ")}]`
   const imports = overlay.modules.map((module) =>

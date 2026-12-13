@@ -1,0 +1,22 @@
+// spec/os/browser.md, "Story: Stage a pinned browser overlay"
+import { assert, it } from "@effect/vitest"
+import { renderBrowserOverlay } from "../src/browser/chromium.vibe"
+
+it.effect("a browser overlay renders only from a descriptor that stands (spec/os/browser.md, 'Story: Stage a pinned browser overlay')", effect () => {
+  const pin = { packageName: "ai.elizaos.chromium", sha256: "a".repeat(64), signerSha256: "b".repeat(64) }
+  let refused = false
+  try {
+    renderBrowserOverlay({
+      vendor: "vendor/eliza",
+      modulePrefix: 'Evil"\nandroid_app_import { name: "x',
+      partition: "product",
+      browser: pin,
+      webview: null,
+    })
+  } catch {
+    refused = true
+  }
+  assert.isTrue(refused)
+  const rendered = renderBrowserOverlay({ vendor: "vendor/eliza", modulePrefix: "Eliza", partition: "product", browser: pin, webview: null })
+  assert.include(rendered["Android.bp"] ?? "", "ElizaOwnedChromium")
+})
