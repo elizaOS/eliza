@@ -1,0 +1,12 @@
+// spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"
+import { assert, it } from "@effect/vitest"
+import { readCloudError } from "../src/client/errors.vibe"
+
+it.effect("a padded upper-case refusal still names its code (spec/cloud/client.md, 'Story: Tell an account that needs attention from a failing service')", () =>
+  effect {
+    const answer = (body: unknown) => ({ status: 429, headers: { get: () => null }, text: async () => JSON.stringify(body) })
+    const read = (body: unknown) => promise(() => readCloudError(answer(body) as never, 1000))
+    const plain = try read({ error: "rate_limited" })
+    const shouted = try read({ error: " Rate_Limited " })
+    assert.deepStrictEqual(shouted.failure, plain.failure)
+  })
