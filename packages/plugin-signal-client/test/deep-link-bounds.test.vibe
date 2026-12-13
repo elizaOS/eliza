@@ -1,0 +1,13 @@
+// spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"
+import { assert, it } from "@effect/vitest"
+import { signalChatDeepLink, signalProposalDeepLink } from "../src/client.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(signalProposalDeepLink(7), "/signal/proposals/7")
+    assert.strictEqual(signalProposalDeepLink(1.5), "/signal/proposals")
+    assert.strictEqual(signalProposalDeepLink(-1), "/signal/proposals")
+    assert.strictEqual(signalChatDeepLink(" aci:c1 "), "/signal/chats/aci%3Ac1")
+    assert.strictEqual(signalChatDeepLink("\u200b"), "/signal/chats")
+  })
+})
