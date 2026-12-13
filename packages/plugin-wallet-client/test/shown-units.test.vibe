@@ -1,0 +1,19 @@
+// spec/wallet/index.md, "A chain amount compares exactly at every digit"
+import { assert, describe, it } from "@effect/vitest"
+import { atomicOf, shownUnits } from "../src/units.vibe"
+
+describe("shownUnits", () => {
+  it("writes the whole part without leading zeros", () => {
+    assert.strictEqual(shownUnits("0001500000", 6), "1.5")
+    assert.strictEqual(shownUnits("0000000", 6), "0")
+    assert.strictEqual(shownUnits("0001000000", 6), "1")
+    assert.strictEqual(shownUnits("-000500000", 6), "-0.5")
+  })
+
+  it("keeps canonical amounts and the round trip exact", () => {
+    assert.strictEqual(shownUnits("1500000", 6), "1.5")
+    assert.strictEqual(shownUnits("500000", 6), "0.5")
+    assert.strictEqual(shownUnits("0", 6), "0")
+    assert.strictEqual(atomicOf(shownUnits("0001500000", 6), 6), "1500000")
+  })
+})
