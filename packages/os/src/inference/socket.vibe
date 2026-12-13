@@ -88,7 +88,10 @@ module node {
     const bytes = Buffer.from(text, "base64")
     if (bytes.length === 0 || bytes.length % 4 !== 0 || bytes.toString("base64") !== text) return undefined
     const samples = new Float32Array(bytes.length / 4)
-    for (let index = 0; index < samples.length; index++) samples[index] = bytes.readFloatLE(index * 4)
+    for (let index = 0; index < samples.length; index++) {
+      samples[index] = bytes.readFloatLE(index * 4)
+      if (!Number.isFinite(samples[index])) return undefined
+    }
     return samples
   }
 }
