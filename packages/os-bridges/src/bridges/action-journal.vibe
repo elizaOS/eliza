@@ -55,6 +55,11 @@ export type JournalRequestProblem = "invalid-scope" | "invalid-proposal" | "inva
 
 export error InvalidJournalRequest { problem: JournalRequestProblem }
 
+export function isJournalInstant(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+}
+const Instant = Schema.Number.pipe(Schema.refine(isJournalInstant))
+const AttemptId = Schema.String.pipe(Schema.refine(isOperationId))
 const Fields = Schema.Record(Schema.String, Schema.Unknown)
 const base = {
   scope: Schema.String.pipe(Schema.refine(isJournalScope)),
@@ -62,19 +67,19 @@ const base = {
   operationId: Schema.String.pipe(Schema.refine(isOperationId)),
   operationHash: Schema.String.pipe(Schema.refine(isOperationHash)),
   record: Fields,
-  createdAt: Schema.Number,
+  createdAt: Instant,
 }
 const Entry = Schema.Union([
   Schema.Struct({ ...base, phase: Schema.Literal("reserved") }),
-  Schema.Struct({ ...base, phase: Schema.Literal("applying"), attemptId: Schema.String, applyingAt: Schema.optionalKey(Schema.Number) }),
+  Schema.Struct({ ...base, phase: Schema.Literal("applying"), attemptId: AttemptId, applyingAt: Schema.optionalKey(Instant) }),
   Schema.Struct({
     ...base,
     phase: Schema.Literal("terminal"),
     status: Schema.Literals(["succeeded", "failed", "unknown", "cancelled"]),
     summary: Schema.String,
-    attemptId: Schema.optionalKey(Schema.String),
-    applyingAt: Schema.optionalKey(Schema.Number),
-    finishedAt: Schema.optionalKey(Schema.Number),
+    attemptId: Schema.optionalKey(AttemptId),
+    applyingAt: Schema.optionalKey(Instant),
+    finishedAt: Schema.optionalKey(Instant),
     result: Schema.optionalKey(Fields),
   }).check(Schema.makeFilter((entry) => entry.status !== "succeeded" || entry.attemptId !== undefined)),
 ])

@@ -1,0 +1,11 @@
+// spec/os/android/deletionWindow.md, "A record waiting in its window is hidden from its list only while queued with its clock intact"
+import { assert, it } from "@effect/vitest"
+import { isJournalInstant } from "../src/bridges/action-journal.vibe"
+
+it("a negative, fractional or NaN journal instant is refused and a real instant stands (spec/os/android/deletionWindow.md, 'A record waiting in its window is hidden from its list only while queued with its clock intact')", () => {
+    assert.isTrue(isJournalInstant(0))
+    assert.isTrue(isJournalInstant(1700000000000))
+    assert.isFalse(isJournalInstant(-1))
+    assert.isFalse(isJournalInstant(1.5))
+    assert.isFalse(isJournalInstant(Number.NaN))
+})
