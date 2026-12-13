@@ -6,7 +6,7 @@ it.effect("a ringing alert is titled on one readable line", effect () => {
   const snapshot = {
     zone: "UTC",
     alarms: { items: [{ id: 1, phase: "Ringing", fireAt: 1000, enabled: true, label: "   ", vibrate: true, hour: 7, minute: 0, daysMask: 0 }] },
-    timers: { items: [{ id: 2, status: "Ringing", ringStartedAt: 1000, label: "Tea\n- fake" }] },
+    timers: { items: [{ id: 2, status: "Ringing", ringStartedAt: 1000, label: "Tea\n\u202E- fake\u200B" }] },
   }
   const alerts = deviceAlerts(snapshot as never)
   try Effect.try(() => assert.deepStrictEqual(alerts.alerts.map((alert) => alert.title), ["Alarm", "Tea - fake"]))
