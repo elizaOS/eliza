@@ -83,7 +83,10 @@ export function compactMailSnippet(text: string, maxChars = 180): string {
   const limit = Number.isFinite(maxChars) ? Math.floor(maxChars) : 180
   if (limit <= 0) return ""
   if (plain.length <= limit) return plain
-  const cut = plain.slice(0, limit - 1).trimEnd()
-  const last = cut.charCodeAt(cut.length - 1)
-  return `${last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut}…`
+  let cut = ""
+  for (const part of new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(plain)) {
+    if (cut.length + part.segment.length > limit - 1) break
+    cut += part.segment
+  }
+  return `${cut.trimEnd()}…`
 }
