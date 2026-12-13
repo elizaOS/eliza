@@ -330,6 +330,10 @@ describe('Plugin metadata, auto-enable, strict config, and dimension probe (spec
       EMBEDDING_FALLBACK_MODEL: "\u2800fallback\uFFF9-model",
     })
     assert.strictEqual(getEmbeddingModel(mixedModel), "modelx")
+    // Internal whitespace in a visible value is preserved; only the ends
+    // are trimmed, so a spaced model name is not silently rewritten.
+    const { runtime: spacedModel } = makeRuntime({ EMBEDDING_MODEL: " my model " })
+    assert.strictEqual(getEmbeddingModel(spacedModel), "my model")
     assert.strictEqual(getEmbeddingFallbackModel(mixedModel), "fallback-model")
     const { runtime: blankUrl } = makeRuntime({ EMBEDDING_BASE_URL: "\u200b\u2800" })
     const blankUrlError = await expectRejects(() => handleTextEmbedding(blankUrl, null))
@@ -777,4 +781,3 @@ describe('Confidential inference, bounded fallback, HTTP diagnostics, and cancel
     }
   })
 })
-
