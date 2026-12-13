@@ -170,6 +170,21 @@ export function handleTextEmbedding(
   }, { signal })
 }
 
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 export interface ExtendedImageGenerationParams extends ImageGenerationParams {
   quality?: "standard" | "hd"
   style?: "vivid" | "natural"
@@ -245,7 +260,7 @@ export function parseImageDescriptionResponse(content: string): ImageDescription
   if (!titleLine) {
     return { title: DEFAULT_IMAGE_TITLE, description: trimmed }
   }
-  const titleText = titleLine[1]?.trim() ?? ""
+  const titleText = visibleText(titleLine[1]) ?? ""
   const remainder = trimmed.slice(titleLine[0].length).trim()
   if (remainder.length > 0) {
     const description = remainder.replace(LEADING_DESCRIPTION_LABEL, "").trim()
@@ -264,11 +279,11 @@ export function handleImageDescription(
   const params = typeof input === "string" ? { imageUrl: input } : input
   const signal = "signal" in params ? params.signal : undefined
   return runPromise(effect {
-    if (!params.imageUrl || params.imageUrl.trim().length === 0) {
+    if (visibleText(params.imageUrl) === undefined) {
       throw new OpenAiFailure({ reason: "IMAGE_DESCRIPTION requires a valid image URL.", retryable: false })
     }
     const model = getImageDescriptionModel(runtime)
-    const promptText = params.prompt ?? DEFAULT_IMAGE_DESCRIPTION_PROMPT
+    const promptText = visibleText(params.prompt) ?? DEFAULT_IMAGE_DESCRIPTION_PROMPT
     const baseURL = getImageDescriptionBaseURL(runtime)
     const raw = try openAiJsonPost({
       baseURL,
