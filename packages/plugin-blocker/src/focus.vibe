@@ -46,7 +46,7 @@ export function createNativeFocusBackend(app: AppBlockerPlugin = AppBlocker, web
         try: () => app.getInstalledApps(),
         catch: () => new FocusBackendFailed({ operation: "read", reason: "installed apps are unavailable" }),
       })
-      return listed.apps.map((installed) => installed.packageName)
+      return [...new Set(listed.apps.map((installed) => installed.packageName.trim()).filter((packageName) => packageName !== ""))]
     },
   }
 }

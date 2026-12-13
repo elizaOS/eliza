@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { createNativeFocusBackend } from "../src/focus.vibe"
+
+it.effect("each installed app is listed once under its trimmed id", effect () => {
+  const app = {
+    getInstalledApps: async () => ({ apps: [
+      { packageName: " com.Slack ", displayName: "Slack" },
+      { packageName: "com.Slack", displayName: "Slack" },
+      { packageName: "  ", displayName: "Blank" },
+      { packageName: "com.whatsapp", displayName: "WhatsApp" },
+    ] }),
+  }
+  const backend = createNativeFocusBackend(app as never, {} as never)
+  const installed = try backend.installedApps()
+  try Effect.try(() => assert.deepStrictEqual(installed, ["com.Slack", "com.whatsapp"]))
+})
