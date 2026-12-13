@@ -113,7 +113,8 @@ export effect function ensureAgentVoice(
   if (content.agentVoiced === true) return content
   if (typeof runtime.useModel !== "function") return content
 
-  const key: StyleCacheKey = { agent: String(runtime.agentId), source: String(options.source), hash: hashText(raw) }
+  const prompt = buildVoiceGatePrompt(runtime.character, raw)
+  const key: StyleCacheKey = { agent: String(runtime.agentId), source: String(options.source), hash: `${prompt.length}:${hashText(prompt)}` }
   if (cacheContains(voiceCache, key)) {
     const cached = cachedEntry(voiceCache, key).text
     voiceCache = touchCache(voiceCache, key)
@@ -131,7 +132,6 @@ export effect function ensureAgentVoice(
   }
   const rephrased = map(
     foreign(() => {
-      const prompt = buildVoiceGatePrompt(runtime.character, raw)
       return runWithTrajectoryPurpose(
         "voice-gate-rephrase",
         () => runtime.useModel(ModelType.TEXT_SMALL, { prompt }),

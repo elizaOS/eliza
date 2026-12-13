@@ -1,0 +1,19 @@
+// spec/core/outboundStyle.md, "Story: Reuse scoped rephrasing while retaining original text on failure"
+import { assert, it } from "@effect/vitest"
+import { ensureAgentVoicePromise } from "../src/security/voice-gate.vibe"
+
+it("a voice rewrite is reused only for the character it was rewritten as (spec/core/outboundStyle.md, 'Story: Reuse scoped rephrasing while retaining original text on failure')", async () => {
+    let calls = 0
+    const runtime = {
+      agentId: "agent-304",
+      character: { name: "Erine", bio: ["first bio"], style: { all: [], chat: [] } },
+      getSetting: () => undefined,
+      useModel: async () => `rewritten ${++calls}`,
+      reportError: () => undefined,
+    }
+    const ask = () => ensureAgentVoicePromise(runtime as never, { text: "hello there friend" } as never, { source: "run304-voice" })
+    assert.strictEqual((await ask()).text, "rewritten 1")
+    assert.strictEqual((await ask()).text, "rewritten 1")
+    runtime.character = { name: "Erine", bio: ["a different bio"], style: { all: [], chat: [] } }
+    assert.strictEqual((await ask()).text, "rewritten 2")
+})
