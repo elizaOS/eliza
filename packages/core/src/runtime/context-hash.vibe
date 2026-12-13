@@ -3,7 +3,7 @@ import { failingAs, Foreign, thrown } from "../edge.vibe"
 
 module stable {
   import { sha256Hex } from "./trajectory-provider-attribution.vibe"
-  import { stableJson } from "./stable-json.vibe"
+  import { stableJson, UnstableJsonFault } from "./stable-json.vibe"
 
   export type StableJsonValue =
     | string
@@ -28,29 +28,85 @@ module stable {
   }
 
   /** @throws {TypeError} */
+  export function hashUtf8String(value: string): string {
+    if (typeof value !== "string") {
+      throw new UnstableJsonFault("Expected string value to hash")
+    }
+    return sha256Hex(value)
+  }
+
+  /** @throws {TypeError} */
   export function hashStable(value: unknown): string {
     return sha256Hex(stableJson(value))
   }
 
   /** @throws {TypeError} */
+  function readOwnSegment(
+    value: unknown,
+    index: number,
+  ): {
+    content: string
+    id: string | undefined
+    label: string | undefined
+    metadata: unknown
+    stable: boolean
+  } {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      throw new UnstableJsonFault(`Prompt segment at index ${index} must be an object`)
+    }
+    const record = value as Record<string, unknown>
+    if (!Object.hasOwn(record, "content") || typeof record.content !== "string") {
+      throw new UnstableJsonFault(`Prompt segment at index ${index} must have an own string content`)
+    }
+    const id = Object.hasOwn(record, "id") ? record.id : undefined
+    if (id !== undefined && typeof id !== "string") {
+      throw new UnstableJsonFault(`Prompt segment at index ${index} id must be a string when defined`)
+    }
+    const label = Object.hasOwn(record, "label") ? record.label : undefined
+    if (label !== undefined && typeof label !== "string") {
+      throw new UnstableJsonFault(`Prompt segment at index ${index} label must be a string when defined`)
+    }
+    const stable = Object.hasOwn(record, "stable") ? record.stable : undefined
+    if (stable !== undefined && typeof stable !== "boolean") {
+      throw new UnstableJsonFault(`Prompt segment at index ${index} stable must be a boolean when defined`)
+    }
+    const metadata = Object.hasOwn(record, "metadata") ? record.metadata : undefined
+    return {
+      content: record.content,
+      id,
+      label,
+      metadata,
+      stable: stable === true,
+    }
+  }
+
+  /** @throws {TypeError} */
   export function prefixHashes(segments: readonly HashablePromptSegment[]): PrefixHash[] {
+    if (!Array.isArray(segments)) {
+      throw new UnstableJsonFault("Prompt segments must be an array")
+    }
     let prefixHash = hashStable({ contextPrefix: [] })
-    return segments.map((segment, index) => {
+    const result: PrefixHash[] = []
+    for (let index = 0; index < segments.length; index += 1) {
+      if (!Object.hasOwn(segments, index)) {
+        throw new UnstableJsonFault(`Prompt segment at index ${index} is missing`)
+      }
+      const segment = readOwnSegment(segments[index], index)
       const segmentHash = hashStable({
         content: segment.content,
         id: segment.id,
         label: segment.label,
         metadata: segment.metadata,
-        stable: Boolean(segment.stable),
+        stable: segment.stable,
       })
       prefixHash = hashStable({ previousPrefixHash: prefixHash, segmentHash })
-      return { index, hash: prefixHash, segmentHash }
-    })
+      result.push({ index, hash: prefixHash, segmentHash })
+    }
+    return result
   }
 }
-import { hashStable, prefixHashes, type HashablePromptSegment, type PrefixHash } from stable
+import { hashStable, hashUtf8String, prefixHashes, type HashablePromptSegment, type PrefixHash } from stable
 import { stableJson, UnstableJsonFault } from "./stable-json.vibe"
-import { sha256Hex } from "./trajectory-provider-attribution.vibe"
 
 export error UnstableJson { message: string }
 
@@ -58,11 +114,11 @@ function serializationFailure(cause: unknown): UnstableJson | Foreign {
   return cause instanceof UnstableJsonFault ? new UnstableJson({ message: cause.message }) : new Foreign({ cause })
 }
 
-effect function hashString(value: string): string!! {
-  return sha256Hex(value)
+effect function hashString(value: string): string!(UnstableJson | Foreign) {
+  return try Effect.try({ try: () => hashUtf8String(value), catch: serializationFailure })
 }
 
-export const hashStringOrThrow = thrown(hashString)
+export const hashStringOrThrow = thrown(failingAs(TypeError, hashString))
 
 effect function stableJsonStringify(value: unknown): string!(UnstableJson | Foreign) {
   return try Effect.try({ try: () => stableJson(value), catch: serializationFailure })

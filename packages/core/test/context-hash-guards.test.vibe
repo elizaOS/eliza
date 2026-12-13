@@ -1,0 +1,160 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import {
+  computePrefixHashesOrThrow,
+  hashStringOrThrow,
+} from "../src/runtime/context-hash.vibe"
+
+module contextHashMocks {
+  /** @throws {never} */
+  export function makeSparseSegments(): unknown[] {
+    const arr = new Array<unknown>(3)
+    arr[0] = { content: "alpha" }
+    arr[2] = { content: "gamma" }
+    return arr
+  }
+
+  /** @throws {never} */
+  export function makeCustomMapObject(): unknown {
+    return {
+      map: () => [{ index: 0, hash: "forged", segmentHash: "forged" }],
+    }
+  }
+
+  /** @throws {never} */
+  export function makeInheritedSegment(
+    proto: Record<string, unknown>,
+    own: Record<string, unknown> = {},
+  ): unknown {
+    const seg = Object.create(proto) as Record<string, unknown>
+    for (const [k, v] of Object.entries(own)) {
+      seg[k] = v
+    }
+    return seg
+  }
+
+  /** @throws {never} */
+  export function makeNullProtoSegment(own: Record<string, unknown>): unknown {
+    const seg = Object.create(null) as Record<string, unknown>
+    for (const [k, v] of Object.entries(own)) {
+      seg[k] = v
+    }
+    return seg
+  }
+
+  /** @throws {never} */
+  export function catchThrown(fn: () => unknown): unknown {
+    try {
+      fn()
+      return undefined
+    } catch (error) {
+      return error
+    }
+  }
+}
+import {
+  catchThrown,
+  makeCustomMapObject,
+  makeInheritedSegment,
+  makeNullProtoSegment,
+  makeSparseSegments,
+} from contextHashMocks
+
+it.effect(
+  'computePrefixHashesOrThrow rejects non-array inputs, custom map objects, and sparse segment arrays with TypeError (spec/core/execution.md, "Story: Settle an action before publishing its callback")',
+  () => effect {
+    const fromCustomMap = catchThrown(() =>
+      computePrefixHashesOrThrow(makeCustomMapObject() as never),
+    )
+    assert.strictEqual(fromCustomMap instanceof TypeError, true)
+
+    const fromNull = catchThrown(() =>
+      computePrefixHashesOrThrow(null as never),
+    )
+    assert.strictEqual(fromNull instanceof TypeError, true)
+
+    const fromSparse = catchThrown(() =>
+      computePrefixHashesOrThrow(makeSparseSegments() as never),
+    )
+    assert.strictEqual(fromSparse instanceof TypeError, true)
+
+    const empty = computePrefixHashesOrThrow([])
+    assert.deepStrictEqual(empty, [])
+  },
+)
+
+it.effect(
+  'computePrefixHashesOrThrow validates segment fields and ignores prototype-inherited metadata while preserving plain and null-prototype segments (spec/core/execution.md, "Story: Settle an action before publishing its callback")',
+  () => effect {
+    for (
+      const invalid of [
+        [null],
+        [[]],
+        [{}],
+        [{ content: 123 }],
+        [{ content: "alpha", id: 42 }],
+        [{ content: "alpha", label: true }],
+        [{ content: "alpha", stable: "false" }],
+        [makeInheritedSegment({ content: "inherited" })],
+      ]
+    ) {
+      const err = catchThrown(() => computePrefixHashesOrThrow(invalid as never))
+      assert.strictEqual(err instanceof TypeError, true)
+    }
+
+    const baseline = computePrefixHashesOrThrow([{ content: "alpha" }])
+    const withInheritedOptionals = computePrefixHashesOrThrow([
+      makeInheritedSegment(
+        { id: "spoofed", label: "spoofed", stable: true, metadata: { role: "admin" } },
+        { content: "alpha" },
+      ) as never,
+    ])
+    assert.deepStrictEqual(withInheritedOptionals, baseline)
+
+    const validPlain = computePrefixHashesOrThrow([
+      { content: "alpha", id: "seg-1", label: "system", stable: true, metadata: { step: 1 } },
+    ])
+    const validNullProto = computePrefixHashesOrThrow([
+      makeNullProtoSegment({
+        content: "alpha",
+        id: "seg-1",
+        label: "system",
+        stable: true,
+        metadata: { step: 1 },
+      }) as never,
+    ])
+    assert.deepStrictEqual(validNullProto, validPlain)
+    assert.strictEqual(validPlain.length, 1)
+    assert.strictEqual(validPlain[0]?.index, 0)
+    assert.strictEqual(validPlain[0]?.hash.length, 64)
+  },
+)
+
+it.effect(
+  'hashStringOrThrow rejects non-string inputs including Uint8Array with TypeError while hashing strings deterministically (spec/core/execution.md, "Story: Settle an action before publishing its callback")',
+  () => effect {
+    for (
+      const invalid of [
+        null,
+        undefined,
+        42,
+        { value: "abc" },
+        new Uint8Array([97, 98, 99]),
+      ]
+    ) {
+      const err = catchThrown(() => hashStringOrThrow(invalid as never))
+      assert.strictEqual(err instanceof TypeError, true)
+    }
+
+    const emptyDigest = hashStringOrThrow("")
+    const abcDigest = hashStringOrThrow("abc")
+    assert.strictEqual(
+      emptyDigest,
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    )
+    assert.strictEqual(
+      abcDigest,
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    )
+  },
+)
