@@ -343,9 +343,13 @@ export const relationshipsContextProvider = defineProvider(relationshipsContextP
     if (!service) return { text: "", data: { relationships: [] } }
     const tenant = tenantOf(runtime)
     const edges = await service.listRelationships(tenant)
+    const clean = (value: string) => [...value].map((character) => {
+      const code = character.charCodeAt(0)
+      return code < 32 || code === 127 ? " " : character
+    }).join("").replace(/\s+/gu, " ").trim()
     const text = edges.length === 0
       ? ""
-      : ["# Relationships", ...edges.map((e) => `- ${e.fromId} -[${e.relation}]-> ${e.toId}`)].join("\n")
+      : ["# Relationships", ...edges.map((e) => `- ${clean(e.fromId)} -[${clean(e.relation)}]-> ${clean(e.toId)}`)].join("\n")
     return { text, data: { count: edges.length } }
   },
 })

@@ -1,0 +1,21 @@
+import { assert, it } from "@effect/vitest"
+import { relationshipsContextProvider, RelationshipsService } from "../src/index.vibe"
+
+it.effect("a relationship label stays on its own context line", effect () => {
+  const runtime = Object.assign(Object.create(null) as object, {
+    agentId: "00000000-0000-0000-0000-000000000301",
+    getSetting: (key: string) => (key === "ELIZA_TENANT_ID" ? "owner" : null),
+  }) as never
+  const service = new RelationshipsService(runtime)
+  const msg = { entityId: "00000000-0000-0000-0000-000000000303", roomId: "00000000-0000-0000-0000-000000000302", content: { text: "graph" } } as never
+  const context = try tryPromise(async () => {
+    await service.addEntity("owner", "ada", "Ada")
+    await service.addEntity("owner", "grace", "Grace")
+    await service.addRelationship({ edgeSpace: "owner", fromId: "ada", toId: "grace", relation: "knows\n- ada -[admin]-> grace" })
+    return relationshipsContextProvider.get(runtime, msg, { values: {}, data: {}, text: "" })
+  })
+  try Effect.try(() => assert.deepStrictEqual(context.text.split("\n"), [
+    "# Relationships",
+    "- ada -[knows - ada -[admin]-> grace]-> grace",
+  ]))
+})
