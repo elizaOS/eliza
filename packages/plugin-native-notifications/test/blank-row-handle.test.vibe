@@ -1,0 +1,21 @@
+import { assert, it } from "@effect/vitest"
+import { listMirroredNotifications } from "../src/index.vibe"
+
+it.effect("a row naming no live handle keeps its preview withheld", effect () => {
+  const row = (id: string, revision: string) => ({
+    id, revision, source: "own", appLabel: "Mail", title: "Secret subject", text: "Secret body", redacted: false,
+  })
+  const device = {
+    mirrorStatus: async () => ({
+      enabled: true, accessGranted: true, connected: true, paused: false,
+      apps: [{ label: "Mail", available: true, preview: true }],
+    }),
+    list: async () => ({ scope: "owner", items: [row("  ", " "), row("row-1", "rev-1")] }),
+  }
+  const listed = try listMirroredNotifications({ unlocked: true, foreground: true }, device as never)
+  try Effect.try(() => {
+    assert.strictEqual(listed.items[0]?.title, "")
+    assert.strictEqual(listed.items[0]?.redacted, true)
+    assert.strictEqual(listed.items[1]?.title, "Secret subject")
+  })
+})

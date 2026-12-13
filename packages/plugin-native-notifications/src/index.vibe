@@ -36,7 +36,7 @@ function noticeFenceFromStatus(status: MirrorStatus, context: MirrorDisplayConte
 
 function defaultRowAccess(row: NoticeRow): NoticeRowAccess {
   return {
-    liveHandle: row.id.length > 0 && row.revision.length > 0,
+    liveHandle: row.id.trim().length > 0 && row.revision.trim().length > 0,
     sameUser: true,
     signerMatches: true,
     ownPostingUid: true,
