@@ -51,9 +51,12 @@ export function transcriptScopeFromRow(row: Memory): { readonly scope: Transcrip
     const parsed: unknown = JSON.parse(raw)
     if (!parsed || typeof parsed !== "object") return { scope: "owner-private", valid: false }
     const named = (parsed as { readonly scope?: unknown }).scope
-    if (typeof named !== "string" || named.trim() === "") return { scope: "owner-private", valid: false }
+    const cleaned = typeof named === "string" ? named.trim().toLowerCase() : ""
+    if (!["owner-private", "user-private", "agent-private", "global"].includes(cleaned)) {
+      return { scope: "owner-private", valid: false }
+    }
     return {
-      scope: normalizeTranscriptScope(named),
+      scope: normalizeTranscriptScope(cleaned),
       valid: true,
     }
   } catch {

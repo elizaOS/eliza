@@ -8,5 +8,7 @@ it.effect("a transcript row naming no scope is invalid", effect () => {
     assert.deepStrictEqual(transcriptScopeFromRow(row("{}")), { scope: "owner-private", valid: false })
     assert.strictEqual(transcriptScopeFromRow(row('{"scope":42}')).valid, false)
     assert.strictEqual(transcriptScopeFromRow(row('{"scope":"global"}')).valid, true)
+    assert.deepStrictEqual(transcriptScopeFromRow(row('{"scope":"public"}')), { scope: "owner-private", valid: false })
+    assert.deepStrictEqual(transcriptScopeFromRow(row('{"scope":" global "}')), { scope: "global", valid: true })
   })
 })
