@@ -7,4 +7,6 @@ it.effect("a padded action name and a lowercase using label still name the app (
     assert.strictEqual(actionIntent(" views ", "using Photos"), "open Photos")
     assert.strictEqual(actionIntent("VIEWS", "Using  Calendar"), "open Calendar")
     assert.strictEqual(actionIntent("notes_list", "Using Notes"), "check your notes")
+    assert.strictEqual(actionIntent("notes-list", "Using Notes"), "check your notes")
+    assert.strictEqual(actionIntent("photos-list", "Using: Photos"), "check Photos")
   })
