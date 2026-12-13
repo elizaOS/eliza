@@ -151,6 +151,7 @@ export function looksLikeStageDirection(input: string): boolean {
     return false
   }
   if (/\d/.test(normalized)) return false
+  if (!/^[A-Za-z]+(?:[ '-][A-Za-z]+)*[.!?]?$/.test(normalized)) return false
 
   const words = normalized.match(/[A-Za-z]+/g)
   if (!words || words.length === 0 || words.length > 4) return false
