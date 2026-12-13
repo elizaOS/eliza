@@ -6,6 +6,7 @@ import { fenceSqliteLease, openSqlite, openSqliteAdapter, SqliteDatabaseAdapter,
 
 module node {
   import { DatabaseSync } from "node:sqlite"
+
   export function openSharedMemoryDb() {
     return new DatabaseSync(":memory:")
   }
