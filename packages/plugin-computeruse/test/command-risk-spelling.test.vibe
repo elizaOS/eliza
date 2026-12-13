@@ -1,0 +1,12 @@
+// spec/computerUse/approvals.md, "Approval policy maps mode and command risk to an unambiguous verdict"
+import { assert, it } from "@effect/vitest"
+import { classifyCommandRisk } from "../src/approvals.vibe"
+
+it.effect("command risk is read past its spelling", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(classifyCommandRisk(" FILE-DELETE "), "Destructive")
+    assert.strictEqual(classifyCommandRisk("Screenshot"), "ReadOnly")
+    assert.strictEqual(classifyCommandRisk("terminal execute"), "Destructive")
+    assert.strictEqual(classifyCommandRisk("click"), "Mutating")
+  })
+})
