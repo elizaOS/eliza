@@ -110,7 +110,8 @@ effect function creationSettled(session: Session): void!! {
 }
 
 effect function start(session: Session, goalRef: string): boolean!Rejected {
-  if (session.queued !== undefined || !goalRefPattern.test(goalRef)) return false
+  if (session.queued !== undefined || !goalRefPattern.test(goalRef)
+    || goalRef.split("/").some((segment) => segment === "" || segment === "." || segment === "..")) return false
   const ticket = (try advanceTask(session, { type: "beginStart" })).generation
   const found = try ask(session, currentPath)
   const wanted = found.tag !== "TaskViewInvalid" && session.queued === undefined && (try session.machine.get()).generation === ticket
