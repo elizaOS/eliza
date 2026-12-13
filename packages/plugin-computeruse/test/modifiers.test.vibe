@@ -1,0 +1,9 @@
+// spec/computerUse/index.md, "Story: Control an authorized computer session"
+import { assert, it } from "@effect/vitest"
+import { modifiersOf } from "../src/actions.vibe"
+
+it.effect("each modifier key is pressed once however it is spelled", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(modifiersOf({ tag: "SomeModifiers", given: ["Shift", " shift ", "SHIFT", " "] } as never), ["shift"])
+  })
+})

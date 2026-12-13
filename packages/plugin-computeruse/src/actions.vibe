@@ -283,8 +283,10 @@ function pressing(button: MaybeButton): Pick<DesktopActionParams, "button"> {
   return { button: chosen === undefined ? undefined : BUTTON[chosen] }
 }
 
-function modifiersOf(modifiers: MaybeModifiers): readonly string[] | undefined {
-  return given(modifiers)?.map((modifier) => modifier.toLowerCase())
+export function modifiersOf(modifiers: MaybeModifiers): readonly string[] | undefined {
+  const givenModifiers = given(modifiers)
+  if (givenModifiers === undefined) return undefined
+  return [...new Set(givenModifiers.map((modifier) => modifier.trim().toLowerCase()).filter((modifier) => modifier !== ""))]
 }
 
 function scrolling(direction: MaybeScrollDirection): NonNullable<DesktopActionParams["scrollDirection"]> | undefined {
