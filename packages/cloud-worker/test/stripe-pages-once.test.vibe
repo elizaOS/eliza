@@ -1,0 +1,9 @@
+// spec/cloud/billing/checkout.md, "Story: Subscribe once, whichever screen or payer finishes it"
+import { assert, it } from "@effect/vitest"
+import { providerPageProblem } from "../src/providers/stripe.vibe"
+
+it("an object repeated across provider pages is refused and distinct objects are read (spec/cloud/billing/checkout.md, 'Story: Subscribe once, whichever screen or payer finishes it')", () => {
+    assert.strictEqual(providerPageProblem(["sub_1", "sub_2"], new Set()), undefined)
+    assert.isTrue(providerPageProblem(["sub_1"], new Set(["sub_1"])) !== undefined)
+    assert.isTrue(providerPageProblem(["sub_1", "sub_1"], new Set()) !== undefined)
+})

@@ -193,13 +193,29 @@ effect function read<A>(schema: Schema.Codec<A>, call: Call): A!StripeFailure!St
   return value
 }
 
+export function providerPageProblem(ids: ReadonlyArray<string>, seen: ReadonlySet<string>): string | undefined {
+  const pageSeen = new Set<string>()
+  for (const id of ids) {
+    if (id.trim() === "") return "the provider page names an object with no id"
+    if (seen.has(id) || pageSeen.has(id)) return "the provider page names one object twice"
+    pageSeen.add(id)
+  }
+  return undefined
+}
+
 effect function everyPage<A extends { readonly id: string }>(item: Schema.Codec<A>, path: string, params: Params, timeout: number): ReadonlyArray<A>!StripeFailure!StripeContext {
   const page: Schema.Codec<{ readonly data: ReadonlyArray<A>; readonly has_more: boolean }> = Schema.Struct({ data: Schema.Array(item), has_more: Schema.Boolean })
   const all: Array<A> = []
+  const seen = new Set<string>()
   let after: string | undefined = undefined
   let more = true
+  let pages = 0
   while (more) {
+    pages += 1
+    if (pages > 1000) throw new StripeInvalidResponse({ path, status: 200 })
     const listed: { readonly data: ReadonlyArray<A>; readonly has_more: boolean } = try read(page, { method: "GET", path, timeout, params: [...params, ["limit", "100"], ...(after === undefined ? [] : [["starting_after", after] as const])] })
+    if (providerPageProblem(listed.data.map((entry) => entry.id), seen) !== undefined) throw new StripeInvalidResponse({ path, status: 200 })
+    for (const entry of listed.data) seen.add(entry.id)
     all.push(...listed.data)
     const last = listed.data.at(-1)
     if (listed.has_more && (last === undefined || last.id === after)) throw new StripeInvalidResponse({ path, status: 200 })
