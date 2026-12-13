@@ -23,6 +23,30 @@ export function verifyTelegramWebhookSecret(expected: string, actual: string | u
   return typeof actual === "string" && constantTimeSecretEqual(expected, actual)
 }
 
+export interface TelegramInboundSender {
+  readonly id: string
+  readonly name: string
+  readonly username?: string
+}
+
+export function telegramInboundSender(
+  from: { readonly id: number; readonly is_bot: boolean; readonly first_name: string; readonly last_name?: string; readonly username?: string } | undefined,
+  senderChat: { readonly id: number; readonly title?: string; readonly username?: string } | undefined,
+  botId: number,
+): TelegramInboundSender | undefined {
+  if (from !== undefined) {
+    if (from.is_bot || from.id === botId) return undefined
+    const name = [from.first_name, from.last_name].filter(Boolean).join(" ").trim() || from.username || String(from.id)
+    return { id: String(from.id), name, ...(from.username ? { username: from.username } : {}) }
+  }
+  if (senderChat === undefined) return undefined
+  return {
+    id: String(senderChat.id),
+    name: senderChat.title?.trim() || senderChat.username || String(senderChat.id),
+    ...(senderChat.username ? { username: senderChat.username } : {}),
+  }
+}
+
 export interface PollerClaimRequest {
   readonly instanceId: string
   readonly ownerId: string
