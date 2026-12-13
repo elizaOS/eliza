@@ -87,8 +87,12 @@ export effect function readSchedules() {
   return tasks.filter((task) => task.ownerVisible)
 }
 
-export effect function readPromptRuns(id: string) {
+export function promptRunsPath(id: string): string {
   const segment = id === "." || id === ".." ? id.replaceAll(".", "%2E") : encodeURIComponent(id)
-  const { runs } = try agentAsk(HttpClientRequest.get(`/api/triggers/${segment}/runs`), TriggerRuns)
+  return `/api/triggers/${segment}/runs`
+}
+
+export effect function readPromptRuns(id: string) {
+  const { runs } = try agentAsk(HttpClientRequest.get(promptRunsPath(id)), TriggerRuns)
   return runs
 }

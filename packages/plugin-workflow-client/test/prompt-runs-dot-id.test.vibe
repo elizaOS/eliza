@@ -1,9 +1,11 @@
 // spec/workflow/screen/automations.md, "Story: See my automations"
 import { assert, it } from "@effect/vitest"
-import { readPromptRuns } from "../src/screen/routes.vibe"
+import { promptRunsPath } from "../src/screen/routes.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof readPromptRuns, "function")
+    assert.strictEqual(promptRunsPath(".."), "/api/triggers/%2E%2E/runs")
+    assert.strictEqual(promptRunsPath("."), "/api/triggers/%2E/runs")
+    assert.strictEqual(promptRunsPath("a/b"), "/api/triggers/a%2Fb/runs")
   })
 })
