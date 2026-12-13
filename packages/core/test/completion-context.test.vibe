@@ -1,0 +1,368 @@
+import { assert, it } from "@effect/vitest"
+import {
+  COMPLETION_CONTEXT_SCHEMA,
+  completionContextSourcesOrThrow,
+  parseCompletionContextSelection,
+  referencePlannerQueryTokensOrThrow,
+  selectHistoricalNavigation,
+  withRequiredCompletionSourceIdentityOrThrow,
+} from "../src/runtime/completion-context.vibe"
+import type { ContextObject, ContextSegmentEvent } from "../src/runtime/context-object.vibe"
+import { normalizeEffectReceiptOrThrow } from "../src/types/effects.vibe"
+import type { JSONSchema } from "../src/types/model.vibe"
+
+function priorUserEvent(id: string, content: string): ContextSegmentEvent {
+  return {
+    id,
+    type: "segment",
+    source: "prior-dialogue",
+    segment: {
+      id,
+      label: "prior_message:user",
+      content,
+      stable: false,
+    },
+  }
+}
+
+function canonicalObservationContent(requestSourceEventId: string): string {
+  const receipt = normalizeEffectReceiptOrThrow({
+    receiptId: `obs-${requestSourceEventId}`,
+    operation: "notes.read",
+    resource: { kind: "note", id: "n-1" },
+    artifacts: [],
+    idempotency: { key: null, replayed: false },
+    observedAt: "2026-12-13T17:00:00.000Z",
+    outcome: "noop",
+    reason: "read-only lookup",
+  })
+  return JSON.stringify({
+    requestSourceEventId,
+    scope: "Past read observations only.",
+    observations: [
+      {
+        actionName: "READ_NOTE",
+        success: true,
+        receipt,
+      },
+    ],
+  })
+}
+
+it("selectHistoricalNavigation keeps runtime:historical_navigation inline when its event id is duplicated", () => {
+  const duplicateNavContext: ContextObject = {
+    id: "ctx-dup-nav",
+    events: [
+      priorUserEvent("req-1", "open settings"),
+      priorUserEvent("req-2", "check inbox"),
+      {
+        id: "nav-dup",
+        type: "segment",
+        source: "message-service",
+        segment: {
+          id: "nav-dup",
+          label: "runtime:historical_navigation",
+          content: JSON.stringify({ requestSourceEventId: "req-1", viewId: "settings" }),
+          stable: false,
+        },
+      },
+      {
+        id: "nav-dup",
+        type: "segment",
+        source: "message-service",
+        segment: {
+          id: "nav-dup",
+          label: "runtime:historical_navigation",
+          content: JSON.stringify({ requestSourceEventId: "req-1", viewId: "profile" }),
+          stable: false,
+        },
+      },
+    ],
+  }
+  const dupNavResult = selectHistoricalNavigation(duplicateNavContext, new Set(["req-2"]))
+  assert.deepStrictEqual(
+    dupNavResult.events.map((event) => event.id),
+    ["req-1", "req-2", "nav-dup", "nav-dup"],
+  )
+
+  const cleanContext: ContextObject = {
+    id: "ctx-clean-nav",
+    events: [
+      priorUserEvent("req-1", "open settings"),
+      priorUserEvent("req-2", "check inbox"),
+      {
+        id: "nav-clean",
+        type: "segment",
+        source: "message-service",
+        segment: {
+          id: "nav-clean",
+          label: "runtime:historical_navigation",
+          content: JSON.stringify({ requestSourceEventId: "req-1", viewId: "settings" }),
+          stable: false,
+        },
+      },
+    ],
+  }
+  assert.deepStrictEqual(
+    selectHistoricalNavigation(cleanContext, new Set(["req-2"])).events.map((event) => event.id),
+    ["req-1", "req-2"],
+  )
+  assert.deepStrictEqual(
+    selectHistoricalNavigation(cleanContext, new Set(["req-1"])).events.map((event) => event.id),
+    ["req-1", "req-2", "nav-clean"],
+  )
+})
+
+it("selectHistoricalNavigation keeps historical evidence inline when requestSourceEventId collides with another event", () => {
+  const ambiguousRequestContext: ContextObject = {
+    id: "ctx-ambiguous-req",
+    events: [
+      priorUserEvent("req-1", "open settings"),
+      priorUserEvent("req-2", "check inbox"),
+      {
+        id: "req-1",
+        type: "segment",
+        source: "system",
+        segment: {
+          id: "req-1",
+          label: "system:note",
+          content: "colliding non-dialogue event id",
+          stable: false,
+        },
+      },
+      {
+        id: "nav-1",
+        type: "segment",
+        source: "message-service",
+        segment: {
+          id: "nav-1",
+          label: "runtime:historical_navigation",
+          content: JSON.stringify({ requestSourceEventId: "req-1", viewId: "settings" }),
+          stable: false,
+        },
+      },
+      {
+        id: "obs-1",
+        type: "segment",
+        source: "message-service",
+        segment: {
+          id: "obs-1",
+          label: "runtime:historical_observations",
+          content: canonicalObservationContent("req-1"),
+          stable: false,
+        },
+      },
+    ],
+  }
+  const ambiguousResult = selectHistoricalNavigation(ambiguousRequestContext, new Set(["req-2"]))
+  assert.deepStrictEqual(
+    ambiguousResult.events.map((event) => event.id),
+    ["req-1", "req-2", "req-1", "nav-1", "obs-1"],
+  )
+})
+
+it("parseCompletionContextSelection rejects sparse source id arrays and inherited prototype properties", () => {
+  const sparseRelevant = new Array<string>(3)
+  sparseRelevant[0] = "h1"
+  sparseRelevant[2] = "h2"
+  assert.strictEqual(
+    parseCompletionContextSelection({
+      mode: "relevant_prior_dialogue",
+      sourceSetId: "a".repeat(64),
+      complete: true,
+      relevantSourceIds: sparseRelevant,
+      constraintSourceIds: [],
+      referentSourceIds: [],
+      pendingIntentSourceIds: [],
+    }),
+    undefined,
+  )
+
+  const singleHole = new Array<string>(1)
+  assert.strictEqual(
+    parseCompletionContextSelection({
+      mode: "relevant_prior_dialogue",
+      sourceSetId: "a".repeat(64),
+      complete: true,
+      relevantSourceIds: [],
+      constraintSourceIds: singleHole,
+      referentSourceIds: [],
+      pendingIntentSourceIds: [],
+    }),
+    undefined,
+  )
+
+  const validBase = {
+    mode: "relevant_prior_dialogue",
+    sourceSetId: "b".repeat(64),
+    complete: true,
+    relevantSourceIds: ["h1"],
+    constraintSourceIds: [],
+    referentSourceIds: [],
+    pendingIntentSourceIds: [],
+  }
+  const inherited = Object.create(validBase) as Record<string, unknown>
+  assert.strictEqual(parseCompletionContextSelection(inherited), undefined)
+
+  assert.deepStrictEqual(parseCompletionContextSelection(validBase), {
+    mode: "selected",
+    sourceSetId: "b".repeat(64),
+    complete: true,
+    relevantSourceIds: ["h1"],
+    constraintSourceIds: [],
+    referentSourceIds: [],
+    pendingIntentSourceIds: [],
+  })
+})
+
+it("withRequiredCompletionSourceIdentity deduplicates repeated valid source ids in items.enum", () => {
+  const context: ContextObject = {
+    id: "ctx-enum-dedup",
+    events: [
+      priorUserEvent("req-1", "first turn"),
+      priorUserEvent("req-2", "second turn"),
+    ],
+  }
+  const expectedSnapshot = completionContextSourcesOrThrow(context)
+  const schema: JSONSchema = {
+    type: "object",
+    properties: {
+      completionContext: {
+        ...COMPLETION_CONTEXT_SCHEMA,
+        properties: {
+          ...COMPLETION_CONTEXT_SCHEMA.properties,
+          relevantSourceIds: {
+            type: "array",
+            items: {
+              type: "string",
+              enum: ["h2", "h1", "h2", "h99", "h1"],
+            },
+          },
+        },
+      },
+    },
+  }
+  const narrowed = withRequiredCompletionSourceIdentityOrThrow(schema, context)
+  const completionProps = narrowed.properties?.completionContext?.properties
+  const relevantItems = completionProps?.relevantSourceIds?.items
+  assert.isFalse(Array.isArray(relevantItems))
+  assert.deepStrictEqual(
+    !Array.isArray(relevantItems) ? relevantItems?.enum : undefined,
+    ["h2", "h1"],
+  )
+  assert.deepStrictEqual(
+    completionProps?.sourceSetId?.enum,
+    [expectedSnapshot.sourceSetId],
+  )
+})
+
+it("referencePlannerQueryTokens skips non-string surface.mode values without coercing or throwing", () => {
+  const longTokens = Array.from({ length: 24 }, (_, idx) => `planner_query_token_entry_${idx}`)
+
+  const symbolAndNullProtoContext: ContextObject = {
+    id: "ctx-symbol-mode",
+    events: [
+      {
+        id: "plan-symbol-mode",
+        type: "message_handler",
+        source: "message-service",
+        metadata: {
+          plan: {
+            actionSurface: {
+              mode: Symbol("full"),
+              queryTokens: longTokens,
+            },
+          },
+        },
+      },
+      {
+        id: "plan-null-proto-mode",
+        type: "message_handler",
+        source: "message-service",
+        metadata: {
+          plan: {
+            actionSurface: {
+              mode: Object.create(null),
+              queryTokens: longTokens,
+            },
+          },
+        },
+      },
+      {
+        id: "plan-array-mode",
+        type: "message_handler",
+        source: "message-service",
+        metadata: {
+          plan: {
+            actionSurface: {
+              mode: ["full"],
+              queryTokens: longTokens,
+            },
+          },
+        },
+      },
+    ],
+  }
+  const result = referencePlannerQueryTokensOrThrow(symbolAndNullProtoContext)
+  assert.strictEqual(result.applied, false)
+  assert.strictEqual(result.context, symbolAndNullProtoContext)
+})
+
+it("referencePlannerQueryTokens rejects sparse queryTokens arrays while referencing dense string arrays", () => {
+  const sparseTokens = new Array<string>(24)
+  for (let index = 0; index < 24; index += 1) {
+    if (index === 1) continue
+    sparseTokens[index] = `planner_query_token_entry_${index}`
+  }
+  const sparseTokensContext: ContextObject = {
+    id: "ctx-sparse-tokens",
+    events: [
+      {
+        id: "plan-sparse-tokens",
+        type: "message_handler",
+        source: "message-service",
+        metadata: {
+          plan: {
+            actionSurface: {
+              mode: "full",
+              queryTokens: sparseTokens,
+            },
+          },
+        },
+      },
+    ],
+  }
+  const sparseResult = referencePlannerQueryTokensOrThrow(sparseTokensContext)
+  assert.strictEqual(sparseResult.applied, false)
+  assert.strictEqual(sparseResult.context, sparseTokensContext)
+
+  const longTokens = Array.from({ length: 24 }, (_, idx) => `planner_query_token_entry_${idx}`)
+  const validContext: ContextObject = {
+    id: "ctx-valid-tokens",
+    events: [
+      {
+        id: "plan-valid-tokens",
+        type: "message_handler",
+        source: "message-service",
+        metadata: {
+          plan: {
+            actionSurface: {
+              mode: "full",
+              queryTokens: longTokens,
+            },
+          },
+        },
+      },
+    ],
+  }
+  const validResult = referencePlannerQueryTokensOrThrow(validContext)
+  assert.strictEqual(validResult.applied, true)
+  const rewrittenMetadata = validResult.context.events[0]?.metadata as {
+    plan?: { actionSurface?: { mode?: string; queryTokens?: unknown } }
+    plannerQueryTokensReference?: { count?: number; sourceEventId?: string }
+  }
+  assert.strictEqual(rewrittenMetadata.plan?.actionSurface?.mode, "full")
+  assert.strictEqual(rewrittenMetadata.plan?.actionSurface?.queryTokens, undefined)
+  assert.strictEqual(rewrittenMetadata.plannerQueryTokensReference?.count, 24)
+  assert.strictEqual(rewrittenMetadata.plannerQueryTokensReference?.sourceEventId, "plan-valid-tokens")
+})

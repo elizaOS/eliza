@@ -154,9 +154,9 @@ effect function withRequiredCompletionSourceIdentity(
       items: {
         ...literalItems,
         enum: Array.isArray(items.enum)
-          ? items.enum.filter(
+          ? [...new Set(items.enum.filter(
             (id): id is string => typeof id === "string" && sourceIdSet.has(id),
-          )
+          ))]
           : sourceIds,
       },
     }
@@ -197,37 +197,54 @@ export function parseCompletionContextSelection(
   }
   const record = value as Record<string, unknown>
 
+  if (
+    Object.keys(record).some((key) => !SELECTION_FIELDS.has(key))
+    || !Object.hasOwn(record, "mode")
+    || !Object.hasOwn(record, "sourceSetId")
+    || !Object.hasOwn(record, "complete")
+  ) {
+    return undefined
+  }
   const mode = record.mode === "relevant_prior_dialogue"
     ? "selected"
     : record.mode === "all_prior_dialogue"
     ? "full"
     : record.mode
   if (
-    Object.keys(record).some((key) => !SELECTION_FIELDS.has(key))
-    || (mode !== "full" && mode !== "selected")
+    (mode !== "full" && mode !== "selected")
     || typeof record.sourceSetId !== "string"
     || typeof record.complete !== "boolean"
   ) {
     return undefined
   }
+  const lists: Record<(typeof SOURCE_LIST_FIELDS)[number], string[]> = {
+    relevantSourceIds: [],
+    constraintSourceIds: [],
+    referentSourceIds: [],
+    pendingIntentSourceIds: [],
+  }
   for (const key of SOURCE_LIST_FIELDS) {
+    if (!Object.hasOwn(record, key)) return undefined
     const ids = record[key]
-    if (
-      !Array.isArray(ids)
-      || ids.some((id) => typeof id !== "string" || !SOURCE_ID_PATTERN.test(id))
-      || new Set(ids).size !== ids.length
-    ) {
-      return undefined
+    if (!Array.isArray(ids)) return undefined
+    const seen = new Set<string>()
+    const copy: string[] = []
+    for (let index = 0; index < ids.length; index += 1) {
+      if (!(index in ids)) return undefined
+      const id = ids[index]
+      if (typeof id !== "string" || !SOURCE_ID_PATTERN.test(id) || seen.has(id)) {
+        return undefined
+      }
+      seen.add(id)
+      copy.push(id)
     }
+    lists[key] = copy
   }
   return {
     mode,
     sourceSetId: record.sourceSetId,
     complete: record.complete,
-    relevantSourceIds: [...(record.relevantSourceIds as string[])],
-    constraintSourceIds: [...(record.constraintSourceIds as string[])],
-    referentSourceIds: [...(record.referentSourceIds as string[])],
-    pendingIntentSourceIds: [...(record.pendingIntentSourceIds as string[])],
+    ...lists,
   }
 }
 
@@ -363,12 +380,17 @@ effect function keepsHistoricalEvidence(
     return true
   }
   const requestSourceEventId = receipt.requestSourceEventId
+  if (
+    binding.eventIdCounts.get(event.id) !== 1
+    || binding.eventIdCounts.get(requestSourceEventId) !== 1
+  ) {
+    return true
+  }
   if (effects || event.segment.label === "runtime:historical_observations") {
     const field = effects ? "outcomes" : "observations"
     const entries = (receipt as Record<string, unknown>)[field]
     if (
-      binding.eventIdCounts.get(event.id) !== 1
-      || !binding.requests.has(requestSourceEventId)
+      !binding.requests.has(requestSourceEventId)
       || Object.keys(receipt).sort().join(",") !== `${field},requestSourceEventId,scope`
       || !("scope" in receipt)
       || typeof receipt.scope !== "string"
@@ -540,6 +562,14 @@ const PLANNER_QUERY_TOKEN_SURFACE_MODES: ReadonlySet<string> = new Set([
   "relay-delivery",
 ])
 
+function isDenseStringArray(value: unknown): value is string[] {
+  if (!Array.isArray(value)) return false
+  for (let index = 0; index < value.length; index += 1) {
+    if (!(index in value) || typeof value[index] !== "string") return false
+  }
+  return true
+}
+
 effect function referencePlannerQueryTokens(context: ContextObject): {
   context: ContextObject
   applied: boolean
@@ -564,9 +594,9 @@ effect function referencePlannerQueryTokens(context: ContextObject): {
       !surface
       || typeof surface !== "object"
       || Array.isArray(surface)
-      || !PLANNER_QUERY_TOKEN_SURFACE_MODES.has(String(surface.mode))
-      || !Array.isArray(surface.queryTokens)
-      || !surface.queryTokens.every((token) => typeof token === "string")
+      || typeof surface.mode !== "string"
+      || !PLANNER_QUERY_TOKEN_SURFACE_MODES.has(surface.mode)
+      || !isDenseStringArray(surface.queryTokens)
     ) {
       events.push(event)
       continue
