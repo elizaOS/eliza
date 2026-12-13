@@ -184,10 +184,19 @@ function parameterDescription(node: unknown): string {
 export function mcpToolParameters(inputSchema: SchemaNode): ActionParameter[] {
   const properties = isSchemaNode(inputSchema.properties) ? inputSchema.properties : {}
   const required = Array.isArray(inputSchema.required) ? inputSchema.required : []
-  return Object.entries(properties).map(([name, node]) => ({
-    name,
-    description: parameterDescription(node),
-    required: required.includes(name),
-    schema: parameterShape(node, 0),
-  }))
+  const seen = new Set<string>()
+  const parameters: ActionParameter[] = []
+  for (const [rawName, node] of Object.entries(properties)) {
+    const name = rawName.normalize("NFKC").trim()
+    const folded = name.replace(/[\u200b-\u200d\ufeff]/gu, "")
+    if (folded === "" || seen.has(folded.toLowerCase())) continue
+    seen.add(folded.toLowerCase())
+    parameters.push({
+      name: folded,
+      description: parameterDescription(node),
+      required: required.some((entry) => typeof entry === "string" && entry.normalize("NFKC").trim() === folded),
+      schema: parameterShape(node, 0),
+    })
+  }
+  return parameters
 }

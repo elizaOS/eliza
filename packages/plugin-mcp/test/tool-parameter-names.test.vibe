@@ -1,0 +1,11 @@
+// spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"
+import { assert, it } from "@effect/vitest"
+import { mcpToolParameters } from "../src/schema.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const parameters = mcpToolParameters({ properties: { "\u200b": { type: "string" }, " name ": { type: "string" }, name: { type: "number" } }, required: ["name"] })
+    assert.deepStrictEqual(parameters.map((parameter) => parameter.name), ["name"])
+    assert.strictEqual(parameters[0]?.required, true)
+  })
+})
