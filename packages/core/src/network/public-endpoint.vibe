@@ -218,9 +218,10 @@ function isPublicHttpsUrl(url: URL): boolean {
 }
 
 function hasAuthorityUserinfoMarker(value: string): boolean {
-  const schemeSep = value.indexOf("://")
-  if (schemeSep < 0) return false
-  const rest = value.slice(schemeSep + 3)
+  const trimmed = value.trimStart()
+  const scheme = /^[a-z][a-z0-9+.-]*:[/\\]*/i.exec(trimmed)
+  if (!scheme) return false
+  const rest = trimmed.slice(scheme[0].length)
   const authorityEnd = rest.search(/[/?#\\]/)
   const authority = authorityEnd < 0 ? rest : rest.slice(0, authorityEnd)
   return authority.includes("@")

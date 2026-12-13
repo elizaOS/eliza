@@ -1,0 +1,88 @@
+// spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"
+import { assert, it } from "@effect/vitest"
+import { assertPublicHttpsEndpointOrThrow } from "../src/network/public-endpoint.vibe"
+
+const refused = (fn: () => unknown): boolean => {
+  try {
+    fn()
+    return false
+  } catch {
+    return true
+  }
+}
+
+it('assertPublicHttpsEndpoint rejects empty-userinfo @ authorities across WHATWG slash and backslash scheme forms while preserving legitimate @ in path, query, and fragment (spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary")', () => {
+  assert.deepStrictEqual(
+    {
+      extraSlashEmptyUserinfo: refused(() =>
+        assertPublicHttpsEndpointOrThrow("https:///@example.org/discovery", "endpoint")
+      ),
+      extraSlashColonEmptyUserinfo: refused(() =>
+        assertPublicHttpsEndpointOrThrow("https:///:@example.org/discovery", "endpoint")
+      ),
+      trailingBackslashEmptyUserinfo: refused(() =>
+        assertPublicHttpsEndpointOrThrow("https://\\@example.org/discovery", "endpoint")
+      ),
+      trailingBackslashColonEmptyUserinfo: refused(() =>
+        assertPublicHttpsEndpointOrThrow("https://\\:@example.org/discovery", "endpoint")
+      ),
+      doubleBackslashEmptyUserinfo: refused(() =>
+        assertPublicHttpsEndpointOrThrow("https:\\\\@example.org/discovery", "endpoint")
+      ),
+      mixedSlashBackslashEmptyUserinfo: refused(() =>
+        assertPublicHttpsEndpointOrThrow("https:/\\@example.org/discovery", "endpoint")
+      ),
+      singleSlashEmptyUserinfo: refused(() =>
+        assertPublicHttpsEndpointOrThrow("https:/@example.org/discovery", "endpoint")
+      ),
+      noSlashEmptyUserinfo: refused(() =>
+        assertPublicHttpsEndpointOrThrow("https:@example.org/discovery", "endpoint")
+      ),
+      noSlashColonEmptyUserinfo: refused(() =>
+        assertPublicHttpsEndpointOrThrow("https::@example.org/discovery", "endpoint")
+      ),
+      leadingSpaceExtraSlashEmptyUserinfo: refused(() =>
+        assertPublicHttpsEndpointOrThrow(" https:///@example.org/discovery", "endpoint")
+      ),
+      uppercaseSchemeExtraSlashEmptyUserinfo: refused(() =>
+        assertPublicHttpsEndpointOrThrow("HTTPS:///@example.org/discovery", "endpoint")
+      ),
+      ipv6ExtraSlashEmptyUserinfo: refused(() =>
+        assertPublicHttpsEndpointOrThrow("https:///@[2606:4700:4700::1111]/discovery", "endpoint")
+      ),
+    },
+    {
+      extraSlashEmptyUserinfo: true,
+      extraSlashColonEmptyUserinfo: true,
+      trailingBackslashEmptyUserinfo: true,
+      trailingBackslashColonEmptyUserinfo: true,
+      doubleBackslashEmptyUserinfo: true,
+      mixedSlashBackslashEmptyUserinfo: true,
+      singleSlashEmptyUserinfo: true,
+      noSlashEmptyUserinfo: true,
+      noSlashColonEmptyUserinfo: true,
+      leadingSpaceExtraSlashEmptyUserinfo: true,
+      uppercaseSchemeExtraSlashEmptyUserinfo: true,
+      ipv6ExtraSlashEmptyUserinfo: true,
+    },
+  )
+
+  assert.deepStrictEqual(
+    {
+      plain: assertPublicHttpsEndpointOrThrow("https://example.org/discovery", "endpoint").href,
+      atInPath: assertPublicHttpsEndpointOrThrow("https://example.org/@user/profile", "endpoint").href,
+      atInQuery: assertPublicHttpsEndpointOrThrow("https://example.org/discovery?email=user@example.org", "endpoint").href,
+      atInFragment: assertPublicHttpsEndpointOrThrow("https://example.org/discovery#@section", "endpoint").href,
+      atInPathWithPort: assertPublicHttpsEndpointOrThrow("https://example.org:8443/@handle", "endpoint").href,
+      atInPathWithIpv6: assertPublicHttpsEndpointOrThrow("https://[2606:4700:4700::1111]/@handle", "endpoint").href,
+    },
+    {
+      plain: "https://example.org/discovery",
+      atInPath: "https://example.org/@user/profile",
+      atInQuery: "https://example.org/discovery?email=user@example.org",
+      atInFragment: "https://example.org/discovery#@section",
+      atInPathWithPort: "https://example.org:8443/@handle",
+      atInPathWithIpv6: "https://[2606:4700:4700::1111]/@handle",
+    },
+  )
+})
