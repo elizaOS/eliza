@@ -1,0 +1,9 @@
+// spec/cloud/billing/allowance.md, "Story: Spend my plan's allowance before my credits, and never carry it over"
+import { assert, it } from "@effect/vitest"
+import { paidChargeTotal } from "../src/billing/stripe-observation.vibe"
+
+it("the same charge listed twice counts once toward a paid invoice (spec/cloud/billing/allowance.md, 'Story: Spend my plan's allowance before my credits, and never carry it over')", () => {
+    assert.strictEqual(paidChargeTotal([{ chargeId: "ch_1", amountPaid: 1000 }, { chargeId: "ch_1", amountPaid: 1000 }]), 1000)
+    assert.strictEqual(paidChargeTotal([{ chargeId: "ch_1", amountPaid: 600 }, { chargeId: "ch_2", amountPaid: 400 }]), 1000)
+    assert.strictEqual(paidChargeTotal([{ chargeId: "ch_1", amountPaid: 0 }]), undefined)
+})

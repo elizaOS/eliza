@@ -26,6 +26,19 @@ function resourceId(value: string | { id: string } | null | undefined) {
 
 type VerifiedPayment = { payment: Payment; chargeIds: string[] }
 
+export function paidChargeTotal(payments: ReadonlyArray<{ readonly chargeId: string; readonly amountPaid: number }>): number | undefined {
+  const seen = new Set<string>()
+  let received = 0
+  for (const payment of payments) {
+    if (payment.chargeId.trim() === "" || !Number.isSafeInteger(payment.amountPaid) || payment.amountPaid <= 0) return undefined
+    if (seen.has(payment.chargeId)) continue
+    seen.add(payment.chargeId)
+    received += payment.amountPaid
+    if (!Number.isSafeInteger(received)) return undefined
+  }
+  return received
+}
+
 async function paidWindow(stripe: Stripe, priceId: string, customer: string, invoice: Stripe.Invoice, item: Stripe.SubscriptionItem): Promise<VerifiedPayment | undefined> {
   const invoiceId = invoice.id
   if (!invoiceId || invoice.status !== "paid" || invoice.amount_paid <= 0 || invoice.currency !== "usd" ||
@@ -34,7 +47,7 @@ async function paidWindow(stripe: Stripe, priceId: string, customer: string, inv
     line.parent?.subscription_item_details?.subscription_item === item.id && !line.parent.subscription_item_details.proration && line.quantity === 1)
   if (!line || line.period.end !== item.current_period_end || line.period.start !== item.current_period_start) return undefined
   let condition: Payment["condition"] = "paid"
-  let received = 0
+  const paidCharges: Array<{ chargeId: string; amountPaid: number }> = []
   const charges = new Set<string>()
   for await (const payment of stripe.invoicePayments.list({invoice: invoiceId, status:"paid", limit:100})) {
     if (!payment.amount_paid || payment.amount_paid < 1) continue
@@ -50,8 +63,8 @@ async function paidWindow(stripe: Stripe, priceId: string, customer: string, inv
     const charge = await stripe.charges.retrieve(chargeId)
     if (charge.id !== chargeId || charge.livemode !== invoice.livemode || resourceId(charge.customer) !== customer ||
         !charge.paid || !charge.captured || charge.currency !== "usd") continue
+    if (!charges.has(charge.id)) paidCharges.push({ chargeId: charge.id, amountPaid: payment.amount_paid })
     charges.add(charge.id)
-    received += payment.amount_paid
     if (charge.amount_refunded > 0) condition = "refunded"
     else if (charge.disputed && condition !== "refunded") {
       for await (const dispute of stripe.disputes.list({charge: charge.id, limit:100})) {
@@ -59,7 +72,8 @@ async function paidWindow(stripe: Stripe, priceId: string, customer: string, inv
       }
     }
   }
-  if (received < invoice.amount_paid) return undefined
+  const received = paidChargeTotal(paidCharges)
+  if (received === undefined || received < invoice.amount_paid) return undefined
   return { payment: { id: invoice.id, startsAt: line.period.start * 1000, endsAt: line.period.end * 1000, condition }, chargeIds: [...charges].sort() }
 }
 
