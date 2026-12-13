@@ -1,0 +1,10 @@
+// spec/todos/index.md, "A lookup uses the owner and the item identifier together"
+import { assert, it } from "@effect/vitest"
+import { normalizeTodoText } from "../src/index.vibe"
+
+it.effect("a to-do matches past its diacritics", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(normalizeTodoText("Café run"), normalizeTodoText("cafe run"))
+    assert.strictEqual(normalizeTodoText("Résumé"), "resume")
+  })
+})
