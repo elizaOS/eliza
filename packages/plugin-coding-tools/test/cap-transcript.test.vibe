@@ -1,0 +1,14 @@
+// spec/codingTools/index.md, "Bounded output projection never exceeds line or byte ceilings and spills to an artifact when truncated"
+import { assert, it } from "@effect/vitest"
+import { capTranscriptForChat } from "../src/lib/format.vibe"
+
+it.effect("a capped transcript stays inside its character bound", effect () => {
+  const text = `${"a".repeat(200)}\n${"b".repeat(200)}`
+  try Effect.try(() => {
+    assert.strictEqual(capTranscriptForChat(text, 50).length <= 50, true)
+    assert.strictEqual(capTranscriptForChat(text, -5), "")
+    assert.strictEqual(capTranscriptForChat(text, Number.NaN), "")
+    assert.strictEqual(capTranscriptForChat("short", 50), "short")
+    assert.strictEqual(capTranscriptForChat(text, 1500), text)
+  })
+})
