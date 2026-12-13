@@ -1,0 +1,24 @@
+import { assert, it } from "@effect/vitest"
+import { observeCanvasTouch, type CanvasFrame, type CanvasTouchEvent } from "../src/index.vibe"
+
+it.effect("a touch outside the frame is dropped, one inside is forwarded", effect () => {
+  const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+  const seen: CanvasTouchEvent[] = []
+  let handler: ((event: CanvasTouchEvent) => void) | undefined
+  const port = {
+    addListener: async (_name: string, listener: (event: CanvasTouchEvent) => void) => {
+      handler = listener
+      return { remove: async () => {} }
+    },
+  }
+  try scoped(effect {
+    try observeCanvasTouch(() => frame, "drawing", (event) => { seen.push(event) }, port as never)
+    handler?.({ type: "start", touches: [{ id: 1, x: 900, y: 20 }], timestamp: 500 })
+    handler?.({ type: "start", touches: [{ id: 1, x: -5, y: 20 }], timestamp: 501 })
+    handler?.({ type: "start", touches: [{ id: 1, x: 10, y: 601 }], timestamp: 502 })
+    handler?.({ type: "start", touches: [{ id: 1, x: 10, y: 20 }], timestamp: 503 })
+  })
+  try Effect.try(() => {
+    assert.deepStrictEqual(seen.map((event) => event.timestamp), [503])
+  })
+})
