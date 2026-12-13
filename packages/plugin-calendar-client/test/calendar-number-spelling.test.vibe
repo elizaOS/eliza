@@ -1,9 +1,14 @@
 // spec/calendar/screen/index.md, "Rows shown are for the day the calendar is anchored to, from a source it may read"
 import { assert, it } from "@effect/vitest"
-import { createShownStore } from "../src/screen/rows.vibe"
+import { createShownStore, type ShownRead } from "../src/screen/rows.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof createShownStore, "function")
+    const store = createShownStore()
+    const row = (calendarId: string) => store.toRow("Phone", { key: `k-${calendarId}`, calendarId, begin: 0, end: 1, recurring: false, title: "t", place: "", notes: "", allDay: false } as unknown as ShownRead)
+    assert.strictEqual(row("2").calendar, 2)
+    const made = [" 2 ", "2.0", "+2", "0x10", "2e3"].map((id) => row(id).calendar)
+    assert.strictEqual(new Set(made).size, made.length)
+    assert.ok(made.every((number) => number !== 2))
   })
 })
