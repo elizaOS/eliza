@@ -98,7 +98,7 @@ effect function chunkByParagraph(
 
   const normalized = text.replace(/\r\n?/g, "\n")
 
-  const paragraphRe = /\n[\t ]*\n+/
+  const paragraphRe = /\n[^\S\n]*\n+/
   if (!paragraphRe.test(normalized)) {
     if (normalized.length <= limit) {
       return [normalized]
@@ -112,7 +112,7 @@ effect function chunkByParagraph(
   const spans = parseFenceSpans(normalized)
 
   const parts: string[] = []
-  const re = /\n[\t ]*\n+/g
+  const re = /\n[^\S\n]*\n+/g
   let lastIndex = 0
   for (const match of normalized.matchAll(re)) {
     const idx = match.index

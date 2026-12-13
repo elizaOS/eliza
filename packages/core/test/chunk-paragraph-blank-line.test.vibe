@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { chunkByParagraphOrThrow } from "../src/markdown/chunk.vibe"
+
+it.effect("a blank line holding other spacing still ends a paragraph (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.deepStrictEqual(chunkByParagraphOrThrow("First.\n\u00a0\nSecond.", 100), ["First.", "Second."])
+    assert.deepStrictEqual(chunkByParagraphOrThrow("First.\n\f\nSecond.", 100), ["First.", "Second."])
+    assert.deepStrictEqual(chunkByParagraphOrThrow("First.\n  \nSecond.", 100), ["First.", "Second."])
+    assert.deepStrictEqual(chunkByParagraphOrThrow("One line only.", 100), ["One line only."])
+  })
