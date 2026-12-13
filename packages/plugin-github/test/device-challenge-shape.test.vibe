@@ -1,9 +1,12 @@
 // spec/github/deviceFlow.md, "The owning agent can poll its pending flow only after the provider interval, before expiry"
 import { assert, it } from "@effect/vitest"
-import { getGitHubDeviceFlowStatus } from "../src/device-flow.vibe"
+import { deviceChallengeWellFormed, getGitHubDeviceFlowStatus } from "../src/device-flow.vibe"
 
-it.effect("regression", effect () => {
-  try Effect.try(() => {
+it("a malformed user code or over-long expiry is not a well-formed challenge", () => {
+    const challenge = { device_code: "device-1", user_code: "ABCD-1234", verification_uri: "https://github.com/login/device", expires_in: 900, interval: 5 }
+    assert.strictEqual(deviceChallengeWellFormed(challenge), true)
+    assert.strictEqual(deviceChallengeWellFormed({ ...challenge, user_code: "not-a-code" }), false)
+    assert.strictEqual(deviceChallengeWellFormed({ ...challenge, expires_in: 99999 }), false)
+    assert.strictEqual(deviceChallengeWellFormed({ ...challenge, interval: 0 }), false)
     assert.strictEqual(getGitHubDeviceFlowStatus("no-such-agent"), undefined)
-  })
 })
