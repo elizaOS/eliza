@@ -72,6 +72,7 @@ public final class DeviceKeyJourney {
     final AtomicInteger ackAsks = new AtomicInteger();
     final AtomicInteger rotations = new AtomicInteger(), reused = new AtomicInteger(), secrets = new AtomicInteger();
     final AtomicReference<Runnable> beforeMailReply = new AtomicReference<>();
+    final AtomicReference<Runnable> beforeRefreshReply = new AtomicReference<>();
     final AtomicReference<Runnable> beforeBillingReply = new AtomicReference<>();
     final List<String> billingBearers = new CopyOnWriteArrayList<>();
     final AtomicReference<Runnable> beforeLeaseReply = new AtomicReference<>();
@@ -295,7 +296,9 @@ public final class DeviceKeyJourney {
         }
         case "POST " + AccountSession.REFRESH -> {
           int n = refreshes.incrementAndGet();
-          try { Thread.sleep(300); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+          Runnable before = beforeRefreshReply.getAndSet(null);
+          if (before != null) before.run();
+          else try { Thread.sleep(300); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
           if (!("refresh-" + n).equals(CredentialJson.text(body, "refreshToken"))) { answer(x, 401, "{\"error\":\"authentication_required\"}"); return; }
           answer(x, 200, "{\"accessToken\":\"access-" + (n + 1) + "\",\"refreshToken\":\"refresh-" + (n + 1) + "\",\"accessExpiresAt\":" + (now + 900_000) + "}");
         }
@@ -431,16 +434,27 @@ public final class DeviceKeyJourney {
       seen.add(take("billingDoesNotUseKeyRoute", outcome(requests.send(null, origin, custody, "GET", models, Map.of(), null, credential, true))));
       seen.add(take("keyDoesNotUseBillingRoute", outcome(requests.send(null, origin, custody, "POST", review, Map.of(), body, credential))));
       cloud.beforeBillingReply.set(() -> {
-        if (!session.grant(ACCOUNT, "billing-access", "billing-refresh", clock.get() + 60_000)) {
+        if (!session.grant(ACCOUNT, "billing-access", "refresh-1", clock.get() + 60_000)) {
           throw new IllegalStateException("The next billing session was refused");
         }
       });
       seen.add(take("oldSessionRefusal", outcome(requests.send(null, origin, custody, "POST", review, Map.of(), body, credential, true))));
       seen.add(take("newSessionSurvives", "billing-access".equals(session.accessToken())));
       seen.add(take("billingWithExactSession", outcome(requests.send(null, origin, custody, "POST", review, Map.of(), body, credential, true))));
+      for (String result : List.of("accepted", "refused")) {
+        clock.addAndGet(60_000);
+        cloud.beforeRefreshReply.set(() -> {
+          if (!session.grant(ACCOUNT, "replacement-" + result, "replaced-refresh", clock.get() + 60_000)) {
+            throw new IllegalStateException("The replacement session was refused");
+          }
+        });
+        seen.add(take(result + "AfterReauth", outcome(requests.send(null, origin, custody, "POST", review, Map.of(), body, credential, true))));
+        seen.add(take(result + "KeepsReplacement", ("replacement-" + result).equals(session.accessToken())));
+      }
+      seen.add(take("refreshes", cloud.refreshes.get()));
       cloud.beforeBillingReply.set(() -> { store.signOut(); });
       seen.add(take("replyAfterSignOut", outcome(requests.send(null, origin, custody, "POST", review, Map.of(), body, credential, true))));
-      seen.add(take("onlySessionsSent", cloud.billingBearers.equals(List.of("billing-access-stale", "billing-access", "billing-access"))));
+      seen.add(take("onlySessionsSent", cloud.billingBearers.equals(List.of("billing-access-stale", "billing-access", "replacement-refused"))));
       return "{" + String.join(",", seen) + "}";
     } finally {
       cloud.server.stop(0);
