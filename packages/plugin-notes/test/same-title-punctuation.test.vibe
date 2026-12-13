@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { sameTitle } from "../src/lookup.vibe"
+
+it.effect("a note title matches past its trailing punctuation", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(sameTitle("Shopping!", "shopping"), true)
+    assert.strictEqual(sameTitle("Don't forget", "Don’t forget"), true)
+    assert.strictEqual(sameTitle("Shopping", "Groceries"), false)
+    assert.strictEqual(sameTitle("!", "?"), false)
+  })
+})

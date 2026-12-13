@@ -28,7 +28,11 @@ function normalizedLookup(value: string): string {
 }
 
 export function sameTitle(title: string, value: string): boolean {
-  return normalizedLookup(title) === normalizedLookup(value)
+  const clean = (text: string) => normalizedLookup(text)
+    .replace(/[’‘]/gu, "'")
+    .replace(/[^\p{L}\p{N}]+$/u, "")
+  const left = clean(title)
+  return left !== "" && left === clean(value)
 }
 
 export function titleAppearsAsNamedPhrase(text: string, title: string): boolean {
