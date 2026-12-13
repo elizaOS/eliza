@@ -9,5 +9,7 @@ it.effect("an international phone and a grouped card number are redacted", effec
     assert.strictEqual(redacted.text.includes("4111"), false)
     assert.strictEqual(redacted.detailsFound, true)
     assert.strictEqual(defaultTranscriptRedactor("meet at noon").detailsFound, false)
+    assert.strictEqual(defaultTranscriptRedactor("call +442079460958 today").text.includes("442079460958"), false)
+    assert.strictEqual(defaultTranscriptRedactor("call +49 30 901820 today").text.includes("901820"), false)
   })
 })
