@@ -313,6 +313,10 @@ it.effect(`Embed with the assigned model in its vector space and serve speech on
     }
     const spacedRuntime = { getSetting: () => " https://embedding.test/my path " } as unknown as IAgentRuntime
     assert.strictEqual(settingText(spacedRuntime, "EMBEDDING_BASE_URL"), "https://embedding.test/my path")
+    // A visible value is not rewritten: blank-rendering characters mixed
+    // into it stay, only an all-blank value reads as unset.
+    const mixedRuntime = { getSetting: () => "https://embedding.test\u200b/v1" } as unknown as IAgentRuntime
+    assert.strictEqual(settingText(mixedRuntime, "EMBEDDING_BASE_URL"), "https://embedding.test\u200b/v1")
 
     const withoutEmbeddings = try localInferencePlugin(engine, { launch: { ...launch, embeddings: "none" }, stateDirectory: state }, testCatalog)
     const plain = try Effect.try(() => new AgentRuntime({ character: { name: "Eliza", bio: [] } }))
