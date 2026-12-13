@@ -270,18 +270,22 @@ export effect function archiveDigest(zip: string, name: string, copy?: { readonl
   })
 }
 
-export effect function properties(zip: string, name: string) {
-  const raw = new TextDecoder().decode(try archiveEntry(zip, name))
+export function parseProperties(raw: string): Record<string, string> | undefined {
   const fields = new Map<string, string>()
   for (const line of raw.split(/\r?\n/)) {
     if (line.trim() === "" || line.startsWith("#")) continue
     const row = /^([A-Za-z0-9_.-]+)=(.*)$/.exec(line)
-    if (row === null || row[1] === undefined || row[2] === undefined || (fields.has(row[1]) && fields.get(row[1]) !== row[2])) {
-      throw new SigningRefused({ reason: `Invalid or duplicate property in ${name}` })
-    }
+    if (row === null || row[1] === undefined || row[2] === undefined || fields.has(row[1])) return undefined
     fields.set(row[1], row[2])
   }
   return Object.fromEntries(fields)
+}
+
+export effect function properties(zip: string, name: string) {
+  const raw = new TextDecoder().decode(try archiveEntry(zip, name))
+  const fields = parseProperties(raw)
+  if (fields === undefined) throw new SigningRefused({ reason: `Invalid or duplicate property in ${name}` })
+  return fields
 }
 
 export effect function packageRows(zip: string, name: string) {

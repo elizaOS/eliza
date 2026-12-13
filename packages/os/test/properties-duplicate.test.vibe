@@ -1,0 +1,8 @@
+// spec/os/image/signing.md, "The update package is built only after every re-signed APK and APEX verifies with a release certificate"
+import { assert, it } from "@effect/vitest"
+import { parseProperties } from "../src/image/signing-archive.vibe"
+
+it("a property repeated with the same value is refused and distinct properties are read (spec/os/image/signing.md, 'The update package is built only after every re-signed APK and APEX verifies with a release certificate')", () => {
+    assert.deepStrictEqual(parseProperties("a=1\nb=2"), { a: "1", b: "2" })
+    assert.strictEqual(parseProperties("a=1\na=1"), undefined)
+})
