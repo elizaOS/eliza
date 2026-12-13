@@ -1,0 +1,28 @@
+// spec/agentOrchestrator/lanesAndRouting.md, "Backend routing follows strict precedence while honoring operator allow-lists"; spec/agentOrchestrator/verification.md, "Bounded verification and classification tasks route to fast low-latency evaluators"
+import { assert, it } from "@effect/vitest"
+import {
+  preparePiProviderRoute,
+  resolveAdapterCommand,
+  resolveFastEvalTarget,
+  resolvePinnedAdapter,
+} from "../src/adapters.vibe"
+
+it.effect('a blank-rendering orchestrator command, model or agent setting reads as unset (spec/agentOrchestrator/lanesAndRouting.md, "Backend routing follows strict precedence while honoring operator allow-lists")', effect () => {
+  const blankPinned = { getSetting: () => "\u200b" } as never
+  try Effect.try(() => {
+    // Blank-rendering values name no command, model or agent: each
+    // default/fallback must win instead of the blank value.
+    assert.strictEqual(preparePiProviderRoute("cerebras-fast", {}, "\u1160").model, "qwen-3-coder-480b")
+    assert.strictEqual(preparePiProviderRoute("cerebras-fast", {}, " my-model ").model, "my-model")
+    assert.strictEqual(
+      resolveFastEvalTarget("EvalDiffCheck", true, { ELIZA_CEREBRAS_EVAL_MODEL: "\u2800" }).model,
+      "qwen-3-coder-480b",
+    )
+    assert.strictEqual(
+      resolveAdapterCommand("claude", { ELIZA_CLAUDE_ACP_COMMAND: "\uFFA0" }),
+      "npx -y @agentclientprotocol/claude-agent-acp@0.34.0",
+    )
+    assert.strictEqual(resolveAdapterCommand("kimi", { ELIZA_KIMI_ACP_COMMAND: " kimi acp " }), "kimi acp")
+    assert.strictEqual(resolvePinnedAdapter(blankPinned, { ELIZA_ACP_DEFAULT_AGENT: "claude" }), "claude")
+  })
+})
