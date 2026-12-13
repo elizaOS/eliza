@@ -200,6 +200,20 @@ const gateNames: Readonly<Record<GateName, string>> = {
 const gateStatuses = new Map<unknown, GateStatus>([["not run", "GateNotRun"], ["development", "GateDevelopment"], ["failed", "GateFailed"], ["passed", "GatePassed"]])
 const plainReference = /^(?:[A-Za-z0-9_@.+-]+\/)*[A-Za-z0-9_@.+-]+$/
 
+export function remoteEvidenceProblem(reference: string): string | undefined {
+  if (/[\s\u0000-\u001f\u007f\\]/.test(reference)) return "the evidence reference is not written whole"
+  try {
+    const url = new URL(reference)
+    const host = url.hostname.toLowerCase().replace(/\.$/, "")
+    if (url.protocol !== "https:" || url.username !== "" || url.password !== "" || url.hash !== "" || url.port === "0") return "the evidence is not at a public https address"
+    if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") || !host.includes(".")) return "the evidence is not at a public https address"
+    if (/^(?:127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(host) || /^172\.(?:1[6-9]|2\d|3[01])\./.test(host) || host === "::1" || host.startsWith("fe80:")) return "the evidence is not at a public https address"
+    return undefined
+  } catch {
+    return "the evidence is not at a public https address"
+  }
+}
+
 effect function readReference(root: string, reference: string) {
   const path = try Path.Path
   if (!plainReference.test(reference) || reference.split("/").some((part) => part === "." || part === "..")) return undefined
@@ -217,13 +231,18 @@ export effect function qualificationGateProblems(review: GateReview) {
     const evidence = Array.isArray(entry.evidence) ? entry.evidence.map(object) : []
     let unread = Array.isArray(entry.evidence) ? 0 : 1
     let release = 0
+    const seenReferences = new Set<string>()
     for (const item of evidence) {
       const level = item.level
       const reference = typeof item.ref === "string" ? item.ref : ""
-      const remote = /^https:\/\/\S+$/.test(reference)
+      const remote = reference.startsWith("https://")
+      const remoteProblem = remote ? remoteEvidenceProblem(reference) : undefined
+      const duplicate = reference !== "" && seenReferences.has(reference)
+      seenReferences.add(reference)
       const local = remote ? undefined : try readReference(review.root, reference)
-      if ((level !== "development" && level !== "release") || (!remote && local === undefined)) unread++
-      if (level === "release") release++
+      const readable = (level === "development" || level === "release") && !duplicate && (remote ? remoteProblem === undefined : local !== undefined)
+      if (!readable) unread++
+      if (level === "release" && readable) release++
       if (gate === "SourceAdmission" && level === "release" && local !== undefined) {
         const report = object((Effect.try({ try: () => artifactJson(local.bytes), catch: () => null }) catch () => null))
         if (report.sourceLockSha256 === review.sourceLock.sha256 && report.developmentOnly === false) lockEvidenceMatches = true

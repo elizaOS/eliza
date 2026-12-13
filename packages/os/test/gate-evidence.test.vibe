@@ -1,0 +1,11 @@
+// spec/os/image/signing.md, "A gate passes only on release evidence, source admission only for the pinned production lock, signed-update recovery only for a distributable channel, and user acceptance last"
+import { assert, it } from "@effect/vitest"
+import { remoteEvidenceProblem } from "../src/image/signing-record.vibe"
+
+it("credentialed, local, fragment or port-zero evidence is refused and a public address is read (spec/os/image/signing.md, 'A gate passes only on release evidence, source admission only for the pinned production lock, signed-update recovery only for a distributable channel, and user acceptance last')", () => {
+    assert.strictEqual(remoteEvidenceProblem("https://example.com/evidence.json"), undefined)
+    assert.isTrue(remoteEvidenceProblem("https://user:pass@example.com/evidence.json") !== undefined)
+    assert.isTrue(remoteEvidenceProblem("https://localhost/evidence.json") !== undefined)
+    assert.isTrue(remoteEvidenceProblem("https://127.0.0.1/evidence.json") !== undefined)
+    assert.isTrue(remoteEvidenceProblem("https://example.com/evidence.json#part") !== undefined)
+})
