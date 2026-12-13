@@ -522,8 +522,10 @@ effect function refusalFrom(result: HttpClientResponse.HttpClientResponse, cloud
   return new Refused({ cloud: read.failure, ...(funds === "NoFundsCode" ? {} : { funds }), ...(origin === "NoLimitOrigin" ? {} : { origin }) })
 }
 
-function usageOf(usage: WireUsage | null | undefined): TokenUsage | undefined {
+export function usageOf(usage: WireUsage | null | undefined): TokenUsage | undefined {
   if (usage === undefined || usage === null) return undefined
+  const whole = (value: number) => Number.isSafeInteger(value) && value >= 0
+  if (!whole(usage.prompt_tokens) || !whole(usage.completion_tokens) || !whole(usage.total_tokens)) return undefined
   const cached = usage.prompt_tokens_details?.cached_tokens
   const reasoning = usage.completion_tokens_details?.reasoning_tokens
   return {

@@ -1,0 +1,10 @@
+// spec/agent/models/binding.md, "A tool call, a structured answer and the token use reach the caller as one result"
+import { assert, it } from "@effect/vitest"
+import { usageOf } from "../src/models/chat.vibe"
+
+it("negative, fractional or NaN token counts carry no usage and whole counts stand (spec/agent/models/binding.md, 'A tool call, a structured answer and the token use reach the caller as one result')", () => {
+    assert.deepStrictEqual(usageOf({ prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 }), { promptTokens: 3, completionTokens: 2, totalTokens: 5 })
+    assert.strictEqual(usageOf({ prompt_tokens: -5, completion_tokens: 2, total_tokens: 5 }), undefined)
+    assert.strictEqual(usageOf({ prompt_tokens: 3, completion_tokens: 1.5, total_tokens: 5 }), undefined)
+    assert.strictEqual(usageOf({ prompt_tokens: 3, completion_tokens: 2, total_tokens: Number.NaN }), undefined)
+})
