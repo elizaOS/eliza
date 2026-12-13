@@ -1,0 +1,16 @@
+// spec/core/context.md, "A host compacts old history in token-budgeted blocks while keeping standing instructions and recent messages verbatim"
+import { assert, it } from "@effect/vitest"
+import { compactHistory, type HistorySource } from "../src/runtime/history-window.vibe"
+
+it.effect("a previous boundary that names no source does not crash compaction (spec/core/context.md, 'A host compacts old history in token-budgeted blocks')", effect () => {
+  const sources: HistorySource[] = Array.from({ length: 10 }, (_, index) => ({
+    id: `m${index}`,
+    fromUser: index % 2 === 0,
+    text: "x".repeat(400),
+  }))
+  for (const previousBoundary of [9.5, Number.NaN, -3, 999]) {
+    const result = compactHistory(sources, { compactThresholdTokens: 10, keepRecentTokens: 0, previousBoundary })
+    assert.isTrue(Number.isSafeInteger(result.boundary))
+    assert.isTrue(result.boundary >= 0 && result.boundary <= sources.length)
+  }
+})
