@@ -1,0 +1,13 @@
+// spec/core/storage.md, "A stale or malformed revision, or invalid pagination, exposes no page"
+import { assert, it } from "@effect/vitest"
+import { queryDocumentFragmentsInMemoryOrThrow } from "../src/database/document-list-query.vibe"
+
+it.effect("a fragment identical at 1e200 scale still matches itself (spec/core/storage.md, 'A stale or malformed revision, or invalid pagination, exposes no page')", () =>
+  effect {
+    const agentId = "00000000-0000-4000-8000-000000000001"
+    const roomId = "00000000-0000-4000-8000-000000000003"
+    const parent = { id: "00000000-0000-4000-8000-000000000010", agentId, roomId, entityId: "00000000-0000-4000-8000-000000000002", content: { text: "doc" }, metadata: { type: "document", scope: "global" }, createdAt: 1 }
+    const fragment = { id: "00000000-0000-4000-8000-000000000011", agentId, roomId, entityId: parent.entityId, content: { text: "frag" }, metadata: { type: "fragment", documentId: parent.id }, embedding: [1e200, 1e200], createdAt: 2 }
+    const found = queryDocumentFragmentsInMemoryOrThrow([parent, fragment] as never, { agentId, requesterEntityId: parent.entityId, requesterRole: "OWNER", requesterRoomIds: [roomId], limit: 10, embedding: [1e200, 1e200], matchThreshold: 0.9 } as never)
+    assert.strictEqual(found.length, 1)
+  })
