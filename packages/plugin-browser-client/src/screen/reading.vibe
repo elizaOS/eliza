@@ -40,8 +40,9 @@ const proposed = "Summarize this excerpt."
 export const truncateCodePoints = (value: string, limit: number): string => Array.from(value).slice(0, limit).join("")
 
 export const readingLabelOf = (title: string | undefined, fallback: string): string => {
-  if (title === undefined || title === "") return fallback
-  const label = Array.from(title).filter((char) => char >= " " && char !== "\u007f").slice(0, 120).join("")
+  if (title === undefined) return fallback
+  const label = Array.from(title.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0]/gu, ""))
+    .filter((char) => char >= " " && char !== "\\u007f").join("").replace(/\\s+/gu, " ").trim().slice(0, 120).trim()
   return label === "" ? fallback : label
 }
 

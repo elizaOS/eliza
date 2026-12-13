@@ -1,0 +1,12 @@
+// spec/browser/screen/reading.md, "Story: Review an excerpt to ask about"
+import { assert, it } from "@effect/vitest"
+import { readingLabelOf } from "../src/screen/reading.vibe"
+
+it.effect("a reading label renders or falls back", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(readingLabelOf("\u200b\ufeff", "Page"), "Page")
+    assert.strictEqual(readingLabelOf("  Hello\u200b   world  ", "Page"), "Hello world")
+    assert.strictEqual(readingLabelOf(undefined, "Page"), "Page")
+    assert.strictEqual(readingLabelOf("News", "Page"), "News")
+  })
+})
