@@ -8,4 +8,5 @@ it.effect("a snapshot at an impossible time is dropped and its members are named
     const member = "123e4567-e89b-12d3-a456-426614174001"
     assert.strictEqual(parseArtifactShareMetadata({ share: { grants: [], roomSnapshot: { roomId, entityIds: [member], atMs: Number.NaN } } }).roomSnapshot, undefined)
     assert.deepStrictEqual(parseArtifactShareMetadata({ share: { grants: [], roomSnapshot: { roomId, entityIds: [member, member], atMs: 10 } } }).roomSnapshot?.entityIds, [member])
+    assert.strictEqual(parseArtifactShareMetadata({ share: { grants: [], roomSnapshot: { roomId, entityIds: [member], atMs: Number.MAX_SAFE_INTEGER } } }).roomSnapshot, undefined)
   })
