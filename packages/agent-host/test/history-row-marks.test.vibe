@@ -1,0 +1,13 @@
+// spec/agent/conversation/conversations.md, "A history row carries its send key only on the owner's message, and a failure kind, what ended its turn and Cloud's funds code only on the agent's reply"
+import { assert, it } from "@effect/vitest"
+import { messageView } from "../src/conversation/history.vibe"
+
+it.effect("blank marks name nothing and an untold action is listed once (spec/agent/conversation/conversations.md, 'A history row carries its send key only on the owner's message, and a failure kind, what ended its turn and Cloud's funds code only on the agent's reply')", () =>
+  effect {
+    const runtime = { agentId: "agent", adapter: {} } as never
+    const memory = { id: "m1", entityId: "agent", roomId: "r1", createdAt: 1, content: { text: "hi", failureKind: " ", abortCause: " ", stopReason: " ", untoldActions: [" SEARCH ", "SEARCH", ""] } } as never
+    const view = try promise(() => messageView(runtime, memory))
+    assert.strictEqual("failureKind" in view, false)
+    assert.strictEqual("abortCause" in view, false)
+    assert.deepStrictEqual(view.untold, ["SEARCH"])
+  })

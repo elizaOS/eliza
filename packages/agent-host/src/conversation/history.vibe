@@ -99,16 +99,20 @@ module node {
   export async function messageView(runtime: AgentRuntime, memory: Memory) {
     const fromAgent = memory.entityId === runtime.agentId
     const { failureKind: failed, abortCause: cause, stopReason, cloudCode, untoldActions } = memory.content
-    const untold = rowUntold(fromAgent ? "Agent" : "User", Array.isArray(untoldActions) ? untoldActions.filter((name): name is string => typeof name === "string") : [])
+    const untoldNames = Array.isArray(untoldActions)
+      ? [...new Set(untoldActions.filter((name): name is string => typeof name === "string").map((name) => name.trim()).filter((name) => name !== ""))]
+      : []
+    const untold = rowUntold(fromAgent ? "Agent" : "User", untoldNames)
+    const named = (value: unknown) => typeof value === "string" ? value.trim() : ""
     const marks = rowMarks(fromAgent ? "Agent" : "User",
-      readDurableConversationChatMarker(memory.content.chatIdempotency)?.clientMessageId ?? "", typeof failed === "string" ? failed : "", typeof cause === "string" ? cause : "",
-      typeof cloudCode === "string" ? cloudCode : "")
+      readDurableConversationChatMarker(memory.content.chatIdempotency)?.clientMessageId ?? "", named(failed), named(cause),
+      named(cloudCode))
     return {
       id: String(memory.id), role: fromAgent ? "assistant" as const : "user" as const,
       text: shownText(bodyOf(await storedText(runtime.adapter, memory))), timestamp: memory.createdAt ?? 0,
       ...(marks.sendKey === "" ? {} : { clientMessageId: marks.sendKey }),
       ...(marks.failed === "" ? {} : { failureKind: marks.failed }),
-      ...(marks.cause === "" ? {} : { abortCause: marks.cause, ...(typeof stopReason === "string" ? { stopReason } : {}) }),
+      ...(marks.cause === "" ? {} : { abortCause: marks.cause, ...(typeof stopReason === "string" && stopReason.trim() !== "" ? { stopReason: stopReason.trim() } : {}) }),
       ...(marks.cloudCode === "" ? {} : { cloudCode: marks.cloudCode }),
       ...(untold.length === 0 ? {} : { untold }),
     }
