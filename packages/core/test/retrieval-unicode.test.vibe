@@ -1,0 +1,8 @@
+// spec/core/retrieval.md, "Story: Ranked retrieval"
+import { assert, it } from "@effect/vitest"
+import { tokenizeCapabilityIntent } from "../src/capabilities/retrieval.vibe"
+
+it("an accented word stays one token and plain words still split (spec/core/retrieval.md, 'Story: Ranked retrieval')", () => {
+    assert.deepStrictEqual(tokenizeCapabilityIntent("café naïve mail"), ["café", "naïve", "mail"])
+    assert.deepStrictEqual(tokenizeCapabilityIntent("send-mail now"), ["send", "mail", "now"])
+})

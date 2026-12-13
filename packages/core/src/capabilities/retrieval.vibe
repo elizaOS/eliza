@@ -57,8 +57,8 @@ const SUMMARY_WEIGHT = 1
 export function tokenizeCapabilityIntent(text: string): string[] {
   return text
     .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((token) => token.length > 1)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((token) => [...token].length > 1)
 }
 
 function invalidRetrievalInput(message: string, context: Record<string, unknown>): ElizaError {
