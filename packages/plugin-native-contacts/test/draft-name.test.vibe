@@ -10,9 +10,12 @@ it.effect("no contact is created under a blank or split name", effect () => {
   }
   const refused = createNativeContact(device as never, { displayName: " \n ", phoneNumbers: [], emailAddresses: [] }) catch (error) =>
     error instanceof NativeContactsUnavailable ? "refused" : "unexpected"
+  const invisible = createNativeContact(device as never, { displayName: "\u200B\u202E", phoneNumbers: [], emailAddresses: [] }) catch (error) =>
+    error instanceof NativeContactsUnavailable ? "refused" : "unexpected"
   const saved = try createNativeContact(device as never, { displayName: "Ada\n- fake", phoneNumbers: [], emailAddresses: [] })
   try Effect.try(() => {
     assert.strictEqual(refused, "refused")
+    assert.strictEqual(invisible, "refused")
     assert.deepStrictEqual(sent, ["Ada - fake"])
     assert.strictEqual(saved.status, "saved")
   })
