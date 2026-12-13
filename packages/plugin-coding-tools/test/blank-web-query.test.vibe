@@ -1,0 +1,13 @@
+// spec/codingTools/webGuard.md, "Story: Fetch and search the public web without leaking secrets or touching private networks"
+import { assert, it } from "@effect/vitest"
+import { parseKeylessSearchResponse, visibleText } from "../src/actions/web-ops.vibe"
+
+it.effect('blank-rendering text reads as unset', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(visibleText("\u200b"), undefined)
+    assert.strictEqual(visibleText("\u1160"), undefined)
+    assert.strictEqual(visibleText("\u0600"), undefined)
+    assert.strictEqual(visibleText(" visible "), "visible")
+    assert.deepStrictEqual(parseKeylessSearchResponse(JSON.stringify({ result: { content: [{ type: "text", text: "\u200b" }] } }), "application/json"), { kind: "empty" })
+  })
+})
