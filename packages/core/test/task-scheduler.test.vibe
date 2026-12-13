@@ -1,0 +1,294 @@
+// spec/core/queryDrain.md, "Query failure rearms current captured registrations"; spec/core/queryDrain.md, "Each result group rechecks registration identity after the prior worker settles"; spec/core/queryDrain.md, "Fair settlement drains every captured query and closes retired owners"; spec/core/diagnostics.md, "Observe a failure without failing the reporting path"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  ElizaError,
+  registerTaskSchedulerRuntime,
+  startTaskScheduler,
+  stopTaskScheduler,
+  stringToUuid,
+} from "../src/index.vibe"
+import type { IDatabaseAdapter } from "../src/types/database.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+import type { Task } from "../src/types/task.vibe"
+
+module edge {
+  import type { UUID } from "../src/types/primitives.vibe"
+  import type { IAgentRuntime } from "../src/types/runtime.vibe"
+  import type { Task } from "../src/types/task.vibe"
+  import { unregisterTaskSchedulerRuntime } from "../src/index.vibe"
+
+  export interface ReportedFailure {
+    scope: string
+    error: unknown
+    context?: Record<string, unknown>
+  }
+
+  export interface Gate {
+    promise: Promise<void>
+    resolve: () => void
+  }
+
+  /** @throws {never} */
+  export function makeGate(): Gate {
+    let resolve!: () => void
+    const promise = new Promise<void>((res) => {
+      resolve = res
+    })
+    return { promise, resolve }
+  }
+
+  /** @throws {never} */
+  export function makeRuntime(agentId: UUID, throwOnReport?: string): {
+    runtime: IAgentRuntime
+    reported: ReportedFailure[]
+  } {
+    const reported: ReportedFailure[] = []
+    const runtime = {
+      agentId,
+      reportError(scope: string, error: unknown, context?: Record<string, unknown>) {
+        reported.push({ scope, error, context })
+        if (throwOnReport) {
+          throw new Error(throwOnReport)
+        }
+      },
+    } as unknown as IAgentRuntime
+    return { runtime, reported }
+  }
+
+  /** @throws {never} */
+  export function startUnregisterDrain(
+    agentId: UUID,
+    service: { runTick(tasks: Task[]): Promise<void> },
+  ): { promise: Promise<void>; state: { settled: boolean } } {
+    const state = { settled: false }
+    const promise = unregisterTaskSchedulerRuntime(agentId, service).then(() => {
+      state.settled = true
+    })
+    return { promise, state }
+  }
+}
+
+import { makeGate, makeRuntime, startUnregisterDrain } from edge
+
+function makeTask(id: string, agentId: UUID, name: string): Task {
+  return {
+    id: stringToUuid(id),
+    agentId,
+    name,
+    description: name,
+    tags: ["queue"],
+    metadata: {},
+  } as Task
+}
+
+function waitUntil(predicate: () => boolean, timeoutMs = 4_000) {
+  return effect {
+    for (let elapsed = 0; !predicate() && elapsed < timeoutMs; elapsed += 25) {
+      try sleep(25)
+    }
+  }
+}
+
+describe("task-scheduler query failure, dispatch error isolation, and service drain", () => {
+  it.live("rearms and notifies every captured runtime after a query failure even when one runtime.reportError throws", () => effect {
+    try acquireRelease(sync(() => undefined), () => orDie(Effect.promise(() => stopTaskScheduler())))
+
+    const agentA = stringToUuid("ts-query-fail-agent-a")
+    const agentB = stringToUuid("ts-query-fail-agent-b")
+    const runtimeA = makeRuntime(agentA, "diagnostics sink unavailable")
+    const runtimeB = makeRuntime(agentB)
+
+    const dispatched: Array<{ agent: UUID; taskIds: Array<UUID | undefined> }> = []
+    const queriedBatches: UUID[][] = []
+    let queryCount = 0
+
+    const adapter = {
+      async getTasks(params?: { tags?: string[]; agentIds?: UUID[] }) {
+        queryCount += 1
+        const requested = [...(params?.agentIds ?? [])]
+        queriedBatches.push(requested)
+        if (queryCount === 1) {
+          throw new Error("transient storage outage")
+        }
+        if (queryCount === 2) {
+          return [
+            makeTask("ts-qf-task-a", agentA, "RECOVER_A"),
+            makeTask("ts-qf-task-b", agentB, "RECOVER_B"),
+          ]
+        }
+        return []
+      },
+    } as unknown as IDatabaseAdapter
+
+    registerTaskSchedulerRuntime(runtimeA.runtime, {
+      async runTick(tasks) {
+        dispatched.push({ agent: agentA, taskIds: tasks.map((task) => task.id) })
+      },
+    })
+    registerTaskSchedulerRuntime(runtimeB.runtime, {
+      async runTick(tasks) {
+        dispatched.push({ agent: agentB, taskIds: tasks.map((task) => task.id) })
+      },
+    })
+
+    startTaskScheduler(adapter)
+    try waitUntil(() => dispatched.length >= 2, 4_500)
+
+    assert.strictEqual(runtimeA.reported.length >= 1, true)
+    assert.strictEqual(runtimeA.reported[0]?.scope, "TaskScheduler.query")
+    assert.strictEqual(runtimeB.reported.length >= 1, true)
+    assert.strictEqual(runtimeB.reported[0]?.scope, "TaskScheduler.query")
+    assert.strictEqual(queriedBatches.length >= 2, true)
+    assert.deepStrictEqual([...(queriedBatches[1] ?? [])].sort(), [agentA, agentB].sort())
+    assert.deepStrictEqual(
+      dispatched.map((entry) => entry.agent).sort(),
+      [agentA, agentB].sort(),
+    )
+  }, 15_000)
+
+  it.live("isolates throwing runtime.reportError during out-of-scope violation reporting so in-scope tasks still dispatch", () => effect {
+    try acquireRelease(sync(() => undefined), () => orDie(Effect.promise(() => stopTaskScheduler())))
+
+    const agentA = stringToUuid("ts-scope-agent-a")
+    const agentB = stringToUuid("ts-scope-agent-b")
+    const rogueAgent = stringToUuid("ts-scope-rogue-agent")
+    const runtimeA = makeRuntime(agentA, "scope report sink threw")
+    const runtimeB = makeRuntime(agentB)
+
+    const dispatchedB: Task[] = []
+    let served = false
+
+    const adapter = {
+      async getTasks() {
+        if (served) return []
+        served = true
+        return [
+          makeTask("ts-scope-rogue", rogueAgent, "ROGUE_TASK"),
+          makeTask("ts-scope-valid-b", agentB, "VALID_B_TASK"),
+        ]
+      },
+    } as unknown as IDatabaseAdapter
+
+    registerTaskSchedulerRuntime(runtimeA.runtime, {
+      async runTick() {},
+    })
+    registerTaskSchedulerRuntime(runtimeB.runtime, {
+      async runTick(tasks) {
+        dispatchedB.push(...tasks)
+      },
+    })
+
+    startTaskScheduler(adapter)
+    try waitUntil(() => dispatchedB.length >= 1, 3_000)
+
+    assert.strictEqual(runtimeA.reported.length, 1)
+    assert.strictEqual(runtimeA.reported[0]?.scope, "TaskScheduler.scope")
+    assert.strictEqual(runtimeB.reported.length, 1)
+    assert.strictEqual(runtimeB.reported[0]?.scope, "TaskScheduler.scope")
+    assert.strictEqual(
+      runtimeB.reported[0]?.error instanceof ElizaError
+        && runtimeB.reported[0].error.code === "TASK_SCHEDULER_SCOPE_VIOLATION",
+      true,
+    )
+    assert.strictEqual(dispatchedB.length, 1)
+    assert.strictEqual(dispatchedB[0]?.name, "VALID_B_TASK")
+  }, 15_000)
+
+  it.live("isolates throwing runtime.reportError during runTick failure so the failed agent rearms and subsequent agents still dispatch", () => effect {
+    try acquireRelease(sync(() => undefined), () => orDie(Effect.promise(() => stopTaskScheduler())))
+
+    const agentA = stringToUuid("ts-runtick-agent-a")
+    const agentB = stringToUuid("ts-runtick-agent-b")
+    const runtimeA = makeRuntime(agentA, "runTick report sink threw")
+    const runtimeB = makeRuntime(agentB)
+
+    let agentARuns = 0
+    let agentBRuns = 0
+    let queryCount = 0
+
+    const adapter = {
+      async getTasks(params?: { tags?: string[]; agentIds?: UUID[] }) {
+        queryCount += 1
+        const requested = new Set(params?.agentIds ?? [])
+        if (queryCount === 1) {
+          return [
+            makeTask("ts-rt-a-1", agentA, "RUN_A_1"),
+            makeTask("ts-rt-b-1", agentB, "RUN_B_1"),
+          ]
+        }
+        if (queryCount === 2 && requested.has(agentA)) {
+          return [makeTask("ts-rt-a-2", agentA, "RUN_A_2")]
+        }
+        return []
+      },
+    } as unknown as IDatabaseAdapter
+
+    registerTaskSchedulerRuntime(runtimeA.runtime, {
+      async runTick() {
+        agentARuns += 1
+        if (agentARuns === 1) {
+          throw new Error("worker A tick failed")
+        }
+      },
+    })
+    registerTaskSchedulerRuntime(runtimeB.runtime, {
+      async runTick() {
+        agentBRuns += 1
+      },
+    })
+
+    startTaskScheduler(adapter)
+    try waitUntil(() => agentARuns >= 2 && agentBRuns >= 1, 4_500)
+
+    assert.strictEqual(runtimeA.reported.length, 1)
+    assert.strictEqual(runtimeA.reported[0]?.scope, "TaskScheduler.runTick")
+    assert.strictEqual(agentBRuns, 1)
+    assert.strictEqual(agentARuns, 2)
+  }, 15_000)
+
+  it.live("waits for an active runTick worker to finish before resolving unregisterTaskSchedulerRuntime", () => effect {
+    try acquireRelease(sync(() => undefined), () => orDie(Effect.promise(() => stopTaskScheduler())))
+
+    const agentA = stringToUuid("ts-drain-agent-a")
+    const runtimeA = makeRuntime(agentA)
+    const workerEntered = makeGate()
+    const workerRelease = makeGate()
+    let workerFinished = false
+    let served = false
+
+    const serviceA = {
+      async runTick() {
+        workerEntered.resolve()
+        await workerRelease.promise
+        workerFinished = true
+      },
+    }
+    const replacementService = {
+      async runTick() {},
+    }
+
+    const adapter = {
+      async getTasks() {
+        if (served) return []
+        served = true
+        return [makeTask("ts-drain-task-a", agentA, "DRAIN_A")]
+      },
+    } as unknown as IDatabaseAdapter
+
+    registerTaskSchedulerRuntime(runtimeA.runtime, serviceA)
+    startTaskScheduler(adapter)
+    try Effect.promise(() => workerEntered.promise)
+
+    registerTaskSchedulerRuntime(runtimeA.runtime, replacementService)
+    const drain = startUnregisterDrain(agentA, serviceA)
+
+    try sleep(75)
+    assert.strictEqual(workerFinished, false)
+    assert.strictEqual(drain.state.settled, false)
+
+    try Effect.try(() => workerRelease.resolve())
+    try Effect.promise(() => drain.promise)
+    assert.strictEqual(workerFinished, true)
+    assert.strictEqual(drain.state.settled, true)
+  }, 15_000)
+})

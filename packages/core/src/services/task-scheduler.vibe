@@ -1,5 +1,5 @@
 // spec/core/sharedScheduler.md, "Each timer tick queues process work and captures at most one query for its own generation"; spec/core/sharedScheduler.md, "Adapter replacement and stop retain detached query and process ownership"; spec/core/processScheduler.md, "Process task names are unique only while registered and stale disposers preserve replacements"; spec/core/processScheduler.md, "Adapter detachment keeps the timer only for registered process work"; spec/core/queryDrain.md, "Queries capture every selected registration and their adapter ownership"; spec/core/queryDrain.md, "Each result group rechecks registration identity after the prior worker settles"; spec/core/queryDrain.md, "Adapter handoff keeps both handles owned until every captured query settles"
-import { foreign, runDetached, thrown } from "../edge.vibe"
+import { foreign, foreignSync, runDetached, thrown } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
 import { logger } from "../logger.vibe"
 import type { IDatabaseAdapter } from "../types/database.vibe"
@@ -27,6 +27,8 @@ let schedulerGeneration = 0
 let nextRegistrationId = 0
 
 const busyServices = new Set<TaskServiceLike>()
+
+const activeServiceRuns = new Map<TaskServiceLike, Set<Deferred.Deferred<void>>>()
 
 const pendingQueries = new Map<
   Deferred.Deferred<void>,
@@ -122,12 +124,21 @@ function currentRegistration(
   return entry?.registrationId === registrationId ? entry : undefined
 }
 
-function queryFailure(
+effect function reportSchedulerError(
+  runtime: IAgentRuntime,
+  scope: string,
+  error: unknown,
+  agentId: string,
+) {
+  foreignSync(() => runtime.reportError(scope, error, { agentId })) catch () => undefined
+}
+
+effect function queryFailure(
   generation: number,
   registrations: ReadonlyMap<string, number>,
   agentIds: UUID[],
   cause: unknown,
-): ElizaError {
+) {
   if (generation !== schedulerGeneration) return staleGenerationError(generation, cause)
   const error = new ElizaError("Shared task queue query failed", {
     code: "TASK_SCHEDULER_QUERY_FAILED",
@@ -139,7 +150,7 @@ function queryFailure(
     const entry = currentRegistration(aid, registrationId, generation)
     if (!entry) continue
     dirtyAgents.add(aid)
-    entry.runtime.reportError("TaskScheduler.query", error, { agentId: aid })
+    try reportSchedulerError(entry.runtime, "TaskScheduler.query", error, aid)
   }
   return error
 }
@@ -160,6 +171,9 @@ function registrationChanged(agentId: string, registrationId: number, message: s
 effect function tick(generation: number) {
   if (generation !== schedulerGeneration) throw staleGenerationError(generation)
 
+  const adp = adapter
+  if (!adp) return
+
   const snapshot = Array.from(dirtyAgents)
   const registrations = new Map<string, number>()
   const queryOwners = new Set<TaskServiceLike>()
@@ -174,22 +188,22 @@ effect function tick(generation: number) {
   }
   if (registrations.size === 0) return
 
-  const adp = adapter
-  if (!adp) return
-
   const agentIds = Array.from(registrations.keys()) as UUID[]
   const queryDone = try Deferred.make<void>()
-  pendingQueries.set(queryDone, { adapters: new Set([adp]), services: queryOwners })
-  const allTasks = try ensuring(
-    mapError(
-      foreign(() => adp.getTasks({ tags: ["queue"], agentIds })),
-      ({ cause }) => queryFailure(generation, registrations, agentIds, cause),
-    ),
-    sync(() => {
-      pendingQueries.delete(queryDone)
-      Deferred.doneUnsafe(queryDone, Exit.void)
-    }),
-  )
+  const allTasks = try uninterruptibleMask((restore) => effect {
+    pendingQueries.set(queryDone, { adapters: new Set([adp]), services: queryOwners })
+    return try ensuring(
+      restore(effect {
+        return foreign(() => adp.getTasks({ tags: ["queue"], agentIds })) catch effect ({ cause }) => {
+          throw try queryFailure(generation, registrations, agentIds, cause)
+        }
+      }),
+      sync(() => {
+        pendingQueries.delete(queryDone)
+        Deferred.doneUnsafe(queryDone, Exit.void)
+      }),
+    )
+  })
   if (generation !== schedulerGeneration) throw staleGenerationError(generation)
 
   const byAgent = new Map<string, { registrationId: number; tasks: Task[] }>()
@@ -204,11 +218,10 @@ effect function tick(generation: number) {
         severity: "fatal",
       })
       for (const [queriedAgentId, queriedRegistrationId] of registrations) {
-        currentRegistration(queriedAgentId, queriedRegistrationId, generation)?.runtime.reportError(
-          "TaskScheduler.scope",
-          error,
-          { agentId: queriedAgentId },
-        )
+        const queriedEntry = currentRegistration(queriedAgentId, queriedRegistrationId, generation)
+        if (queriedEntry) {
+          try reportSchedulerError(queriedEntry.runtime, "TaskScheduler.scope", error, queriedAgentId)
+        }
       }
       continue
     }
@@ -230,14 +243,36 @@ effect function tick(generation: number) {
       registrationChanged(agentIdKey, registrationId, "Task scheduler registration changed before dispatch")
       continue
     }
-    busyServices.add(entry.taskService)
-    try ensuring(
-      effect {
-        foreign(() => entry.taskService.runTick(tasks)) catch ({ cause }) =>
-          entry.runtime.reportError("TaskScheduler.runTick", cause, { agentId: agentIdKey })
-      },
-      sync(() => busyServices.delete(entry.taskService)),
-    )
+    if (busyServices.has(entry.taskService)) {
+      dirtyAgents.add(agentIdKey)
+      continue
+    }
+    const runDone = try Deferred.make<void>()
+    try uninterruptibleMask((restore) => effect {
+      busyServices.add(entry.taskService)
+      let serviceRuns = activeServiceRuns.get(entry.taskService)
+      if (!serviceRuns) {
+        serviceRuns = new Set()
+        activeServiceRuns.set(entry.taskService, serviceRuns)
+      }
+      serviceRuns.add(runDone)
+      return try ensuring(
+        restore(effect {
+          foreign(() => entry.taskService.runTick(tasks)) catch effect ({ cause }) => {
+            try reportSchedulerError(entry.runtime, "TaskScheduler.runTick", cause, agentIdKey)
+          }
+        }),
+        sync(() => {
+          busyServices.delete(entry.taskService)
+          const runs = activeServiceRuns.get(entry.taskService)
+          if (runs) {
+            runs.delete(runDone)
+            if (runs.size === 0) activeServiceRuns.delete(entry.taskService)
+          }
+          Deferred.doneUnsafe(runDone, Exit.void)
+        }),
+      )
+    })
     if (currentRegistration(agentIdKey, registrationId, generation)) dirtyAgents.add(agentIdKey)
   }
 }
@@ -342,14 +377,20 @@ function drainQueries(
   owner?: TaskServiceLike,
   closingAdapter?: IDatabaseAdapter,
 ): Promise<void> {
-  const queries = Array.from(pendingQueries)
+  const handles = Array.from(pendingQueries)
     .filter(
       ([, ownership]) =>
         (!owner || ownership.services.has(owner))
         && (!closingAdapter || ownership.adapters.has(closingAdapter)),
     )
     .map(([done]) => done)
-  return runDetached(forEach(queries, (done) => Deferred.await(done), { discard: true }))
+  if (owner && !closingAdapter) {
+    const runs = activeServiceRuns.get(owner)
+    if (runs) {
+      for (const runDone of runs) handles.push(runDone)
+    }
+  }
+  return runDetached(forEach(handles, (done) => Deferred.await(done), { discard: true }))
 }
 
 export function markTaskSchedulerDirty(agentId: UUID): void {
