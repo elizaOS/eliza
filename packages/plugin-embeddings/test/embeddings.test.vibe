@@ -311,6 +311,17 @@ describe('Plugin metadata, auto-enable, strict config, and dimension probe (spec
     assert.strictEqual(getEmbeddingModel(keyOnly), "text-embedding-3-small")
     assert.strictEqual(getEmbeddingFallbackModel(keyOnly), "text-embedding-3-small")
 
+    // A model setting of only blank-rendering characters names no model:
+    // it reads as unset (like "") instead of being sent as the model name.
+    for (const blank of ["\u200b", "\u2800", "\u0085", "\u0007", "\uFFF9", "\u{13430}"]) {
+      const { runtime: blankModel } = makeRuntime({
+        EMBEDDING_MODEL: blank,
+        EMBEDDING_FALLBACK_MODEL: blank,
+      })
+      assert.strictEqual(getEmbeddingModel(blankModel), "text-embedding-3-small")
+      assert.strictEqual(getEmbeddingFallbackModel(blankModel), "text-embedding-3-small")
+    }
+
     const { runtime: configured } = makeRuntime({
       EMBEDDING_BASE_URL: "https://embedding.test",
       EMBEDDING_API_KEY: "",
