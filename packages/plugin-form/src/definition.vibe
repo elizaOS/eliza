@@ -61,18 +61,24 @@ function splitPathParts(raw: string): string[] {
   return raw.split(".").map((part) => part.trim().normalize("NFC"))
 }
 
-export effect function normalizeControlPath(segments: readonly string[]): string!InvalidFormDefinition {
+export function controlPathSegments(segments: readonly string[]): string[] | undefined {
   const expanded: string[] = []
   for (const segment of segments) {
     const trimmed = segment.trim()
-    if (trimmed === "") throw new InvalidFormDefinition({ reason: "Control path contains an empty segment." })
+    if (trimmed === "") return undefined
     for (const part of trimmed.split(".")) {
       const clean = part.trim().normalize("NFC")
-      if (clean === "" || !segmentPattern.test(clean)) {
-        throw new InvalidFormDefinition({ reason: `Invalid control path segment "${part}".`, fieldPath: segment })
-      }
+      if (clean === "" || !segmentPattern.test(clean)) return undefined
       expanded.push(clean)
     }
+  }
+  return expanded
+}
+
+export effect function normalizeControlPath(segments: readonly string[]): string!InvalidFormDefinition {
+  const expanded = controlPathSegments(segments)
+  if (expanded === undefined) {
+    throw new InvalidFormDefinition({ reason: "Control path contains an empty or invalid segment.", fieldPath: segments[0] })
   }
   if (!validCompositeSegments(expanded)) {
     throw new InvalidFormDefinition({ reason: "Control path must contain at least one non-empty segment." })
