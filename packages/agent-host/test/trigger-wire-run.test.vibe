@@ -1,0 +1,11 @@
+// spec/agent/schedule/triggers.md, "The run history keeps the last 100 records"
+import { assert, it } from "@effect/vitest"
+import { wireRun } from "../src/schedule/trigger-routes.vibe"
+
+it.effect("a run finishing before it started or succeeding with an error is wired coherently (spec/agent/schedule/triggers.md, 'The run history keeps the last 100 records')", () =>
+  effect {
+    const success = wireRun({ startedAt: 200, finishedAt: 100, record: { tag: "Ran", source: "RunNow", turn: "Completed" }, error: "boom" } as never)
+    assert.deepStrictEqual([success.finishedAt, success.status, "error" in success], [200, "success", false])
+    const missed = wireRun({ startedAt: 200, finishedAt: 200, record: { tag: "Missed", scheduledAt: 300 } } as never)
+    assert.deepStrictEqual([missed.status, missed.missedOccurrenceAt], ["skipped", 200])
+  })

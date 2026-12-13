@@ -154,13 +154,14 @@ function wireTrigger(trigger: SavedTrigger) {
   }
 }
 
-function wireRun(run: TriggerRun) {
+export function wireRun(run: TriggerRun) {
   const record = run.record
+  const status = wireStatus[runStatus(record)]
   return {
-    startedAt: run.startedAt, finishedAt: run.finishedAt, status: wireStatus[runStatus(record)],
-    ...(run.error === undefined ? {} : { error: run.error }),
+    startedAt: run.startedAt, finishedAt: Math.max(run.startedAt, run.finishedAt), status,
+    ...(status === "error" && run.error !== undefined && run.error.trim() !== "" ? { error: run.error } : {}),
     source: record.tag === "Ran" ? wireSource[record.source] : wireSource.Scheduled,
-    ...(record.tag === "Missed" ? { missedOccurrenceAt: record.scheduledAt } : {}),
+    ...(record.tag === "Missed" ? { missedOccurrenceAt: Math.min(record.scheduledAt, run.startedAt) } : {}),
   }
 }
 
