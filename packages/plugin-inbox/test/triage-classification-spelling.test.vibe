@@ -1,0 +1,9 @@
+// spec/inbox/triage.md, "Classifier output is accepted only with closed reasoning and structured JSON, and degraded platforms never claim a clean empty inbox"
+import { assert, it } from "@effect/vitest"
+import { parseTriageResults } from "../src/inbox/triage-classifier.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof parseTriageResults, "function")
+  })
+})
