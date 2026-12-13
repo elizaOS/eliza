@@ -1,0 +1,16 @@
+// spec/agent/conversation/conversations.md, "A fork copies every message before the chosen one, and only those, before it is listed"
+import { assert, it } from "@effect/vitest"
+import { forkService } from "../src/conversation/fork.vibe"
+
+it.effect("a copied message answering outside the prefix carries no reply link (spec/agent/conversation/conversations.md, 'A fork copies every message before the chosen one, and only those, before it is listed')", () =>
+  effect {
+    const upserted: { memory: { content: Record<string, unknown> } }[] = []
+    const source = { id: "source-1", roomId: "source-room", title: "Chat", createdAt: 1, updatedAt: 2, seq: 1, publication: "Published" }
+    const pending = { id: "fork-1", roomId: "fork-room", title: "Chat · edit", createdAt: 1, updatedAt: 2, seq: 2, publication: "ForkPending" }
+    const messages = [{ id: "m1", roomId: "source-room", entityId: "owner", createdAt: 1, content: { text: "Hi", inReplyTo: "outside" } }, { id: "m2", roomId: "source-room", entityId: "owner", createdAt: 2, content: { text: "Edit me" } }]
+    const runtime = { adapter: { getMemories: async () => messages, getCaches: async () => new Map(), setCaches: async () => {}, upsertMemories: async (rows: never[]) => { upserted.push(...rows) } }, roomHandlerQueue: { withLease: (_room: string, work: () => Promise<unknown>) => work() } }
+    const store = { createPending: async () => pending }
+    const result = try promise(() => forkService(runtime as never, store as never, "owner" as never).begin(source as never, { messageId: "m2", requestId: "req-1", expectedText: "Edit me" }))
+    assert.strictEqual(result.kind, "forked")
+    assert.deepStrictEqual(upserted.map((row) => row.memory.content), [{ text: "Hi" }])
+  })
