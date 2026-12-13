@@ -388,6 +388,24 @@ it.effect(`Read the days I asked about, offer to delete the one event I pointed 
   const byTitle = { type: "calendar_edit_local", event: { title: "test event" }, change: { time: "19:00" } }
   const fiveToSix = turn("Change the 5pm calendar event today to be at 6pm")
   const named = turn("Change the “test event” time to be at 7pm")
+  const review = []
+  for (const [request, at, asks] of [
+    [today, turn("What's on my calendar today?"), /share.*calendar events?\?$/i],
+    [{ type: "calendar_read_next" }, turn("What's my next event?"), /share.*next.*event\?$/i],
+    [byTime, fiveToSix, /open.*event.*edit.*\?$/i],
+  ] as const) {
+    const operation = try grounded(request, at)
+    if (typeof operation === "string") {
+      review.push(operation)
+      continue
+    }
+    const pending = { direct: true, timeZone: at.timeZone, ownerText: at.ownerText }
+    const asking = { ...pending, askBeforeActing: true } as const
+    const question = family.proposedText(operation, asking)?.forOwner
+    const handoff = family.proposedText(operation, pending)?.forOwner
+    review.push({ asks: asks.test(question ?? ""), immediate: /^(Checking|Finding)\b/.test(handoff ?? "") })
+  }
+  assert.deepStrictEqual(review, Array.from({ length: 3 }, () => ({ asks: true, immediate: true })))
   assert.deepStrictEqual([
     try grounded(byTime, fiveToSix), try grounded(byTitle, named), try grounded({ ...byTime, event: { ...byTime.event, title: "test event" } }, fiveToSix),
     try grounded({ ...byTitle, change: { time: "19:00", location: "Room 4", title: "test event" } }, named),

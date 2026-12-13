@@ -65,6 +65,7 @@ export interface ReadContinuation {
 
 export interface PendingRequest {
   readonly direct: boolean
+  readonly askBeforeActing?: true
   readonly timeZone: string | undefined
   readonly ownerText: string
 }

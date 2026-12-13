@@ -639,6 +639,14 @@ effect function continueCalendar(runtime: IAgentRuntime, read: EarlierRequest, o
 }
 
 function proposedCalendarText(operation: DeviceOperation, pending: PendingRequest): ProposalText | undefined {
+  if (pending.askBeforeActing) {
+    const forModel = "The owner reviews this Calendar request on the phone. No event has been read or changed."
+    switch (operation.type) {
+      case "calendar_read_next": return { forOwner: "Share your next calendar event?", forModel }
+      case "calendar_read_day": return { forOwner: "Share your calendar events?", forModel }
+      case "calendar_edit_local": return { forOwner: "Open that event for editing?", forModel }
+    }
+  }
   if (operation.type === "calendar_create_local") {
     const title = operation.fields.title === undefined ? "" : ` “${operation.fields.title}”`
     return { forOwner: pending.direct ? `Opening a new event${title} in Calendar.` : `Open a new event draft${title} in Calendar?` }

@@ -53,22 +53,22 @@ const forms: readonly ProposalForm[] = [
 const streamWords = { media: "media volume", ring: "ring volume", alarm: "alarm volume" } as const satisfies Record<Volume["stream"], string>
 const themeWords = { light: "light mode", dark: "dark mode", system: "the phone's own light or dark setting" } as const
 
-function volumeDoing(operation: Volume): string {
-  const stream = streamWords[operation.stream]
-  if (operation.percent !== undefined) return `Setting the ${stream} to ${operation.percent}%.`
+function volumeRequest(operation: Volume, ask: boolean): string {
+  const stream = `the ${streamWords[operation.stream]}`
+  const say = (verb: string, progress: string, target: string) => ask ? `${verb} ${target}?` : `${progress} ${target}.`
+  if (operation.percent !== undefined) return say("Set", "Setting", `${stream} to ${operation.percent}%`)
   switch (operation.change) {
-    case "max": return `Setting the ${stream} to maximum.`
-    case "up": return `Turning the ${stream} up.`
-    case "down": return `Turning the ${stream} down.`
-    case "mute": return operation.stream === "ring" ? "Trying to silence the ringer." : `Trying to mute the ${stream}.`
-    case "unmute": return `Unmuting the ${stream}.`
-    case undefined: return `Changing the ${stream}.`
+    case "max": return say("Set", "Setting", `${stream} to maximum`)
+    case "up": case "down": return say("Turn", "Turning", `${stream} ${operation.change}`)
+    case "mute": return operation.stream === "ring" ? say("Silence", "Trying to silence", "the ringer") : say("Mute", "Trying to mute", stream)
+    case "unmute": return say("Unmute", "Unmuting", stream)
+    case undefined: return say("Change", "Changing", stream)
   }
 }
 
 function doing(operation: SystemOperation): string {
   switch (operation.type) {
-    case "system_volume": return volumeDoing(operation)
+    case "system_volume": return volumeRequest(operation, false)
     case "system_appearance": return `Switching the display to ${themeWords[operation.theme]}.`
     case "system_text_size": return operation.percent !== undefined ? `Setting the text size to ${operation.percent}%.`
       : operation.change === "smaller" ? "Making the text smaller." : "Making the text larger."
@@ -195,7 +195,13 @@ export const systemFamily: DeviceProposalFamily = {
   guidance: () => [],
   now: phoneStatusNote,
   ground: (proposed: CheckedOperation, turn: DeviceTurn) => succeed<Grounding>(ground(proposed, turn)),
-  proposedText: (operation, { direct }): ProposalText | undefined => direct && isSystem(operation) ? { forOwner: doing(operation), forModel: running } : undefined,
+  proposedText: (operation, { direct, askBeforeActing }): ProposalText | undefined => {
+    if (askBeforeActing && operation.type === "system_volume") return {
+      forOwner: volumeRequest(operation, true),
+      forModel: "The owner reviews this volume change on the phone. The volume has not changed.",
+    }
+    return direct && isSystem(operation) ? { forOwner: doing(operation), forModel: running } : undefined
+  },
   settledText: (operation, result): ProposalText | undefined => {
     const said = isSystem(operation) ? readback(operation, result) : undefined
     return said === undefined ? undefined : { forModel: said }
