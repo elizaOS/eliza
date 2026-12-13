@@ -504,7 +504,8 @@ function text(value: unknown): string | null {
 }
 
 export function parseDigest(value: unknown): Digest {
-  const hex = isRecord(value) && value.tag === "Sha256" ? value.hex : value
+  const raw = isRecord(value) && value.tag === "Sha256" ? value.hex : value
+  const hex = typeof raw === "string" ? raw.trim().toLowerCase() : raw
   return typeof hex === "string" && HEX64.test(hex) ? { tag: "Sha256", hex } : { tag: "NotADigest" }
 }
 
@@ -733,7 +734,7 @@ export function manifestFacts(xml: string, badging = ""): ManifestFacts {
   const manifest = elements.find((node) => node.name === "manifest")
   const application = elements.find((node) => node.name === "application")
   const packageName = manifest?.attrs.package ?? /package: name='([^']+)'/.exec(badging)?.[1] ?? null
-  const named = (tags: readonly string[]) => elements.filter((node) => tags.includes(node.name)).flatMap((node) => node.attrs.name ?? [])
+  const named = (tags: readonly string[]) => [...new Set(elements.filter((node) => tags.includes(node.name)).flatMap((node) => (node.attrs.name ?? "").trim() || []))]
   const qualify = (name: string | undefined) => name === undefined ? "" : name.startsWith(".") ? `${packageName ?? ""}${name}` : name.includes(".") ? name : `${packageName ?? ""}.${name}`
   const components = elements.filter((node) => COMPONENT_TAGS.has(node.name)).map((node): ManifestComponent => ({
     tag: node.name,
@@ -741,11 +742,12 @@ export function manifestFacts(xml: string, badging = ""): ManifestFacts {
     exported: node.attrs.exported === AAPT_TRUE,
     permission: node.attrs.permission ?? null,
   }))
-  const versionCodeText = /versionCode='([^']*)'/.exec(badging)?.[1] ?? manifest?.attrs.versionCode ?? null
+  const versionCodeText = (/versionCode='([^']*)'/.exec(badging)?.[1] ?? manifest?.attrs.versionCode ?? null)?.trim() ?? null
+  const versionCodeValue = /^\d+$/.test(versionCodeText ?? "") ? Number(versionCodeText) : /^0x[0-9a-f]+$/i.test(versionCodeText ?? "") ? Number.parseInt(versionCodeText ?? "", 16) : Number.NaN
   return {
     packageName,
     versionCodeText,
-    versionCode: /^[1-9]\d*$/.test(versionCodeText ?? "") ? Number(versionCodeText) : /^0x[0-9a-f]+$/.test(versionCodeText ?? "") ? Number.parseInt(versionCodeText ?? "", 16) || null : null,
+    versionCode: Number.isSafeInteger(versionCodeValue) ? versionCodeValue : null,
     versionName: /versionName='([^']*)'/.exec(badging)?.[1] ?? manifest?.attrs.versionName ?? null,
     permissions: named(["uses-permission", "uses-permission-sdk-23"]),
     components,
@@ -768,8 +770,8 @@ export function buildTypeOf(tree: string): ApkBuildType {
 
 function signerReport(output: string): SignerReport {
   return {
-    legacy: [...output.matchAll(/Signer #([0-9]+) certificate SHA-256 digest:\s*([a-fA-F0-9]{64})/g)].map((row) => ({ number: Number(row[1]), certificate: parseDigest(row[2]?.toLowerCase()) })),
-    ranged: [...output.matchAll(/Signer \(minSdkVersion=([0-9]+), maxSdkVersion=([0-9]+)\) certificate SHA-256 digest:\s*([a-fA-F0-9]{64})/g)].map((row) => ({
+    legacy: [...new Map([...output.matchAll(/Signer #([0-9]+) certificate SHA-256 digest:\s*([a-fA-F0-9]{64})(?![a-fA-F0-9])/g)].map((row) => [`${row[1]}:${row[2]?.toLowerCase()}`, { number: Number(row[1]), certificate: parseDigest(row[2]?.toLowerCase()) }])).values()],
+    ranged: [...output.matchAll(/Signer \(minSdkVersion=([0-9]+), maxSdkVersion=([0-9]+)\) certificate SHA-256 digest:\s*([a-fA-F0-9]{64})(?![a-fA-F0-9])/g)].map((row) => ({
       minApi: Number(row[1]),
       maxApi: Number(row[2]),
       certificate: parseDigest(row[3]?.toLowerCase()),
@@ -906,7 +908,8 @@ export function apkReleaseBlockers(row: unknown, review: ReleaseReview = {}): Re
 }
 
 export function qaEvidenceAdmission(apkSha256: string, evidence: unknown, evidenceSha256: unknown): QaReceipt {
-  const rows = isRecord(evidence) && evidence.format === QA_EVIDENCE_FORMAT && Array.isArray(evidence.results) ? evidence.results.filter(isRecord).filter((row) => row.apkSha256 === apkSha256) : []
+  const wanted = apkSha256.trim().toLowerCase()
+  const rows = isRecord(evidence) && evidence.format === QA_EVIDENCE_FORMAT && Array.isArray(evidence.results) ? evidence.results.filter(isRecord).filter((row) => typeof row.apkSha256 === "string" && row.apkSha256.trim().toLowerCase() === wanted) : []
   const [row] = rows
   if (row === undefined || rows.length !== 1) return { tag: "QaAbsent" }
   const checks = isRecord(row.checks) ? row.checks : {}
@@ -914,8 +917,8 @@ export function qaEvidenceAdmission(apkSha256: string, evidence: unknown, eviden
     tag: "QaRecorded",
     evidence: parseDigest(evidenceSha256),
     apk: parseDigest(row.apkSha256),
-    provider: text(row.provider) ?? "",
-    outcome: row.outcome === "passed" ? "QaPassed" : "QaNotPassed",
+    provider: (text(row.provider) ?? "").trim(),
+    outcome: typeof row.outcome === "string" && row.outcome.trim().toLowerCase() === "passed" ? "QaPassed" : "QaNotPassed",
     passedChecks: cloudSpeechChecks.filter((check) => checks[check] === true),
   }
 }
@@ -969,16 +972,20 @@ export function apkUpdateAdmission(update: ApkUpdate): UpdateProblem[] {
 
 function walkInventory(output: string): Inventory {
   if (/run-as: package not debuggable|is not debuggable|Package .* is unknown/.test(output)) return UNAVAILABLE
-  if (/^READBACK_EXIT=(\d+)\s*$/m.exec(output)?.[1] !== "0") return FAILED
-  return {
-    tag: "InventoryRead",
-    files: output.split(/\r?\n/).flatMap((line): FileDigest[] => {
-      const match = /^([0-9a-f]{64})\s+\.\/(\S.*)$/.exec(line.trim())
-      const digest = match?.[1]
-      const file = match?.[2]
-      return digest === undefined || file === undefined ? [] : [{ domain: file.includes("/") ? file.slice(0, file.indexOf("/")) : ".", file, digest }]
-    }),
+  if (!/^0+$/.test(/^READBACK_EXIT=(\d+)\s*$/m.exec(output)?.[1] ?? "")) return FAILED
+  const files = output.split(/\r?\n/).flatMap((line): FileDigest[] => {
+    const match = /^([0-9a-fA-F]{64})\s+\.\/(\S.*)$/.exec(line.trim())
+    const digest = match?.[1]?.toLowerCase()
+    const file = match?.[2]
+    return digest === undefined || file === undefined ? [] : [{ domain: file.includes("/") ? file.slice(0, file.indexOf("/")) : ".", file, digest }]
+  })
+  const unique = new Map<string, FileDigest>()
+  for (const file of files) {
+    const seen = unique.get(file.file)
+    if (seen !== undefined && seen.digest !== file.digest) return FAILED
+    unique.set(file.file, file)
   }
+  return { tag: "InventoryRead", files: [...unique.values()] }
 }
 
 function exportInventory(output: string): Inventory {
@@ -1002,9 +1009,11 @@ function exportInventory(output: string): Inventory {
 }
 
 export effect function integrityQuery(authority: string, nonce: string) {
-  if (!/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/i.test(authority)) throw new IntegrityQueryRefused({ message: "Integrity authority must be a content-provider authority" })
-  if (!/^[0-9a-f]{32,128}$/.test(nonce)) throw new IntegrityQueryRefused({ message: "Integrity nonce must be 32 to 128 hex characters" })
-  return ["shell", "content", "query", "--uri", `'content://${authority}/domains?nonce=${nonce}'`]
+  const namedAuthority = authority.trim().toLowerCase()
+  const namedNonce = nonce.trim().toLowerCase()
+  if (!/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/.test(namedAuthority)) throw new IntegrityQueryRefused({ message: "Integrity authority must be a content-provider authority" })
+  if (!/^[0-9a-f]{32,128}$/.test(namedNonce)) throw new IntegrityQueryRefused({ message: "Integrity nonce must be 32 to 128 hex characters" })
+  return ["shell", "content", "query", "--uri", `'content://${namedAuthority}/domains?nonce=${namedNonce}'`]
 }
 
 export function readbackInventory(privateWalk: string, integrityExport?: string): Inventory {

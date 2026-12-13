@@ -1,0 +1,23 @@
+// spec/os/image/apk.md, "Story: Put only a reviewed release APK into an image"
+import { assert, it } from "@effect/vitest"
+import { integrityQuery, manifestFacts, parseApkSignerDigest, parseDigest, qaEvidenceAdmission, readbackInventory } from "../src/image/apk.vibe"
+
+it.effect("a digest, version, signer, qa row and readback are read past spelling and repeats (spec/os/image/apk.md, 'Story: Put only a reviewed release APK into an image')", () =>
+  effect {
+    const hex = "a".repeat(64)
+    assert.deepStrictEqual(parseDigest(` ${hex.toUpperCase()} `), { tag: "Sha256", hex })
+    const tree = ["E: manifest", "  A: package=\"com.example\"", "  E: uses-permission", "    A: name=\"android.permission.INTERNET\"", "  E: uses-permission", "    A: name=\"android.permission.INTERNET\"", "  E: application"].join("\n")
+    assert.deepStrictEqual(manifestFacts(tree, "package: name='com.example' versionCode='007'").permissions, ["android.permission.INTERNET"])
+    assert.strictEqual(manifestFacts(tree, "package: name='com.example' versionCode='007'").versionCode, 7)
+    assert.strictEqual(manifestFacts(tree, "package: name='com.example' versionCode='99999999999999999999'").versionCode, null)
+    assert.strictEqual(parseApkSignerDigest(`Signer #1 certificate SHA-256 digest: ${hex}a`), undefined)
+    assert.strictEqual(parseApkSignerDigest(`Signer #1 certificate SHA-256 digest: ${hex}\nSigner #1 certificate SHA-256 digest: ${hex}`), hex)
+    const qa = qaEvidenceAdmission(hex, { format: "cloud-voice-qualification-v1", results: [{ apkSha256: hex.toUpperCase(), provider: " lab ", outcome: " Passed ", checks: {} }] }, hex)
+    assert.strictEqual(qa.tag, "QaRecorded")
+    if (qa.tag === "QaRecorded") { assert.strictEqual(qa.provider, "lab"); assert.strictEqual(qa.outcome, "QaPassed") }
+    const readback = readbackInventory(`${hex.toUpperCase()} ./data/a\n${hex} ./data/a\nREADBACK_EXIT=00`)
+    assert.strictEqual(readback.tag, "InventoryRead")
+    if (readback.tag === "InventoryRead") assert.strictEqual(readback.files.length, 1)
+    const query = try integrityQuery("Example.Provider", "AB".repeat(16))
+    assert.isTrue(query.join(" ").includes("content://example.provider/domains?nonce=" + "ab".repeat(16)))
+  })
