@@ -1,0 +1,11 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"
+import { assert, it } from "@effect/vitest"
+import { telegramChatDeepLink } from "../src/client.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(telegramChatDeepLink(".."), "/telegram/chats/%2E%2E")
+    assert.strictEqual(telegramChatDeepLink("."), "/telegram/chats/%2E")
+    assert.strictEqual(telegramChatDeepLink("user:2001"), "/telegram/chats/user%3A2001")
+  })
+})

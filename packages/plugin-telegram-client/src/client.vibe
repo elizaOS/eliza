@@ -180,7 +180,8 @@ export function readAccountEvent(frame: unknown): AccountEvent | undefined {
 }
 
 export function telegramChatDeepLink(chat: string): string {
-  return `/telegram/chats/${chat}`
+  const segment = chat === "." || chat === ".." ? chat.replaceAll(".", "%2E") : encodeURIComponent(chat)
+  return `/telegram/chats/${segment}`
 }
 
 export function telegramProposalDeepLink(proposal: number): string {
