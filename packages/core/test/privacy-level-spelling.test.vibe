@@ -1,0 +1,10 @@
+// spec/core/plugins.md, "Story: Load and roll back a plugin"
+import { assert, it } from "@effect/vitest"
+import { getAccountPrivacy } from "../src/connectors/privacy.vibe"
+
+it.effect("a hyphenated or cased privacy level is the level it names (spec/core/plugins.md, 'Story: Load and roll back a plugin')", () =>
+  effect {
+    assert.strictEqual(getAccountPrivacy({ metadata: { privacy: "team-visible" } } as never), "team_visible")
+    assert.strictEqual(getAccountPrivacy({ metadata: { privacy: " Public " } } as never), "public")
+    assert.strictEqual(getAccountPrivacy({ metadata: { privacy: "everyone" } } as never), "owner_only")
+  })
