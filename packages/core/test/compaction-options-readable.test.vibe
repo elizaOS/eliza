@@ -1,0 +1,17 @@
+// spec/core/context.md, "A host compacts old history in token-budgeted blocks while keeping standing instructions and recent messages verbatim"
+import { assert, it } from "@effect/vitest"
+import { compactHistory } from "../src/runtime/history-window.vibe"
+
+it.effect("unreadable compaction options still bound the boundary (spec/core/context.md, 'A host compacts old history in token-budgeted blocks while keeping standing instructions and recent messages verbatim')", () =>
+  effect {
+    const sources = Array.from({ length: 10 }, (_, index) => ({ id: `m${index}`, fromUser: index % 2 === 0, text: "word ".repeat(30) }))
+    const nan = compactHistory(sources, { compactThresholdTokens: Number.NaN, keepRecentTokens: Number.NaN, previousBoundary: 1.5 })
+    assert.strictEqual(Number.isSafeInteger(nan.boundary), true)
+    assert.isAtLeast(nan.boundary, 0)
+    assert.isAtMost(nan.boundary, sources.length)
+    const past = compactHistory(sources, { compactThresholdTokens: 1, keepRecentTokens: -5, previousBoundary: 999 })
+    assert.strictEqual(Number.isSafeInteger(past.boundary), true)
+    assert.isAtMost(past.boundary, sources.length)
+    const small = compactHistory(sources, { compactThresholdTokens: 1, keepRecentTokens: 10 })
+    assert.strictEqual(small.compacted, true)
+  })
