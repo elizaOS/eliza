@@ -45,18 +45,21 @@ export function hasImage(body: ChatRequest): boolean {
 
 const schemaMaps = ["properties", "patternProperties", "$defs", "definitions", "dependentSchemas", "dependencies"]
 const schemaLists = ["anyOf", "oneOf", "allOf", "prefixItems"]
-const schemaValues = ["additionalItems", "additionalProperties", "contains", "then", "else", "unevaluatedItems", "unevaluatedProperties"]
+const schemaValues = ["additionalItems", "additionalProperties", "contains", "then", "else", "unevaluatedItems", "unevaluatedProperties", "not", "if", "propertyNames", "contentSchema"]
 
-function closedSchema(schema: unknown): boolean {
+export function closedJsonSchema(schema: unknown): boolean {
   const pending = [schema]
+  const seen = new Set<unknown>()
   while (pending.length > 0) {
     const node = pending.pop()
-    if (!isRecord(node)) continue
+    if (!isRecord(node) || seen.has(node)) continue
+    seen.add(node)
     const properties = isRecord(node.properties) ? node.properties : undefined
     const objectType = node.type === "object" || (Array.isArray(node.type) && node.type.includes("object"))
     if (objectType || properties !== undefined) {
       const required = Array.isArray(node.required) ? node.required : []
-      if (node.additionalProperties !== false || !Object.keys(properties ?? {}).every((key) => required.includes(key))) return false
+      const keys = Object.keys(properties ?? {})
+      if (node.additionalProperties !== false || required.length !== keys.length || !keys.every((key) => required.includes(key))) return false
     }
     for (const key of schemaMaps) {
       const children = node[key]
@@ -78,7 +81,7 @@ function closedSchema(schema: unknown): boolean {
 
 function formatServable(format: ResponseFormat | undefined): boolean {
   if (format?.type !== "json_schema" || format.json_schema.strict !== true) return true
-  return format.json_schema.schema !== undefined && closedSchema(format.json_schema.schema)
+  return format.json_schema.schema !== undefined && closedJsonSchema(format.json_schema.schema)
 }
 
 function textChars(message: ChatMessage): number {

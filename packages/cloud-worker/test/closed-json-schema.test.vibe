@@ -1,0 +1,10 @@
+// spec/cloud/index.md, "Story: Use inference on my subscription or funded pilot account"
+import { assert, it } from "@effect/vitest"
+import { closedJsonSchema } from "../src/services/chat-request.vibe"
+
+it("a strict schema requiring a property it does not declare is not closed (spec/cloud/index.md, 'Story: Use inference on my subscription or funded pilot account')", () => {
+    assert.isTrue(closedJsonSchema({ type: "object", properties: { a: { type: "string" } }, required: ["a"], additionalProperties: false }))
+    assert.isFalse(closedJsonSchema({ type: "object", properties: { a: { type: "string" } }, required: ["a", "b"], additionalProperties: false }))
+    assert.isFalse(closedJsonSchema({ type: "object", properties: { a: { type: "string" } }, required: ["a", "a"], additionalProperties: false }))
+    assert.isFalse(closedJsonSchema({ type: "object", properties: { a: { type: "string" } }, required: ["a"], additionalProperties: false, not: { type: "object", properties: { b: {} }, required: [], additionalProperties: false } }))
+})
