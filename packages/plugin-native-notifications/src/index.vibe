@@ -66,6 +66,9 @@ export effect function listMirroredNotifications(
     return { outcome: "MirrorWithheld", items: [], scope: "", totalRows: 0 }
   }
   const listed = try tryPromise(() => device.list())
+  if (listed.scope.trim() === "" && listed.items.length > 0) {
+    return { outcome: "MirrorWithheld" as const, items: [], scope: "", totalRows: 0 }
+  }
   const outcome = mirrorListOutcome(fence, listed.items.length)
   if (outcome !== "MirrorRows") {
     return { outcome, items: [], scope: listed.scope, totalRows: listed.items.length }

@@ -1,0 +1,20 @@
+import { assert, it } from "@effect/vitest"
+import { listMirroredNotifications } from "../src/index.vibe"
+
+it.effect("mirrored rows listed under no scope are withheld", effect () => {
+  const row = { id: "n1", revision: "r1", source: "own", appLabel: "ChatApp", title: "One", text: "hi", at: 1, clearable: true, canOpen: true }
+  let scope = "  "
+  const device = {
+    mirrorStatus: async () => ({ revision: "m1", enabled: true, accessGranted: true, connected: true, paused: false, history: true, historyUnavailable: false, apps: [] }),
+    list: async () => ({ scope, items: [row] }),
+  }
+  const context = { unlocked: true, foreground: true }
+  const withheld = try listMirroredNotifications(context, device as never)
+  scope = "owner"
+  const listed = try listMirroredNotifications(context, device as never)
+  try Effect.try(() => {
+    assert.strictEqual(withheld.outcome, "MirrorWithheld")
+    assert.deepStrictEqual(withheld.items, [])
+    assert.strictEqual(listed.items.length, 1)
+  })
+})
