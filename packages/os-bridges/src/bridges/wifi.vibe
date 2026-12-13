@@ -56,7 +56,12 @@ schema Connectivity { online: boolean; validated: boolean; captivePortal: boolea
 schema Join { status: "connected" | "captivePortal" | "declined" | "unverified" | "notConnected" | "wrongPassword" | "savedNetwork" }
 
 function offers(found: readonly (WiFiNetwork & { security: WiFiSecurity })[], options: ListNetworksOptions | undefined): ListNetworksResult {
-  const byRow = new Map(found.map((network): [ScanRow, WiFiNetwork] => [{ network: network.ssid, strength: network.rssi, security: SECURITY[network.security] }, network]))
+  // A row whose strength or frequency cannot be read, or whose secured flag
+  // disagrees with its security kind, is not a usable offer.
+  const usable = found.filter((network) => Number.isFinite(network.rssi) && network.rssi <= 0 && network.rssi >= -120
+    && Number.isFinite(network.frequency) && network.frequency > 0
+    && network.secured === (network.security !== "open" && network.security !== "owe"))
+  const byRow = new Map(usable.map((network): [ScanRow, WiFiNetwork] => [{ network: network.ssid, strength: network.rssi, security: SECURITY[network.security] }, network]))
   const strongest = offeredRows([...byRow.keys()], options?.joinable === true).flatMap((row) => byRow.get(row) ?? []).sort((a, b) => b.rssi - a.rssi)
   const limit = options?.limit
   return { networks: limit !== undefined && limit > 0 ? strongest.slice(0, limit) : strongest }
