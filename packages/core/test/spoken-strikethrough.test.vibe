@@ -1,0 +1,9 @@
+// spec/core/packageExports.md, "Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions"
+import { assert, it } from "@effect/vitest"
+import { sanitizeSpeechText } from "../src/spoken-text.vibe"
+
+it.effect("struck-through words are deleted markup, not speech (spec/core/packageExports.md, 'Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions')", () =>
+  effect {
+    assert.strictEqual(sanitizeSpeechText("This is ~~wrong~~ right"), "This is right")
+    assert.strictEqual(sanitizeSpeechText("Keep ~ this"), "Keep this")
+  })
