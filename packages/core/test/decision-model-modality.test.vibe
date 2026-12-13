@@ -1,3 +1,4 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"; spec/core/secretSession.md, "A conversation with stable references gives a value the same reference in every turn, and restores only references its session wrote"; spec/core/pseudonymSession.md, "Replacement and restoration share the exact current mapping"
 import { assert, describe, it } from "@effect/vitest"
 import {
   ModelType,

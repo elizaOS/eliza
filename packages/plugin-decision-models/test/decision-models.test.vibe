@@ -1,3 +1,4 @@
+// spec/core/models.md, "Story: Dispatch a complete admitted request"; spec/core/models.md, "Admission checks the complete request without changing its source bytes"; spec/core/models.md, "An aborted active dispatch eventually settles as cancelled"; spec/core/registries.md, "Model registration preserves every handler and its provider identity"
 import { assert, describe, it } from "@effect/vitest"
 import {
   AgentRuntime,

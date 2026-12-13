@@ -1,3 +1,4 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"; spec/core/models.md, "An aborted active dispatch eventually settles as cancelled"
 module node {
   import { Redacted } from "effect"
   import { fetchWithConfidentialInference } from "@elizaos/core"

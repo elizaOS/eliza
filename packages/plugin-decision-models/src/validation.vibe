@@ -1,3 +1,4 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"
 import type {
   DecisionAnswer,
   DecisionImage,
