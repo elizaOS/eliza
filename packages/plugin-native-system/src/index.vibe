@@ -22,6 +22,13 @@ effect function requireSystemSurface(authority: SystemAuthority, operation: Syst
   }
 }
 
+function canonicalLocale(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const named = value.trim().replace(/_/gu, "-")
+  if (!/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/u.test(named)) return undefined
+  return named.split("-").map((part, index) => index === 0 ? part.toLowerCase() : part.length === 2 ? part.toUpperCase() : part.length === 4 ? part[0].toUpperCase() + part.slice(1).toLowerCase() : part.toLowerCase()).join("-")
+}
+
 effect function webLocaleFallback(options: { readonly fallbackLocale?: string; readonly fallbackHour24?: boolean }): NativeLocaleResult!! {
   const detected = Effect.try(() => {
     const resolved = Intl.DateTimeFormat().resolvedOptions()
@@ -31,7 +38,7 @@ effect function webLocaleFallback(options: { readonly fallbackLocale?: string; r
     }
   }) catch () => ({ locale: "en-US", hour24: false })
   return {
-    locale: options.fallbackLocale ?? detected.locale,
+    locale: canonicalLocale(options.fallbackLocale) ?? detected.locale,
     hour24: options.fallbackHour24 ?? detected.hour24,
     source: "web-fallback",
     nativeAvailable: false,
@@ -46,11 +53,12 @@ export effect function readNativeLocale(
     return try webLocaleFallback(options)
   }
   const native = tryPromise(() => device.getLocaleInfo()) catch () => undefined
-  if (native === undefined) {
+  const locale = native === undefined ? undefined : canonicalLocale(native.locale)
+  if (native === undefined || locale === undefined) {
     return try webLocaleFallback(options)
   }
   return {
-    locale: native.locale,
+    locale,
     hour24: native.hour24,
     source: "native",
     nativeAvailable: true,

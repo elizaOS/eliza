@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { readNativeLocale } from "../src/index.vibe"
+
+it.effect("a padded underscore locale reads canonically, an unreadable one falls back", effect () => {
+  const deviceFor = (locale: string) => ({ getLocaleInfo: async () => ({ locale, hour24: true }) })
+  const canonical = try readNativeLocale(deviceFor(" en_US ") as never)
+  const fallback = try readNativeLocale(deviceFor("not a locale!!") as never, { fallbackLocale: " fr_FR " })
+  try Effect.try(() => {
+    assert.strictEqual(canonical.locale, "en-US")
+    assert.strictEqual(canonical.source, "native")
+    assert.strictEqual(fallback.locale, "fr-FR")
+    assert.strictEqual(fallback.source, "web-fallback")
+  })
+})
