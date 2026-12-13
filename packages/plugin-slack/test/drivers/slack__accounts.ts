@@ -50,8 +50,7 @@ interface AccountsInstance {
 }
 
 const instances = new Map<string, AccountsInstance>()
-// Events set the OAuth clock. Request deadlines still need a real, interruptible timer.
-const timers = Effect.runSync(Clock.Clock)
+const requestClock = Effect.runSync(Clock.Clock)
 
 const deferred = <A>(): Deferred<A> => Promise.withResolvers<A>()
 
@@ -75,7 +74,7 @@ async function createInstance(): Promise<AccountsInstance> {
     currentTimeNanos: Effect.sync(() => BigInt(holder.current?.nowSec ?? 0) * 1_000_000_000n),
     monotonicTimeNanosUnsafe: () => BigInt(holder.current?.nowSec ?? 0) * 1_000_000_000n,
     monotonicTimeNanos: Effect.sync(() => BigInt(holder.current?.nowSec ?? 0) * 1_000_000_000n),
-    sleep: (duration) => timers.sleep(duration),
+    sleep: (duration) => requestClock.sleep(duration),
   }
 
   const http = Layer.succeed(HttpClient.HttpClient, HttpClient.make((request, url) => Effect.promise(async () => {
