@@ -9,7 +9,7 @@ export const CALENDAR_CAPABILITY = "calendar.local-event.v1"
 const Identifier = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/))
 const Revision = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
 const plain = (max: number, blank: boolean) => Schema.String.check(Schema.isMaxLength(max),
-  Schema.makeFilter((value: string) => !value.includes("\0") && (blank || value.trim() !== "")))
+  Schema.makeFilter((value: string) => !value.includes("\0") && (blank || value.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").trim() !== "")))
 
 export schema CalendarTarget {
   sourceId: Identifier

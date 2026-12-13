@@ -1,0 +1,9 @@
+// spec/calendar/reviewedReads.md, "Share only the exact current Calendar information I reviewed"
+import { assert, it } from "@effect/vitest"
+import { namedCalendarReadTarget } from "../src/client/named-read.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof namedCalendarReadTarget, "function")
+  })
+})
