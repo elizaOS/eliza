@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { deterministicSample, getDeterministicNames } from "../src/utils/deterministic.vibe"
+
+it.effect("a fractional count samples the whole items it names and no more (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(deterministicSample([1, 2, 3], 1.9, "s").length, 1)
+    assert.strictEqual(getDeterministicNames(2.9, "s").length, 2)
+    assert.deepStrictEqual(getDeterministicNames(Number.NaN, "s"), [])
+  })
