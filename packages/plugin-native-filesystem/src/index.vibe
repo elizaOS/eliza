@@ -61,6 +61,7 @@ export function outcomeRowsToEffect(status: FilesStatus, outcomes: readonly File
   if (outcomes.some((row) => row.status === "missing")) return "FileMissing"
   if (outcomes.some((row) => row.status === "invalid")) return "FileDenied"
   if (outcomes.some((row) => row.status === "failed" || row.status === "changed" || row.status === "unchanged")) return "FileUncertain"
+  if (outcomes.some((row) => row.status !== "applied")) return "FileUncertain"
   return "FileApplied"
 }
 

@@ -7,5 +7,7 @@ it.effect("regression", effect () => {
     assert.strictEqual(outcomeRowsToEffect("ready", [], ["/a", "/b"]), "FileUncertain")
     assert.strictEqual(outcomeRowsToEffect("ready", [{ path: "/x", status: "applied" } as never], ["/a"]), "FileUncertain")
     assert.strictEqual(outcomeRowsToEffect("ready", [], []), "FileApplied")
+    assert.strictEqual(outcomeRowsToEffect("ready", [{ path: "/a", status: "applied" } as never], ["/a"]), "FileApplied")
+    assert.strictEqual(outcomeRowsToEffect("ready", [{ path: "/a", status: "mystery" } as never], ["/a"]), "FileUncertain")
   })
 })
