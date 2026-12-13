@@ -1,0 +1,11 @@
+// spec/x/index.md, "Story: Post without repeating what was just posted"
+import { assert, it } from "@effect/vitest"
+import { isDuplicateTweetText, normalizeTweetWords } from "../src/limits-and-text.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(normalizeTweetWords("Café don’t"), ["cafe", "don't"])
+    assert.strictEqual(isDuplicateTweetText("Café don’t go", ["cafe don't go"]), true)
+    assert.strictEqual(isDuplicateTweetText("a different post entirely", ["cafe don't go"]), false)
+  })
+})

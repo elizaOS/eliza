@@ -205,7 +205,9 @@ export function splitXDirectMessageContent(text: string): string[] {
 
 export function normalizeTweetWords(text: string): string[] {
   const withoutUrls = text.replace(URL_PATTERN, " ")
-  const cleaned = withoutUrls.toLowerCase().replace(/[^\p{L}\p{N}#@\s]+/gu, " ")
+  const folded = withoutUrls.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()
+    .replace(/ß/gu, "ss").replace(/æ/gu, "ae").replace(/ø/gu, "o").replace(/[‘’]/gu, "'")
+  const cleaned = folded.replace(/[^\p{L}\p{N}#@'\s]+/gu, " ")
   return cleaned.split(/\s+/u).filter((w) => w.length > 0)
 }
 
