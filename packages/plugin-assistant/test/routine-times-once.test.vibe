@@ -10,5 +10,6 @@ it.effect("each routine time and day is told once", effect () => {
     assert.strictEqual(told.includes("Monday, Monday"), false)
     assert.strictEqual(spelled, "07:30 every day")
     assert.strictEqual(windowed, "morning (09:00) every day")
+    assert.strictEqual(routineTimes({ windows: [], times: ["  "], days: [] } as never), "no set time every day")
   })
 })

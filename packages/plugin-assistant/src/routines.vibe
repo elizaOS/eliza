@@ -88,7 +88,7 @@ export function routineTimes(routine: Pick<WireRoutine, "windows" | "times" | "d
   })
   const days = [...new Set(routine.days)]
   const at = [...windows.map((window) => `${window} (${hhmm(windowHours[window] * 60)})`), ...times].join(", ")
-  return `${at}${days.length === 0 ? " every day" : ` on ${days.map((day) => weekdayWords[day]).join(", ")}`}`
+  return `${at === "" ? "no set time" : at}${days.length === 0 ? " every day" : ` on ${days.map((day) => weekdayWords[day]).join(", ")}`}`
 }
 
 const taskIdsOf = (record: RoutineRecord) => [record.taskId, ...(record.moreTaskIds ?? [])]
