@@ -281,38 +281,44 @@ export class SchedulingService extends Service {
   }
 
   registerGate(gate: ScheduleGate): boolean {
+    if (gate.id.trim() === "" || this.gates.has(gate.id.trim())) return false
     if (!this.stepSync({ type: "registerPort", registry: "GateRegistry" })) return false
-    this.gates.set(gate.id, gate)
+    this.gates.set(gate.id.trim(), gate)
     return true
   }
 
   registerCompletionCheck(check: CompletionCheck): boolean {
+    if (check.id.trim() === "" || this.completionChecks.has(check.id.trim())) return false
     if (!this.stepSync({ type: "registerPort", registry: "CompletionCheckRegistry" })) return false
-    this.completionChecks.set(check.id, check)
+    this.completionChecks.set(check.id.trim(), check)
     return true
   }
 
   registerEscalationLadder(ladder: EscalationLadder): boolean {
+    if (ladder.id.trim() === "" || this.escalationLadders.has(ladder.id.trim())) return false
     if (!this.stepSync({ type: "registerPort", registry: "EscalationLadderRegistry" })) return false
-    this.escalationLadders.set(ladder.id, ladder)
+    this.escalationLadders.set(ladder.id.trim(), ladder)
     return true
   }
 
   registerAnchorProvider(provider: AnchorProvider): boolean {
+    if (provider.id.trim() === "" || this.anchorProviders.has(provider.id.trim())) return false
     if (!this.stepSync({ type: "registerPort", registry: "AnchorRegistry" })) return false
-    this.anchorProviders.set(provider.id, provider)
+    this.anchorProviders.set(provider.id.trim(), provider)
     return true
   }
 
   registerConsolidationPolicy(policy: ConsolidationPolicy): boolean {
+    if (policy.id.trim() === "" || this.consolidationPolicies.has(policy.id.trim())) return false
     if (!this.stepSync({ type: "registerPort", registry: "ConsolidationRegistry" })) return false
-    this.consolidationPolicies.set(policy.id, policy)
+    this.consolidationPolicies.set(policy.id.trim(), policy)
     return true
   }
 
   registerTickHook(hook: TickHook): boolean {
+    if (hook.id.trim() === "" || this.tickHooks.has(hook.id.trim())) return false
     if (!this.stepSync({ type: "registerTickHook" })) return false
-    this.tickHooks.set(hook.id, hook)
+    this.tickHooks.set(hook.id.trim(), hook)
     return true
   }
 

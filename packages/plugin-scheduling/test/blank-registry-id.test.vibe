@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { SchedulingService } from "../src/index.vibe"
+
+it.effect("a registry entry naming nothing is refused, a padded name registers once", effect () => {
+  const service = new SchedulingService()
+  try tryPromise(async () => {
+    assert.isFalse(service.registerGate({ id: "   ", evaluate: () => true }))
+    assert.isFalse(service.registerTickHook({ id: "", onTick: () => {} }))
+    assert.isTrue(service.registerGate({ id: " allow ", evaluate: () => true }))
+    assert.isFalse(service.registerGate({ id: "allow", evaluate: () => false }))
+    assert.isTrue(await service.evaluateGates("dossier", 15_000))
+    assert.isTrue(service.registerEscalationLadder({ id: " urgent ", delaysMs: [60_000], maxSteps: 1 }))
+    assert.strictEqual(service.resolveEscalationDelayMs("urgent", 0), 60_000)
+  })
+})
