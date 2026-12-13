@@ -179,15 +179,27 @@ export interface ExtendedImageGenerationResult extends ImageGenerationResult {
   revisedPrompt?: string
 }
 
+export function imagePromptRenders(prompt: string): boolean {
+  return prompt.replace(/[\s\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}]/gu, "") !== ""
+}
+
+export function imageSizeOf(size: string | undefined): string | undefined {
+  const match = /^(\d{1,5})x(\d{1,5})$/.exec(size?.trim() ?? "")
+  if (match === null) return undefined
+  const width = Number(match[1])
+  const height = Number(match[2])
+  return width >= 16 && width <= 4096 && height >= 16 && height <= 4096 ? `${width}x${height}` : undefined
+}
+
 export function handleImageGeneration(
   runtime: IAgentRuntime,
   params: ExtendedImageGenerationParams,
 ): Promise<ExtendedImageGenerationResult[]> {
   return runPromise(effect {
-    if (typeof params.prompt !== "string" || !/[\p{L}\p{N}]/u.test(params.prompt)) {
+    if (typeof params.prompt !== "string" || !imagePromptRenders(params.prompt)) {
       throw new OpenAiFailure({ reason: "IMAGE generation requires a non-empty prompt.", retryable: false })
     }
-    if (params.size !== undefined && !/^\d+x\d+$/u.test(params.size.trim())) {
+    if (params.size !== undefined && imageSizeOf(params.size) === undefined) {
       throw new OpenAiFailure({ reason: "IMAGE size must name a width and height.", retryable: false })
     }
     const count = params.count ?? 1
@@ -195,7 +207,7 @@ export function handleImageGeneration(
       throw new OpenAiFailure({ reason: "IMAGE count must be between 1 and 10.", retryable: false })
     }
     const model = getImageModel(runtime)
-    const size = params.size ?? "1024x1024"
+    const size = imageSizeOf(params.size) ?? "1024x1024"
     const baseURL = getBaseURL(runtime)
     const raw = try openAiJsonPost({
       baseURL,

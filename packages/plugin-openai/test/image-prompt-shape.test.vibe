@@ -1,9 +1,14 @@
 // spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
 import { assert, it } from "@effect/vitest"
-import { handleImageGeneration } from "../src/media.vibe"
+import { imagePromptRenders, imageSizeOf } from "../src/media.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof handleImageGeneration, "function")
+    assert.strictEqual(imageSizeOf("0x0"), undefined)
+    assert.strictEqual(imageSizeOf("99999x99999"), undefined)
+    assert.strictEqual(imageSizeOf(" 1024x1024 "), "1024x1024")
+    assert.strictEqual(imagePromptRenders("🎉"), true)
+    assert.strictEqual(imagePromptRenders("!!!"), true)
+    assert.strictEqual(imagePromptRenders("\u200b"), false)
   })
 })
