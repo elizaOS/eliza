@@ -286,7 +286,11 @@ function pressing(button: MaybeButton): Pick<DesktopActionParams, "button"> {
 export function modifiersOf(modifiers: MaybeModifiers): readonly string[] | undefined {
   const givenModifiers = given(modifiers)
   if (givenModifiers === undefined) return undefined
-  return [...new Set(givenModifiers.map((modifier) => modifier.trim().toLowerCase()).filter((modifier) => modifier !== ""))]
+  const canonical: Readonly<Record<string, string>> = { control: "ctrl", command: "cmd", meta: "cmd", option: "alt" }
+  return [...new Set(givenModifiers.map((modifier) => {
+    const named = modifier.trim().toLowerCase()
+    return Object.hasOwn(canonical, named) ? canonical[named] : named
+  }).filter((modifier) => modifier !== ""))]
 }
 
 function scrolling(direction: MaybeScrollDirection): NonNullable<DesktopActionParams["scrollDirection"]> | undefined {

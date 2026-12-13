@@ -5,5 +5,6 @@ import { modifiersOf } from "../src/actions.vibe"
 it.effect("each modifier key is pressed once however it is spelled", effect () => {
   try Effect.try(() => {
     assert.deepStrictEqual(modifiersOf({ tag: "SomeModifiers", given: ["Shift", " shift ", "SHIFT", " "] } as never), ["shift"])
+    assert.deepStrictEqual(modifiersOf({ tag: "SomeModifiers", given: ["ctrl", "Control", "cmd", "command", "meta", "alt", "option"] } as never), ["ctrl", "cmd", "alt"])
   })
 })
