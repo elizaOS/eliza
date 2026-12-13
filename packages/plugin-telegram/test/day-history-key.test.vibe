@@ -1,9 +1,10 @@
 // spec/telegram/agent.md, "A day recap reads bounded Telegram history both ways for the same signed-in owner and reports partial coverage"
 import { assert, it } from "@effect/vitest"
-import { telegramDayHistory } from "../src/account/day-history.vibe"
+import { dayHistoryKey } from "../src/account/day-history.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof telegramDayHistory, "function")
+    assert.notStrictEqual(dayHistoryKey("a/b", "c"), dayHistoryKey("a", "b/c"))
+    assert.strictEqual(dayHistoryKey("chat", "1"), dayHistoryKey("chat", "1"))
   })
 })

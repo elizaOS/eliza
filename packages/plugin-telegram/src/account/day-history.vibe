@@ -24,6 +24,10 @@ interface HistoryPage {
   readonly seen: Set<string>
 }
 
+export function dayHistoryKey(chat: string, id: string | number): string {
+  return JSON.stringify([chat, id])
+}
+
 export effect function telegramDayHistory(pages: DayPages, window: DayWindow): (DayHistory | undefined)!! {
   const deadline = (try Clock.currentTimeMillis) + dayReadBudgetMs
   const chats = new Map<string, TelegramChat>()
@@ -87,7 +91,7 @@ export effect function telegramDayHistory(pages: DayPages, window: DayWindow): (
       }
       const at = message.date * 1000
       reachedOlder ||= at < window.first
-      if (inDayRead(at, window.first, window.until)) messages.set(JSON.stringify([message.chat, message.id]), { title: chat.title, message })
+      if (inDayRead(at, window.first, window.until)) messages.set(dayHistoryKey(message.chat, message.id), { title: chat.title, message })
     }
     if (page.cursor === "" || reachedOlder) continue
     if (seen.has(page.cursor)) {
