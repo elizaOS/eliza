@@ -1,0 +1,11 @@
+// spec/calendar/screen/index.md, "Rows shown are for the day the calendar is anchored to, from a source it may read"
+import { assert, it } from "@effect/vitest"
+import { phoneRow } from "../src/screen/feed.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const row = phoneRow({ id: "p1", calendarId: "c1", title: "Meet", location: null, body: null, begin: Number.NaN, end: Number.NaN, allDay: true, recurring: false } as never)
+    assert.strictEqual(Number.isNaN(row.begin), true)
+    assert.strictEqual(Number.isNaN(row.end), true)
+  })
+})
