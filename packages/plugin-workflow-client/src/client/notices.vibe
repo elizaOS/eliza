@@ -142,7 +142,8 @@ export function workflowNoticeReads(client: WorkflowClient): WorkflowNoticeReads
 }
 
 export function workflowRunDeepLink(route: Pick<WorkflowNoticeRoute, "workflowId" | "runId" | "versionId">): string {
-  return `eliza://workflows/runs/${encodeURIComponent(route.runId)}?workflowId=${encodeURIComponent(route.workflowId)}&versionId=${encodeURIComponent(route.versionId)}`
+  const runSegment = route.runId === "." || route.runId === ".." ? route.runId.replaceAll(".", "%2E") : encodeURIComponent(route.runId)
+  return `eliza://workflows/runs/${runSegment}?workflowId=${encodeURIComponent(route.workflowId)}&versionId=${encodeURIComponent(route.versionId)}`
 }
 
 export function parseWorkflowRunDeepLink(link: string): Pick<WorkflowNoticeRoute, "workflowId" | "runId" | "versionId"> | undefined {
