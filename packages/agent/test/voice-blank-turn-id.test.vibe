@@ -1,0 +1,13 @@
+// spec/agent/voice/session.md, "Story: Send my words once I finish speaking"
+import { assert, it } from "@effect/vitest"
+import { parseVoiceTranscriptEnvelope } from "../src/voice/live-session.vibe"
+
+it.effect("a transcript envelope naming no turn or session is refused (spec/agent/voice/session.md, 'Story: Send my words once I finish speaking')", () =>
+  effect {
+    const frame = (payload: unknown) => ({ type: "event", event: { type: "agent_event", stream: "voice-transcript", payload } })
+    const valid = { type: "voice-transcript", sessionId: "s1", turnId: "t1", phase: "speech-start" }
+    assert.deepStrictEqual(parseVoiceTranscriptEnvelope(frame(valid), "s1"), { kind: "speechStart", turnId: "t1" })
+    assert.strictEqual(parseVoiceTranscriptEnvelope(frame({ ...valid, turnId: "  " }), "s1"), undefined)
+    assert.strictEqual(parseVoiceTranscriptEnvelope(frame({ ...valid, turnId: " t1 " }), "s1"), undefined)
+    assert.strictEqual(parseVoiceTranscriptEnvelope(frame({ ...valid, sessionId: " " }), " "), undefined)
+  })
