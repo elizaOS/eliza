@@ -1,0 +1,12 @@
+// spec/agent/conversation/conversations.md, "Story: Create and find my conversations"
+import { assert, it } from "@effect/vitest"
+import { recordOf } from "../src/conversation/conversations.vibe"
+
+it.effect("a blank or padded stored id reads as absent and a blank title as the default (spec/agent/conversation/conversations.md, 'Story: Create and find my conversations')", () =>
+  effect {
+    const room = (id: string, name: string) => ({ id: "room-1", name, metadata: { deviceConversation: { id, createdAt: 1800000000000, updatedAt: 1800000060000, seq: 3, publication: "Published" } } }) as never
+    assert.strictEqual(recordOf(room("conv-1", "  Chat  "))?.title, "Chat")
+    assert.strictEqual(recordOf(room("conv-1", "   "))?.title, recordOf(room("conv-1", ""))?.title)
+    assert.strictEqual(recordOf(room("   ", "Chat")), undefined)
+    assert.strictEqual(recordOf(room(" conv-1 ", "Chat")), undefined)
+  })

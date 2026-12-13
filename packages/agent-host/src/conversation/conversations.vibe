@@ -49,7 +49,9 @@ module node {
     const found = stored(room.metadata?.deviceConversation)
     if (found._tag !== "Some") return undefined
     const { id, createdAt, updatedAt, seq, publication } = found.value
-    return { id, roomId: room.id, title: room.name ?? defaultTitle, createdAt, updatedAt, seq: seq ?? 0, publication: publication ?? "Published" }
+    if (id.trim() === "" || id !== id.trim()) return undefined
+    const title = room.name?.trim()
+    return { id, roomId: room.id, title: title === undefined || title === "" ? defaultTitle : title, createdAt, updatedAt, seq: seq ?? 0, publication: publication ?? "Published" }
   }
 
   export const conversationView = ({ id, roomId, title, createdAt, updatedAt }: ConversationRecord) =>
