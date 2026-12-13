@@ -1,9 +1,13 @@
 // spec/browser/clipboardLease.md, "Story: A copied credential is erased by the command that wrote it"
 import { assert, it } from "@effect/vitest"
-import { makeClipboardLease } from "../src/clipboard-lease.vibe"
+import { clipboardPorts, clipboardSecretAdmissible, makeClipboardLease } from "../src/clipboard-lease.vibe"
 
-it.effect("regression", effect () => {
-  try Effect.try(() => {
+it("a duplicated backend port admits no backend, and a punctuation secret is admissible", () => {
+    const backend = (port: number, executable: string) => ({ port, executable, env: {}, isAvailable: () => true, read: () => undefined, write: () => true, clear: () => true })
+    const ports = clipboardPorts([backend(1, "a"), backend(1, "b"), backend(2, "c")] as never)
+    assert.strictEqual(ports.has(1), false)
+    assert.strictEqual(ports.get(2)?.executable, "c")
+    assert.strictEqual(clipboardSecretAdmissible("!!!---"), true)
+    assert.strictEqual(clipboardSecretAdmissible("   "), false)
     assert.strictEqual(typeof makeClipboardLease, "function")
-  })
 })
