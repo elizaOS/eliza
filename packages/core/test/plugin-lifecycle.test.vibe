@@ -1,0 +1,346 @@
+import { assert, it } from "@effect/vitest"
+import {
+  getConnectorSourceMetadata,
+  registerConnectorSourceMetadata,
+  unregisterConnectorSourceMetadataOwner,
+} from "../src/connectors.vibe"
+import { installRuntimePluginLifecycle } from "../src/plugin-lifecycle.vibe"
+import type { Action, Provider } from "../src/types/components.vibe"
+import type { Plugin, PluginOwnership } from "../src/types/plugin.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+import type { Service, ServiceTypeName } from "../src/types/service.vibe"
+
+type ServiceClass = NonNullable<Plugin["services"]>[number]
+
+interface TestLifecycleRuntime {
+  agentId: string
+  logger: {
+    debug: (...args: unknown[]) => void
+    warn: (...args: unknown[]) => void
+    error: (...args: unknown[]) => void
+  }
+  plugins: Plugin[]
+  actions: Action[]
+  providers: Provider[]
+  evaluators: unknown[]
+  events: Record<string, unknown[]>
+  models: Map<string, unknown[]>
+  services: Map<ServiceTypeName, Service[]>
+  serviceTypes: Map<ServiceTypeName, ServiceClass[]>
+  servicePromises: Map<ServiceTypeName, Promise<Service>>
+  servicePromiseHandlers: Map<ServiceTypeName, unknown>
+  startingServices: Map<ServiceTypeName, Promise<Service | null>>
+  startingServiceClasses: Map<ServiceClass, Promise<Service>>
+  serviceInstancesByClass: Map<ServiceClass, Service>
+  failedServiceClasses: Set<ServiceClass>
+  serviceRegistrationStatus: Map<ServiceTypeName, string>
+  contexts: { get: (name: string) => undefined }
+  adapter: unknown
+  responseHandlerEvaluators: Array<{ name: string }>
+  responseHandlerFieldEvaluators: Array<{ name: string }>
+  reportedErrors: Array<{ scope: string; error: unknown }>
+  registerPlugin: (plugin: Plugin) => Promise<void>
+  registerAction: (action: Action) => void
+  registerProvider: (provider: Provider) => void
+  registerEvaluator: (evaluator: unknown) => void
+  registerModel: (...args: unknown[]) => void
+  registerEvent: (event: string, handler: unknown) => void
+  registerService: (serviceClass: ServiceClass) => Promise<void>
+  registerDatabaseAdapter: (adapter: unknown) => void
+  registerChatPreHandler: (handler: { id: string }) => void
+  unregisterChatPreHandler: (id: string) => void
+  registerResponseHandlerEvaluator: (evaluator: { name: string }) => void
+  unregisterResponseHandlerEvaluator: (name: string) => void
+  registerResponseHandlerFieldEvaluator: (evaluator: { name: string }) => void
+  unregisterResponseHandlerFieldEvaluator: (name: string) => void
+  registerMessageConnector: (reg: unknown) => void
+  unregisterMessageConnector: (...args: unknown[]) => void
+  registerPostConnector: (reg: unknown) => void
+  unregisterPostConnector: (...args: unknown[]) => void
+  _stopServiceOnce: (serviceType: string, service: Service) => Promise<void>
+  reportError: (scope: string, error: unknown) => void
+  unloadPlugin?: (pluginName: string) => Promise<PluginOwnership | null>
+  getPluginOwnership?: (pluginName: string) => PluginOwnership | null
+}
+
+function createMockRuntime(overrides?: {
+  registerPlugin?: (runtime: TestLifecycleRuntime, plugin: Plugin) => Promise<void>
+  registerService?: (runtime: TestLifecycleRuntime, serviceClass: ServiceClass) => Promise<void>
+}): TestLifecycleRuntime {
+  const runtime: TestLifecycleRuntime = {
+    agentId: "00000000-0000-0000-0000-000000000001",
+    logger: {
+      debug: () => undefined,
+      warn: () => undefined,
+      error: () => undefined,
+    },
+    plugins: [],
+    actions: [],
+    providers: [],
+    evaluators: [],
+    events: {},
+    models: new Map(),
+    services: new Map(),
+    serviceTypes: new Map(),
+    servicePromises: new Map(),
+    servicePromiseHandlers: new Map(),
+    startingServices: new Map(),
+    startingServiceClasses: new Map(),
+    serviceInstancesByClass: new Map(),
+    failedServiceClasses: new Set(),
+    serviceRegistrationStatus: new Map(),
+    contexts: { get: () => undefined },
+    adapter: null,
+    responseHandlerEvaluators: [],
+    responseHandlerFieldEvaluators: [],
+    reportedErrors: [],
+    async registerPlugin(plugin: Plugin) {
+      if (overrides?.registerPlugin) {
+        await overrides.registerPlugin(runtime, plugin)
+        return
+      }
+      runtime.plugins.push(plugin)
+      if (plugin.init) {
+        await plugin.init({}, runtime as unknown as IAgentRuntime)
+      }
+      for (const action of plugin.actions ?? []) {
+        runtime.registerAction(action)
+      }
+      for (const provider of plugin.providers ?? []) {
+        runtime.registerProvider(provider)
+      }
+      for (const serviceClass of plugin.services ?? []) {
+        await runtime.registerService(serviceClass)
+      }
+    },
+    registerAction(action: Action) {
+      runtime.actions.push(action)
+    },
+    registerProvider(provider: Provider) {
+      runtime.providers.push(provider)
+    },
+    registerEvaluator(evaluator: unknown) {
+      runtime.evaluators.push(evaluator)
+    },
+    registerModel() {
+      return undefined
+    },
+    registerEvent(event: string, handler: unknown) {
+      const existing = runtime.events[event] ?? []
+      existing.push(handler)
+      runtime.events[event] = existing
+    },
+    async registerService(serviceClass: ServiceClass) {
+      if (overrides?.registerService) {
+        await overrides.registerService(runtime, serviceClass)
+        return
+      }
+      const key = serviceClass.serviceType as ServiceTypeName
+      const list = runtime.serviceTypes.get(key) ?? []
+      list.push(serviceClass)
+      runtime.serviceTypes.set(key, list)
+    },
+    registerDatabaseAdapter(adapter: unknown) {
+      runtime.adapter = adapter
+    },
+    registerChatPreHandler() {
+      return undefined
+    },
+    unregisterChatPreHandler() {
+      return undefined
+    },
+    registerResponseHandlerEvaluator(evaluator: { name: string }) {
+      runtime.responseHandlerEvaluators.push(evaluator)
+    },
+    unregisterResponseHandlerEvaluator() {
+      return undefined
+    },
+    registerResponseHandlerFieldEvaluator(evaluator: { name: string }) {
+      runtime.responseHandlerFieldEvaluators.push(evaluator)
+    },
+    unregisterResponseHandlerFieldEvaluator() {
+      return undefined
+    },
+    registerMessageConnector() {
+      return undefined
+    },
+    unregisterMessageConnector() {
+      return undefined
+    },
+    registerPostConnector() {
+      return undefined
+    },
+    unregisterPostConnector() {
+      return undefined
+    },
+    async _stopServiceOnce() {
+      return undefined
+    },
+    reportError(scope: string, error: unknown) {
+      runtime.reportedErrors.push({ scope, error })
+    },
+  }
+  installRuntimePluginLifecycle(runtime as unknown as IAgentRuntime)
+  return runtime
+}
+
+it("preserves already-loaded plugin, ownership entry, and connector metadata when a duplicate registration fails", async () => {
+  const pluginName = "alpha-lifecycle-preserve"
+  const sourceName = "alpha-lifecycle-source"
+  let rejectDuplicate = false
+  const runtime = createMockRuntime({
+    async registerPlugin(rt, plugin) {
+      if (rejectDuplicate) {
+        throw new Error("duplicate plugin rejected")
+      }
+      rt.plugins.push(plugin)
+      if (plugin.init) {
+        await plugin.init({}, rt as unknown as IAgentRuntime)
+      }
+    },
+  })
+
+  try {
+    const pluginV1: Plugin = {
+      name: pluginName,
+      description: "v1",
+      init() {
+        registerConnectorSourceMetadata(sourceName, { sourceKind: "active" }, pluginName)
+      },
+    }
+    await runtime.registerPlugin(pluginV1)
+    const ownershipV1 = runtime.getPluginOwnership?.(pluginName)
+    assert.isNotNull(ownershipV1)
+    assert.strictEqual(getConnectorSourceMetadata(sourceName)?.sourceKind, "active")
+
+    rejectDuplicate = true
+    const pluginV2: Plugin = { name: pluginName, description: "v2" }
+    let caught: unknown
+    try {
+      await runtime.registerPlugin(pluginV2)
+    } catch (error) {
+      caught = error
+    }
+    assert.instanceOf(caught, Error)
+    assert.deepStrictEqual(runtime.plugins, [pluginV1])
+    assert.strictEqual(runtime.getPluginOwnership?.(pluginName), ownershipV1)
+    assert.strictEqual(getConnectorSourceMetadata(sourceName)?.sourceKind, "active")
+  } finally {
+    unregisterConnectorSourceMetadataOwner(pluginName)
+  }
+})
+
+it("does not steal sibling plugin service ownership during concurrent same-serviceType registration", async () => {
+  const gateB = Promise.withResolvers<void>()
+  const serviceAEntered = Promise.withResolvers<void>()
+  const serviceBEntered = Promise.withResolvers<void>()
+
+  class SharedServiceA {
+    static readonly serviceType = "shared-concurrent-type"
+    static readonly allowsMultiple = true
+    async stop() {
+      return undefined
+    }
+  }
+  class SharedServiceB {
+    static readonly serviceType = "shared-concurrent-type"
+    static readonly allowsMultiple = true
+    async stop() {
+      return undefined
+    }
+  }
+
+  const runtime = createMockRuntime({
+    async registerService(rt, serviceClass) {
+      const key = serviceClass.serviceType as ServiceTypeName
+      if (serviceClass === (SharedServiceA as unknown as ServiceClass)) {
+        serviceAEntered.resolve()
+        await serviceBEntered.promise
+        const list = rt.serviceTypes.get(key) ?? []
+        list.push(serviceClass)
+        rt.serviceTypes.set(key, list)
+        gateB.resolve()
+        return
+      }
+      serviceBEntered.resolve()
+      await gateB.promise
+      const list = rt.serviceTypes.get(key) ?? []
+      list.push(serviceClass)
+      rt.serviceTypes.set(key, list)
+    },
+  })
+
+  const pluginA: Plugin = {
+    name: "concurrent-a",
+    description: "a",
+    services: [SharedServiceA as unknown as ServiceClass],
+  }
+  const pluginB: Plugin = {
+    name: "concurrent-b",
+    description: "b",
+    services: [SharedServiceB as unknown as ServiceClass],
+  }
+
+  await Promise.all([
+    runtime.registerPlugin(pluginA),
+    runtime.registerPlugin(pluginB),
+  ])
+
+  const ownershipA = runtime.getPluginOwnership?.("concurrent-a")
+  const ownershipB = runtime.getPluginOwnership?.("concurrent-b")
+  assert.deepStrictEqual(
+    ownershipA?.services.map((entry) => entry.serviceClass),
+    [SharedServiceA as unknown as ServiceClass],
+  )
+  assert.deepStrictEqual(
+    ownershipB?.services.map((entry) => entry.serviceClass),
+    [SharedServiceB as unknown as ServiceClass],
+  )
+
+  await runtime.unloadPlugin?.("concurrent-b")
+  assert.deepStrictEqual(
+    runtime.serviceTypes.get("shared-concurrent-type" as ServiceTypeName),
+    [SharedServiceA as unknown as ServiceClass],
+  )
+})
+
+it("supports frozen actions, frozen subActions, and frozen providers during plugin registration", async () => {
+  const runtime = createMockRuntime()
+  const frozenSubAction = Object.freeze({
+    name: "FROZEN_SUB",
+    description: "frozen sub action",
+    validate: async () => true,
+    handler: async () => undefined,
+  }) as unknown as Action
+  const frozenAction = Object.freeze({
+    name: "FROZEN_ACTION",
+    description: "frozen action",
+    validate: async () => true,
+    handler: async () => undefined,
+    subActions: Object.freeze([frozenSubAction]),
+  }) as unknown as Action
+  const frozenProvider = Object.freeze({
+    name: "FROZEN_PROVIDER",
+    dynamic: true,
+    get: async () => ({ text: "ok" }),
+  }) as unknown as Provider
+
+  const plugin: Plugin = {
+    name: "frozen-components-plugin",
+    description: "frozen descriptors",
+    actions: [frozenAction],
+    providers: [frozenProvider],
+  }
+
+  await runtime.registerPlugin(plugin)
+  assert.strictEqual(runtime.actions.length, 1)
+  assert.isDefined(runtime.actions[0].contexts)
+  assert.isDefined(runtime.actions[0].roleGate)
+  assert.strictEqual(runtime.providers.length, 1)
+  assert.isDefined(runtime.providers[0].contexts)
+
+  const unloaded = await runtime.unloadPlugin?.("frozen-components-plugin")
+  assert.isNotNull(unloaded)
+  assert.strictEqual(runtime.actions.length, 0)
+  assert.strictEqual(runtime.providers.length, 0)
+})

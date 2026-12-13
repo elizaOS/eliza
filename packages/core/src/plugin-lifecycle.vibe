@@ -302,6 +302,11 @@ function inheritPluginContexts<
   }
 }
 
+function canAssignProperty(target: object, key: string): boolean {
+  const descriptor = Object.getOwnPropertyDescriptor(target, key)
+  return descriptor ? descriptor.writable === true : Object.isExtensible(target)
+}
+
 function applyEffectiveActionContexts(
   action: RuntimeAction,
   pluginContexts: Plugin["contexts"] | undefined,
@@ -311,7 +316,7 @@ function applyEffectiveActionContexts(
     return inherited
   }
 
-  if (inherited === action) {
+  if (inherited === action && canAssignProperty(action, "contexts")) {
     action.contexts = [...resolveActionContexts(inherited)]
     return action
   }
@@ -354,7 +359,11 @@ function applyEffectiveActionAccess(
       )
   )
 
-  if (withContexts === action) {
+  if (
+    withContexts === action
+    && canAssignProperty(action, "roleGate")
+    && (!subActions || canAssignProperty(action, "subActions"))
+  ) {
     action.roleGate = roleGate
     if (subActions) {
       action.subActions = subActions as RuntimeAction["subActions"]
@@ -419,7 +428,7 @@ function applyEffectiveProviderContexts(
     return inherited
   }
 
-  if (inherited === provider) {
+  if (inherited === provider && canAssignProperty(provider, "contexts")) {
     provider.contexts = materializeProviderContexts(inherited, runtime)
     return provider
   }
@@ -688,6 +697,7 @@ function removeOwnedEvents(
 function removeOwnedPlugins(
   runtime: RuntimeWithPluginLifecycle,
   ownership: PluginOwnership,
+  ownsPluginName: boolean,
 ): void {
   if (runtime.plugins.length === 0) return
 
@@ -698,6 +708,8 @@ function removeOwnedPlugins(
   if (pluginRefs.length > 0) {
     removeArrayItemsByReference(runtime.plugins, pluginRefs)
   }
+
+  if (!ownsPluginName) return
 
   for (let index = runtime.plugins.length - 1; index >= 0; index -= 1) {
     if (runtime.plugins[index]?.name === ownership.pluginName) {
@@ -770,6 +782,9 @@ effect function teardownPluginOwnership(
   const collect = (error: { readonly cause: unknown }) => {
     errors.push(asError(error.cause))
   }
+  const ownershipStore = getPluginOwnershipStore(runtime)
+  const currentOwner = ownershipStore.get(ownership.pluginName)
+  const ownsPluginName = currentOwner === undefined || currentOwner === ownership
   const lifecyclePlugin = ownership.registeredPlugin ?? ownership.plugin
   const disposeHook = (lifecyclePlugin as RuntimePluginWithLifecycleHooks).dispose
 
@@ -783,13 +798,17 @@ effect function teardownPluginOwnership(
   foreignSync(() => {
     removeOwnedEvents(runtime, ownership)
     removeOwnedModels(runtime, ownership)
-    unregisterConnectorSourceMetadataOwner(ownership.pluginName)
+    if (ownsPluginName) {
+      unregisterConnectorSourceMetadataOwner(ownership.pluginName)
+    }
     removeOwnedComponents(runtime, ownership)
-    removeOwnedPlugins(runtime, ownership)
+    removeOwnedPlugins(runtime, ownership, ownsPluginName)
   }) catch (error) => collect(error)
   restoreAdapterIfNeeded(runtime, ownership, adapterBefore) catch (error) => collect(error)
 
-  getPluginOwnershipStore(runtime).delete(ownership.pluginName)
+  if (ownershipStore.get(ownership.pluginName) === ownership) {
+    ownershipStore.delete(ownership.pluginName)
+  }
 
   if (errors.length > 0) {
     throw new Foreign({
@@ -845,14 +864,18 @@ effect function registerOwnedService(
       plugin: getServiceClassOwners(runtime).get(existing)?.pluginName,
     }),
   )
-  const serviceTypesBefore = existingServiceClasses.length
+  const existingCount = existingServiceClasses.filter(
+    (candidate) => candidate === serviceClass,
+  ).length
   try foreign(() => originalRegisterService(serviceClass))
   if (!capture) return
+  const registeredCount = (runtime.serviceTypes.get(serviceType) ?? []).filter(
+    (candidate) => candidate === serviceClass,
+  ).length
+  if (registeredCount <= existingCount) return
   const classOwners = getServiceClassOwners(runtime)
-  for (const registeredClass of (runtime.serviceTypes.get(serviceType) ?? []).slice(serviceTypesBefore)) {
-    classOwners.set(registeredClass, capture.ownership)
-    pushUniqueService(capture.ownership.services, { serviceType, serviceClass: registeredClass })
-  }
+  classOwners.set(serviceClass, capture.ownership)
+  pushUniqueService(capture.ownership.services, { serviceType, serviceClass })
 }
 
 effect function startOwnedService(
