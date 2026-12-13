@@ -174,11 +174,13 @@ const DraftRecord = Schema.fromJsonString(Schema.Struct({
 
 function timing(trigger: PhoneWorkflowTrigger): When {
   if (trigger.kind === "manual") return Build.initial.when
-  const [hour, minute] = trigger.localTime.split(":").map(Number)
-  const days = [...trigger.days].sort()
+  const [rawHour, rawMinute] = trigger.localTime.split(":").map(Number)
+  const hour = Number.isSafeInteger(rawHour) && rawHour >= 0 && rawHour <= 23 ? rawHour : 8
+  const minute = Number.isSafeInteger(rawMinute) && rawMinute >= 0 && rawMinute <= 59 ? rawMinute : 0
+  const days = [...new Set(trigger.days.filter((day) => Number.isSafeInteger(day) && day >= 0 && day <= 6))].sort((a, b) => a - b)
   const preset = days.join(",") === "0,1,2,3,4,5,6" ? "Daily" : days.join(",") === "1,2,3,4,5" ? "Weekdays"
     : days.join(",") === "0,6" ? "Weekends" : "Custom"
-  return { preset, days: preset === "Daily" ? [] : days, hour: hour ?? 8, minute: minute ?? 0, zone: 0 }
+  return { preset, days: preset === "Daily" ? [] : days, hour, minute, zone: 0 }
 }
 
 effect function readDraft(prefix: string, scope: string) {

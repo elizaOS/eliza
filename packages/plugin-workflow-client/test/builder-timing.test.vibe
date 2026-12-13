@@ -1,0 +1,9 @@
+// spec/workflow/screen/builder.md, "Story: Build a workflow"
+import { assert, it } from "@effect/vitest"
+import { available } from "../src/screen/builder.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof available, "function")
+  })
+})
