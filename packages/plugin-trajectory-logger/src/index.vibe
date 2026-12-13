@@ -149,6 +149,11 @@ interface MutableTrajectory {
 
 const runtimeLoggers = new WeakMap<IAgentRuntime, TrajectoryLoggerService>()
 
+export function capSettingOf(raw: unknown): number {
+  if (typeof raw === "number") return Number.isSafeInteger(raw) && raw >= 0 ? raw : Number.NaN
+  return typeof raw === "string" && /^\d+$/u.test(raw.trim()) ? Number(raw.trim()) : Number.NaN
+}
+
 export class TrajectoryLoggerService extends Service {
   static override serviceType = ServiceType.TRAJECTORIES
   capabilityDescription = "Captures in-flight and completed agent trajectories in a bounded ring buffer with phase inspection routes"
@@ -172,12 +177,8 @@ export class TrajectoryLoggerService extends Service {
   static override start(runtime: IAgentRuntime): Promise<TrajectoryLoggerService> {
     const existing = runtimeLoggers.get(runtime)
     if (existing) return Promise.resolve(existing)
-    const capSetting = (name: string): number => {
-      const raw = runtime.getSetting?.(name)
-      return typeof raw === "string" && /^\d+$/u.test(raw.trim()) ? Number(raw.trim()) : Number.NaN
-    }
-    const rawMaxActive = capSetting("TRAJECTORY_MAX_ACTIVE")
-    const rawMaxCompleted = capSetting("TRAJECTORY_MAX_COMPLETED")
+    const rawMaxActive = capSettingOf(runtime.getSetting?.("TRAJECTORY_MAX_ACTIVE"))
+    const rawMaxCompleted = capSettingOf(runtime.getSetting?.("TRAJECTORY_MAX_COMPLETED"))
     return Promise.resolve(
       new TrajectoryLoggerService(runtime, {
         maxActive: Number.isSafeInteger(rawMaxActive) && rawMaxActive > 0 ? rawMaxActive : 16,

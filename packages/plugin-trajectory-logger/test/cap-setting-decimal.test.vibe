@@ -1,9 +1,15 @@
 // spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers"
 import { assert, it } from "@effect/vitest"
-import { TrajectoryLoggerService } from "../src/index.vibe"
+import { capSettingOf, TrajectoryLoggerService } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(typeof TrajectoryLoggerService, "function")
+    assert.isTrue(Number.isNaN(capSettingOf("0x10")))
+    assert.isTrue(Number.isNaN(capSettingOf("1e3")))
+    assert.isTrue(Number.isNaN(capSettingOf("+5")))
+    assert.strictEqual(capSettingOf("32"), 32)
+    assert.strictEqual(capSettingOf(32), 32)
+    assert.isTrue(Number.isNaN(capSettingOf(1.5)))
   })
 })
