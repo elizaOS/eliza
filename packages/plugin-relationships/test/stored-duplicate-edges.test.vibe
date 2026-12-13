@@ -1,0 +1,26 @@
+import { assert, it } from "@effect/vitest"
+import { makeDatabaseGraphStore, type GraphCacheAdapter } from "../src/index.vibe"
+
+it.effect("a stored graph loads each edge once", effect () => {
+  const backing = new Map<string, unknown>([["test:graph", {
+    revision: 3,
+    entities: [
+      { space: "owner", entityId: "ada", entityName: "Ada" },
+      { space: "owner", entityId: "ben", entityName: "Ben" },
+    ],
+    edges: [
+      { edgeSpace: "owner", fromId: " ada ", toId: "ben", relation: "knows" },
+      { edgeSpace: "owner", fromId: "ada", toId: " ben ", relation: " knows " },
+      { edgeSpace: "owner", fromId: "ada", toId: "ada", relation: "knows" },
+      { edgeSpace: "other", fromId: "ada", toId: "ben", relation: "knows" },
+    ],
+    identities: [],
+  }]])
+  const adapter: GraphCacheAdapter = {
+    getCaches: async (keys: readonly string[]) => new Map(keys.map((key) => [key, backing.get(key)] as const)),
+    setCaches: async () => {},
+  } as never
+  const store = makeDatabaseGraphStore(adapter, "test:graph")
+  const snap = try store.snapshot("owner")
+  try Effect.try(() => assert.deepStrictEqual(snap.edges.map((edge) => [edge.edgeSpace, edge.fromId, edge.toId]), [["owner", "ada", "ben"], ["other", "ada", "ben"]]))
+})
