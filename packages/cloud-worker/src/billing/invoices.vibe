@@ -167,10 +167,10 @@ function summaryOf(invoice: ProviderInvoiceRead, status: InvoiceStatus): Invoice
   }
 }
 
-export function invoicePageProblem(ids: ReadonlyArray<string>, hasMore: boolean): string | undefined {
+export function invoicePageProblem(ids: ReadonlyArray<string>, hasMore: boolean, cursor?: string): string | undefined {
   if (ids.some((id) => !invoiceIdPattern.test(id))) return "the provider page names no invoice"
   if (new Set(ids).size !== ids.length) return "the provider page names one invoice twice"
-  if (hasMore && ids.length === 0) return "the provider page cannot advance"
+  if (hasMore && (ids.length === 0 || ids.at(-1) === cursor)) return "the provider page cannot advance"
   return undefined
 }
 
@@ -199,7 +199,7 @@ effect function listInvoices(organizationId: string, limit: number, cursor: stri
     path: "/v1/invoices",
     params: [["customer", customerIdOf(subscription)], ["limit", String(limit)], ...(cursor === undefined ? [] : [["starting_after", cursor] as const])]
   }, ProviderInvoices)
-  if (invoicePageProblem(listed.data.map((invoice) => invoice.id), listed.has_more) !== undefined) throw new ProviderFailed({ path: "/v1/invoices", status: 200 })
+  if (invoicePageProblem(listed.data.map((invoice) => invoice.id), listed.has_more, cursor) !== undefined) throw new ProviderFailed({ path: "/v1/invoices", status: 200 })
   const invoices = listed.data.flatMap((invoice) => {
     const status = issued(invoice)
     return status !== undefined && invoice.customer !== null && invoiceVisible(subscription, invoice.customer) ? [summaryOf(invoice, status)] : []
