@@ -52,6 +52,18 @@ const portalConfigurationVersion = "subscription-v1"
 
 const invoiceIdPattern = /^in_[A-Za-z0-9_]{1,250}$/
 
+export function invoiceLineTextProblem(
+  lines: ReadonlyArray<{ readonly description?: string | null }>,
+): string | undefined {
+  for (const line of lines) {
+    const description = line.description
+    if (description === null || description === undefined) continue
+    if (description.length > 2000) return "line description over 2000 characters"
+    if (/[\u0000-\u001f\u007f-\u009f]/.test(description)) return "line description carries control characters"
+  }
+  return undefined
+}
+
 const ProviderLine = Schema.Struct({
   id: Schema.String,
   description: Schema.optionalKey(Schema.NullOr(Schema.String)),
