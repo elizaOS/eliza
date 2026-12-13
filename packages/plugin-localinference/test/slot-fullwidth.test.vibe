@@ -1,0 +1,10 @@
+// spec/localInference/models.md, "A slot is assigned only to an installed model whose role serves it, one slot per change"
+import { assert, it } from "@effect/vitest"
+import { slotNamed } from "../src/models.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(slotNamed("ＴＥＸＴ＿ＳＭＡＬＬ"), "TextSmallSlot")
+    assert.strictEqual(slotNamed("text small"), "TextSmallSlot")
+  })
+})

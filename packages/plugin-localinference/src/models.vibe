@@ -26,7 +26,8 @@ export const slotNames = {
 export type SlotName = typeof slotNames[ModelSlot]
 
 export function slotNamed(name: string): ModelSlot | undefined {
-  return allSlots.find((slot) => slotNames[slot] === name)
+  const normalized = name.normalize("NFKC").trim().toUpperCase().replace(/[\s-]+/gu, "_")
+  return allSlots.find((slot) => slotNames[slot] === normalized)
 }
 
 export error DownloadFailed { model: string; reason: string }
