@@ -1,6 +1,6 @@
 // spec/workflow/admission.md, "One owner, workflow, submission, version and input survive a retry"
 import { assert, it } from "@effect/vitest"
-import { createWorkflowDispatchService, visibleText } from "../src/dispatch.vibe"
+import { createWorkflowDispatchService, visibleId, visibleText } from "../src/dispatch.vibe"
 
 it.effect('a blank-rendering workflow id or dispatch key reads as unset (spec/workflow/admission.md, "One owner, workflow, submission, version and input survive a retry")', effect () => {
   try Effect.try(() => {
@@ -8,6 +8,8 @@ it.effect('a blank-rendering workflow id or dispatch key reads as unset (spec/wo
     assert.strictEqual(visibleText("\u1160"), undefined)
     assert.strictEqual(visibleText("\u0600"), undefined)
     assert.strictEqual(visibleText(" visible "), "visible")
+    assert.strictEqual(visibleId("wf\u200b-1"), "wf-1")
+    assert.strictEqual(visibleId("key\u200b1"), visibleId("key1"))
   })
 })
 

@@ -88,6 +88,14 @@ export function visibleText(value: string | undefined): string | undefined {
   return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
 }
 
+// An identifier is the value looked up, so blank-rendering characters
+// inside it are stripped, not just checked: "id\u200b1" names the same
+// identifier as "id1", and an all-blank id names none.
+export function visibleId(value: string | undefined): string | undefined {
+  const cleaned = visibleText(value)?.replace(BLANK_RENDERING, "").trim()
+  return cleaned ? cleaned : undefined
+}
+
 export function createWorkflowDispatchService(resolveService: () => WorkflowService | undefined): WorkflowDispatchService {
   async function runDispatch(
     service: WorkflowService,
@@ -100,7 +108,7 @@ export function createWorkflowDispatchService(resolveService: () => WorkflowServ
     const outcome = await runPromise(Effect.result(effect {
       const current = try service.definitionOf(workflowId)
       const version = current.row.admission.version
-      const dispatchKey = visibleText(idempotencyKey)
+      const dispatchKey = visibleId(idempotencyKey)
       const submissionId = dispatchKey !== undefined
         ? dispatchSubmissionId(dispatchKey)
         : `dispatch:${workflowId}:${try Clock.currentTimeMillis}:${try workflowUuid()}`.slice(0, 128)
@@ -131,12 +139,12 @@ export function createWorkflowDispatchService(resolveService: () => WorkflowServ
 
   return {
     async execute(workflowId, payload = {}, options = {}) {
-      const id = visibleText(workflowId) ?? ""
+      const id = visibleId(workflowId) ?? ""
       if (id === "") return { ok: false, error: "workflow id required" }
       const service = resolveService()
       if (service === undefined) return { ok: false, error: "workflow service not registered" }
       const triggerData = options.triggerData ?? payload
-      const key = visibleText(options.idempotencyKey)
+      const key = visibleId(options.idempotencyKey)
       return runDispatch(
         service,
         id,
