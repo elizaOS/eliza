@@ -587,10 +587,10 @@ export function diffOverwrites(before: PermissionState, after: PermissionState):
   const bDeny = new Set(before.deny)
   const aDeny = new Set(after.deny)
   return {
-    addedAllow: after.allow.filter((p) => !bAllow.has(p)),
-    removedAllow: before.allow.filter((p) => !aAllow.has(p)),
-    addedDeny: after.deny.filter((p) => !bDeny.has(p)),
-    removedDeny: before.deny.filter((p) => !aDeny.has(p)),
+    addedAllow: [...new Set(after.allow.filter((p) => !bAllow.has(p)))],
+    removedAllow: [...new Set(before.allow.filter((p) => !aAllow.has(p)))],
+    addedDeny: [...new Set(after.deny.filter((p) => !bDeny.has(p)))],
+    removedDeny: [...new Set(before.deny.filter((p) => !aDeny.has(p)))],
   }
 }
 
@@ -601,8 +601,8 @@ export function diffRolePermissions(before: readonly string[], after: readonly s
   const bSet = new Set(before)
   const aSet = new Set(after)
   return {
-    added: after.filter((p) => !bSet.has(p)),
-    removed: before.filter((p) => !aSet.has(p)),
+    added: [...new Set(after.filter((p) => !bSet.has(p)))],
+    removed: [...new Set(before.filter((p) => !aSet.has(p)))],
   }
 }
 

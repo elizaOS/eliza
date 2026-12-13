@@ -1,0 +1,10 @@
+// spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"
+import { assert, it } from "@effect/vitest"
+import { diffMemberRoles, diffRolePermissions } from "../src/access.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(diffRolePermissions([], ["a", "a"]), { added: ["a"], removed: [] })
+    assert.deepStrictEqual(diffMemberRoles(["1", "1"], []), { added: [], removed: ["1"] })
+  })
+})
