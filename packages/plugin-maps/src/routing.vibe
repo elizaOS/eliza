@@ -45,8 +45,10 @@ export function openChoice(runtime: IAgentRuntime, message: Memory, choice: Plac
 }
 
 export function placeKey(value: string): string {
+  const ordinals: Readonly<Record<string, string>> = { first: "1", second: "2", third: "3", fourth: "4", fifth: "5", sixth: "6", seventh: "7", eighth: "8", ninth: "9", tenth: "10", eleventh: "11", twelfth: "12" }
   return value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/&/g, " and ").replace(/['’`]/g, "")
     .replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/^the\s+/u, "")
+    .split(" ").map((word) => ordinals[word] ?? word.replace(/^(\d+)(?:st|nd|rd|th)$/u, "$1")).join(" ")
 }
 
 function turnOf(question: OpenQuestion, message: Memory): ChoiceTurn {

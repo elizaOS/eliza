@@ -1,0 +1,10 @@
+// spec/maps/routing.md, "Only the owner's next turn answers an open question, with a listed place's id the model passes, within ten minutes"
+import { assert, it } from "@effect/vitest"
+import { placeKey } from "../src/routing.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(placeKey("Fifth Avenue"), placeKey("5th Avenue"))
+    assert.strictEqual(placeKey("First Street"), placeKey("1st Street"))
+  })
+})
