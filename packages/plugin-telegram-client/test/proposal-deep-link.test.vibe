@@ -1,0 +1,11 @@
+// spec/telegram/index.md, "Story: Review a Telegram proposal"
+import { assert, it } from "@effect/vitest"
+import { telegramProposalDeepLink } from "../src/client.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(telegramProposalDeepLink(7), "/telegram/proposals/7")
+    assert.strictEqual(telegramProposalDeepLink(-1.5), "/telegram/proposals")
+    assert.strictEqual(telegramProposalDeepLink(Number.NaN), "/telegram/proposals")
+  })
+})

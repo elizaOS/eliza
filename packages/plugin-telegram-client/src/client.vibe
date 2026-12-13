@@ -184,5 +184,5 @@ export function telegramChatDeepLink(chat: string): string {
 }
 
 export function telegramProposalDeepLink(proposal: number): string {
-  return `/telegram/proposals/${proposal}`
+  return Number.isSafeInteger(proposal) && proposal >= 0 ? `/telegram/proposals/${proposal}` : "/telegram/proposals"
 }
