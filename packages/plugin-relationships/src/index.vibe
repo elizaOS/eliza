@@ -143,9 +143,12 @@ export function makeDatabaseGraphStoreLayer(adapter: GraphCacheAdapter, cacheKey
 }
 
 export effect function resolveIdentity(tenant: string, source: string, identity: string) {
-  if (tenant === "" || source === "" || identity === "") return undefined
-  const graph = try (try GraphStore).snapshot(tenant)
-  const matching = findIdentity(graph.identities, tenant, source, identity)
+  const cleanTenant = tenant.trim()
+  const cleanSource = source.trim()
+  const cleanIdentity = identity.trim()
+  if (cleanTenant === "" || cleanSource === "" || cleanIdentity === "") return undefined
+  const graph = try (try GraphStore).snapshot(cleanTenant)
+  const matching = findIdentity(graph.identities, cleanTenant, cleanSource, cleanIdentity)
   return matching.length === 1 ? matching[0] : undefined
 }
 

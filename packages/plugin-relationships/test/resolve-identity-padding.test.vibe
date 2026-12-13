@@ -1,0 +1,16 @@
+// spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"
+import { assert, it } from "@effect/vitest"
+import { addGraphEntity, makeMemoryGraphStoreLayer, recordGraphIdentity, resolveIdentity } from "../src/index.vibe"
+
+it.effect("an identity resolves under the name it was recorded with, past padding", effect () => {
+  provide makeMemoryGraphStoreLayer() {
+    try addGraphEntity("owner", "ada", "Ada Lovelace")
+    try recordGraphIdentity({ tenant: "owner", entity: "ada", identitySource: "email", identityValue: "ada@example.com" })
+    const resolved = try resolveIdentity(" owner ", " email ", " ada@example.com ")
+    const blank = try resolveIdentity("owner", "  ", "ada@example.com")
+    try Effect.try(() => {
+      assert.strictEqual(resolved, "ada")
+      assert.isUndefined(blank)
+    })
+  }
+})
