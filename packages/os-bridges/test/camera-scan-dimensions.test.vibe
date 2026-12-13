@@ -1,0 +1,11 @@
+// spec/os/android/camera.md, "Story: Capture with the camera only from the live view"
+import { assert, it } from "@effect/vitest"
+import { scanDimensionsAdmitted, scanImageAdmitted } from "../src/bridges/camera.vibe"
+
+it.effect("fractional dimensions are refused and a written type is read as written (spec/os/android/camera.md, 'Story: Capture with the camera only from the live view')", () =>
+  effect {
+    assert.strictEqual(scanDimensionsAdmitted(1.5, 100), false)
+    assert.strictEqual(scanDimensionsAdmitted(100, 100), true)
+    assert.strictEqual(scanImageAdmitted({ type: " Image/JPEG ", size: 10 }), true)
+    assert.strictEqual(scanImageAdmitted({ type: "image/gif", size: 10 }), false)
+  })
