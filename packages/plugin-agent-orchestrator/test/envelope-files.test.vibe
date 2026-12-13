@@ -6,5 +6,11 @@ it.effect("each changed file in an envelope counts once", effect () => {
   const envelope = parseCompletionEnvelope(JSON.stringify({
     status: "completed", summary: "done", changedFiles: [" a.ts ", "a.ts", "", "b.ts"], tests: [], criteria: [],
   }))
-  try Effect.try(() => assert.deepStrictEqual(envelope?.changedFiles, ["a.ts", "b.ts"]))
+  const spelled = parseCompletionEnvelope(JSON.stringify({
+    status: "completed", summary: "done", changedFiles: ["./a.ts", "a.ts", "src//b.ts", "src/b.ts", "src/../c.ts", "c.ts"], tests: [], criteria: [],
+  }))
+  try Effect.try(() => {
+    assert.deepStrictEqual(envelope?.changedFiles, ["a.ts", "b.ts"])
+    assert.deepStrictEqual(spelled?.changedFiles, ["a.ts", "src/b.ts", "c.ts"])
+  })
 })

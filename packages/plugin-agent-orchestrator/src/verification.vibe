@@ -176,7 +176,15 @@ export function parseCompletionEnvelope(rawText: string): CompletionEnvelope | u
     const changedFiles = Array.isArray(parsed.changedFiles)
       ? [...new Set(parsed.changedFiles
           .filter((f): f is string => typeof f === "string")
-          .map((f) => f.trim())
+          .map((f) => {
+            const parts: string[] = []
+            for (const part of f.trim().replace(/\\/g, "/").split("/")) {
+              if (part === "" || part === ".") continue
+              if (part === ".." && parts.length > 0 && parts[parts.length - 1] !== "..") parts.pop()
+              else parts.push(part)
+            }
+            return parts.join("/")
+          })
           .filter((f) => f !== ""))]
       : []
     const tests = Array.isArray(parsed.tests)
