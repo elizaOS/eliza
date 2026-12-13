@@ -212,7 +212,14 @@ async function chunkOf(data: Array<number>): Promise<ChatChunk> {
   if (typeof parsed === "object" && parsed !== null && "error" in parsed) throw unreadable(parsed)
   const read = Schema.decodeUnknownExit(chatChunkSchema)(parsed)
   if (read._tag === "Failure") throw unreadable(read.cause)
-  return read.value
+  const chunk = read.value
+  const counted = (value: number) => Number.isSafeInteger(value) && value >= 0
+  if (!counted(chunk.created) || chunk.choices.some((choice) => !counted(choice.index))
+    || (chunk.usage !== undefined && chunk.usage !== null
+      && ![chunk.usage.prompt_tokens, chunk.usage.completion_tokens, chunk.usage.total_tokens].every(counted))) {
+    throw unreadable("chat chunk counts")
+  }
+  return chunk
 }
 
 async function* chunksOf(call: () => Promise<TransportAnswer>, signal: AbortSignal | undefined): AsyncGenerator<ChatChunk, void, undefined> {

@@ -1,0 +1,16 @@
+// spec/cloud/services/inference.md, "Story: Stream a reply in the shape clients read"
+import { assert, it } from "@effect/vitest"
+import { createCloudClient, type ChatChunk } from "../src/client/client.vibe"
+
+it.effect("a chat chunk counting below zero or in fractions is refused (spec/cloud/services/inference.md, 'Story: Stream a reply in the shape clients read')", () =>
+  effect {
+    const clientOf = (body: unknown) => createCloudClient({ baseUrl: "https://api.example.com", credential: () => undefined, fetch: (async () => new Response(`data: ${JSON.stringify(body)}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } })) as never })
+    const chunkOf = (patch: Record<string, unknown>) => ({ id: "c1", object: "chat.completion.chunk", created: 1760000000, model: "test-chat", choices: [{ index: 0, delta: { content: "Hi" }, finish_reason: "stop" }], usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 }, ...patch })
+    const drain = async (body: unknown) => { const chunks = await clientOf(body).chatCompletionStream({ model: "test-chat", messages: [{ role: "user", content: "Hello" }] }); const items: ChatChunk[] = []; for await (const item of chunks) items.push(item); return items }
+    const outcome = (body: unknown) => drain(body).then(() => "read", () => "refused")
+    const kept = try promise(() => outcome(chunkOf({})))
+    const negative = try promise(() => outcome(chunkOf({ usage: { prompt_tokens: -3, completion_tokens: 2, total_tokens: -1 } })))
+    const fractional = try promise(() => outcome(chunkOf({ usage: { prompt_tokens: 1.5, completion_tokens: 2, total_tokens: 3.5 } })))
+    const early = try promise(() => outcome(chunkOf({ created: -1 })))
+    assert.deepStrictEqual([kept, negative, fractional, early], ["read", "refused", "refused", "refused"])
+  })
