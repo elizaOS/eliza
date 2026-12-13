@@ -75,11 +75,13 @@ module node {
     }
   }
 
-  function windowOf(calendar: FiredPrompt["calendar"]): (RecapWindow & { readonly day: string; readonly timezone: string }) | undefined {
+  export function windowOf(calendar: FiredPrompt["calendar"]): (RecapWindow & { readonly day: string; readonly timezone: string }) | undefined {
     if (calendar === undefined || !knownZone(calendar.timezone)) return undefined
+    if (!Number.isSafeInteger(calendar.cutoff) || calendar.cutoff < 0) return undefined
     const through = new Date(calendar.cutoff)
     const day = through.toLocaleDateString("en-CA", { timeZone: calendar.timezone })
     const start = new Date(firstOfLocalDay(Date.parse(day), calendar.timezone))
+    if (!Number.isFinite(start.getTime()) || start.getTime() > through.getTime()) return undefined
     return { day, timezone: calendar.timezone, startAt: start.toISOString(), endAt: through.toISOString() }
   }
 
@@ -149,4 +151,4 @@ module node {
     }
   }
 }
-export { finishFacts, runError, triggerDelivery, type Delivery, type FiredPrompt, type ResolvedRoom, type RunResult, type TriggerDelivery, type TurnOutcome } from node
+export { finishFacts, runError, triggerDelivery, windowOf, type Delivery, type FiredPrompt, type ResolvedRoom, type RunResult, type TriggerDelivery, type TurnOutcome } from node

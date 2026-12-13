@@ -1,0 +1,11 @@
+// spec/agent/schedule/triggers.md, "A run delivers only to the room it started with and succeeds only when its turn completed"
+import { assert, it } from "@effect/vitest"
+import { windowOf } from "../src/schedule/trigger-delivery.vibe"
+
+it.effect("an unreadable recap cutoff opens no window (spec/agent/schedule/triggers.md, 'A run delivers only to the room it started with and succeeds only when its turn completed')", () =>
+  effect {
+    assert.strictEqual(windowOf({ timezone: "UTC", cutoff: Number.NaN }), undefined)
+    assert.strictEqual(windowOf({ timezone: "UTC", cutoff: -1 }), undefined)
+    assert.strictEqual(windowOf({ timezone: "UTC", cutoff: 1.5 }), undefined)
+    assert.strictEqual(windowOf({ timezone: "UTC", cutoff: Date.UTC(2026, 0, 2, 12) })?.day, "2026-01-02")
+  })
