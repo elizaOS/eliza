@@ -1,0 +1,13 @@
+// spec/workflow/screen/automations.md, "Story: See my automations"
+import { assert, it } from "@effect/vitest"
+import { fired, taskStatus } from "../src/screen/automations.vibe"
+
+it.effect("a task status and firing read past case and padding", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(taskStatus(" Completed "), "Completed")
+    assert.strictEqual(taskStatus("FAILED"), "Failed")
+    assert.strictEqual(taskStatus("scheduled"), "Scheduled")
+    assert.strictEqual(fired(" Fired "), "Dispatched")
+    assert.strictEqual(fired("Dispatch_Deferred"), "Deferred")
+  })
+})

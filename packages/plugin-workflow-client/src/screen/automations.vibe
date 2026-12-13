@@ -122,8 +122,8 @@ const put = (path: string, body: unknown) => HttpClientRequest.bodyJsonUnsafe(Ht
 const promptPath = (id: string) => `/api/triggers/${encodeURIComponent(id)}`
 const taskPath = (id: string) => `/api/scheduled-tasks/${encodeURIComponent(id)}`
 
-function taskStatus(raw: string): Status {
-  switch (raw) {
+export function taskStatus(raw: string): Status {
+  switch (raw.trim().toLowerCase()) {
     case "completed": return "Completed"
     case "dismissed": return "Dismissed"
     case "skipped": return "Skipped"
@@ -133,8 +133,8 @@ function taskStatus(raw: string): Status {
   }
 }
 
-function fired(raw: string): Fired {
-  switch (raw) {
+export function fired(raw: string): Fired {
+  switch (raw.trim().toLowerCase()) {
     case "fired": return "Dispatched"
     case "dispatch_deferred": return "Deferred"
     case "skipped": return "SkippedRun"
