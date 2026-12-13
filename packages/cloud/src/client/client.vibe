@@ -139,7 +139,18 @@ effect function destination(origin: string, route: DeviceRoute, request: CloudRe
   return url
 }
 
+export function duplicateHeaderProblem(headers: Readonly<Record<string, string>>): string | undefined {
+  const seen = new Set<string>()
+  for (const name of Object.keys(headers)) {
+    const normalized = name.toLowerCase()
+    if (seen.has(normalized)) return "a request header is named twice"
+    seen.add(normalized)
+  }
+  return undefined
+}
+
 effect function requestHeaders(route: DeviceRoute, request: CloudRequest): Record<string, string>!CloudError {
+  if (duplicateHeaderProblem(request.headers ?? {}) !== undefined) throw invalidRequest("A cloud request header is named twice")
   const headers: Record<string, string> = {}
   for (const [name, value] of Object.entries(request.headers ?? {})) {
     const normalized = name.toLowerCase()
