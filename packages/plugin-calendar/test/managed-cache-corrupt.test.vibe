@@ -1,9 +1,12 @@
 // spec/calendar/managedFeed.md, "Story: Read the connected Calendar and keep its source information intact"
 import { assert, it } from "@effect/vitest"
-import { managedGoogleCalendar } from "../src/plugin/managed-provider.vibe"
+import { decodeManagedCache } from "../src/plugin/managed-provider.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof managedGoogleCalendar, "function")
+    assert.strictEqual(decodeManagedCache("not-json{{{"), undefined)
+    assert.strictEqual(decodeManagedCache("{}")?.size, 0)
+    assert.strictEqual(decodeManagedCache("")?.size, 0)
+    assert.strictEqual(decodeManagedCache(undefined)?.size, 0)
   })
 })

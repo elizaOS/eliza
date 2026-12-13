@@ -7,16 +7,21 @@ import { CalendarSourceUnavailable, eventInWindow, type CalendarAccount, type Ca
 const cacheKey = "calendar.managed.events"
 const decodeCache = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, EventRecord)))
 
+export function decodeManagedCache(raw: string | null | undefined): Map<string, CalendarEvent> | undefined {
+  if (raw === null || raw === undefined || raw.trim() === "") return new Map()
+  const rows = decodeCache(raw)
+  return Option.isNone(rows) ? undefined : new Map(Object.entries(rows.value))
+}
+
 effect function managedCache(store: KeyValueStore.KeyValueStore): ManagedCacheStore!! {
   const serialize = (try Semaphore.make(1)).withPermits(1)
   const lost = (reason: string) => new CacheStoreFailed({ reason })
 
   effect function load(): Map<string, CalendarEvent>!CacheStoreFailed {
     const raw = try mapError(store.get(cacheKey), () => lost("The managed calendar's kept events could not be read"))
-    if (raw === null || raw === undefined || raw.trim() === "") return new Map()
-    const rows = decodeCache(raw)
-    if (Option.isNone(rows)) throw lost("The managed calendar's kept events could not be read")
-    return new Map(Object.entries(rows.value))
+    const rows = decodeManagedCache(raw)
+    if (rows === undefined) throw lost("The managed calendar's kept events could not be read")
+    return rows
   }
 
   effect function keep(rows: ReadonlyMap<string, CalendarEvent>): void!CacheStoreFailed {
