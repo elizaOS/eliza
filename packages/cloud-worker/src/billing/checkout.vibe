@@ -246,8 +246,11 @@ export function providerReturns(returns: CheckoutReturn, api: string): CheckoutR
   switch (returns.tag) {
     case "ToApp": {
       const base = `${returns.url.origin}${returns.url.path}`
-      const join = base.includes("?") ? "&" : "?"
-      return { kind: "hosted", successUrl: `${base}${join}session_id={CHECKOUT_SESSION_ID}&result=success`, cancelUrl: `${base}${join}result=cancel` }
+      const hashAt = base.indexOf("#")
+      const path = hashAt === -1 ? base : base.slice(0, hashAt)
+      const fragment = hashAt === -1 ? "" : base.slice(hashAt)
+      const join = path.includes("?") ? "&" : "?"
+      return { kind: "hosted", successUrl: `${path}${join}session_id={CHECKOUT_SESSION_ID}&result=success${fragment}`, cancelUrl: `${path}${join}result=cancel${fragment}` }
     }
     case "ToPayerPage": {
       const origin = api.replace(/\/+$/, "")
