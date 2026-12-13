@@ -1,0 +1,9 @@
+// spec/clock/alarms.md, "Story: Manage my alarms"
+import { assert, it } from "@effect/vitest"
+import { nextAlarmAt } from "../src/time.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(nextAlarmAt(25, 0, 0, 1000, "UTC"), 1000 + 86_400_000)
+  })
+})

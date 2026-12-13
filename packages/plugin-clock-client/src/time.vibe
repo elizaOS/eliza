@@ -51,6 +51,8 @@ module zones {
 
   /** @throws {never} */
   export function nextAlarmAt(hour: number, minute: number, daysMask: number, now: number, timeZone: string): number {
+    if (!Number.isSafeInteger(hour) || hour < 0 || hour > 23 || !Number.isSafeInteger(minute) || minute < 0 || minute > 59
+      || !Number.isSafeInteger(daysMask) || daysMask < 0 || daysMask > 127 || !Number.isFinite(now)) return now + dayMs
     try {
       const today = civilParts(now, timeZone)
       for (let offset = 0; offset <= 8; offset += 1) {
