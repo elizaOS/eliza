@@ -285,7 +285,7 @@ export function classifyNotification(
   optedOutPackages: readonly string[],
   notice: NotificationSummaryPayload,
 ): ClassifiedNotification {
-  const trimmedPackage = notice.packageName.trim()
+  const trimmedPackage = notice.packageName.trim().toLowerCase()
   const deterministicSummary = buildDeterministicNotificationSummary(notice)
   const fields = [notice.appName, notice.title, notice.text, notice.bigText, notice.subText, notice.sender, deterministicSummary]
     .filter((value): value is string => typeof value === "string")
@@ -299,7 +299,7 @@ export function classifyNotification(
     isConversation: isConversationNotice(notice),
     bundleHint: inferBundleHint(notice),
   }
-  const sensitivity = screenSensitivity(summarizationEnabled, [...optedOutPackages], signal)
+  const sensitivity = screenSensitivity(summarizationEnabled, optedOutPackages.map((entry) => entry.trim().toLowerCase()), signal)
   const bundle = resolveBundle(signal.isConversation, signal.bundleHint)
   return { signal, sensitivity, bundle }
 }

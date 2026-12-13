@@ -1,0 +1,10 @@
+// spec/agent/notificationSummaries.md, "One canonical privacy screen blocks sensitive, locked, invalid, opted-out and disabled notifications"
+import { assert, it } from "@effect/vitest"
+import { classifyNotification } from "../src/notifications/classifier.vibe"
+
+it("an opted-out package is blocked under any casing and another package stays clear (spec/agent/notificationSummaries.md, 'One canonical privacy screen blocks sensitive, locked, invalid, opted-out and disabled notifications')", () => {
+    const held = classifyNotification(true, ["com.example.app"], { id: "1", packageName: "COM.EXAMPLE.APP", title: "Hello" })
+    assert.strictEqual(held.sensitivity, "SensitivityOptedOut")
+    const other = classifyNotification(true, ["com.example.app"], { id: "2", packageName: "com.other.app", title: "Hello" })
+    assert.strictEqual(other.sensitivity, "SensitivityClear")
+})

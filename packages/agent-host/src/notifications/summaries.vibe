@@ -184,7 +184,7 @@ module node {
 import { parseJsonUnknown, policyFilePath, readRawPolicyFile, systemFreeRamMb, writePolicyFileAtomic } from node
 
 function normalizeOptedOutPackages(packages: readonly string[]): string[] {
-  return [...new Set(packages.map((entry) => entry.trim()).filter((entry) => isValidPackageName(entry)))].sort()
+  return [...new Set(packages.map((entry) => entry.trim().toLowerCase()).filter((entry) => isValidPackageName(entry)))].sort()
 }
 
 effect function loadStoredPolicy(filePath: string) {
