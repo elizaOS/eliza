@@ -1,0 +1,9 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { inferSpeakerNameOrThrow } from "../src/speaker-name-inference.vibe"
+
+it.effect("Mary-Jane and Mary are the same first name for ambiguity (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    const result = inferSpeakerNameOrThrow({ speakerId: "s1", evidence: [{ source: "self_introduction", confidence: 0.9, name: "Mary-Jane Smith" }, { source: "voice_profile", confidence: 0.88, name: "Mary Jones" }] })
+    assert.strictEqual(result.reasonCodes.includes("same_first_name_ambiguity"), true)
+  })

@@ -176,7 +176,7 @@ function displayName(name: string): string {
 }
 
 function firstName(name: string): string {
-  return normalizeName(name).split(" ")[0] ?? ""
+  return normalizeName(name).split(/[\s-]+/)[0] ?? ""
 }
 
 function uniqueReasonCodes(
