@@ -164,7 +164,7 @@ function savedPlaceReceipt(
 }
 
 const BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
 
 // Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
 // control or format controls) name nothing here: trim() alone let a value
@@ -189,7 +189,7 @@ export function agentSaves(store: AgentSavedPlaceStore) {
   effect function save(ownerEntityId: string, place: AgentPlaceRef, label?: string, idempotencyKey?: string): SaveOutcome!MapsFailure {
     const name = visibleText(label) ?? visibleText(place.name) ?? ""
     if (!boundedText(name, 120)) throw new MapsFailure({ code: "invalid-response", message: "A saved-place name is required." })
-    const explicit = idempotencyKey?.trim()
+    const explicit = idempotencyKey === undefined ? undefined : visibleText(idempotencyKey) ?? ""
     if (explicit !== undefined && (explicit === "" || explicit.length > 200)) throw new MapsFailure({ code: "invalid-response", message: "The idempotency key is invalid." })
     const digest = try mapError(tryPromise(() => sha256(JSON.stringify({ place, label: name }))), () => storage("Saved places could not be read."))
     const key = explicit ?? `maps-save:${digest}`
