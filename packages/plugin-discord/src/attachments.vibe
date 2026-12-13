@@ -37,10 +37,17 @@ const ALLOWED_AVATAR_HOSTS: ReadonlySet<string> = new Set([
   "media.discordapp.net",
 ])
 
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+function visibleText(value: string): string {
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : ""
+}
+
 export function isDiscordAvatarUrl(url: string): boolean {
   try {
     const parsed = new URL(url)
-    return parsed.protocol === "https:" && ALLOWED_AVATAR_HOSTS.has(parsed.hostname.toLowerCase())
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, "")
+    return parsed.protocol === "https:" && parsed.port === "" && ALLOWED_AVATAR_HOSTS.has(host)
   } catch {
     return false
   }
@@ -303,7 +310,7 @@ export function resolveDiscordMessageAuthorProfile(author: {
   return {
     userId: author.id,
     username: author.username,
-    displayName: author.displayName?.trim() || author.username,
+    displayName: visibleText(author.displayName ?? "") || author.username,
     ...(avatarUrl && isDiscordAvatarUrl(avatarUrl) ? { avatarUrl } : {}),
   }
 }
@@ -315,8 +322,8 @@ export function resolveDiscordRoomProfile(channel: unknown): {
 } | null {
   const rec = asRecord(channel)
   if (!rec || typeof rec.id !== "string") return null
-  const name = typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : rec.id
-  const topic = typeof rec.topic === "string" && rec.topic.trim() ? rec.topic.trim() : undefined
+  const name = typeof rec.name === "string" && visibleText(rec.name) ? visibleText(rec.name) : rec.id
+  const topic = typeof rec.topic === "string" && visibleText(rec.topic) ? visibleText(rec.topic) : undefined
   return {
     channelId: rec.id,
     name,
