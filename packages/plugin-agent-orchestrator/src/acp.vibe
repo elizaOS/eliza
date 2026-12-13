@@ -47,10 +47,15 @@ module node {
       this.child = spawn(bin, parts.slice(1), { cwd, env, stdio: "pipe", detached: ownProcessGroup, windowsHide: true })
       this.child.on("error", (error: Error) => this.fail(`could not run ${bin}: ${error.message}`))
       this.child.once("exit", (code: number | null, signal: NodeJS.Signals | null) => {
-        this.fail(`agent process exited (code ${code ?? "none"}, signal ${signal ?? "none"})`)
+        const reason = this.child.stdout?.readableEnded ? "agent closed stdout" : "agent process exited"
+        this.fail(`${reason} (code ${code ?? "none"}, signal ${signal ?? "none"})`)
       })
       this.child.once("close", () => this.handlers.onExit(this.exitReason ?? "ACP process closed"))
       this.child.stdout?.setEncoding("utf8").on("data", (chunk: string) => this.consume(chunk))
+      this.child.stdout?.once("end", () => {
+        void this.stop().then(() => this.fail("agent closed stdout"))
+      })
+      this.child.stdout?.on("error", (error: Error) => this.fail(`stdout failed: ${error.message}`))
       this.child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
         this.stderrTail = `${this.stderrTail}${chunk}`.slice(-STDERR_TAIL_CHARS)
       })
@@ -73,6 +78,10 @@ module node {
 
     notify(method: string, params: Readonly<Record<string, unknown>>): void {
       if (this.exitReason === undefined) this.write({ jsonrpc: "2.0", method, params })
+    }
+
+    private stop(): Promise<boolean> {
+      return this.shutdown ??= this.terminate().catch(() => false)
     }
 
     private async terminate(): Promise<boolean> {
@@ -129,7 +138,7 @@ module node {
       const id = message.id
       if (method === undefined) {
         const waiter = typeof id === "number" ? this.pending.get(id) : undefined
-        if (!waiter || typeof id !== "number") return
+        if (!waiter || typeof id !== "number") return this.fail("agent replied to an unknown request")
         this.pending.delete(id)
         const error = message.error as { readonly code?: unknown; readonly message?: unknown } | undefined
         if (error) waiter.reject(new Error(`agent error ${String(error.code)}: ${String(error.message)}`))
@@ -153,7 +162,7 @@ module node {
       this.exitReason = stderr === "" ? reason : `${reason}; stderr (last ${STDERR_TAIL_CHARS} chars at most): ${stderr}`
       for (const waiter of this.pending.values()) waiter.reject(new Error(this.exitReason))
       this.pending.clear()
-      this.shutdown = this.terminate().catch(() => false)
+      void this.stop()
     }
   }
 

@@ -92,7 +92,7 @@ module node {
   }
 
   const FAKE_ACP_AGENT = [
-    'import { writeFileSync } from "node:fs"',
+    'import { closeSync, writeFileSync } from "node:fs"',
     'import { execFileSync, spawn } from "node:child_process"',
     'let buffer = ""',
     'let model = "default"',
@@ -122,6 +122,8 @@ module node {
     '      if (text === "fix the bug" && model !== "review") process.exit(4)',
     '      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "another-session", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "wrong session" } } } })',
     '      if (text === "fix the bug") { writeFileSync("README.md", "fixed"); execFileSync("git", ["add", "README.md"]); writeFileSync("fresh.ts", "export const added = true") }',
+    '      if (text === "no-output") { closeSync(1); return }',
+    '      if (text === "wrong-reply") { send({ jsonrpc: "2.0", id: msg.id + 1, result: { stopReason: "end_turn" } }); return }',
     '      if (text === "invalid-object") { send({ jsonrpc: "2.0", id: msg.id }); return }',
     '      if (text === "crash") process.exit(3)',
     '      if (text === "stderr_exit") {',
@@ -1595,6 +1597,17 @@ it.live('Live stdio ACP subprocess timeout, non-zero exit with stderr, and malfo
       assert.ok(invalidErr.reason.includes("not JSON-RPC"))
       assert.strictEqual(acp.getCapacity().activeWorkers, 0)
 
+      try spawnReal("sess-eof")
+      const eof = try Effect.flip(acp.sendPromptEffect("sess-eof", "no-output", { timeoutMs: 2_000 }))
+      assert.match(eof.reason, /closed stdout/u)
+      assert.strictEqual(acp.getSession("sess-eof")?.status, "errored")
+      assert.strictEqual(acp.getCapacity().activeWorkers, 0)
+      try spawnReal("sess-wrong-reply")
+      const wrong = try Effect.flip(acp.sendPromptEffect("sess-wrong-reply", "wrong-reply", { timeoutMs: 2_000 }))
+      assert.match(wrong.reason, /unknown request/u)
+      assert.strictEqual(acp.getSession("sess-wrong-reply")?.status, "errored")
+      assert.strictEqual(acp.getCapacity().activeWorkers, 0)
+
       try spawnReal("sess-resist")
       const child = transport.sessions.get("sess-resist")?.client.child
       assert.ok(child)
@@ -1636,6 +1649,8 @@ it.live('Live stdio ACP subprocess timeout, non-zero exit with stderr, and malfo
       try tryPromise(() => transport.close(makeReadySessionInfo("sess-timeout", "sess-timeout", dir)))
       try tryPromise(() => transport.close(makeReadySessionInfo("sess-exit42", "sess-exit42", dir)))
       try tryPromise(() => transport.close(makeReadySessionInfo("sess-garbage", "sess-garbage", dir)))
+      try tryPromise(() => transport.close(makeReadySessionInfo("sess-eof", "sess-eof", dir)))
+      try tryPromise(() => transport.close(makeReadySessionInfo("sess-wrong-reply", "sess-wrong-reply", dir)))
       try tryPromise(() => transport.close(makeReadySessionInfo("sess-invalid", "sess-invalid", dir)))
       removeTempDir(dir)
     }),
