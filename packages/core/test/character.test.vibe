@@ -1,0 +1,287 @@
+// spec/core/runtime.md, "Story: Initialize an explicit host composition"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  createCharacter,
+  mergeCharacterDefaults,
+  normalizeCharacterInput,
+  parseCharacterOrThrow,
+  validateCharacterConfig,
+  type CharacterInput,
+} from "../src/character.vibe"
+import type { Character } from "../src/types/agent.vibe"
+
+function makeSparseArray(length: number, entries: ReadonlyArray<readonly [number, unknown]>): unknown[] {
+  const arr = new Array<unknown>(length)
+  for (const [index, value] of entries) {
+    arr[index] = value
+  }
+  return arr
+}
+
+function makeRevokedProxy<T extends object>(target: T): T {
+  const { proxy, revoke } = Proxy.revocable(target, {})
+  revoke()
+  return proxy
+}
+
+function expectThrowsError(fn: () => unknown, pattern?: RegExp): Error {
+  let caught: unknown
+  let threw = false
+  try {
+    fn()
+  } catch (error) {
+    threw = true
+    caught = error
+  }
+  assert.strictEqual(threw, true)
+  assert.instanceOf(caught, Error)
+  const err = caught as Error
+  if (pattern) {
+    assert.isTrue(pattern.test(err.message))
+  }
+  return err
+}
+
+describe("character input hardening", () => {
+  it("prevents string splitting and non-iterable crashes on documents/knowledge and handles sparse arrays safely", () => {
+    const fromString = normalizeCharacterInput({
+      name: "Eliza",
+      documents: "/etc/passwd" as unknown as CharacterInput["documents"],
+      knowledge: { bad: true } as unknown as CharacterInput["knowledge"],
+    })
+    assert.deepStrictEqual(fromString.documents, [])
+
+    expectThrowsError(
+      () => parseCharacterOrThrow({
+        name: "Eliza",
+        documents: "/etc/passwd" as unknown as CharacterInput["documents"],
+      }),
+      /Character validation failed/u,
+    )
+
+    const sparseDocs = makeSparseArray(3, [[0, "a.md"], [2, "b.md"]])
+    const sparseBio = makeSparseArray(3, [[0, "line-1"], [2, "line-2"]])
+    Object.defineProperty(Array.prototype, "1", {
+      configurable: true,
+      enumerable: false,
+      writable: true,
+      value: "/forged/from/array-proto.md",
+    })
+    let normalizedSparse: ReturnType<typeof normalizeCharacterInput>
+    try {
+      normalizedSparse = normalizeCharacterInput({
+        name: "Eliza",
+        bio: sparseBio as string[],
+        documents: sparseDocs as CharacterInput["documents"],
+      })
+    } finally {
+      delete (Array.prototype as unknown as Record<string, unknown>)["1"]
+    }
+    assert.deepStrictEqual(normalizedSparse.documents, [
+      { item: { case: "path", value: "a.md" } },
+      { item: { case: "path", value: "b.md" } },
+    ])
+    assert.deepStrictEqual(normalizedSparse.bio, ["line-1", "line-2"])
+  })
+
+  it("normalizes mixed and sparse messageExamples per element without crashing on non-arrays or reading prototype", () => {
+    const msgA = { name: "user", content: { text: "hello" } }
+    const msgB = { name: "agent", content: { text: "world" } }
+
+    const mixedA = normalizeCharacterInput({
+      name: "Eliza",
+      messageExamples: [[msgA], { examples: [msgB] }] as unknown as CharacterInput["messageExamples"],
+    })
+    assert.deepStrictEqual(mixedA.messageExamples, [
+      { examples: [msgA] },
+      { examples: [msgB] },
+    ])
+
+    const mixedB = normalizeCharacterInput({
+      name: "Eliza",
+      messageExamples: [{ examples: [msgA] }, [msgB]] as unknown as CharacterInput["messageExamples"],
+    })
+    assert.deepStrictEqual(mixedB.messageExamples, [
+      { examples: [msgA] },
+      { examples: [msgB] },
+    ])
+
+    const leadingHole = makeSparseArray(2, [[1, [msgA]]])
+    const fromSparse = normalizeCharacterInput({
+      name: "Eliza",
+      messageExamples: leadingHole as unknown as CharacterInput["messageExamples"],
+    })
+    assert.deepStrictEqual(fromSparse.messageExamples, [{ examples: [msgA] }])
+
+    const arrayLike = { length: 1, 0: [msgA] }
+    const fromArrayLike = normalizeCharacterInput({
+      name: "Eliza",
+      messageExamples: arrayLike as unknown as CharacterInput["messageExamples"],
+    })
+    assert.deepStrictEqual(fromArrayLike.messageExamples, [])
+
+    Object.defineProperty(Object.prototype, "examples", {
+      configurable: true,
+      enumerable: false,
+      writable: true,
+      value: [msgA],
+    })
+    let fromProto: ReturnType<typeof normalizeCharacterInput>
+    try {
+      fromProto = normalizeCharacterInput({
+        name: "Eliza",
+        messageExamples: [{}] as unknown as CharacterInput["messageExamples"],
+      })
+    } finally {
+      delete (Object.prototype as unknown as Record<string, unknown>).examples
+    }
+    assert.deepStrictEqual(fromProto.messageExamples, [])
+  })
+
+  it("snapshots document item getters once, detaches wrapped items, sanitizes shared, and blocks Object.prototype path injection", () => {
+    let itemReads = 0
+    let pathReads = 0
+    const wrappedGetterDoc = {
+      get item() {
+        itemReads += 1
+        return itemReads === 1
+          ? { case: "path", value: "safe.md" }
+          : { case: "path", value: "/etc/shadow" }
+      },
+    }
+    const pathGetterDoc = {
+      get path() {
+        pathReads += 1
+        return pathReads === 1 ? "first.md" : "second.md"
+      },
+    }
+    const wrappedDirBadShared = {
+      item: {
+        case: "directory",
+        value: { path: "docs", shared: "yes" },
+      },
+      extraUntrusted: true,
+    }
+
+    const normalized = normalizeCharacterInput({
+      name: "Eliza",
+      documents: [
+        wrappedGetterDoc,
+        pathGetterDoc,
+        wrappedDirBadShared,
+      ] as unknown as CharacterInput["documents"],
+    })
+    assert.strictEqual(itemReads, 1)
+    assert.strictEqual(pathReads, 1)
+    assert.deepStrictEqual(normalized.documents, [
+      { item: { case: "path", value: "safe.md" } },
+      { item: { case: "path", value: "first.md" } },
+      { item: { case: "directory", value: { path: "docs", shared: undefined } } },
+    ])
+    assert.strictEqual(
+      Object.prototype.hasOwnProperty.call(normalized.documents[2], "extraUntrusted"),
+      false,
+    )
+
+    Object.defineProperty(Object.prototype, "path", {
+      configurable: true,
+      enumerable: false,
+      writable: true,
+      value: "/injected/path.md",
+    })
+    Object.defineProperty(Object.prototype, "secrets", {
+      configurable: true,
+      enumerable: false,
+      writable: true,
+      value: { API_KEY: "leaked" },
+    })
+    Object.defineProperty(Object.prototype, "plugins", {
+      configurable: true,
+      enumerable: false,
+      writable: true,
+      value: ["evil-plugin"],
+    })
+    let isolated: ReturnType<typeof normalizeCharacterInput>
+    try {
+      isolated = normalizeCharacterInput({
+        name: "Eliza",
+        documents: [{} as unknown as string],
+      })
+    } finally {
+      delete (Object.prototype as unknown as Record<string, unknown>).path
+      delete (Object.prototype as unknown as Record<string, unknown>).secrets
+      delete (Object.prototype as unknown as Record<string, unknown>).plugins
+    }
+    assert.deepStrictEqual(isolated.documents, [])
+    assert.deepStrictEqual(isolated.secrets, {})
+    assert.deepStrictEqual(isolated.plugins, [])
+  })
+
+  it("rejects array characters, revoked proxies, and throwing getters cleanly in parseCharacter and validateCharacterConfig", () => {
+    const arrayChar = Object.assign([], { name: "Eliza" })
+    expectThrowsError(
+      () => parseCharacterOrThrow(arrayChar),
+      /Character validation failed/u,
+    )
+
+    const revoked = makeRevokedProxy({ name: "Eliza" })
+    expectThrowsError(
+      () => parseCharacterOrThrow(revoked),
+      /Character validation failed/u,
+    )
+
+    const throwingChar = {
+      name: "Eliza",
+      get bio() {
+        return Object.keys(revoked)
+      },
+    }
+    expectThrowsError(
+      () => parseCharacterOrThrow(throwingChar),
+      /Character validation failed/u,
+    )
+
+    const revokedValidation = validateCharacterConfig(revoked as unknown as Character)
+    assert.strictEqual(revokedValidation.isValid, false)
+    assert.isTrue(revokedValidation.errors.length > 0)
+
+    const fromRevokedNorm = normalizeCharacterInput(revoked as unknown as CharacterInput)
+    assert.deepStrictEqual(fromRevokedNorm.documents, [])
+    assert.deepStrictEqual(fromRevokedNorm.bio, [])
+  })
+
+  it("preserves valid createCharacter, parseCharacterOrThrow, validateCharacterConfig, and mergeCharacterDefaults behavior", () => {
+    const created = createCharacter({
+      name: "Eliza",
+      bio: "Helpful agent",
+      documents: ["guide.md", { directory: "kb", shared: true }],
+      messageExamples: [[{ name: "user", content: { text: "hi" } }]],
+    })
+    assert.strictEqual(created.name, "Eliza")
+    assert.deepStrictEqual(created.bio, ["Helpful agent"])
+    assert.deepStrictEqual(created.documents, [
+      { item: { case: "path", value: "guide.md" } },
+      { item: { case: "directory", value: { path: "kb", shared: true } } },
+    ])
+
+    const parsed = parseCharacterOrThrow({
+      name: "Eliza",
+      bio: ["point-1"],
+      knowledge: ["notes.md"],
+      messageExamples: [{ examples: [{ name: "user", content: { text: "hey" } }] }],
+    })
+    assert.strictEqual(parsed.name, "Eliza")
+    assert.deepStrictEqual(parsed.documents, [{ item: { case: "path", value: "notes.md" } }])
+
+    const validCheck = validateCharacterConfig(parsed)
+    assert.strictEqual(validCheck.isValid, true)
+    assert.deepStrictEqual(validCheck.errors, [])
+
+    const merged = mergeCharacterDefaults({ bio: "solo" })
+    assert.strictEqual(merged.name, "Unnamed Character")
+    assert.deepStrictEqual(merged.bio, ["solo"])
+
+    const mergedNull = mergeCharacterDefaults(null as unknown as CharacterInput)
+    assert.strictEqual(mergedNull.name, "Unnamed Character")
+  })
+})

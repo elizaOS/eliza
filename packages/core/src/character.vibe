@@ -9,7 +9,7 @@ import type {
   TemplateType,
 } from "./types/agent.vibe"
 import type { DocumentSourceItem } from "./types/documents.vibe"
-import { isObjectRecord as isRecord } from "./utils/type-guards.vibe"
+import { defineOwnValue, isObjectRecord as isRecord } from "./utils/type-guards.vibe"
 
 type CharacterDocumentItem =
   | string
@@ -60,57 +60,154 @@ interface NormalizedCharacterInput {
   advancedMemory?: boolean
 }
 
-const isMessageExampleGroup = (
-  value: MessageExampleGroup | MessageExample[],
-): value is MessageExampleGroup => isRecord(value) && "examples" in value && Array.isArray(value.examples)
+function pushOwn<T>(list: T[], value: T): void {
+  defineOwnValue(list, list.length, value)
+}
+
+function safeRecord(value: unknown): Record<string, unknown> | null {
+  try {
+    if (!isRecord(value)) return null
+    Object.getPrototypeOf(value)
+    return value
+  } catch {
+    return null
+  }
+}
+
+function safeArrayLength(value: unknown): number | null {
+  try {
+    if (!Array.isArray(value)) return null
+    const length = value.length
+    return typeof length === "number" && Number.isSafeInteger(length) && length >= 0
+      ? length
+      : null
+  } catch {
+    return null
+  }
+}
+
+function readOwnProperty(
+  record: Record<string, unknown>,
+  key: string,
+): { readonly ok: true; readonly value: unknown } | { readonly ok: false } {
+  try {
+    if (!Object.prototype.hasOwnProperty.call(record, key)) {
+      return { ok: true, value: undefined }
+    }
+    return { ok: true, value: record[key] }
+  } catch {
+    return { ok: false }
+  }
+}
+
+function readOwnElement(
+  values: readonly unknown[],
+  index: number,
+): { readonly ok: true; readonly value: unknown } | { readonly ok: false } {
+  try {
+    if (!Object.prototype.hasOwnProperty.call(values, index)) {
+      return { ok: false }
+    }
+    return { ok: true, value: values[index] }
+  } catch {
+    return { ok: false }
+  }
+}
+
+function collectDenseOwnArray<T>(value: unknown): T[] {
+  const length = safeArrayLength(value)
+  if (length === null) return []
+  const result: T[] = []
+  const list = value as readonly unknown[]
+  for (let index = 0; index < length; index++) {
+    const element = readOwnElement(list, index)
+    if (element.ok) pushOwn(result, element.value as T)
+  }
+  return result
+}
 
 function normalizeMessageExamples(
-  input?: MessageExamplesInput,
+  input?: unknown,
 ): MessageExampleGroup[] {
-  if (!input || input.length === 0) return []
-  const first = input[0]
-  if (Array.isArray(first)) {
-    const exampleSets = input as MessageExample[][]
-    return exampleSets.map((examples) => ({ examples }))
+  const length = safeArrayLength(input)
+  if (length === null || length === 0) return []
+  const list = input as readonly unknown[]
+  const groups: MessageExampleGroup[] = []
+  for (let index = 0; index < length; index++) {
+    const entry = readOwnElement(list, index)
+    if (!entry.ok) continue
+    if (safeArrayLength(entry.value) !== null) {
+      pushOwn(groups, { examples: collectDenseOwnArray<MessageExample>(entry.value) })
+      continue
+    }
+    const groupRecord = safeRecord(entry.value)
+    if (!groupRecord) continue
+    const examplesProp = readOwnProperty(groupRecord, "examples")
+    if (examplesProp.ok && safeArrayLength(examplesProp.value) !== null) {
+      pushOwn(groups, { examples: collectDenseOwnArray<MessageExample>(examplesProp.value) })
+    }
   }
-  if (isMessageExampleGroup(first)) {
-    return input as MessageExampleGroup[]
-  }
-  return []
+  return groups
 }
 
 function normalizeDocumentItem(
-  item: CharacterDocumentItem,
+  item: unknown,
 ): DocumentSourceItem | null {
   if (typeof item === "string") {
     return { item: { case: "path", value: item } }
   }
-  if (!isRecord(item)) {
+  const record = safeRecord(item)
+  if (!record) {
     return null
   }
-  if ("item" in item && isRecord(item.item)) {
-    const caseValue = item.item.case
-    if (caseValue === "path" && typeof item.item.value === "string") {
-      return item as DocumentSourceItem
-    }
-    if (
-      caseValue === "directory"
-      && isRecord(item.item.value)
-      && typeof item.item.value.path === "string"
-    ) {
-      return item as DocumentSourceItem
+  const wrappedProp = readOwnProperty(record, "item")
+  if (wrappedProp.ok) {
+    const inner = safeRecord(wrappedProp.value)
+    if (inner) {
+      const caseProp = readOwnProperty(inner, "case")
+      const valueProp = readOwnProperty(inner, "value")
+      if (caseProp.ok && valueProp.ok) {
+        if (caseProp.value === "path" && typeof valueProp.value === "string") {
+          return { item: { case: "path", value: valueProp.value } }
+        }
+        if (caseProp.value === "directory") {
+          const dirValue = safeRecord(valueProp.value)
+          if (dirValue) {
+            const dirPath = readOwnProperty(dirValue, "path")
+            const dirShared = readOwnProperty(dirValue, "shared")
+            if (dirPath.ok && typeof dirPath.value === "string") {
+              return {
+                item: {
+                  case: "directory",
+                  value: {
+                    path: dirPath.value,
+                    shared: dirShared.ok && typeof dirShared.value === "boolean"
+                      ? dirShared.value
+                      : undefined,
+                  },
+                },
+              }
+            }
+          }
+        }
+      }
     }
   }
-  if ("path" in item && typeof item.path === "string") {
-    return { item: { case: "path", value: item.path } }
+  const pathProp = readOwnProperty(record, "path")
+  if (pathProp.ok && typeof pathProp.value === "string") {
+    return { item: { case: "path", value: pathProp.value } }
   }
-  if ("directory" in item && typeof item.directory === "string") {
+  const directoryProp = readOwnProperty(record, "directory")
+  if (directoryProp.ok && typeof directoryProp.value === "string") {
+    const sharedProp = readOwnProperty(record, "shared")
     return {
       item: {
         case: "directory",
         value: {
-          path: item.directory,
-          shared: typeof item.shared === "boolean" ? item.shared : undefined,
+          path: directoryProp.value,
+          shared: sharedProp.ok && typeof sharedProp.value === "boolean"
+            ? sharedProp.value
+            : undefined,
         },
       },
     }
@@ -118,43 +215,177 @@ function normalizeDocumentItem(
   return null
 }
 
+function appendNormalizedDocuments(
+  target: DocumentSourceItem[],
+  source: unknown,
+): void {
+  const length = safeArrayLength(source)
+  if (length === null) return
+  const list = source as readonly unknown[]
+  for (let index = 0; index < length; index++) {
+    const entry = readOwnElement(list, index)
+    if (!entry.ok) continue
+    const normalized = normalizeDocumentItem(entry.value)
+    if (normalized !== null) pushOwn(target, normalized)
+  }
+}
+
+function normalizeOptionalList<T>(value: unknown): T[] {
+  if (value === undefined) return []
+  if (safeArrayLength(value) !== null) return collectDenseOwnArray<T>(value)
+  return value as T[]
+}
+
+function emptyNormalizedCharacterInput(): NormalizedCharacterInput {
+  return {
+    id: undefined,
+    name: undefined,
+    username: undefined,
+    system: undefined,
+    templates: {},
+    bio: [],
+    messageExamples: [],
+    postExamples: [],
+    topics: [],
+    adjectives: [],
+    documents: [],
+    plugins: [],
+    settings: {},
+    secrets: {},
+    style: undefined,
+    advancedPlanning: undefined,
+    advancedMemory: undefined,
+  }
+}
+
+function normalizeCharacterRecord(
+  record: Record<string, unknown>,
+  strict: boolean,
+):
+  | { readonly ok: true; readonly value: NormalizedCharacterInput }
+  | { readonly ok: false; readonly message: string } {
+  const idProp = readOwnProperty(record, "id")
+  const nameProp = readOwnProperty(record, "name")
+  const usernameProp = readOwnProperty(record, "username")
+  const systemProp = readOwnProperty(record, "system")
+  const templatesProp = readOwnProperty(record, "templates")
+  const bioProp = readOwnProperty(record, "bio")
+  const messageExamplesProp = readOwnProperty(record, "messageExamples")
+  const postExamplesProp = readOwnProperty(record, "postExamples")
+  const topicsProp = readOwnProperty(record, "topics")
+  const adjectivesProp = readOwnProperty(record, "adjectives")
+  const documentsProp = readOwnProperty(record, "documents")
+  const knowledgeProp = readOwnProperty(record, "knowledge")
+  const pluginsProp = readOwnProperty(record, "plugins")
+  const settingsProp = readOwnProperty(record, "settings")
+  const secretsProp = readOwnProperty(record, "secrets")
+  const styleProp = readOwnProperty(record, "style")
+  const advancedPlanningProp = readOwnProperty(record, "advancedPlanning")
+  const advancedMemoryProp = readOwnProperty(record, "advancedMemory")
+
+  if (
+    strict
+    && (
+      !idProp.ok
+      || !nameProp.ok
+      || !usernameProp.ok
+      || !systemProp.ok
+      || !templatesProp.ok
+      || !bioProp.ok
+      || !messageExamplesProp.ok
+      || !postExamplesProp.ok
+      || !topicsProp.ok
+      || !adjectivesProp.ok
+      || !documentsProp.ok
+      || !knowledgeProp.ok
+      || !pluginsProp.ok
+      || !settingsProp.ok
+      || !secretsProp.ok
+      || !styleProp.ok
+      || !advancedPlanningProp.ok
+      || !advancedMemoryProp.ok
+    )
+  ) {
+    return { ok: false, message: "Character input property read failed" }
+  }
+
+  const documentsRaw = documentsProp.ok ? documentsProp.value : undefined
+  const knowledgeRaw = knowledgeProp.ok ? knowledgeProp.value : undefined
+  const messageExamplesRaw = messageExamplesProp.ok ? messageExamplesProp.value : undefined
+
+  if (strict) {
+    if (documentsRaw !== undefined && safeArrayLength(documentsRaw) === null) {
+      return { ok: false, message: "documents: Expected array" }
+    }
+    if (knowledgeRaw !== undefined && safeArrayLength(knowledgeRaw) === null) {
+      return { ok: false, message: "knowledge: Expected array" }
+    }
+    if (messageExamplesRaw !== undefined && safeArrayLength(messageExamplesRaw) === null) {
+      return { ok: false, message: "messageExamples: Expected array" }
+    }
+  }
+
+  const bioValue = bioProp.ok ? bioProp.value : undefined
+  const normalizedBio = bioValue === undefined
+    ? []
+    : safeArrayLength(bioValue) !== null
+    ? collectDenseOwnArray<string>(bioValue)
+    : [bioValue as string]
+
+  const normalizedDocuments: DocumentSourceItem[] = []
+  appendNormalizedDocuments(normalizedDocuments, documentsRaw)
+  appendNormalizedDocuments(normalizedDocuments, knowledgeRaw)
+
+  return {
+    ok: true,
+    value: {
+      id: idProp.ok ? (idProp.value as string | undefined) : undefined,
+      name: nameProp.ok ? (nameProp.value as string | undefined) : undefined,
+      username: usernameProp.ok ? (usernameProp.value as string | undefined) : undefined,
+      system: systemProp.ok ? (systemProp.value as string | undefined) : undefined,
+      templates: (templatesProp.ok ? templatesProp.value : undefined) as Record<string, TemplateType> ?? {},
+      bio: normalizedBio,
+      messageExamples: normalizeMessageExamples(messageExamplesRaw),
+      postExamples: normalizeOptionalList<string>(postExamplesProp.ok ? postExamplesProp.value : undefined),
+      topics: normalizeOptionalList<string>(topicsProp.ok ? topicsProp.value : undefined),
+      adjectives: normalizeOptionalList<string>(adjectivesProp.ok ? adjectivesProp.value : undefined),
+      documents: normalizedDocuments,
+      plugins: normalizeOptionalList<string>(pluginsProp.ok ? pluginsProp.value : undefined),
+      settings: (settingsProp.ok ? settingsProp.value : undefined) as CharacterSettings ?? {},
+      secrets: (secretsProp.ok ? secretsProp.value : undefined) as Record<string, string> ?? {},
+      style: styleProp.ok
+        ? (styleProp.value as { all?: string[]; chat?: string[]; post?: string[] } | undefined)
+        : undefined,
+      advancedPlanning: advancedPlanningProp.ok
+        ? (advancedPlanningProp.value as boolean | undefined)
+        : undefined,
+      advancedMemory: advancedMemoryProp.ok
+        ? (advancedMemoryProp.value as boolean | undefined)
+        : undefined,
+    },
+  }
+}
+
+function safeValidateCharacter(data: unknown): CharacterValidationResult {
+  try {
+    return validateCharacter(data)
+  } catch {
+    return {
+      success: false,
+      error: {
+        message: "Character validation failed: invalid character input",
+      },
+    }
+  }
+}
+
 export function normalizeCharacterInput(
   input: CharacterInput,
 ): NormalizedCharacterInput {
-  const bioValue = input.bio
-  const normalizedBio = bioValue === undefined
-    ? []
-    : Array.isArray(bioValue)
-    ? bioValue
-    : [bioValue]
-
-  const documentInput = [
-    ...(input.documents ?? []),
-    ...(input.knowledge ?? []),
-  ]
-  const normalizedDocuments = documentInput
-    .map((item) => normalizeDocumentItem(item))
-    .filter((item): item is DocumentSourceItem => item !== null)
-
-  return {
-    id: input.id,
-    name: input.name,
-    username: input.username,
-    system: input.system,
-    templates: input.templates ?? {},
-    bio: normalizedBio,
-    messageExamples: normalizeMessageExamples(input.messageExamples),
-    postExamples: input.postExamples ?? [],
-    topics: input.topics ?? [],
-    adjectives: input.adjectives ?? [],
-    documents: normalizedDocuments,
-    plugins: input.plugins ?? [],
-    settings: input.settings ?? {},
-    secrets: input.secrets ?? {},
-    style: input.style,
-    advancedPlanning: input.advancedPlanning,
-    advancedMemory: input.advancedMemory,
-  }
+  const record = safeRecord(input)
+  if (!record) return emptyNormalizedCharacterInput()
+  const normalized = normalizeCharacterRecord(record, false)
+  return normalized.ok ? normalized.value : emptyNormalizedCharacterInput()
 }
 
 export function createCharacter(
@@ -185,10 +416,28 @@ effect function parseCharacter(
   }
 
   if (typeof input === "object") {
-    const normalized = input
-      ? normalizeCharacterInput(input as CharacterInput)
-      : input
-    const validationResult = validateCharacter(normalized)
+    if (input === null) {
+      const validationResult = safeValidateCharacter(input)
+      if (!validationResult.success) {
+        throw new CharacterInvalid({
+          message: `Character validation failed: ${formatValidationErrors(validationResult.error).join("; ")}`,
+        })
+      }
+      return validationResult.data as Character
+    }
+    const record = safeRecord(input)
+    if (!record) {
+      throw new CharacterInvalid({
+        message: "Character validation failed: Character input must be an object record",
+      })
+    }
+    const normalized = normalizeCharacterRecord(record, true)
+    if (!normalized.ok) {
+      throw new CharacterInvalid({
+        message: `Character validation failed: ${normalized.message}`,
+      })
+    }
+    const validationResult = safeValidateCharacter(normalized.value)
 
     if (!validationResult.success) {
       throw new CharacterInvalid({
@@ -207,7 +456,7 @@ export function validateCharacterConfig(character: Character): {
   isValid: boolean
   errors: string[]
 } {
-  const validationResult = validateCharacter(character)
+  const validationResult = safeValidateCharacter(character)
 
   if (validationResult.success) {
     return {
@@ -226,6 +475,8 @@ export function mergeCharacterDefaults(char: CharacterInput): Character {
   const normalized = normalizeCharacterInput(char)
   return {
     ...normalized,
-    name: normalized.name || "Unnamed Character",
+    name: typeof normalized.name === "string" && normalized.name.length > 0
+      ? normalized.name
+      : "Unnamed Character",
   } as Character
 }
