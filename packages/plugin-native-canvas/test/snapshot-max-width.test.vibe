@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { CanvasOperationRefused, snapshotCanvas, type CanvasFrame } from "../src/index.vibe"
+
+it.effect("a snapshot wider than the maximum asked is refused", effect () => {
+  const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+  let width = 1200
+  const port = { snapshot: async () => ({ base64: "AAAA", width, height: 900, format: "png" }) }
+  const refused = snapshotCanvas({ frame, canvasId: "drawing", options: { maxWidth: 400 } }, port as never) catch (error) =>
+    error instanceof CanvasOperationRefused ? "refused" : "unexpected"
+  width = 400
+  const snapshot = try snapshotCanvas({ frame, canvasId: "drawing", options: { maxWidth: 400 } }, port as never)
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(snapshot.width, 400)
+  })
+})
