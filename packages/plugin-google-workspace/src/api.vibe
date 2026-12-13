@@ -143,6 +143,9 @@ effect function postConfirmedGmail(
   wrapRaw: (raw: string) => unknown,
   endpoints: GoogleApiEndpoints,
 ) {
+  if (!/[\p{L}\p{N}]/u.test(input.subject) || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(input.subject)) {
+    throw new GoogleWorkspaceFailure({ source: "gmail", status: 400 })
+  }
   const decision = confirmedMailRecipient(input.claim, input.contactAddress, input.exactAddresses)
   if (decision.tag !== "ChosenAddress") throw new RecipientRefused({ decision: decision.tag })
   const raw = buildRfc2822Raw(decision.email, input.subject, input.body)
