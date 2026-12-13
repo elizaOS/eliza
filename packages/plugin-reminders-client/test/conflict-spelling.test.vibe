@@ -7,5 +7,7 @@ it.effect("regression", effect () => {
     assert.strictEqual(refusalReason(409, " Reminder_Id_Exists "), "exists")
     assert.strictEqual(refusalReason(409, "reminder_id_exists"), "exists")
     assert.strictEqual(refusalReason(409, "something_else"), "stale")
+    assert.strictEqual(refusalReason(409, "Constructor"), "stale")
+    assert.strictEqual(refusalReason(409, "ToString"), "stale")
   })
 })
