@@ -516,6 +516,9 @@ function normalizeDocumentListCursor(
   if (
     !Number.isSafeInteger(cursor.snapshotCreatedAt)
     || !isUuid(cursor.snapshotId)
+    || (cursor.snapshotCreatedAt as number) < (cursor.createdAt as number)
+    || ((cursor.snapshotCreatedAt as number) === (cursor.createdAt as number)
+      && (cursor.snapshotId as string).toLowerCase() < (cursor.id as string).toLowerCase())
   ) {
     return null
   }

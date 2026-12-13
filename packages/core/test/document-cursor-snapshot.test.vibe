@@ -1,0 +1,11 @@
+// spec/core/storage.md, "A stale or malformed revision, or invalid pagination, exposes no page"
+import { assert, it } from "@effect/vitest"
+import { validateDocumentListQueryParamsOrThrow } from "../src/database/document-list-query.vibe"
+
+it.effect("a cursor outside its snapshot is refused (spec/core/storage.md, 'A stale or malformed revision, or invalid pagination, exposes no page')", () =>
+  effect {
+    const base = { agentId: "00000000-0000-4000-8000-000000000001", requesterEntityId: "00000000-0000-4000-8000-000000000002", requesterRole: "OWNER", requesterRoomIds: [], limit: 10, offset: 0 } as never
+    const id = "00000000-0000-4000-8000-000000000010"
+    assert.throws(() => validateDocumentListQueryParamsOrThrow({ ...base, cursor: { createdAt: 200, id, snapshotCreatedAt: 100, snapshotId: id } } as never))
+    validateDocumentListQueryParamsOrThrow({ ...base, cursor: { createdAt: 200, id, snapshotCreatedAt: 300, snapshotId: id } } as never)
+  })
