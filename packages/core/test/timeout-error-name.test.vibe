@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { isTimeoutError } from "../src/utils/errors.vibe"
+
+it.effect("a padded or cased timeout name is still a timeout (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(isTimeoutError({ name: " timeouterror " }), true)
+    assert.strictEqual(isTimeoutError({ name: "AbortError " }), true)
+    assert.strictEqual(isTimeoutError({ name: "TypeError", message: "nope" }), false)
+  })
