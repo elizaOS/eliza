@@ -42,6 +42,8 @@ const skeleton = (value) =>
     .normalize("NFKD")
     .toLowerCase()
     .replace(/\p{Mark}/gu, "")
+    .replace(/rn/g, "m")
+    .replace(/vv/g, "w")
     .replace(/[\s\S]/gu, (c) => confusables[c] ?? c);
 function oneEdit(a, b) {
   if (a === b) return false;
