@@ -8,6 +8,8 @@ it.effect("regression", effect () => {
     assert.strictEqual(slackTsOf(1.5), "0.000000")
     assert.strictEqual(slackTsOf(1_700_000_000_123_456), "1700000000.123456")
     assert.strictEqual(slackTsMicros("-1.500000"), 0)
+    assert.strictEqual(slackTsMicros("-0.500000"), 0)
+    assert.strictEqual(slackTsMicros("9007199254740991.000000"), 0)
     assert.strictEqual(slackTsMicros("1700000000.123456"), 1_700_000_000_123_456)
   })
 })

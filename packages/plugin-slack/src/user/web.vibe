@@ -134,5 +134,6 @@ export function slackTsMicros(ts: string): number {
   const [seconds = "0", fraction = ""] = ts.split(".")
   const whole = Number(seconds)
   const part = Number(fraction.padEnd(6, "0").slice(0, 6))
-  return Number.isSafeInteger(whole) && whole >= 0 && Number.isSafeInteger(part) && part >= 0 ? whole * 1_000_000 + part : 0
+  const micros = whole * 1_000_000 + part
+  return !seconds.startsWith("-") && Number.isSafeInteger(whole) && whole >= 0 && Number.isSafeInteger(part) && part >= 0 && Number.isSafeInteger(micros) ? micros : 0
 }
