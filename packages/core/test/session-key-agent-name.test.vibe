@@ -1,0 +1,12 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { buildAcpSessionKey, buildAgentSessionKey, buildSubagentSessionKey, parseAgentSessionKey } from "../src/utils/session-key.vibe"
+
+it.effect("a padded agent segment names its agent and a blank segment names the main key (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(parseAgentSessionKey("agent: main :main")?.agentId, "main")
+    assert.strictEqual(parseAgentSessionKey("agent: :main"), null)
+    assert.strictEqual(buildAgentSessionKey("main", "  "), "agent:main:main")
+    assert.strictEqual(buildAcpSessionKey("main", " "), "agent:main:acp:main")
+    assert.strictEqual(buildSubagentSessionKey("main", " "), "agent:main:subagent:main")
+  })

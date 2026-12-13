@@ -45,7 +45,7 @@ export function parseAgentSessionKey(
     return null
   }
 
-  const agentId = parts[1]
+  const agentId = parts[1]?.trim()
   if (!agentId) {
     return null
   }
@@ -145,7 +145,7 @@ export function normalizeAccountId(value: string | undefined | null): string {
 }
 
 export function buildAgentSessionKey(agentId: string, rest: string): string {
-  const normalizedRest = rest.trim().toLowerCase()
+  const normalizedRest = rest.trim().toLowerCase() || DEFAULT_MAIN_KEY
   return `agent:${normalizeAgentId(agentId)}:${normalizedRest}`
 }
 
@@ -159,7 +159,7 @@ export function buildAgentMainSessionKey(params: {
 }
 
 export function buildAcpSessionKey(agentId: string, acpKey: string): string {
-  return buildAgentSessionKey(agentId, `acp:${acpKey}`)
+  return buildAgentSessionKey(agentId, `acp:${acpKey.trim().toLowerCase() || DEFAULT_MAIN_KEY}`)
 }
 
 export function buildSubagentSessionKey(
@@ -167,7 +167,7 @@ export function buildSubagentSessionKey(
   subagentId: string,
   rest?: string,
 ): string {
-  const normalizedSubagent = subagentId.trim().toLowerCase()
+  const normalizedSubagent = subagentId.trim().toLowerCase() || DEFAULT_MAIN_KEY
   const suffix = rest ? `:${rest.trim().toLowerCase()}` : ""
   return buildAgentSessionKey(
     agentId,
