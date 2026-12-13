@@ -280,6 +280,7 @@ module node {
     const output = resolve(input.outputDir)
     if (!isAbsolute(input.outputDir) || await exists(output)) return refuse("The worker artifact output must be fresh")
     if (input.entries.some((entry) => { const inside = relative(output, entry.from); return inside === "" || (!inside.startsWith("..") && !isAbsolute(inside)) })) return refuse("The worker artifact cannot replace its source")
+    if ([...input.entries.map((entry) => entry.path), ...Object.keys(input.generated)].some((path) => path === "manifest.json" || path === "files.sha256")) return refuse("The worker artifact cannot replace its manifest or index")
     if (!await noSymlinks(dirname(output))) return refuse("The worker artifact path contains a symlink")
     try {
       const listed: Record<string, string> = {}
