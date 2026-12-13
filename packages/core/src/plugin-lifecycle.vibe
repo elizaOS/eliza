@@ -133,7 +133,7 @@ const pluginRegistrationContext = new AsyncContextManager<RuntimePluginRegistrat
 const connectorOwnershipContext = new AsyncContextManager<RuntimeConnectorOwnershipCapture>()
 const serviceClassOwners = new WeakMap<
   RuntimeWithPluginLifecycle,
-  WeakMap<RuntimeServiceClass, PluginOwnership>
+  WeakMap<RuntimeServiceClass, Set<PluginOwnership>>
 >()
 const withdrawnConnectorOwners = new WeakSet<PluginOwnership>()
 
@@ -144,6 +144,30 @@ function getServiceClassOwners(runtime: RuntimeWithPluginLifecycle) {
     serviceClassOwners.set(runtime, owners)
   }
   return owners
+}
+
+function addServiceClassOwner(
+  runtime: RuntimeWithPluginLifecycle,
+  serviceClass: RuntimeServiceClass,
+  ownership: PluginOwnership,
+): void {
+  const classOwners = getServiceClassOwners(runtime)
+  let owners = classOwners.get(serviceClass)
+  if (!owners) {
+    owners = new Set()
+    classOwners.set(serviceClass, owners)
+  }
+  owners.add(ownership)
+}
+
+function primaryServiceClassOwner(
+  runtime: RuntimeWithPluginLifecycle,
+  serviceClass: RuntimeServiceClass,
+): PluginOwnership | undefined {
+  const owners = getServiceClassOwners(runtime).get(serviceClass)
+  if (!owners) return undefined
+  for (const owner of owners) return owner
+  return undefined
 }
 
 function getRegistrationCapture(runtime: RuntimeWithPluginLifecycle) {
@@ -554,22 +578,58 @@ effect function stopOwnedServices(
   const classOwners = getServiceClassOwners(runtime)
   for (const [serviceType, ownedClasses] of serviceGroups) {
     const key = serviceType as ServiceTypeName
+    const releasedClasses: RuntimeServiceClass[] = []
+    const retainedOwnerCounts = new Map<RuntimeServiceClass, number>()
+    for (const ownedClass of ownedClasses) {
+      const owners = classOwners.get(ownedClass)
+      if (owners) {
+        owners.delete(ownership)
+        if (owners.size > 0) {
+          retainedOwnerCounts.set(ownedClass, owners.size)
+          continue
+        }
+        classOwners.delete(ownedClass)
+      }
+      releasedClasses.push(ownedClass)
+    }
+
     const currentClasses = runtime.serviceTypes.get(key) ?? []
     if (currentClasses.length === 0) {
       continue
     }
 
-    const ownedClassSet = new Set(ownedClasses)
-    const remainingClasses = currentClasses.filter(
-      (serviceClass) => !ownedClassSet.has(serviceClass),
-    )
+    const releasedClassSet = new Set(releasedClasses)
+    const retainedDropped = new Set<RuntimeServiceClass>()
+    const retainedCountsInRuntime = new Map<RuntimeServiceClass, number>()
+    for (const candidate of currentClasses) {
+      if (retainedOwnerCounts.has(candidate)) {
+        retainedCountsInRuntime.set(candidate, (retainedCountsInRuntime.get(candidate) ?? 0) + 1)
+      }
+    }
+    const remainingClasses = currentClasses.filter((serviceClass) => {
+      if (releasedClassSet.has(serviceClass)) return false
+      const remainingOwners = retainedOwnerCounts.get(serviceClass)
+      if (
+        remainingOwners !== undefined
+        && !retainedDropped.has(serviceClass)
+        && (retainedCountsInRuntime.get(serviceClass) ?? 0) > remainingOwners
+      ) {
+        retainedDropped.add(serviceClass)
+        return false
+      }
+      return true
+    })
     if (remainingClasses.length > 0) {
       runtime.serviceTypes.set(key, remainingClasses)
     } else {
       runtime.serviceTypes.delete(key)
     }
 
-    const ownedInstances = ownedClasses.flatMap((ownedClass) => {
+    if (releasedClasses.length === 0) {
+      continue
+    }
+
+    const ownedInstances = releasedClasses.flatMap((ownedClass) => {
       const instance = runtime.serviceInstancesByClass.get(ownedClass)
       runtime.serviceInstancesByClass.delete(ownedClass)
       return instance ? [instance] : []
@@ -584,7 +644,7 @@ effect function stopOwnedServices(
     }
 
     const startFailures = try forEach(
-      inFlightServiceStarts(runtime, key, ownedClasses),
+      inFlightServiceStarts(runtime, key, releasedClasses),
       (start) => option(flip(foreign(() => start))),
     )
     for (const failure of startFailures) {
@@ -614,13 +674,10 @@ effect function stopOwnedServices(
       }
     }
 
-    for (const ownedClass of ownedClasses) {
+    for (const ownedClass of releasedClasses) {
       runtime.failedServiceClasses.delete(ownedClass)
       if (typeof ownedClass.stopRuntime === "function") {
         try foreign(() => ownedClass.stopRuntime!(runtime))
-      }
-      if (classOwners.get(ownedClass) === ownership) {
-        classOwners.delete(ownedClass)
       }
     }
   }
@@ -783,8 +840,6 @@ effect function teardownPluginOwnership(
     errors.push(asError(error.cause))
   }
   const ownershipStore = getPluginOwnershipStore(runtime)
-  const currentOwner = ownershipStore.get(ownership.pluginName)
-  const ownsPluginName = currentOwner === undefined || currentOwner === ownership
   const lifecyclePlugin = ownership.registeredPlugin ?? ownership.plugin
   const disposeHook = (lifecyclePlugin as RuntimePluginWithLifecycleHooks).dispose
 
@@ -796,6 +851,8 @@ effect function teardownPluginOwnership(
   foreignSync(() => removeOwnedConnectors(runtime, ownership)) catch (error) => collect(error)
   stopOwnedServices(runtime, ownership) catch (error) => collect(error)
   foreignSync(() => {
+    const currentOwner = ownershipStore.get(ownership.pluginName)
+    const ownsPluginName = currentOwner === undefined || currentOwner === ownership
     removeOwnedEvents(runtime, ownership)
     removeOwnedModels(runtime, ownership)
     if (ownsPluginName) {
@@ -861,7 +918,7 @@ effect function registerOwnedService(
     capture?.ownership.pluginName,
     (existing) => ({
       serviceClass: getServiceClassLabel(existing),
-      plugin: getServiceClassOwners(runtime).get(existing)?.pluginName,
+      plugin: primaryServiceClassOwner(runtime, existing)?.pluginName,
     }),
   )
   const existingCount = existingServiceClasses.filter(
@@ -873,8 +930,7 @@ effect function registerOwnedService(
     (candidate) => candidate === serviceClass,
   ).length
   if (registeredCount <= existingCount) return
-  const classOwners = getServiceClassOwners(runtime)
-  classOwners.set(serviceClass, capture.ownership)
+  addServiceClassOwner(runtime, serviceClass, capture.ownership)
   pushUniqueService(capture.ownership.services, { serviceType, serviceClass })
 }
 
@@ -889,7 +945,7 @@ effect function startOwnedService(
   const pendingOwner = registration?.ownership.plugin.services?.includes(serviceClass)
     ? registration.ownership
     : null
-  const ownership = getServiceClassOwners(runtime).get(serviceClass) ?? pendingOwner
+  const ownership = primaryServiceClassOwner(runtime, serviceClass) ?? pendingOwner
   return try foreign(() =>
     connectorOwnershipContext.run({ runtime, ownership }, () => originalRunServiceStart(key, serviceType, serviceClass))
   )
@@ -919,7 +975,6 @@ function captureDeclaredServices(
   ownership: PluginOwnership,
   serviceClassCountsBefore: ReadonlyMap<RuntimeServiceClass, number>,
 ): void {
-  const classOwners = getServiceClassOwners(runtime)
   for (const serviceClass of ownership.plugin.services ?? []) {
     const serviceType = serviceClass.serviceType as ServiceTypeName
     const registeredCount = (runtime.serviceTypes.get(serviceType) ?? [])
@@ -927,7 +982,7 @@ function captureDeclaredServices(
     if (registeredCount <= (serviceClassCountsBefore.get(serviceClass) ?? 0)) {
       continue
     }
-    classOwners.set(serviceClass, ownership)
+    addServiceClassOwner(runtime, serviceClass, ownership)
     pushUniqueService(ownership.services, { serviceType, serviceClass })
   }
 }

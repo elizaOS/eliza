@@ -1,3 +1,4 @@
+// spec/core/plugins.md, "Story: Load and roll back a plugin"; spec/core/plugins.md, "Cleanup removes only owned contributions"; spec/core/plugins.md, "Service start remains owned across rollback and unload"
 import { assert, it } from "@effect/vitest"
 import {
   getConnectorSourceMetadata,
@@ -184,7 +185,7 @@ function createMockRuntime(overrides?: {
   return runtime
 }
 
-it("preserves already-loaded plugin, ownership entry, and connector metadata when a duplicate registration fails", async () => {
+it('preserves already-loaded plugin, ownership entry, and connector metadata when a duplicate registration fails (spec/core/plugins.md, "Cleanup removes only owned contributions")', async () => {
   const pluginName = "alpha-lifecycle-preserve"
   const sourceName = "alpha-lifecycle-source"
   let rejectDuplicate = false
@@ -230,7 +231,7 @@ it("preserves already-loaded plugin, ownership entry, and connector metadata whe
   }
 })
 
-it("does not steal sibling plugin service ownership during concurrent same-serviceType registration", async () => {
+it('does not steal sibling plugin service ownership during concurrent same-serviceType registration (spec/core/plugins.md, "Service start remains owned across rollback and unload")', async () => {
   const gateB = Promise.withResolvers<void>()
   const serviceAEntered = Promise.withResolvers<void>()
   const serviceBEntered = Promise.withResolvers<void>()
@@ -304,7 +305,7 @@ it("does not steal sibling plugin service ownership during concurrent same-servi
   )
 })
 
-it("supports frozen actions, frozen subActions, and frozen providers during plugin registration", async () => {
+it('supports frozen actions, frozen subActions, and frozen providers during plugin registration (spec/core/plugins.md, "Story: Load and roll back a plugin")', async () => {
   const runtime = createMockRuntime()
   const frozenSubAction = Object.freeze({
     name: "FROZEN_SUB",
@@ -343,4 +344,123 @@ it("supports frozen actions, frozen subActions, and frozen providers during plug
   assert.isNotNull(unloaded)
   assert.strictEqual(runtime.actions.length, 0)
   assert.strictEqual(runtime.providers.length, 0)
+})
+
+it('preserves a same-name replacement registered while the retiring epoch dispose hook is running (spec/core/plugins.md, "Cleanup removes only owned contributions")', async () => {
+  const pluginName = "alpha-lifecycle-replacement"
+  const sourceName = "alpha-lifecycle-replacement-source"
+  const runtime = createMockRuntime()
+
+  try {
+    const pluginV2: Plugin = {
+      name: pluginName,
+      description: "v2",
+      init() {
+        registerConnectorSourceMetadata(sourceName, { sourceKind: "active" }, pluginName)
+      },
+    }
+    const pluginV1: Plugin & { dispose?: (rt: IAgentRuntime) => Promise<void> } = {
+      name: pluginName,
+      description: "v1",
+      init() {
+        registerConnectorSourceMetadata(sourceName, { sourceKind: "passive" }, pluginName)
+      },
+      async dispose(rt) {
+        await rt.registerPlugin(pluginV2)
+      },
+    }
+
+    await runtime.registerPlugin(pluginV1)
+    assert.strictEqual(getConnectorSourceMetadata(sourceName)?.sourceKind, "passive")
+
+    await runtime.unloadPlugin?.(pluginName)
+
+    const replacementOwnership = runtime.getPluginOwnership?.(pluginName)
+    assert.isNotNull(replacementOwnership)
+    assert.strictEqual(replacementOwnership?.plugin, pluginV2)
+    assert.deepStrictEqual(runtime.plugins, [pluginV2])
+    assert.strictEqual(getConnectorSourceMetadata(sourceName)?.sourceKind, "active")
+  } finally {
+    unregisterConnectorSourceMetadataOwner(pluginName)
+  }
+})
+
+it('retains a shared serviceClass while another plugin still owns it during concurrent same-class registration and teardown (spec/core/plugins.md, "Service start remains owned across rollback and unload")', async () => {
+  const gateB = Promise.withResolvers<void>()
+  const firstEntered = Promise.withResolvers<void>()
+  const secondEntered = Promise.withResolvers<void>()
+  let registerCalls = 0
+  let stopCalls = 0
+  let stopRuntimeCalls = 0
+
+  class SharedAliasService {
+    static readonly serviceType = "shared-alias-service-type"
+    static readonly allowsMultiple = true
+    static async stopRuntime() {
+      stopRuntimeCalls += 1
+    }
+    async stop() {
+      return undefined
+    }
+  }
+
+  const sharedServiceClass = SharedAliasService as unknown as ServiceClass
+  const sharedInstance = new SharedAliasService() as unknown as Service
+
+  const runtime = createMockRuntime({
+    async registerService(rt, serviceClass) {
+      const key = serviceClass.serviceType as ServiceTypeName
+      registerCalls += 1
+      if (registerCalls === 1) {
+        firstEntered.resolve()
+        await secondEntered.promise
+        const list = rt.serviceTypes.get(key) ?? []
+        if (!list.includes(serviceClass)) {
+          list.push(serviceClass)
+          rt.serviceTypes.set(key, list)
+        }
+        rt.serviceInstancesByClass.set(serviceClass, sharedInstance)
+        rt.services.set(key, [sharedInstance])
+        rt.serviceRegistrationStatus.set(key, "registered")
+        gateB.resolve()
+        return
+      }
+      secondEntered.resolve()
+      await gateB.promise
+    },
+  })
+  runtime._stopServiceOnce = async () => {
+    stopCalls += 1
+  }
+
+  const pluginA: Plugin = {
+    name: "shared-alias-a",
+    description: "a",
+    services: [sharedServiceClass],
+  }
+  const pluginB: Plugin = {
+    name: "shared-alias-b",
+    description: "b",
+    services: [sharedServiceClass],
+  }
+
+  await Promise.all([
+    runtime.registerPlugin(pluginA),
+    runtime.registerPlugin(pluginB),
+  ])
+
+  const key = SharedAliasService.serviceType as ServiceTypeName
+  await runtime.unloadPlugin?.("shared-alias-a")
+  assert.deepStrictEqual(runtime.serviceTypes.get(key), [sharedServiceClass])
+  assert.deepStrictEqual(runtime.services.get(key), [sharedInstance])
+  assert.strictEqual(runtime.serviceInstancesByClass.get(sharedServiceClass), sharedInstance)
+  assert.strictEqual(stopCalls, 0)
+  assert.strictEqual(stopRuntimeCalls, 0)
+
+  await runtime.unloadPlugin?.("shared-alias-b")
+  assert.isUndefined(runtime.serviceTypes.get(key))
+  assert.isUndefined(runtime.services.get(key))
+  assert.isUndefined(runtime.serviceInstancesByClass.get(sharedServiceClass))
+  assert.strictEqual(stopCalls, 1)
+  assert.strictEqual(stopRuntimeCalls, 1)
 })
