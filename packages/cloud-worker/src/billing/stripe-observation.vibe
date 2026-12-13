@@ -21,7 +21,7 @@ export function stripeClient(secret: string, apiUrl?: string) {
 }
 
 export function paidPeriodProblem(start: number, end: number): string | undefined {
-  return Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 0 && end > start
+  return Number.isSafeInteger(start) && Number.isSafeInteger(end) && start > 0 && end > start
     ? undefined : "the paid period does not run forward"
 }
 

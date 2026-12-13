@@ -8,4 +8,5 @@ it("an inverted, empty or fractional paid period is refused and a forward period
     assert.isTrue(paidPeriodProblem(1000, 1000) !== undefined)
     assert.isTrue(paidPeriodProblem(1000.5, 2000) !== undefined)
     assert.isTrue(paidPeriodProblem(-1, 2000) !== undefined)
+    assert.isTrue(paidPeriodProblem(0, 2000) !== undefined)
 })
