@@ -1,0 +1,11 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { parseInteractionBlocks } from "../src/messaging/interaction-parse.vibe"
+
+it.effect("a repeated choice value or form field is parsed once (spec/core/messaging.md, 'Story: Dispatch through a selected connector account')", () =>
+  effect {
+    const choice = parseInteractionBlocks("[CHOICE:pick id=c1]\na=One\na=Uno\nb=Two\n[/CHOICE]").blocks[0]
+    assert.deepStrictEqual(choice?.kind === "choice" ? choice.options.map(({ value }) => value) : [], ["a", "b"])
+    const form = parseInteractionBlocks("[FORM]\n{\"fields\":[{\"name\":\"x\",\"type\":\"text\"},{\"name\":\"x\",\"type\":\"text\"}]}\n[/FORM]").blocks[0]
+    assert.deepStrictEqual(form?.kind === "form" ? form.fields.map(({ name }) => name) : [], ["x"])
+  })
