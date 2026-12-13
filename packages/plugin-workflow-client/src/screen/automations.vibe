@@ -123,7 +123,7 @@ const promptPath = (id: string) => `/api/triggers/${encodeURIComponent(id)}`
 const taskPath = (id: string) => `/api/scheduled-tasks/${encodeURIComponent(id)}`
 
 function taskStatus(raw: string): Status {
-  switch (raw) {
+  switch (raw.trim().toLowerCase().replace(/[\s-]+/gu, "_")) {
     case "completed": return "Completed"
     case "dismissed": return "Dismissed"
     case "skipped": return "Skipped"
@@ -134,7 +134,7 @@ function taskStatus(raw: string): Status {
 }
 
 function fired(raw: string): Fired {
-  switch (raw) {
+  switch (raw.trim().toLowerCase().replace(/[\s-]+/gu, "_")) {
     case "fired": return "Dispatched"
     case "dispatch_deferred": return "Deferred"
     case "skipped": return "SkippedRun"

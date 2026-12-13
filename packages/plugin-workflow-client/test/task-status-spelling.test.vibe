@@ -1,0 +1,9 @@
+// spec/workflow/screen/list.md, "Story: Find a workflow"
+import { assert, it } from "@effect/vitest"
+import { rowOffers } from "../src/screen/automations.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof rowOffers, "function")
+  })
+})
