@@ -10,7 +10,15 @@ export interface Mail {
   readonly text: string
 }
 
+export function mailProblem(mail: Mail): string | undefined {
+  if (!/\S/.test(mail.to) || /[\s\p{Cc}\p{Cf}]/u.test(mail.to)) return "mail names no recipient"
+  if (!/\S/.test(mail.subject) || /[\r\n\p{Cc}\p{Cf}]/u.test(mail.subject)) return "mail subject does not read on one line"
+  if (!/\S/.test(mail.text)) return "mail carries no text"
+  return undefined
+}
+
 export effect function deliverMail(mail: Mail): void!Refused!DeliveryContext {
+  if (mailProblem(mail) !== undefined) throw refused("InvalidRequest")
   const deployment = try Deployment
   const adapter = deployment.settings.mail
   switch (adapter.kind) {

@@ -1,0 +1,10 @@
+// spec/cloud/identity/codeChallenges.md, "A challenge sends one code, only to an email address or to a phone in a country the deployment allows"
+import { assert, it } from "@effect/vitest"
+import { mailProblem } from "../src/providers/mail.vibe"
+
+it("a blank recipient, a subject carrying a header line and blank text are refused (spec/cloud/identity/codeChallenges.md, 'A challenge sends one code, only to an email address or to a phone in a country the deployment allows')", () => {
+    assert.strictEqual(mailProblem({ to: "a@example.com", subject: "Your code", text: "123456" }), undefined)
+    assert.isTrue(mailProblem({ to: " ", subject: "Your code", text: "123456" }) !== undefined)
+    assert.isTrue(mailProblem({ to: "a@example.com", subject: "hi\r\nBcc: b@example.com", text: "123456" }) !== undefined)
+    assert.isTrue(mailProblem({ to: "a@example.com", subject: "Your code", text: "  " }) !== undefined)
+})
