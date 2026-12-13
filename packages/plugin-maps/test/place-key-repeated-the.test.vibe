@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { placeKey } from "../src/routing.vibe"
+
+it.effect("a place keys the same past a repeated leading the", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(placeKey("The The Ferry Building"), placeKey("Ferry Building"))
+    assert.strictEqual(placeKey("The Ferry Building"), "ferry building")
+    assert.strictEqual(placeKey("Theatre District"), "theatre district")
+  })
+})
