@@ -291,11 +291,24 @@ effect function lockedConfiguration(): string!(ProviderMissing | ProviderFailed)
 function portalHostPrivate(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/^\[|\]$/gu, "").replace(/\.$/u, "")
   if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) return true
-  if (host.includes(":")) return host === "::1" || host === "::" || /^fe[89ab]/u.test(host) || /^f[cd]/u.test(host)
+  if (host.includes(":")) {
+    const halves = host.split("::")
+    const left = halves[0] === "" || halves[0] === undefined ? [] : halves[0].split(":")
+    const right = halves.length < 2 || halves[1] === "" || halves[1] === undefined ? [] : halves[1].split(":")
+    const groups = (halves.length < 2 ? left : [...left, ...Array.from({ length: 8 - left.length - right.length }, () => "0"), ...right]).map((group) => Number.parseInt(group, 16))
+    if (groups.length !== 8 || groups.some((group) => !Number.isInteger(group) || group < 0 || group > 0xffff)) return true
+    const mapped = groups.slice(0, 5).every((group) => group === 0) && (groups[5] === 0xffff || groups[5] === 0)
+    const a = groups[6]! >> 8
+    const b = groups[6]! & 0xff
+    return groups.every((group) => group === 0) || (groups.slice(0, 7).every((group) => group === 0) && groups[7] === 1)
+      || (groups[0]! & 0xffc0) === 0xfe80 || (groups[0]! & 0xff00) === 0xff00 || (groups[0]! & 0xfe00) === 0xfc00
+      || (mapped && (a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31)
+        || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224))
+  }
   const parts = host.split(".")
   if (parts.length !== 4 || !parts.every((part) => /^\d+$/u.test(part))) return false
   const [a, b] = parts.map(Number)
-  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || (a === 198 && (b === 18 || b === 19)) || a >= 240
+  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || (a === 198 && (b === 18 || b === 19)) || a >= 224
 }
 
 export function portalReturnProblem(value: string): string | undefined {

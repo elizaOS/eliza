@@ -12,4 +12,8 @@ it("a credentialed, fragment or non-https return is refused and a public address
     assert.isTrue(portalReturnProblem("https://192.168.1.1/billing") !== undefined)
     assert.isTrue(portalReturnProblem("https://10.0.0.1/billing") !== undefined)
     assert.isTrue(portalReturnProblem("https://[::1]/billing") !== undefined)
+    assert.isTrue(portalReturnProblem("https://[::ffff:127.0.0.1]/billing") !== undefined)
+    assert.isTrue(portalReturnProblem("https://[::ffff:10.0.0.1]/billing") !== undefined)
+    assert.isTrue(portalReturnProblem("https://224.0.0.1/billing") !== undefined)
+    assert.isTrue(portalReturnProblem("https://[ff02::1]/billing") !== undefined)
 })
