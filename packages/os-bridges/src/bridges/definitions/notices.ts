@@ -226,7 +226,10 @@ export interface NoticesClient {
 
 /** @throws {never} */
 export function noticeOwnerOf(account: Account, agentId: string): NoticeOwnerIdentity | null {
-  return account.userId === "" ? null : { origin: LOCAL_AGENT_ORIGIN, ownerId: `${account.organizationId}:${account.userId}`, agentId };
+  const organizationId = account.organizationId.trim();
+  const userId = account.userId.trim();
+  const agent = agentId.trim();
+  return organizationId === "" || userId === "" || agent === "" ? null : { origin: LOCAL_AGENT_ORIGIN, ownerId: `${organizationId}:${userId}`, agentId: agent };
 }
 
 /** @throws {never} */
@@ -262,7 +265,7 @@ export function approvalNoticeTexts(route: WorkflowNoticeRoute, proposalId: stri
 
 /** @throws {never} */
 export function validProposalId(proposalId: string): boolean {
-  return proposalId.length > 0 && proposalId.length <= 256;
+  return proposalId.trim() === proposalId && proposalId.length > 0 && proposalId.length <= 256 && !/[\p{Cc}\p{Cf}]/u.test(proposalId);
 }
 
 /** @throws {never} */
@@ -273,7 +276,7 @@ export function tapSignature(tap: Partial<PendingNoticeTap>, identifiers: readon
 
 /** @throws {never} */
 export function identifiersPresent(tap: Partial<PendingNoticeTap>, identifiers: readonly string[]): boolean {
-  return identifiers.every((key) => typeof tap[key] === "string");
+  return identifiers.every((key) => typeof tap[key] === "string" && (tap[key] as string).trim() !== "");
 }
 
 /** @throws {never} */

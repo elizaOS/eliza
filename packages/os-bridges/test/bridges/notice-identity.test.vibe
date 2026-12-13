@@ -1,0 +1,12 @@
+// spec/os/android/noticeRoutes.md, "Story: Keep my notices to the account I am signed in to"
+import { assert, it } from "@effect/vitest"
+import { identifiersPresent, noticeOwnerOf, validProposalId } from "../../src/bridges/definitions/notices.ts"
+
+it("a blank organization, agent, proposal or identifier names no notice owner (spec/os/android/noticeRoutes.md, 'Story: Keep my notices to the account I am signed in to')", () => {
+    assert.strictEqual(noticeOwnerOf({ organizationId: " ", userId: "u1" } as never, "agent1"), null)
+    assert.deepStrictEqual(noticeOwnerOf({ organizationId: " org ", userId: " u1 " } as never, " agent1 "), { origin: "agent:local", ownerId: "org:u1", agentId: "agent1" })
+    assert.isFalse(validProposalId("   "))
+    assert.isTrue(validProposalId("proposal-1"))
+    assert.isFalse(identifiersPresent({ token: " " } as never, ["token"]))
+    assert.isTrue(identifiersPresent({ token: "abc" } as never, ["token"]))
+})
