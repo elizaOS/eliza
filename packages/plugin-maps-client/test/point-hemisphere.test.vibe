@@ -1,0 +1,13 @@
+// spec/maps/screen/index.md, "Coordinates typed into Search drop a pin"
+import { assert, it } from "@effect/vitest"
+import { pointIn } from "../src/screen/geometry.vibe"
+
+it.effect("coordinates named by hemisphere drop a pin", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(pointIn("6.2088 S, 106.8456 E"), { lat: -6208800, lng: 106845600 })
+    assert.deepStrictEqual(pointIn("40.7128° N; 74.0060° W"), { lat: 40712800, lng: -74006000 })
+    assert.deepStrictEqual(pointIn("-6.2088, 106.8456"), { lat: -6208800, lng: 106845600 })
+    assert.strictEqual(pointIn("-6.2088 S, 106.8456 E"), undefined)
+    assert.strictEqual(pointIn("91 N, 0 E"), undefined)
+  })
+})
