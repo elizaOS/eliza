@@ -1,0 +1,12 @@
+// spec/os/image/signing.md, "Story: Sign a release only with keys I enrolled"
+import { assert, it } from "@effect/vitest"
+import { eligibleKeyNames } from "../src/image/key-ceremony.vibe"
+
+it("a blank, padded duplicate or trailing-comma key selection is refused (spec/os/image/signing.md, 'Story: Sign a release only with keys I enrolled')", () => {
+    assert.deepStrictEqual([...(eligibleKeyNames(["avb", "platform"], undefined) ?? [])], ["avb", "platform"])
+    assert.deepStrictEqual([...(eligibleKeyNames(["avb", "platform"], "avb, platform") ?? [])], ["avb", "platform"])
+    assert.strictEqual(eligibleKeyNames(["avb"], ""), undefined)
+    assert.strictEqual(eligibleKeyNames(["avb"], "avb, avb"), undefined)
+    assert.strictEqual(eligibleKeyNames(["avb"], "avb,"), undefined)
+    assert.strictEqual(eligibleKeyNames(["avb", "avb"], undefined), undefined)
+})

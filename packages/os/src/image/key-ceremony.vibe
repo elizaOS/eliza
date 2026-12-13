@@ -122,8 +122,17 @@ function refused(cause: unknown): SigningRefused {
   return new SigningRefused({ reason: String(cause) })
 }
 
+export function eligibleKeyNames(names: readonly string[], only: string | undefined): Set<string> | undefined {
+  if (new Set(names).size !== names.length) return undefined
+  if (only === undefined) return new Set(names)
+  const selected = only.split(",").map((name) => name.trim())
+  if (selected.length === 0 || selected.some((name) => name === "") ||
+      new Set(selected).size !== selected.length || !selected.every((name) => names.includes(name))) return undefined
+  return new Set(selected)
+}
+
 function eligible(names: readonly string[], only: string | undefined): Set<string> {
-  return new Set(only === undefined ? names : only.split(","))
+  return eligibleKeyNames(names, only) ?? new Set([""])
 }
 
 export effect function outsideGit(directory: string) {
