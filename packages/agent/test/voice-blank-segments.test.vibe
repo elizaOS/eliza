@@ -1,0 +1,10 @@
+// spec/agent/voice/clientAudio.md, "Segments play in order once each, and Stop silences the reply at once"
+import { assert, it } from "@effect/vitest"
+import { spokenSegments } from "../src/voice/playback.vibe"
+
+it.effect("blank segments are not played or counted (spec/agent/voice/clientAudio.md, 'Segments play in order once each, and Stop silences the reply at once')", () =>
+  effect {
+    assert.deepStrictEqual(spokenSegments(["One.", "", "  ", "Two."]), ["One.", "Two."])
+    assert.deepStrictEqual(spokenSegments([]), [])
+    assert.deepStrictEqual(spokenSegments(["One."]), ["One."])
+  })
