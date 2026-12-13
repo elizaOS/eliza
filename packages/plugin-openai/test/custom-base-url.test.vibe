@@ -1,0 +1,12 @@
+// spec/openai/index.md, "Confidential and capability requirements are routing constraints"
+import { assert, it } from "@effect/vitest"
+import { hasCustomBaseURL } from "../src/config.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(hasCustomBaseURL("not a url"), false)
+    assert.strictEqual(hasCustomBaseURL("ftp://example.com/v1"), false)
+    assert.strictEqual(hasCustomBaseURL("https://example.com/v1"), true)
+    assert.strictEqual(hasCustomBaseURL("https://api.openai.com/v1"), false)
+  })
+})

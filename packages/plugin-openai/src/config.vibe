@@ -265,6 +265,8 @@ export function getImageDescriptionApiKey(runtime: IAgentRuntime): OpenAiCredent
 }
 
 export function hasCustomBaseURL(resolvedAddress: string): boolean {
+  const url = URL.parse(resolvedAddress)
+  if (url === null || (url.protocol !== "https:" && url.protocol !== "http:") || url.hostname === "") return false
   return firstPartyHostOwner(resolvedAddress) === ""
 }
 
