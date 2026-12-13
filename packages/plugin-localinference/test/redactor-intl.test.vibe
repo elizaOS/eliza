@@ -1,0 +1,13 @@
+// spec/localInference/transcriptPrivacy.md, "Redaction makes a variant and never changes the original"
+import { assert, it } from "@effect/vitest"
+import { defaultTranscriptRedactor } from "../src/transcript-privacy.vibe"
+
+it.effect("an international phone and a grouped card number are redacted", effect () => {
+  try Effect.try(() => {
+    const redacted = defaultTranscriptRedactor("call +44 20 7946 0958 or use 4111 1111 1111 1111 today")
+    assert.strictEqual(redacted.text.includes("7946"), false)
+    assert.strictEqual(redacted.text.includes("4111"), false)
+    assert.strictEqual(redacted.detailsFound, true)
+    assert.strictEqual(defaultTranscriptRedactor("meet at noon").detailsFound, false)
+  })
+})
