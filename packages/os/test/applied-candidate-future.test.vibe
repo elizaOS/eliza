@@ -1,0 +1,16 @@
+// spec/os/update/updater.md, "An owner decision can recover a withdrawn applied candidate or finish a superseded one"
+import { assert, it } from "@effect/vitest"
+import { reviewAppliedCandidateChallenge } from "../src/image/applied-candidate.vibe"
+
+it.effect("an applied or successor build dated in the future is refused (spec/os/update/updater.md, 'An owner decision can recover a withdrawn applied candidate or finish a superseded one')", () =>
+  effect {
+    const hex = "a".repeat(64)
+    const lines = (applied: number, offered: number) => ["eliza-os-applied-candidate-resolution/v1", "finish-superseded", "eliza", "pixel", "0123456789abcdef", "boot-1", "brand/a/b:14/1/1:user/release-keys", "brand/a/b:14/2/2:user/release-keys", hex, String(applied), "UPDATED_NEED_REBOOT", "brand/a/b:14/3/3:user/release-keys", "b".repeat(64), String(offered), "c".repeat(64), "1730003600", ""].join("\n")
+    const bytes = (text: string) => new TextEncoder().encode(text)
+    const ok = try reviewAppliedCandidateChallenge(bytes(lines(1729990000, 1729995000)), 1730000000)
+    assert.strictEqual(ok.action, "finish-superseded")
+    const futureApplied = reviewAppliedCandidateChallenge(bytes(lines(1730100000, 1730200000)), 1730000000) catch (failure) => failure._tag
+    assert.strictEqual(futureApplied, "AppliedCandidateChallengeRefused")
+    const futureSuccessor = reviewAppliedCandidateChallenge(bytes(lines(1729990000, 1730100000)), 1730000000) catch (failure) => failure._tag
+    assert.strictEqual(futureSuccessor, "AppliedCandidateChallengeRefused")
+  })
