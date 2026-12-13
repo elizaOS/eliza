@@ -1,0 +1,21 @@
+import { assert, it } from "@effect/vitest"
+import { WebsiteBlockSelectionRefused, applyWebsiteBlock } from "../src/index.vibe"
+
+it.effect("an apply reply whose block already ended is refused, a padded future end is trimmed", effect () => {
+  let endsAt = " 2000-01-01T00:00:00Z "
+  const port = {
+    checkPermissions: async () => ({ status: "granted", engine: "vpn-dns" }),
+    startBlock: async ({ websites }: { websites: string[] }) => ({
+      success: true, endsAt, request: { websites, durationMinutes: null },
+    }),
+  }
+  const refused = applyWebsiteBlock({ domains: ["social.example"] }, port as never) catch (error) =>
+    error instanceof WebsiteBlockSelectionRefused ? "refused" : "unexpected"
+  endsAt = " 2999-01-01T00:00:00Z "
+  const applied = try applyWebsiteBlock({ domains: ["social.example"] }, port as never)
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(applied.success, true)
+    if (applied.success) assert.strictEqual(applied.endsAt, "2999-01-01T00:00:00Z")
+  })
+})
