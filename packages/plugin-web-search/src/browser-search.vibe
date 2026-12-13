@@ -100,12 +100,13 @@ function isProfileTarget(value: unknown): value is ProfileTarget {
 // so it reads as unset and the caller falls back to its default. The
 // same characters mixed into a visible value are stripped too, so a
 // control embedded in a model name or endpoint is never sent as part
-// of it. The same set plugin-embeddings and plugin-openai use.
+// of it. Whitespace is only trimmed at the ends, so a visible value
+// keeps any meaningful internal spacing.
 const BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+  /[\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
 
 function stripBlankRendering(value: string | undefined): string {
-  return value === undefined ? "" : value.replace(BLANK_RENDERING, "")
+  return value === undefined ? "" : value.replace(BLANK_RENDERING, "").trim()
 }
 
 function settingsString(runtime: IAgentRuntime, name: string): string | null {
@@ -131,16 +132,15 @@ export function canSearchInBrowser(options?: SearchOptions): boolean {
 function resolveBrowserSelection(saved: unknown, runtime: IAgentRuntime): BrowserSelection {
   if (isRecord(saved) && saved.disabled === true) return { tag: "Disabled" }
   if (saved !== undefined) {
-    if (
-      !isRecord(saved) ||
-      typeof saved.profileId !== "string" ||
-      !stripBlankRendering(saved.profileId) ||
-      typeof saved.targetId !== "string" ||
-      !stripBlankRendering(saved.targetId)
-    ) {
+    if (!isRecord(saved) || typeof saved.profileId !== "string" || typeof saved.targetId !== "string") {
       return { tag: "Invalid" }
     }
-    return { tag: "Ready", targetId: saved.targetId, profileId: saved.profileId }
+    const profileId = stripBlankRendering(saved.profileId)
+    const targetId = stripBlankRendering(saved.targetId)
+    if (!profileId || !targetId) {
+      return { tag: "Invalid" }
+    }
+    return { tag: "Ready", targetId, profileId }
   }
   const profileId = settingsString(runtime, "WEB_SEARCH_BROWSER_PROFILE_ID")
   if (!profileId) return { tag: "Missing" }

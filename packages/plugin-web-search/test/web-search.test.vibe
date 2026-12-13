@@ -481,8 +481,11 @@ describe("Authorized browser-first web search", () => {
         }
       }
     }
+    // Blank-rendering characters mixed into a saved profile or target are
+    // stripped before use (and the ends trimmed), so the cleaned values
+    // are what the browser service is matched against.
     const runtime = makeBrowserRuntime(
-      { targetId: "chromium-device", profileId: "owner-profile" },
+      { targetId: " chromium\u200b-device ", profileId: " owner\u200b-profile " },
       null,
       new StubBrowserService(),
     )
