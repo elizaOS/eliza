@@ -68,7 +68,11 @@ schema Refusal { readonly error: RefusalReason }
 const decodeRefusal = Schema.decodeUnknownOption(Refusal)
 
 function query(entries: Readonly<Record<string, string | number | undefined>>): string {
-  const pairs = Object.entries(entries).flatMap(([name, value]) => value === undefined || value === "" ? [] : [`${encodeURIComponent(name)}=${encodeURIComponent(String(value))}`])
+  const pairs = Object.entries(entries).flatMap(([name, value]) => {
+    if (value === undefined) return []
+    if (typeof value === "number") return Number.isSafeInteger(value) && value > 0 ? [`${encodeURIComponent(name)}=${value}`] : []
+    return /[\p{L}\p{N}]/u.test(value) ? [`${encodeURIComponent(name)}=${encodeURIComponent(value.trim())}`] : []
+  })
   return pairs.length === 0 ? "" : `?${pairs.join("&")}`
 }
 
