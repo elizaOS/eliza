@@ -1,0 +1,9 @@
+// spec/cloud/billing/subscriptions.md, "Story: Read my invoices and open the billing portal"
+import { assert, it } from "@effect/vitest"
+import { invoiceLineProblem } from "../src/billing/invoices.vibe"
+
+it("a line repeated across pages is refused and distinct lines are read (spec/cloud/billing/subscriptions.md, 'Story: Read my invoices and open the billing portal')", () => {
+    assert.strictEqual(invoiceLineProblem([{ id: "il_1" }, { id: "il_2" }]), undefined)
+    assert.isTrue(invoiceLineProblem([{ id: "il_1" }, { id: "il_1" }]) !== undefined)
+    assert.isTrue(invoiceLineProblem([{ id: " " }]) !== undefined)
+})

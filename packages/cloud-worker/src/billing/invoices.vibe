@@ -200,14 +200,28 @@ effect function listInvoices(organizationId: string, limit: number, cursor: stri
   return { invoices, nextCursor: listed.has_more && last !== undefined ? last.id : null }
 }
 
+export function invoiceLineProblem(lines: ReadonlyArray<{ readonly id: string }>): string | undefined {
+  const seen = new Set<string>()
+  for (const line of lines) {
+    if (line.id.trim() === "") return "the invoice names a line with no id"
+    if (seen.has(line.id)) return "the invoice names one line twice"
+    seen.add(line.id)
+  }
+  return undefined
+}
+
 effect function remainingLines(invoiceId: string, after: string): ReadonlyArray<typeof ProviderLine.Type>!(ProviderMissing | ProviderFailed)!(Deployment | HttpClient.HttpClient) {
   const lines: Array<typeof ProviderLine.Type> = []
   let cursor = after
   let more = true
+  let pages = 0
   while (more) {
+    pages += 1
+    if (pages > 100) throw new ProviderFailed({ path: `/v1/invoices/${invoiceId}/lines`, status: 200 })
     const page: typeof ProviderLines.Type = try provider({ method: "GET", path: `/v1/invoices/${invoiceId}/lines`, params: [["limit", "100"], ["starting_after", cursor]] }, ProviderLines)
     lines.push(...page.data)
     const last = page.data.at(-1)
+    if (page.has_more && (last === undefined || last.id === cursor)) throw new ProviderFailed({ path: `/v1/invoices/${invoiceId}/lines`, status: 200 })
     more = page.has_more && last !== undefined
     if (last !== undefined) cursor = last.id
   }
@@ -232,6 +246,7 @@ effect function readInvoice(organizationId: string, invoiceId: string): InvoiceD
         default: throw failure;
       }
     : []
+  if (invoiceLineProblem([...embedded, ...rest]) !== undefined) throw new ProviderFailed({ path: `/v1/invoices/${invoiceId}`, status: 200 })
   return {
     ...summaryOf(invoice, status),
     lines: [...embedded, ...rest].map((line) => ({
