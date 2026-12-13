@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeMetadata } from "../src/index.vibe"
+
+it.effect("date metadata carries no control characters", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(
+      normalizeMetadata({ info: { CreationDate: "D:2024\u00010101", ModDate: "\u0007" } }),
+      { creationDate: "D:20240101" },
+    )
+  })
+})
