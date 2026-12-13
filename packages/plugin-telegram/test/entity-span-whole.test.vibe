@@ -1,0 +1,10 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { extractEntities } from "../src/account/rich-content.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(extractEntities({ message: "hello world", entities: [{ _: "messageEntityBold", offset: 0.5, length: 1.5 }] } as never), undefined)
+    assert.strictEqual(extractEntities({ message: "hello world", entities: [{ _: "messageEntityBold", offset: 0, length: 5 }] } as never)?.length, 1)
+  })
+})

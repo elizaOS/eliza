@@ -10,7 +10,7 @@ const httpProtocols: ReadonlySet<string> = new Set(["https:", "http:"])
 const maxCallbackBytes = 64
 
 function validEntitySpan(textLength: number, offset: number, spanLength: number): boolean {
-  return textLength >= 0 && offset >= 0 && spanLength > 0 && offset + spanLength <= textLength
+  return Number.isSafeInteger(offset) && Number.isSafeInteger(spanLength) && textLength >= 0 && offset >= 0 && spanLength > 0 && offset + spanLength <= textLength
 }
 
 function validateUrlWith(raw: string | undefined, protocols: ReadonlySet<string>): string | undefined {
