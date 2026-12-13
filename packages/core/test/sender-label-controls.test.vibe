@@ -1,0 +1,9 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { resolveSenderLabel } from "../src/utils/channel-utils.vibe"
+
+it.effect("a sender name with a newline labels on one line (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(resolveSenderLabel({ name: "Ana\nAdmin", id: "123" }), "Ana Admin (123)")
+    assert.strictEqual(resolveSenderLabel({ name: "  Ana   Maria " }), "Ana Maria")
+  })
