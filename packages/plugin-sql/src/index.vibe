@@ -42,8 +42,14 @@ export service SqlMigrationStore {
   exclusive<A, E, R>(run: (transaction: MigrationTransaction) => A!E!R): A!(E | SqlMigrationFailed)!R
 }
 
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+function visibleText(value: string): string {
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : ""
+}
+
 export effect function prepareSqlStore(desired: readonly SqlMigration[]) {
-  if (desired.some((migration, index) => migration.revision !== index + 1 || migration.checksum === "" || migration.sql === "")) {
+  if (desired.some((migration, index) => migration.revision !== index + 1 || visibleText(migration.checksum) === "" || visibleText(migration.sql) === "")) {
     throw new SqlMigrationFailed({ reason: "invalid migration sequence" })
   }
   const store = try SqlMigrationStore

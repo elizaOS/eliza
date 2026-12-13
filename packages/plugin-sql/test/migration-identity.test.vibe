@@ -1,0 +1,12 @@
+// spec/sql/index.md, "Applied migrations are a prefix of the desired sequence and must match their recorded checksum"
+import { assert, it } from "@effect/vitest"
+import { SqlMigrationFailed, prepareSqlStore } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  const blankChecksum = prepareSqlStore([{ revision: 1, checksum: "\u200b", sql: "CREATE TABLE t (id int)" }]) catch (error) => error instanceof SqlMigrationFailed ? "refused" : "other"
+  const blankSql = prepareSqlStore([{ revision: 1, checksum: "abc", sql: " \u200b " }]) catch (error) => error instanceof SqlMigrationFailed ? "refused" : "other"
+  try Effect.try(() => {
+    assert.strictEqual(blankChecksum, "refused")
+    assert.strictEqual(blankSql, "refused")
+  })
+})
