@@ -173,8 +173,8 @@ export function getImageModel(runtime: IAgentRuntime): ModelName {
 
 export function resolveRequestedModelName(params: GenerateTextParams, fallback: ModelName): ModelName {
   const requested = params.model
-  const clean = typeof requested === "string" ? requested.trim() : ""
-  return clean.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim().length > 0
+  const clean = typeof requested === "string" ? requested.trim().replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff]/gu, "") : ""
+  return clean.length > 0
     ? (clean as ModelName)
     : fallback
 }

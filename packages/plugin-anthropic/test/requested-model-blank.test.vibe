@@ -6,5 +6,6 @@ it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(resolveRequestedModelName({ model: "\u200b" } as never, "fallback-model" as never), "fallback-model")
     assert.strictEqual(resolveRequestedModelName({ model: " claude-test " } as never, "fallback-model" as never), "claude-test")
+    assert.strictEqual(resolveRequestedModelName({ model: "\u200bclaude-test" } as never, "fallback-model" as never), "claude-test")
   })
 })
