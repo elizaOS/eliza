@@ -55,14 +55,21 @@ export interface AllowanceView {
 }
 
 export function grantMonthKey(grantId: string, month: number): string {
+  if (!/^[^\s/\u0000-\u001f\u007f]+$/.test(grantId) || !Number.isSafeInteger(month) || month < 0) {
+    throw new RangeError("a grant month needs one grant segment and a whole month")
+  }
   return `grant/${grantId}/${month}`
 }
 
 export function addUtcMonths(at: number, months: number): number {
+  if (!Number.isSafeInteger(at) || !Number.isSafeInteger(months)) throw new RangeError("a grant month needs a whole instant and month count")
   const start = new Date(at)
+  if (!Number.isFinite(start.getTime())) throw new RangeError("a grant month needs a real instant")
   const month = start.getUTCMonth() + months
   const lastDay = new Date(Date.UTC(start.getUTCFullYear(), month + 1, 0)).getUTCDate()
-  return Date.UTC(start.getUTCFullYear(), month, Math.min(start.getUTCDate(), lastDay), start.getUTCHours(), start.getUTCMinutes(), start.getUTCSeconds(), start.getUTCMilliseconds())
+  const result = Date.UTC(start.getUTCFullYear(), month, Math.min(start.getUTCDate(), lastDay), start.getUTCHours(), start.getUTCMinutes(), start.getUTCSeconds(), start.getUTCMilliseconds())
+  if (!Number.isSafeInteger(result)) throw new RangeError("a grant month lands outside the representable calendar")
+  return result
 }
 
 export interface GrantMonth {
@@ -145,7 +152,7 @@ function closingPrefix(closing: Closing): string {
   switch (closing.kind) {
     case "SubscriptionEnded": return closing.environment === undefined ? "renewal/" : renewalKey(closing.environment, "")
     case "SupersededByPaid": return "grant/"
-    case "GrantRevoked": return `grant/${closing.grantId}/`
+    case "GrantRevoked": return `${grantMonthKey(closing.grantId, 0).slice(0, -1)}`
     default: {
       const _exhaustive: never = closing
       return _exhaustive

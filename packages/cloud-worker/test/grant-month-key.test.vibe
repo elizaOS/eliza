@@ -1,0 +1,13 @@
+// spec/cloud/billing/allowance.md, "Story: Spend my plan's allowance before my credits, and never carry it over"
+import { assert, it } from "@effect/vitest"
+import { addUtcMonths, grantMonthKey } from "../src/billing/allowance.vibe"
+
+it("a slashed grant id or fractional month names no period key, and whole months still advance (spec/cloud/billing/allowance.md, 'Story: Spend my plan's allowance before my credits, and never carry it over')", () => {
+    assert.strictEqual(grantMonthKey("grant-1", 2), "grant/grant-1/2")
+    for (const make of [() => grantMonthKey("a/b", 0), () => grantMonthKey("grant-1", 1.5), () => addUtcMonths(Date.UTC(2026, 0, 31), Number.NaN)]) {
+      let failed = false
+      try { make() } catch { failed = true }
+      assert.isTrue(failed)
+    }
+    assert.strictEqual(addUtcMonths(Date.UTC(2026, 0, 31), 1), Date.UTC(2026, 1, 28))
+})
