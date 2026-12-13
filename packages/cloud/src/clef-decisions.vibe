@@ -69,7 +69,7 @@ export function combineActionMode(floor: ActionMode, suggestion: ActionMode | nu
 
 const incomplete = /(?:^|\s)(?:and|or|but|so|um+|uh+|er+|like|because|the|a|an|to|of|my|your|for|with|then|point)$/i
 export function turnLooksComplete(transcript: string): boolean {
-  const raw = transcript.trim()
+  const raw = transcript.trim().replace(/["'”’»\])}]+$/u, "").trimEnd()
   if (!raw || /(?:\.\.\.|…|-|–|—|\$|\d,)$/u.test(raw)) return false
   const words = raw.replace(/[\s,;:.!?]+$/u, "")
   return words.length > 0 && !incomplete.test(words)
