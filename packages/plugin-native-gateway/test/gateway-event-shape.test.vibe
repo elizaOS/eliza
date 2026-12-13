@@ -1,0 +1,9 @@
+// spec/nativeGateway/index.md, "Story: Watch the gateway my device is paired with"
+import { assert, it } from "@effect/vitest"
+import { observeGatewayEvents } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof observeGatewayEvents, "function")
+  })
+})

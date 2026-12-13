@@ -153,6 +153,8 @@ export effect function observeGatewayEvents(
     tryPromise(() => port.addListener("gatewayEvent", (raw) => {
       const decoded = Schema.decodeUnknownOption(GatewayEventSchema)(raw)
       if (Option.isNone(decoded)) return
+      if (!/[\p{L}\p{N}]/u.test(decoded.value.event)) return
+      if (decoded.value.seq !== undefined && (!Number.isSafeInteger(decoded.value.seq) || decoded.value.seq < 0)) return
       const current = runSync(gateway.get())
       if (mayRouteGatewayRpc(current, endpointId, generation)) {
         onEvent(decoded.value)
