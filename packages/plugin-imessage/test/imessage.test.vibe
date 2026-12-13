@@ -44,6 +44,7 @@ import {
   isValidIMessageContactId,
   listAllContacts,
   listEnabledIMessageAccounts,
+  listIMessageAccountIds,
   MAX_CONTEXT_CHATS,
   MAX_CONTEXT_MESSAGES,
   MAX_MESSAGE_PREVIEW_CHARS,
@@ -878,4 +879,35 @@ it.live(
 it.live(
   'Optimized actions, providers, setup/data/local routes, contacts CRUD, accounts, and adapters (spec/imessage/context.md, "Story: Keep iMessage provider context windows bounded and deduplicated"; spec/imessage/context.md, "Story: Enforce fail-closed setup status, pagination bounds, and contact identifier safety")',
   () => tryPromise(() => runActionsProvidersRoutesJourney()),
+)
+
+it.effect(
+  'A cased or padded account key keeps its config, so a disabled account stays disabled (spec/imessage/index.md, "iMessage direct and group access differ, and passive connectors send no automatic reply")',
+  effect () => {
+    const runtime = {
+      character: {
+        settings: {
+          imessage: {
+            accounts: {
+              " Work ": { enabled: false, dbPath: "/tmp/work-chat.db", dmPolicy: "disabled" },
+              Personal: { dbPath: "/tmp/personal-chat.db" },
+            },
+          },
+        },
+      },
+      getSetting: () => undefined,
+    } as never
+    try Effect.try(() => {
+      assert.deepStrictEqual(listIMessageAccountIds(runtime), ["personal", "work"])
+      const work = resolveIMessageAccount(runtime, "WORK")
+      assert.strictEqual(work.accountId, "work")
+      assert.strictEqual(work.enabled, false)
+      assert.strictEqual(work.dbPath, "/tmp/work-chat.db")
+      assert.strictEqual(work.config.dmPolicy, "disabled")
+      assert.deepStrictEqual(
+        listEnabledIMessageAccounts(runtime).map((account) => account.accountId),
+        ["personal"],
+      )
+    })
+  },
 )
