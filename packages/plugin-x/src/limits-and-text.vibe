@@ -9,7 +9,7 @@ import {
   type ActionResponse,
 } from "./types.vibe"
 
-const URL_PATTERN = /https?:\/\/[^\s<>"']+/giu
+const URL_PATTERN = /https?:\/\/[^\s<>"']+|(?<![\w@.\-/])(?:www\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.(?:com|org|net|io|co|dev|app|ai|me|gg|xyz|site|online|tech|info|biz|tv|cc|us|uk|de|jp|fr|ca|au|in|id|sg|my|ph|vn|th|kr|cn|tw|hk|nz|br|mx|es|it|nl|se|no|fi|dk|pl|md|py|rs|sh|to|ly|gl|world|live|news|blog|store|cloud|digital|agency|design|studio|media|group|today|life|fun|one|top|pro|mobi|name|jobs|travel|museum|edu|gov|mil|int)(?![a-z0-9])(?::\d+)?(?:[/?#][^\s<>"']*)?/giu
 const URL_WEIGHT = 23
 
 function isSingleWeightCodePoint(cp: number): boolean {
