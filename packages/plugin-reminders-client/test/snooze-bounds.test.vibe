@@ -1,0 +1,13 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"
+import { assert, it } from "@effect/vitest"
+import { reminderWriteRequest } from "../src/requests.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const refused = (write: never) => Effect.try(() => reminderWriteRequest(write, "key-1")) catch () => "refused"
+    assert.strictEqual(refused({ kind: "snoozeItem", id: "item-1", minutes: -5 } as never), "refused")
+    assert.strictEqual(refused({ kind: "snoozeItem", id: "item-1", minutes: 1.5 } as never), "refused")
+    assert.strictEqual(refused({ kind: "snoozeItem", id: "item-1", minutes: 30, snoozedUntilMs: 1893456000000 } as never), "refused")
+    assert.strictEqual(typeof reminderWriteRequest({ kind: "snoozeItem", id: "item-1", minutes: 30 }, "key-1"), "object")
+  })
+})
