@@ -40,13 +40,15 @@ export function providerRefusal(failure: LlmFailure, now: number): Refused | Pro
 }
 
 export function faultBody({ refusal, fault }: ProviderFaulted) {
-  return { ...refusalBody(refusal), ...(fault.code === "" ? {} : { code: fault.code }), ...(fault.param === "" ? {} : { param: fault.param }) }
+  const code = fault.code.trim()
+  const param = fault.param.trim()
+  return { ...refusalBody(refusal), ...(code === "" ? {} : { code }), ...(param === "" ? {} : { param }) }
 }
 
 type ChatSettlement = Exclude<Settlement, { readonly kind: "release" }>
 
 export function completionSettlement(actual: number | undefined): ChatSettlement {
-  return actual === undefined ? { kind: "unknown" } : { kind: "known", actual }
+  return actual === undefined || !Number.isSafeInteger(actual) || actual < 0 ? { kind: "unknown" } : { kind: "known", actual }
 }
 
 export function meteredChatStream({ upstream, publicModelId, quoted, holdKey, price, finishHold, includeUsage, verifiedUsage }: {
