@@ -1,0 +1,13 @@
+// spec/network/index.md, "A stated weekday or day of the month is read on the member's own calendar"
+import { assert, it } from "@effect/vitest"
+import { statedNetworkWindow } from "../src/dates.vibe"
+
+it.effect("a stated weekday named in the plural is read", effect () => {
+  const today = Math.floor(Date.UTC(2026, 10, 16) / 86_400_000)
+  const plural = statedNetworkWindow("from mondays", today)
+  const singular = statedNetworkWindow("from monday", today)
+  try Effect.try(() => {
+    assert.strictEqual(plural.begins, singular.begins)
+    assert.ok(plural.begins >= today)
+  })
+})
