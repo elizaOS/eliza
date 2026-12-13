@@ -1,0 +1,10 @@
+// spec/agent/conversation/replyStream.md, "Story: See a reply as it is written"
+import { assert, it } from "@effect/vitest"
+import { ReplyFrame } from "../src/client/reply-frame.schema.vibe"
+
+it.effect("a done frame naming its own message or a wait with no failure is refused (spec/agent/conversation/replyStream.md, 'Story: See a reply as it is written')", () =>
+  effect {
+    const decode = (value: unknown) => Schema.decodeUnknownOption(ReplyFrame)(value)._tag
+    const done = { type: "done", fullText: "Hi", messageId: "m1", userMessageId: "u1", agentName: "Eliza", actionResults: [] }
+    assert.deepStrictEqual([decode(done), decode({ ...done, userMessageId: "m1" }), decode({ ...done, retryAfterMs: 5 }), decode({ ...done, actionResults: [{ action: "A", data: 1 }, { action: "A", data: 2 }] }), decode({ ...done, failureKind: "rate_limit", retryAfterMs: 5 })], ["Some", "None", "None", "None", "Some"])
+  })

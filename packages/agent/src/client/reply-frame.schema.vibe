@@ -15,20 +15,28 @@ export schema ProviderWait = WaitMs
 export schema PlanAction = "sign-in" | "funding" | "retry"
 export schema CloudFundsCode = "insufficient_credits" | "allowance_exhausted"
 export schema VoiceActionLabel { readonly kind: Schema.NonEmptyString; readonly validatedCard: boolean }
-export schema DoneFrame {
-  readonly type: "done"
-  readonly fullText: string
-  readonly messageId: Schema.NonEmptyString
-  readonly userMessageId: Schema.NonEmptyString
-  readonly agentName: string
-  readonly actionResults: readonly ActionResultFrame[]
-  readonly taskChoices?: readonly Schema.Unknown[]
-  readonly failureKind?: Schema.NonEmptyString
-  readonly cloudCode?: CloudFundsCode
-  readonly planAction?: PlanAction
-  readonly retryAfterMs?: ProviderWait
-  readonly cutOffEffect?: "applied"
-  readonly action?: VoiceActionLabel
-}
+export const DoneFrame = Schema.Struct({
+  type: Schema.Literal("done"),
+  fullText: Schema.String,
+  messageId: Schema.NonEmptyString,
+  userMessageId: Schema.NonEmptyString,
+  agentName: Schema.String,
+  actionResults: Schema.Array(ActionResultFrame),
+  taskChoices: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+  failureKind: Schema.optionalKey(Schema.NonEmptyString),
+  cloudCode: Schema.optionalKey(CloudFundsCode),
+  planAction: Schema.optionalKey(PlanAction),
+  retryAfterMs: Schema.optionalKey(ProviderWait),
+  cutOffEffect: Schema.optionalKey(Schema.Literal("applied")),
+  action: Schema.optionalKey(VoiceActionLabel),
+}).check(Schema.makeFilter((frame) => {
+  const actions = frame.actionResults.map(({ action }) => action)
+  return frame.messageId !== frame.userMessageId
+    && frame.agentName.trim() !== ""
+    && new Set(actions).size === actions.length
+    && (frame.failureKind !== undefined
+      || (frame.cloudCode === undefined && frame.planAction === undefined && frame.retryAfterMs === undefined))
+}))
+export type DoneFrame = typeof DoneFrame.Type
 export schema ErrorFrame { readonly type: "error"; readonly code: Schema.NonEmptyString; readonly message: string }
 export schema ReplyFrame = SnapshotFrame | AppendFrame | ReplaceFrame | AcknowledgmentFrame | StatusFrame | ToolFrame | StepsFrame | ReadyFrame | DoneFrame | ErrorFrame
