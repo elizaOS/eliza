@@ -1,0 +1,13 @@
+// spec/inbox/screen/drafts.md, "Story: Keep my draft on the phone"
+import { assert, it } from "@effect/vitest"
+import { isQuotaError } from "../src/screen/words.vibe"
+
+it.effect("a quota error whose cause chain loops still answers", effect () => {
+  try Effect.try(() => {
+    const first: { cause?: unknown } = {}
+    const second: { cause?: unknown } = { cause: first }
+    first.cause = second
+    assert.strictEqual(isQuotaError(first), false)
+    assert.strictEqual(isQuotaError({ cause: { name: "QuotaExceededError" } }), true)
+  })
+})
