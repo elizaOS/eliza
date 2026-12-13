@@ -23,7 +23,7 @@ export interface ReminderPresentationAuthority {
 }
 
 export function reminderPresentationValid(body: string, chatText: string, title: string): boolean {
-  return body.trim() !== "" && title.trim() !== "" && chatText.startsWith(body)
+  return body.trim() !== "" && title.trim() !== "" && chatText.trimStart().startsWith(body.trim())
 }
 
 export effect function reminderPresentationAuthority(): ReminderPresentationAuthority!! {
@@ -41,7 +41,7 @@ export effect function reminderPresentationAuthority(): ReminderPresentationAuth
     issue: (identity, body, chatText, title) => effect {
       const bodyPresent = body.trim() !== ""
       const titlePresent = title.trim() !== ""
-      const startsWithBody = chatText.startsWith(body)
+      const startsWithBody = chatText.trimStart().startsWith(body.trim())
       const current = try machine.get()
       if (!canIssue(current, identity, bodyPresent, titlePresent, startsWithBody)) {
         throw new ReminderPresentationInvalid({ reason: "REMINDER_PRESENTATION_INVALID" })

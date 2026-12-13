@@ -1,0 +1,11 @@
+// spec/assistant/reminderPresentation.md, "Issuance requires a nonblank body and title and a chat text beginning with the body"
+import { assert, it } from "@effect/vitest"
+import { reminderPresentationValid } from "../src/reminder-presentation.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(reminderPresentationValid("  Call Sam  ", "Call Sam at noon", "Reminder"), true)
+    assert.strictEqual(reminderPresentationValid("Call Sam", "  Call Sam at noon", "Reminder"), true)
+    assert.strictEqual(reminderPresentationValid("Call Sam", "Email Sam at noon", "Reminder"), false)
+  })
+})
