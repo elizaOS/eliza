@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { inMemoryGoalDirectory } from "../src/store.vibe"
+
+it.effect("a check-in with nothing said is not recorded", effect () => {
+  const directory = try inMemoryGoalDirectory()
+  const blank = try directory.recordCheckin({ reviewOwner: "owner-1", reviewGoal: "goal-1", recordedAt: 1000, reviewText: "   " })
+  const real = try directory.recordCheckin({ reviewOwner: "owner-1", reviewGoal: "goal-1", recordedAt: 2000, reviewText: "  Practiced  " })
+  const entries = try directory.checkinsForOwner("owner-1", "goal-1")
+  try Effect.try(() => {
+    assert.strictEqual(blank, false)
+    assert.strictEqual(real, true)
+    assert.deepStrictEqual(entries.map((entry) => entry.reviewText), ["Practiced"])
+  })
+})
