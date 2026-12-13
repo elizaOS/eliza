@@ -224,7 +224,12 @@ effect function admit(tx: Tx, caller: Signed, commandId: string, by: Sender<Sess
   return { kind: "fresh", customerId: try pinnedCustomer(tx, caller.organizationId) } satisfies Admission
 }
 
+export function customerIdProblem(customerId: string | undefined): string | undefined {
+  return customerId !== undefined && /^cus_[A-Za-z0-9]{1,250}$/.test(customerId) ? undefined : "the customer id names no provider customer"
+}
+
 effect function pinCustomer(tx: Tx, organizationId: string, customerId: string, now: number) {
+  if (customerIdProblem(customerId) !== undefined) throw refused("BillingStateConflict")
   try tx.query("INSERT INTO cloud_checkout_customers (organization_id, customer_id) VALUES ($1, $2) ON CONFLICT (organization_id) DO NOTHING", [organizationId, customerId])
   if ((try pinnedCustomer(tx, organizationId)) !== customerId) throw refused("BillingStateConflict")
   const found = (try tx.query("SELECT key FROM subscriptions WHERE key = $1 FOR UPDATE", [organizationId]))[0]
@@ -338,6 +343,7 @@ effect function customerFor(organizationId: string, pinned: string | undefined) 
   const now = try Clock.currentTimeMillis
   const created = try providerReply(createCustomer(organizationId, { idempotencyKey: `customer_${organizationId}`, timeout: providerTimeout }))
   if (created.kind !== "applied") throw providerRefusal(created, now)
+  if (customerIdProblem(created.value.id) !== undefined) throw refused("ProviderInvalidResponse")
   return created.value.id
 }
 

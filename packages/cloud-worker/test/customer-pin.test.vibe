@@ -1,0 +1,10 @@
+// spec/cloud/billing/checkout.md, "Story: Subscribe once, whichever screen or payer finishes it"
+import { assert, it } from "@effect/vitest"
+import { customerIdProblem } from "../src/billing/checkout.vibe"
+
+it("a blank or traversing customer id is refused and a provider id is pinned (spec/cloud/billing/checkout.md, 'Story: Subscribe once, whichever screen or payer finishes it')", () => {
+    assert.strictEqual(customerIdProblem("cus_123abc"), undefined)
+    assert.isTrue(customerIdProblem("") !== undefined)
+    assert.isTrue(customerIdProblem("../cus_1") !== undefined)
+    assert.isTrue(customerIdProblem(undefined) !== undefined)
+})
