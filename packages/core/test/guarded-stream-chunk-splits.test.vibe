@@ -35,6 +35,12 @@ const samples: Sample[] = [
     text: "https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX",
   },
   { label: "stripe webhook secret", kind: "stripe-webhook-secret", text: "whsec_AbCdEfGhIjKlMnOpQrStUvWxYz012345" },
+  { label: "npm token", kind: "npm-token", text: ["npm", "_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"].join("") },
+  { label: "slack app token", kind: "slack-app-token", text: ["xapp", "-1-A0123456789-1234567890123-AbCdEfGhIjKlMnOpQrStUvWx"].join("") },
+  { label: "groq api key", kind: "groq-api-key", text: ["gsk", "_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"].join("") },
+  { label: "perplexity api key", kind: "perplexity-api-key", text: ["pplx", "-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"].join("") },
+  { label: "xai api key", kind: "xai-api-key", text: ["xai", "-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"].join("") },
+  { label: "fireworks api key", kind: "fireworks-api-key", text: ["fw", "_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"].join("") },
   {
     label: "jwt",
     kind: "jwt",
