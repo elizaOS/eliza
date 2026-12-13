@@ -1,0 +1,12 @@
+// spec/agent/host/resources.md, "Story: Release everything I acquired, once"
+import { assert, it } from "@effect/vitest"
+import { resources } from "../src/host/resources.vibe"
+
+it("a second acquire of one resource is refused and the first releases once (spec/agent/host/resources.md, 'Story: Release everything I acquired, once')", async () => {
+    const held = resources()
+    let released = 0
+    held.acquire("store", async () => { released += 1 })
+    assert.throws(() => held.acquire("store", async () => { released += 10 }))
+    await held.close()
+    assert.strictEqual(released, 1)
+})

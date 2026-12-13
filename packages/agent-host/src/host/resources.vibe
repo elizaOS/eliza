@@ -19,19 +19,19 @@ module node {
 
   export function resources(): HeldResources {
     let state = initial
-    const releases: (() => Promise<void>)[] = []
+    const releases: Array<{ name: ResourceName; release: () => Promise<void> }> = []
     let closing: Promise<void> | undefined
     return {
       acquire(name, release) {
-        if (!canAcquire(state)) throw new ResourcesClosed(name)
+        if (!canAcquire(state) || releases.some((held) => held.name === name)) throw new ResourcesClosed(name)
         state = acquire(state, name)
-        releases.push(release)
+        releases.push({ name, release })
       },
       close: () => closing ??= (async () => {
         state = close(state)
         const failures: unknown[] = []
         while (state.phase === "Closing") {
-          const release = releases.pop()
+          const release = releases.pop()?.release
           try {
             if (release === undefined) throw new Error(`No release for ${state.pending[0]}`)
             await release()
