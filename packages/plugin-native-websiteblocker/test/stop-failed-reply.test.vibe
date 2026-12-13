@@ -1,0 +1,25 @@
+import { assert, it } from "@effect/vitest"
+import { WebsiteBlockSelectionRefused, stopBlock } from "../src/index.vibe"
+
+it.effect("a stop reply that did not stop is refused, a successful one returns", effect () => {
+  const status = {
+    status: "inactive", available: true, active: false, hostsFilePath: null, endsAt: null,
+    websites: [], requestedWebsites: [], blockedWebsites: [], allowedWebsites: [],
+    matchMode: "subdomain", canUnblockEarly: true, requiresElevation: false,
+    engine: "vpn-dns", platform: "android", supportsElevationPrompt: false,
+    elevationPromptMethod: "vpn-consent", permissionStatus: "granted",
+  }
+  let reply: { success: boolean; error?: string; removed?: boolean; status?: unknown } = { success: false, error: "still blocking" }
+  const port = { getStatus: async () => status, stopBlock: async () => reply }
+  const refused = stopBlock(port as never) catch (error) =>
+    error instanceof WebsiteBlockSelectionRefused ? "refused" : "unexpected"
+  reply = {
+    success: true, removed: true,
+    status: { active: false, endsAt: null, websites: [], canUnblockEarly: true, requiresElevation: false },
+  }
+  const stopped = try stopBlock(port as never)
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(stopped.success, true)
+  })
+})
