@@ -1,0 +1,12 @@
+// spec/core/context.md, "Story: Keep a long conversation within reach on a host with no reviewer"
+import { assert, it } from "@effect/vitest"
+import { searchHistory } from "../src/runtime/history-window.vibe"
+
+it.effect("an unaccented query finds accented history (spec/core/context.md, 'Story: Keep a long conversation within reach on a host with no reviewer')", () =>
+  effect {
+    const source = (id: string, text: string) => ({ id, fromUser: true, text })
+    const rows = [source("a", "café résumé on the Straße"), source("b", "plain notes")]
+    assert.deepStrictEqual(searchHistory(rows, "cafe resume", () => false).matches.map((row) => row.id), ["a"])
+    assert.deepStrictEqual(searchHistory(rows, "strasse", () => false).matches.map((row) => row.id), ["a"])
+    assert.deepStrictEqual(searchHistory(rows, "café", () => false).matches.map((row) => row.id), ["a"])
+  })
