@@ -1,0 +1,10 @@
+// spec/cloud/deployment.md, "A Worker serves only after the server's own start checks pass and its bindings agree with its profile"
+import { assert, it } from "@effect/vitest"
+import { cloudDatabaseConfig } from "../src/worker-store.vibe"
+
+it("an empty hyperdrive binding falls back, and a cased digest and environment are read canonical (spec/cloud/deployment.md, 'A Worker serves only after the server's own start checks pass and its bindings agree with its profile')", () => {
+    const digest = "A".repeat(64)
+    assert.deepStrictEqual(cloudDatabaseConfig({ HYPERDRIVE: { connectionString: "  " }, DATABASE_URL: " postgres://db ", CLOUD_IDENTITY_DIGEST: digest, CLOUD_ENVIRONMENT: "Production" } as never), { connectionString: "postgres://db", digest: "a".repeat(64), environment: "production" })
+    assert.strictEqual(cloudDatabaseConfig({ DATABASE_URL: "postgres://db", CLOUD_IDENTITY_DIGEST: "xyz", CLOUD_ENVIRONMENT: "production" } as never), undefined)
+    assert.strictEqual(cloudDatabaseConfig({ CLOUD_IDENTITY_DIGEST: digest, CLOUD_ENVIRONMENT: "production" } as never), undefined)
+})

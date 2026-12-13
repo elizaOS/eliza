@@ -12,16 +12,25 @@ export type WorkerDatabase = {
 
 export type IntegerReading = "text" | "safe"
 
+export function cloudDatabaseConfig(env: WorkerDatabase): { connectionString: string; digest: string; environment: "staging" | "production" } | undefined {
+  const connectionString = env.HYPERDRIVE?.connectionString.trim() || env.DATABASE_URL?.trim()
+  const digest = env.CLOUD_IDENTITY_DIGEST.trim().toLowerCase()
+  const environment = env.CLOUD_ENVIRONMENT.trim().toLowerCase()
+  if (!connectionString || !/^[a-f0-9]{64}$/.test(digest) || (environment !== "staging" && environment !== "production")) return undefined
+  return { connectionString, digest, environment }
+}
+
 export async function openCloudDatabase(env: WorkerDatabase, integers: IntegerReading = "text"): Promise<Client> {
-  const connectionString = env.HYPERDRIVE?.connectionString ?? env.DATABASE_URL
-  if (!connectionString || !/^[a-f0-9]{64}$/.test(env.CLOUD_IDENTITY_DIGEST)) throw new Error("cloud database is unconfigured")
+  const config = cloudDatabaseConfig(env)
+  if (config === undefined) throw new Error("cloud database is unconfigured")
+  const connectionString = config.connectionString
   const db = new Client({
     connectionString, connectionTimeoutMillis: 5000, statement_timeout: 15000,
     ...(integers === "safe" ? { types: safeIntegerTypes } : {})
   })
   try {
     await db.connect()
-    const identity = await db.query("SELECT 1 FROM public.cloud_identity WHERE singleton AND digest = $1 AND environment = $2", [env.CLOUD_IDENTITY_DIGEST, env.CLOUD_ENVIRONMENT])
+    const identity = await db.query("SELECT 1 FROM public.cloud_identity WHERE singleton AND digest = $1 AND environment = $2", [config.digest, config.environment])
     if (identity.rowCount !== 1) throw new Error("cloud database identity mismatch")
     return db
   } catch (failure) {
