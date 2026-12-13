@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { createItem, emptyReminders, updateItem } from "../src/document.vibe"
+
+it.effect("updating a reminder links the agent task it names past padding", effect () => {
+  const now = Date.UTC(2026, 11, 13, 12, 0)
+  const made = createItem(emptyReminders(now), now, { id: "item-1", title: "Call" })
+  const linked = updateItem(made.next!, now, "item-1", { agentTaskId: " task-1 " })
+  const renamed = updateItem(linked.next!, now, "item-1", { title: "Call Sam" })
+  const relinked = updateItem(renamed.next!, now, "item-1", { agentTaskId: " task-1 " })
+  const unlinked = updateItem(relinked.next!, now, "item-1", { agentTaskId: "  " })
+  try Effect.try(() => {
+    assert.strictEqual(linked.value?.agentTaskId, "task-1")
+    assert.strictEqual(renamed.value?.agentTaskId, "task-1")
+    assert.strictEqual(relinked.value?.agentTaskId, "task-1")
+    assert.deepStrictEqual(relinked.next?.deletedAgentTaskIds, [])
+    assert.strictEqual(unlinked.value?.agentTaskId, null)
+    assert.deepStrictEqual(unlinked.next?.deletedAgentTaskIds, ["task-1"])
+  })
+})

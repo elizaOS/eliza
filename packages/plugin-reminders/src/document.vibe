@@ -289,6 +289,7 @@ export type ItemPatch = Partial<Omit<ReminderItem, "id" | "createdAtMs" | "revis
 
 function patchedItem(document: RemindersSnapshot, existing: ReminderItem, patch: ItemPatch, now: number): ReminderItem {
   const dueDate = patch.dueDate === undefined ? existing.dueDate : patch.dueDate !== null && parseCivilDate(patch.dueDate) !== undefined ? patch.dueDate : null
+  const agentTaskId = (patch.agentTaskId === undefined ? existing.agentTaskId : patch.agentTaskId)?.trim() || null
   const kept = <K extends keyof ItemPatch>(key: K, fallback: ReminderItem[K]): ReminderItem[K] => patch[key] === undefined ? fallback : patch[key] as ReminderItem[K]
   return {
     ...existing,
@@ -306,7 +307,7 @@ function patchedItem(document: RemindersSnapshot, existing: ReminderItem, patch:
     completedAtMs: kept("completedAtMs", existing.completedAtMs),
     snoozedUntilMs: kept("snoozedUntilMs", existing.snoozedUntilMs),
     notifiedAtMs: kept("notifiedAtMs", existing.notifiedAtMs),
-    agentTaskId: kept("agentTaskId", existing.agentTaskId),
+    agentTaskId,
     revision: existing.revision + 1,
     updatedAtMs: now,
   }
@@ -316,8 +317,9 @@ export function updateItem(document: RemindersSnapshot, now: number, id: string,
   const existing = document.items.find((entry) => entry.id === id)
   if (existing === undefined) return unchanged(undefined)
   const updated = patchedItem(document, existing, patch, now)
-  const deletedAgentTaskIds = existing.agentTaskId !== null && patch.agentTaskId !== undefined && patch.agentTaskId !== existing.agentTaskId
-    ? tombstoned(document.deletedAgentTaskIds, existing.agentTaskId)
+  const priorTaskId = existing.agentTaskId?.trim() || null
+  const deletedAgentTaskIds = priorTaskId !== null && patch.agentTaskId !== undefined && (patch.agentTaskId?.trim() || null) !== priorTaskId
+    ? tombstoned(document.deletedAgentTaskIds, priorTaskId)
     : document.deletedAgentTaskIds ?? []
   return { next: saved(document, now, { items: document.items.map((entry) => entry.id === id ? updated : entry), deletedAgentTaskIds }), value: updated }
 }
