@@ -1,0 +1,29 @@
+// spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document's removal state"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime, UUID } from "@elizaos/core"
+import { KnowledgeService } from "../src/service.vibe"
+
+it("a NaN search limit falls back to the default instead of returning every hit", async () => {
+    const cache = new Map<string, unknown>()
+    const runtime = {
+      agentId: "00000000-0000-4000-8000-000000000001" as UUID,
+      getCache: async <T,>(key: string) => cache.get(key) as T | undefined,
+      setCache: async <T,>(key: string, value: T) => {
+        cache.set(key, value)
+        return true
+      },
+    } as IAgentRuntime
+    const service = new KnowledgeService(runtime)
+    for (let index = 0; index < 12; index += 1) {
+      await service.ingestDocument({
+        docId: `doc-${index}`,
+        ownerId: "owner-1",
+        title: `Consensus ${index}`,
+        content: `Distributed consensus note ${index}.`,
+      })
+    }
+    assert.strictEqual((await service.searchDocuments("owner-1", "consensus", { limit: Number.NaN })).length, 10)
+    assert.strictEqual((await service.searchDocuments("owner-1", "consensus", { limit: 2.9 })).length, 2)
+    assert.strictEqual((await service.searchDocuments("owner-1", "consensus", { limit: Number.POSITIVE_INFINITY })).length, 12)
+    assert.strictEqual((await service.searchDocuments("owner-1", "consensus", { limit: Number.NEGATIVE_INFINITY })).length, 1)
+})
