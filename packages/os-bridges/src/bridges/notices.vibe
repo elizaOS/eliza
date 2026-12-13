@@ -185,8 +185,10 @@ export function revalidateWorkflowApprovalNotice<Run, Review>(notice: SuspendedA
 
 schema Status { status: string }
 schema Presentation { protocol: number }
-schema Route { scope: string; origin: string; ownerId: string; agentId: string; workflowId: string; runId: string; versionId: string }
-schema Suspended { id: string; bindingHash: string; expiresAt: number; route: Route }
+const Named = Schema.String.check(Schema.makeFilter((value: string) => value.trim() !== ""))
+const Expiry = Schema.Int.check(Schema.isGreaterThan(0))
+schema Route { scope: Named; origin: Named; ownerId: Named; agentId: Named; workflowId: Named; runId: Named; versionId: Named }
+schema Suspended { id: Named; bindingHash: Named; expiresAt: Expiry; route: Route }
 schema OwnerFence { withdrawn: number; suspended: Suspended[] }
 const Tap = Schema.Record(Schema.String, Schema.Unknown)
 schema Channel { id: string; name: string; importance: number; blocked: boolean; groupBlocked: boolean }

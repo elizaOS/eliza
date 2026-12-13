@@ -1,0 +1,15 @@
+// spec/os/android/noticeRoutes.md, "Story: Keep my notices to the account I am signed in to"
+import { assert, it } from "@effect/vitest"
+import { noticesClient } from "../../src/bridges/notices.vibe"
+
+it.effect("a suspended notice naming no route is refused (spec/os/android/noticeRoutes.md, 'Story: Keep my notices to the account I am signed in to')", () =>
+  effect {
+    const suspended = { id: "approval-1", bindingHash: "hash", expiresAt: 1800000000000, route: { scope: "s1", origin: "agent:local", ownerId: "org:user", agentId: "agent", workflowId: "wf", runId: "run", versionId: "v1" } }
+    const clientOf = (row: unknown) => noticesClient({ name: "TestNotices", plugin: { noticeOwner: async () => ({ withdrawn: 0, suspended: [row] }) } as never })
+    const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+    const ok = try promise(() => clientOf(suspended).publishOwner(null as never))
+    assert.strictEqual(ok.suspended.length, 1)
+    const blankRoute = try promise(() => failureOf(clientOf({ ...suspended, route: { ...suspended.route, runId: " " } }).publishOwner(null as never)))
+    const expired = try promise(() => failureOf(clientOf({ ...suspended, expiresAt: -1 }).publishOwner(null as never)))
+    assert.deepStrictEqual([blankRoute, expired], ["MalformedReply", "MalformedReply"])
+  })
