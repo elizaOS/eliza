@@ -1398,7 +1398,7 @@ export effect function validateRemotePluginPath(
   const segments = value === "/" ? [] : value.split("/").slice(1)
   const decodedSegment = (segment: string) => { try { return decodeURIComponent(segment) } catch { return segment } }
   if (
-    segments.some((segment) => !segment || /[\s\p{Cc}]/u.test(segment) || decodedSegment(segment) === "." || decodedSegment(segment) === ".." || decodedSegment(segment).includes("/"))
+    segments.some((segment) => !segment || /[\s\p{Cc}]/u.test(segment) || decodedSegment(segment) === "." || decodedSegment(segment) === ".." || /[/\\\s\p{Cc}]/u.test(decodedSegment(segment)))
   ) {
     throw decodeError(
       method,

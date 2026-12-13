@@ -7,5 +7,8 @@ it.effect("an encoded parent segment or a spaced segment is refused (spec/core/c
     const refused = (path: string) => Effect.flip(validateRemotePluginPath(path, "path", "test"))
     assert.isDefined(try refused("/%2e%2e/admin"))
     assert.isDefined(try refused("/a b"))
+    assert.isDefined(try refused("/a%5cb"))
+    assert.isDefined(try refused("/a%20b"))
+    assert.isDefined(try refused("/a%09b"))
     try validateRemotePluginPath("/views/home", "path", "test")
   })
