@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { parseTarget } from "../src/index.vibe"
+
+it.effect("an uppercase T-<id> target names the same to-do", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(parseTarget("T-2", { todos: [] } as never), { content: "t-2", todoId: 2 })
+    assert.deepStrictEqual(parseTarget(" t-2 ", { todos: [] } as never), { content: "t-2", todoId: 2 })
+  })
+})
