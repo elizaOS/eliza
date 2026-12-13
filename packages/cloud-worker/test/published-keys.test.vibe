@@ -1,0 +1,10 @@
+// spec/cloud/billing/entitlements.md, "Story: Read my plan without substituting another account or source"
+import { assert, it } from "@effect/vitest"
+import { publishedKeys } from "../src/billing/entitlements.vibe"
+
+it("a duplicated kid and a coordinate that cannot be a P-256 point are not published (spec/cloud/billing/entitlements.md, 'Story: Read my plan without substituting another account or source')", () => {
+    const point = "a".repeat(43)
+    const keys = publishedKeys([{ kid: "k1", x: point, y: point }, { kid: "k1", x: point, y: point }, { kid: " ", x: point, y: point }, { kid: "k2", x: "short", y: point }])
+    assert.strictEqual(keys.length, 1)
+    assert.strictEqual(keys[0]?.kid, "k1")
+})
