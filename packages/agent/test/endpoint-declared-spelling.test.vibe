@@ -1,0 +1,11 @@
+// spec/agent/access/routes.md, "Story: Admit only the routes a product lists"
+import { assert, it } from "@effect/vitest"
+import { declares, endpointPath } from "../src/kinds/endpoint.vibe"
+
+it("a trailing-slash bound path matches its declaration once, and a duplicate declaration serves nothing (spec/agent/access/routes.md, 'Story: Admit only the routes a product lists')", () => {
+    const declared = [{ method: "Get", path: "/api/x", does: "read", as: "", machine: { spec: "s" } }] as never
+    assert.strictEqual(endpointPath(" /api/x/ "), "/api/x")
+    assert.isTrue(declares(declared, { method: "Get", path: "/api/x/", does: " read ", as: "", machine: { spec: "s" } } as never))
+    assert.isFalse(declares([...declared, ...declared], declared[0]))
+    assert.isFalse(declares(declared, { method: "Post", path: "/api/x", does: "read", as: "", machine: { spec: "s" } } as never))
+})
