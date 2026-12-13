@@ -103,11 +103,11 @@ export const SpeechSettings = Schema.Struct({
   tts: Schema.Struct({
     defaultVoiceId: Identifier,
     defaultModelId: Identifier,
-    voiceIds: Schema.NonEmptyArray(Identifier),
-    modelIds: Schema.NonEmptyArray(Identifier),
+    voiceIds: Schema.NonEmptyArray(Identifier).check(Schema.isUnique()),
+    modelIds: Schema.NonEmptyArray(Identifier).check(Schema.isUnique()),
     microsPerCharacter: bounded(0, 1_000_000),
   }),
-  stt: Schema.Struct({ languageCodes: Schema.Array(pattern(/^[a-z]{2,3}(?:-[A-Z]{2})?$/)), microsPerSecond: bounded(0, 1_000_000) }),
+  stt: Schema.Struct({ languageCodes: Schema.Array(pattern(/^[a-z]{2,3}(?:-[A-Z]{2})?$/)).check(Schema.isUnique()), microsPerSecond: bounded(0, 1_000_000) }),
 });
 
 const legacyGoogleMapsOrigin = "https://maps.googleapis.com";

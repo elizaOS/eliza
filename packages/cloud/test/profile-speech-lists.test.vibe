@@ -1,0 +1,13 @@
+// spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile"
+import { assert, it } from "@effect/vitest"
+import { Schema } from "effect"
+import { SpeechSettings } from "../src/profile/profile.schema.ts"
+
+it("a speech profile naming one voice, model or language twice is refused and distinct lists stand (spec/cloud/deployment.md, 'Story: Configure a deployment from one reviewed profile')", () => {
+    const speech = { provider: "p", baseUrl: "https://example.com", realtimeUrl: "wss://example.com", apiKeyEnv: "SPEECH_KEY", tts: { defaultVoiceId: "v1", defaultModelId: "m1", voiceIds: ["v1"], modelIds: ["m1"], microsPerCharacter: 1 }, stt: { languageCodes: ["en"], microsPerSecond: 1 } }
+    const read = Schema.decodeUnknownOption(SpeechSettings)
+    assert.isTrue(read(speech)._tag === "Some")
+    assert.isTrue(read({ ...speech, tts: { ...speech.tts, voiceIds: ["v1", "v1"] } })._tag === "None")
+    assert.isTrue(read({ ...speech, tts: { ...speech.tts, modelIds: ["m1", "m1"] } })._tag === "None")
+    assert.isTrue(read({ ...speech, stt: { ...speech.stt, languageCodes: ["en", "en"] } })._tag === "None")
+})
