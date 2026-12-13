@@ -232,6 +232,7 @@ effect function readInvoice(organizationId: string, invoiceId: string): InvoiceD
         default: throw failure;
       }
     : []
+  if (invoiceLineTextProblem([...embedded, ...rest]) !== undefined) throw new ProviderFailed({ path: `/v1/invoices/${invoiceId}`, status: 200 })
   return {
     ...summaryOf(invoice, status),
     lines: [...embedded, ...rest].map((line) => ({

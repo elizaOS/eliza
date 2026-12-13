@@ -1,0 +1,9 @@
+// spec/cloud/billing/subscriptions.md, "Story: Read my invoices and open the billing portal"
+import { assert, it } from "@effect/vitest"
+import { invoiceLineTextProblem } from "../src/billing/invoices.vibe"
+
+it("a control-bearing or unbounded line description is refused and readable lines are read (spec/cloud/billing/subscriptions.md, 'Story: Read my invoices and open the billing portal')", () => {
+    assert.strictEqual(invoiceLineTextProblem([{ description: "Plus plan" }, { description: null }]), undefined)
+    assert.isTrue(invoiceLineTextProblem([{ description: "bad\u0001line" }]) !== undefined)
+    assert.isTrue(invoiceLineTextProblem([{ description: "x".repeat(2001) }]) !== undefined)
+})
