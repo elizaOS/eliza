@@ -41,13 +41,20 @@ interface WallClock {
 
 const pad = (value: number) => String(value).padStart(2, "0")
 
+const MAX_DATE_MS = 8_640_000_000_000_000
+
+function isValidStampTime(at: unknown): at is number {
+  return typeof at === "number" && Number.isSafeInteger(at) && at > 0 && at <= MAX_DATE_MS
+}
+
 function wallClock(at: number, zone: unknown): WallClock | undefined {
   const date = new Date(at)
   if (!Number.isFinite(date.getTime())) return undefined
-  if (typeof zone === "string" && zone.trim()) {
+  const trimmedZone = typeof zone === "string" ? zone.trim() : ""
+  if (trimmedZone) {
     try {
       const parts: Partial<Record<Intl.DateTimeFormatPartTypes, string>> = {}
-      for (const part of displayZoneFormatter(zone).formatToParts(date)) {
+      for (const part of displayZoneFormatter(trimmedZone).formatToParts(date)) {
         parts[part.type] = part.value
       }
       const offset = parts.timeZoneName === "GMT"
@@ -86,7 +93,7 @@ function repeatsWallClock(at: number, zone: unknown, clock: WallClock): boolean 
 }
 
 function messageStamp(at: unknown, zone: unknown, newestYear: unknown): string | undefined {
-  if (typeof at !== "number" || !Number.isSafeInteger(at) || at <= 0) {
+  if (!isValidStampTime(at)) {
     return undefined
   }
   const clock = wallClock(at, zone)
@@ -97,7 +104,7 @@ function messageStamp(at: unknown, zone: unknown, newestYear: unknown): string |
 }
 
 export function stampYear(newest: number, zone: unknown): string | undefined {
-  return newest > 0 ? wallClock(newest, zone)?.year : undefined
+  return isValidStampTime(newest) ? wallClock(newest, zone)?.year : undefined
 }
 
 export function stampedMessage(content: string, at: unknown, zone: unknown, newestYear: unknown): string {
@@ -147,10 +154,10 @@ export function normalizePromptSegments(
   segments: PromptSegment[],
 ): PromptSegment[] {
   const normalized: PromptSegment[] = []
-  for (let index = 0; index < segments.length; index++) {
-    const segment = segments[index]
-    const content = `${index === 0 ? "" : "\n\n"}${segment.content}`
-    if (content.length > 0) normalized.push({ ...segment, content })
+  for (const segment of segments) {
+    if (segment.content.length === 0) continue
+    const content = `${normalized.length === 0 ? "" : "\n\n"}${segment.content}`
+    normalized.push({ ...segment, content })
   }
   return normalized
 }
@@ -196,7 +203,15 @@ function textFromUnknown(value: unknown): string {
   if (typeof value === "string") {
     return value
   }
-  return JSON.stringify(value)
+  if (value === undefined) {
+    return ""
+  }
+  try {
+    const serialized = JSON.stringify(value)
+    return serialized === undefined ? String(value) : serialized
+  } catch {
+    return String(value)
+  }
 }
 
 const DIALOGUE_CONTENT_FIELDS = new Set([
@@ -318,6 +333,7 @@ function renderMessageContent(event: ContextMessageEvent): string {
   }
   if (
     "chatIdempotency" in content
+    && content.chatIdempotency !== undefined
     && !isChatIdempotencyMarker(content.chatIdempotency)
   ) {
     return textFromUnknown(content)
@@ -530,12 +546,13 @@ function renderEvent(
   }
 
   if (isSegmentEvent(event)) {
+    const createdAt = event.createdAt ?? event.segment.createdAt
     appendPromptSegment(
       rendered,
       isHistoricalDialogueSegment(event.segment)
         ? {
           ...event.segment,
-          createdAt: event.createdAt,
+          ...(createdAt !== undefined ? { createdAt } : {}),
           ...(display.displayTimeZone || display.displayYear
             ? { metadata: { ...event.segment.metadata, ...display } }
             : {}),
@@ -629,11 +646,14 @@ export function renderContextObject(
     renderPrefixTool(rendered, tool)
   }
 
-  const displayTimeZone = typeof context.metadata?.displayTimeZone === "string"
-    ? context.metadata.displayTimeZone
-    : undefined
-  const newest = context.events.reduce((latest, event) =>
-    typeof event.createdAt === "number" && Number.isSafeInteger(event.createdAt) && event.createdAt > latest ? event.createdAt : latest, 0)
+  const rawDisplayTimeZone = typeof context.metadata?.displayTimeZone === "string"
+    ? context.metadata.displayTimeZone.trim()
+    : ""
+  const displayTimeZone = rawDisplayTimeZone || undefined
+  const newest = context.events.reduce((latest, event) => {
+    const candidate = event.createdAt ?? (isSegmentEvent(event) ? event.segment.createdAt : undefined)
+    return isValidStampTime(candidate) && candidate > latest ? candidate : latest
+  }, 0)
   const displayYear = stampYear(newest, displayTimeZone)
   const display = {
     ...(displayTimeZone ? { displayTimeZone } : {}),

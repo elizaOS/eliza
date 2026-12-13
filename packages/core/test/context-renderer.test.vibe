@@ -1,0 +1,198 @@
+import { assert, it } from "@effect/vitest"
+import type { ContextObject } from "../src/runtime/context-object.vibe"
+import {
+  normalizePromptSegments,
+  renderContextObject,
+  segmentBlock,
+  stampedMessage,
+  stampYear,
+} from "../src/runtime/context-renderer.vibe"
+import type { PromptSegment } from "../src/types/model.vibe"
+
+it("normalizePromptSegments skips empty segments without leading or phantom blank separators", () => {
+  const leadingEmpty: PromptSegment[] = [
+    { content: "", stable: true },
+    { content: "first", stable: true },
+  ]
+  assert.deepStrictEqual(normalizePromptSegments(leadingEmpty), [
+    { content: "first", stable: true },
+  ])
+
+  const middleAndTrailingEmpty: PromptSegment[] = [
+    { content: "first", stable: true },
+    { content: "", stable: false },
+    { content: "second", stable: false },
+    { content: "", stable: false },
+  ]
+  assert.deepStrictEqual(normalizePromptSegments(middleAndTrailingEmpty), [
+    { content: "first", stable: true },
+    { content: "\n\nsecond", stable: false },
+  ])
+})
+
+it("trims valid IANA displayTimeZone strings and ignores whitespace-only context displayTimeZone", () => {
+  const at = Date.parse("2026-11-20T21:18:13.690Z")
+  assert.strictEqual(
+    stampedMessage("user: Open Messages.", at, " America/New_York ", "2026"),
+    "[message_at=11-20 16:18] user: Open Messages.",
+  )
+  assert.strictEqual(
+    stampYear(Date.parse("2026-01-01T04:30:00.000Z"), "  America/New_York  "),
+    "2025",
+  )
+
+  const context: ContextObject = {
+    id: "turn-ws-zone",
+    metadata: { displayTimeZone: "   " },
+    events: [
+      {
+        id: "h1",
+        type: "segment",
+        source: "prior-dialogue",
+        createdAt: at,
+        segment: {
+          id: "h1",
+          label: "prior_message:user",
+          content: "user: Keep segment zone.",
+          stable: false,
+          metadata: { displayTimeZone: "America/New_York" },
+        },
+      },
+      {
+        id: "cur",
+        type: "message",
+        createdAt: Date.parse("2026-11-20T21:19:11.219Z"),
+        message: { id: "cur", role: "user", content: "Now?" },
+      },
+    ],
+  }
+  const rendered = renderContextObject(context)
+  assert.strictEqual(
+    segmentBlock(rendered.promptSegments[0]),
+    "[message_at=11-20 16:18] user: Keep segment zone.",
+  )
+})
+
+it("rejects fractional stampYear timestamps and ignores out-of-Date-range event createdAt when computing displayYear", () => {
+  assert.strictEqual(stampYear(1.5, "UTC"), undefined)
+  assert.strictEqual(stampYear(Number.NaN, "UTC"), undefined)
+
+  const context: ContextObject = {
+    id: "turn-range",
+    metadata: { displayTimeZone: "America/New_York" },
+    events: [
+      {
+        id: "h1",
+        type: "segment",
+        source: "prior-dialogue",
+        createdAt: Date.parse("2026-11-20T21:18:13.690Z"),
+        segment: {
+          id: "h1",
+          label: "prior_message:user",
+          content: "user: Valid timestamp.",
+          stable: false,
+        },
+      },
+      {
+        id: "sentinel",
+        type: "message",
+        createdAt: 9_000_000_000_000_000,
+        message: { id: "sentinel", role: "user", content: "Corrupted clock." },
+      },
+    ],
+  }
+  const rendered = renderContextObject(context)
+  assert.strictEqual(
+    segmentBlock(rendered.promptSegments[0]),
+    "[message_at=11-20 16:18] user: Valid timestamp.",
+  )
+})
+
+it("preserves segment.createdAt on historical dialogue segment events when event.createdAt is omitted", () => {
+  const at = Date.parse("2026-11-20T21:18:13.690Z")
+  const context: ContextObject = {
+    id: "turn-segment-ts",
+    metadata: { displayTimeZone: "America/New_York" },
+    events: [
+      {
+        id: "h1",
+        type: "segment",
+        source: "prior-dialogue",
+        segment: {
+          id: "h1",
+          label: "prior_message:user",
+          content: "user: Earlier note.",
+          stable: false,
+          createdAt: at,
+        },
+      },
+    ],
+  }
+  const rendered = renderContextObject(context)
+  assert.strictEqual(rendered.promptSegments[0].createdAt, at)
+  assert.strictEqual(
+    segmentBlock(rendered.promptSegments[0]),
+    "[message_at=11-20 16:18] user: Earlier note.",
+  )
+})
+
+it("renders dialogue messages when optional chatIdempotency property is explicitly undefined", () => {
+  const context: ContextObject = {
+    id: "turn-dialogue-idempotency",
+    events: [
+      {
+        id: "m1",
+        type: "message",
+        message: {
+          id: "m1",
+          role: "user",
+          metadata: { renderAsDialogue: true, speakerName: "Ada" },
+          content: {
+            text: "Hello there",
+            chatIdempotency: undefined,
+          },
+        },
+      },
+    ],
+  }
+  const rendered = renderContextObject(context)
+  assert.strictEqual(rendered.promptSegments[0].content, "Ada: Hello there")
+})
+
+it("always returns string content for undefined, BigInt, and circular non-string event payloads", () => {
+  const circular: Record<string, unknown> = { label: "loop" }
+  circular.self = circular
+
+  const context: ContextObject = {
+    id: "turn-unknown-content",
+    events: [
+      {
+        id: "m1",
+        type: "message",
+        message: { id: "m1", role: "user", content: undefined },
+      },
+      {
+        id: "mem1",
+        type: "memory",
+        memory: { id: "mem1", content: undefined },
+      },
+      {
+        id: "mem2",
+        type: "memory",
+        memory: { id: "mem2", content: 42n },
+      },
+      {
+        id: "mem3",
+        type: "memory",
+        memory: { id: "mem3", content: circular },
+      },
+    ],
+  }
+  const rendered = renderContextObject(context)
+  assert.strictEqual(rendered.promptSegments[0].content, "")
+  assert.strictEqual(rendered.promptSegments[1].content, "")
+  assert.strictEqual(rendered.promptSegments[2].content, "42")
+  assert.strictEqual(typeof rendered.promptSegments[3].content, "string")
+  assert.isTrue(rendered.promptSegments[3].content.length > 0)
+  assert.strictEqual(normalizePromptSegments(rendered.promptSegments).length, 2)
+})
