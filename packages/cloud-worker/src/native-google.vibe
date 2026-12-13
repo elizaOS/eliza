@@ -10,6 +10,42 @@ const nonce = /^[0-9a-f]{64}$/
 
 export error GoogleCredentialRejected
 
+export function nativeGoogleClaimsProblem(claims: {
+  readonly azp?: unknown
+  readonly exp?: unknown
+  readonly iat?: unknown
+  readonly email?: unknown
+  readonly email_verified?: unknown
+  readonly hd?: unknown
+}): string | undefined {
+  if (claims.azp !== undefined && (typeof claims.azp !== "string" || !googleServerClientId.test(claims.azp))) {
+    return "the authorized presenter is not a Google client"
+  }
+  if (typeof claims.exp !== "number" || !Number.isSafeInteger(claims.exp) || claims.exp < 0 ||
+      !Number.isSafeInteger(claims.exp * 1000) || typeof claims.iat !== "number" ||
+      !Number.isSafeInteger(claims.iat) || claims.iat < 0 || claims.iat > claims.exp) {
+    return "the Google credential lifetime cannot stand"
+  }
+  if (claims.hd !== undefined && (typeof claims.hd !== "string" ||
+      !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i.test(claims.hd))) {
+    return "the Google hosted domain cannot stand"
+  }
+  return undefined
+}
+
+export function nativeGoogleEmail(claims: {
+  readonly email?: unknown
+  readonly email_verified?: unknown
+  readonly hd?: unknown
+}): string | null {
+  const address = typeof claims.email === "string" ? claims.email.trim().toLowerCase() : ""
+  const authoritative = address.endsWith("@gmail.com") || (typeof claims.hd === "string" && claims.hd.length > 0)
+  const [local = "", domain = ""] = address.split("@")
+  const localOk = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(local) && !local.startsWith(".") && !local.endsWith(".") && !local.includes("..")
+  const domainOk = domain.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label)) && domain.includes(".")
+  return claims.email_verified === true && authoritative && address.length <= 254 && localOk && domainOk ? address : null
+}
+
 export interface VerifiedNativeGoogle {
   readonly identity: Identity
   readonly nonce: string
@@ -27,11 +63,8 @@ export effect function verifyNativeGoogle(idToken: string, audience: string, key
   const claims = verified.payload
   if (claims.aud !== audience || typeof claims.sub !== "string" || !subject.test(claims.sub) ||
       typeof claims.nonce !== "string" || !nonce.test(claims.nonce) ||
-      typeof claims.exp !== "number" || !Number.isSafeInteger(claims.exp) || !Number.isSafeInteger(claims.iat)) throw new GoogleCredentialRejected()
-  const address = typeof claims.email === "string" ? claims.email.trim().toLowerCase() : ""
-  const authoritative = address.endsWith("@gmail.com") || (typeof claims.hd === "string" && claims.hd.length > 0)
-  const email = claims.email_verified === true && authoritative && address.length <= 254 &&
-    /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address) ? address : null
+      nativeGoogleClaimsProblem(claims) !== undefined || typeof claims.exp !== "number") throw new GoogleCredentialRejected()
+  const email = nativeGoogleEmail(claims)
   return {
     identity: { provider: "google", subject: claims.sub, email },
     nonce: claims.nonce,

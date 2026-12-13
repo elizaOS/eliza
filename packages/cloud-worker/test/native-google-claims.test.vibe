@@ -1,0 +1,11 @@
+// spec/cloud/nativeClients/registry.md, "Native Google sign-in is refused as google_not_configured when Google is off, and as invalid_client when the registration does not enable it"
+import { assert, it } from "@effect/vitest"
+import { nativeGoogleClaimsProblem, nativeGoogleEmail } from "../src/native-google.vibe"
+
+it("a blank presenter, overflowing expiry or impossible Gmail local part is refused (spec/cloud/nativeClients/registry.md, 'Native Google sign-in is refused as google_not_configured when Google is off, and as invalid_client when the registration does not enable it')", () => {
+    assert.strictEqual(nativeGoogleClaimsProblem({ azp: "123.apps.googleusercontent.com", iat: 100, exp: 200 }), undefined)
+    assert.isTrue(nativeGoogleClaimsProblem({ azp: "", iat: 100, exp: 200 }) !== undefined)
+    assert.isTrue(nativeGoogleClaimsProblem({ iat: 100, exp: 9007199254740991 }) !== undefined)
+    assert.strictEqual(nativeGoogleEmail({ email: "person.name@gmail.com", email_verified: true }), "person.name@gmail.com")
+    assert.strictEqual(nativeGoogleEmail({ email: "a..b@gmail.com", email_verified: true }), null)
+})
