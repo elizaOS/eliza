@@ -104,7 +104,7 @@ interface PendingUtterance {
 
 function unavailable(event: { readonly code?: unknown; readonly data?: unknown }): CloudSpeechUnavailable {
   return new CloudSpeechUnavailable({
-    code: typeof event.code === "string" ? event.code : "cloud-stream",
+    code: typeof event.code === "string" && event.code.trim() !== "" ? event.code : "cloud-stream",
     data: typeof event.data === "object" && event.data !== null ? event.data : undefined,
   })
 }
@@ -119,7 +119,7 @@ function settleAudio(utterances: Map<string, PendingUtterance>, type: "audio-sta
     return
   }
   utterances.delete(utteranceId)
-  if (interrupted !== undefined) pending.reject(new CloudSpeechInterrupted({ code: interrupted }))
+  if (interrupted !== undefined && interrupted.trim() !== "") pending.reject(new CloudSpeechInterrupted({ code: interrupted }))
   else if (pending.started) pending.resolve()
   else pending.reject(new CloudSpeechRefused({ reason: "ended-without-audio" }))
 }
@@ -396,7 +396,7 @@ export function createCloudStreamingSpeech(input: CloudStreamingSpeechOptions, p
         case "level":
           return capture?.onLevel?.(Math.max(0, Math.min(1, event.peak)))
         case "transcript":
-          if (capture && speechActive && speechGeneration === captureGeneration) input.onInterim?.(event.text)
+          if (capture && speechActive && speechGeneration === captureGeneration && event.text.trim() !== "") input.onInterim?.(event.text)
           return
       }
     } catch (error) {
