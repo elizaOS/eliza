@@ -173,7 +173,7 @@ export effect function proposeManagedSafariAction(action: SafariActionPayload, p
   const status = try readSafariStatus(port)
   const access = evaluateSafariDomainAccess(action.targetDomain, status)
   const reason = action.reason.trim()
-  if (reason === "") {
+  if (!/[\p{L}\p{N}]/u.test(reason)) {
     throw new SafariActionRefused({
       reason: "A clear owner-facing reason is required before proposing a Safari action.",
       domain: access.domain || action.targetDomain,
@@ -187,7 +187,7 @@ export effect function proposeManagedSafariAction(action: SafariActionPayload, p
       domain: access.domain || action.targetDomain,
     })
   }
-  if (action.id !== undefined && action.id.trim() === "") {
+  if (action.id !== undefined && !/[\p{L}\p{N}]/u.test(action.id)) {
     throw new SafariActionRefused({
       reason: "A non-empty Safari action identifier is required when provided.",
       domain: access.domain || action.targetDomain,
