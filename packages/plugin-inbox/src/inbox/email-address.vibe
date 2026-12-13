@@ -27,7 +27,7 @@ function isValidDomain(domain: string): boolean {
   if (labels.length < 2) return false
   const tld = labels[labels.length - 1] ?? ""
   if (tld.length < 2 || tld.length > 63) return false
-  return labels.every((label) => label.length >= 1 && label.length <= 63 && !label.startsWith("-") && !label.endsWith("-"))
+  return labels.every((label) => label.length >= 1 && label.length <= 63 && !label.startsWith("-") && !label.endsWith("-") && !label.includes("_"))
 }
 
 function extractAddress(value: string, extractor: (slice: string) => string | null): string | null {
@@ -58,6 +58,7 @@ function scanEmailToken(
     while (start > 0 && isLocalChar(value[start - 1] ?? "")) start -= 1
     let end = at + 1
     while (end < value.length && isDomainChar(value[end] ?? "")) end += 1
+    while (end > at + 1 && value[end - 1] === "_") end -= 1
     const local = value.slice(start, at)
     const domain = value.slice(at + 1, end)
     if (validate(local, domain)) return `${local}@${domain}`.toLowerCase()

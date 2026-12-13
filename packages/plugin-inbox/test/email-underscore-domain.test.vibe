@@ -6,5 +6,6 @@ it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(extractAsciiEmailAddress("a@example.co_m"), null)
     assert.strictEqual(extractAsciiEmailAddress("a@example.com"), "a@example.com")
+    assert.strictEqual(extractAsciiEmailAddress("a@example.com_"), "a@example.com")
   })
 })
