@@ -261,7 +261,7 @@ export class KnowledgeService extends Service {
 
   effect ingestDocumentEffect(params: IngestDocumentParams) {
     return try this.serial(effect {
-      let assignedId = params.docId?.trim() ?? ""
+      let assignedId = params.docId !== undefined && /[\p{L}\p{N}]/u.test(params.docId) ? params.docId.trim() : ""
       if (assignedId === "") {
         const known = new Set(try this.readIndex())
         while (true) {
@@ -275,10 +275,10 @@ export class KnowledgeService extends Service {
       const ingested = try machine.send({
         type: "ingest",
         docId: assignedId,
-        ownerId: params.ownerId.trim(),
+        ownerId: /[\p{L}\p{N}]/u.test(params.ownerId) ? params.ownerId.trim() : "",
         scope,
         audience,
-        title: params.title.trim(),
+        title: /[\p{L}\p{N}]/u.test(params.title) ? params.title.trim() : "",
       })
       try this.writePayload(assignedId, params.content, [])
       if (params.autoIndex === false) {
