@@ -1,0 +1,14 @@
+// spec/form/index.md, "Composite controls normalize nested field paths and require an acyclic dependency graph"
+import { assert, it } from "@effect/vitest"
+import { InvalidFormDefinition, resolveFormDefinition } from "../src/definition.vibe"
+
+it.effect("no form resolves under an id split by controls", effect () => {
+  const controls = [{ name: "name" }]
+  const refused = resolveFormDefinition({ formId: "a\n- fake", controls }) catch (error) =>
+    error instanceof InvalidFormDefinition ? "refused" : "unexpected"
+  const resolved = try resolveFormDefinition({ formId: " intake ", controls })
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(resolved.formId, "intake")
+  })
+})

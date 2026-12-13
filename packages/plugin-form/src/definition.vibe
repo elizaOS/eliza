@@ -150,7 +150,9 @@ function findCycle(nodes: readonly string[], depsByNode: ReadonlyMap<string, rea
 
 export effect function resolveFormDefinition(input: FormDefinitionInput): ResolvedFormDefinition!(InvalidFormDefinition | CyclicFormDependency) {
   const formId = input.formId.trim()
-  if (formId === "") throw new InvalidFormDefinition({ reason: "Form identifier must not be empty." })
+  if (formId === "" || [...formId].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) {
+    throw new InvalidFormDefinition({ reason: "Form identifier must be one readable line." })
+  }
   const ttlMs = input.ttlMs ?? 3_600_000
   if (!Number.isInteger(ttlMs) || ttlMs <= 0) {
     throw new InvalidFormDefinition({ reason: "Form ttlMs must be a positive integer." })
