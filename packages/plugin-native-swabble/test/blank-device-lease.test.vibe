@@ -1,0 +1,13 @@
+// spec/nativeSwabble/index.md, "Story: Listen for a wake phrase only during the current authorized session"
+import { assert, it } from "@effect/vitest"
+import { visibleId, visibleText } from "../src/index.vibe"
+
+it.effect('a blank-rendering wake device or lease id reads as unset (spec/nativeSwabble/index.md, "Story: Listen for a wake phrase only during the current authorized session")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(visibleText("\u200b"), undefined)
+    assert.strictEqual(visibleText("\u1160"), undefined)
+    assert.strictEqual(visibleText("\u0600"), undefined)
+    assert.strictEqual(visibleText(" visible "), "visible")
+    assert.strictEqual(visibleId("device-1\u200b"), "device-1")
+  })
+})

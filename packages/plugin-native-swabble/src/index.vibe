@@ -118,6 +118,27 @@ export function forwardBrowserWakeSpeech(
   return delivered
 }
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+// An identifier is the value looked up, so blank-rendering characters
+// inside it are stripped, not just checked.
+export function visibleId(value: string | undefined): string | undefined {
+  const cleaned = visibleText(value)?.replace(BLANK_RENDERING, "").trim()
+  return cleaned ? cleaned : undefined
+}
+
 export effect function startWakeListening(lease: WakeLease, options: SwabbleStartOptions, port: SwabblePlugin = Swabble) {
   const triggers = options.config.triggers.map((trigger) => trigger.trim()).filter((trigger) => trigger !== "")
   if (triggers.length === 0 || !mayReportWakeObservation(lease, lease.leaseId, "WakePhrase")) {
@@ -141,8 +162,8 @@ export effect function stopWakeListening(lease: WakeLease, port: SwabblePlugin =
 }
 
 export effect function setWakeAudioDevice(lease: WakeLease, deviceId: string, nextLeaseId: string, port: SwabblePlugin = Swabble): WakeLease!(SwabbleLeaseRefused | SwabbleBridgeError) {
-  const trimmedDevice = deviceId.trim()
-  const trimmedNext = nextLeaseId.trim()
+  const trimmedDevice = visibleId(deviceId) ?? ""
+  const trimmedNext = visibleId(nextLeaseId) ?? ""
   if (trimmedDevice === "" || trimmedNext === "" || trimmedNext === lease.leaseId || !mayReportWakeObservation(lease, lease.leaseId, "WakeMicState")) {
     throw new SwabbleLeaseRefused()
   }
@@ -162,7 +183,7 @@ export effect function observeWakeWord(lease: () => WakeLease, forward: EventCal
       const parsed = Schema.decodeUnknownOption(WakeWordPayload)(raw)
       if (retired || Option.isNone(parsed)) return
       const report = parsed.value
-      if (report.wakeWord.trim() === "" || !Number.isFinite(report.postGap) || report.postGap < 0) return
+      if (visibleText(report.wakeWord) === undefined || !Number.isFinite(report.postGap) || report.postGap < 0) return
       if (mayReportWakeObservation(lease(), leaseId, "WakePhrase")) forward({ ...report })
     })), (listener) => effect {
       retired = true
