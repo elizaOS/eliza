@@ -1,0 +1,9 @@
+// spec/agent/models/binding.md, "No text handler is ever served by a model on the device"
+import { assert, it } from "@effect/vitest"
+import { ownKeyEndpoint } from "../src/models/own-key-provider.vibe"
+
+it("a padded base url with a trailing slash joins once and model names are read trimmed (spec/agent/models/binding.md, 'No text handler is ever served by a model on the device')", () => {
+    const endpoint = ownKeyEndpoint({ baseUrl: " https://api.example.com/v1/ ", small: " small ", large: " large " })
+    assert.strictEqual(endpoint.url, "https://api.example.com/v1/chat/completions")
+    assert.deepStrictEqual(endpoint.models, { TextSmall: "small", TextLarge: "large", ImageDescription: "large" })
+})
