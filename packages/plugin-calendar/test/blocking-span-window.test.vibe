@@ -4,6 +4,8 @@ import { blockingSpans } from "../src/plugin/free-time.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof blockingSpans, "function")
+    const event = (startAt: string, endAt: string) => ({ startAt, endAt, isAllDay: false, status: "confirmed", timezone: "UTC", attendees: [], metadata: {} })
+    assert.deepStrictEqual(blockingSpans([event("2026-01-01T10:00:00Z", "2026-01-01T11:00:00Z")] as never, "UTC"), [{ begin: Date.parse("2026-01-01T10:00:00Z"), finish: Date.parse("2026-01-01T11:00:00Z") }])
+    assert.strictEqual(blockingSpans([event("2026-01-01T11:00:00Z", "2026-01-01T10:00:00Z")] as never, "UTC"), undefined)
   })
 })
