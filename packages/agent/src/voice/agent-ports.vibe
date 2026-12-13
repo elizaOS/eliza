@@ -23,6 +23,15 @@ module node {
     action: Schema.optionalKey(Schema.Struct({ kind: Schema.String, validatedCard: Schema.Boolean })),
   }))
 
+  export function voiceReplyOf(body: unknown): { messageId: string; text: string; action?: { kind: string; validatedCard: boolean } } | undefined {
+    const reply = decodeReply(body)
+    if (Option.isNone(reply)) return undefined
+    const messageId = reply.value.messageId.trim()
+    const kind = reply.value.action?.kind.trim()
+    if (messageId === "" || (reply.value.action !== undefined && !kind)) return undefined
+    return { messageId, text: reply.value.text, ...(reply.value.action === undefined ? {} : { action: { kind: kind ?? "", validatedCard: reply.value.action.validatedCard } }) }
+  }
+
   export type VoiceNetworkPorts = Pick<VoiceSessionPorts, "endOfTurn" | "turns" | "heard">
 
   function untilAborted<A>(signal: AbortSignal, work: () => Promise<A>): Promise<A> {
@@ -48,17 +57,21 @@ module node {
 
     const turns: TurnPort = {
       async send(turn, signal) {
-        const path = `/api/conversations/${encodeURIComponent(conversationId)}/messages`
+        const conversation = conversationId.trim()
+        if (conversation === "") throw new VoiceRouteRefused("/api/conversations", 400)
+        const path = `/api/conversations/${encodeURIComponent(conversation)}/messages`
         const answer = accepted(path, await post(path, {
           text: turn.text, channelType: turn.channelType, metadata: turn.metadata, clientMessageId: turn.clientMessageId,
           ...(turn.supersedes === undefined ? {} : { supersedes: turn.supersedes }),
         }, signal))
-        const reply = decodeReply(answer.body)
-        if (Option.isNone(reply)) throw new VoiceRouteRefused(path, answer.status)
-        return reply.value
+        const reply = voiceReplyOf(answer.body)
+        if (reply === undefined) throw new VoiceRouteRefused(path, answer.status)
+        return reply
       },
       async abort(roomId, reason) {
-        const path = `/api/turns/${encodeURIComponent(roomId)}/abort`
+        const room = roomId.trim()
+        if (room === "") throw new VoiceRouteRefused("/api/turns", 400)
+        const path = `/api/turns/${encodeURIComponent(room)}/abort`
         accepted(path, await post(path, { reason }, new AbortController().signal))
       },
     }
@@ -69,4 +82,4 @@ module node {
     return { endOfTurn, turns, heard }
   }
 }
-export { voiceNetworkPorts, VoiceRouteRefused, type JsonAnswer, type JsonRequest, type VoiceNetworkPorts } from node
+export { voiceNetworkPorts, voiceReplyOf, VoiceRouteRefused, type JsonAnswer, type JsonRequest, type VoiceNetworkPorts } from node

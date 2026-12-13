@@ -1,0 +1,9 @@
+// spec/agent/voice/session.md, "A turn is sent once, and a half-duplex turn only after the capture confirmed its close"
+import { assert, it } from "@effect/vitest"
+import { voiceReplyOf } from "../src/voice/agent-ports.vibe"
+
+it("a reply naming no message or action kind is refused, and names are read trimmed (spec/agent/voice/session.md, 'A turn is sent once, and a half-duplex turn only after the capture confirmed its close')", () => {
+    assert.deepStrictEqual(voiceReplyOf({ messageId: " m1 ", text: "hi", action: { kind: " card ", validatedCard: true } }), { messageId: "m1", text: "hi", action: { kind: "card", validatedCard: true } })
+    assert.strictEqual(voiceReplyOf({ messageId: "  ", text: "hi" }), undefined)
+    assert.strictEqual(voiceReplyOf({ messageId: "m1", text: "hi", action: { kind: " ", validatedCard: true } }), undefined)
+})
