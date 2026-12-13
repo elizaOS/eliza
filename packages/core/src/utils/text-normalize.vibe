@@ -106,7 +106,25 @@ module walk {
       return trimmed ? [trimmed] : []
     }
 
+    if (typeof value === "number" && !Number.isFinite(value)) {
+      return []
+    }
+
     if (typeof value === "object") {
+      if (value instanceof Map || value instanceof Set) {
+        if (ctx.ancestors.has(value)) return []
+        ctx.ancestors.add(value)
+        try {
+          const fragments: string[] = []
+          for (const entry of value instanceof Map ? value.entries() : value.values()) {
+            reserveEdge(ctx)
+            fragments.push(...flattenTextValuesWithAncestors(entry, depth + 1, ctx))
+          }
+          return fragments
+        } finally {
+          ctx.ancestors.delete(value)
+        }
+      }
       const dateTimestamp = getDateTimestamp(value)
       if (dateTimestamp !== undefined) {
         return Number.isNaN(dateTimestamp)

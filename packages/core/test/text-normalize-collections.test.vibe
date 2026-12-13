@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { toMultilineTextOrThrow } from "../src/utils/text-normalize.vibe"
+
+it.effect("map and set text survives flattening and a non-finite number names nothing (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(toMultilineTextOrThrow(new Map([["greeting", "hello"]])), "greeting\nhello")
+    assert.strictEqual(toMultilineTextOrThrow(new Set(["hello", "world"])), "hello\nworld")
+    assert.strictEqual(toMultilineTextOrThrow({ count: Number.NaN, label: "ready" }), "label: ready")
+  })
