@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { SchedulingService } from "../src/index.vibe"
+
+it.effect("an escalation delay resolves only as a whole wait", effect () => {
+  const service = new SchedulingService()
+  service.registerEscalationLadder({ id: "urgent", delaysMs: [-5000, 1.5, 60_000], maxSteps: 3 })
+  try Effect.try(() => {
+    assert.isNull(service.resolveEscalationDelayMs("urgent", 0))
+    assert.isNull(service.resolveEscalationDelayMs("urgent", 1))
+    assert.isNull(service.resolveEscalationDelayMs("urgent", 0.5))
+    assert.strictEqual(service.resolveEscalationDelayMs("urgent", 2), 60_000)
+  })
+})
