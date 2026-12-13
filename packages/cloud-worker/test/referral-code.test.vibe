@@ -5,6 +5,7 @@ import { referralCodeProblem } from "../src/identity/accounts.vibe"
 it("a code with spaces or no bound is refused and a plain code stands (spec/cloud/identity/accounts.md, 'Story: Attribute a referral without paying for it')", () => {
     assert.strictEqual(referralCodeProblem(" friend-1 "), undefined)
     assert.isTrue(referralCodeProblem("AB CD") !== undefined)
-    assert.isTrue(referralCodeProblem("x".repeat(65)) !== undefined)
+    assert.isTrue(referralCodeProblem("x".repeat(129)) !== undefined)
+    assert.strictEqual(referralCodeProblem("friend.2026"), undefined)
     assert.isTrue(referralCodeProblem("") !== undefined)
 })

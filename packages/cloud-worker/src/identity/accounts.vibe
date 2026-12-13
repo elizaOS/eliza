@@ -184,7 +184,7 @@ export effect function unlinkIdentity(tx: Tx, userId: string, given: Identity, n
 
 export function referralCodeProblem(given: string): string | undefined {
   const code = given.trim().toUpperCase()
-  return /^[A-Z0-9][A-Z0-9_-]{0,63}$/.test(code) ? undefined : "the referral code is not written as a code"
+  return /^[A-Z0-9][A-Z0-9._-]{0,127}$/.test(code) ? undefined : "the referral code is not written as a code"
 }
 
 effect function applyReferralCode(tx: Tx, userId: string, given: string, now: number): void!AccountFailure {
