@@ -1,9 +1,14 @@
 // spec/github/index.md, "Pull request listing requires an explicit repository or author, and me uses the selected account's login"
 import { assert, it } from "@effect/vitest"
-import { githubChange } from "../src/index.vibe"
+import { githubChange, githubLoginValid } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(typeof githubChange, "function")
+    assert.strictEqual(githubLoginValid("-foo"), false)
+    assert.strictEqual(githubLoginValid("foo-"), false)
+    assert.strictEqual(githubLoginValid("foo--bar"), false)
+    assert.strictEqual(githubLoginValid("good-name"), true)
+    assert.strictEqual(githubLoginValid("a"), true)
   })
 })
