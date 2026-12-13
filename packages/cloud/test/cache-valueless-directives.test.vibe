@@ -1,0 +1,10 @@
+// spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"
+import { assert, it } from "@effect/vitest"
+import { cacheDirectivesOf } from "../src/client/maps.vibe"
+
+it.effect("a valueless directive carrying a value is not that directive (spec/cloud/services/maps.md, 'Story: Answer a maps request once and pay for it once')", () =>
+  effect {
+    assert.deepStrictEqual(cacheDirectivesOf("no-store, max-age=60"), { maxAge: 0, staleWhileRevalidate: 0, mustRevalidate: false })
+    assert.deepStrictEqual(cacheDirectivesOf("no-store=1, max-age=60, must-revalidate=foo"), { maxAge: 60, staleWhileRevalidate: 0, mustRevalidate: false })
+    assert.deepStrictEqual(cacheDirectivesOf("max-age=60, must-revalidate"), { maxAge: 60, staleWhileRevalidate: 0, mustRevalidate: true })
+  })
