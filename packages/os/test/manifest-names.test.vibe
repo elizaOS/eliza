@@ -7,5 +7,7 @@ it("a doubled or trailing separator variant or schema is refused and plain names
     assert.strictEqual(manifestNameProblem("my-brand", "my-brand-update/index-v1"), undefined)
     assert.isTrue(manifestNameProblem("phone..", "eliza-update/v1") !== undefined)
     assert.isTrue(manifestNameProblem("phone-", "eliza-update/v1") !== undefined)
+    assert.isTrue(manifestNameProblem("phone_", "eliza-update/v1") !== undefined)
+    assert.isTrue(manifestNameProblem("a--b", "eliza-update/v1") !== undefined)
     assert.isTrue(manifestNameProblem("stable", "a--update/v1") !== undefined)
 })
