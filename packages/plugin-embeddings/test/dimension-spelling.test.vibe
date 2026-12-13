@@ -8,5 +8,14 @@ it.effect("a positive integer setting is read past its spelling", effect () => {
     assert.strictEqual(getNumericSetting(runtime("+384"), "EMBEDDING_DIMENSIONS", 1), 384)
     assert.strictEqual(getNumericSetting(runtime("384.0"), "EMBEDDING_DIMENSIONS", 1), 384)
     assert.strictEqual(getNumericSetting(runtime(" 384 "), "EMBEDDING_DIMENSIONS", 1), 384)
+    for (const malformed of ["+.0", ".0", "+"]) {
+      let threw = false
+      try {
+        getNumericSetting(runtime(malformed), "EMBEDDING_DIMENSIONS", 1)
+      } catch {
+        threw = true
+      }
+      assert.isTrue(threw)
+    }
   })
 })

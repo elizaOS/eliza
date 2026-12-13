@@ -34,10 +34,11 @@ export effect function readPositiveIntegerSetting(
   defaultValue: number,
 ): number!EmbeddingProviderFailed {
   const value = getSetting(runtime, key)
-  const trimmed = value?.trim().replace(/^\+/u, "").replace(/\.0+$/u, "")
-  if (trimmed === undefined || trimmed === "") {
+  const spelled = value?.trim()
+  if (spelled === undefined || spelled === "") {
     return defaultValue
   }
+  const trimmed = spelled.replace(/^\+/u, "").replace(/\.0+$/u, "")
   if (!DECIMAL_INTEGER_PATTERN.test(trimmed)) {
     throw providerFailure({ reason: `Setting '${key}' must be a valid integer, got: ${value}` })
   }
