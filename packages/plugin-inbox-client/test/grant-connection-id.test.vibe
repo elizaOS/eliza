@@ -1,0 +1,10 @@
+// spec/inbox/grants.md, "Story: Connect Gmail with the least access that works"
+import { assert, it } from "@effect/vitest"
+import { gmailReadable } from "../src/mailbox/grants.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.isFalse(gmailReadable({ connected: true, connectionId: "\u200b", grantedCapabilities: [] } as never))
+    assert.isFalse(gmailReadable(null))
+  })
+})

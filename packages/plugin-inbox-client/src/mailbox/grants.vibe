@@ -55,7 +55,7 @@ function named(capabilities: readonly GmailCapability[]): string[] {
 function grantOf(account: GmailAccount | null | undefined) {
   return {
     connected: account?.connected === true,
-    hasConnection: typeof account?.connectionId === "string" && account.connectionId !== "",
+    hasConnection: typeof account?.connectionId === "string" && account.connectionId.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() !== "",
     held: held(account?.grantedCapabilities ?? []),
   }
 }
