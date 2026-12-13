@@ -303,6 +303,7 @@ function callLineArguments(written: string): Fields | undefined {
   while (rest.trim() !== "") {
     const pair = callLineValue.exec(rest)
     if (pair === null) return undefined
+    if (Object.hasOwn(args, pair[1] ?? "")) return undefined
     try {
       args[pair[1] ?? ""] = JSON.parse(pair[2] ?? "null")
     } catch {
