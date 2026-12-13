@@ -71,9 +71,10 @@ export effect function saveReviewedEdit(
   device: PhotosClient = photosClient(),
 ): EditReceipt!(MediaSelectionRefused | Cause.UnknownError) {
   const operation: MediaOperation = input.replaceOriginal === true ? "ReplaceOriginal" : "SaveEditCopy"
+  const sessionId = input.edit.sessionId.trim() as typeof input.edit.sessionId
   const access = try tryPromise(() => device.libraryAccess())
-  try requireMediaFence(input.reviewed, input.observed, operation, libraryPermits(access), input.ownerReviewed === true)
-  return try tryPromise(() => device.saveEdit({ ...input.edit, replace: input.replaceOriginal === true }))
+  try requireMediaFence(input.reviewed, input.observed, operation, sessionId !== "" && libraryPermits(access), input.ownerReviewed === true)
+  return try tryPromise(() => device.saveEdit({ ...input.edit, sessionId, replace: input.replaceOriginal === true }))
 }
 
 export effect function trashReviewedMedia(
