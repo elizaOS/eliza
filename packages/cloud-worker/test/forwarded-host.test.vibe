@@ -6,6 +6,8 @@ it("a cased host reads as its origin and a host carrying a path names none (spec
     const at = (host: string) => forwardedOrigin({ request: { headers: { "x-forwarded-host": host } } } as never)
     assert.strictEqual(at("EXAMPLE.com, proxy.example"), "https://example.com")
     assert.strictEqual(at("example.com:8443"), "https://example.com:8443")
+    assert.strictEqual(at("example.com:65535"), "https://example.com:65535")
+    assert.strictEqual(at("example.com:99999"), "")
     assert.strictEqual(at("evil.com/path"), "")
     assert.strictEqual(at("user@example.com"), "")
     assert.strictEqual(at(""), "")
