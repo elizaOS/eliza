@@ -1,0 +1,9 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { extractSessionContext } from "../src/runtime/session-provider.vibe"
+
+it.effect("a blank metadata session id does not hide the entry session (spec/core/execution.md, 'Story: Settle an action before publishing its callback')", () =>
+  effect {
+    const found = extractSessionContext({ metadata: { sessionId: "  ", session: { sessionId: "sess-1" } } } as never)
+    assert.strictEqual(found?.sessionId, "sess-1")
+  })
