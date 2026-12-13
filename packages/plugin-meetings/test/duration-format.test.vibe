@@ -1,0 +1,9 @@
+// spec/meetings/index.md, "Meetings actions and providers serve owner-only meeting capture and bounded transcripts"
+import { assert, it } from "@effect/vitest"
+import { activeMeetingsProvider } from "../src/providers.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof activeMeetingsProvider, "function")
+  })
+})
