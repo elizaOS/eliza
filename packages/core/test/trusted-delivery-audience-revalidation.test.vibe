@@ -1,0 +1,516 @@
+// spec/core/trustedAudience.md, "Story: Renew audience evidence only for the same active turn"; spec/core/trustedAudience.md, "Renewal rechecks lease identity and audience after the authority await"
+import { assert, it } from "@effect/vitest"
+import { vi } from "vitest"
+import {
+  attestAuthenticatedApiDeliveryAudience,
+  attestDeliveryAudienceFromCanonicalRoom,
+  authorizeOwnerExclusiveDisclosure,
+  beginTrustedDeliveryAudienceTurn,
+  ChannelType,
+  ownerExclusiveDisclosureWasUsed,
+  ownerExclusiveSuppressionNote,
+  registerRuntimeManagedInternalActor,
+  renewTrustedDeliveryAudience,
+  revalidateOwnerExclusiveDisclosure,
+  searchCanonicalConversationMemories,
+  stringToUuid,
+  type IAgentRuntime,
+  type Memory,
+  type TrustedApiPrincipal,
+  type UUID,
+} from "../src/index.vibe"
+import { host, kernel } from "./support/kernel.vibe"
+
+const AGENT_ID = "00000000-0000-4000-8000-000000000101" as UUID
+const OWNER_ID = "00000000-0000-4000-8000-000000000102" as UUID
+const OUTSIDER_ID = "00000000-0000-4000-8000-000000000103" as UUID
+const INTERNAL_ACTOR_ID = "00000000-0000-4000-8000-000000000104" as UUID
+const ROOM_ID = "00000000-0000-4000-8000-000000000201" as UUID
+const GROUP_ROOM_ID = "00000000-0000-4000-8000-000000000202" as UUID
+
+interface StubRuntimeOptions {
+  agentId?: UUID
+  ownerId?: UUID
+  roomType?: ChannelType
+  participants?: UUID[]
+  onGetParticipants?: (roomId: UUID) => Promise<UUID[]> | UUID[]
+  reportedErrors?: Array<{ source: string; error: unknown }>
+}
+
+function makeRuntime(options: StubRuntimeOptions = {}): IAgentRuntime {
+  const agentId = options.agentId ?? AGENT_ID
+  const ownerId = options.ownerId ?? OWNER_ID
+  const roomType = options.roomType ?? ChannelType.DM
+  const participants = options.participants ?? [ownerId, agentId]
+  const reportedErrors = options.reportedErrors ?? []
+
+  return {
+    agentId,
+    getSetting: (key: string) =>
+      key === "ELIZA_ADMIN_ENTITY_ID" ? ownerId : undefined,
+    getRoom: async (roomId: UUID) => ({
+      id: roomId,
+      type: roomId === GROUP_ROOM_ID ? ChannelType.GROUP : roomType,
+    }),
+    getParticipantsForRoom: async (roomId: UUID) =>
+      options.onGetParticipants
+        ? await options.onGetParticipants(roomId)
+        : participants,
+    reportError: (source: string, error: unknown) => {
+      reportedErrors.push({ source, error })
+    },
+  } as unknown as IAgentRuntime
+}
+
+function makeMessage(overrides: Partial<Memory> = {}): Memory {
+  return {
+    id: stringToUuid("trusted-audience-revalidation-msg"),
+    agentId: AGENT_ID,
+    entityId: OWNER_ID,
+    roomId: ROOM_ID,
+    createdAt: 1_700_000_000_000,
+    content: { text: "Check owner-private balance", source: "api" },
+    ...overrides,
+  }
+}
+
+it.live('revalidateOwnerExclusiveDisclosure and authorizeOwnerExclusiveDisclosure re-verify live authenticated_owner_api principals before TTL expiry (spec/core/trustedAudience.md, "Story: Renew audience evidence only for the same active turn")', () =>
+  host(async () => {
+    const now = 1_700_000_000_000
+    const reportedErrors: Array<{ source: string; error: unknown }> = []
+    const runtime = makeRuntime({ reportedErrors })
+
+    let livePrincipal: TrustedApiPrincipal | null = {
+      kind: "owner_session",
+      principalId: "session-owner-1",
+    }
+    let failLookup = false
+    const revalidatePrincipal = async (): Promise<TrustedApiPrincipal | null> => {
+      if (failLookup) {
+        throw new Error("auth provider unreachable")
+      }
+      return livePrincipal
+    }
+
+    const activeMsg = makeMessage({ id: stringToUuid("api-active") })
+    await attestAuthenticatedApiDeliveryAudience(
+      runtime,
+      activeMsg,
+      { kind: "owner_session", principalId: "session-owner-1" },
+      { nowMs: now, ttlMs: 300_000, revalidatePrincipal },
+    )
+    const activeDecision = await revalidateOwnerExclusiveDisclosure(
+      runtime,
+      activeMsg,
+      now + 1_000,
+    )
+    assert.strictEqual(activeDecision.allowed, true)
+
+    // Revoke session while TTL is still unexpired (now + 2_000 << now + 300_000)
+    livePrincipal = null
+    const revokedMsg = makeMessage({ id: stringToUuid("api-revoked") })
+    await attestAuthenticatedApiDeliveryAudience(
+      runtime,
+      revokedMsg,
+      { kind: "owner_session", principalId: "session-owner-1" },
+      { nowMs: now, ttlMs: 300_000, revalidatePrincipal },
+    )
+    const revokedDecision = await revalidateOwnerExclusiveDisclosure(
+      runtime,
+      revokedMsg,
+      now + 2_000,
+    )
+    assert.strictEqual(revokedDecision.allowed, false)
+    if (!revokedDecision.allowed) {
+      assert.strictEqual(revokedDecision.reason, "audience_changed")
+    }
+
+    // Downgrade session to non-owner service_gateway while TTL is unexpired
+    livePrincipal = { kind: "service_gateway", principalId: "gw-1" }
+    const downgradedDecision = await revalidateOwnerExclusiveDisclosure(
+      runtime,
+      revokedMsg,
+      now + 3_000,
+    )
+    assert.strictEqual(downgradedDecision.allowed, false)
+    if (!downgradedDecision.allowed) {
+      assert.strictEqual(downgradedDecision.reason, "audience_changed")
+    }
+
+    // Blank principalId must fail closed both on initial attestation and on revalidation
+    const blankPrincipalMsg = makeMessage({ id: stringToUuid("api-blank-principal") })
+    const blankAttested = await attestAuthenticatedApiDeliveryAudience(
+      runtime,
+      blankPrincipalMsg,
+      { kind: "owner_api_token", principalId: "   " },
+      { nowMs: now, ttlMs: 300_000 },
+    )
+    assert.strictEqual(blankAttested.kind, "api_external")
+    assert.strictEqual(blankAttested.provenance, "service_gateway")
+
+    livePrincipal = { kind: "owner_api_token", principalId: "   " }
+    const blankRevalidated = await revalidateOwnerExclusiveDisclosure(
+      runtime,
+      revokedMsg,
+      now + 4_000,
+    )
+    assert.strictEqual(blankRevalidated.allowed, false)
+    if (!blankRevalidated.allowed) {
+      assert.strictEqual(blankRevalidated.reason, "audience_changed")
+    }
+
+    // Revalidator outage while unexpired must fail closed as audience_lookup_failed and report error
+    failLookup = true
+    const errorCountBefore = reportedErrors.length
+    const outageDecision = await revalidateOwnerExclusiveDisclosure(
+      runtime,
+      revokedMsg,
+      now + 5_000,
+    )
+    assert.strictEqual(outageDecision.allowed, false)
+    if (!outageDecision.allowed) {
+      assert.strictEqual(outageDecision.reason, "audience_lookup_failed")
+    }
+    assert.isAbove(reportedErrors.length, errorCountBefore)
+
+    // authorizeOwnerExclusiveDisclosure must NOT mark sensitiveUsed and must record suppression when revoked
+    failLookup = false
+    livePrincipal = null
+    const authzMsg = makeMessage({ id: stringToUuid("api-authz-revoked") })
+    await attestAuthenticatedApiDeliveryAudience(
+      runtime,
+      authzMsg,
+      { kind: "owner_api_token", principalId: "token-1" },
+      { ttlMs: 300_000, revalidatePrincipal },
+    )
+    const authzDecision = await authorizeOwnerExclusiveDisclosure(runtime, authzMsg)
+    assert.strictEqual(authzDecision.allowed, false)
+    assert.strictEqual(ownerExclusiveDisclosureWasUsed(authzMsg), false)
+    assert.include(ownerExclusiveSuppressionNote(authzMsg) ?? "", "audience_changed")
+
+    // Control: unexpired authenticated_owner_api without revalidatePrincipal remains allowed
+    const noRevalidatorMsg = makeMessage({ id: stringToUuid("api-no-revalidator") })
+    await attestAuthenticatedApiDeliveryAudience(
+      runtime,
+      noRevalidatorMsg,
+      { kind: "owner_api_token", principalId: "token-2" },
+      { nowMs: now, ttlMs: 300_000 },
+    )
+    const noRevalidatorDecision = await revalidateOwnerExclusiveDisclosure(
+      runtime,
+      noRevalidatorMsg,
+      now + 1_000,
+    )
+    assert.strictEqual(noRevalidatorDecision.allowed, true)
+  }),
+)
+
+it.live('revalidateOwnerExclusiveDisclosure rejects post-await re-attestation, runtime rebinding, message mutation, internal-actor disposal, and live expiry while allowing concurrent valid renewal (spec/core/trustedAudience.md, "Renewal rechecks lease identity and audience after the authority await")', () =>
+  host(async () => {
+    const now = 1_700_000_000_000
+
+    // 1. Mid-await re-attestation to a GROUP room must deny instead of returning stale allowed
+    let reattestToGroup: (() => Promise<void>) | undefined
+    const groupRaceRuntime = makeRuntime({
+      onGetParticipants: async (roomId) => {
+        if (reattestToGroup) {
+          const hook = reattestToGroup
+          reattestToGroup = undefined
+          await hook()
+        }
+        return roomId === GROUP_ROOM_ID
+          ? [OWNER_ID, AGENT_ID, OUTSIDER_ID]
+          : [OWNER_ID, AGENT_ID]
+      },
+    })
+    const groupRaceMsg = makeMessage({ id: stringToUuid("race-group") })
+    await attestDeliveryAudienceFromCanonicalRoom(groupRaceRuntime, groupRaceMsg, {
+      nowMs: now,
+      ttlMs: 300_000,
+    })
+    reattestToGroup = async () => {
+      const groupView = { ...groupRaceMsg, roomId: GROUP_ROOM_ID }
+      await attestDeliveryAudienceFromCanonicalRoom(groupRaceRuntime, groupView, {
+        nowMs: now + 100,
+        ttlMs: 300_000,
+      })
+    }
+    const groupRaceDecision = await revalidateOwnerExclusiveDisclosure(
+      groupRaceRuntime,
+      groupRaceMsg,
+      now + 200,
+    )
+    assert.strictEqual(groupRaceDecision.allowed, false)
+    if (!groupRaceDecision.allowed) {
+      assert.strictEqual(groupRaceDecision.reason, "audience_changed")
+    }
+
+    // 2. Mid-await re-attestation to a different runtime must deny with runtime_mismatch
+    let rebindRuntimeHook: (() => Promise<void>) | undefined
+    const runtimeA = makeRuntime({
+      onGetParticipants: async () => {
+        if (rebindRuntimeHook) {
+          const hook = rebindRuntimeHook
+          rebindRuntimeHook = undefined
+          await hook()
+        }
+        return [OWNER_ID, AGENT_ID]
+      },
+    })
+    const runtimeB = makeRuntime()
+    const runtimeRaceMsg = makeMessage({ id: stringToUuid("race-runtime") })
+    await attestDeliveryAudienceFromCanonicalRoom(runtimeA, runtimeRaceMsg, {
+      nowMs: now,
+      ttlMs: 300_000,
+    })
+    rebindRuntimeHook = async () => {
+      await attestDeliveryAudienceFromCanonicalRoom(runtimeB, runtimeRaceMsg, {
+        nowMs: now + 100,
+        ttlMs: 300_000,
+      })
+    }
+    const runtimeRaceDecision = await revalidateOwnerExclusiveDisclosure(
+      runtimeA,
+      runtimeRaceMsg,
+      now + 200,
+    )
+    assert.strictEqual(runtimeRaceDecision.allowed, false)
+    if (!runtimeRaceDecision.allowed) {
+      assert.strictEqual(runtimeRaceDecision.reason, "runtime_mismatch")
+    }
+
+    // 3. Mid-await mutation of message.entityId must deny with actor_mismatch
+    let mutateActorHook: (() => void) | undefined
+    const actorRaceRuntime = makeRuntime({
+      onGetParticipants: async () => {
+        if (mutateActorHook) {
+          const hook = mutateActorHook
+          mutateActorHook = undefined
+          hook()
+        }
+        return [OWNER_ID, AGENT_ID]
+      },
+    })
+    const actorRaceMsg = makeMessage({ id: stringToUuid("race-actor") })
+    await attestDeliveryAudienceFromCanonicalRoom(actorRaceRuntime, actorRaceMsg, {
+      nowMs: now,
+      ttlMs: 300_000,
+    })
+    mutateActorHook = () => {
+      actorRaceMsg.entityId = OUTSIDER_ID
+    }
+    const actorRaceDecision = await revalidateOwnerExclusiveDisclosure(
+      actorRaceRuntime,
+      actorRaceMsg,
+      now + 200,
+    )
+    assert.strictEqual(actorRaceDecision.allowed, false)
+    if (!actorRaceDecision.allowed) {
+      assert.strictEqual(actorRaceDecision.reason, "actor_mismatch")
+    }
+
+    // 4. Mid-await internal-actor disposer on internal_agent turn must deny with destination_not_private
+    let disposeInternalHook: (() => void) | undefined
+    const internalRuntime = makeRuntime({
+      roomType: ChannelType.AUTONOMOUS,
+      participants: [INTERNAL_ACTOR_ID, AGENT_ID],
+      onGetParticipants: async () => {
+        if (disposeInternalHook) {
+          const hook = disposeInternalHook
+          disposeInternalHook = undefined
+          hook()
+        }
+        return [INTERNAL_ACTOR_ID, AGENT_ID]
+      },
+    })
+    const releaseInternal = registerRuntimeManagedInternalActor(
+      internalRuntime,
+      INTERNAL_ACTOR_ID,
+    )
+    const internalMsg = makeMessage({
+      id: stringToUuid("race-internal"),
+      entityId: INTERNAL_ACTOR_ID,
+    })
+    await attestDeliveryAudienceFromCanonicalRoom(internalRuntime, internalMsg, {
+      nowMs: now,
+      ttlMs: 300_000,
+    })
+    disposeInternalHook = releaseInternal
+    const internalDecision = await revalidateOwnerExclusiveDisclosure(
+      internalRuntime,
+      internalMsg,
+      now + 200,
+    )
+    assert.strictEqual(internalDecision.allowed, false)
+    if (!internalDecision.allowed) {
+      assert.strictEqual(internalDecision.reason, "destination_not_private")
+    }
+
+    // 5. Mid-await wall-clock expiration (nowMs omitted) must fail closed with expired_attestation
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      vi.setSystemTime(now)
+      let expireDuringAwait = false
+      const expiryRuntime = makeRuntime({
+        onGetParticipants: async () => {
+          if (expireDuringAwait) {
+            expireDuringAwait = false
+            vi.setSystemTime(now + 10_000)
+          }
+          return [OWNER_ID, AGENT_ID]
+        },
+      })
+      const expiryMsg = makeMessage({ id: stringToUuid("race-expiry") })
+      await attestDeliveryAudienceFromCanonicalRoom(expiryRuntime, expiryMsg, {
+        nowMs: now,
+        ttlMs: 5_000,
+      })
+      expireDuringAwait = true
+      const expiryDecision = await revalidateOwnerExclusiveDisclosure(
+        expiryRuntime,
+        expiryMsg,
+      )
+      assert.strictEqual(expiryDecision.allowed, false)
+      if (!expiryDecision.allowed) {
+        assert.strictEqual(expiryDecision.reason, "expired_attestation")
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+
+    // 6. Control: concurrent valid renewal for the same runtime & authority remains allowed
+    let renewHook: (() => Promise<void>) | undefined
+    const renewRuntime = makeRuntime({
+      onGetParticipants: async () => {
+        if (renewHook) {
+          const hook = renewHook
+          renewHook = undefined
+          await hook()
+        }
+        return [OWNER_ID, AGENT_ID]
+      },
+    })
+    const renewMsg = makeMessage({ id: stringToUuid("race-valid-renew") })
+    const initialAttested = await attestDeliveryAudienceFromCanonicalRoom(
+      renewRuntime,
+      renewMsg,
+      { nowMs: now, ttlMs: 5_000 },
+    )
+    const endTurn = beginTrustedDeliveryAudienceTurn(renewRuntime, renewMsg, {
+      nowMs: now,
+    })
+    try {
+      renewHook = async () => {
+        const renewed = await renewTrustedDeliveryAudience(
+          renewRuntime,
+          renewMsg,
+          now + 6_000,
+        )
+        assert.strictEqual(renewed.renewed, true)
+      }
+      const renewedDecision = await revalidateOwnerExclusiveDisclosure(
+        renewRuntime,
+        renewMsg,
+        now + 2_000,
+      )
+      assert.strictEqual(renewedDecision.allowed, true)
+      if (renewedDecision.allowed) {
+        assert.notStrictEqual(
+          renewedDecision.audience.attestationId,
+          initialAttested.attestationId,
+        )
+      }
+    } finally {
+      endTurn()
+    }
+  }),
+)
+
+it.live('searchCanonicalConversationMemories fails closed when an unexpired authenticated_owner_api principal is revoked (spec/core/trustedAudience.md, "Story: Renew audience evidence only for the same active turn")', () =>
+  scoped(effect {
+    const runtime = try kernel({
+      settings: { ELIZA_ADMIN_ENTITY_ID: OWNER_ID },
+    })
+    try host(async () => {
+      await runtime.adapter.ensureEmbeddingDimension(3)
+      const agentId = runtime.agentId
+      const start = Date.now()
+      const worldId = stringToUuid("api-recall-world")
+      const apiRoomId = stringToUuid("api-recall-room")
+      const otherRoomId = stringToUuid("api-recall-other-room")
+      const secretMemoryId = stringToUuid("api-recall-secret")
+
+      await runtime.createWorld({ id: worldId, agentId })
+      await runtime.createRoom({ id: apiRoomId, worldId, source: "api", type: ChannelType.API })
+      await runtime.createRoom({ id: otherRoomId, worldId, source: "discord", type: ChannelType.DM })
+      await runtime.createEntity({ id: OWNER_ID, agentId, names: ["owner"] })
+      await runtime.addParticipant(OWNER_ID, apiRoomId)
+      await runtime.addParticipant(agentId, apiRoomId)
+      await runtime.addParticipant(OWNER_ID, otherRoomId)
+      await runtime.addParticipant(agentId, otherRoomId)
+
+      await runtime.createMemory(
+        {
+          id: secretMemoryId,
+          agentId,
+          roomId: otherRoomId,
+          worldId,
+          entityId: OWNER_ID,
+          createdAt: start,
+          content: { text: "Owner private launch code.", source: "discord" },
+          metadata: {
+            type: "message",
+            provider: "discord",
+            accountId: "owner-discord-account",
+            scope: "owner-private",
+            scopedEntityId: OWNER_ID,
+            messageIdFull: "msg-secret-1",
+            discord: { userId: "owner-discord-user" },
+          } as Memory["metadata"],
+          embedding: [1, 0, 0],
+        },
+        "messages",
+      )
+
+      let principal: TrustedApiPrincipal | null = {
+        kind: "owner_session",
+        principalId: "owner-session-live",
+      }
+      const delivery: Memory = {
+        id: stringToUuid("api-recall-delivery"),
+        agentId,
+        roomId: apiRoomId,
+        entityId: OWNER_ID,
+        createdAt: start,
+        content: { text: "Recall my private launch code.", source: "api" },
+      }
+      await attestAuthenticatedApiDeliveryAudience(
+        runtime,
+        delivery,
+        { kind: "owner_session", principalId: "owner-session-live" },
+        { ttlMs: 300_000, revalidatePrincipal: async () => principal },
+      )
+
+      const allowedRecall = await searchCanonicalConversationMemories({
+        runtime,
+        deliveryMessage: delivery,
+        embedding: [1, 0, 0],
+      })
+      assert.strictEqual(allowedRecall.availability, "complete")
+      assert.deepStrictEqual(
+        allowedRecall.items.map(({ memory }) => memory.id),
+        [secretMemoryId],
+      )
+
+      // Revoke the API session while the 5-minute TTL is still unexpired
+      principal = null
+      const revokedRecall = await searchCanonicalConversationMemories({
+        runtime,
+        deliveryMessage: delivery,
+        embedding: [1, 0, 0],
+      })
+      assert.strictEqual(revokedRecall.availability, "unavailable")
+      assert.deepStrictEqual(revokedRecall.items, [])
+    })
+  }),
+)

@@ -428,6 +428,18 @@ export const attestAuthenticatedApiDeliveryAudiencePromise = promised(
   failingAs(TypeError, attestAuthenticatedApiDeliveryAudience, ElizaError),
 )
 
+function isOwnerApiPrincipal(
+  principal: TrustedApiPrincipal | null | undefined,
+): boolean {
+  return (
+    principal !== null
+    && principal !== undefined
+    && (principal.kind === "owner_session" || principal.kind === "owner_api_token")
+    && typeof principal.principalId === "string"
+    && principal.principalId.trim().length > 0
+  )
+}
+
 effect function deriveApiAudience(
   runtime: IAgentRuntime,
   message: Memory,
@@ -439,7 +451,7 @@ effect function deriveApiAudience(
     resolveCanonicalOwnerIdForMessage(runtime, message),
     foreign(() => runtime.getParticipantsForRoom(message.roomId)),
   ]
-  const ownerPrincipal = principal.kind === "owner_session" || principal.kind === "owner_api_token"
+  const ownerPrincipal = isOwnerApiPrincipal(principal)
   const ownerPrivateCandidate = ownerPrincipal
     && canonicalOwnerEntityId !== null
     && message.entityId === canonicalOwnerEntityId
@@ -758,11 +770,12 @@ export function evaluateOwnerExclusiveDisclosure(
 export effect function revalidateOwnerExclusiveDisclosure(
   runtime: IAgentRuntime,
   message: Memory,
-  nowMs = Date.now(),
+  nowMs?: number,
 ): OwnerExclusiveDisclosureDecision!! {
+  const checkNowMs = nowMs ?? Date.now()
   const record = getAudienceRecord(message)
   if (!record) {
-    return decisionFromAudience(message, undefined, nowMs)
+    return decisionFromAudience(message, undefined, checkNowMs)
   }
   if (record.runtime !== runtime) {
     return {
@@ -774,19 +787,22 @@ export effect function revalidateOwnerExclusiveDisclosure(
   let initial = decisionFromAudience(
     message,
     record.audience,
-    nowMs,
+    checkNowMs,
     isRuntimeManagedInternalActor(runtime, message.entityId),
   )
   if (!initial.allowed && initial.reason === "expired_attestation") {
-    const renewal = try renewTrustedDeliveryAudience(runtime, message, nowMs)
+    const renewal = try renewTrustedDeliveryAudience(runtime, message, checkNowMs)
     if (renewal.renewed) {
       initial = decisionFromAudience(
         message,
         renewal.audience,
-        nowMs,
+        checkNowMs,
         isRuntimeManagedInternalActor(runtime, message.entityId),
       )
-    } else if (renewal.reason === "audience_changed") {
+    } else if (
+      renewal.reason === "audience_changed"
+      || renewal.reason === "principal_revoked"
+    ) {
       return {
         allowed: false,
         reason: "audience_changed",
@@ -802,10 +818,32 @@ export effect function revalidateOwnerExclusiveDisclosure(
   }
   if (!initial.allowed) return initial
   const allowed = initial
+  const activeRecord = getAudienceRecord(message)
+  if (!activeRecord) {
+    return {
+      allowed: false,
+      reason: "missing_attestation",
+    }
+  }
+  if (activeRecord.runtime !== runtime) {
+    return {
+      allowed: false,
+      reason: "runtime_mismatch",
+      audience: activeRecord.audience,
+    }
+  }
+  if (!sameAudienceAuthority(allowed.audience, activeRecord.audience)) {
+    return {
+      allowed: false,
+      reason: "audience_changed",
+      audience: activeRecord.audience,
+    }
+  }
+  const revalidateApiPrincipal = activeRecord.revalidateApiPrincipal
 
   return (effect {
     const [rawParticipants, canonicalOwnerEntityId] = try.all [
-      foreign(() => runtime.getParticipantsForRoom(message.roomId)),
+      foreign(() => runtime.getParticipantsForRoom(allowed.audience.roomId)),
       resolveCanonicalOwnerIdForMessage(runtime, message),
     ]
 
@@ -815,11 +853,18 @@ export effect function revalidateOwnerExclusiveDisclosure(
       allowed.basis === OWNER_PRIVATE_DESTINATION_DISCLOSURE_BASIS,
     )
     const room = allowed.audience.provenance === "canonical_room"
-      ? try foreign(() => runtime.getRoom(message.roomId))
+      ? try foreign(() => runtime.getRoom(allowed.audience.roomId))
+      : undefined
+    const apiPrincipal = allowed.audience.provenance === "authenticated_owner_api"
+        && revalidateApiPrincipal
+      ? try foreign(() => revalidateApiPrincipal())
       : undefined
     if (
       (allowed.audience.provenance === "canonical_room"
         && classifyCanonicalRoom(room?.type) !== allowed.audience.kind)
+      || (allowed.audience.provenance === "authenticated_owner_api"
+        && revalidateApiPrincipal !== undefined
+        && !isOwnerApiPrincipal(apiPrincipal))
       || canonicalOwnerEntityId !== allowed.audience.canonicalOwnerEntityId
       || !sameParticipants(participants, allowed.audience.participantEntityIds)
     ) {
@@ -829,7 +874,37 @@ export effect function revalidateOwnerExclusiveDisclosure(
         audience: allowed.audience,
       } satisfies OwnerExclusiveDisclosureDecision
     }
-    return allowed
+    const latestRecord = getAudienceRecord(message)
+    if (!latestRecord) {
+      return {
+        allowed: false,
+        reason: "missing_attestation",
+      } satisfies OwnerExclusiveDisclosureDecision
+    }
+    if (latestRecord.runtime !== runtime) {
+      return {
+        allowed: false,
+        reason: "runtime_mismatch",
+        audience: latestRecord.audience,
+      } satisfies OwnerExclusiveDisclosureDecision
+    }
+    if (
+      !sameAudienceAuthority(allowed.audience, latestRecord.audience)
+      || latestRecord.revalidateApiPrincipal !== revalidateApiPrincipal
+    ) {
+      return {
+        allowed: false,
+        reason: "audience_changed",
+        audience: latestRecord.audience,
+      } satisfies OwnerExclusiveDisclosureDecision
+    }
+    const postCheckNowMs = nowMs ?? Date.now()
+    return decisionFromAudience(
+      message,
+      latestRecord.audience,
+      postCheckNowMs,
+      isRuntimeManagedInternalActor(runtime, message.entityId),
+    )
   }) catch (failure): OwnerExclusiveDisclosureDecision => {
     runtime.reportError(
       "TrustedDeliveryAudience.revalidate",
