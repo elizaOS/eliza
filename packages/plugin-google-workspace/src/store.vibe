@@ -83,6 +83,15 @@ const URI_TO_SCOPES: Readonly<Record<string, readonly GoogleScope[]>> = {
   "https://www.googleapis.com/auth/contacts": ["ContactsRead"],
 }
 
+export function endpointOverrideOf(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const parsed = URL.parse(value.trim())
+  if (parsed === null || parsed.username !== "" || parsed.password !== "" || parsed.search !== "" || parsed.hash !== "") return undefined
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname)
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && loopback)) return undefined
+  return parsed.href.replace(/\/+$/u, "")
+}
+
 export function formatGoogleScopes(scopes: readonly GoogleScope[]): string {
   return [...new Set(scopes.map((scope) => SCOPE_TO_URI[scope]))].join(" ")
 }
@@ -180,12 +189,8 @@ export class GoogleWorkspaceService extends Service {
   setEndpoints(overrides: Partial<GoogleApiEndpoints>): void {
     const accepted: Partial<GoogleApiEndpoints> = {}
     for (const [key, value] of Object.entries(overrides)) {
-      if (typeof value !== "string") continue
-      const parsed = URL.parse(value.trim())
-      if (parsed === null || parsed.username !== "" || parsed.password !== "") continue
-      const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname)
-      if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && loopback)) continue
-      accepted[key as keyof GoogleApiEndpoints] = parsed.href.replace(/\/+$/u, "")
+      const endpoint = endpointOverrideOf(value)
+      if (endpoint !== undefined) accepted[key as keyof GoogleApiEndpoints] = endpoint
     }
     this.endpoints = { ...this.endpoints, ...accepted }
   }

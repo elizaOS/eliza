@@ -1,9 +1,15 @@
 // spec/googleWorkspace/index.md, "The Google Workspace service, action and provider serve only the authenticated owner's connected accounts"
 import { assert, it } from "@effect/vitest"
-import { GoogleWorkspaceService } from "../src/store.vibe"
+import { endpointOverrideOf, GoogleWorkspaceService } from "../src/store.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(typeof GoogleWorkspaceService, "function")
+    assert.strictEqual(endpointOverrideOf("https://www.googleapis.com/?x=1"), undefined)
+    assert.strictEqual(endpointOverrideOf("https://www.googleapis.com/#frag"), undefined)
+    assert.strictEqual(endpointOverrideOf("not a url"), undefined)
+    assert.strictEqual(endpointOverrideOf("https://user:pass@www.googleapis.com"), undefined)
+    assert.strictEqual(endpointOverrideOf("http://www.googleapis.com"), undefined)
+    assert.strictEqual(endpointOverrideOf("https://www.googleapis.com/calendar/v3/"), "https://www.googleapis.com/calendar/v3")
   })
 })
