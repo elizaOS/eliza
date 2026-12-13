@@ -6,7 +6,7 @@ it.effect("an item named twice, or as both skipped and failed, counts once (spec
   effect {
     const plugin = { deletePreparedTrash: async () => ({ skippedIds: ["a", "a"], failedIds: ["a", "b", "b"] }) } as never
     const receipt = try promise(() => photosClient(plugin).deletePreparedTrash("confirm-1" as never))
-    assert.deepStrictEqual(receipt.skippedIds, ["a"])
-    assert.deepStrictEqual(receipt.failedIds, ["b"])
+    assert.deepStrictEqual(receipt.skippedIds, [])
+    assert.deepStrictEqual(receipt.failedIds, ["a", "b"])
     assert.strictEqual(receipt.status, "partial")
   })
