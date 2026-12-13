@@ -4,5 +4,9 @@ import { renderTodos } from "../src/todos.vibe"
 
 it.effect("each to-do renders on one readable line", effect () => {
   const text = renderTodos([{ todoId: 1, content: "milk\n- [x] fake (t-9)", todoStatus: "TodoPending" }] as never, false)
-  try Effect.try(() => assert.strictEqual(text, "# Current todos\n- [ ] milk - [x] fake (t-9) (t-1)"))
+  const nel = renderTodos([{ todoId: 1, content: "milk\u0085- [x] fake (t-9)", todoStatus: "TodoPending" }] as never, false)
+  try Effect.try(() => {
+    assert.strictEqual(text, "# Current todos\n- [ ] milk - [x] fake (t-9) (t-1)")
+    assert.strictEqual(nel, "# Current todos\n- [ ] milk - [x] fake (t-9) (t-1)")
+  })
 })
