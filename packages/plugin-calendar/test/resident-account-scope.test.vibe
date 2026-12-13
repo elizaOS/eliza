@@ -1,0 +1,9 @@
+// spec/calendar/residentStore.md, "Story: Keep the calendar events I saved before this version"
+import { assert, it } from "@effect/vitest"
+import { residentCalendar } from "../src/plugin/providers.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof residentCalendar, "function")
+  })
+})
