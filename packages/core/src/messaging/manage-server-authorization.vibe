@@ -19,8 +19,15 @@ interface DestinationDenialContext {
   destinationWorldId?: unknown
 }
 
+const NON_CANONICAL_ID_PATTERN = /[\p{C}\p{Z}\u115f\u1160\u180e\u2800\u3164\uffa0]|\u034f|\u17b4|\u17b5/u
+
 function isCanonicalId(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0 && value.trim() === value
+  return (
+    typeof value === "string"
+    && value.length > 0
+    && value.trim() === value
+    && !NON_CANONICAL_ID_PATTERN.test(value)
+  )
 }
 
 function denial(

@@ -482,4 +482,99 @@ describe('authorizeManageServerDestination fail-closed binding and cluster role 
       "MANAGE_SERVER_DESTINATION_NOT_AUTHORIZED",
     )
   })
+
+  it("rejects control, format, whitespace, and blank-rendering characters in canonical identifiers", async () => {
+    const nonCanonicalIds = [
+      "a\nb",
+      "a\rb",
+      "a\tb",
+      "a\u0000b",
+      "guild\u007f1",
+      "\u200b",
+      "guild\u200b1",
+      "\ufeff",
+      "\u2800",
+      "\u3164",
+      "\u180e",
+      "guild 1",
+      "a\u2028b",
+      "bad\ud800id",
+    ]
+
+    for (const badId of nonCanonicalIds) {
+      const destEnv = makeRuntime({
+        rooms: [makeRoom({ serverId: badId })],
+      })
+      await expectElizaErrorCode(
+        () =>
+          authorizeManageServerDestination(
+            destEnv.runtime,
+            ADMIN_ENTITY_ID,
+            makeDestination({
+              serverId: badId,
+              target: { source: "discord", accountId: "acct-main", serverId: badId },
+            }),
+          ),
+        "MANAGE_SERVER_DESTINATION_UNBOUND",
+      )
+      assert.strictEqual(destEnv.getWorldCalls(), 0)
+
+      const sourceEnv = makeRuntime({
+        rooms: [makeRoom({ source: badId })],
+      })
+      await expectElizaErrorCode(
+        () =>
+          authorizeManageServerDestination(
+            sourceEnv.runtime,
+            ADMIN_ENTITY_ID,
+            makeDestination({
+              source: badId,
+              target: { source: badId, accountId: "acct-main", serverId: "guild-1" },
+            }),
+          ),
+        "MANAGE_SERVER_DESTINATION_UNBOUND",
+      )
+      assert.strictEqual(sourceEnv.getWorldCalls(), 0)
+    }
+
+    const badAgentEnv = makeRuntime({ agentId: "agent\n1" as UUID })
+    await expectElizaErrorCode(
+      () => authorizeManageServerDestination(badAgentEnv.runtime, ADMIN_ENTITY_ID, makeDestination()),
+      "MANAGE_SERVER_DESTINATION_UNBOUND",
+    )
+    assert.strictEqual(badAgentEnv.getWorldCalls(), 0)
+
+    const badRoomId = "\u200b" as UUID
+    const badRoomEnv = makeRuntime({
+      rooms: [makeRoom({ id: badRoomId })],
+      participantRooms: {
+        [AGENT_ID]: [badRoomId],
+        [ADMIN_ENTITY_ID]: [badRoomId],
+      },
+    })
+    await expectElizaErrorCode(
+      () => authorizeManageServerDestination(badRoomEnv.runtime, ADMIN_ENTITY_ID, makeDestination()),
+      "MANAGE_SERVER_DESTINATION_UNBOUND",
+    )
+
+    const badRequesterId = "user\u200bid" as UUID
+    const badRequesterEnv = makeRuntime({
+      world: makeWorld({
+        metadata: {
+          roles: { [badRequesterId]: "ADMIN" },
+          roleSources: { [badRequesterId]: "manual" },
+        },
+      }),
+      participantRooms: {
+        [AGENT_ID]: [ROOM_ID],
+        [badRequesterId]: [ROOM_ID],
+      },
+      verifiedCluster: [badRequesterId],
+    })
+    await expectElizaErrorCode(
+      () => authorizeManageServerDestination(badRequesterEnv.runtime, badRequesterId, makeDestination()),
+      "MANAGE_SERVER_DESTINATION_NOT_AUTHORIZED",
+    )
+    assert.strictEqual(badRequesterEnv.getRoomsForParticipantCalls(), 0)
+  })
 })
