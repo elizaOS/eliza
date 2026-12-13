@@ -1,0 +1,10 @@
+// spec/pty/policy.md, "Idle timeout, terminal geometry, and output slices stay within safe bounds"
+import { assert, it } from "@effect/vitest"
+import { formatBoundedTail } from "../src/session-store.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(formatBoundedTail("a\nb\nc", 16000, 2).text.endsWith("b\nc"), true)
+    assert.strictEqual(formatBoundedTail("a\nb\nc", 16000, 1.5).truncated, false)
+  })
+})
