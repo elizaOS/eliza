@@ -1,6 +1,6 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
 import { assert, it } from "@effect/vitest"
-import { sanitizeUploadFileName } from "../src/account/media-validation.vibe"
+import { sanitizeUploadFileName, validMediaPayloadBytes } from "../src/account/media-validation.vibe"
 
 it.effect("upload file names with control or bidi format characters are refused (spec/telegram/conversation.md, \"Story: Read and write a Telegram conversation\")", () => effect {
   assert.strictEqual(sanitizeUploadFileName("report.pdf"), "report.pdf")
@@ -22,3 +22,24 @@ it.effect("upload file names with control or bidi format characters are refused 
   assert.isUndefined(sanitizeUploadFileName(".."))
   assert.isUndefined(sanitizeUploadFileName(undefined))
 })
+
+it.effect("a WebP with no image chunk is refused", () => effect {
+  const header = [0x52, 0x49, 0x46, 0x46, 0x04, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]
+  assert.isFalse(validMediaPayloadBytes("image/webp", new Uint8Array(header)))
+  const exifOnly = [...header, 0x45, 0x58, 0x49, 0x46, 0, 0, 0, 0]
+  assert.isFalse(validMediaPayloadBytes("image/webp", new Uint8Array(exifOnly)))
+  for (const chunk of [[0x56, 0x50, 0x38, 0x20], [0x56, 0x50, 0x38, 0x4c], [0x56, 0x50, 0x38, 0x58]]) {
+    const webp = [...header, ...chunk, 0, 0, 0, 0]
+    assert.isTrue(validMediaPayloadBytes("image/webp", new Uint8Array(webp)))
+  }
+})
+
+
+
+
+
+
+
+
+
+
