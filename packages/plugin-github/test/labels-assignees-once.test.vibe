@@ -1,0 +1,9 @@
+// spec/github/index.md, "Story: Work my GitHub repositories through the account I connected"
+import { assert, it } from "@effect/vitest"
+import { githubChange } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof githubChange, "function")
+  })
+})

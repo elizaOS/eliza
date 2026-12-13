@@ -130,17 +130,26 @@ type Mutating = Exclude<GithubActionInput, { readonly tag: "PrList" | "Notificat
 type Adapter = Sender<"GitHubAdapter">
 
 function given(value: MaybeText): string { return value.tag === "SomeText" ? value.given.trim() : "" }
-function names(value: MaybeNames): string[] { return value.tag === "SomeNames" ? [...value.given] : [] }
+function names(value: MaybeNames): string[] {
+  if (value.tag !== "SomeNames") return []
+  const seen = new Set<string>()
+  return value.given.map((name) => name.trim()).filter((name) => {
+    const key = name.toLowerCase()
+    if (!/[\p{L}\p{N}]/u.test(name) || seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
 function accountOf(value: MaybeAccountKind, otherwise: GitHubAccountKind): "user" | "agent" { return (value.tag === "SomeAccountKind" ? value.given : otherwise) === "UserAccount" ? "user" : "agent" }
 
 function mutationOf(input: Mutating): GitHubMutation {
   switch (input.tag) {
     case "IssueCreate": return { tag: "CreateIssue", title: input.title.trim(), body: given(input.body), labels: names(input.labels), assignees: names(input.assignees) }
-    case "IssueAssign": return { tag: "AssignIssue", issue: input.number, assignees: [...input.assignees] }
+    case "IssueAssign": return { tag: "AssignIssue", issue: input.number, assignees: names({ tag: "SomeNames", given: input.assignees }) }
     case "IssueClose": return { tag: "CloseIssue", issue: input.number }
     case "IssueReopen": return { tag: "ReopenIssue", issue: input.number }
     case "IssueComment": return { tag: "CommentIssue", issue: input.number, body: input.body.trim() }
-    case "IssueLabel": return { tag: "LabelIssue", issue: input.number, labels: [...input.labels] }
+    case "IssueLabel": return { tag: "LabelIssue", issue: input.number, labels: names({ tag: "SomeNames", given: input.labels }) }
     case "PrReview": return { tag: "ReviewPr", pullRequest: input.number, reviewKind: input.reviewAction, reviewBody: given(input.body) }
   }
 }
