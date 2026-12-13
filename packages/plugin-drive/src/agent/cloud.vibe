@@ -94,11 +94,14 @@ export function matchDriveAccount(grants: readonly ReadableDriveAccount[], reque
   if (needle === "") return grants[0]
   const lower = needle.toLowerCase()
   const foldLabel = (value: string) => value.normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/\s+/gu, " ").trim().toLowerCase()
-  return grants.find(
+  const exact = grants.find(
     (grant) => grant.connectionId === needle
       || (grant.email !== null && grant.email.trim().toLowerCase() === lower)
-      || foldLabel(grant.label) === foldLabel(needle),
+      || grant.label.trim() === needle,
   )
+  if (exact !== undefined) return exact
+  const folded = grants.filter((grant) => foldLabel(grant.label) === foldLabel(needle))
+  return folded.length === 1 ? folded[0] : undefined
 }
 
 export type VerifiedDriveOutcome<A> =

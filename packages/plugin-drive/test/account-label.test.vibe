@@ -11,5 +11,11 @@ it.effect("a Drive account matches by its label past diacritics and spacing", ef
     assert.strictEqual(matchDriveAccount(grants as never, "cafe team")?.connectionId, "c1")
     assert.strictEqual(matchDriveAccount(grants as never, "personal")?.connectionId, "c2")
     assert.strictEqual(matchDriveAccount(grants as never, "missing"), undefined)
+    const colliding = [
+      { connectionId: "c3", email: null, label: "Cafe Team" },
+      { connectionId: "c4", email: null, label: "Café Team" },
+    ]
+    assert.strictEqual(matchDriveAccount(colliding as never, "Café Team")?.connectionId, "c4")
+    assert.strictEqual(matchDriveAccount(colliding as never, "cafe  team"), undefined)
   })
 })
