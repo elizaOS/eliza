@@ -122,9 +122,15 @@ export function listSubactionsFromParameters(
   parameters: readonly ActionParameter[] | undefined,
 ): readonly string[] {
   const enumValues = findDiscriminatorParameter(parameters)?.schema.enum
-  return enumValues
-    ? enumValues.filter((v): v is string => typeof v === "string")
-    : []
+  if (!enumValues) return []
+  const seen = new Set<string>()
+  return enumValues.filter((v): v is string => {
+    if (typeof v !== "string") return false
+    const key = normalizeSubaction(v)
+    if (key === undefined || seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
 }
 
 function hasEnum(parameter: ActionParameter): boolean {
@@ -316,7 +322,8 @@ export function promoteSubactionsToActions(
 
   const virtuals: PromotedAction[] = subactions.map((sub) => {
     const subKey = sub.toLowerCase()
-    const override = overrides[subKey] ?? {}
+    const folded = Object.entries(overrides).filter(([key]) => normalizeSubaction(key) === normalizeSubaction(sub))
+    const override = overrides[subKey] ?? (folded.length === 1 ? folded[0]?.[1] : undefined) ?? {}
     const virtualName = `${toUpperSnake(namePrefix)}_${toUpperSnake(sub)}`
 
     const operationDescription = override.description?.trim() || undefined

@@ -1,0 +1,13 @@
+// spec/core/actionPlanning.md, "A subaction stays within its parent's authority"
+import { assert, it } from "@effect/vitest"
+import { listSubactionsFromParameters, promoteSubactionsToActions } from "../src/actions/promote-subactions.vibe"
+
+it.effect("duplicate, folded and blank subactions promote once and overrides fold by name (spec/core/actionPlanning.md, 'A subaction stays within its parent's authority')", () =>
+  effect {
+    const parameters = [{ name: "action", description: "op", required: true, schema: { type: "string", enum: ["open", "open", "OPEN", "open-app", "open_app", "  "] } }]
+    assert.deepStrictEqual(listSubactionsFromParameters(parameters as never), ["open", "open-app"])
+    const parent = { name: "PARENT", description: "Parent", handler: async () => ({ success: true }), validate: async () => true, parameters }
+    const promoted = promoteSubactionsToActions(parent as never, { overrides: { OPEN: { description: "Open the thing" } } })
+    assert.deepStrictEqual(promoted.map((action) => action.name), ["PARENT", "PARENT_OPEN", "PARENT_OPEN_APP"])
+    assert.strictEqual(promoted[1]?.description.includes("Open the thing"), true)
+  })
