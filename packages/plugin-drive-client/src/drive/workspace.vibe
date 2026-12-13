@@ -355,7 +355,7 @@ export function extractDocPlainText(doc: DriveDocDocument): string {
         ? [...props.title].map((character) => {
             const code = character.charCodeAt(0)
             return code < 32 || (code >= 127 && code <= 159) ? " " : character
-          }).join("").replace(/\s+/gu, " ").trim()
+          }).join("").replace(/[\p{Cf}]/gu, "").replace(/\s+/gu, " ").trim()
         : ""
       const docTab = asRecord(tab.documentTab)
       const body = asRecord(docTab?.body)

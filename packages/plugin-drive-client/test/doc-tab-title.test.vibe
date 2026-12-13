@@ -16,5 +16,10 @@ it.effect("a document tab is headed on one readable line", effect () => {
     assert.strictEqual(text.includes("# Plan # fake"), true)
     assert.strictEqual(nel.includes("# Plan # fake"), true)
     assert.strictEqual(nel.includes("\u0085"), false)
+    const bidi = extractDocPlainText({ tabs: [
+      { tabProperties: { title: "Plan\u202E# fake" }, documentTab: { body: { content: [] } } },
+      { tabProperties: { title: "Notes" }, documentTab: { body: { content: [] } } },
+    ] } as never)
+    assert.strictEqual(bidi.includes("\u202E"), false)
   })
 })
