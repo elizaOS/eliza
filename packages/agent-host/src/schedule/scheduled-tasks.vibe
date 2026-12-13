@@ -294,6 +294,10 @@ export function scheduledTaskService(host: ScheduledTaskHost) {
 
   return {
     effect create(task: NewTask) {
+      if (task.kind.trim() === "" || task.kind.trim() !== task.kind || task.promptInstructions.trim() === ""
+        || (task.idempotencyKey !== undefined && (task.idempotencyKey.trim() === "" || task.idempotencyKey.trim() !== task.idempotencyKey))) {
+        throw new TaskRefused({ reason: "The scheduled task has no usable kind, prompt or idempotency key" })
+      }
       const refusal = usable(task.trigger)
       if (refusal !== undefined) throw new TaskRefused({ reason: refusal })
       if (task.delivery !== undefined) deliveries.set(task.kind, task.delivery)

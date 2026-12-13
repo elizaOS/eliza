@@ -1,0 +1,12 @@
+// spec/agent/schedule/scheduledTasks.md, "Story: Answer a scheduled task from my list"
+import { assert, it } from "@effect/vitest"
+import { scheduledTaskService } from "../src/schedule/scheduled-tasks.vibe"
+
+it.effect("a task with a blank kind, prompt or padded key is refused (spec/agent/schedule/scheduledTasks.md, 'Story: Answer a scheduled task from my list')", () =>
+  effect {
+    const tasks = scheduledTaskService({ adapter: {}, processStart: 0, defaultDelivery: async () => ({ kind: "delivered" }) } as never)
+    const base = { kind: "reminder", ownerVisible: true, promptInstructions: "Drink water", trigger: { kind: "manual" } }
+    await assert.rejects(Effect.runPromise(tasks.create({ ...base, kind: " " } as never)))
+    await assert.rejects(Effect.runPromise(tasks.create({ ...base, promptInstructions: "  " } as never)))
+    await assert.rejects(Effect.runPromise(tasks.create({ ...base, idempotencyKey: " key " } as never)))
+  })
