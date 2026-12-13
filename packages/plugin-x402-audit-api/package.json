@@ -16,7 +16,8 @@
     "@elizaos/core": "workspace:*",
     "zod": "^3.22.4",
     "@x402/fetch": "^1.0.0",
-    "@x402/evm-exact": "^1.0.0"
+    "@x402/evm-exact": "^1.0.0",
+    "viem": "^2.21.0"
   },
   "devDependencies": {
     "typescript": "^5.3.3",
