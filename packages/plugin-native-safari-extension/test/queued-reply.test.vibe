@@ -1,9 +1,10 @@
 // spec/nativeSafariExtension/index.md, "A Safari action starts pending on an allowed domain and executes only after owner approval"
 import { assert, it } from "@effect/vitest"
-import { proposeManagedSafariAction } from "../src/bridge.vibe"
+import { proposeManagedSafariAction, queuedReplyAccepted } from "../src/bridge.vibe"
 
-it.effect("regression", effect () => {
-  try Effect.try(() => {
+it("only an ok reply under the proposed id is accepted as queued", () => {
+    assert.strictEqual(queuedReplyAccepted({ ok: true, id: "a1" }, "a1"), true)
+    assert.strictEqual(queuedReplyAccepted({ ok: false, id: "a1" }, "a1"), false)
+    assert.strictEqual(queuedReplyAccepted({ ok: true, id: "other" }, "a1"), false)
     assert.strictEqual(typeof proposeManagedSafariAction, "function")
-  })
 })
