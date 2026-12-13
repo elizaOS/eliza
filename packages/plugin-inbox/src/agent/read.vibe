@@ -51,7 +51,7 @@ export type ManagedReadAnswer =
 function kindOf(request: ManagedReadRequest, window: RecapWindow | undefined, today: RecapWindow | undefined, now: number): ManagedReadKind {
   if (request.missedOnly === true) return "MissedOnlyRead"
   if (request.limit === undefined || !Number.isSafeInteger(request.limit) || request.limit < 1 || request.limit > 50) return "MissingLimitRead"
-  if (window !== undefined && !recapWindowAdmitted(window.first, window.until, now, (request.query?.trim() ?? "") !== "")) return "InvalidDayRead"
+  if (window !== undefined && !recapWindowAdmitted(window.first, window.until, now, visibleText(request.query) !== undefined)) return "InvalidDayRead"
   if (today !== undefined && !todayAdmitted(today.first, today.until)) return "InvalidDayRead"
   return "BoundedRead"
 }
@@ -106,8 +106,22 @@ function localMidnight(at: number, zone: string): number {
   return midnight - offset(midnight - offset(at))
 }
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 function matchAccount(grants: readonly ReadableGmailAccount[], requested: string): ReadableGmailAccount | undefined {
-  const needle = requested.trim()
+  const needle = visibleText(requested) ?? ""
   if (needle === "") return undefined
   const lower = needle.toLowerCase()
   return grants.find((grant) => grant.connectionId === needle || grant.label.trim().toLowerCase() === lower)
@@ -181,21 +195,21 @@ export effect function managedInboxRead(client: ManagedGmailClient, request: Man
     try read.step({ type: "beginRead", kind, grant: chooseManagedReadGrant(beforeIds, "") })
     return { kind: "refused", reason: "not-connected" }
   }
-  const requested = request.account?.trim() ?? ""
+  const requested = visibleText(request.account) ?? ""
   let targets: readonly ReadableGmailAccount[]
   if (requested !== "") {
     const matched = matchAccount(before.grants, requested)
     if (matched === undefined) {
       const read = try managedReadSession()
       try read.step({ type: "beginRead", kind, grant: chooseManagedReadGrant(beforeIds, requested) })
-      return { kind: "refused", reason: "account-not-found", accounts: before.grants.map((grant) => grant.label).filter((label) => label !== "") }
+      return { kind: "refused", reason: "account-not-found", accounts: before.grants.map((grant) => grant.label).filter((label) => visibleText(label) !== undefined) }
     }
     targets = [matched]
   } else {
     targets = before.grants
   }
 
-  const asked = request.query?.trim() || "in:inbox"
+  const asked = visibleText(request.query) ?? "in:inbox"
   const search = window !== undefined ? recapQuery(window) : today !== undefined ? `${asked} ${between(today)}` : asked
   const size = (request.limit ?? 25) <= 10 ? 10 : (request.limit ?? 25) <= 25 ? 25 : 50
   const searched: { readonly grant: ReadableGmailAccount; readonly session: ManagedReadSession; readonly page: GmailSearchPage }[] = []
