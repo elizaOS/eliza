@@ -6,5 +6,6 @@ it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.deepStrictEqual(scannedLinks("\u201chttps://example.com/a\u201d"), ["https://example.com/a"])
     assert.deepStrictEqual(scannedLinks("**https://example.com/b**"), ["https://example.com/b"])
+    assert.deepStrictEqual(scannedLinks("see https://example.com/~user"), ["https://example.com/~user"])
   })
 })
