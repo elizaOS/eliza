@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { isEnvDisabled, isTruthyEnvValue } from "../src/utils/env.vibe"
+
+it("an env switch written t or f reads as its word (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () => {
+    assert.strictEqual(isTruthyEnvValue("t"), true)
+    assert.strictEqual(isTruthyEnvValue("enable"), true)
+    assert.strictEqual(isEnvDisabled("f"), true)
+    assert.strictEqual(isEnvDisabled("disable"), true)
+})
