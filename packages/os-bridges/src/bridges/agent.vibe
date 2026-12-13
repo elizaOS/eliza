@@ -28,21 +28,23 @@ const Status = Schema.Union([
   }),
 ])
 const Response = Schema.Struct({ status: Schema.Int, data: Schema.Unknown })
-schema CallId { id: string }
+const NonBlankId = Schema.String.check(Schema.isPattern(/\S/))
+const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+schema CallId { id: NonBlankId }
 schema Abort { aborted: boolean }
-const delivered = { id: Schema.String, index: Schema.Int }
-const failed = { id: Schema.String, kind: Schema.Literal("failed"), code: Schemas.FailCode }
+const delivered = { id: NonBlankId, index: Count }
+const failed = { id: NonBlankId, kind: Schema.Literal("failed"), code: Schemas.FailCode }
 const StreamData = Schema.Union([
   Schema.Struct({ ...delivered, kind: Schema.Literal("head"), status: Schema.Int, headers: Schema.Record(Schema.String, Schema.String) }),
   Schema.Struct({ ...delivered, kind: Schema.Literal("chunk"), dataBase64: Schema.String }),
 ])
 const StreamEnd = Schema.Union([
-  Schema.Struct({ id: Schema.String, kind: Schema.Literals(["end", "error", "aborted"]) }),
+  Schema.Struct({ id: NonBlankId, kind: Schema.Literals(["end", "error", "aborted"]) }),
   Schema.Struct(failed),
 ])
 const AgentEvent = Schema.Union([
   Schema.Struct({ ...delivered, kind: Schema.Literal("event"), event: Schema.Record(Schema.String, Schema.Unknown) }),
-  Schema.Struct({ id: Schema.String, kind: Schema.Literal("end") }),
+  Schema.Struct({ id: NonBlankId, kind: Schema.Literal("end") }),
   Schema.Struct(failed),
 ])
 schema Unavailable { kind: "unavailable" }
