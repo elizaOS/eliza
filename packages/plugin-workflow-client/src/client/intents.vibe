@@ -107,14 +107,15 @@ export effect function workflowIntentStore(owner: WorkflowIntentOwner, backend: 
     effect stale() { return (try Ref.get(cached)) === undefined },
     effect pendingLifecycle() {
       const suffix = ":lifecycle"
-      return Object.keys((try Ref.get(cached)) ?? {}).filter((key) => key.endsWith(suffix)).flatMap((key) => {
+      const ids = Object.keys((try Ref.get(cached)) ?? {}).filter((key) => key.endsWith(suffix)).flatMap((key) => {
         try {
           const parts: unknown = JSON.parse(key.slice(keyPrefix.length, -suffix.length))
-          return Array.isArray(parts) && parts.length === 4 && typeof parts[3] === "string" ? [parts[3]] : []
+          return Array.isArray(parts) && parts.length === 4 && parts[0] === owner.origin && parts[1] === owner.ownerId && parts[2] === owner.agentId && typeof parts[3] === "string" && /[\p{L}\p{N}]/u.test(parts[3]) ? [parts[3]] : []
         } catch {
           return []
         }
       })
+      return [...new Set(ids)]
     },
     load,
     effect read(key: string) {
