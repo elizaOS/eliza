@@ -113,7 +113,7 @@ const Engines = {
 export error WebsiteBlockSelectionRefused
 
 function normalizeDomain(raw: string): string {
-  const trimmed = raw.trim().toLowerCase().replace(/^\*\./, "").replace(/^www\./, "").replace(/^\.+|\.+$/g, "")
+  const trimmed = raw.trim().toLowerCase().replace(/^\.+|\.+$/g, "")
   if (trimmed === "" || /[\s/:?#@[\]\\]/u.test(trimmed)) return ""
   const parsed = URL.parse(`https://${trimmed}`)
   if (parsed === null) return ""
@@ -123,8 +123,10 @@ function normalizeDomain(raw: string): string {
 
 export function classifyDomainRelation(candidateDomain: string, ruleDomain: string): DomainRelation {
   const candidate = normalizeDomain(candidateDomain)
-  const rule = normalizeDomain(ruleDomain)
-  if (candidate === "" || rule === "") return "DomainUnrelated"
+  const wildcard = ruleDomain.trim().toLowerCase().startsWith("*.")
+  const rule = normalizeDomain(wildcard ? ruleDomain.trim().slice(2) : ruleDomain)
+  if (candidate === "" || rule === "" || candidate.startsWith("*.")) return "DomainUnrelated"
+  if (wildcard) return candidate !== rule && candidate.endsWith(`.${rule}`) ? "ProperSubdomain" : "DomainUnrelated"
   if (candidate === rule) return "SameDomain"
   if (candidate.endsWith(`.${rule}`)) return "ProperSubdomain"
   return "DomainUnrelated"

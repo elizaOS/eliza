@@ -4,9 +4,12 @@ import { classifyDomainRelation, matchesDomain } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(matchesDomain("example.com", "www.example.com"), true)
-    assert.strictEqual(matchesDomain("www.example.com", "example.com"), true)
+    assert.strictEqual(matchesDomain("www.example.com", "www.example.com"), true)
+    assert.strictEqual(matchesDomain("example.com", "www.example.com"), false)
+    assert.strictEqual(matchesDomain("news.example.com", "www.example.com", "IncludeSubdomains"), false)
     assert.strictEqual(classifyDomainRelation("news.example.com", "*.example.com"), "ProperSubdomain")
+    assert.strictEqual(matchesDomain("example.com", "*.example.com"), false)
+    assert.strictEqual(matchesDomain("news.example.com", "*.example.com", "IncludeSubdomains"), true)
     assert.strictEqual(matchesDomain("notexample.com", "www.example.com"), false)
   })
 })
