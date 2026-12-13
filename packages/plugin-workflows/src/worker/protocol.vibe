@@ -72,6 +72,13 @@ export effect function decodeParentMessage(line: string): ParentMessage!WorkerSt
   return { ...message, spec }
 }
 
+export function draftBatchAnswerMatches(askedIds: readonly string[], results: readonly WorkerDraftBatchAnswer[]): boolean {
+  const asked = new Set(askedIds)
+  return results.length === askedIds.length
+    && new Set(results.map((item) => item.stepId)).size === askedIds.length
+    && results.every((item) => asked.has(item.stepId))
+}
+
 export function encodeWorkerMessage(message: WorkerMessage): string {
   return JSON.stringify(message)
 }
@@ -172,10 +179,7 @@ effect function settle(channel: WorkerChannel, start: WorkerStart): void!WorkerS
         try channel.send({ type: "needsDraftBatch", drafts: draftRequests })
         const answer = try channel.receive
         if (answer.type === "cancel") throw new WorkerStepFailed({ message: "The run was cancelled", cancelled: true })
-        const askedIds = new Set(draftRequests.map((req) => req.stepId))
-        if (answer.type !== "draftBatch" || answer.results.length !== draftRequests.length
-          || new Set(answer.results.map((item) => item.stepId)).size !== draftRequests.length
-          || answer.results.some((item) => !askedIds.has(item.stepId))) {
+        if (answer.type !== "draftBatch" || !draftBatchAnswerMatches(draftRequests.map((req) => req.stepId), answer.results)) {
           throw new WorkerStepFailed({ message: "The model draft batch answer did not match its wave", cancelled: false })
         }
         for (const item of answer.results) {
