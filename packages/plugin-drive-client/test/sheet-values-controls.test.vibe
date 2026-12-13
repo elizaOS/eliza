@@ -1,0 +1,8 @@
+// spec/drive/index.md, "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval"
+import { assert, it } from "@effect/vitest"
+import { formatSheetValuesAsText } from "../src/drive/workspace.vibe"
+
+it.effect("each sheet cell stays in its own row and column", effect () => {
+  const text = formatSheetValuesAsText({ range: "Sheet1!A1:B1", values: [["a\tb\nc", "d"]] } as never)
+  try Effect.try(() => assert.strictEqual(text, "Range: Sheet1!A1:B1\na b c\td"))
+})

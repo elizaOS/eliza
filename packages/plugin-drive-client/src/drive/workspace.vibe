@@ -364,9 +364,13 @@ export function extractDocPlainText(doc: DriveDocDocument): string {
 }
 
 export function formatSheetValuesAsText(valueRange: DriveSheetValueRange): string {
-  const lines: string[] = [`Range: ${valueRange.range}`]
+  const oneLine = (value: string) => [...value].map((character) => {
+    const code = character.charCodeAt(0)
+    return code < 32 || code === 127 ? " " : character
+  }).join("").replace(/\s+/gu, " ").trim()
+  const lines: string[] = [`Range: ${oneLine(valueRange.range)}`]
   for (const row of valueRange.values) {
-    lines.push(row.map((cell) => (cell === null ? "" : String(cell))).join("\t"))
+    lines.push(row.map((cell) => (cell === null ? "" : oneLine(String(cell)))).join("\t"))
   }
   return lines.join("\n")
 }
