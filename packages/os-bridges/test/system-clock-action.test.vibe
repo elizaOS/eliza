@@ -1,0 +1,12 @@
+// spec/os/android/system.md, "A fact is reported only as Android answered it, and unknown is never off"
+import { assert, it } from "@effect/vitest"
+import { systemClient } from "../src/bridges/system.vibe"
+
+it.effect("a clock reply for another action does not settle the asked handoff (spec/os/android/system.md, 'A fact is reported only as Android answered it, and unknown is never off')", () =>
+  effect {
+    const clientOf = (reply: unknown) => systemClient({ openClock: async () => reply } as never)
+    const request = { action: "set", hour: 7, minute: 0, label: "Wake" } as never
+    const ok = try promise(() => clientOf({ action: "set", status: "opened", message: "Opened" }).openClock(request))
+    const other = try promise(() => clientOf({ action: "dismiss", status: "opened", message: "Opened" }).openClock(request))
+    assert.deepStrictEqual([ok.status, other.status, other.outcome], ["opened", "failed", "Refused"])
+  })
