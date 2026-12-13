@@ -1,0 +1,45 @@
+module node {
+  import { Effect, Layer } from "effect"
+  import { HttpClient, HttpClientResponse } from "effect/http"
+  import { AgentRuntime, type IAgentRuntime } from "@elizaos/core"
+
+  export function deviceFlowApi(handler: (method: string, url: string, body: string) => { status?: number; json: unknown }) {
+    const client = HttpClient.make((request, url) => {
+      const body = request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : ""
+      const reply = handler(request.method, url.href, body)
+      return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(JSON.stringify(reply.json), {
+        status: reply.status ?? 200,
+        headers: { "content-type": "application/json" },
+      })))
+    })
+    return Layer.succeed(HttpClient.HttpClient, client)
+  }
+
+  export function recordingRuntime(): IAgentRuntime {
+    return new AgentRuntime({ character: { name: "GitHubRecorder", bio: [] }, logLevel: "fatal", settings: { GITHUB_OAUTH_CLIENT_ID: "client-id-123" } })
+  }
+}
+import { deviceFlowApi, recordingRuntime } from node
+// spec/github/deviceFlow.md, "Story: Sign in to GitHub from the account setup screen"
+import { assert, it } from "@effect/vitest"
+import { GitHubDeviceConnectionFailed, startGitHubDeviceConnection } from "../src/device-flow.vibe"
+
+it.effect("regression", effect () => {
+  const runtime = recordingRuntime()
+  const challenge = (deviceCode: string, userCode: string, uri: string) => ({
+    device_code: deviceCode,
+    user_code: userCode,
+    verification_uri: uri,
+    expires_in: 900,
+    interval: 5,
+  })
+  const dottedLayer = deviceFlowApi(() => ({ json: challenge(" dev-code ", " ABCD-1234 ", "https://github.com./login/device") }))
+  const started = try Effect.provide(startGitHubDeviceConnection(runtime, "agent-1"), dottedLayer)
+  const blankLayer = deviceFlowApi(() => ({ json: challenge("dev-code", "\u200b", "https://github.com/login/device") }))
+  const refused = try Effect.flip(Effect.provide(startGitHubDeviceConnection(runtime, "agent-1"), blankLayer))
+  try Effect.try(() => {
+    assert.strictEqual(started.userCode, "ABCD-1234")
+    assert.instanceOf(refused, GitHubDeviceConnectionFailed)
+    assert.strictEqual(refused.stage, "challenge")
+  })
+})
