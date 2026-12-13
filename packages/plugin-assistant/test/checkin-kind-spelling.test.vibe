@@ -1,0 +1,11 @@
+// spec/assistant/checkin.md, "A check-in comes at the time the owner chose, the morning one at eight until they choose, and the night one only once chosen"
+import { assert, it } from "@effect/vitest"
+import { checkinKindOf } from "../src/checkin.vibe"
+
+it.effect("the check-in kind named past case and padding is delivered", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(checkinKindOf({ metadata: { checkin: " Night " } } as never), "night")
+    assert.strictEqual(checkinKindOf({ metadata: { checkin: "morning" } } as never), "morning")
+    assert.strictEqual(checkinKindOf({ metadata: {} } as never), "morning")
+  })
+})

@@ -149,8 +149,13 @@ export effect function runCheckin(kind: "morning" | "night") {
   }
 }
 
+export function checkinKindOf(task: TaskRow): "morning" | "night" {
+  const named = typeof task.metadata.checkin === "string" ? task.metadata.checkin.trim().toLowerCase() : ""
+  return named === "night" ? "night" : "morning"
+}
+
 export effect function deliverCheckin(task: TaskRow) {
-  const kind = task.metadata.checkin === "night" ? "night" : "morning"
+  const kind = checkinKindOf(task)
   const ran = try runCheckin(kind)
   if (!ran.stored || ran.summary === undefined) return { kind: "undeliverable", error: `The check-in was not stored: ${ran.result}` } satisfies DeliveryAnswer
   const summary = ran.summary
