@@ -1,0 +1,11 @@
+// spec/cloud/identity/codeChallenges.md, "A challenge sends one code, only to an email address or to a phone in a country the deployment allows"
+import { assert, it } from "@effect/vitest"
+import { deliveryStatusProblem } from "../src/providers/delivery.vibe"
+
+it("a NaN or fractional delivery status is refused and a real success status stands (spec/cloud/identity/codeChallenges.md, 'A challenge sends one code, only to an email address or to a phone in a country the deployment allows')", () => {
+    assert.strictEqual(deliveryStatusProblem(200), undefined)
+    assert.strictEqual(deliveryStatusProblem(204), undefined)
+    assert.isTrue(deliveryStatusProblem(Number.NaN) !== undefined)
+    assert.isTrue(deliveryStatusProblem(200.5) !== undefined)
+    assert.isTrue(deliveryStatusProblem(500) !== undefined)
+})

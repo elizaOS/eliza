@@ -17,6 +17,10 @@ export effect function handed<A, E, R>(delivery: A!E!R): A!Refused!R {
   return delivered
 }
 
+export function deliveryStatusProblem(status: number): string | undefined {
+  return Number.isInteger(status) && status >= 200 && status < 300 ? undefined : "the delivery status is not a success status"
+}
+
 export effect function posted(request: HttpClientRequest.HttpClientRequest): void!Refused!HttpClient.HttpClient {
   const status = try handed(effect {
     provide FetchHttpClient.RequestInit = { redirect: "manual" } {
@@ -25,7 +29,7 @@ export effect function posted(request: HttpClientRequest.HttpClientRequest): voi
       return response.status
     }
   })
-  if (status < 200 || status >= 300) throw refused("ProviderUnavailable")
+  if (deliveryStatusProblem(status) !== undefined) throw refused("ProviderUnavailable")
 }
 
 export effect function keepLoopback(destination: string, text: string): void!Refused!Store {
