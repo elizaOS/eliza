@@ -1,0 +1,10 @@
+// spec/core/traces.md, "Story: Retain enrich and retire active trace records"
+import { assert, it } from "@effect/vitest"
+import { isInferenceTraceId } from "../src/inference-trace.vibe"
+
+it.effect("an upper-case trace id is the same id (spec/core/traces.md, 'Story: Retain enrich and retire active trace records')", () =>
+  effect {
+    assert.isTrue(isInferenceTraceId("ABCDEF0123456789ABCDEF0123456789"))
+    assert.isTrue(isInferenceTraceId("abcdef0123456789abcdef0123456789"))
+    assert.isFalse(isInferenceTraceId("abcdef0123456789abcdef012345678"))
+  })
