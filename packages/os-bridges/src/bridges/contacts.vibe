@@ -350,6 +350,10 @@ export function contactDraftProblem(draft: ContactDraft, { create = false }: { c
     if (!clean(email.address, CONTACT_MAX_ADDRESS)) return "invalid-address"
     if (!isEmailType(email.type)) return "invalid-type"
   }
+  const numbers = draft.phoneNumbers.map((phone) => dialableNumber(phone.number) ?? phone.number.trim().toLowerCase())
+  const addresses = draft.emailAddresses.map((email) => email.address.trim().toLowerCase())
+  if (new Set(numbers).size !== numbers.length) return "invalid-number"
+  if (new Set(addresses).size !== addresses.length) return "invalid-address"
   const structured = draft.givenName !== undefined || draft.familyName !== undefined
   const named = Boolean(draft.givenName || draft.familyName) || (!(create && structured) && draft.displayName !== "")
   return named || draft.notes?.trim() || draft.phoneNumbers.length || draft.emailAddresses.length ? null : "empty-contact"

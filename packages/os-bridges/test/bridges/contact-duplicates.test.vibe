@@ -1,0 +1,11 @@
+// spec/os/android/contacts.md, "Story: Change only the contact I reviewed"
+import { assert, it } from "@effect/vitest"
+import { contactDraftProblem } from "../../src/bridges/contacts.vibe"
+
+it.effect("the same number or address twice is a draft problem (spec/os/android/contacts.md, 'Story: Change only the contact I reviewed')", () =>
+  effect {
+    const draft = { displayName: "Sam", phoneNumbers: [{ number: "+1 555 0100", type: "mobile" }, { number: "+15550100", type: "work" }], emailAddresses: [] } as never
+    assert.strictEqual(contactDraftProblem(draft), "invalid-number")
+    const mail = { displayName: "Sam", phoneNumbers: [], emailAddresses: [{ address: "Sam@Example.com", type: "home" }, { address: " sam@example.com ", type: "work" }] } as never
+    assert.strictEqual(contactDraftProblem(mail), "invalid-address")
+  })
