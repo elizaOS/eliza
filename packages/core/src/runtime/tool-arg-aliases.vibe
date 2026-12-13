@@ -10,7 +10,7 @@ export type EntityAliasCapabilityMap = Readonly<Record<string, string>>
 
 const CANONICAL_OWNER_ENTITY_ALIAS = "ELIZA_ADMIN_ENTITY_ID"
 
-const REDACTED_ENTITY_ALIAS_REF = /^\[REDACTED:([A-Z0-9_]*_ENTITY_ID)\]$/
+const REDACTED_ENTITY_ALIAS_REF = /^\s*\[REDACTED:([A-Z0-9_]*_ENTITY_ID)\]\s*$/i
 
 const MAX_ALIAS_SCAN_DEPTH = 8
 const MAX_ALIAS_SCAN_NODES = 2_048
@@ -93,7 +93,7 @@ function resolveNode(
   if (typeof value === "string") {
     const match = REDACTED_ENTITY_ALIAS_REF.exec(value)
     if (!match?.[1]) return value
-    return validateUuid(aliases[match[1]]) ?? value
+    return validateUuid(aliases[match[1].toUpperCase()]) ?? value
   }
   if (Array.isArray(value)) {
     let changed = false

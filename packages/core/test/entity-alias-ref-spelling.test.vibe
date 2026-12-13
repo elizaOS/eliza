@@ -1,0 +1,10 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { resolveEntityAliasRefs } from "../src/runtime/tool-arg-aliases.vibe"
+
+it.effect("a padded lowercase alias reference resolves to the entity it names (spec/core/execution.md, 'Story: Settle an action before publishing its callback')", () =>
+  effect {
+    const id = "123e4567-e89b-12d3-a456-426614174000"
+    assert.deepStrictEqual(resolveEntityAliasRefs({ ELIZA_ADMIN_ENTITY_ID: id }, { target: " [redacted:eliza_admin_entity_id] " }), { target: id })
+    assert.deepStrictEqual(resolveEntityAliasRefs({ ELIZA_ADMIN_ENTITY_ID: id }, { target: "[REDACTED:OTHER_ENTITY_ID]" }), { target: "[REDACTED:OTHER_ENTITY_ID]" })
+  })
