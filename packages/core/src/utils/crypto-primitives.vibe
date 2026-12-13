@@ -35,15 +35,29 @@ module platform {
   const utf8 = new TextEncoder()
 
   /** @throws {never} */
+  function isUint8Array(value: unknown): value is Uint8Array {
+    return value instanceof Uint8Array
+      || (ArrayBuffer.isView(value) && Object.prototype.toString.call(value) === "[object Uint8Array]")
+  }
+
+  /** @throws {TypeError} */
+  function requireBytes(label: string, value: unknown): Uint8Array {
+    if (!isUint8Array(value)) throw new TypeError(`Invalid ${label}: expected Uint8Array.`)
+    return value
+  }
+
+  /** @throws {never} */
   function bytesOf(input: string | Uint8Array): Uint8Array {
     return typeof input === "string" ? utf8.encode(input) : input
   }
 
-  /** @throws {never} */
+  /** @throws {TypeError} */
   function joined(head: Uint8Array, tail: Uint8Array): Uint8Array {
-    const out = new Uint8Array(head.length + tail.length)
-    out.set(head, 0)
-    out.set(tail, head.length)
+    const left = requireBytes("AES cipher output", head)
+    const right = requireBytes("AES cipher output", tail)
+    const out = new Uint8Array(left.byteLength + right.byteLength)
+    out.set(left, 0)
+    out.set(right, left.byteLength)
     return out
   }
 
@@ -69,42 +83,59 @@ module platform {
   const GCM_TAG_BYTES = 16
   const CBC_IV_BYTES = 16
 
-  /** @throws {RangeError} */
-  function requireLength(label: string, bytes: Uint8Array, expected: number): void {
-    if (bytes.length !== expected) throw new RangeError(`Invalid ${label} length: ${bytes.length} bytes. Expected ${expected} bytes.`)
+  /** @throws {TypeError | RangeError} */
+  function requireLength(label: string, bytes: unknown, expected: number): Uint8Array {
+    const view = requireBytes(label, bytes)
+    if (view.byteLength !== expected) throw new RangeError(`Invalid ${label} length: ${view.byteLength} bytes. Expected ${expected} bytes.`)
+    return view
+  }
+
+  /** @throws {never} */
+  function hasCipherMethods(value: unknown): boolean {
+    if (value === null || typeof value !== "object") return false
+    return typeof Reflect.get(value, "encryptAes256Gcm") === "function"
+      && typeof Reflect.get(value, "decryptAes256Gcm") === "function"
+      && typeof Reflect.get(value, "decryptAes256Cbc") === "function"
   }
 
   /** @throws {never} */
   export function nodeSecretCipher(source: unknown): SecretCipher | undefined {
-    const candidate = source as Partial<NodeCipherModule> | null | undefined
-    if (typeof candidate?.createCipheriv !== "function" || typeof candidate.createDecipheriv !== "function") return undefined
+    if (source === null || (typeof source !== "object" && typeof source !== "function")) return undefined
+    const candidate = source as Partial<NodeCipherModule>
+    if (typeof candidate.createCipheriv !== "function" || typeof candidate.createDecipheriv !== "function") return undefined
     const nodeCrypto = candidate as NodeCipherModule
     return {
       /** @throws {Error} */
       encryptAes256Gcm(key: Uint8Array, iv: Uint8Array, plaintext: Uint8Array, aad: Uint8Array) {
-        requireLength("AES-256 key", key, AES_256_KEY_BYTES)
-        requireLength("AES-GCM IV", iv, GCM_IV_BYTES)
-        const cipher = nodeCrypto.createCipheriv("aes-256-gcm", key, iv, { authTagLength: GCM_TAG_BYTES })
-        cipher.setAAD(aad)
-        const ciphertext = joined(cipher.update(plaintext), cipher.final())
-        return { ciphertext, tag: Uint8Array.from(cipher.getAuthTag()) }
+        const validKey = requireLength("AES-256 key", key, AES_256_KEY_BYTES)
+        const validIv = requireLength("AES-GCM IV", iv, GCM_IV_BYTES)
+        const validPlaintext = requireBytes("AES-GCM plaintext", plaintext)
+        const validAad = requireBytes("AES-GCM AAD", aad)
+        const cipher = nodeCrypto.createCipheriv("aes-256-gcm", validKey, validIv, { authTagLength: GCM_TAG_BYTES })
+        cipher.setAAD(validAad)
+        const ciphertext = joined(cipher.update(validPlaintext), cipher.final())
+        const rawTag = requireLength("AES-GCM tag", cipher.getAuthTag(), GCM_TAG_BYTES)
+        return { ciphertext, tag: Uint8Array.from(rawTag) }
       },
       /** @throws {Error} */
       decryptAes256Gcm(key: Uint8Array, iv: Uint8Array, ciphertext: Uint8Array, tag: Uint8Array, aad: Uint8Array) {
-        requireLength("AES-256 key", key, AES_256_KEY_BYTES)
-        requireLength("AES-GCM IV", iv, GCM_IV_BYTES)
-        requireLength("AES-GCM tag", tag, GCM_TAG_BYTES)
-        const decipher = nodeCrypto.createDecipheriv("aes-256-gcm", key, iv, { authTagLength: GCM_TAG_BYTES })
-        decipher.setAAD(aad)
-        decipher.setAuthTag(tag)
-        return joined(decipher.update(ciphertext), decipher.final())
+        const validKey = requireLength("AES-256 key", key, AES_256_KEY_BYTES)
+        const validIv = requireLength("AES-GCM IV", iv, GCM_IV_BYTES)
+        const validCiphertext = requireBytes("AES-GCM ciphertext", ciphertext)
+        const validTag = requireLength("AES-GCM tag", tag, GCM_TAG_BYTES)
+        const validAad = requireBytes("AES-GCM AAD", aad)
+        const decipher = nodeCrypto.createDecipheriv("aes-256-gcm", validKey, validIv, { authTagLength: GCM_TAG_BYTES })
+        decipher.setAAD(validAad)
+        decipher.setAuthTag(validTag)
+        return joined(decipher.update(validCiphertext), decipher.final())
       },
       /** @throws {Error} */
       decryptAes256Cbc(key: Uint8Array, iv: Uint8Array, ciphertext: Uint8Array) {
-        requireLength("AES-256 key", key, AES_256_KEY_BYTES)
-        requireLength("AES-CBC IV", iv, CBC_IV_BYTES)
-        const decipher = nodeCrypto.createDecipheriv("aes-256-cbc", key, iv)
-        return joined(decipher.update(ciphertext), decipher.final())
+        const validKey = requireLength("AES-256 key", key, AES_256_KEY_BYTES)
+        const validIv = requireLength("AES-CBC IV", iv, CBC_IV_BYTES)
+        const validCiphertext = requireBytes("AES-CBC ciphertext", ciphertext)
+        const decipher = nodeCrypto.createDecipheriv("aes-256-cbc", validKey, validIv)
+        return joined(decipher.update(validCiphertext), decipher.final())
       },
     }
   }
@@ -125,12 +156,12 @@ module platform {
 
   /** @throws {never} */
   export function registerSecretCipher(cipher: SecretCipher | undefined): void {
-    activeCipher = cipher
+    activeCipher = hasCipherMethods(cipher) ? cipher : undefined
   }
 
   /** @throws {SecretCipherUnavailableError} */
   export function installedSecretCipher(): SecretCipher {
-    if (activeCipher === undefined) throw new SecretCipherUnavailableError()
+    if (activeCipher === undefined || !hasCipherMethods(activeCipher)) throw new SecretCipherUnavailableError()
     return activeCipher
   }
 }

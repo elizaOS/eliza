@@ -1,0 +1,226 @@
+// spec/core/settingsKeys.md, "Story: Keep persisted settings decryptable under the selected key"; spec/core/settingsKeys.md, "Recognized ciphertext fails explicitly when authentication or decryption fails"; spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { Foreign } from "../src/edge.vibe"
+import {
+  installedSecretCipher,
+  nodeSecretCipher,
+  registerSecretCipher,
+  SecretCipherUnavailableError,
+} from "../src/utils/crypto-primitives.vibe"
+
+module cryptoBoundary {
+  import * as nodeCrypto from "node:crypto"
+
+  /** @throws {never} */
+  export function nodeCryptoModule(): unknown {
+    return nodeCrypto
+  }
+
+  /** @throws {never} */
+  export function makeSpyHost(counters: { createCalls: number; decipherCalls: number }): unknown {
+    return {
+      createCipheriv() {
+        counters.createCalls += 1
+        throw new Error("host createCipheriv should not be called")
+      },
+      createDecipheriv() {
+        counters.decipherCalls += 1
+        throw new Error("host createDecipheriv should not be called")
+      },
+    }
+  }
+
+  /** @throws {never} */
+  export function makeFaultyCipherHost(mode: "truncated-tag" | "non-bytes-tag" | "bad-chunk"): unknown {
+    return {
+      createCipheriv() {
+        return {
+          setAAD() {},
+          update: () => (mode === "bad-chunk" ? ("not-bytes" as unknown as Uint8Array) : new Uint8Array([1, 2, 3])),
+          final: () => new Uint8Array(0),
+          getAuthTag: () => {
+            if (mode === "truncated-tag") return new Uint8Array(12).fill(0xaa)
+            if (mode === "non-bytes-tag") return ({ length: 16 }) as unknown as Uint8Array
+            return new Uint8Array(16).fill(0xbb)
+          },
+        }
+      },
+      createDecipheriv() {
+        throw new Error("unused")
+      },
+    }
+  }
+  /** @throws {never} */
+  export function registerCipherInput(register: (cipher: undefined) => void, value: unknown): void {
+    Reflect.apply(register, undefined, [value])
+  }
+}
+import { makeFaultyCipherHost, makeSpyHost, nodeCryptoModule, registerCipherInput } from cryptoBoundary
+
+effect function expectFailure(
+  attempt: unknown!Foreign,
+  ctor: typeof TypeError | typeof RangeError | typeof SecretCipherUnavailableError,
+  fragment?: string,
+) {
+  const caught = (try Effect.flip(attempt)).cause
+  assert.isTrue(caught instanceof ctor)
+  if (fragment !== undefined && caught instanceof Error) {
+    assert.isTrue(caught.message.includes(fragment))
+  }
+}
+
+effect function expectErrorType(
+  fn: () => unknown,
+  ctor: typeof TypeError | typeof RangeError | typeof SecretCipherUnavailableError,
+  fragment?: string,
+) {
+  try expectFailure(Effect.try({ try: fn, catch: (cause) => new Foreign({ cause }) }), ctor, fragment)
+}
+
+it.effect('nodeSecretCipher rejects non-Uint8Array keys, IVs, tags, and buffers before calling the host cipher while preserving Uint8Array subarray round-trips (spec/core/settingsKeys.md, "Recognized ciphertext fails explicitly when authentication or decryption fails")', () => effect {
+  const counters = { createCalls: 0, decipherCalls: 0 }
+  const guarded = nodeSecretCipher(makeSpyHost(counters))
+  assert.isDefined(guarded)
+
+  const key = new Uint8Array(32).fill(0x11)
+  const gcmIv = new Uint8Array(12).fill(0x22)
+  const cbcIv = new Uint8Array(16).fill(0x33)
+  const tag = new Uint8Array(16).fill(0x44)
+  const payload = new Uint8Array([1, 2, 3, 4])
+  const aad = new Uint8Array([5, 6])
+
+  try expectErrorType(
+    () => guarded!.encryptAes256Gcm("0123456789abcdef0123456789abcdef" as unknown as Uint8Array, gcmIv, payload, aad),
+    TypeError,
+    "AES-256 key",
+  )
+  try expectErrorType(
+    () => guarded!.encryptAes256Gcm(new Uint16Array(32) as unknown as Uint8Array, gcmIv, payload, aad),
+    TypeError,
+    "AES-256 key",
+  )
+  try expectErrorType(
+    () => guarded!.encryptAes256Gcm(new Array(32).fill(1) as unknown as Uint8Array, gcmIv, payload, aad),
+    TypeError,
+    "AES-256 key",
+  )
+  try expectErrorType(
+    () => guarded!.encryptAes256Gcm(key, new Uint32Array(12) as unknown as Uint8Array, payload, aad),
+    TypeError,
+    "AES-GCM IV",
+  )
+  try expectErrorType(
+    () => guarded!.encryptAes256Gcm(key, gcmIv, "plaintext" as unknown as Uint8Array, aad),
+    TypeError,
+    "AES-GCM plaintext",
+  )
+  try expectErrorType(
+    () => guarded!.encryptAes256Gcm(key, gcmIv, payload, "aad" as unknown as Uint8Array),
+    TypeError,
+    "AES-GCM AAD",
+  )
+  try expectErrorType(
+    () => guarded!.decryptAes256Gcm(key, gcmIv, payload, new Uint16Array(16) as unknown as Uint8Array, aad),
+    TypeError,
+    "AES-GCM tag",
+  )
+  try expectErrorType(
+    () => guarded!.decryptAes256Gcm(key, gcmIv, "ciphertext" as unknown as Uint8Array, tag, aad),
+    TypeError,
+    "AES-GCM ciphertext",
+  )
+  try expectErrorType(
+    () => guarded!.decryptAes256Gcm(key, gcmIv, payload, tag, null as unknown as Uint8Array),
+    TypeError,
+    "AES-GCM AAD",
+  )
+  try expectErrorType(
+    () => guarded!.decryptAes256Cbc(key, new Uint16Array(16) as unknown as Uint8Array, payload),
+    TypeError,
+    "AES-CBC IV",
+  )
+  try expectErrorType(
+    () => guarded!.decryptAes256Cbc(key, cbcIv, [1, 2, 3, 4] as unknown as Uint8Array),
+    TypeError,
+    "AES-CBC ciphertext",
+  )
+  try expectErrorType(
+    () => guarded!.decryptAes256Gcm(key, gcmIv, payload, tag.subarray(0, 12), aad),
+    RangeError,
+    "Invalid AES-GCM tag length: 12 bytes. Expected 16 bytes.",
+  )
+  assert.strictEqual(counters.createCalls, 0)
+  assert.strictEqual(counters.decipherCalls, 0)
+
+  const native = nodeSecretCipher(nodeCryptoModule())
+  assert.isDefined(native)
+  const backing = new Uint8Array(96)
+  for (let i = 0; i < backing.length; i += 1) backing[i] = i
+  const keySlice = backing.subarray(4, 36)
+  const ivSlice = backing.subarray(40, 52)
+  const aadSlice = backing.subarray(56, 64)
+  const plainSlice = backing.subarray(68, 84)
+  const encrypted = try Effect.try({
+    try: () => native!.encryptAes256Gcm(keySlice, ivSlice, plainSlice, aadSlice),
+    catch: (cause) => new Foreign({ cause }),
+  })
+  assert.strictEqual(encrypted.tag.byteLength, 16)
+  const decrypted = try Effect.try({
+    try: () => native!.decryptAes256Gcm(keySlice, ivSlice, encrypted.ciphertext, encrypted.tag, aadSlice),
+    catch: (cause) => new Foreign({ cause }),
+  })
+  assert.deepStrictEqual(decrypted, plainSlice)
+})
+
+it.effect('nodeSecretCipher encryptAes256Gcm rejects truncated or non-Uint8Array auth tags and invalid output chunks from a host cipher (spec/core/settingsKeys.md, "Recognized ciphertext fails explicitly when authentication or decryption fails")', () => effect {
+  const key = new Uint8Array(32).fill(0x55)
+  const iv = new Uint8Array(12).fill(0x66)
+  const plaintext = new Uint8Array([10, 20, 30])
+  const aad = new Uint8Array([40, 50])
+
+  try expectErrorType(
+    () => nodeSecretCipher(makeFaultyCipherHost("truncated-tag"))!.encryptAes256Gcm(key, iv, plaintext, aad),
+    RangeError,
+    "Invalid AES-GCM tag length: 12 bytes. Expected 16 bytes.",
+  )
+  try expectErrorType(
+    () => nodeSecretCipher(makeFaultyCipherHost("non-bytes-tag"))!.encryptAes256Gcm(key, iv, plaintext, aad),
+    TypeError,
+    "AES-GCM tag",
+  )
+  try expectErrorType(
+    () => nodeSecretCipher(makeFaultyCipherHost("bad-chunk"))!.encryptAes256Gcm(key, iv, plaintext, aad),
+    TypeError,
+    "AES cipher output",
+  )
+})
+
+it.effect('registerSecretCipher fails closed to SecretCipherUnavailableError on null or incomplete cipher registrations (spec/core/settingsKeys.md, "Story: Keep persisted settings decryptable under the selected key"; spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => effect {
+  const original = try Effect.try({
+    try: () => installedSecretCipher(),
+    catch: (cause) => new Foreign({ cause }),
+  })
+  try ensuring(effect {
+    registerCipherInput(registerSecretCipher, null)
+    try expectFailure(Effect.try({ try: () => installedSecretCipher(), catch: (cause) => new Foreign({ cause }) }), SecretCipherUnavailableError)
+
+    registerCipherInput(registerSecretCipher, { encryptAes256Gcm: original.encryptAes256Gcm })
+    try expectFailure(Effect.try({ try: () => installedSecretCipher(), catch: (cause) => new Foreign({ cause }) }), SecretCipherUnavailableError)
+
+    registerCipherInput(registerSecretCipher, "not-a-cipher")
+    try expectFailure(Effect.try({ try: () => installedSecretCipher(), catch: (cause) => new Foreign({ cause }) }), SecretCipherUnavailableError)
+
+    registerSecretCipher(undefined)
+    try expectFailure(Effect.try({ try: () => installedSecretCipher(), catch: (cause) => new Foreign({ cause }) }), SecretCipherUnavailableError)
+
+    assert.isUndefined(nodeSecretCipher(null))
+    assert.isUndefined(nodeSecretCipher("crypto"))
+    assert.isUndefined(nodeSecretCipher({ createCipheriv: () => ({}) }))
+  }, sync(() => registerSecretCipher(original)))
+
+  const restored = try Effect.try({
+    try: () => installedSecretCipher(),
+    catch: (cause) => new Foreign({ cause }),
+  })
+  assert.strictEqual(restored, original)
+})
