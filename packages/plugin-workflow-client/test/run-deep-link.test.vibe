@@ -11,5 +11,7 @@ it.effect("a deep link the app built opens its run", effect () => {
       route,
     )
     assert.strictEqual(parseWorkflowRunDeepLink("eliza://workflows/runs/run.1?workflowId=wf:2"), undefined)
+    assert.strictEqual(parseWorkflowRunDeepLink("eliza://workflows/runs/run.1?workflowId=a&workflowId=b&versionId=v3"), undefined)
+    assert.strictEqual(parseWorkflowRunDeepLink("eliza://workflows/runs/run.1?workflowId=wf:2&versionId=v3&extra=1"), undefined)
   })
 })

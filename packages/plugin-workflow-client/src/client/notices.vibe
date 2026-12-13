@@ -149,6 +149,8 @@ export function parseWorkflowRunDeepLink(link: string): Pick<WorkflowNoticeRoute
   const found = /^eliza:\/\/workflows\/runs\/([^/?#]{1,384})\?([^#]+)$/iu.exec(link.trim())
   if (found === null) return undefined
   const params = new URLSearchParams(found[2] ?? "")
+  const keys = [...params.keys()]
+  if (keys.length !== 2 || !keys.includes("workflowId") || !keys.includes("versionId")) return undefined
   const workflowId = params.get("workflowId") ?? ""
   const versionId = params.get("versionId") ?? ""
   let runId = ""
