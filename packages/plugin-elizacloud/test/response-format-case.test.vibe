@@ -1,0 +1,12 @@
+// spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request"
+import { assert, it } from "@effect/vitest"
+import { normalizeCloudResponseFormat } from "../src/models.vibe"
+
+it('Read a cased or padded response format as the named format (spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request")', () => {
+  assert.strictEqual(normalizeCloudResponseFormat("json_object"), "json_object")
+  assert.strictEqual(normalizeCloudResponseFormat(" JSON_OBJECT "), "json_object")
+  assert.strictEqual(normalizeCloudResponseFormat({ type: "text" }), "text")
+  assert.strictEqual(normalizeCloudResponseFormat("bogus"), undefined)
+  assert.strictEqual(normalizeCloudResponseFormat(""), undefined)
+  assert.strictEqual(normalizeCloudResponseFormat(undefined), undefined)
+})
