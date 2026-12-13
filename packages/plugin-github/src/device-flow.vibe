@@ -43,7 +43,7 @@ schema GitHubIdentity {
 const activeFlows = new Map<string, GitHubDeviceFlowPublicStatus>()
 
 export function getGitHubDeviceFlowStatus(agentKey: string): GitHubDeviceFlowPublicStatus | undefined {
-  return activeFlows.get(agentKey)
+  return activeFlows.get(agentKey.trim())
 }
 
 function verificationPage(uri: string): boolean {
@@ -92,10 +92,11 @@ function recordPublicFlow(agentKey: string, userCode: string, verificationUri: s
   }
 }
 
-export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agentKey: string) {
+export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agentKeyInput: string) {
+  const agentKey = agentKeyInput.trim()
   const raw = runtime.getSetting("GITHUB_OAUTH_CLIENT_ID")
   const clientId = typeof raw === "string" ? raw.trim() : ""
-  if (agentKey.trim() === "" || clientId === "") throw new GitHubDeviceConnectionFailed({ stage: "configuration" })
+  if (agentKey === "" || clientId === "") throw new GitHubDeviceConnectionFailed({ stage: "configuration" })
   const challenge = try Schema.decodeUnknownEffect(ProviderChallenge)(try githubDeviceForm("/login/device/code", new URLSearchParams({ client_id: clientId, scope: "repo read:user notifications" })))
   if (challenge.device_code === "" || challenge.user_code === "" || challenge.expires_in <= 0 || challenge.interval <= 0 || !verificationPage(challenge.verification_uri)) throw new GitHubDeviceConnectionFailed({ stage: "challenge" })
   const deviceCode = Redacted.make(challenge.device_code)
@@ -110,7 +111,7 @@ export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agent
     verificationUri: challenge.verification_uri,
     expiresInSeconds: challenge.expires_in,
     effect poll(flowId: string, authenticatedAgent: string) {
-      if (binding.flowId !== flowId || binding.agentKey !== authenticatedAgent) throw new GitHubDeviceConnectionFailed({ stage: "unknown-flow" })
+      if (binding.flowId !== flowId || binding.agentKey !== authenticatedAgent.trim()) throw new GitHubDeviceConnectionFailed({ stage: "unknown-flow" })
       const before = try model.state()
       const nowMs = try Clock.currentTimeMillis
       if (enabled(before, { type: "expireGitHubDevice", nowMs }, "GitHubDeviceHost")) {

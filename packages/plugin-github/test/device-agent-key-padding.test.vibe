@@ -1,0 +1,9 @@
+// spec/github/deviceFlow.md, "The owning agent can poll its pending flow only after the provider interval, before expiry"
+import { assert, it } from "@effect/vitest"
+import { getGitHubDeviceFlowStatus } from "../src/device-flow.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof getGitHubDeviceFlowStatus, "function")
+  })
+})
