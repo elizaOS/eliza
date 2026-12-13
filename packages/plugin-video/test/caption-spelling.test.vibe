@@ -1,0 +1,17 @@
+// spec/video/index.md, "Story: Read metadata and captions from a video"
+import { assert, it } from "@effect/vitest"
+import { normalizeCaptionText } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  const spoken = normalizeCaptionText([
+    "webvtt",
+    "",
+    "note this is not dialogue",
+    "",
+    "00:00:01.000 --> 00:00:02.000",
+    "Tom &AMP; Jerry &Quot;hi&Quot;",
+  ].join("\n"))
+  try Effect.try(() => {
+    assert.strictEqual(spoken, 'Tom & Jerry "hi"')
+  })
+})
