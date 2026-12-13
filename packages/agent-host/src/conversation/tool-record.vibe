@@ -179,30 +179,35 @@ function scrubUnknown(value: unknown, text: string, notice: string): unknown {
   return value
 }
 
+const transcriptEncoder = new TextEncoder()
+const byteLength = (text: string): number => transcriptEncoder.encode(text).length
+
 function boundedTranscript(transcript: readonly RecordedExchange[]): RecordedExchange[] {
   const kept: RecordedExchange[] = []
   let bytes = 2
   for (const exchange of transcript) {
     const raw = JSON.stringify(exchange)
-    if (bytes + raw.length <= maxTranscriptBytes) {
+    if (bytes + byteLength(raw) <= maxTranscriptBytes) {
       kept.push(exchange)
-      bytes += raw.length + 1
+      bytes += byteLength(raw) + 1
       continue
     }
     const remaining = Math.max(256, maxTranscriptBytes - bytes)
-    const perResult = Math.max(128, Math.floor(remaining / Math.max(1, exchange.toolResults.length + 1)))
-    const trimmed: RecordedExchange = {
-      content: exchange.content === null ? null : exchange.content.slice(0, perResult),
-      toolCalls: exchange.toolCalls,
-      toolResults: exchange.toolResults.map((result) => ({
-        ...result,
-        content: result.content.length > perResult ? `${result.content.slice(0, perResult - 1)}\u2026` : result.content,
-      })),
+    let perResult = Math.max(128, Math.floor(remaining / Math.max(1, exchange.toolResults.length + 1)))
+    let trimmed: RecordedExchange | undefined
+    while (perResult >= 16) {
+      const candidate: RecordedExchange = {
+        content: exchange.content === null ? null : exchange.content.slice(0, perResult),
+        toolCalls: exchange.toolCalls,
+        toolResults: exchange.toolResults.map((result) => ({
+          ...result,
+          content: result.content.length > perResult ? `${result.content.slice(0, perResult - 1)}\u2026` : result.content,
+        })),
+      }
+      if (bytes + byteLength(JSON.stringify(candidate)) <= maxTranscriptBytes) { trimmed = candidate; break }
+      perResult = Math.floor(perResult / 2)
     }
-    const trimmedRaw = JSON.stringify(trimmed)
-    if (bytes + trimmedRaw.length <= maxTranscriptBytes || kept.length === 0) {
-      kept.push(trimmed)
-    }
+    if (trimmed !== undefined) kept.push(trimmed)
     break
   }
   return kept
