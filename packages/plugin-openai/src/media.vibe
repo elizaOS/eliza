@@ -184,8 +184,11 @@ export function handleImageGeneration(
   params: ExtendedImageGenerationParams,
 ): Promise<ExtendedImageGenerationResult[]> {
   return runPromise(effect {
-    if (typeof params.prompt !== "string" || params.prompt.trim().length === 0) {
+    if (typeof params.prompt !== "string" || !/[\p{L}\p{N}]/u.test(params.prompt)) {
       throw new OpenAiFailure({ reason: "IMAGE generation requires a non-empty prompt.", retryable: false })
+    }
+    if (params.size !== undefined && !/^\d+x\d+$/u.test(params.size.trim())) {
+      throw new OpenAiFailure({ reason: "IMAGE size must name a width and height.", retryable: false })
     }
     const count = params.count ?? 1
     if (!Number.isInteger(count) || count < 1 || count > 10) {
