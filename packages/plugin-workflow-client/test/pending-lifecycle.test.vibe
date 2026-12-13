@@ -1,10 +1,11 @@
 // spec/workflow/intents.md, "Story: Preserve the owner’s pending action across transport uncertainty"
 import { assert, it } from "@effect/vitest"
-import { workflowIntentKey, workflowIntentOwnerPrefix } from "../src/client/intents.vibe"
+import { pendingLifecycleIds, workflowIntentKey, workflowIntentOwnerPrefix } from "../src/client/intents.vibe"
 
-it.effect("regression", effect () => {
-  try Effect.try(() => {
+it("only this owner's unique pending lifecycle ids come back", () => {
     const owner = { origin: "https://example.com", ownerId: "owner-1", agentId: "agent-1" }
+    const other = { ...owner, ownerId: "owner-2" }
+    const keys = [workflowIntentKey(owner, "intent-1") + ":lifecycle", workflowIntentKey(owner, "intent-1") + ":lifecycle", workflowIntentKey(owner, "intent-2") + ":lifecycle", workflowIntentKey(other, "intent-3") + ":lifecycle", workflowIntentKey(owner, "intent-4")]
+    assert.deepStrictEqual(pendingLifecycleIds(keys, owner), ["intent-1", "intent-2"])
     assert.ok(workflowIntentKey(owner, "intent-1").startsWith(workflowIntentOwnerPrefix(owner)))
-  })
 })
