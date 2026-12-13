@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { LocationWatchRefused, locationWatchMachine, watchDeviceLocation } from "../src/index.vibe"
+
+it.effect("a watch with an unreadable cache age is refused before registering", effect () => {
+  const asked: string[] = []
+  const client = {
+    checkPermissions: async () => ({ location: "granted", accuracy: "precise" }),
+    watchPosition: async () => { asked.push("watch"); return { watchId: "watch-1" } },
+    clearWatch: async () => {},
+    onLocation: async () => ({ remove: async () => {} }),
+  }
+  provide locationWatchMachine() {
+    const refused = watchDeviceLocation(client as never, () => undefined, { maxAge: 1.5 }) catch (error) => error instanceof LocationWatchRefused ? "refused" : "unexpected"
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.deepStrictEqual(asked, [])
+    })
+  }
+})

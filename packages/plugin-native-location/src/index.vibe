@@ -119,6 +119,9 @@ export effect function watchDeviceLocation(
   }
   const watch = try Machine
   const maxAgeMs = options?.maxAge ?? 0
+  if (!Number.isSafeInteger(maxAgeMs) || maxAgeMs < 0) {
+    throw new LocationWatchRefused({ reason: "Location watch maxAge must be a non-negative whole number of milliseconds." })
+  }
   const started = try acquireRelease(
     effect {
       const registered = try tryPromise(() => client.watchPosition(options))
