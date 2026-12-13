@@ -1,0 +1,509 @@
+// spec/core/ingressSnapshots.md, "Binding requires matching message, agent, room and entity identity"; spec/core/ingressSnapshots.md, "Reuse requires exact redacted content and every projected stored segment"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  bindIncomingMessagePersistence,
+  ElizaError,
+  MESSAGE_CONTENT_PARENT_INLINE_MAX_BYTES,
+  MESSAGE_CONTENT_SEGMENT_TABLE,
+  persistIncomingMessageMemory,
+  persistMessageMemory,
+  replaceStoredMessageContent,
+  stringToUuid,
+  type Content,
+  type IAgentRuntime,
+  type Memory,
+  type UUID,
+} from "../src/index.vibe"
+import { buildMessageContentProjectionOrThrow } from "../src/runtime/message-content-segments.vibe"
+import { deepEqual } from "../src/runtime/message-content-storage.vibe"
+
+module edge {
+  import type { Content } from "../src/index.vibe"
+
+  /** @throws {never} */
+  export function makeBuffer(bytes: readonly number[]): ArrayBuffer {
+    const buf = new ArrayBuffer(bytes.length)
+    new Uint8Array(buf).set(bytes)
+    return buf
+  }
+
+  /** @throws {never} */
+  export function makeDetachedBuffer(): ArrayBuffer {
+    const buf = new ArrayBuffer(4)
+    structuredClone(buf, { transfer: [buf] })
+    return buf
+  }
+
+  /** @throws {never} */
+  export function makeDetachedView(): Uint8Array {
+    const buf = new ArrayBuffer(4)
+    const view = new Uint8Array(buf)
+    structuredClone(buf, { transfer: [buf] })
+    return view
+  }
+
+  /** @throws {never} */
+  export function makeSharedBuffer(bytes: readonly number[]): SharedArrayBuffer | null {
+    if (typeof SharedArrayBuffer !== "function") return null
+    const buf = new SharedArrayBuffer(bytes.length)
+    new Uint8Array(buf).set(bytes)
+    return buf
+  }
+
+  /** @throws {never} */
+  export function makeThrowingGetterObject(key: string): {
+    value: Record<string, unknown>
+    getCalls: () => number
+  } {
+    let calls = 0
+    const value: Record<string, unknown> = {}
+    Object.defineProperty(value, key, {
+      enumerable: true,
+      configurable: true,
+      get() {
+        calls += 1
+        throw new Error(`getter ${key} must not run`)
+      },
+    })
+    return { value, getCalls: () => calls }
+  }
+
+  /** @throws {never} */
+  export function makeWriteOnlySetterObject(key: string): Record<string, unknown> {
+    const value: Record<string, unknown> = {}
+    Object.defineProperty(value, key, {
+      enumerable: true,
+      configurable: true,
+      set(_next: unknown) {},
+    })
+    return value
+  }
+
+  /** @throws {never} */
+  export function makeSharedGetterPair(): {
+    left: Record<string, unknown>
+    right: Record<string, unknown>
+    getCalls: () => number
+  } {
+    let calls = 0
+    const getter = () => {
+      calls += 1
+      return 42
+    }
+    const left: Record<string, unknown> = {}
+    const right: Record<string, unknown> = {}
+    Object.defineProperty(left, "x", { enumerable: true, configurable: true, get: getter })
+    Object.defineProperty(right, "x", { enumerable: true, configurable: true, get: getter })
+    return { left, right, getCalls: () => calls }
+  }
+
+  /** @throws {never} */
+  export function makeThrowingGetterArray(): {
+    value: unknown[]
+    getCalls: () => number
+  } {
+    let calls = 0
+    const value: unknown[] = []
+    Object.defineProperty(value, 0, {
+      enumerable: true,
+      configurable: true,
+      get() {
+        calls += 1
+        throw new Error("array getter must not run")
+      },
+    })
+    return { value, getCalls: () => calls }
+  }
+
+  /** @throws {never} */
+  export function makeRevokedProxy(): unknown {
+    const { proxy, revoke } = Proxy.revocable({ a: 1 }, {})
+    revoke()
+    return proxy
+  }
+
+  /** @throws {never} */
+  export function makeThrowingTrapProxies(): unknown[] {
+    return [
+      new Proxy({ a: 1 }, {
+        getPrototypeOf() {
+          throw new Error("getPrototypeOf trap exploded")
+        },
+      }),
+      new Proxy({ a: 1 }, {
+        ownKeys() {
+          throw new Error("ownKeys trap exploded")
+        },
+      }),
+      new Proxy({ a: 1 }, {
+        getOwnPropertyDescriptor() {
+          throw new Error("getOwnPropertyDescriptor trap exploded")
+        },
+      }),
+    ]
+  }
+
+  /** @throws {never} */
+  export function makeFakeBuiltinPrototypes(): Array<{ fake: unknown; real: unknown }> {
+    return [
+      { fake: Object.create(Date.prototype), real: new Date(0) },
+      { fake: Object.create(RegExp.prototype), real: /a/g },
+      { fake: Object.create(Map.prototype), real: new Map() },
+      { fake: Object.create(Set.prototype), real: new Set() },
+      { fake: Object.create(URL.prototype), real: new URL("https://a.example") },
+      { fake: Object.create(URLSearchParams.prototype), real: new URLSearchParams("a=1") },
+      { fake: Object.create(Number.prototype), real: Object(1) },
+      { fake: Object.create(ArrayBuffer.prototype), real: new ArrayBuffer(0) },
+    ]
+  }
+
+  /** @throws {never} */
+  export function makeTaggedBoxedNumber(value: number, tag: string): unknown {
+    const boxed = Object(value) as Record<string, unknown>
+    boxed.tag = tag
+    return boxed
+  }
+
+  /** @throws {never} */
+  export function makeHiddenPropContent(text: string): Content {
+    const content: Record<string, unknown> = { text }
+    Object.defineProperty(content, "internalTag", {
+      value: "secret-tag",
+      enumerable: false,
+      configurable: true,
+      writable: true,
+    })
+    return content as Content
+  }
+
+  /** @throws {never} */
+  export function makeThrowingMetadataRecord(base: Record<string, unknown>): Record<string, unknown> {
+    const metadata: Record<string, unknown> = { ...base }
+    Object.defineProperty(metadata, "timestamp", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        throw new Error("metadata timestamp getter must not run")
+      },
+    })
+    return metadata
+  }
+
+  /** @throws {never} */
+  export async function catchAsyncError(fn: () => Promise<unknown>): Promise<unknown> {
+    try {
+      await fn()
+      return undefined
+    } catch (error) {
+      return error
+    }
+  }
+
+  /** @throws {never} */
+  export function catchSyncError(fn: () => unknown): unknown {
+    try {
+      fn()
+      return undefined
+    } catch (error) {
+      return error
+    }
+  }
+}
+
+import {
+  catchAsyncError,
+  catchSyncError,
+  makeBuffer,
+  makeDetachedBuffer,
+  makeDetachedView,
+  makeFakeBuiltinPrototypes,
+  makeHiddenPropContent,
+  makeRevokedProxy,
+  makeSharedBuffer,
+  makeSharedGetterPair,
+  makeTaggedBoxedNumber,
+  makeThrowingGetterArray,
+  makeThrowingGetterObject,
+  makeThrowingMetadataRecord,
+  makeThrowingTrapProxies,
+  makeWriteOnlySetterObject,
+} from edge
+
+function makeRuntime(options: {
+  agentId: UUID
+  messages?: Memory[]
+  segments?: Memory[]
+  redact?: (value: string) => string
+}): {
+  runtime: IAgentRuntime
+  created: Memory[]
+  updated: Array<{ id: UUID; content: Content }>
+  segmentQueries: UUID[][]
+} {
+  const created: Memory[] = []
+  const updated: Array<{ id: UUID; content: Content }> = []
+  const segmentQueries: UUID[][] = []
+  const runtime = {
+    agentId: options.agentId,
+    redactSecrets(value: string) {
+      return options.redact ? options.redact(value) : value
+    },
+    async getMemoriesByIds(ids: UUID[], tableName?: string) {
+      if (tableName === MESSAGE_CONTENT_SEGMENT_TABLE) {
+        segmentQueries.push([...ids])
+        return options.segments ?? []
+      }
+      return options.messages ?? []
+    },
+    async createMemory(memory: Memory) {
+      created.push(memory)
+      return memory.id ?? stringToUuid("mcs-created-id")
+    },
+    async updateMemory(patch: { id: UUID; content: Content }) {
+      updated.push(patch)
+      return true
+    },
+  } as unknown as IAgentRuntime
+  return { runtime, created, updated, segmentQueries }
+}
+
+describe('message-content-storage deepEqual and ingress reuse hardening (spec/core/ingressSnapshots.md, "Reuse requires exact redacted content and every projected stored segment")', () => {
+  it("distinguishes ArrayBuffer, SharedArrayBuffer, boxed primitives, URL, URLSearchParams, and opaque built-ins", () => {
+    assert.strictEqual(deepEqual(makeBuffer([1, 2, 3, 4]), makeBuffer([1, 2, 3, 4])), true)
+    assert.strictEqual(deepEqual(makeBuffer([1, 2, 3, 4]), makeBuffer([1, 2, 3, 5])), false)
+    assert.strictEqual(deepEqual(makeBuffer([1, 2]), makeBuffer([1, 2, 3, 4])), false)
+    assert.strictEqual(deepEqual(makeDetachedBuffer(), new ArrayBuffer(0)), false)
+    assert.strictEqual(deepEqual(makeDetachedView(), new Uint8Array(0)), false)
+
+    const sabA = makeSharedBuffer([1, 2, 3])
+    const sabB = makeSharedBuffer([1, 2, 3])
+    const sabC = makeSharedBuffer([1, 2, 4])
+    if (sabA && sabB && sabC) {
+      assert.strictEqual(deepEqual(sabA, sabB), true)
+      assert.strictEqual(deepEqual(sabA, sabC), false)
+    }
+
+    assert.strictEqual(deepEqual(Object(1), Object(2)), false)
+    assert.strictEqual(deepEqual(Object(1), Object(1)), true)
+    assert.strictEqual(deepEqual(Object(Number.NaN), Object(Number.NaN)), true)
+    assert.strictEqual(deepEqual(Object(-0), Object(0)), false)
+    assert.strictEqual(deepEqual(Object(true), Object(false)), false)
+    assert.strictEqual(deepEqual(Object(true), Object(true)), true)
+    assert.strictEqual(deepEqual(Object(1n), Object(2n)), false)
+    assert.strictEqual(deepEqual(Object(1n), Object(1n)), true)
+    const symA = Symbol("a")
+    const symB = Symbol("b")
+    assert.strictEqual(deepEqual(Object(symA), Object(symB)), false)
+    assert.strictEqual(deepEqual(Object(symA), Object(symA)), true)
+    assert.strictEqual(
+      deepEqual(makeTaggedBoxedNumber(1, "a"), makeTaggedBoxedNumber(1, "b")),
+      false,
+    )
+
+    assert.strictEqual(
+      deepEqual(new URL("https://a.example/one"), new URL("https://b.example/one")),
+      false,
+    )
+    assert.strictEqual(
+      deepEqual(new URL("https://a.example/one"), new URL("https://a.example/one")),
+      true,
+    )
+    assert.strictEqual(
+      deepEqual(new URLSearchParams("a=1"), new URLSearchParams("a=2")),
+      false,
+    )
+    assert.strictEqual(
+      deepEqual(new URLSearchParams("a=1&b=2"), new URLSearchParams("a=1&b=2")),
+      true,
+    )
+
+    const wm = new WeakMap<object, number>()
+    assert.strictEqual(deepEqual(wm, wm), true)
+    assert.strictEqual(deepEqual(new WeakMap(), new WeakMap()), false)
+    const ws = new WeakSet<object>()
+    assert.strictEqual(deepEqual(ws, ws), true)
+    assert.strictEqual(deepEqual(new WeakSet(), new WeakSet()), false)
+    const p = Promise.resolve(1)
+    assert.strictEqual(deepEqual(p, p), true)
+    assert.strictEqual(deepEqual(Promise.resolve(1), Promise.resolve(1)), false)
+  })
+
+  it("compares own descriptors without invoking getters and never throws on revoked proxies, throwing traps, or fake built-in prototypes", () => {
+    const getterObj = makeThrowingGetterObject("x")
+    assert.strictEqual(deepEqual(getterObj.value, { x: 1 }), false)
+    assert.strictEqual(getterObj.getCalls(), 0)
+
+    assert.strictEqual(deepEqual(makeWriteOnlySetterObject("x"), { x: undefined }), false)
+
+    const shared = makeSharedGetterPair()
+    assert.strictEqual(deepEqual(shared.left, shared.right), true)
+    assert.strictEqual(shared.getCalls(), 0)
+
+    const getterArr = makeThrowingGetterArray()
+    assert.strictEqual(deepEqual(getterArr.value, [1]), false)
+    assert.strictEqual(getterArr.getCalls(), 0)
+
+    assert.strictEqual(deepEqual(makeRevokedProxy(), { a: 1 }), false)
+    for (const proxy of makeThrowingTrapProxies()) {
+      assert.strictEqual(deepEqual(proxy, { a: 1 }), false)
+    }
+
+    for (const { fake, real } of makeFakeBuiltinPrototypes()) {
+      assert.strictEqual(deepEqual(fake, real), false)
+      assert.strictEqual(deepEqual(real, fake), false)
+    }
+  })
+
+  it("handles malformed non-array attachments and null attachment elements without crashing persistence or reuse", async () => {
+    const agentId = stringToUuid("mcs-agent-malformed")
+    const roomId = stringToUuid("mcs-room-malformed")
+    const entityId = stringToUuid("mcs-entity-malformed")
+    const messageId = stringToUuid("mcs-msg-malformed")
+
+    const malformedContent = {
+      text: "hello",
+      attachments: { notAnArray: true },
+    } as unknown as Content
+
+    const { runtime, created, updated } = makeRuntime({ agentId })
+    const createdId = await persistMessageMemory(runtime, {
+      id: messageId,
+      agentId,
+      roomId,
+      entityId,
+      content: malformedContent,
+    })
+    assert.strictEqual(createdId, messageId)
+    assert.strictEqual(created.length, 1)
+
+    await replaceStoredMessageContent(runtime, messageId, {
+      text: "updated",
+      attachments: [null, "bad"] as unknown as Content["attachments"],
+    })
+    assert.strictEqual(updated.length, 1)
+
+    const existing: Memory = {
+      id: messageId,
+      agentId,
+      roomId,
+      entityId,
+      content: malformedContent,
+    }
+    const reuse = makeRuntime({ agentId, messages: [existing] })
+    const reusedId = await persistIncomingMessageMemory(reuse.runtime, {
+      id: messageId,
+      agentId,
+      roomId,
+      entityId,
+      content: malformedContent,
+    })
+    assert.strictEqual(reusedId, messageId)
+
+    const mismatchErr = await catchAsyncError(() =>
+      persistIncomingMessageMemory(reuse.runtime, {
+        id: messageId,
+        agentId,
+        roomId,
+        entityId,
+        content: {
+          text: "different",
+          attachments: [null] as unknown as Content["attachments"],
+        },
+      }),
+    )
+    assert.strictEqual(
+      mismatchErr instanceof ElizaError && mismatchErr.code === "MESSAGE_CONTENT_PUBLICATION_CONFLICT",
+      true,
+    )
+  })
+
+  it("rejects empty-projection false matches, duplicate segment rows, getter-bearing segment metadata, and blank snapshot ids", async () => {
+    const agentId = stringToUuid("mcs-agent-reuse")
+    const roomId = stringToUuid("mcs-room-reuse")
+    const entityId = stringToUuid("mcs-entity-reuse")
+    const inlineId = stringToUuid("mcs-msg-inline-mismatch")
+
+    const existingInline: Memory = {
+      id: inlineId,
+      agentId,
+      roomId,
+      entityId,
+      content: { text: "short body" },
+    }
+    const inlineHost = makeRuntime({ agentId, messages: [existingInline] })
+    const inlineErr = await catchAsyncError(() =>
+      persistIncomingMessageMemory(inlineHost.runtime, {
+        id: inlineId,
+        agentId,
+        roomId,
+        entityId,
+        content: makeHiddenPropContent("short body"),
+      }),
+    )
+    assert.strictEqual(
+      inlineErr instanceof ElizaError && inlineErr.code === "MESSAGE_CONTENT_PUBLICATION_CONFLICT",
+      true,
+    )
+    assert.strictEqual(inlineHost.segmentQueries.length, 0)
+
+    const longId = stringToUuid("mcs-msg-long-segments")
+    const longText = "A".repeat(MESSAGE_CONTENT_PARENT_INLINE_MAX_BYTES + 256)
+    const longMessage: Memory & { id: UUID } = {
+      id: longId,
+      agentId,
+      roomId,
+      entityId,
+      content: { text: longText },
+    }
+    const projection = buildMessageContentProjectionOrThrow(longMessage)
+    const parentRow: Memory = { ...longMessage, content: projection.content }
+
+    const firstSegment = projection.segments[0]
+    const corruptDuplicate: Memory = {
+      ...firstSegment,
+      content: { text: "corrupted-segment-copy" },
+    }
+    const dupHost = makeRuntime({
+      agentId,
+      messages: [parentRow],
+      segments: [corruptDuplicate, ...projection.segments],
+    })
+    const dupErr = await catchAsyncError(() => persistIncomingMessageMemory(dupHost.runtime, longMessage))
+    assert.strictEqual(
+      dupErr instanceof ElizaError && dupErr.code === "MESSAGE_CONTENT_PUBLICATION_CONFLICT",
+      true,
+    )
+
+    const getterSegments = projection.segments.map((segment, index) =>
+      index === 0
+        ? {
+          ...segment,
+          metadata: makeThrowingMetadataRecord((segment.metadata ?? {}) as Record<string, unknown>) as Memory["metadata"],
+        }
+        : segment,
+    )
+    const getterHost = makeRuntime({
+      agentId,
+      messages: [parentRow],
+      segments: getterSegments,
+    })
+    const getterErr = await catchAsyncError(() => persistIncomingMessageMemory(getterHost.runtime, longMessage))
+    assert.strictEqual(
+      getterErr instanceof ElizaError && getterErr.code === "MESSAGE_CONTENT_PUBLICATION_CONFLICT",
+      true,
+    )
+
+    const blankIdMemory: Memory = {
+      id: "   " as UUID,
+      agentId,
+      roomId,
+      entityId,
+      content: { text: "blank id" },
+    }
+    const blankErr = catchSyncError(() => bindIncomingMessagePersistence(blankIdMemory, blankIdMemory))
+    assert.strictEqual(
+      blankErr instanceof ElizaError && blankErr.code === "MESSAGE_CONTENT_PUBLICATION_CONFLICT",
+      true,
+    )
+  })
+})

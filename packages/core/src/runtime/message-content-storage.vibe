@@ -1,8 +1,8 @@
 // spec/core/ingressSnapshots.md, "Binding requires matching message, agent, room and entity identity"; spec/core/ingressSnapshots.md, "Reuse requires exact redacted content and every projected stored segment"
-import { foreign, type Foreign, promised, thrown, thrownValue } from "../edge.vibe"
+import { foreign, foreignSync, type Foreign, promised, thrown, thrownValue } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
 import type { Memory } from "../types/memory.vibe"
-import type { Content, UUID } from "../types/primitives.vibe"
+import type { Content, Media, UUID } from "../types/primitives.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 import { utf8ByteLength } from "../utils/unicode.vibe"
 import {
@@ -13,62 +13,364 @@ import {
 } from "./message-content-segments.vibe"
 
 module node {
-  function equalValues(left: unknown, right: unknown, seen: WeakMap<object, WeakSet<object>>): boolean {
-    if (Object.is(left, right)) return true
-    if (typeof left !== "object" || typeof right !== "object" || left === null || right === null) return false
-    if (Object.getPrototypeOf(left) !== Object.getPrototypeOf(right)) return false
-    const paired = seen.get(left)
-    if (paired?.has(right)) return true
-    if (paired) paired.add(right)
-    else seen.set(left, new WeakSet([right]))
-    if (left instanceof Date && right instanceof Date) return Object.is(left.getTime(), right.getTime())
-    if (left instanceof RegExp && right instanceof RegExp) return left.source === right.source && left.flags === right.flags
-    if (ArrayBuffer.isView(left) && ArrayBuffer.isView(right)) {
-      if (left.byteLength !== right.byteLength) return false
-      const a = new Uint8Array(left.buffer, left.byteOffset, left.byteLength)
-      const b = new Uint8Array(right.buffer, right.byteOffset, right.byteLength)
-      for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false
+  const objectToString = Object.prototype.toString
+  const dateGetTime = Date.prototype.getTime
+  const regExpSource = Object.getOwnPropertyDescriptor(RegExp.prototype, "source")?.get
+  const regExpFlagGetters = [
+    ["d", Object.getOwnPropertyDescriptor(RegExp.prototype, "hasIndices")?.get],
+    ["g", Object.getOwnPropertyDescriptor(RegExp.prototype, "global")?.get],
+    ["i", Object.getOwnPropertyDescriptor(RegExp.prototype, "ignoreCase")?.get],
+    ["m", Object.getOwnPropertyDescriptor(RegExp.prototype, "multiline")?.get],
+    ["s", Object.getOwnPropertyDescriptor(RegExp.prototype, "dotAll")?.get],
+    ["u", Object.getOwnPropertyDescriptor(RegExp.prototype, "unicode")?.get],
+    ["v", Object.getOwnPropertyDescriptor(RegExp.prototype, "unicodeSets")?.get],
+    ["y", Object.getOwnPropertyDescriptor(RegExp.prototype, "sticky")?.get],
+  ] as const
+  const arrayBufferByteLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")?.get
+  const arrayBufferDetached = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "detached")?.get
+  const sharedArrayBufferByteLength = typeof SharedArrayBuffer === "function"
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength")?.get
+    : undefined
+  const typedArrayProto = Object.getPrototypeOf(Uint8Array.prototype) as object
+  const typedArrayBuffer = Object.getOwnPropertyDescriptor(typedArrayProto, "buffer")?.get
+  const typedArrayByteOffset = Object.getOwnPropertyDescriptor(typedArrayProto, "byteOffset")?.get
+  const typedArrayByteLength = Object.getOwnPropertyDescriptor(typedArrayProto, "byteLength")?.get
+  const dataViewBuffer = Object.getOwnPropertyDescriptor(DataView.prototype, "buffer")?.get
+  const dataViewByteOffset = Object.getOwnPropertyDescriptor(DataView.prototype, "byteOffset")?.get
+  const dataViewByteLength = Object.getOwnPropertyDescriptor(DataView.prototype, "byteLength")?.get
+  const urlHref = Object.getOwnPropertyDescriptor(URL.prototype, "href")?.get
+  const urlSearchParamsToString = URLSearchParams.prototype.toString
+  const mapSize = Object.getOwnPropertyDescriptor(Map.prototype, "size")?.get
+  const mapEntries = Map.prototype.entries
+  const mapHas = Map.prototype.has
+  const mapGet = Map.prototype.get
+  const setSize = Object.getOwnPropertyDescriptor(Set.prototype, "size")?.get
+  const setValues = Set.prototype.values
+  const setHas = Set.prototype.has
+  const weakMapHas = WeakMap.prototype.has
+  const weakSetHas = WeakSet.prototype.has
+  const numberValueOf = Number.prototype.valueOf
+  const booleanValueOf = Boolean.prototype.valueOf
+  const stringValueOf = String.prototype.valueOf
+  const bigIntValueOf = BigInt.prototype.valueOf
+  const symbolValueOf = Symbol.prototype.valueOf
+  const brandProbe = Object.freeze({})
+
+  function readBrand<T>(fn: (() => T) | undefined): { ok: true; value: T } | { ok: false } {
+    if (!fn) return { ok: false }
+    try {
+      return { ok: true, value: fn() }
+    } catch {
+      return { ok: false }
+    }
+  }
+
+  function hasBrand(fn: (() => unknown) | undefined): boolean {
+    return readBrand(fn).ok
+  }
+
+  function isRealArrayBuffer(value: unknown): value is ArrayBuffer {
+    return hasBrand(arrayBufferByteLength ? () => arrayBufferByteLength.call(value) : undefined)
+  }
+
+  function isRealSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
+    return hasBrand(sharedArrayBufferByteLength ? () => sharedArrayBufferByteLength.call(value) : undefined)
+  }
+
+  function isDetachedArrayBuffer(buffer: ArrayBufferLike): boolean {
+    if (!isRealArrayBuffer(buffer)) return false
+    if (arrayBufferDetached) return Boolean(arrayBufferDetached.call(buffer))
+    try {
+      new Uint8Array(buffer)
+      return false
+    } catch {
       return true
     }
-    if (Array.isArray(left) && Array.isArray(right)) {
-      if (left.length !== right.length) return false
-      for (let i = 0; i < left.length; i += 1) {
-        if (Object.hasOwn(left, i) !== Object.hasOwn(right, i)) return false
-        if (!equalValues(left[i], right[i], seen)) return false
+  }
+
+  function readRegExpSignature(value: object): { ok: true; source: string; flags: string } | { ok: false } {
+    if (value === RegExp.prototype || !regExpSource) return { ok: false }
+    try {
+      const source = regExpSource.call(value) as string
+      let flags = ""
+      for (const [flag, getter] of regExpFlagGetters) {
+        if (getter && getter.call(value) === true) flags += flag
       }
-      return true
+      return { ok: true, source, flags }
+    } catch {
+      return { ok: false }
     }
-    if (left instanceof Map && right instanceof Map) {
-      if (left.size !== right.size) return false
-      for (const [k, v] of left) if (!right.has(k) || !equalValues(v, right.get(k), seen)) return false
-      return true
+  }
+
+  function readViewInfo(
+    view: ArrayBufferView,
+  ): { ok: true; buffer: ArrayBufferLike; byteOffset: number; byteLength: number } | { ok: false } {
+    const dvBuf = readBrand(dataViewBuffer ? () => dataViewBuffer.call(view) as ArrayBufferLike : undefined)
+    if (dvBuf.ok) {
+      if (!dataViewByteOffset || !dataViewByteLength) return { ok: false }
+      try {
+        return {
+          ok: true,
+          buffer: dvBuf.value,
+          byteOffset: dataViewByteOffset.call(view) as number,
+          byteLength: dataViewByteLength.call(view) as number,
+        }
+      } catch {
+        return { ok: true, buffer: dvBuf.value, byteOffset: 0, byteLength: 0 }
+      }
     }
-    if (left instanceof Set && right instanceof Set) {
-      if (left.size !== right.size) return false
-      for (const v of left) if (!right.has(v)) return false
-      return true
+    const taBuf = readBrand(typedArrayBuffer ? () => typedArrayBuffer.call(view) as ArrayBufferLike : undefined)
+    if (taBuf.ok) {
+      if (!typedArrayByteOffset || !typedArrayByteLength) return { ok: false }
+      try {
+        return {
+          ok: true,
+          buffer: taBuf.value,
+          byteOffset: typedArrayByteOffset.call(view) as number,
+          byteLength: typedArrayByteLength.call(view) as number,
+        }
+      } catch {
+        return { ok: true, buffer: taBuf.value, byteOffset: 0, byteLength: 0 }
+      }
     }
-    const leftKeys = Reflect.ownKeys(left)
-    const rightKeys = Reflect.ownKeys(right)
-    if (leftKeys.length !== rightKeys.length) return false
-    const lObj = left as Record<PropertyKey, unknown>
-    const rObj = right as Record<PropertyKey, unknown>
-    for (const key of leftKeys) {
-      if (!Object.hasOwn(right, key)) return false
-      if (!equalValues(lObj[key], rObj[key], seen)) return false
+    return { ok: false }
+  }
+
+  function equalBytes(left: Uint8Array, right: Uint8Array): boolean {
+    if (left.byteLength !== right.byteLength) return false
+    for (let i = 0; i < left.length; i += 1) {
+      if (left[i] !== right[i]) return false
     }
     return true
   }
 
+  function readBoxedPrimitive(value: object): { ok: true; kind: string; primitive: unknown } | { ok: false } {
+    const num = readBrand(() => numberValueOf.call(value))
+    if (num.ok) return { ok: true, kind: "number", primitive: num.value }
+    const bool = readBrand(() => booleanValueOf.call(value))
+    if (bool.ok) return { ok: true, kind: "boolean", primitive: bool.value }
+    const str = readBrand(() => stringValueOf.call(value))
+    if (str.ok) return { ok: true, kind: "string", primitive: str.value }
+    const big = readBrand(() => bigIntValueOf.call(value))
+    if (big.ok) return { ok: true, kind: "bigint", primitive: big.value }
+    const sym = readBrand(() => symbolValueOf.call(value))
+    if (sym.ok) return { ok: true, kind: "symbol", primitive: sym.value }
+    return { ok: false }
+  }
+
+  function isOpaqueInstance(value: object): boolean {
+    if (hasBrand(() => weakMapHas.call(value, brandProbe))) return true
+    if (hasBrand(() => weakSetHas.call(value, brandProbe))) return true
+    return value instanceof Promise || objectToString.call(value) === "[object Promise]"
+  }
+
+  function equalOwnProperties(
+    left: object,
+    right: object,
+    seen: WeakMap<object, WeakSet<object>>,
+  ): boolean {
+    const leftKeys = Reflect.ownKeys(left)
+    const rightKeys = Reflect.ownKeys(right)
+    if (leftKeys.length !== rightKeys.length) return false
+    for (const key of leftKeys) {
+      const leftDesc = Object.getOwnPropertyDescriptor(left, key)
+      const rightDesc = Object.getOwnPropertyDescriptor(right, key)
+      if (!leftDesc || !rightDesc) return false
+      const leftIsData = Object.hasOwn(leftDesc, "value")
+      const rightIsData = Object.hasOwn(rightDesc, "value")
+      if (leftIsData !== rightIsData) return false
+      if (!leftIsData) {
+        if (!Object.is(leftDesc.get, rightDesc.get) || !Object.is(leftDesc.set, rightDesc.set)) {
+          return false
+        }
+        continue
+      }
+      if (!equalValues(leftDesc.value, rightDesc.value, seen)) return false
+    }
+    return true
+  }
+
+  function equalValues(left: unknown, right: unknown, seen: WeakMap<object, WeakSet<object>>): boolean {
+    if (Object.is(left, right)) return true
+    if (typeof left !== "object" || typeof right !== "object" || left === null || right === null) return false
+    if (Object.getPrototypeOf(left) !== Object.getPrototypeOf(right)) return false
+
+    if (isOpaqueInstance(left) || isOpaqueInstance(right)) return false
+
+    const paired = seen.get(left)
+    if (paired?.has(right)) return true
+    if (paired) paired.add(right)
+    else seen.set(left, new WeakSet([right]))
+
+    const leftDate = readBrand(() => dateGetTime.call(left))
+    const rightDate = readBrand(() => dateGetTime.call(right))
+    if (leftDate.ok || rightDate.ok) {
+      if (!leftDate.ok || !rightDate.ok || !Object.is(leftDate.value, rightDate.value)) return false
+      return equalOwnProperties(left, right, seen)
+    }
+
+    const leftRegExp = readRegExpSignature(left)
+    const rightRegExp = readRegExpSignature(right)
+    if (leftRegExp.ok || rightRegExp.ok) {
+      if (
+        !leftRegExp.ok
+        || !rightRegExp.ok
+        || leftRegExp.source !== rightRegExp.source
+        || leftRegExp.flags !== rightRegExp.flags
+      ) {
+        return false
+      }
+      return equalOwnProperties(left, right, seen)
+    }
+
+    const leftBuf = isRealArrayBuffer(left)
+    const rightBuf = isRealArrayBuffer(right)
+    if (leftBuf || rightBuf) {
+      if (!leftBuf || !rightBuf) return false
+      const leftDetached = isDetachedArrayBuffer(left)
+      const rightDetached = isDetachedArrayBuffer(right)
+      if (leftDetached !== rightDetached) return false
+      if (!leftDetached && !equalBytes(new Uint8Array(left), new Uint8Array(right))) return false
+      return equalOwnProperties(left, right, seen)
+    }
+
+    const leftSab = isRealSharedArrayBuffer(left)
+    const rightSab = isRealSharedArrayBuffer(right)
+    if (leftSab || rightSab) {
+      if (!leftSab || !rightSab) return false
+      if (!equalBytes(new Uint8Array(left), new Uint8Array(right))) return false
+      return equalOwnProperties(left, right, seen)
+    }
+
+    const leftView = ArrayBuffer.isView(left)
+    const rightView = ArrayBuffer.isView(right)
+    if (leftView || rightView) {
+      if (!leftView || !rightView) return false
+      const leftInfo = readViewInfo(left)
+      const rightInfo = readViewInfo(right)
+      if (!leftInfo.ok || !rightInfo.ok) return false
+      const leftDetached = isDetachedArrayBuffer(leftInfo.buffer)
+      const rightDetached = isDetachedArrayBuffer(rightInfo.buffer)
+      if (leftDetached !== rightDetached) return false
+      if (!leftDetached) {
+        if (leftInfo.byteLength !== rightInfo.byteLength) return false
+        if (
+          !equalBytes(
+            new Uint8Array(leftInfo.buffer, leftInfo.byteOffset, leftInfo.byteLength),
+            new Uint8Array(rightInfo.buffer, rightInfo.byteOffset, rightInfo.byteLength),
+          )
+        ) {
+          return false
+        }
+      }
+      return equalOwnProperties(left, right, seen)
+    }
+
+    const leftBoxed = readBoxedPrimitive(left)
+    const rightBoxed = readBoxedPrimitive(right)
+    if (leftBoxed.ok || rightBoxed.ok) {
+      if (
+        !leftBoxed.ok
+        || !rightBoxed.ok
+        || leftBoxed.kind !== rightBoxed.kind
+        || !Object.is(leftBoxed.primitive, rightBoxed.primitive)
+      ) {
+        return false
+      }
+      return equalOwnProperties(left, right, seen)
+    }
+
+    const leftUrl = readBrand(urlHref ? () => urlHref.call(left) as string : undefined)
+    const rightUrl = readBrand(urlHref ? () => urlHref.call(right) as string : undefined)
+    if (leftUrl.ok || rightUrl.ok) {
+      if (!leftUrl.ok || !rightUrl.ok || leftUrl.value !== rightUrl.value) return false
+      return equalOwnProperties(left, right, seen)
+    }
+
+    const leftParams = readBrand(() => urlSearchParamsToString.call(left))
+    const rightParams = readBrand(() => urlSearchParamsToString.call(right))
+    if (leftParams.ok || rightParams.ok) {
+      if (!leftParams.ok || !rightParams.ok || leftParams.value !== rightParams.value) return false
+      return equalOwnProperties(left, right, seen)
+    }
+
+    const leftArr = Array.isArray(left)
+    const rightArr = Array.isArray(right)
+    if (leftArr || rightArr) {
+      if (!leftArr || !rightArr || left.length !== right.length) return false
+      return equalOwnProperties(left, right, seen)
+    }
+
+    const leftMap = readBrand(mapSize ? () => mapSize.call(left) as number : undefined)
+    const rightMap = readBrand(mapSize ? () => mapSize.call(right) as number : undefined)
+    if (leftMap.ok || rightMap.ok) {
+      if (!leftMap.ok || !rightMap.ok || leftMap.value !== rightMap.value) return false
+      for (const [k, v] of mapEntries.call(left)) {
+        if (!mapHas.call(right, k) || !equalValues(v, mapGet.call(right, k), seen)) return false
+      }
+      return equalOwnProperties(left, right, seen)
+    }
+
+    const leftSet = readBrand(setSize ? () => setSize.call(left) as number : undefined)
+    const rightSet = readBrand(setSize ? () => setSize.call(right) as number : undefined)
+    if (leftSet.ok || rightSet.ok) {
+      if (!leftSet.ok || !rightSet.ok || leftSet.value !== rightSet.value) return false
+      for (const v of setValues.call(left)) {
+        if (!setHas.call(right, v)) return false
+      }
+      return equalOwnProperties(left, right, seen)
+    }
+
+    return equalOwnProperties(left, right, seen)
+  }
+
   /** @throws {never} */
   export function deepEqual(left: unknown, right: unknown): boolean {
-    return equalValues(left, right, new WeakMap())
+    try {
+      return equalValues(left, right, new WeakMap())
+    } catch {
+      return false
+    }
+  }
+
+  /** @throws {never} */
+  export function stripOwnTimestamp(metadata: unknown): Record<PropertyKey, unknown> | null {
+    if (metadata === undefined) return {}
+    if (metadata === null || typeof metadata !== "object") return null
+    try {
+      if (Array.isArray(metadata)) return null
+      const proto = Object.getPrototypeOf(metadata)
+      if (proto !== Object.prototype && proto !== null) return null
+      const copy: Record<PropertyKey, unknown> = {}
+      for (const key of Reflect.ownKeys(metadata)) {
+        const desc = Object.getOwnPropertyDescriptor(metadata, key)
+        if (!desc || !Object.hasOwn(desc, "value")) return null
+        if (key === "timestamp") continue
+        Object.defineProperty(copy, key, {
+          value: desc.value,
+          enumerable: desc.enumerable,
+          writable: desc.writable,
+          configurable: true,
+        })
+      }
+      return copy
+    } catch {
+      return null
+    }
   }
 }
-import { deepEqual } from node
+import { deepEqual, stripOwnTimestamp } from node
 export { deepEqual }
 
 const ingressPersistenceSnapshots = new WeakMap<Memory, Memory>()
+
+function hasNonBlankMessageId(id: UUID | undefined): id is UUID {
+  return typeof id === "string" && id.trim().length > 0
+}
+
+function isAttachmentRecord(value: unknown): value is Media {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+}
 
 function snapshotIdentityDiffers(message: Memory, persisted: Memory): boolean {
   return message.id !== persisted.id
@@ -85,7 +387,7 @@ effect function bindIncomingMessagePersistence(
   message: Memory,
   persisted: Memory,
 ): void!ElizaError {
-  if (!message.id || snapshotIdentityDiffers(message, persisted)) {
+  if (!hasNonBlankMessageId(message.id) || snapshotIdentityDiffers(message, persisted)) {
     throw publicationConflict("Ingress persistence snapshot identity differs from its routed message", message.id ?? null)
   }
   ingressPersistenceSnapshots.set(message, structuredClone(persisted))
@@ -114,17 +416,27 @@ effect function incomingMessagePersistenceSnapshot(
 export const incomingMessagePersistenceSnapshotOrThrow = thrown(incomingMessagePersistenceSnapshot)
 
 function contentNeedsNativeSegments(content: Content): boolean {
+  if (!content || typeof content !== "object") return false
   if (
     typeof content.text === "string"
     && utf8ByteLength(content.text) > MESSAGE_CONTENT_PARENT_INLINE_MAX_BYTES
   ) {
     return true
   }
-  return (content.attachments ?? []).some(
+  if (!Array.isArray(content.attachments)) return false
+  return content.attachments.some(
     (attachment) =>
-      utf8ByteLength(canonicalAttachmentText(attachment))
+      isAttachmentRecord(attachment)
+      && utf8ByteLength(canonicalAttachmentText(attachment))
       > MESSAGE_CONTENT_PARENT_INLINE_MAX_BYTES,
   )
+}
+
+effect function redactSecretText(
+  runtime: IAgentRuntime,
+  value: string,
+): string!Foreign {
+  return try foreignSync(() => runtime.redactSecrets(value))
 }
 
 effect function persistMessageMemory(
@@ -165,37 +477,57 @@ effect function persistIncomingMessageMemory(
       throw conflict()
     }
 
-    const textRedacted = {
-      ...memory.content,
-      ...(typeof memory.content.text === "string"
-        ? { text: runtime.redactSecrets(memory.content.text) }
-        : {}),
+    const candidates: Content[] = [memory.content]
+    let baseForAttachments: Content = memory.content
+    if (typeof memory.content.text === "string") {
+      const redactedText = try redactSecretText(runtime, memory.content.text)
+      if (redactedText !== memory.content.text) {
+        baseForAttachments = { ...memory.content, text: redactedText }
+        candidates.push(baseForAttachments)
+      }
     }
-    const allRedacted = {
-      ...textRedacted,
-      ...(memory.content.attachments
-        ? {
-          attachments: memory.content.attachments.map((attachment) => ({
-            ...attachment,
-            ...(typeof attachment.text === "string"
-              ? { text: runtime.redactSecrets(attachment.text) }
-              : {}),
-            ...(typeof attachment.description === "string"
-              ? { description: runtime.redactSecrets(attachment.description) }
-              : {}),
-          })),
+    if (Array.isArray(memory.content.attachments)) {
+      let attachmentChanged = false
+      const attachments: Media[] = []
+      for (const attachment of memory.content.attachments) {
+        if (!isAttachmentRecord(attachment)) {
+          attachments.push(attachment)
+          continue
         }
-        : {}),
+        const nextText = typeof attachment.text === "string"
+          ? try redactSecretText(runtime, attachment.text)
+          : undefined
+        const nextDescription = typeof attachment.description === "string"
+          ? try redactSecretText(runtime, attachment.description)
+          : undefined
+        if (
+          (nextText !== undefined && nextText !== attachment.text)
+          || (nextDescription !== undefined && nextDescription !== attachment.description)
+        ) {
+          attachmentChanged = true
+          attachments.push({
+            ...attachment,
+            ...(nextText !== undefined ? { text: nextText } : {}),
+            ...(nextDescription !== undefined ? { description: nextDescription } : {}),
+          })
+        } else {
+          attachments.push(attachment)
+        }
+      }
+      if (attachmentChanged) {
+        candidates.push({ ...baseForAttachments, attachments })
+      }
     }
-    for (const content of [memory.content, textRedacted, allRedacted]) {
+    for (const content of candidates) {
       if (deepEqual(existing.content, content)) return id
+      if (!contentNeedsNativeSegments(content)) continue
       const projection = try buildMessageContentProjection({
         ...memory,
         id,
         agentId: memory.agentId ?? runtime.agentId,
         content,
       })
-      if (!deepEqual(existing.content, projection.content)) continue
+      if (projection.segments.length === 0 || !deepEqual(existing.content, projection.content)) continue
       const expected = projection.segments
       const segmentIds: UUID[] = []
       for (const segment of expected) {
@@ -203,15 +535,23 @@ effect function persistIncomingMessageMemory(
         segmentIds.push(segment.id)
       }
       const rows = try foreign(() => runtime.getMemoriesByIds(segmentIds, MESSAGE_CONTENT_SEGMENT_TABLE))
-      const byId = new Map(rows.map((row) => [row.id, row]))
+      if (!Array.isArray(rows) || rows.length !== expected.length) throw conflict()
+      const byId = new Map<UUID, Memory>()
+      for (const row of rows) {
+        if (!row || typeof row !== "object" || typeof row.id !== "string" || byId.has(row.id)) {
+          throw conflict()
+        }
+        byId.set(row.id, row)
+      }
       if (
         expected.every((segment) => {
-          const row = byId.get(segment.id)
-
-          const { timestamp: _expectedTime, ...expectedMetadata } = segment.metadata ?? {}
-          const { timestamp: _storedTime, ...storedMetadata } = row?.metadata ?? {}
+          const row = segment.id ? byId.get(segment.id) : undefined
+          if (!row) return false
+          const expectedMetadata = stripOwnTimestamp(segment.metadata)
+          const storedMetadata = stripOwnTimestamp(row.metadata)
           return (
-            row
+            expectedMetadata !== null
+            && storedMetadata !== null
             && row.agentId === segment.agentId
             && row.roomId === segment.roomId
             && row.entityId === segment.entityId
