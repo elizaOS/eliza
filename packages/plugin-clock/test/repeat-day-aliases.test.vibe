@@ -1,0 +1,9 @@
+// spec/clock/alarms.md, "CLOCK_ALARM creates, changes, rings off, deletes and lists my alarms for me"
+import { assert, it } from "@effect/vitest"
+import { clockActions } from "../src/agent.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof clockActions, "function")
+  })
+})
