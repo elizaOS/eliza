@@ -42,6 +42,12 @@ export interface SlackWebhookVerificationResult {
   readonly replayKey?: string
 }
 
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+function visibleText(value: string): string {
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : ""
+}
+
 export class SlackWebhookReplayGuard {
   private guardState: SlackReplayGuard
 
@@ -73,7 +79,7 @@ export class SlackWebhookReplayGuard {
   verify(input: SlackWebhookVerificationInput): SlackWebhookVerificationResult {
     const rawTs = input.timestampHeader?.trim()
     const rawSig = input.signatureHeader?.trim()
-    if (!input.signingSecret.trim() || !rawTs || !rawSig) {
+    if (visibleText(input.signingSecret) === "" || !rawTs || !rawSig) {
       return { verified: false, reason: "missing_headers" }
     }
     if (!/^\d+$/.test(rawTs)) {
@@ -81,7 +87,10 @@ export class SlackWebhookReplayGuard {
     }
     const headerSec = Number.parseInt(rawTs, 10)
     const nowSec = input.nowSec ?? Math.floor(Date.now() / 1000)
-    const replayKey = input.eventId?.trim() || `${rawTs}:${rawSig}`
+    if (!Number.isSafeInteger(headerSec) || headerSec < 0 || !Number.isSafeInteger(nowSec) || nowSec < 0) {
+      return { verified: false, reason: "invalid_timestamp" }
+    }
+    const replayKey = (input.eventId === undefined ? "" : visibleText(input.eventId)) || `${rawTs}:${rawSig}`
     const expected = computeSlackV0Signature(input.signingSecret, rawTs, input.rawBody)
     const sigValid = rawSig.startsWith("v0=") && timingSafeSignatureEqual(expected, rawSig)
 

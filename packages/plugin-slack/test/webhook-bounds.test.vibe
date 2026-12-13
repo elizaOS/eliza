@@ -1,0 +1,22 @@
+// spec/slack/security.md, "Webhook signature verification enforces timestamp freshness and bounded replay protection"
+import { assert, it } from "@effect/vitest"
+import { computeSlackV0Signature, verifySlackWebhookRequest } from "../src/security.vibe"
+
+it.effect("regression", effect () => {
+  const secret = "signing-secret"
+  const body = "{}"
+  const huge = "99999999999999999999"
+  const hugeResult = verifySlackWebhookRequest({ signingSecret: secret, rawBody: body, timestampHeader: huge, signatureHeader: computeSlackV0Signature(secret, huge, body), nowSec: 1700000000 })
+  const ts = "1700000000"
+  const sig = computeSlackV0Signature(secret, ts, body)
+  const blankEvent = verifySlackWebhookRequest({ signingSecret: secret, rawBody: body, timestampHeader: ts, signatureHeader: sig, eventId: "\u200b", nowSec: 1700000000 })
+  const blankSecret = verifySlackWebhookRequest({ signingSecret: "\u200b", rawBody: body, timestampHeader: ts, signatureHeader: sig, nowSec: 1700000000 })
+  const fractionalClock = verifySlackWebhookRequest({ signingSecret: secret, rawBody: body, timestampHeader: ts, signatureHeader: sig, nowSec: 1700000000.5 })
+  try Effect.try(() => {
+    assert.deepStrictEqual([hugeResult.verified, hugeResult.reason], [false, "invalid_timestamp"])
+    assert.strictEqual(blankEvent.verified, true)
+    assert.strictEqual(blankEvent.replayKey, `${ts}:${sig}`)
+    assert.deepStrictEqual([blankSecret.verified, blankSecret.reason], [false, "missing_headers"])
+    assert.deepStrictEqual([fractionalClock.verified, fractionalClock.reason], [false, "invalid_timestamp"])
+  })
+})
