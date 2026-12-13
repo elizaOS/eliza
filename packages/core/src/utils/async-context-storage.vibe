@@ -55,6 +55,8 @@ export { AsyncContextUnavailableError, asyncContextStorageFactoryFor }
 let activeFactory: AsyncContextStorageFactory = hostAsyncContextStorageFactory()
 let generation = 0
 
+const plainFactoryTokens = new WeakMap<AsyncContextStorageFactory, object>()
+
 function storageClass(factory: AsyncContextStorageFactory): object | null {
   let made: unknown
   try {
@@ -65,8 +67,26 @@ function storageClass(factory: AsyncContextStorageFactory): object | null {
   if (typeof made !== "object" || made === null) return null
   const storage = made as Partial<AsyncContextStorage<unknown>>
   if (typeof storage.getStore !== "function" || typeof storage.run !== "function") return null
+  const sentinel = {}
+  try {
+    const prior = storage.getStore()
+    let inside: unknown
+    const returned = storage.run(sentinel, () => {
+      inside = storage.getStore()
+      return sentinel
+    })
+    if (inside !== sentinel || returned !== sentinel || storage.getStore() !== prior) return null
+  } catch {
+    return null
+  }
   const prototype: unknown = Object.getPrototypeOf(made)
-  return typeof prototype === "object" && prototype !== null && prototype !== Object.prototype ? prototype : made
+  if (typeof prototype === "object" && prototype !== null && prototype !== Object.prototype) return prototype
+  let token = plainFactoryTokens.get(factory)
+  if (token === undefined) {
+    token = {}
+    plainFactoryTokens.set(factory, token)
+  }
+  return token
 }
 
 export function registerAsyncContextStorageFactory(factory: AsyncContextStorageFactory): void {

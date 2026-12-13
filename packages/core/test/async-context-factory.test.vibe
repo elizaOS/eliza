@@ -6,6 +6,7 @@ it.effect("a factory making no storage does not replace the working one (spec/co
   effect {
     registerAsyncContextStorageFactory((() => null) as never)
     registerAsyncContextStorageFactory((() => { throw new Error("no storage") }) as never)
+    registerAsyncContextStorageFactory((() => ({ getStore: () => undefined, run: (_store: unknown, fn: () => unknown) => fn() })) as never)
     const storage = createAsyncContextStorage<string>()
     assert.strictEqual(storage.run("turn", () => storage.getStore()), "turn")
   })
