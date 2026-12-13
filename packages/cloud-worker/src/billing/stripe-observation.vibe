@@ -20,6 +20,11 @@ export function stripeClient(secret: string, apiUrl?: string) {
   return new Stripe(secret, { httpClient: client, maxNetworkRetries: 1, timeout: 6000 })
 }
 
+export function disputeMarksPayment(dispute: { status: string; amount: number; currency: string }): boolean {
+  return dispute.status !== "won" && dispute.status !== "warning_closed" &&
+    Number.isSafeInteger(dispute.amount) && dispute.amount > 0 && dispute.currency === "usd"
+}
+
 function resourceId(value: string | { id: string } | null | undefined) {
   return typeof value === "string" ? value : value?.id
 }
@@ -55,7 +60,7 @@ async function paidWindow(stripe: Stripe, priceId: string, customer: string, inv
     if (charge.amount_refunded > 0) condition = "refunded"
     else if (charge.disputed && condition !== "refunded") {
       for await (const dispute of stripe.disputes.list({charge: charge.id, limit:100})) {
-        if (dispute.status !== "won" && dispute.status !== "warning_closed") condition = "disputed"
+        if (disputeMarksPayment(dispute)) condition = "disputed"
       }
     }
   }

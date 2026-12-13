@@ -1,0 +1,10 @@
+// spec/cloud/billing/subscriptions.md, "Story: Keep my plan as the provider says it is"
+import { assert, it } from "@effect/vitest"
+import { disputeMarksPayment } from "../src/billing/stripe-observation.vibe"
+
+it("a zero or foreign-currency dispute does not mark the payment and a real USD dispute does (spec/cloud/billing/subscriptions.md, 'Story: Keep my plan as the provider says it is')", () => {
+    assert.isTrue(disputeMarksPayment({ status: "needs_response", amount: 500, currency: "usd" }))
+    assert.isFalse(disputeMarksPayment({ status: "needs_response", amount: 0, currency: "usd" }))
+    assert.isFalse(disputeMarksPayment({ status: "needs_response", amount: 500, currency: "eur" }))
+    assert.isFalse(disputeMarksPayment({ status: "won", amount: 500, currency: "usd" }))
+})
