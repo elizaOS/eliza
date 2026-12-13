@@ -589,9 +589,8 @@ function formatSearchMatches(
   return { matches, total: found.messages.total }
 }
 
-export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): SlackWorkspaces {
+function workspaceDirectory(web: SlackWeb, accounts: SlackUserAccounts) {
   const caches = new Map<string, Cache>()
-  const counting = new Map<string, Semaphore.Semaphore>()
   const cacheOf = (accountId: string): Cache => {
     const known = caches.get(accountId)
     if (known !== undefined) return known
@@ -599,8 +598,6 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     caches.set(accountId, made)
     return made
   }
-  const call = <A, I>(account: SlackAccount, method: string, fields: Readonly<Record<string, string | number | boolean | undefined>>, shape: Schema.Codec<A, I>) =>
-    slackMethod(web, method, fields, account.token, shape)
   const readCall = <A, I>(account: SlackAccount, method: string, fields: Readonly<Record<string, string | number | boolean | undefined>>, shape: Schema.Codec<A, I>) =>
     slackReadMethod(web, method, fields, account.token, shape)
 
@@ -732,6 +729,14 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     return new Map((inventory?.value ?? []).map((conversation) => [conversation.id, conversation]))
   }
 
+  return { caches, cacheOf, readCall, listed, directory, safeDirectory, member, safeOwner, channelMap }
+}
+
+export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): SlackWorkspaces {
+  const { caches, cacheOf, readCall, listed, directory, safeDirectory, member, safeOwner, channelMap } = workspaceDirectory(web, accounts)
+  const counting = new Map<string, Semaphore.Semaphore>()
+  const call = <A, I>(account: SlackAccount, method: string, fields: Readonly<Record<string, string | number | boolean | undefined>>, shape: Schema.Codec<A, I>) =>
+    slackMethod(web, method, fields, account.token, shape)
   const newerTs = (known: string, candidate: string) => slackTsMicros(candidate) > slackTsMicros(known) ? candidate : known
 
   effect function count(accountId: string, conversation: SlackConversation): void!(SlackFailure | SlackNoAccount) {
