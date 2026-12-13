@@ -329,6 +329,10 @@ export function createEmbeddingSession(): EmbeddingRunSession {
   }
 }
 
+export function embeddingTextRenders(text: string): boolean {
+  return /[\p{L}\p{N}]/u.test(text)
+}
+
 effect function embed(
   runtime: IAgentRuntime,
   request: EmbedRequest,
@@ -345,7 +349,7 @@ effect function embed(
   let promptLabel: string
   if (request.kind === "EmbedOne") {
     const trimmed = request.text.trim()
-    if (!/[\p{L}\p{N}]/u.test(trimmed)) {
+    if (!embeddingTextRenders(trimmed)) {
       throw providerFailure({ reason: "Cannot generate embedding for empty text" })
     }
     const wellFormed = toWellFormedUnicode(trimmed)
@@ -356,7 +360,7 @@ effect function embed(
     const prepared: string[] = []
     for (let index = 0; index < request.texts.length; index += 1) {
       const raw = request.texts[index]
-      if (typeof raw !== "string" || !/[\p{L}\p{N}]/u.test(raw)) {
+      if (typeof raw !== "string" || !embeddingTextRenders(raw)) {
         throw providerFailure({ reason: `Cannot generate embedding for empty text at index ${index}` })
       }
       prepared.push(toWellFormedUnicode(raw.trim()))

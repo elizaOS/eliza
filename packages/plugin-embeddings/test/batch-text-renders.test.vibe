@@ -1,9 +1,13 @@
 // spec/embeddings/index.md, "Story: Embed every input in the configured vector space"
 import { assert, it } from "@effect/vitest"
-import { handleBatchTextEmbedding } from "../src/embedding.vibe"
+import { embeddingTextRenders, handleBatchTextEmbedding } from "../src/embedding.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(typeof handleBatchTextEmbedding, "function")
+    assert.strictEqual(embeddingTextRenders("+++"), false)
+    assert.strictEqual(embeddingTextRenders("   "), false)
+    assert.strictEqual(embeddingTextRenders("hello"), true)
+    assert.strictEqual(embeddingTextRenders("42"), true)
   })
 })
