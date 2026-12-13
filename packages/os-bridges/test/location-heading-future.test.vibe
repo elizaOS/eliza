@@ -1,0 +1,10 @@
+// spec/os/android/system.md, "A location fix needs a grant at the time of the read, and a cached fix is never older than asked"
+import { assert, it } from "@effect/vitest"
+import { locationClient } from "../src/bridges/location.vibe"
+
+it.effect("a fix headed past the compass or stamped in the future is not read (spec/os/android/system.md, 'A location fix needs a grant at the time of the read, and a cached fix is never older than asked')", () =>
+  effect {
+    const clientOf = (coords: Record<string, unknown>) => locationClient({ getCurrentPosition: async () => ({ coords: { latitude: 1, longitude: 2, accuracy: 3, timestamp: Date.now() - 1000, ...coords }, cached: false }), checkPermissions: async () => ({ location: "granted", accuracy: "precise" }) } as never)
+    const outcome = (coords: Record<string, unknown>) => clientOf(coords).getCurrentPosition().then((read) => read.kind, () => "refused")
+    assert.deepStrictEqual([try promise(() => outcome({ heading: 720 })), try promise(() => outcome({ heading: -10 })), try promise(() => outcome({ timestamp: Date.now() + 60000 })), try promise(() => outcome({ heading: 359 }))], ["refused", "refused", "unavailable", "fix"])
+  })

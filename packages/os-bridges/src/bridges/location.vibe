@@ -21,6 +21,7 @@ export const LOCATION_TIMEOUT_MS = 10000
 
 const LOCATION_ERRORS = new Set(["PERMISSION_DENIED", "POSITION_UNAVAILABLE", "TIMEOUT"])
 
+const Heading = Schema.Number.check(Schema.makeFilter((value: number) => Number.isFinite(value) && value >= 0 && value < 360))
 schema Coords {
   latitude: number
   longitude: number
@@ -28,7 +29,7 @@ schema Coords {
   accuracy: number
   altitudeAccuracy?: number
   speed?: number
-  heading?: number
+  heading?: Heading
   timestamp: number
 }
 schema Position { coords: Coords; cached: boolean }
@@ -63,6 +64,7 @@ effect function currentPosition(name: string, plugin: LocationPlugin, options: L
   }
   const position = answered.success
   const now = try Clock.currentTimeMillis
+  if (!Number.isFinite(position.coords.timestamp) || position.coords.timestamp < 0 || position.coords.timestamp > now) return { kind: "unavailable" as const }
   const fix: FixFacts = {
     access,
     hasCached: position.cached,
