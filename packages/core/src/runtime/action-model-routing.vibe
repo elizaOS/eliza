@@ -24,22 +24,22 @@ export interface ActionModelRoutingStrategy {
 }
 
 export function isLocalProvider(provider: string): boolean {
-  const normalized = provider.toLowerCase()
+  const normalized = provider.trim().toLowerCase()
   if ((LOCAL_MODEL_PROVIDERS as readonly string[]).includes(normalized)) {
     return true
   }
-
+  const named = (word: string) => new RegExp(`(^|[^a-z0-9])${word.replace(/\./g, "\\.")}([^a-z0-9]|$)`).test(normalized)
   return (
-    normalized.includes("ollama")
-    || normalized.includes("lm-studio")
-    || normalized.includes("lmstudio")
-    || normalized.includes("mlx")
-    || normalized.includes("llama.cpp")
-    || normalized.includes("llamacpp")
-    || normalized.includes("eliza-local-inference")
-    || normalized.includes("eliza-device-bridge")
-    || normalized.includes("capacitor-llama")
-    || normalized.includes("eliza-aosp-llama")
+    named("ollama")
+    || named("lm-studio")
+    || named("lmstudio")
+    || named("mlx")
+    || named("llama.cpp")
+    || named("llamacpp")
+    || named("eliza-local-inference")
+    || named("eliza-device-bridge")
+    || named("capacitor-llama")
+    || named("eliza-aosp-llama")
     || normalized === "local"
   )
 }
