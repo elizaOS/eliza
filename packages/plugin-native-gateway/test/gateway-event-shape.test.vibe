@@ -1,9 +1,12 @@
 // spec/nativeGateway/index.md, "Story: Watch the gateway my device is paired with"
 import { assert, it } from "@effect/vitest"
-import { observeGatewayEvents } from "../src/index.vibe"
+import { gatewayEventAdmitted } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof observeGatewayEvents, "function")
+    assert.strictEqual(gatewayEventAdmitted({ event: "tick", seq: 0 }), true)
+    assert.strictEqual(gatewayEventAdmitted({ event: "\u200b" }), false)
+    assert.strictEqual(gatewayEventAdmitted({ event: "tick", seq: 1.5 }), false)
+    assert.strictEqual(gatewayEventAdmitted({ event: "tick", seq: -1 }), false)
   })
 })

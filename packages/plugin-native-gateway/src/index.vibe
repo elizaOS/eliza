@@ -142,6 +142,10 @@ export effect function listDiscoveredGateways(port: GatewayPlugin = Gateway) {
   return try nativeReply("Gateway", "getDiscoveredGateways", DiscoveryResultSchema, () => port.getDiscoveredGateways())
 }
 
+export function gatewayEventAdmitted(event: { readonly event: string; readonly seq?: number }): boolean {
+  return /[\p{L}\p{N}]/u.test(event.event) && (event.seq === undefined || (Number.isSafeInteger(event.seq) && event.seq >= 0))
+}
+
 export effect function observeGatewayEvents(
   endpointId: string,
   generation: number,
@@ -153,8 +157,7 @@ export effect function observeGatewayEvents(
     tryPromise(() => port.addListener("gatewayEvent", (raw) => {
       const decoded = Schema.decodeUnknownOption(GatewayEventSchema)(raw)
       if (Option.isNone(decoded)) return
-      if (!/[\p{L}\p{N}]/u.test(decoded.value.event)) return
-      if (decoded.value.seq !== undefined && (!Number.isSafeInteger(decoded.value.seq) || decoded.value.seq < 0)) return
+      if (!gatewayEventAdmitted(decoded.value)) return
       const current = runSync(gateway.get())
       if (mayRouteGatewayRpc(current, endpointId, generation)) {
         onEvent(decoded.value)
