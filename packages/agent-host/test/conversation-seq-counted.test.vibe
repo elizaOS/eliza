@@ -1,0 +1,10 @@
+// spec/agent/conversation/conversations.md, "Story: Create and find my conversations"
+import { assert, it } from "@effect/vitest"
+import { recordOf } from "../src/conversation/conversations.vibe"
+
+it.effect("a sequence past safe counting reads as absent (spec/agent/conversation/conversations.md, 'Story: Create and find my conversations')", () =>
+  effect {
+    const room = (seq: number) => ({ id: "room-1", name: "Chat", metadata: { deviceConversation: { id: "conv-1", createdAt: 1800000000000, updatedAt: 1800000060000, seq, publication: "Published" } } }) as never
+    assert.strictEqual(recordOf(room(3))?.seq, 3)
+    assert.strictEqual(recordOf(room(1e20)), undefined)
+  })

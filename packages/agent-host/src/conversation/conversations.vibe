@@ -38,7 +38,7 @@ module node {
     id: Schema.String,
     createdAt: Count,
     updatedAt: Count,
-    seq: Schema.optionalKey(Count),
+    seq: Schema.optionalKey(Count.check(Schema.makeFilter((value: number) => Number.isSafeInteger(value)))),
     publication: Schema.optionalKey(Schemas.Publication),
   })
   const Create = Schema.Struct({ title: Schema.optionalKey(Schema.String) })
