@@ -1,0 +1,11 @@
+// spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself"
+import { assert, it } from "@effect/vitest"
+import { navigationFix } from "../src/client/navigation-fix.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(navigationFix({ coordinate: { latitude: 999, longitude: 0 }, timestamp: 1000, accuracyMeters: 5, precision: "precise" } as never, 1000).present, false)
+    assert.strictEqual(navigationFix({ coordinate: { latitude: 0, longitude: -999 }, timestamp: 1000, accuracyMeters: 5, precision: "precise" } as never, 1000).present, false)
+    assert.strictEqual(navigationFix({ coordinate: { latitude: 1, longitude: 2 }, timestamp: 1000, accuracyMeters: 5, precision: "precise" } as never, 1000).present, true)
+  })
+})
