@@ -194,7 +194,9 @@ schema Delivery { appEnabled: boolean; permissionGranted: boolean; interruption:
 schema MirrorApp { packageName: string; label: string; preview: boolean; available: boolean }
 schema Mirror { revision: string; enabled: boolean; accessGranted: boolean; connected: boolean; paused: boolean; history: boolean; historyUnavailable: boolean; apps: MirrorApp[] }
 schema Choice { packageName: string; label: string }
-schema Choices { apps: Choice[] }
+const Choices = Schema.Struct({ apps: Schema.Array(Choice) }).check(Schema.makeFilter((reply) =>
+  new Set(reply.apps.map((app) => app.packageName)).size === reply.apps.length
+  && reply.apps.every((app) => app.packageName.trim() !== "" && app.label.trim() !== "")))
 schema HistoryRow { id: string; appLabel: string; at: number; state: string }
 schema History { items: HistoryRow[] }
 schema Row { id: string; revision: string; source: "own" | "external"; kind?: string; appLabel: string; title: string; text: string; at: number; clearable: boolean; canOpen: boolean; redacted?: boolean }

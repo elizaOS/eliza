@@ -1,0 +1,14 @@
+// spec/os/android/notificationMirror.md, "Story: Mirror only the notifications I allowed"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { noticesClient } from "../src/bridges/notices.vibe"
+
+it.effect("a mirror choice naming one app twice or no label is refused (spec/os/android/notificationMirror.md, 'Story: Mirror only the notifications I allowed')", () =>
+  effect {
+    const clientOf = (apps: unknown) => noticesClient({ plugin: { notificationApps: async () => ({ apps }) } as never })
+    const ok = try promise(() => clientOf([{ packageName: "chat.example", label: "Chat" }]).mirrorChoices())
+    assert.strictEqual(ok.length, 1)
+    const dup = try flip(tryPromise(() => clientOf([{ packageName: "chat.example", label: "Chat" }, { packageName: "chat.example", label: "Chat again" }]).mirrorChoices()))
+    const blank = try flip(tryPromise(() => clientOf([{ packageName: "chat.example", label: " " }]).mirrorChoices()))
+    assert.deepStrictEqual([dup.cause instanceof MalformedReply, blank.cause instanceof MalformedReply], [true, true])
+  })
