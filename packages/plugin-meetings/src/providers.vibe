@@ -20,7 +20,7 @@ import { redactMeetingUrl } from "./types.vibe"
 
 const MAX_ACTIVE_MEETINGS_IN_CONTEXT = 10
 
-function formatDuration(ms: number): string {
+export function formatDuration(ms: number): string {
   const safeMs = Number.isFinite(ms) && ms > 0 ? ms : 0
   const totalMinutes = Math.floor(safeMs / 60_000)
   const hours = Math.floor(totalMinutes / 60)

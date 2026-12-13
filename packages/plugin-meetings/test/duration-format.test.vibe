@@ -1,9 +1,12 @@
 // spec/meetings/index.md, "Meetings actions and providers serve owner-only meeting capture and bounded transcripts"
 import { assert, it } from "@effect/vitest"
-import { activeMeetingsProvider } from "../src/providers.vibe"
+import { formatDuration } from "../src/providers.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof activeMeetingsProvider, "function")
+    assert.strictEqual(formatDuration(Number.NaN), "0m")
+    assert.strictEqual(formatDuration(Number.POSITIVE_INFINITY), "0m")
+    assert.strictEqual(formatDuration(-5_000), "0m")
+    assert.strictEqual(formatDuration(3_660_000), "1h 1m")
   })
 })
