@@ -150,7 +150,7 @@ interface MutableTrajectory {
 const runtimeLoggers = new WeakMap<IAgentRuntime, TrajectoryLoggerService>()
 
 export function trajectorySourceOf(source: string | undefined): string | undefined {
-  return source !== undefined && /[\p{L}\p{N}]/u.test(source) ? source.trim() : undefined
+  return source !== undefined && source.replace(/[\s\u0000-\u001f\u007f\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]/gu, "") !== "" && !/[\u0000-\u001f\u007f\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]/u.test(source.trim()) ? source.trim() : undefined
 }
 
 export class TrajectoryLoggerService extends Service {

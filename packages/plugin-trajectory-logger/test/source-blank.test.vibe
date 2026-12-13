@@ -5,8 +5,11 @@ import { trajectorySourceOf } from "../src/index.vibe"
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(trajectorySourceOf(" runtime "), "runtime")
-    assert.strictEqual(trajectorySourceOf("---"), undefined)
-    assert.strictEqual(trajectorySourceOf("🎉"), undefined)
+    assert.strictEqual(trajectorySourceOf("---"), "---")
+    assert.strictEqual(trajectorySourceOf("🎉"), "🎉")
+    assert.strictEqual(trajectorySourceOf("a\u200bb"), undefined)
+    assert.strictEqual(trajectorySourceOf("a\nb"), undefined)
+    assert.strictEqual(trajectorySourceOf("\u200b"), undefined)
     assert.strictEqual(trajectorySourceOf(undefined), undefined)
   })
 })
