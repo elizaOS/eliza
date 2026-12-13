@@ -5,5 +5,7 @@ import { spanText } from "../src/plugin/free-time.vibe"
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(spanText({ begin: Number.NaN, finish: 0 }, "UTC"), "")
+    assert.strictEqual(spanText({ begin: 0, finish: Number.POSITIVE_INFINITY }, "UTC"), "")
+    assert.strictEqual(spanText({ begin: 0, finish: 8_640_000_000_000_001 }, "UTC"), "")
   })
 })

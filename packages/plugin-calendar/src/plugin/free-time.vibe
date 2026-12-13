@@ -100,7 +100,7 @@ export function openingText(span: TimeWindow, timeZone: string): string {
 }
 
 export function spanText(span: TimeWindow, timeZone: string): string {
-  if (!Number.isFinite(span.begin) || !Number.isFinite(span.finish)) return ""
+  if (!Number.isFinite(span.begin) || !Number.isFinite(span.finish) || Math.abs(span.begin) > 8_640_000_000_000_000 || Math.abs(span.finish) > 8_640_000_000_000_000) return ""
   try {
     return new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" })
       .formatRange(new Date(span.begin), new Date(span.finish))
