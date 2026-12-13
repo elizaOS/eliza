@@ -1,0 +1,13 @@
+// spec/core/taskDrain.md, "Every asynchronous start retains its own storage operation and checks disposal after lookup"
+import { assert, it } from "@effect/vitest"
+import { TaskDrain } from "../src/utils/task-scheduling.vibe"
+
+it.effect("an unreadable drain interval falls back instead of repeating unbounded (spec/core/taskDrain.md, 'Every asynchronous start retains its own storage operation and checks disposal after lookup')", () =>
+  effect {
+    const drain = new TaskDrain({ taskName: "x", intervalMs: Number.NaN, idleIntervalMs: -5 })
+    assert.strictEqual(drain.getIntervalMs(), 60000)
+    try promise(() => drain.updateInterval({} as never, Number.NaN))
+    assert.strictEqual(drain.getIntervalMs(), 60000)
+    try promise(() => drain.updateInterval({} as never, 2500.9))
+    assert.strictEqual(drain.getIntervalMs(), 2500)
+  })

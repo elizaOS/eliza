@@ -186,8 +186,10 @@ effect function ensureTask(drain: TaskDrain, runtime: IAgentRuntime) {
 }
 
 export effect function updateTaskDrainInterval(drain: TaskDrain, runtime: IAgentRuntime, newIntervalMs: number) {
+  const readable = readableInterval(newIntervalMs)
+  if (readable === undefined) return
   const state = drain.state
-  state.intervalMs = newIntervalMs
+  state.intervalMs = readable
   const taskId = state.taskId
   if (!taskId || typeof runtime.getTask !== "function" || typeof runtime.updateTask !== "function") return
   const task = try foreign(() => runtime.getTask(taskId))
@@ -196,9 +198,9 @@ export effect function updateTaskDrainInterval(drain: TaskDrain, runtime: IAgent
     return
   }
   const current = (task.metadata as Record<string, unknown> | undefined)?.updateInterval
-  if (current === newIntervalMs && task.metadata?.baseInterval === newIntervalMs) return
+  if (current === readable && task.metadata?.baseInterval === readable) return
   try foreign(() => runtime.updateTask(taskId, {
-    metadata: { ...task.metadata, updateInterval: newIntervalMs, baseInterval: newIntervalMs },
+    metadata: { ...task.metadata, updateInterval: readable, baseInterval: readable },
   }))
 }
 
@@ -219,6 +221,10 @@ export effect function disposeTaskDrain(drain: TaskDrain, runtime: IAgentRuntime
   state.taskId = null
 }
 
+function readableInterval(value: number | undefined): number | undefined {
+  return value !== undefined && Number.isFinite(value) && value > 0 ? Math.floor(value) : undefined
+}
+
 export class TaskDrain {
   readonly state: DrainState
 
@@ -229,8 +235,8 @@ export class TaskDrain {
       taskMetadata: { ...(options.taskMetadata ?? {}) },
       skipRegisterWorker: options.skipRegisterWorker ?? false,
       onDrain: options.onDrain,
-      idleIntervalMs: options.idleIntervalMs,
-      intervalMs: initialIntervalMs ?? options.intervalMs,
+      idleIntervalMs: readableInterval(options.idleIntervalMs),
+      intervalMs: readableInterval(initialIntervalMs) ?? readableInterval(options.intervalMs) ?? 60_000,
       taskId: null,
       disposed: false,
     }
