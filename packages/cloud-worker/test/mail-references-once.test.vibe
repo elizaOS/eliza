@@ -1,0 +1,10 @@
+// spec/cloud/services/google/mailOperations.md, "Story: Change or send from my mailbox once, as I reviewed it"
+import { assert, it } from "@effect/vitest"
+import { referencesProblem } from "../src/services/google/mail-compose.vibe"
+
+it("a chain naming the parent or one ancestor twice is refused and a distinct chain stands (spec/cloud/services/google/mailOperations.md, 'Story: Change or send from my mailbox once, as I reviewed it')", () => {
+    assert.strictEqual(referencesProblem("<a@x> <b@x>", "<c@x>"), undefined)
+    assert.strictEqual(referencesProblem(undefined, "<c@x>"), undefined)
+    assert.isTrue(referencesProblem("<a@x> <b@x>", "<b@x>") !== undefined)
+    assert.isTrue(referencesProblem("<a@x> <a@x>", "<c@x>") !== undefined)
+})

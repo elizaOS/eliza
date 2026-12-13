@@ -196,6 +196,13 @@ function replySubject(parent: string | undefined): ReadonlyArray<string> {
   return [/^re:/i.test(parent) ? parent : `Re: ${parent}`]
 }
 
+export function referencesProblem(chain: string | undefined, parentId: string): string | undefined {
+  if (chain === undefined) return undefined
+  const ids = chain.split(/\s+/)
+  return new Set(ids).size !== ids.length || ids.includes(parentId)
+    ? "the references name one message twice" : undefined
+}
+
 effect function replyBinding(context: ComposeContext, messageId: string, subject: string) {
   const query = replyHeaders.map((name) => `metadataHeaders=${name}`).join("&")
   const answer = googleJson(context.grant.accessToken, "GET", `${gmail}/messages/${messageId}?format=metadata&${query}`, {}) catch effect (failure) => {
@@ -214,7 +221,7 @@ effect function replyBinding(context: ComposeContext, messageId: string, subject
   const parentId = ids[0] ?? ""
   if (target === undefined || ids.length !== 1 || parentId.length > 254 || !rfcMessageId.test(parentId) || subjects.length > 1 || chains.length > 1) throw refused("PreconditionFailed")
   const chain = chains[0]
-  if (chain !== undefined && (!referenceChain.test(chain) || chain.split(/\s+/).some((identity) => identity.length > 254))) throw refused("PreconditionFailed")
+  if (chain !== undefined && (!referenceChain.test(chain) || referencesProblem(chain, parentId) !== undefined || chain.split(/\s+/).some((identity) => identity.length > 254))) throw refused("PreconditionFailed")
   const allowed = replySubject(subjects[0])
   if (!allowed.includes(allowed.length > 1 ? subject.trim() : subject)) throw refused("InvalidRequest")
   const listed = [...headerValues(message, "To"), ...headerValues(message, "Cc")].flatMap(splitList).map(composeMailboxAddress)
