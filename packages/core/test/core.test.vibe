@@ -5560,10 +5560,22 @@ it.live('the packed tarball installs, imports, compiles and shares state across 
     "./speech", "./task-events", "./task-widgets", "./read-memo", "./schema-types",
     "./runtime/prepared-model-request",
   ]
-  const BASELINE = `import fs from "node:fs"; import path from "node:path";
-const read = (name) => JSON.parse(fs.readFileSync(path.resolve(JSON.parse(process.argv[1]), "../../spec/core/baseline", name), "utf8"));
-const surface = read("core-public-surface.json"); const consumers = read("core-consumers.json");
+  const BASELINE = `import fs from "node:fs"; import path from "node:path"; import { consumerContracts } from "./consumer-contracts.ts";
+const [core, scratch] = JSON.parse(process.argv[1]);
+const read = (name) => JSON.parse(fs.readFileSync(path.resolve(core, "../../spec/core/baseline", name), "utf8"));
+const surface = read("core-public-surface.json");
+const broken = path.join(scratch, "spec/core/baseline");
+fs.mkdirSync(broken, { recursive: true });
+const write = (name, data) => fs.writeFileSync(path.join(broken, name), JSON.stringify(data));
+const contracts = read("source-contract-map.json");
+contracts.sources.find(entry => entry.source === surface.entrypoints[0].source).rules.push("A missing second owner");
+write("source-contract-map.json", contracts);
+write("core-public-surface.json", surface);
+write("core-consumers.json", { ...read("core-consumers.json"), sourceCommit: "another-producer" });
+const rejected = consumerContracts(path.join(scratch, "packages/core")).contractProblems;
 console.log(JSON.stringify({
+  ...consumerContracts(core),
+  rejected,
   entrypoints: surface.entrypoints.map(({ entry, conditions, exports }) => ({
     entry, conditions, exports: [
       ...exports.map(({ name, typeOnly }) => ({ name, typeOnly })),
@@ -5573,7 +5585,6 @@ console.log(JSON.stringify({
   })),
   files: surface.files.map(({ path, sha256 }) => ({ path, sha256 })),
   values: Object.fromEntries(surface.entrypoints[0].exports.filter(({ name }) => name === "FIRST_PARTY_CONTEXT_IDS" || name === "CANONICAL_ROLE_RANK").map(({ name, declarations }) => [name, declarations[0].signature])),
-  imports: consumers.imports.map(({ file, line, module, kind, names, text, v4RetiredNames = [] }) => ({ file, line, module, kind, names: names.filter(({ name }) => !v4RetiredNames.includes(name)).map(({ name, typeOnly }) => ({ name, typeOnly })), text })),
 }));`
   const NAMES = `const entries = JSON.parse(process.argv[1]); const names = {};
 for (const entry of entries) names[entry] = Object.keys(await import("@elizaos/core" + entry.slice(1), entry.endsWith(".json") ? { with: { type: "json" } } : undefined)).sort();
@@ -5877,11 +5888,13 @@ console.log(JSON.stringify({
   const consumer = `${root}/consumer`
   const packed = try acquireRelease(host(() => packCandidate(coreDir)), (made) => orDie(host(() => made.remove())))
   const selection = { attemptId: packed.attemptId, revision: packed.revision }
-  const { entrypoints: baseline, files: baselineFiles, imports: consumerImports, values: baselineValues } = (try node(coreDir, BASELINE, packed.sourceDir)) as {
+  const { entrypoints: baseline, files: baselineFiles, imports: consumerImports, values: baselineValues, contractProblems, rejected } = (try node(coreDir, BASELINE, [packed.sourceDir, root])) as {
+    contractProblems: string[]
+    rejected: string[]
     entrypoints: Array<{ entry: string; conditions: Record<string, string>; exports: Array<{ name: string; typeOnly: boolean }> }>
     files: Array<{ path: string; sha256: string }>
     values: Record<"FIRST_PARTY_CONTEXT_IDS" | "CANONICAL_ROLE_RANK", string>
-    imports: Array<{ file: string; line: number; module: string; kind: string; names: Array<{ name: string; typeOnly: boolean }>; text: string }>
+    imports: Array<{ name: string; typeOnly: boolean }>
   }
   const selected = { ...selection, artifactDigest: packed.sha256 }
   const examined = effect {
@@ -5967,26 +5980,8 @@ console.log(JSON.stringify({
   const rootBoundary = try record("PackedImports", "root boundary", closures["."].filter((specifier) =>
     specifier.startsWith("@elizaos/") || specifier.startsWith("node:") || !(packageName(specifier) in (manifest.dependencies ?? {}))).map((specifier) => `.: imports ${specifier}`))
 
-  const required = new Map<string, { name: string; typeOnly: boolean }>()
-  const droppedConsumerNames = new Set(["@elizaos/core\u0000TrajectoryChatMessage"])
-  const unlistedConsumerNames: string[] = []
-  for (const site of consumerImports) {
-    const imported = baseline.find((entry) => `@elizaos/core${entry.entry.slice(1)}` === site.module)
-    if (imported === undefined) continue
-    const named = site.kind === "LastTypeNode"
-      ? [...site.text.matchAll(/import\("[^"]+"\)\.([A-Za-z_$][\w$]*)/g)].map((found) => ({ name: found[1], typeOnly: true }))
-      : site.kind === "ImportDeclaration" || site.kind === "ExportDeclaration" ? site.names : []
-    for (const { name, typeOnly } of named) {
-      if (name === "*" || name === "default" || movedToCoreNode.has(name)) continue
-      const key = `${site.module}\u0000${name}`
-      if (!imported.exports.some((symbol) => symbol.name === name)) {
-        if (!droppedConsumerNames.has(key)) unlistedConsumerNames.push(`${site.file}:${site.line} ${site.module} ${name}: consumer import not in baseline`)
-        continue
-      }
-      required.set(name, { name, typeOnly: typeOnly && (required.get(name)?.typeOnly ?? true) })
-    }
-  }
-  const importsTs = [...required.values()].map((symbol, index) => `import { ${symbol.typeOnly ? "type " : ""}${symbol.name} as required${index} } from "@elizaos/core";`).concat([
+  const required = consumerImports.filter((symbol) => !movedToCoreNode.has(symbol.name))
+  const importsTs = required.map((symbol, index) => `import { ${symbol.typeOnly ? "type " : ""}${symbol.name} as required${index} } from "@elizaos/core";`).concat([
     `import { privacyPlugin, Service, type Action, type IAgentRuntime, type Plugin, type PrivacyMode, type Provider } from "@elizaos/core";`,
     `const privacy: PrivacyMode = { secretSwap: true, piiSwap: true };`,
     `export const protectedAgent: Plugin = privacyPlugin(privacy);`,
@@ -6000,8 +5995,10 @@ console.log(JSON.stringify({
   const compiled = try host(() => runNode({ file: `${consumer}/node_modules/typescript/bin/tsc`, args: ["--noEmit", "-p", consumer], cwd: consumer, timeoutMs: 300_000 }))
   // spec/core/consumerContracts.md, "Story: Replace an imported Eliza contract from a reviewed consumer trace"
   const consumerTypes = try record("PackedTypes", "consumer compilation", [
-    ...(required.size === 0 ? ["the consumer baseline supplied no live imports to compile"] : []),
-    ...unlistedConsumerNames,
+    ...contractProblems,
+    ...(rejected.some((message) => message.includes("same producer")) ? [] : ["an inventory from another producer was admitted"]),
+    ...(rejected.some((message) => message.includes("A missing second owner")) ? [] : ["a declaration with an unresolved second owner was admitted"]),
+    ...(required.length === 0 ? ["the consumer baseline supplied no live imports to compile"] : []),
     ...compiled.stdout.split("\n").filter((line) => line.includes("error TS")),
     ...(compiled.status === 0 ? [] : [`tsc exit ${compiled.status}`]),
   ])
