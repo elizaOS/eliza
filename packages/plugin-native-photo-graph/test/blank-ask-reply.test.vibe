@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { PhotoGraphRefused, askPhotoGraph } from "../src/index.vibe"
+
+it.effect("an ask reply with no answer is refused, a named one returns trimmed", effect () => {
+  let reply = { answer: "   ", engine: "" }
+  const port = { askMemory: async () => reply }
+  const refused = askPhotoGraph("where is the receipt", port as never) catch (error) =>
+    error instanceof PhotoGraphRefused ? "refused" : "unexpected"
+  reply = { answer: " On the counter. ", engine: " on-device " }
+  const answered = try askPhotoGraph("where is the receipt", port as never)
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.deepStrictEqual(answered, { answer: "On the counter.", engine: "on-device" })
+  })
+})

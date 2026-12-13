@@ -233,7 +233,13 @@ export effect function askPhotoGraph(question: string, port: PhotoGraphPlugin = 
   if (trimmed === "") {
     throw new PhotoGraphRefused({ reason: "Provide a non-empty question for the Photo Graph." })
   }
-  return try nativeReply("ElizaPhotoGraph", "askMemory", PhotoGraphAskReplySchema, () => port.askMemory({
+  const reply = try nativeReply("ElizaPhotoGraph", "askMemory", PhotoGraphAskReplySchema, () => port.askMemory({
     question: trimmed,
   }))
+  const answer = reply.answer.trim()
+  const engine = reply.engine.trim()
+  if (answer === "" || engine === "") {
+    throw new PhotoGraphRefused({ reason: "Photo Graph returned no answer." })
+  }
+  return { answer, engine }
 }
