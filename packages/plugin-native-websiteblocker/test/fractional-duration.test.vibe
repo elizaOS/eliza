@@ -1,0 +1,21 @@
+// spec/nativeWebsiteblocker/index.md, "Story: See which websites my device is actually blocking"
+import { assert, it } from "@effect/vitest"
+import { WebsiteBlockSelectionRefused, applyWebsiteBlock } from "../src/index.vibe"
+
+it.effect('Refuse a fractional block duration in minutes (spec/nativeWebsiteblocker/index.md, See which websites)', effect () => {
+  const calls: string[] = []
+  const port = {
+    checkPermissions: async () => { calls.push("checkPermissions"); return { status: "granted", engine: "vpn-dns" } },
+    startBlock: async (options: { websites: readonly string[]; durationMinutes: number | null }) => {
+      calls.push(`startBlock:${options.durationMinutes}`)
+      return { success: true, endsAt: null, request: { websites: options.websites, durationMinutes: options.durationMinutes } }
+    },
+  }
+  const refused = applyWebsiteBlock({ domains: ["example.com"], durationMinutes: 0.5 }, port as never) catch (error) => error instanceof WebsiteBlockSelectionRefused ? "refused" : "other"
+  const applied = try applyWebsiteBlock({ domains: ["example.com"], durationMinutes: 30 }, port as never)
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(applied.success, true)
+    assert.deepStrictEqual(calls, ["checkPermissions", "checkPermissions", "startBlock:30"])
+  })
+})
