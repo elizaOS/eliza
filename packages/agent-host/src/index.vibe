@@ -11,7 +11,7 @@ export { type ActionResultFrame, type ReplyFrame } from "./conversation/stream.v
 export { publishEventServiceType, type PublishEventService } from "./conversation/events.vibe"
 export { recordOf as deviceConversation } from "./conversation/conversations.vibe"
 export { type TurnReply } from "./conversation/turns.vibe"
-export { activityLabel, agentCache, offeredActions, offeredOnlyWhere, showsApp, turnNotes } from "./conversation/planning.vibe"
+export { activityLabel, agentCache, offeredActions, offeredOnlyWhere, showsApp, turnNotes, turnReadsFirst } from "./conversation/planning.vibe"
 export { ownerMessageService } from "./conversation/message-service.vibe"
 export {
   configurePlannerProfile, GET_LIVE_CONTEXT_NAME, plannerProfileOf, registerAppGuideSections, registerLiveContextScope, RUN_ACTION_NAME, TOOL_SEARCH_NAME,

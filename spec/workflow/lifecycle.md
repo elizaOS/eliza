@@ -329,6 +329,11 @@ day. A due row from any readable source is included in the total even if
 it was outside that page. If there is no due row and a source was unread,
 the summary can only report on the sources it read.
 
+When a phone user asks which workflows are scheduled, read the current
+list for the requested day in that turn. A change to a routine or a list
+in a previous answer cannot establish what is scheduled now. If a fresh
+read cannot be obtained, say that the schedule could not be verified.
+
 ```quint
 type DaySummary = DueRows | NoDueRows | SomeSourcesUnread
 pure def daySummary(due: int, allSourcesRead: bool): DaySummary =
