@@ -74,7 +74,8 @@ export effect function requestNativeSystemRole(
   device: SystemClient = System,
 ) {
   try requireSystemSurface(authority, "RequestSystemRole")
-  const report = try tryPromise(() => device.requestRole({ role }))
+  const named = role.trim().toLowerCase() as AndroidRoleName
+  const report = try tryPromise(() => device.requestRole({ role: named }))
   return { report, handoff: isSystemHandoff("RequestSystemRole") }
 }
 

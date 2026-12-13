@@ -1,0 +1,18 @@
+import { assert, it } from "@effect/vitest"
+import { requestNativeSystemRole, type SystemAuthority } from "../src/index.vibe"
+
+it.effect("requesting a role named past padding requests the named role", effect () => {
+  const authority: SystemAuthority = { registered: true, foregroundOwner: true, capabilityAllowed: true, confirmedReset: true }
+  const asked: string[] = []
+  const device = {
+    requestRole: async ({ role }: { role: string }) => {
+      asked.push(role)
+      return { role, held: true, answer: "held" }
+    },
+  }
+  const result = try requestNativeSystemRole(" Dialer " as never, authority, device as never)
+  try Effect.try(() => {
+    assert.deepStrictEqual(asked, ["dialer"])
+    assert.strictEqual(result.report.role, "dialer")
+  })
+})
