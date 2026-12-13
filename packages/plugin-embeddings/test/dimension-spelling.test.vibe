@@ -1,0 +1,12 @@
+// spec/embeddings/index.md, "An endpoint attempt uses the configured representation and count"
+import { assert, it } from "@effect/vitest"
+import { getNumericSetting } from "../src/config.vibe"
+
+it.effect("a positive integer setting is read past its spelling", effect () => {
+  try Effect.try(() => {
+    const runtime = (value: string) => ({ getSetting: () => value }) as never
+    assert.strictEqual(getNumericSetting(runtime("+384"), "EMBEDDING_DIMENSIONS", 1), 384)
+    assert.strictEqual(getNumericSetting(runtime("384.0"), "EMBEDDING_DIMENSIONS", 1), 384)
+    assert.strictEqual(getNumericSetting(runtime(" 384 "), "EMBEDDING_DIMENSIONS", 1), 384)
+  })
+})

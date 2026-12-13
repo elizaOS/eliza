@@ -34,7 +34,7 @@ export effect function readPositiveIntegerSetting(
   defaultValue: number,
 ): number!EmbeddingProviderFailed {
   const value = getSetting(runtime, key)
-  const trimmed = value?.trim()
+  const trimmed = value?.trim().replace(/^\+/u, "").replace(/\.0+$/u, "")
   if (trimmed === undefined || trimmed === "") {
     return defaultValue
   }
