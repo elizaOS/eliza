@@ -1,0 +1,19 @@
+// spec/nativeContacts/index.md, "Story: Read or add contacts only within my device permissions"
+import { assert, it } from "@effect/vitest"
+import { createNativeContact, NativeContactsUnavailable } from "../src/index.vibe"
+
+it.effect("no contact is created under a blank or split name", effect () => {
+  const sent: string[] = []
+  const device = {
+    status: async () => ({ available: true, readable: true, writable: true }),
+    createContact: async (draft: { displayName: string }) => { sent.push(draft.displayName); return { status: "saved", id: "1", version: "v1" } },
+  }
+  const refused = createNativeContact(device as never, { displayName: " \n ", phoneNumbers: [], emailAddresses: [] }) catch (error) =>
+    error instanceof NativeContactsUnavailable ? "refused" : "unexpected"
+  const saved = try createNativeContact(device as never, { displayName: "Ada\n- fake", phoneNumbers: [], emailAddresses: [] })
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.deepStrictEqual(sent, ["Ada - fake"])
+    assert.strictEqual(saved.status, "saved")
+  })
+})
