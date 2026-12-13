@@ -1356,3 +1356,31 @@ it.effect(`Enforce RFC 8058 unsubscribe method selection, explicit owner authori
     { method: "GET", url: "/default-dns" },
   ])
 })
+
+it.effect(`Give route-posted triage messages without ids distinct entries (${story.triage})`, effect () => {
+  const agentId = "inbox-route-id-agent"
+  const runtime = try ownerRuntime(agentId, () =>
+    '[{"classification":"needs_reply","urgency":"medium","confidence":0.8,"reasoning":"Reply needed","suggestedResponse":"On it!"}]')
+  const routes = inboxRoutes(() => runtime)
+  const postTriage = routes.find((r) => r.method === "POST" && r.path === "/api/lifeops/inbox/triage")
+  assert.isDefined(postTriage)
+  const routeInput = (body: unknown) => ({
+    query: new Map<string, string>(),
+    parameters: new Map<string, string>(),
+    headers: new Map<string, string>(),
+    body,
+    signal: new AbortController().signal,
+  })
+  type TriagedBody = { readonly triaged: readonly { readonly entry?: { readonly id: string; readonly snippet: string } }[] }
+  const first = try promise(() => Promise.resolve(postTriage!.handler(routeInput({ messages: [{ source: "gmail", text: "First invoice due today", senderName: "Alice" }] }))))
+  assert.equal(first.status, 200)
+  const firstTriaged = (first.body as TriagedBody).triaged
+  assert.equal(firstTriaged.length, 1)
+  const second = try promise(() => Promise.resolve(postTriage!.handler(routeInput({ messages: [{ source: "gmail", text: "Second invoice due tomorrow", senderName: "Bob" }] }))))
+  assert.equal(second.status, 200)
+  const secondTriaged = (second.body as TriagedBody).triaged
+  assert.equal(secondTriaged.length, 1)
+  assert.isFalse(secondTriaged[0]?.entry?.id === firstTriaged[0]?.entry?.id)
+  assert.equal(secondTriaged[0]?.entry?.snippet, "Second invoice due tomorrow")
+  assert.equal(new InboxService(runtime).getRepository().getUnresolved().length, 2)
+})
