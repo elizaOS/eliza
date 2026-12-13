@@ -45,8 +45,10 @@ export function openChoice(runtime: IAgentRuntime, message: Memory, choice: Plac
 }
 
 export function placeKey(value: string): string {
+  const expansions: Readonly<Record<string, string>> = { ft: "fort", mt: "mount", n: "north", s: "south", e: "east", w: "west", ne: "northeast", nw: "northwest", se: "southeast", sw: "southwest" }
   return value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/&/g, " and ").replace(/['’`]/g, "")
     .replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/^the\s+/u, "")
+    .split(" ").map((word) => expansions[word] ?? word).join(" ")
 }
 
 function turnOf(question: OpenQuestion, message: Memory): ChoiceTurn {
