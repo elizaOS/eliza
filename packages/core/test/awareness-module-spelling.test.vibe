@@ -1,0 +1,11 @@
+// spec/core/awareness.md, "Story: Cache each runtime independently and invalidate selected contributors"
+import { assert, it } from "@effect/vitest"
+import { AwarenessRegistry } from "../src/awareness.vibe"
+
+it("a module asked padded or as ALL is read (spec/core/awareness.md, 'Story: Cache each runtime independently and invalidate selected contributors')", async () => {
+    const registry = new AwarenessRegistry()
+    registry.register({ id: "notes", position: 1, summary: async () => "notes", detail: async () => "note detail" })
+    const runtime = { reportError: () => undefined } as never
+    assert.strictEqual(await registry.getDetail(runtime, " ALL ", "full"), "note detail")
+    assert.strictEqual(await registry.getDetail(runtime, " notes ", "full"), "note detail")
+})

@@ -106,14 +106,15 @@ export effect function awarenessDetail(
   module: string,
   level: DetailLevel,
 ): string!Foreign {
-  if (module === "all") {
+  const asked = module.trim()
+  if (asked.toLowerCase() === "all") {
     const parts: string[] = []
     for (const contributor of contributors.ordered) {
       parts.push(try readDetail(contributor, runtime, level))
     }
     return parts.join("\n")
   }
-  const contributor = contributors.ordered.find((c) => c.id === module)
+  const contributor = contributors.ordered.find((c) => c.id === asked)
   if (!contributor) {
     const available = contributors.ordered.map((c) => c.id).join(", ")
     return `[Error: unknown module "${module}". Available: ${available}]`
