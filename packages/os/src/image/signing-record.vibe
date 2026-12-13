@@ -208,7 +208,20 @@ export function remoteEvidenceProblem(reference: string): string | undefined {
     if (url.protocol !== "https:" || url.username !== "" || url.password !== "" || url.hash !== "" || url.port === "0") return "the evidence is not at a public https address"
     if (host.startsWith("[")) {
       const inner = host.slice(1, -1)
-      return inner === "::1" || inner === "::" || inner.startsWith("fe80:") || /^f[cd][0-9a-f]{2}:/.test(inner) ? "the evidence is not at a public https address" : undefined
+      const halves = inner.split("::")
+      const left = halves[0] === "" || halves[0] === undefined ? [] : halves[0].split(":")
+      const right = halves.length < 2 || halves[1] === "" || halves[1] === undefined ? [] : halves[1].split(":")
+      const groups = (halves.length < 2 ? left : [...left, ...Array.from({ length: 8 - left.length - right.length }, () => "0"), ...right]).map((group) => Number.parseInt(group, 16))
+      if (groups.length !== 8 || groups.some((group) => !Number.isInteger(group) || group < 0 || group > 0xffff)) return "the evidence is not at a public https address"
+      const mapped = groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff
+      const mappedPrivate = mapped && ((groups[6]! >> 8) === 127 || (groups[6]! >> 8) === 10 || (groups[6]! >> 8) === 0
+        || ((groups[6]! >> 8) === 172 && (groups[6]! & 0xff) >= 16 && (groups[6]! & 0xff) <= 31)
+        || ((groups[6]! >> 8) === 192 && (groups[6]! & 0xff) === 168) || ((groups[6]! >> 8) === 169 && (groups[6]! & 0xff) === 254)
+        || ((groups[6]! >> 8) === 100 && (groups[6]! & 0xff) >= 64 && (groups[6]! & 0xff) <= 127) || (groups[6]! >> 8) >= 224)
+      const nonPublic = groups.every((group) => group === 0) || (groups.slice(0, 7).every((group) => group === 0) && groups[7] === 1)
+        || (groups[0]! & 0xffc0) === 0xfe80 || (groups[0]! & 0xff00) === 0xff00 || (groups[0]! & 0xfe00) === 0xfc00
+        || (groups[0] === 0x2001 && groups[1] === 0x0db8) || mappedPrivate
+      return nonPublic ? "the evidence is not at a public https address" : undefined
     }
     if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") || !host.includes(".")) return "the evidence is not at a public https address"
     if (/^(?:127\.|10\.|192\.168\.|169\.254\.|0\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|198\.1[89]\.|192\.0\.|198\.51\.|203\.0\.|(?:22[4-9]|23\d|24\d|25[0-5])\.)/.test(host) || /^172\.(?:1[6-9]|2\d|3[01])\./.test(host)) return "the evidence is not at a public https address"

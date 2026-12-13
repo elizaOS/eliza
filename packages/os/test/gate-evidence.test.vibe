@@ -6,7 +6,7 @@ it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(remoteEvidenceProblem("https://example.com/evidence.json"), undefined)
     assert.strictEqual(remoteEvidenceProblem("https://[2001:4860:4860::8888]/evidence.json"), undefined)
-    for (const bad of ["https://100.64.0.1/e.json", "https://198.18.0.1/e.json", "https://224.0.0.1/e.json", "https://192.0.2.1/e.json", "https://[::1]/e.json", "https://[fe80::1]/e.json", "https://example.com:0/e.json", "https://192.168.0.1/e.json"]) assert.isTrue(remoteEvidenceProblem(bad) !== undefined, bad)
+    for (const bad of ["https://100.64.0.1/e.json", "https://198.18.0.1/e.json", "https://224.0.0.1/e.json", "https://192.0.2.1/e.json", "https://[::1]/e.json", "https://[fe80::1]/e.json", "https://[::ffff:127.0.0.1]/e.json", "https://[::ffff:10.0.0.1]/e.json", "https://[fe90::1]/e.json", "https://[ff02::1]/e.json", "https://[fd00::1]/e.json", "https://[2001:db8::1]/e.json", "https://example.com:0/e.json", "https://192.168.0.1/e.json"]) assert.isTrue(remoteEvidenceProblem(bad) !== undefined, bad)
     assert.strictEqual(evidenceReferenceKey("https://EXAMPLE.com/evidence.json/"), evidenceReferenceKey("https://example.com/evidence.json"))
   })
 })
