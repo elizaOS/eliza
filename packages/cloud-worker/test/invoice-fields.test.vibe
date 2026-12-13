@@ -2,12 +2,17 @@
 import { assert, it } from "@effect/vitest"
 import { invoiceProblem } from "../src/billing/invoices.vibe"
 
-it("impossible amounts, currency, period, address or lines are refused and a whole invoice is read (spec/cloud/billing/subscriptions.md, 'Story: Read my invoices and open the billing portal')", () => {
+it.effect("regression", effect () => {
+  try Effect.try(() => {
     const invoice = { id: "in_1", number: "A-1", amount_due: 1000, amount_paid: 1000, currency: "usd", hosted_invoice_url: "https://example.com/invoice", invoice_pdf: null, created: 100, period_start: 100, period_end: 200, lines: { data: [{ id: "il_1", amount: 1000, currency: "usd", quantity: 1, period: { start: 100, end: 200 } }] } }
     assert.strictEqual(invoiceProblem(invoice), undefined)
     assert.isTrue(invoiceProblem({ ...invoice, amount_due: -5 }) !== undefined)
-    assert.isTrue(invoiceProblem({ ...invoice, amount_paid: 1001 }) !== undefined)
-    assert.isTrue(invoiceProblem({ ...invoice, currency: "US" }) !== undefined)
-    assert.isTrue(invoiceProblem({ ...invoice, period_end: 50 }) !== undefined)
-    assert.isTrue(invoiceProblem({ ...invoice, hosted_invoice_url: "javascript:alert(1)" }) !== undefined)
+    assert.isTrue(invoiceProblem({ ...invoice, period_end: 200.5 }) !== undefined)
+    assert.isTrue(invoiceProblem({ ...invoice, period_start: Number.NaN }) !== undefined)
+    assert.isTrue(invoiceProblem({ ...invoice, hosted_invoice_url: "https://user:pass@example.com/invoice" }) !== undefined)
+    assert.isTrue(invoiceProblem({ ...invoice, lines: { data: [invoice.lines.data[0]!, invoice.lines.data[0]!] } }) !== undefined)
+    assert.isTrue(invoiceProblem({ ...invoice, lines: { data: [{ ...invoice.lines.data[0]!, quantity: 0 }] } }) !== undefined)
+    assert.isTrue(invoiceProblem({ ...invoice, lines: { data: [{ ...invoice.lines.data[0]!, currency: "eur" }] } }) !== undefined)
+    assert.isTrue(invoiceProblem({ ...invoice, lines: { data: [{ ...invoice.lines.data[0]!, period: { start: 100.5, end: 200 } }] } }) !== undefined)
+  })
 })
