@@ -422,6 +422,10 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
     const spaced = { getSetting: () => " my model " } as unknown as IAgentRuntime
     assert.strictEqual(readCloudTextSetting(spaced, "ELIZAOS_CLOUD_SMALL_MODEL"), "my model")
     assert.strictEqual(normalizeCloudModelIdentifier(" My Model "), "my model")
+    // A visible value is not rewritten: blank-rendering characters mixed
+    // into it stay, only an all-blank value reads as unset.
+    const mixed = { getSetting: () => "gpt\u200b-4.1-mini" } as unknown as IAgentRuntime
+    assert.strictEqual(readCloudTextSetting(mixed, "ELIZAOS_CLOUD_SMALL_MODEL"), "gpt\u200b-4.1-mini")
   })
 
 })
