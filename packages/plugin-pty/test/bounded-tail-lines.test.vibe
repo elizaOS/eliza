@@ -8,5 +8,7 @@ it.effect("a tail is bounded by a whole number of lines", effect () => {
     assert.strictEqual(formatBoundedTail(text, 16000, Number.NaN).truncated, true)
     assert.strictEqual(formatBoundedTail("a\nb\nc\nd", 16000, 2.5).text.endsWith("c\nd"), true)
     assert.strictEqual(formatBoundedTail("a\nb", 16000, 0).text, "a\nb")
+    assert.strictEqual(formatBoundedTail("a\nb\nc", 16000, 0.5).text.endsWith("c"), true)
+    assert.strictEqual(formatBoundedTail("a\nb\nc", 16000, 0.5).truncated, true)
   })
 })
