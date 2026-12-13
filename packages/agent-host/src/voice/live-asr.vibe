@@ -73,6 +73,21 @@ const decodeBody = Schema.decodeUnknownOption(Schema.Struct({
   soFar: Schema.optionalKey(Schema.Literal(true)),
 }))
 
+export function liveEdgePlan(edges: ReadonlyArray<"speech-start" | "speech-end">, hasSegment: boolean): ReadonlyArray<"speech-start" | "speech-end"> {
+  const plan: Array<"speech-start" | "speech-end"> = []
+  let open = hasSegment
+  for (const edge of edges) {
+    if (edge === "speech-start" && !open) {
+      open = true
+      plan.push(edge)
+    } else if (edge === "speech-end" && open) {
+      open = false
+      plan.push(edge)
+    }
+  }
+  return plan
+}
+
 const refused = (status: number, error: string, code?: string): Answer => ({ status, body: { error, ...(code === undefined ? {} : { code }) } })
 
 function pcmOf(frame: Frame): Uint8Array | string {
@@ -178,34 +193,51 @@ export function liveAsrRoutes(runtime: AgentRuntime, now: () => number = Date.no
   }
 
   async function apply(sessionId: string, session: LiveSession, edges: readonly Edge[], pcm: readonly Uint8Array[], closing: boolean, soFar: boolean, signal: AbortSignal): Promise<Answer> {
-    if (edges.includes("speech-start") && session.segment === undefined) {
-      turns += 1
-      session.segment = { turnId: `turn-${turns}-${now()}`, chunks: [], kept: 0, newest: [], newestSamples: 0, received: 0 }
-      publish(sessionId, { phase: "speech-start", turnId: session.segment.turnId })
-    }
-    for (const bytes of pcm) {
-      session.framesReceived += 1
-      const segment = session.segment
-      if (segment === undefined) continue
-      const kept = keptAfter(segment.kept, bytes.length / 2)
-      if (kept > segment.kept) segment.chunks.push(bytes.subarray(0, (kept - segment.kept) * 2))
-      segment.kept = kept
-      receive(segment, bytes)
-    }
-    const ended = edges.includes("speech-end")
-    const segment = session.segment
     let final: Final | undefined
     let heardSoFar: SoFar | undefined
-    if (segment !== undefined && (ended || closing)) {
+    let pcmAdded = false
+    const addPcm = () => {
+      if (pcmAdded) return
+      pcmAdded = true
+      for (const bytes of pcm) {
+        session.framesReceived += 1
+        const segment = session.segment
+        if (segment === undefined) continue
+        const kept = keptAfter(segment.kept, bytes.length / 2)
+        if (kept > segment.kept) segment.chunks.push(bytes.subarray(0, (kept - segment.kept) * 2))
+        segment.kept = kept
+        receive(segment, bytes)
+      }
+    }
+    const finishSegment = async (segment: Segment): Promise<Answer | undefined> => {
       session.segment = undefined
       publish(sessionId, { phase: "speech-end", turnId: segment.turnId })
       try {
         final = await recognise(sessionId, segment, now(), signal)
+        return undefined
       } catch (cause: unknown) {
         publish(sessionId, { phase: "error", turnId: segment.turnId, code: "ASR_FAILED" })
         logger.warn({ src: "agent", sessionId, turnId: segment.turnId, error: String(cause) }, "Live recognition failed")
         return { status: 502, body: { error: "Live recognition failed", code: "ASR_FAILED", ...(closing ? { closed: true } : {}) } }
       }
+    }
+    for (const edge of liveEdgePlan(edges, session.segment !== undefined)) {
+      if (edge === "speech-start") {
+        turns += 1
+        session.segment = { turnId: `turn-${turns}-${now()}`, chunks: [], kept: 0, newest: [], newestSamples: 0, received: 0 }
+        publish(sessionId, { phase: "speech-start", turnId: session.segment.turnId })
+        addPcm()
+      } else if (session.segment !== undefined) {
+        addPcm()
+        const failed = await finishSegment(session.segment)
+        if (failed !== undefined) return failed
+      }
+    }
+    addPcm()
+    const segment = session.segment
+    if (segment !== undefined && closing) {
+      const failed = await finishSegment(segment)
+      if (failed !== undefined) return failed
     } else if (segment !== undefined && soFar && soFarAdmitted(now() - session.soFarAt)) {
       session.soFarAt = now()
       heardSoFar = await hearSoFar(sessionId, segment, signal)
