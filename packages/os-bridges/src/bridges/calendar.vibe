@@ -111,7 +111,15 @@ const Listing = Schema.Union([
       creationId: Schema.optionalKey(Schema.String),
     }))),
     truncated: Schema.Boolean,
-  }),
+  }).check(Schema.makeFilter((listing) => {
+    const seen = new Set<string>()
+    return listing.events.every((event) => {
+      const key = `${event.calendarId}\n${event.id}\n${event.begin}\n${event.end}`
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+  })),
   Schema.Struct({ status: Schema.Literal("permission-required") }),
 ])
 schema Opened { status: "opened" }

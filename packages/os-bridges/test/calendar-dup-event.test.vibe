@@ -1,0 +1,15 @@
+// spec/os/android/calendar.md, "Story: Read my calendar and open Android's editor"
+import { assert, it } from "@effect/vitest"
+import { calendarClient } from "../src/bridges/calendar.vibe"
+
+it.effect("the same calendar event row twice is refused, a recurring instance is not (spec/os/android/calendar.md, 'Story: Read my calendar and open Android's editor')", () =>
+  effect {
+    const begin = Date.UTC(2026, 11, 13, 9)
+    const event = (at: number) => ({ id: "e1", calendarId: "7", title: "Standup", begin: at, end: at + 3600000, allDay: false, recurring: true })
+    const clientOf = (events: unknown) => calendarClient({ plugin: { list: async () => ({ status: "ready", calendars: [{ id: "7", writable: true, local: true }], events, truncated: false }) } } as never)
+    const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+    const ok = try promise(() => clientOf([event(begin), event(begin + 86400000)]).list({ begin, end: begin + 172800000 } as never))
+    assert.strictEqual(ok.status, "ready")
+    const dup = try promise(() => failureOf(clientOf([event(begin), event(begin)]).list({ begin, end: begin + 172800000 } as never)))
+    assert.strictEqual(dup, "MalformedReply")
+  })
