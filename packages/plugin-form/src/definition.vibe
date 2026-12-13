@@ -55,10 +55,10 @@ export interface VisibilitySnapshot {
   readonly required: string[]
 }
 
-const segmentPattern = /^[A-Za-z0-9_-]+$/
+const segmentPattern = /^[\p{L}\p{N}_-]+$/u
 
 function splitPathParts(raw: string): string[] {
-  return raw.split(".").map((part) => part.trim())
+  return raw.split(".").map((part) => part.trim().normalize("NFC"))
 }
 
 export effect function normalizeControlPath(segments: readonly string[]): string!InvalidFormDefinition {
@@ -67,7 +67,7 @@ export effect function normalizeControlPath(segments: readonly string[]): string
     const trimmed = segment.trim()
     if (trimmed === "") throw new InvalidFormDefinition({ reason: "Control path contains an empty segment." })
     for (const part of trimmed.split(".")) {
-      const clean = part.trim()
+      const clean = part.trim().normalize("NFC")
       if (clean === "" || !segmentPattern.test(clean)) {
         throw new InvalidFormDefinition({ reason: `Invalid control path segment "${part}".`, fieldPath: segment })
       }
