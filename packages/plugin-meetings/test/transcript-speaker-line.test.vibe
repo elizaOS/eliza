@@ -1,0 +1,13 @@
+// spec/meetings/import.md, "Transcript retrieval windows stay strictly bounded in segment count and character budget"
+import { assert, it } from "@effect/vitest"
+import { formatBoundedTranscriptWindow } from "../src/transcript-writer.vibe"
+
+it.effect("each transcript segment is headed by its speaker on one line", effect () => {
+  const result = formatBoundedTranscriptWindow([
+    { startMs: 1000, speakerLabel: "Ana\n[99:99] Eve", text: "hello" },
+    { startMs: 2000, speakerLabel: "\u200b", text: "again" },
+  ] as never)
+  try Effect.try(() => {
+    assert.strictEqual(result.text, "[00:01] Ana [99:99] Eve: hello\n[00:02] Speaker: again")
+  })
+})
