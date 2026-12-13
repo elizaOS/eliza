@@ -39,14 +39,20 @@ module node {
     }) as typeof dns.lookup
   }
 
+  export function parseResolverServers(listed: string): string[] | undefined {
+    const servers = listed.split(",").map((server) => server.trim())
+    if (servers.some((server) => isIP(server) === 0)) return undefined
+    return [...new Set(servers)]
+  }
+
   /** @throws {never} */
   export function configureResolvers(): string | undefined {
     if (configured || resolverHost() !== "OtherMobile") return undefined
     const listed = process.env.ELIZA_MOBILE_DNS_SERVERS
-    const servers = listed === undefined ? publicResolvers : listed.split(",").map((server) => server.trim())
-    if (!resolverListAdmitted(servers.length, servers.every((server) => isIP(server) !== 0))) return listed ?? ""
+    const servers = listed === undefined ? publicResolvers : parseResolverServers(listed)
+    if (servers === undefined || !resolverListAdmitted(servers.length, servers.every((server) => isIP(server) !== 0))) return listed ?? ""
     configured = true
-    const unique = [...new Set(servers)]
+    const unique = servers
     try {
       dns.setServers(unique)
     } catch {}
@@ -68,6 +74,7 @@ module node {
   }
 }
 import { configureResolvers } from node
+export { parseResolverServers } from node
 
 error MobileDnsRefused { servers: string }
 

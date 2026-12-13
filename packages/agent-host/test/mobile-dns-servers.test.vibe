@@ -1,0 +1,10 @@
+// spec/agent/host/launch.md, "A phone agent without a usable system resolver resolves external names through the native host's resolvers"
+import { assert, it } from "@effect/vitest"
+import { parseResolverServers } from "../src/host/mobile-dns.vibe"
+
+it("a repeated resolver is counted once and a blank or non-address entry is refused (spec/agent/host/launch.md, 'A phone agent without a usable system resolver resolves external names through the native host's resolvers')", () => {
+    assert.deepStrictEqual(parseResolverServers("1.1.1.1, 1.1.1.1, 8.8.8.8"), ["1.1.1.1", "8.8.8.8"])
+    assert.strictEqual(parseResolverServers("1.1.1.1,,8.8.8.8"), undefined)
+    assert.strictEqual(parseResolverServers("dns.example.com"), undefined)
+    assert.strictEqual(parseResolverServers(""), undefined)
+})
