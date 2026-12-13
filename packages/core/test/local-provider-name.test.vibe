@@ -7,4 +7,7 @@ it.effect("a remote provider mentioning a local name is not local (spec/core/exe
     assert.strictEqual(isLocalProvider("not-ollama-cloud"), false)
     assert.strictEqual(isLocalProvider("ollama"), true)
     assert.strictEqual(isLocalProvider("ollama-local"), true)
+    assert.strictEqual(isLocalProvider("cloud/ollama"), false)
+    assert.strictEqual(isLocalProvider("x-lm-studio"), false)
+    assert.strictEqual(isLocalProvider("lm-studio"), true)
   })
