@@ -39,7 +39,8 @@ function checklistBodyToPlainText(body: string): string | null {
     const content = raw.content.trim()
     if (!content) continue
     const status = typeof raw.status === "string" ? raw.status.trim().toLowerCase().replace(/[\s-]+/g, "_") : ""
-    const glyph = CHECKLIST_STATUS_GLYPHS[status === "done" || status === "complete" ? "completed" : status] ?? CHECKLIST_STATUS_GLYPHS.pending
+    const key = status === "done" || status === "complete" ? "completed" : status
+    const glyph = Object.hasOwn(CHECKLIST_STATUS_GLYPHS, key) ? CHECKLIST_STATUS_GLYPHS[key] : CHECKLIST_STATUS_GLYPHS.pending
     lines.push(`- ${glyph} ${content}`)
   }
   return titledLines(parsed, lines)
