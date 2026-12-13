@@ -35,6 +35,10 @@ effect function parseFlagsInner(value: unknown, depth: number, ctx: WalkContext,
     if (!visitAlreadyReserved) try reserve(ctx, 1)
     const trimmed = value.trim()
     if (trimmed.length === 0 || trimmed === "[]" || trimmed.toLowerCase() === "null" || trimmed.toLowerCase() === "none") return []
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      const parsed = try inspectRecord("parseJsonFlags", () => JSON.parse(trimmed) as unknown)
+      if (Array.isArray(parsed)) return try parseFlagsInner(parsed, depth + 1, ctx, true)
+    }
     const remainingOutputs = MAX_INBOX_PRIORITY_FLAGS_OUTPUT - ctx.outputs
     const flags: string[] = []
     let segmentStart = 0
@@ -84,7 +88,14 @@ effect function parseFlagsInner(value: unknown, depth: number, ctx: WalkContext,
 }
 
 export effect function parseFlagsEffect(value: unknown): string[]!PriorityFlagsUnbounded {
-  return try parseFlagsInner(value, 0, { visits: 0, outputs: 0, visiting: new WeakSet<object>() }, false)
+  const flags = try parseFlagsInner(value, 0, { visits: 0, outputs: 0, visiting: new WeakSet<object>() }, false)
+  const seen = new Set<string>()
+  return flags.filter((flag) => {
+    const key = flag.trim().toLowerCase()
+    if (key === "" || seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
 }
 
 export function parseFlags(value: unknown): string[] {
