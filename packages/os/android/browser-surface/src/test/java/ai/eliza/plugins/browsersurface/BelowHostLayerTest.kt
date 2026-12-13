@@ -1,3 +1,4 @@
+// spec/os/browser/surface/lifecycle.md, "A page draws only inside its outer clip and takes input only where it draws, while shown, running and told the host's rects, and never on a rounded host rect"
 /** Checks the below-host layer's input ownership and child order without a device. */
 package ai.eliza.plugins.browsersurface
 
