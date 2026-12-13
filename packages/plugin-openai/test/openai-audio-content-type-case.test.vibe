@@ -1,0 +1,14 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import { toAudioBlob } from "../src/audio.vibe"
+
+it('Read a declared audio content type past case and padding (spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability")', () => {
+  const undetectable = new Uint8Array([1, 2, 3])
+  assert.strictEqual(toAudioBlob(undetectable, "audio/wav").type, "audio/wav")
+  assert.strictEqual(toAudioBlob(undetectable, "Audio/WAV").type, "audio/wav")
+  assert.strictEqual(toAudioBlob(undetectable, " audio/x-wav ; codecs=1").type, "audio/wav")
+  assert.strictEqual(toAudioBlob(undetectable, "AUDIO/MP3").type, "audio/mpeg")
+  assert.strictEqual(toAudioBlob(undetectable, "audio/unknown-x").type, "audio/unknown-x")
+  assert.strictEqual(toAudioBlob(undetectable, "text/html").type, "application/octet-stream")
+  assert.strictEqual(toAudioBlob(undetectable, undefined).type, "application/octet-stream")
+})

@@ -175,8 +175,12 @@ schema TranscriptionJsonReply {
 
 const decodeTranscriptionJson = Schema.decodeUnknownEffect(TranscriptionJsonReply)
 
-function toAudioBlob(bytes: Uint8Array, contentType?: string | null): Blob {
-  const mimeType = contentType?.startsWith("audio/") ? contentType : detectAudioMimeType(bytes)
+export function toAudioBlob(bytes: Uint8Array, contentType?: string | null): Blob {
+  const declared = normalizeAudioMimeType(contentType)
+  const base = contentType?.split(";")[0]?.trim().toLowerCase() ?? ""
+  const mimeType = declared !== "application/octet-stream"
+    ? declared
+    : base.startsWith("audio/") ? base : detectAudioMimeType(bytes)
   return makeAudioBlob(bytes, mimeType)
 }
 
