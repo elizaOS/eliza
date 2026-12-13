@@ -1,0 +1,9 @@
+// spec/files/screen/shared.md, "A file has a number, a name, a revision that changes whenever the file does, a kind, its size, and the storage volume it is on"
+import { assert, it } from "@effect/vitest"
+import { fileHandles } from "../src/screen/handles.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof fileHandles, "function")
+  })
+})

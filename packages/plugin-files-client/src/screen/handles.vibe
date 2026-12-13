@@ -57,7 +57,7 @@ export function fileHandles(key: string) {
         next.numbers.set(address, next.spots.length)
         return next.spots.length
       })
-      try saved(next)
+      if (!(try saved(next))) return known
       table = next
       return ids
     }))
