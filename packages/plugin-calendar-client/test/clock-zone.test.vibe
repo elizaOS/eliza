@@ -1,0 +1,17 @@
+// spec/calendar/readClock.md, "Story: See and create times in the zone I am asking about"; spec/calendar/readClock.md, "A request's zone is the stated zone, else the client's zone, else the owner's"
+import { describe, expect, it } from "@effect/vitest"
+import { createTimeZone, requestTimeZone } from "../src/index.vibe"
+
+describe("createTimeZone", () => {
+  it("falls back to UTC when neither the client nor the owner names a known zone", () => {
+    expect(createTimeZone({ client: "Not/AZone", owner: "Also/Not" })).toBe("UTC")
+    expect(createTimeZone({ owner: "" })).toBe("UTC")
+    expect(requestTimeZone({ explicit: "Not/AZone", client: "Also/Not", owner: "Still/Not" })).toBe("UTC")
+  })
+
+  it("keeps the client's zone first and the owner's zone second", () => {
+    expect(createTimeZone({ client: "Asia/Jakarta", owner: "Europe/London" })).toBe("Asia/Jakarta")
+    expect(createTimeZone({ client: "Not/AZone", owner: "Europe/London" })).toBe("Europe/London")
+    expect(createTimeZone({ owner: "Europe/London" })).toBe("Europe/London")
+  })
+})
