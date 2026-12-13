@@ -1,0 +1,12 @@
+// spec/os/image/product.md, "Story: Enroll my product's update channel"
+import { assert, it } from "@effect/vitest"
+import { validateApkReleaseManifest } from "../src/release/manifest.vibe"
+
+it("a control-bearing version name or unbounded notes are refused and readable text is admitted (spec/os/image/product.md, 'Story: Enroll my product's update channel')", () => {
+    const digest = "a".repeat(64)
+    const manifest = { schema: "eliza-update/v1", variant: "phone", versionCode: 2, versionName: "2.0", apkUrl: "https://example.com/app.apk", sha256: digest, sizeBytes: 10, signerSha256: digest }
+    const policy = { allowedHosts: ["example.com"], pinnedSignerSha256: digest }
+    assert.isTrue(validateApkReleaseManifest({ ...manifest, releaseNotes: "Fixed a bug.\nThanks." }, policy).ok)
+    assert.isFalse(validateApkReleaseManifest({ ...manifest, versionName: "2.0\nInjected" }, policy).ok)
+    assert.isFalse(validateApkReleaseManifest({ ...manifest, releaseNotes: "x".repeat(8193) }, policy).ok)
+})
