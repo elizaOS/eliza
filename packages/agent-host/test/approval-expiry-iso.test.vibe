@@ -10,4 +10,8 @@ it.effect("a prose expiry date is refused, an ISO instant is kept (spec/agent/ap
     assert.strictEqual(refused._tag, "Failure")
     const record = try queue.request({ id: "a2", subjectUserId: "owner-1", requestedBy: "calendar", action: "schedule_event", payload: {}, reason: "proposed", expiresAt: "2099-01-01T00:00:00.000Z" })
     assert.strictEqual(record.expiresAt, "2099-01-01T00:00:00.000Z")
+    const noSeconds = try queue.request({ id: "a3", subjectUserId: "owner-1", requestedBy: "calendar", action: "schedule_event", payload: {}, reason: "proposed", expiresAt: "2099-01-01T00:00Z" })
+    assert.strictEqual(noSeconds.expiresAt, "2099-01-01T00:00:00.000Z")
+    const impossible = try result(queue.request({ id: "a4", subjectUserId: "owner-1", requestedBy: "calendar", action: "schedule_event", payload: {}, reason: "proposed", expiresAt: "2099-13-40T99:99:99Z" }))
+    assert.strictEqual(impossible._tag, "Failure")
   })
