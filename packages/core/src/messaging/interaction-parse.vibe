@@ -404,8 +404,8 @@ function isUnclaimedMarkerLine(line: string): boolean {
   if (value[cursor] === "/") cursor += 1
   while (/[ \t]/.test(value[cursor] ?? "")) cursor += 1
   const nameStart = cursor
-  while (/[A-Z_-]/.test(value[cursor] ?? "")) cursor += 1
-  if (cursor === nameStart || !/[A-Z]/.test(value[nameStart])) return false
+  while (/[A-Za-z_-]/.test(value[cursor] ?? "")) cursor += 1
+  if (cursor === nameStart || !/[A-Za-z]/.test(value[nameStart])) return false
   while (cursor < value.length - 1 && value[cursor] !== ":") {
     if (!/[ \t]/.test(value[cursor])) return false
     cursor += 1
@@ -441,7 +441,9 @@ function isUnclaimedOpeningLine(line: string): boolean {
   if (end < 0) return false
   const marker = parseMarker(value.slice(1, end))
   if (!marker || marker.closing) return false
-  if (marker.kind === "TASK") return true
+  if (marker.kind === "TASK") {
+    return marker.rest.startsWith(":") || value.slice(end + 1).trim() === ""
+  }
   return (
     (marker.kind === "FOLLOWUPS" || marker.kind === "CHOICE")
     && value.slice(end + 1).trim() === ""
@@ -491,6 +493,7 @@ function stripUnclaimedInteractionMarkupTail(text: string): string {
       line.text.trim().length === 0
       || isUnclaimedOptionLine(line.text)
       || isUnclaimedMarkerLine(line.text)
+      || isUnclaimedOpeningLine(line.text)
     ) {
       suffixStart = index
       continue
