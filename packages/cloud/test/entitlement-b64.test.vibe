@@ -1,0 +1,11 @@
+// spec/cloud/billing/entitlements.md, "Story: Read my plan without substituting another account or source"
+import { assert, it } from "@effect/vitest"
+import { canonicalBase64UrlProblem } from "../src/client/entitlement.vibe"
+
+it("a part with non-zero trailing bits is refused and canonical parts are read (spec/cloud/billing/entitlements.md, 'Story: Read my plan without substituting another account or source')", () => {
+    assert.strictEqual(canonicalBase64UrlProblem("AA"), undefined)
+    assert.strictEqual(canonicalBase64UrlProblem("AAA"), undefined)
+    assert.strictEqual(canonicalBase64UrlProblem("AAAA"), undefined)
+    assert.isTrue(canonicalBase64UrlProblem("AB") !== undefined)
+    assert.isTrue(canonicalBase64UrlProblem("AAB") !== undefined)
+})

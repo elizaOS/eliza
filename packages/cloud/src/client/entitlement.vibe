@@ -5,8 +5,17 @@ import { EntitlementKey as entitlementKeySchema } from "../profile/profile.schem
 
 module web {
   /** @throws {never} */
+  export function canonicalBase64UrlProblem(part: string): string | undefined {
+    if (!/^[A-Za-z0-9_-]+$/.test(part) || part.length % 4 === 1) return "the part is not base64url"
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    const last = alphabet.indexOf(part.at(-1) ?? "")
+    if (part.length % 4 === 2 && last % 16 !== 0) return "the part is not canonical base64url"
+    return part.length % 4 === 3 && last % 4 !== 0 ? "the part is not canonical base64url" : undefined
+  }
+
+  /** @throws {never} */
   export function bytesOf(part: string): Uint8Array<ArrayBuffer> | undefined {
-    if (!/^[A-Za-z0-9_-]+$/.test(part) || part.length % 4 === 1) return undefined
+    if (canonicalBase64UrlProblem(part) !== undefined) return undefined
     const binary = atob(part.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (part.length % 4)) % 4))
     return Uint8Array.from(binary, (char) => char.charCodeAt(0))
   }
@@ -32,7 +41,9 @@ module web {
     }
   }
 }
-import { bytesOf, es256Verifies, jsonOf } from web
+import { bytesOf, canonicalBase64UrlProblem, es256Verifies, jsonOf } from web
+
+export { canonicalBase64UrlProblem }
 
 export { nextRefreshDelay }
 
