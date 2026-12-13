@@ -1,0 +1,9 @@
+// spec/agent/deviceActions/telephony.md, "A proposed number is the owner's own, written or spoken in this message and not only inside the text to send"
+import { assert, it } from "@effect/vitest"
+import { spokenPhoneNumbers } from "../src/device-actions/proposal/telephony/spoken-number.vibe"
+
+it.effect("a number spoken with nought or nil is read whole (spec/agent/deviceActions/telephony.md, 'A proposed number is the owner's own, written or spoken in this message and not only inside the text to send')", () =>
+  effect {
+    assert.include(spokenPhoneNumbers("call nought seven seven"), "077")
+    assert.include(spokenPhoneNumbers("call nil seven seven"), "077")
+  })
