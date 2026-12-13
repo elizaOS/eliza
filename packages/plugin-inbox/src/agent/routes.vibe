@@ -115,7 +115,7 @@ export function inboxRoutes(target: InboxRouteRuntimeTarget): LocalRoute[] {
       const classification = input.query.get("classification")
       const limit = queryInt(input.query.get("limit") ?? null, 50)
       const includeSnoozed = queryBool(input.query.get("includeSnoozed"))
-      const trimmed = classification?.trim()
+      const trimmed = classification?.trim().toLowerCase()
       if (trimmed && !TRIAGE_CLASSIFICATIONS.has(trimmed as TriageClassification)) {
         return { status: 400, body: { ok: false, error: "invalid classification filter" } }
       }

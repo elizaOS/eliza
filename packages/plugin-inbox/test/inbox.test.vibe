@@ -1169,6 +1169,13 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   assert.equal(badItemsPost.status, 400)
   const badClassGet = try promise(() => Promise.resolve(getTriage!.handler({ ...routeInput(undefined), query: new Map([["classification", "invalid"]]) })))
   assert.equal(badClassGet.status, 400)
+  const casedClassGet = try promise(() => Promise.resolve(getTriage!.handler({ ...routeInput(undefined), query: new Map([["classification", " URGENT "]]) })))
+  assert.equal(casedClassGet.status, 200)
+  const lowerClassGet = try promise(() => Promise.resolve(getTriage!.handler({ ...routeInput(undefined), query: new Map([["classification", "urgent"]]) })))
+  const casedEntries = (casedClassGet.body as { entries: Array<{ classification: string }> }).entries
+  const lowerEntries = (lowerClassGet.body as { entries: Array<{ classification: string }> }).entries
+  assert.equal(casedEntries.length, lowerEntries.length)
+  assert.isTrue(casedEntries.every((entry) => entry.classification === "urgent"))
   const okGet = try promise(() => Promise.resolve(getTriage!.handler(routeInput(undefined))))
   assert.equal(okGet.status, 200)
 
