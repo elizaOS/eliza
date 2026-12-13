@@ -60,6 +60,21 @@ function calendarTime(event: CalendarEventFacts, zone: string): string {
   return `all day ${longDate(first)}${last === first ? "" : ` through ${longDate(last)}`}`
 }
 
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 effect function briefFacts(kind: BriefKind, covers: BriefPeriod, now: number, zone: string) {
   const { from, until, startAt, endAt } = try daysOf(covers, now, zone)
   const todayStart = (try daysOf("PeriodToday", now, zone)).startAt
@@ -72,7 +87,7 @@ effect function briefFacts(kind: BriefKind, covers: BriefPeriod, now: number, zo
   const remindersDone = remindersDoneSince(todayStart) catch () => undefined
   const timeOf = (at: number) => wallText(at, zone)
   const eventLine = (event: CalendarEventFacts) =>
-    `- ${event.title}, ${calendarTime(event, zone)}${event.location === undefined || event.location.trim() === "" ? "" : `, at ${event.location.trim()}`}`
+    `- ${event.title}, ${calendarTime(event, zone)}${visibleText(event.location) === undefined ? "" : `, at ${visibleText(event.location)}`}`
   const active = goals?.filter(({ goal }) => goal.status === "GoalActive")
   const habits = routines?.filter((routine) => routine.status === "active" && !routine.muted)
   const sections: Readonly<Record<Section, string>> = {
@@ -114,7 +129,7 @@ export effect function composeBrief(action: unknown, period: unknown) {
     "A section that could not be read was not checked: say so in one short clause and tell the rest. Do not mention sections that are not given.",
   ].join("\n")
   const data = { kind: kindWords[kind], period: periodWords[covers], zone }
-  const written = ((try Model).complete(system, facts.join("\n\n")) catch () => "").trim()
+  const written = visibleText((try Model).complete(system, facts.join("\n\n")) catch () => "") ?? ""
   if (written === "") return { success: false, text: "The brief could not be written because no model answered.", data: { ...data, outcome: "BRIEF_MODEL_UNAVAILABLE" } } satisfies ActionResult
   return { success: true, text: written, userFacingText: written, verifiedUserFacing: true, data } satisfies ActionResult
 }
