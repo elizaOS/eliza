@@ -32,8 +32,8 @@ const ResultBody = Schema.Struct({
 })
 
 const prepareBody = Schema.decodeUnknownOption(PrepareBody, { onExcessProperty: "error" })
-const claimBody = Schema.decodeUnknownOption(ClaimBody)
-const resultBody = Schema.decodeUnknownOption(ResultBody)
+const claimBody = Schema.decodeUnknownOption(ClaimBody, { onExcessProperty: "error" })
+const resultBody = Schema.decodeUnknownOption(ResultBody, { onExcessProperty: "error" })
 const clientIdOf = Schema.decodeUnknownOption(ClientId)
 
 const failure = (status: number, error: string) => ({ status, body: { error } })
@@ -85,7 +85,8 @@ export function viewRoutes(views: ViewHost.Shape): LocalRoute[] {
       handler: (input) => {
         const sent = Option.getOrUndefined(resultBody(input.body ?? {}))
         const binding = sent === undefined ? undefined : bindingOf(input, sent)
-        if (sent === undefined || binding === undefined) return failure(400, "invalid_binding")
+        if (sent === undefined || binding === undefined || sent.claimId.trim() === ""
+          || (sent.success && sent.error !== undefined && sent.error.trim() !== "")) return failure(400, "invalid_binding")
         const answer = {
           success: sent.success,
           ...(sent.result === undefined ? {} : { result: sent.result }),

@@ -1,0 +1,16 @@
+// spec/agent/views.md, "A result is accepted once, with its claim id, and a navigation result says whether it switched"
+import { assert, it } from "@effect/vitest"
+import { viewRoutes } from "../src/views/routes.vibe"
+
+it.effect("a successful result carrying an error or no claim is refused (spec/agent/views.md, 'A result is accepted once, with its claim id, and a navigation result says whether it switched')", () =>
+  effect {
+    let answers = 0
+    const route = viewRoutes({ answer: async () => { answers += 1; return true } } as never)[2]
+    const ask = (body: Record<string, unknown>) => route?.handler({ parameters: new Map(), query: new Map(), headers: new Map([["x-elizaos-client-id", "client-1"]]), body, signal: new AbortController().signal } as never)
+    const base = { requestId: "req-1", viewId: "notes", viewType: "gui", installationId: "inst-1", claimId: "claim-1", success: true }
+    const mixed = try promise(async () => (await ask({ ...base, error: "boom" }))?.status)
+    const blank = try promise(async () => (await ask({ ...base, claimId: " " }))?.status)
+    const extra = try promise(async () => (await ask({ ...base, surprise: 1 }))?.status)
+    const kept = try promise(async () => (await ask(base))?.status)
+    assert.deepStrictEqual([mixed, blank, extra, kept, answers], [400, 400, 400, 200, 1])
+  })
