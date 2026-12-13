@@ -1,0 +1,10 @@
+// spec/cloud/services/models.md, "Story: Price a model call before it runs"
+import { assert, it } from "@effect/vitest"
+import { pricesFromSeed } from "../src/services/models.vibe"
+
+it.effect("a seed naming one model twice is refused whole (spec/cloud/services/models.md, 'Story: Price a model call before it runs')", () =>
+  effect {
+    const offer = { modelId: "m", inputPer1K: 1, outputPer1K: 2 }
+    const refused = pricesFromSeed({} as never, { models: [], providers: [] } as never, [offer, { ...offer, inputPer1K: 9 }]) catch (failure) => failure._tag
+    assert.strictEqual(refused, "Refused")
+  })
