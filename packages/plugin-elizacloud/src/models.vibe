@@ -251,10 +251,14 @@ export function handleCloudTextLarge(runtime: IAgentRuntime, params: GenerateTex
   return runPromise(runChatCompletion(runtime, models.large.modelId, params))
 }
 
+export function embeddingTextRenders(text: string): boolean {
+  return /[\p{L}\p{N}]/u.test(text)
+}
+
 export function handleCloudTextEmbedding(runtime: IAgentRuntime, params: TextEmbeddingParams | string | null): Promise<number[]> {
   return runPromise(effect {
     const text = params === null ? "" : typeof params === "string" ? params : params.text
-    if (!/[\p{L}\p{N}]/u.test(text)) {
+    if (!embeddingTextRenders(text)) {
       throw new CloudModelFailed({ stage: "embedding", status: 400, detail: "Cloud embedding requires text that renders." })
     }
     const embedKey = readCloudEmbeddingKey(runtime)

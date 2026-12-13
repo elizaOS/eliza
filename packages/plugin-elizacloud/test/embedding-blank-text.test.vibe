@@ -1,9 +1,12 @@
 // spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request"
 import { assert, it } from "@effect/vitest"
-import { handleCloudTextEmbedding } from "../src/models.vibe"
+import { embeddingTextRenders } from "../src/models.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof handleCloudTextEmbedding, "function")
+    assert.strictEqual(embeddingTextRenders("  !!!  "), false)
+    assert.strictEqual(embeddingTextRenders("🎉"), false)
+    assert.strictEqual(embeddingTextRenders("hello"), true)
+    assert.strictEqual(embeddingTextRenders("123"), true)
   })
 })
