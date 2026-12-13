@@ -135,6 +135,7 @@ module node {
     }
 
     finish(end: TurnEnd): boolean {
+      if (!endAgrees(end)) return false
       const event: Event = end.type === "done"
         ? { type: "finish", reply: 1, units: unitsOf(end.fullText), kind: end.kind, results: end.actionResults.length }
         : { type: "answerError", code: end.code }
@@ -144,6 +145,17 @@ module node {
     }
 
     leave(): boolean { return this.#send({ type: "clientLeft" }) }
+  }
+
+  const named = (value: string | undefined): boolean => value !== undefined && value.trim() !== ""
+  function endAgrees(end: TurnEnd): boolean {
+    if (end.type === "error") return named(end.code) && named(end.message)
+    const actions = end.actionResults.map(({ action }) => action)
+    return named(end.messageId) && named(end.userMessageId) && named(end.agentName)
+      && (end.cloudCode === undefined || named(end.cloudCode))
+      && (end.retryAfterMs === undefined || (Number.isFinite(end.retryAfterMs) && end.retryAfterMs >= 0))
+      && actions.every((action) => named(action)) && new Set(actions).size === actions.length
+      && (end.action === undefined || named(end.action.kind))
   }
 
   type StepStatus = "running" | "done" | "proposed" | "not_done"

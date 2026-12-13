@@ -1,0 +1,17 @@
+// spec/agent/conversation/replyStream.md, "Every stream that is not dropped ends with exactly one done or error frame, after which nothing is written"
+import { assert, it } from "@effect/vitest"
+import { ReplyWire, type ReplyFrame, type TurnEnd } from "../src/conversation/stream.vibe"
+
+it.effect("a done frame naming no reply does not finish the stream (spec/agent/conversation/replyStream.md, 'Every stream that is not dropped ends with exactly one done or error frame, after which nothing is written')", () =>
+  effect {
+    const frames: ReplyFrame[] = []
+    const wire = new ReplyWire({ write: (frame) => { frames.push(frame) }, abortTurn: () => {} })
+    assert.strictEqual(wire.admit({ tag: "Owner", turn: 1 }), true)
+    const done = (over: Record<string, unknown>): TurnEnd => ({ type: "done", kind: { tag: "Answered" }, fullText: "Hi.", messageId: "m1", userMessageId: "u1", agentName: "Eliza", actionResults: [], ...over }) as TurnEnd
+    assert.strictEqual(wire.finish(done({ messageId: " " })), false)
+    assert.strictEqual(wire.finish(done({ retryAfterMs: Number.NaN })), false)
+    assert.strictEqual(wire.finish(done({ actionResults: [{ action: "A", data: 1 }, { action: "A", data: 2 }] })), false)
+    assert.strictEqual(wire.finish({ type: "error", code: " ", message: "failed" }), false)
+    assert.strictEqual(wire.finish(done({})), true)
+    assert.strictEqual(frames.at(-1)?.type, "done")
+  })
