@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { adoptEarlierClock } from "../src/adopt.vibe"
+
+it.effect("adopted alarm and timer labels collapse internal whitespace", effect () => {
+  const now = Date.UTC(2026, 11, 1, 6, 0)
+  const text = JSON.stringify({
+    alarms: [{ hour: 7, minute: 30, label: " Wake   up\n\nnow " }],
+    timers: [{ durationMs: 60_000, label: " Tea\t\tready " }],
+  })
+  const adopted = try adoptEarlierClock(text, { now, zone: "UTC" } as never)
+  try Effect.try(() => {
+    assert.strictEqual(adopted.alarms.items[0]?.label, "Wake up now")
+    assert.strictEqual(adopted.timers.items[0]?.label, "Tea ready")
+  })
+})
