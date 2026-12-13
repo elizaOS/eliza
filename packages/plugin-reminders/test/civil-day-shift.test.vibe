@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { addCivilDays } from "../src/document.vibe"
+
+it.effect("a civil date shifts only by whole days", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(addCivilDays("2026-12-13", 1), "2026-12-14")
+    assert.strictEqual(addCivilDays("2026-12-13", -13), "2026-11-30")
+    assert.strictEqual(addCivilDays("2026-12-13", Number.NaN), "2026-12-13")
+    assert.strictEqual(addCivilDays("2026-12-13", 1.5), "2026-12-13")
+  })
+})

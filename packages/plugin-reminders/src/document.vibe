@@ -84,7 +84,7 @@ function dayOfWeek(date: CivilDate): number {
 
 export function addCivilDays(text: string, days: number): string {
   const date = parseCivilDate(text)
-  if (date === undefined) return text
+  if (date === undefined || !Number.isSafeInteger(days)) return text
   const shifted = new Date(Date.UTC(date.year, date.month - 1, date.day + days))
   return formatCivilDate({ year: shifted.getUTCFullYear(), month: shifted.getUTCMonth() + 1, day: shifted.getUTCDate() })
 }
