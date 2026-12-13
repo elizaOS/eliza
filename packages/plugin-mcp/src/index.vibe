@@ -94,6 +94,10 @@ effect function toolResult(server: McpServer, toolName: string, parameters: Read
   } catch (failure) => ({ success: false, error: failure instanceof McpRefused ? failure.reason : `The ${server.serverId} MCP server could not run ${toolName}.` }) satisfies ActionResult
 }
 
+export function toolDescriptionOf(description: string | undefined, name: string, serverId: string): string {
+  return description !== undefined && description.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]/gu, "").trim() !== "" ? description : `Call ${name} on the ${serverId} MCP server.`
+}
+
 export effect function mcpToolActions(server: McpServer) {
   const policy = try McpConnectionPolicy
   const listed = try listMcpTools(server)
@@ -106,7 +110,7 @@ export effect function mcpToolActions(server: McpServer) {
     return true
   }).map((tool): Action => ({
     name: actionName(server.serverId, tool.name, taken),
-    description: tool.description !== undefined && tool.description.trim() !== "" ? tool.description : `Call ${tool.name} on the ${server.serverId} MCP server.`,
+    description: toolDescriptionOf(tool.description, tool.name, server.serverId),
     contexts: ["connectors"],
     roleGate: { minRole: "ADMIN" },
     parameters: mcpToolParameters(tool.inputSchema),

@@ -1,9 +1,10 @@
 // spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
 import { assert, it } from "@effect/vitest"
-import { mcpToolActions } from "../src/index.vibe"
+import { toolDescriptionOf } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof mcpToolActions, "function")
+    assert.strictEqual(toolDescriptionOf("\u200b", "search", "srv"), "Call search on the srv MCP server.")
+    assert.strictEqual(toolDescriptionOf("Search things", "search", "srv"), "Search things")
   })
 })
