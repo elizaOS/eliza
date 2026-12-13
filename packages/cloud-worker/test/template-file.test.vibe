@@ -1,0 +1,11 @@
+// spec/cloud/returnPages.md, "Story: Tell a payer the checkout ended"
+import { assert, it } from "@effect/vitest"
+import { builtTemplate, isTemplateFile } from "../src/pages/node-templates.vibe"
+
+it("a traversing template name reads nothing and a plain name stands (spec/cloud/returnPages.md, 'Story: Tell a payer the checkout ended')", async () => {
+    assert.isTrue(isTemplateFile("checkout-outcome.html"))
+    assert.isFalse(isTemplateFile("../secret.txt"))
+    assert.isFalse(isTemplateFile("/etc/passwd"))
+    assert.isFalse(isTemplateFile("pages\checkout.html"))
+    assert.strictEqual(await builtTemplate("../secret.txt", import.meta.url), undefined)
+})
