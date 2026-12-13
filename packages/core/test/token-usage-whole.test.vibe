@@ -1,0 +1,11 @@
+// spec/core/models.md, "A model-call log row records the request parts its prompt omits and only the token counts the provider reported"
+import { assert, it } from "@effect/vitest"
+import { readReasoningTokensFromResponse, readTokenUsageFromResponse } from "../src/runtime/model-policy.vibe"
+
+it.effect("fractional token counts are not recorded as usage (spec/core/models.md, 'A model-call log row records the request parts its prompt omits and only the token counts the provider reported')", () =>
+  effect {
+    assert.isUndefined(readTokenUsageFromResponse({ usage: { promptTokens: 1.5 } }))
+    assert.deepStrictEqual(readTokenUsageFromResponse({ usage: { promptTokens: 10, completionTokens: 2.25 } }), { promptTokens: 10 })
+    assert.isUndefined(readReasoningTokensFromResponse({ usage: { reasoningTokens: 0.5 } }))
+    assert.strictEqual(readReasoningTokensFromResponse({ usage: { reasoningTokens: 7 } }), 7)
+  })
