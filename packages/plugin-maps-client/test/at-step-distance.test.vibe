@@ -4,6 +4,10 @@ import { atStep } from "../src/client/guidance.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof atStep, "function")
+    const steps = [{ coordinate: { latitude: 0, longitude: 0 } }] as never
+    const base = { alongMeters: 100, maneuverAlongMeters: [300] } as never
+    assert.strictEqual(atStep(base, steps, 0).next?.distanceMeters, 200)
+    assert.strictEqual(atStep({ alongMeters: Number.NaN, maneuverAlongMeters: [300] } as never, steps, 0).next, undefined)
+    assert.strictEqual(atStep({ alongMeters: 100, maneuverAlongMeters: [Number.POSITIVE_INFINITY] } as never, steps, 0).next, undefined)
   })
 })
