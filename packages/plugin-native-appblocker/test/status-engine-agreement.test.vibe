@@ -1,0 +1,20 @@
+import { assert, it } from "@effect/vitest"
+import { getStatus } from "../src/index.vibe"
+
+it.effect("a block with no engine or grant reads inactive", effect () => {
+  const base = {
+    status: "active", available: true, active: true, platform: "android", engine: "none",
+    capabilities: { canSelectApps: false, canBlockApps: false, canScheduleTimedBlocks: false, canUnblockEarly: false, requiresFamilyControls: false, requiresUsageAccess: true, requiresOverlay: true },
+    blockedCount: 1, blockedPackageNames: ["com.example.social"], endsAt: null, permissionStatus: "denied", canRequest: true, canOpenSettings: true, settingsTarget: "usageAccess",
+  }
+  let reply: Record<string, unknown> = { ...base }
+  const port = { getStatus: async () => reply }
+  const unenforceable = try getStatus(port as never)
+  reply = { ...base, engine: "usage-stats-overlay", permissionStatus: "granted", capabilities: { ...base.capabilities, canBlockApps: true } }
+  const enforceable = try getStatus(port as never)
+  try Effect.try(() => {
+    assert.strictEqual(unenforceable.active, false)
+    assert.strictEqual(unenforceable.status, "inactive")
+    assert.strictEqual(enforceable.active, true)
+  })
+})
