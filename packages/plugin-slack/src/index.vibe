@@ -93,11 +93,12 @@ export const slackWriteRetries = {
 }
 
 export function slackConversationOf(channelType: string | undefined, record?: SlackChannelRecord): SlackConversation {
-  if (channelType === "im") return "SlackDirect"
-  if (channelType === "app_home") return "SlackHome"
-  if (channelType === "mpim") return "SlackGroupDirect"
-  if (channelType === "group") return "SlackPrivate"
-  if (channelType === "channel") return "SlackPublic"
+  const kind = channelType?.trim().toLowerCase()
+  if (kind === "im") return "SlackDirect"
+  if (kind === "app_home") return "SlackHome"
+  if (kind === "mpim") return "SlackGroupDirect"
+  if (kind === "group") return "SlackPrivate"
+  if (kind === "channel") return "SlackPublic"
   if (record === undefined) return "SlackUnknownConversation"
   return record.is_im ? "SlackDirect" : record.is_mpim ? "SlackGroupDirect" : record.is_private || record.is_group ? "SlackPrivate" : record.is_channel ? "SlackPublic" : "SlackUnknownConversation"
 }

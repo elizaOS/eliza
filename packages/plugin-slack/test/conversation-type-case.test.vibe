@@ -1,0 +1,11 @@
+// spec/slack/index.md, "A public or private mention takes the app-mention lane and replies to the captured thread"
+import { assert, it } from "@effect/vitest"
+import { slackConversationOf } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(slackConversationOf("IM"), "SlackDirect")
+    assert.strictEqual(slackConversationOf(" mpim "), "SlackGroupDirect")
+    assert.strictEqual(slackConversationOf("channel"), "SlackPublic")
+  })
+})
