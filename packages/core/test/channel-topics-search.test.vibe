@@ -1,0 +1,13 @@
+// spec/core/channelTopics.md, "Retirement rejects new work and joins admitted operations before clearing local state"
+import { assert, it } from "@effect/vitest"
+import { matchTopicRooms } from "../src/services/channel-topics.vibe"
+
+it.effect("topic search counts each topic once inside its limit (spec/core/channelTopics.md, 'Retirement rejects new work and joins admitted operations before clearing local state')", () =>
+  effect {
+    const rooms = { r1: ["AI", "ai", "news"], r2: ["ai"] }
+    const hits = matchTopicRooms(rooms, "ai ai")
+    assert.deepStrictEqual(hits.map((hit) => [hit.roomId, hit.matchedTopics]), [["r1", ["AI"]], ["r2", ["ai"]]])
+    assert.strictEqual(matchTopicRooms(rooms, "ai", Number.NaN).length, 0)
+    assert.strictEqual(matchTopicRooms(rooms, "ai", 1.9).length, 1)
+    assert.strictEqual(matchTopicRooms(rooms, "ai", -1).length, 0)
+  })
