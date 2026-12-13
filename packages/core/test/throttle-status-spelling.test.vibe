@@ -1,0 +1,10 @@
+// spec/core/diagnostics.md, "Story: Observe a failure without failing the reporting path"
+import { assert, it } from "@effect/vitest"
+import { isProviderThrottleReport } from "../src/runtime/recent-errors-provider.vibe"
+
+it.effect("a 429 carried as a string or a statusCode is still a throttle report (spec/core/diagnostics.md, 'Story: Observe a failure without failing the reporting path')", () =>
+  effect {
+    assert.isTrue(isProviderThrottleReport({ message: "failed", context: { status: "429" } } as never))
+    assert.isTrue(isProviderThrottleReport({ message: "failed", context: { providerError: { statusCode: 429 } } } as never))
+    assert.isFalse(isProviderThrottleReport({ message: "failed", context: { status: 500 } } as never))
+  })

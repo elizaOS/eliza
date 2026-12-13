@@ -30,9 +30,9 @@ export function isProviderThrottleReport(
   if (PROVIDER_THROTTLE_PATTERN.test(entry.message)) return true
   const context = entry.context
   if (!context) return false
-  const status = (context as { status?: unknown }).status
-    ?? (context as { providerError?: { status?: unknown } }).providerError?.status
-  return status === 429
+  const record = context as { status?: unknown; statusCode?: unknown; providerError?: { status?: unknown; statusCode?: unknown } }
+  return [record.status, record.statusCode, record.providerError?.status, record.providerError?.statusCode]
+    .some((status) => status === 429 || (typeof status === "string" && status.trim() === "429"))
 }
 
 function emptyResult(): ProviderResult {
