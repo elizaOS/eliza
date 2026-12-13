@@ -7,6 +7,8 @@ it('redactSensitiveLogText and redactSensitiveText redact full URL userinfo cont
   const inputs = {
     emailUserWithPassword: "https://alice@corp.test:SuperSecretPass99@api.example.com/v1/items",
     passwordWithAt: "postgres://admin:p@sswordSecret99@db.internal:5432/app",
+    passwordWithApostrophe: "https://user:p'ssSecret99@db.internal/app",
+    userAndPassWithApostropheAndAt: "https://o'brien:p@ss'word99@db.internal/app",
     emptyUserMultiAt: "redis://:my@secret@token99@cache.internal:6379/0",
     credsBeforeQueryAndFragAt: "https://alice@corp.test:s3cr@tPass@api.example.com/v1?email=bob@example.com#team@org",
     credsWithIpv6Host: "https://admin:p@ssSecret@[2001:db8::1]:8443/hook",
@@ -16,6 +18,8 @@ it('redactSensitiveLogText and redactSensitiveText redact full URL userinfo cont
   const expected = {
     emailUserWithPassword: "https://***@api.example.com/v1/items",
     passwordWithAt: "postgres://***@db.internal:5432/app",
+    passwordWithApostrophe: "https://***@db.internal/app",
+    userAndPassWithApostropheAndAt: "https://***@db.internal/app",
     emptyUserMultiAt: "redis://***@cache.internal:6379/0",
     credsBeforeQueryAndFragAt: "https://***@api.example.com/v1?email=bob@example.com#team@org",
     credsWithIpv6Host: "https://***@[2001:db8::1]:8443/hook",
@@ -42,6 +46,8 @@ it('redactSensitiveLogText and redactSensitiveText leave non-userinfo @ outside 
     fragmentAt: "https://example.com#contact@team",
     jsonSiblingEmail: '{"url":"https://example.com","contact":"alice@example.com"}',
     singleQuotedSiblingEmail: "{'url':'https://example.com','contact':'alice@example.com'}",
+    singleQuotedKvSiblingEmail: "url='https://example.com',email='alice@example.com'",
+    singleQuotedMapKeySiblingEmail: "{'https://example.com':'alice@example.com'}",
     markdownLinkMailto: "[https://example.com](mailto:alice@example.com)",
     angleBracketSibling: "<https://example.com><alice@example.com>",
     escapedNewlineEmail: "url=https://example.com\\nemail=alice@example.com",

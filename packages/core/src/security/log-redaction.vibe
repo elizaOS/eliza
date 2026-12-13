@@ -114,7 +114,7 @@ const QUOTED_CREDENTIAL_PROMPT_PREFIX_GUARD = String.raw`(?!(?:enter|type|input|
 const QUOTED_CREDENTIAL_SPACE_PREFIX_PATTERN = String.raw`(?:${QUOTED_CREDENTIAL_PROMPT_PREFIX_GUARD}[A-Za-z0-9]+\s(?:[A-Za-z0-9]+[_.\-]+)*(?:[A-Za-z0-9]+\s(?:[A-Za-z0-9]+[_.\-]+)*)?)?`
 const QUOTED_CREDENTIAL_KEY_BODY_PATTERN = String.raw`[_.\-]*(?:[A-Za-z0-9]+[_.\-]+)*(?:${QUOTED_CREDENTIAL_SPACE_PREFIX_PATTERN}[A-Za-z0-9]*${QUOTED_CREDENTIAL_NON_BARE_KEY_LEAF_PATTERN}|key)[_.\-]*`
 const ESCAPED_JSON_CREDENTIAL_PATTERN = String.raw`/(?<!\\)(\\{1,16})"${QUOTED_CREDENTIAL_KEY_BODY_PATTERN}\1"\s*[:=]\s*\1"((?:[^"\\]|\1\1\\\\|\1\1\\"|\1\\[^"\\])+)\1"/gi`
-const URL_USERINFO_PATTERN = String.raw`[^\s/?#\\"'<>\x60[\]{}]+`
+const URL_USERINFO_PATTERN = String.raw`(?:[^\s/?#\\"'<>\x60[\]{}]|'(?![,;)\]}]|[:=]'))+`
 const URL_CREDENTIAL_REPLACE_RE = new RegExp(`^([a-z][a-z0-9+.-]*://)${URL_USERINFO_PATTERN}@$`, "i")
 
 export const SENSITIVE_ASSIGNMENT_PATTERNS: readonly string[] = [
