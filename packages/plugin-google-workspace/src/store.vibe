@@ -242,7 +242,7 @@ export class GoogleWorkspaceService extends Service {
     options: { readonly scopes: readonly GoogleScope[]; readonly redirectUri: string; readonly state?: string },
   ): Promise<BeginOAuthResult> {
     const entry = this.entryFor(ownerId, accountId)
-    const state = options.state !== undefined && options.state.trim() !== "" ? options.state.trim() : generateOAuthStateToken()
+    const state = options.state !== undefined && /[\p{L}\p{N}]/u.test(options.state) ? options.state.trim() : generateOAuthStateToken()
     const connection = await this.stepEntry(entry, { type: "beginConnect", ownerId, accountId, stateToken: state })
     entry.sealedAccess = undefined
     entry.sealedRefresh = undefined
