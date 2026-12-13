@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { TaskScheduleRefused, readTaskStatus } from "../src/index.vibe"
+
+it.effect("a status scheduling wakes while unsupported is refused", effect () => {
+  let reply = { supported: false, platform: "web", refreshScheduled: true, processingScheduled: false, lastWakeFiredAtMs: null, lastWakeKind: null, reason: null }
+  const port = { getStatus: async () => reply }
+  const refused = readTaskStatus(port as never) catch (error) => error instanceof TaskScheduleRefused ? "refused" : "unexpected"
+  reply = { ...reply, supported: true, platform: "ios" }
+  const status = try readTaskStatus(port as never)
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(status.refreshScheduled, true)
+  })
+})
