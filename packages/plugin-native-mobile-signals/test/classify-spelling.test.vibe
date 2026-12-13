@@ -1,0 +1,11 @@
+// spec/nativeMobileSignals/index.md, "Story: Observe only the mobile signals I granted"
+import { assert, it } from "@effect/vitest"
+import { classifyMobileSignal } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  const locked = classifyMobileSignal({ source: "device", state: " Locked ", idleState: "active", onBattery: null } as never)
+  const health = classifyMobileSignal({ source: " Mobile-Health ", screenTime: { reportAvailable: false, coarseSummaryAvailable: false }, permissions: { sleep: false, biometrics: false }, state: "active", idleState: "active", onBattery: null } as never)
+  try Effect.try(() => {
+    assert.deepStrictEqual([locked, health], ["DeviceLock", "HealthSignal"])
+  })
+})

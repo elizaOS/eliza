@@ -97,8 +97,12 @@ export error MobileMonitorRefused { reason: string }
 
 export const mobileSignalsMachine = machine
 
+function spelled(value: unknown): string {
+  return typeof value === "string" ? value.trim().toLowerCase() : ""
+}
+
 export function classifyMobileSignal(signal: MobileSignalsSignal): MobileSignal {
-  if (signal.source === "mobile_health") {
+  if (spelled(signal.source).replace(/[\s-]+/g, "_") === "mobile_health") {
     if (signal.screenTime.reportAvailable || signal.screenTime.coarseSummaryAvailable) {
       if (!signal.permissions.sleep && !signal.permissions.biometrics) {
         return "ScreenTimeSignal"
@@ -106,7 +110,7 @@ export function classifyMobileSignal(signal: MobileSignalsSignal): MobileSignal 
     }
     return "HealthSignal"
   }
-  if (signal.state === "locked" || signal.idleState === "locked") return "DeviceLock"
+  if (spelled(signal.state) === "locked" || spelled(signal.idleState) === "locked") return "DeviceLock"
   if (signal.onBattery !== null) return "DeviceBattery"
   return "DeviceWake"
 }
@@ -114,9 +118,9 @@ export function classifyMobileSignal(signal: MobileSignalsSignal): MobileSignal 
 function healthDataPresent(health: Pick<MobileSignalsHealthSnapshot, "permissions" | "sleep" | "biometrics">): boolean {
   return health.permissions.sleep || health.permissions.biometrics ||
     health.sleep.available || health.sleep.asleepAt !== null || health.sleep.awakeAt !== null ||
-    health.biometrics.heartRateBpm !== null || health.biometrics.restingHeartRateBpm !== null ||
-    health.biometrics.heartRateVariabilityMs !== null || health.biometrics.respiratoryRate !== null ||
-    health.biometrics.bloodOxygenPercent !== null
+    Number.isFinite(health.biometrics.heartRateBpm) || Number.isFinite(health.biometrics.restingHeartRateBpm) ||
+    Number.isFinite(health.biometrics.heartRateVariabilityMs) || Number.isFinite(health.biometrics.respiratoryRate) ||
+    Number.isFinite(health.biometrics.bloodOxygenPercent)
 }
 
 function screenTimeDataPresent(signal: MobileSignalsSignal): boolean {
