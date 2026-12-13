@@ -30,7 +30,8 @@ export function feedRow(event: FeedEvent): ShownRead {
   const own = event.attendees.find((person) => person.self && !person.organizer)
   const organizes = event.provider === "eliza" || event.organizer?.["self"] === true || event.attendees.some((person) => person.self && person.organizer)
   const answer = ownAnswer(own !== undefined, own?.responseStatus ?? "")
-  const recurring = (event.recurringEventId ?? "") !== ""
+  const series = (event.recurringEventId ?? "").replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").trim()
+  const recurring = series !== ""
   const mode = cancellation(organizes, own !== undefined, false, false)
   const page = event.htmlLink ?? ""
   const people: ReadonlyArray<ShownPerson> = event.attendees.filter((person) => !person.self).map((person) => ({
@@ -41,7 +42,7 @@ export function feedRow(event: FeedEvent): ShownRead {
     key: event.id, calendarId: event.calendarId, title: event.title, place: event.location, notes: event.description,
     begin, end, allDay: event.isAllDay, recurring, repeat: repeatText(event.recurrence ?? [], recurring),
     link: pageOffered(event.provider === "google", plainHttps(page), false) ? page : "", video: event.conferenceLink ?? "",
-    people, answer, answerable: answersOffered(mode, answer, true, managed(event), recurring), managed: managed(event), series: event.recurringEventId ?? "",
+    people, answer, answerable: answersOffered(mode, answer, true, managed(event), recurring), managed: managed(event), series,
     editable: mutability(Object.hasOwn(providers, event.provider) ? providers[event.provider] : "IcsProvider", version !== "") === "Editable", cancel: mode,
     version, changedAt: Date.parse(event.updatedAt),
   }
