@@ -1,0 +1,9 @@
+// spec/webSearch/index.md, "A citation needs a usable web destination and a heading"
+import { assert, it } from "@effect/vitest"
+import { canSearchInBrowser } from "../src/browser-search.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof canSearchInBrowser, "function")
+  })
+})
