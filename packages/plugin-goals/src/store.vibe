@@ -114,7 +114,13 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
     upsertGoal: (row) => serialize(effect {
       if (row.ownerId === "" || row.goalId === "") throw new GoalDirectoryFailed({ reason: "Goal row requires ownerId and goalId." })
       const existing = try readRows(row.ownerId)
-      const next = [...existing.filter((goal) => goal.goalId !== row.goalId), row]
+      const seen = new Set<string>()
+      const unique = existing.filter((goal) => {
+        if (goal.goalId === row.goalId || seen.has(goal.goalId)) return false
+        seen.add(goal.goalId)
+        return true
+      })
+      const next = [...unique, row]
       try writeRows(row.ownerId, next)
       return row
     }),

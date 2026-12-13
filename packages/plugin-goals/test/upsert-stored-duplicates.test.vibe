@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { createMemoryGoalCache, runtimeGoalDirectory } from "../src/store.vibe"
+
+it.effect("upserting a goal keeps each other stored goal once", effect () => {
+  const cache = createMemoryGoalCache()
+  try tryPromise(() => cache.setCache("goals:directory:owner-1:rows", [
+    { ownerId: "owner-1", goalId: "goal-piano", title: "Practice piano", goalStatus: "GoalActive", goalReview: "OnTrack" },
+    { ownerId: "owner-1", goalId: "goal-piano", title: "Practice piano again", goalStatus: "GoalActive", goalReview: "OnTrack" },
+  ]))
+  const directory = try runtimeGoalDirectory(cache)
+  try directory.upsertGoal({
+    ownerId: "owner-1", goalId: "goal-run", title: "Run half marathon",
+    goalStatus: "GoalActive", goalReview: "OnTrack",
+  })
+  const rows = try directory.listForOwner("owner-1")
+  try Effect.try(() => assert.deepStrictEqual(rows.map((row) => row.goalId), ["goal-piano", "goal-run"]))
+})
