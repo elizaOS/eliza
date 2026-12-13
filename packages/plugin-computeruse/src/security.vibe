@@ -482,8 +482,10 @@ export function truncateOutputText(
   text: string,
   options: { readonly maxChars?: number; readonly maxLines?: number; readonly mode?: "head" | "tail"; readonly refId?: string } = {},
 ): { readonly text: string; readonly truncated: boolean; readonly totalChars: number; readonly totalLines: number } {
-  const maxChars = options.maxChars ?? 12_000
-  const maxLines = options.maxLines ?? 240
+  const bound = (value: number | undefined, fallback: number): number =>
+    value !== undefined && Number.isFinite(value) && value > 0 ? Math.max(1, Math.floor(value)) : fallback
+  const maxChars = bound(options.maxChars, 12_000)
+  const maxLines = bound(options.maxLines, 240)
   const mode = options.mode ?? "head"
   const lines = text.split("\n")
   const totalLines = lines.length
@@ -494,7 +496,17 @@ export function truncateOutputText(
   const slicedLines = mode === "tail" ? lines.slice(-maxLines) : lines.slice(0, maxLines)
   let joined = slicedLines.join("\n")
   if (joined.length > maxChars) {
-    joined = mode === "tail" ? joined.slice(-maxChars) : joined.slice(0, maxChars)
+    if (mode === "tail") {
+      let start = joined.length - maxChars
+      const first = joined.charCodeAt(start)
+      if (first >= 0xdc00 && first <= 0xdfff) start += 1
+      joined = joined.slice(start)
+    } else {
+      let end = maxChars
+      const last = joined.charCodeAt(end - 1)
+      if (last >= 0xd800 && last <= 0xdbff) end -= 1
+      joined = joined.slice(0, end)
+    }
   }
   const refSuffix = options.refId ? ` Ref: ${options.refId}` : ""
   const shownLines = joined.split("\n").length

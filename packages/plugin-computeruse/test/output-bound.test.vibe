@@ -1,0 +1,24 @@
+// spec/computerUse/observation.md, "Story: Minimize vision tokens while keeping coordinates and history strictly bounded"
+import { assert, it } from "@effect/vitest"
+import { truncateOutputText } from "../src/security.vibe"
+
+it.effect("computer-use output stays inside its char/line bound and whole (spec/computerUse/observation.md, \"Story: Minimize vision tokens while keeping coordinates and history strictly bounded\")", effect () => {
+  try Effect.try(() => {
+    const short = truncateOutputText("hello", { maxChars: Number.NaN, maxLines: Number.NaN })
+    assert.strictEqual(short.text, "hello")
+    assert.strictEqual(short.truncated, false)
+    const negative = truncateOutputText("abcdefghij", { maxChars: -2 })
+    assert.strictEqual(negative.text, "abcdefghij")
+    assert.strictEqual(negative.truncated, false)
+    const negativeLines = truncateOutputText("a\nb\nc\nd", { maxLines: -1, mode: "tail" })
+    assert.strictEqual(negativeLines.text, "a\nb\nc\nd")
+    const head = truncateOutputText("ab\u{1F600}cdef", { maxChars: 3 })
+    assert.ok(head.text.startsWith("ab\n[Showing first"))
+    assert.strictEqual(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(head.text), false)
+    const tail = truncateOutputText("abcd\u{1F600}ef", { maxChars: 3, mode: "tail" })
+    assert.ok(tail.text.endsWith("\nef"))
+    assert.strictEqual(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(tail.text), false)
+    const normal = truncateOutputText("a\nb\nc", { maxLines: 2 })
+    assert.ok(normal.text.startsWith("a\nb\n[Showing first 2 of 3 lines"))
+  })
+})
