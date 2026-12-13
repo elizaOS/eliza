@@ -118,8 +118,8 @@ export effect function applyAppBlock(options: Parameters<AppBlockerPlugin["block
   const status = try getStatus(port)
   const engine = toAppBlockEngine(status.engine)
   const grant = toBlockGrant(status)
-  const installedIds = [...new Set(options.packageNames ?? [])].filter((value) => value.trim() !== "")
-  const pickedTokens = [...new Set(options.appTokens ?? [])].filter((value) => value.trim() !== "")
+  const installedIds = [...new Set((options.packageNames ?? []).map((value) => value.trim()).filter((value) => value !== ""))]
+  const pickedTokens = [...new Set((options.appTokens ?? []).map((value) => value.trim()).filter((value) => value !== ""))]
   const nowMs = try Clock.currentTimeMillis
   const delta = (options.durationMinutes ?? 0) * 60000
   if (options.durationMinutes != null && (!Number.isSafeInteger(delta) || delta <= 0 || !Number.isSafeInteger(nowMs + delta))) {
