@@ -5,10 +5,12 @@ function wholeDecimals(decimals: number): boolean {
 
 export function shownUnits(atomicUnits: string, decimals: number): string {
   if (!wholeDecimals(decimals) || !/^-?\d+$/.test(atomicUnits.trim())) return "0"
-  const digits = atomicUnits.padStart(decimals + 1, "0")
+  const written = atomicUnits.trim()
+  const sign = written.startsWith("-") && /[1-9]/.test(written) ? "-" : ""
+  const digits = written.replace(/^-/, "").padStart(decimals + 1, "0")
   const whole = digits.slice(0, digits.length - decimals)
   const fraction = digits.slice(digits.length - decimals).replace(/0+$/, "")
-  return fraction === "" ? whole : `${whole}.${fraction}`
+  return sign + (fraction === "" ? whole : `${whole}.${fraction}`)
 }
 
 export function atomicOf(amount: string, decimals: number): string | undefined {
