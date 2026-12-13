@@ -39,6 +39,7 @@ function refusal(refused: EndpointRefused): Answer {
 
 export function endpointPath(path: string): string {
   const named = path.trim()
+  if (/^\/+$/.test(named)) return "/"
   return named.length > 1 ? named.replace(/\/+$/, "") : named
 }
 
