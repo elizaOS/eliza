@@ -61,6 +61,9 @@ module node {
     },
   ): Promise<FetchResult> {
     const timeoutMs = options.timeoutMs ?? 15_000
+    if (!Number.isSafeInteger(options.maxBytes) || options.maxBytes < 0) throw new Error("OTA fetch maxBytes cannot bound a response")
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw new Error("OTA fetch timeout cannot elapse")
+    if (options.range !== undefined && !/^bytes=\d+-\d*$/.test(options.range)) throw new Error("OTA fetch range does not read as a byte range")
     let currentUrl = initialUrl
     for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects += 1) {
       const urlProblems = checkUrl(currentUrl)
@@ -99,6 +102,7 @@ module node {
   }
 }
 import { fetchConstrained } from node
+export { fetchConstrained }
 
 export interface VerifyApkChannelOptions {
   readonly manifestUrl: string
