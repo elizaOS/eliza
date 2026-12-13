@@ -1,0 +1,11 @@
+// spec/agent/voice/session.md, "Filler, sound annotations and the assistant's own echo are never a turn"
+import { assert, it } from "@effect/vitest"
+import { isFillerOnly, isFillerWord } from "../src/voice/heuristics.vibe"
+
+it.effect("a capitalized or punctuated filler is still filler (spec/agent/voice/session.md, 'Filler, sound annotations and the assistant's own echo are never a turn')", () =>
+  effect {
+    assert.strictEqual(isFillerWord("Um"), true)
+    assert.strictEqual(isFillerWord(" hmm. "), true)
+    assert.strictEqual(isFillerOnly(["Um", "UH"]), true)
+    assert.strictEqual(isFillerWord("umbrella"), false)
+  })
