@@ -1,0 +1,12 @@
+// spec/agent/deviceActions/operations.md, "Only a reversible local operation bound to the owner's current message may run without a review"
+import { assert, it } from "@effect/vitest"
+import { isForegroundReviewType } from "../src/review.vibe"
+
+it.effect("a foreground review type reads past case and padding", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(isForegroundReviewType(" Notes_Search "), true)
+    assert.strictEqual(isForegroundReviewType("CALENDAR_NAMED"), true)
+    assert.strictEqual(isForegroundReviewType("notes_delete"), false)
+    assert.strictEqual(isForegroundReviewType(7), false)
+  })
+})
