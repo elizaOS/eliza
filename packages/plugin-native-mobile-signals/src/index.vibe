@@ -186,11 +186,14 @@ export effect function observeMobileSignals(
     },
   )
   const generation = acquired.state.generation
+  let lastObservedAt = -1
   const handle = try acquireRelease(
     tryPromise(() => port.addListener("signal", (signal) => {
       const current = runSync(monitor.get())
       const kind = classifyMobileSignal(signal)
+      if (!Number.isFinite(signal.observedAt) || signal.observedAt <= lastObservedAt) return
       if (mayPublishSignal(current, generation, grants(), signal)) {
+        lastObservedAt = signal.observedAt
         onSignal(signal, kind)
       }
     })),

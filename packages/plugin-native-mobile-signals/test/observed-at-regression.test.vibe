@@ -1,0 +1,28 @@
+// spec/nativeMobileSignals/index.md, "A signal is published only by the current monitor and for a permitted source"
+import { assert, it } from "@effect/vitest"
+import { mobileSignalsMachine, observeMobileSignals } from "../src/index.vibe"
+
+it.effect("no signal observed before the last one is published", effect () => {
+  const grants = { deviceAllowed: true, screenTimeAllowed: false, healthAllowed: false, protectedDataAvailable: true }
+  const seen: number[] = []
+  let listener: ((signal: never) => void) | undefined
+  const port = {
+    startMonitoring: async () => ({ enabled: true, supported: true, platform: "ios" }),
+    stopMonitoring: async () => ({ stopped: true }),
+    addListener: async (_name: string, fn: (signal: never) => void) => { listener = fn; return { remove: async () => {} } },
+  }
+  const signal = (observedAt: number) => ({
+    source: "mobile_device", platform: "ios", state: "active", observedAt,
+    idleState: "active", idleTimeSeconds: 0, onBattery: null, metadata: {},
+  })
+  provide mobileSignalsMachine() {
+    try Effect.scoped(effect {
+      try observeMobileSignals(() => grants, (published) => { seen.push(published.observedAt) }, undefined, port as never)
+      listener?.(signal(5000) as never)
+      listener?.(signal(4000) as never)
+      listener?.(signal(5000) as never)
+      listener?.(signal(6000) as never)
+    })
+  }
+  try Effect.try(() => assert.deepStrictEqual(seen, [5000, 6000]))
+})
