@@ -82,11 +82,25 @@ type OwnerContactEntry = {
   entityId?: string
 }
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name no owner or admin: trim() alone let a
+// blank canonical-owner id, owner-contact id or connector-admin id
+// through as a configured identity.
+// Only an all-blank value reads as unset; a visible value is returned
+// unmutated apart from trimming the ends.
+function visibleText(value: string): string {
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : ""
+}
+
 function asStringArray(value: unknown): string[] {
   if (!Array.isArray(value)) return []
   return value
     .filter((entry): entry is string => typeof entry === "string")
-    .map((entry) => entry.trim())
+    .map((entry) => visibleText(entry))
     .filter(Boolean)
 }
 
@@ -97,8 +111,8 @@ function normalizeConnectorAdminWhitelist(
 
   return Object.fromEntries(
     Object.entries(whitelist)
-      .map(([connector, values]) => [connector, asStringArray(values)])
-      .filter(([, values]) => values.length > 0),
+      .map(([connector, values]) => [visibleText(connector), asStringArray(values)] as const)
+      .filter(([connector, values]) => connector !== "" && values.length > 0),
   )
 }
 
@@ -129,7 +143,7 @@ function getRuntimeSettingString(
     return undefined
   }
 
-  const trimmed = value.trim()
+  const trimmed = visibleText(value)
   return trimmed.length > 0 ? trimmed : undefined
 }
 
@@ -151,7 +165,7 @@ effect function parseOwnerContactEntityIds(raw: string | undefined) {
   return Object.values(parsed)
     .map((entry) =>
       entry && typeof entry.entityId === "string"
-        ? entry.entityId.trim()
+        ? visibleText(entry.entityId)
         : ""
     )
     .filter((entityId) => entityId.length > 0)

@@ -1,0 +1,16 @@
+// spec/core/authorization.md, "Trusted ownership and deliberate grants determine resolved roles"
+import { assert, it } from "@effect/vitest"
+import { getConfiguredOwnerEntityIdsOrThrow, matchEntityToConnectorAdminWhitelist } from "../src/roles.vibe"
+
+it('a blank-rendering owner or connector-admin id configures nobody (spec/core/authorization.md, "Trusted ownership and deliberate grants determine resolved roles")', () => {
+  const runtimeFor = (settings: Record<string, string>) => ({ getSetting: (key: string) => settings[key] }) as never
+  assert.deepStrictEqual(
+    getConfiguredOwnerEntityIdsOrThrow(runtimeFor({
+      ELIZA_ADMIN_ENTITY_ID: "\u200b\u1160",
+      ELIZA_OWNER_CONTACTS_JSON: JSON.stringify({ a: { entityId: "\u2800" }, b: { entityId: " owner-1 " } }),
+    })),
+    ["owner-1"],
+  )
+  assert.strictEqual(matchEntityToConnectorAdminWhitelist({ discord: { id: "\uFFA0" } }, { discord: ["\uFFA0"] }), null)
+  assert.strictEqual(matchEntityToConnectorAdminWhitelist({ discord: { id: "123" } }, { discord: ["\u200b", "123"] })?.matchedValue, "123")
+})
