@@ -197,13 +197,19 @@ function hasRustLibTarget(ownerDir: string, ownerManifest: string, hasOwner: boo
   return members.some((memberDir) => packageHasLibTarget(memberDir));
 }
 
-function collectRustFiles(dir: string, includeTests = true) {
-  const sources = collectOwnerFiles(dir, SKIP_DIRS, isRustFile)
-    .filter((file) => includeTests || !isRustTestFile(path.relative(dir, file).replaceAll(path.sep, "/")));
+function collectRustFiles(dir: string, kind: "types" | "tests" | "driver" | "explore", cwd = dir) {
+  const keep = (file: string) => {
+    if (kind === "types" || kind === "tests") return true;
+    const rel = path.relative(dir, file).replaceAll(path.sep, "/");
+    return !isRustTestFile(rel) && (kind !== "explore" || !/(?:^|\/)(?:bin\/driver[^/]*\.rs$|test\/)/.test(rel));
+  };
+  let unresolved: string | undefined;
+  const sources = collectOwnerFiles(dir, SKIP_DIRS, isRustFile, [], (file) => {
+    if (keep(file)) unresolved ??= `cannot safely track Rust symlink ${path.relative(dir, file)}`;
+  }).filter(keep);
   const collected = new Set(sources);
   const assets = new Set<string>();
   const code = new Set(sources.filter((file) => file.endsWith(".rs")));
-  let unresolved: string | undefined;
   for (const file of code) {
     const { includes, dynamic } = rustSourceInputs(file);
     for (const include of includes) {
@@ -234,17 +240,22 @@ function collectRustFiles(dir: string, includeTests = true) {
   for (const file of collected) {
     if (!code.has(file)) unresolved ??= untrackedRustInput(dir, file);
   }
-  return { files: [...collected].sort((a, b) => a.localeCompare(b)), extraFiles: [...assets], unresolved };
+  const settings = rustSettingsFiles(cwd, kind === "tests");
+  for (const file of settings) {
+    if (!collected.has(file) && /^config(?:\.toml)?$/.test(path.basename(file))) unresolved ??= untrackedRustInput(dir, file);
+  }
+  const environment = rustEnvironment(settings, kind === "tests");
+  return { files: [...collected].sort((a, b) => a.localeCompare(b)), code, extraFiles: [...assets], environment, unresolved };
 }
 
-function rustEnvironment(ownerDir: string, tests: boolean): string {
-  const settings = rustSettingsFiles(ownerDir, tests).map((file) => [path.basename(file), fileDigestIfExists(file)]);
+function rustEnvironment(files: readonly string[], tests: boolean): string {
+  const settings = files.map((file) => [path.basename(file), fileDigestIfExists(file)]);
   return digest(JSON.stringify([targetEnvironment("rust", tests), settings]));
 }
 
 function rustFastStamps(root: string, ownerDir: string, clock?: { maxCtimeMs: number }): readonly [string, string][] {
   const genPrefix = `${path.resolve(ownerDir, "gen")}${path.sep}`;
-  const { files: allFiles } = collectRustFiles(ownerDir);
+  const { files: allFiles, environment } = collectRustFiles(ownerDir, "tests");
   const nonGen: string[] = [];
   const genFiles: string[] = [];
   for (const file of allFiles) {
@@ -253,16 +264,21 @@ function rustFastStamps(root: string, ownerDir: string, clock?: { maxCtimeMs: nu
   }
   const bins = RUST_BINS.map((name) => ({ name, path: findRustBin(name) }));
   return [
-    ["env:rust", rustEnvironment(ownerDir, true)],
+    ["env:rust", environment],
     ...computeOwnerFastStamps(root, nonGen, clock, bins),
     ...computeOwnerFastStamps(root, genFiles, undefined),
   ];
 }
 
 function rustInputs(ownerDir: string, kind: "types" | "tests" | "driver", mode: TestProfile) {
-  const { files, extraFiles, unresolved } = collectRustFiles(ownerDir, kind !== "driver");
-  const key = unresolved ? undefined : computeOwnerFingerprint(ownerDir, files, `rust-v6:${rustEnvironment(ownerDir, kind === "tests")}`, kind, mode);
-  return { key, files, extraFiles, unresolved };
+  const { files, code, extraFiles, environment, unresolved } = collectRustFiles(ownerDir, kind);
+  const key = unresolved ? undefined : computeOwnerFingerprint(ownerDir, files, `rust-v6:${environment}`, kind, mode);
+  return { key, files, code, extraFiles, unresolved };
+}
+
+function rustExploreFingerprint(ownerDir: string, mode: TestProfile) {
+  const { files, environment, unresolved } = collectRustFiles(ownerDir, "explore");
+  return unresolved ? undefined : computeOwnerFingerprint(ownerDir, files, `rust-explore-v1:${environment}`, "driver", mode);
 }
 
 function rustOutcome(result: StageOutcome, inputs: ReturnType<typeof rustInputs>, identified: boolean): StageOutcome {
@@ -375,15 +391,15 @@ async function runRustReplayItems(items: readonly ReplayItem[]): Promise<void> {
 
 async function rustReplayInputs(ownerDir: string) {
   const gen = path.join(ownerDir, "gen");
-  const { files, unresolved } = collectRustFiles(gen);
+  const { files, environment, unresolved } = collectRustFiles(gen, "tests", ownerDir);
   if (unresolved) return undefined;
   for (const file of ["Cargo.toml", "Cargo.lock", ".cargo/config", ".cargo/config.toml", "rust-toolchain", "rust-toolchain.toml"]) {
     const candidate = path.join(ownerDir, file);
     if (!fs.existsSync(candidate)) continue;
-    if (untrackedRustInput(ownerDir, candidate)) return undefined;
+    if (untrackedRustInput(ownerDir, candidate, true)) return undefined;
     files.push(candidate);
   }
-  const inputs = computeOwnerFingerprint(ownerDir, files, `rust-replay-v3:${rustEnvironment(ownerDir, true)}`, "tests", "normal");
+  const inputs = computeOwnerFingerprint(ownerDir, files, `rust-replay-v3:${environment}`, "tests", "normal");
   const [rustc, cargo] = await Promise.all(["rustc", "cargo"].map((cmd) => toolVersion(cmd, ["--version"], ownerDir)));
   return inputs && rustc && cargo ? { inputs, rustc, cargo } : undefined;
 }
@@ -1002,13 +1018,18 @@ function rustTestEvidence(output: string, nextest: boolean) {
   return { passed, names: new Set([...plain.matchAll(names)].map((m) => m[1])) };
 }
 
-function hasAuthoredRustTests(ownerDir: string, files: readonly string[]): boolean {
+function rustProjectTests(ownerDir: string, files: ReadonlySet<string>, properties: readonly string[]) {
   const genPrefix = `${path.resolve(ownerDir, "gen")}${path.sep}`;
-  return files.some((file) => {
-    if (!file.endsWith(".rs") || path.resolve(file).startsWith(genPrefix)) return false;
+  let authored = false;
+  let collision = false;
+  for (const file of files) {
+    if (path.resolve(file).startsWith(genPrefix)) continue;
     const text = fs.readFileSync(file, "utf8");
-    return text.includes("test") && /#\s*\[\s*(?:\w+::)*test\s*[\](]/.test(rustCodeLines(text).join("\n"));
-  });
+    if (!authored && text.includes("test")) authored = /#\s*\[\s*(?:\w+::)*(?:test|rstest|test_case|proptest)\s*[\](]/.test(rustCodeLines(text).join("\n"));
+    if (!collision) collision = properties.some((name) => text.includes(name));
+    if (authored && (collision || !properties.length)) break;
+  }
+  return { authored, collision };
 }
 
 async function testRustOwner(req: TestRequest): Promise<StageOutcome | undefined> {
@@ -1032,7 +1053,7 @@ async function testRustOwner(req: TestRequest): Promise<StageOutcome | undefined
   const key = inputs.key;
   const kept = !req.fresh && identified && key
     ? await withTestsTools(false, () => entry(req.root, "tests", req.dirPrefix, {
-      format: "rust-tests-v6",
+      format: "rust-tests-v7",
       fp: JSON.stringify(fp),
       inputs: key,
       mode: req.mode,
@@ -1050,6 +1071,11 @@ async function testRustOwner(req: TestRequest): Promise<StageOutcome | undefined
   const genIncludedInWorkspace = isWorkspace && isGenInWorkspace(req.ownerDir, ownerManifest);
   const hasDoctests = hasOwner && workspaceHasDoctests(req.ownerDir, inputs.files);
   const properties = hasGenProps ? [...fs.readFileSync(propertyFile, "utf8").matchAll(/#\[test\]\s*fn (\w+)\(/g)].map((m) => m[1]) : [];
+  const project = rustProjectTests(req.ownerDir, inputs.code, genIncludedInWorkspace ? properties : []);
+  const separate = project.collision && readRawCargoPackageName(genManifest);
+  if (project.collision && !separate) {
+    return { ok: false, summary: "Cannot identify the generated property test package", detail: "Rerun vibestack gen to restore gen/Cargo.toml.", cacheable: false };
+  }
   let authored = 0;
   const confirmed = new Set<string>();
   const count = (output: string, generated: boolean) => {
@@ -1061,6 +1087,7 @@ async function testRustOwner(req: TestRequest): Promise<StageOutcome | undefined
 
   if (hasOwner) {
     const args = isWorkspace ? [...subcmd, "--workspace"] : [...subcmd, "--manifest-path", ownerManifest];
+    if (separate) args.push("--exclude", separate);
     if (useLocked) args.push("--locked");
     if (!isNextest && !hasDoctests) {
       args.push("--all-targets");
@@ -1071,7 +1098,7 @@ async function testRustOwner(req: TestRequest): Promise<StageOutcome | undefined
     if (!r.ok) {
       return { ok: false, summary: "Rust tests failed", detail: r.output, cacheable: false };
     }
-    count(r.output, genIncludedInWorkspace);
+    count(r.output, genIncludedInWorkspace && !separate);
     if (isNextest && hasDoctests) {
       const docArgs = isWorkspace ? ["test", "--workspace", "--doc"] : ["test", "--manifest-path", ownerManifest, "--doc"];
       if (useLocked) docArgs.push("--locked");
@@ -1084,10 +1111,12 @@ async function testRustOwner(req: TestRequest): Promise<StageOutcome | undefined
     }
   }
 
-  if (hasGenProps && !genIncludedInWorkspace) {
-    const hasGenLock = fs.existsSync(path.join(req.ownerDir, "gen", "Cargo.lock"));
+  if (hasGenProps && (!genIncludedInWorkspace || separate)) {
+    const hasGenLock = genIncludedInWorkspace ? hasCargoLock : fs.existsSync(path.join(req.ownerDir, "gen", "Cargo.lock"));
     if (frozen && !hasGenLock) return missingFrozenCargoLockOutcome("gen/Cargo.lock");
-    const genArgs = [...subcmd, "--manifest-path", genManifest, ...(frozen && hasGenLock ? ["--locked"] : []), "--test", "properties"];
+    const genArgs = [...subcmd, "--manifest-path", genManifest, ...(frozen && hasGenLock ? ["--locked"] : [])];
+    if (!separate) genArgs.push("--test", "properties");
+    else if (!isNextest && !hasDoctests) genArgs.push("--all-targets");
     if (isNextest) genArgs.push("--status-level", "pass");
     appendRustWorkerArgs(genArgs, isNextest, req.maxWorkers);
     const propRes = await runCargoCommand(genArgs, req.ownerDir, testEnv, req.memory.actionSignal);
@@ -1106,7 +1135,7 @@ async function testRustOwner(req: TestRequest): Promise<StageOutcome | undefined
     };
   }
   const passed = authored + confirmed.size;
-  if (authored < 0 || !passed || (!authored && hasOwner && hasAuthoredRustTests(req.ownerDir, inputs.files))) {
+  if (authored < 0 || !passed || (!authored && hasOwner && project.authored)) {
     return {
       ok: false, summary: "Rust did not confirm execution of project tests",
       detail: "Check for ignored tests, Cargo target settings and nextest profile filters. Ensure at least one project test or doctest runs.",
@@ -1181,6 +1210,7 @@ export const rustTarget: TargetBackend = {
   verify: verifyRustOwner,
   fingerprint: (ownerDir) => fingerprintRust(ownerDir),
   fastStamps: rustFastStamps,
+  exploreFingerprint: rustExploreFingerprint,
   inputFingerprint: (ownerDir, kind, mode) => rustInputs(ownerDir, kind, mode).key,
   isTestFile: isRustTestFile,
 };

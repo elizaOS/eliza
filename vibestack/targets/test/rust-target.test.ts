@@ -11,6 +11,7 @@ import type { Step } from "../../simulate.ts";
 import { readRawCargoPackageName } from "../../util.ts";
 import { ensureClippyConfDir, replayRustBatch, resolveKaniTargetInvocations, resolveUserCargoFmtArgs, runKaniOrVerusVerify, rustTarget } from "../rust.ts";
 import { clearToolVersionCache, findBinaryIn, probeToolVersion, runCargoCommand } from "../shared.ts";
+import { collectTargetFastStamps } from "../stamps.ts";
 import {
   compileSpecsWithQuint,
   createTempTracker,
@@ -1294,6 +1295,30 @@ function createMinimalWorkspace(prefix: string, pkgName: string, libRs: string):
 }
 
 describe("Rust frozen, toolchain parity, Verus workspace, and nextest checks", () => {
+  it("requires generated properties to run even when project tests share their names", async () => {
+    const root = createMinimalWorkspace("vs-rust-collision-", "collision", [
+      "#[test] fn prop_guard() { assert_eq!(2 + 3, 5); }",
+      "#[test] fn another() { assert_eq!(6 * 7, 42); }",
+    ].join("\n"));
+    fs.writeFileSync(path.join(root, "Cargo.toml"), '[workspace]\nmembers = ["crates/app", "gen"]\nresolver = "2"\n');
+    const property = "#[test]\nfn prop_guard() { assert_eq!(2 * 2, 4); }\n";
+    const emit = (enabled: boolean) => writeEmittedCrate(root, [
+      { path: "Cargo.toml", content: '[package]\nname = "guard_gen"\nversion = "0.1.0"\nedition = "2024"\n' },
+      { path: "src/lib.rs", content: "#![forbid(unsafe_code)]\n" },
+      { path: "tests/properties.rs", content: enabled ? property : "#[cfg(any())]\n" + property },
+    ]);
+    emit(false);
+    await runCargoCmd(["generate-lockfile"], root);
+    const run = () => rustTarget.runTests!({
+      root, ownerDir: root, dirPrefix: "", owner: makeRustOwnerConfig(), specs: [], mode: "normal", fresh: false, frozen: true, memory: makeMemory(root),
+    });
+    expect(await run()).toMatchObject({ ok: false, summary: expect.stringContaining("generated property"), detail: expect.stringContaining("prop_guard") });
+    emit(true);
+    const passed = await run();
+    expect(passed?.ok, passed?.detail).toBe(true);
+    expect(passed?.summary).toContain("3 passed");
+  }, 90_000);
+
   it("requires positive Rust execution evidence and invalidates it when the test profile changes", async () => {
     const root = createMinimalWorkspace("vs-rust-count-", "execution", "pub fn plus(x: u8) -> u8 { x + 1 }\n");
     const owner = makeRustOwnerConfig();
@@ -1451,11 +1476,78 @@ fn increments() {
     fs.writeFileSync(manifest, pkg);
     fs.writeFileSync(build, "fn main() {}");
     expect(stage()).toBeDefined();
+    const cargoDir = path.join(root, ".cargo");
+    fs.mkdirSync(cargoDir);
+    const config = path.join(cargoDir, "config.toml");
+    const sibling = path.join(root, "sibling");
+    fs.mkdirSync(sibling);
+    fs.writeFileSync(path.join(sibling, "Cargo.toml"), '[package]\nname = "sibling"\nversion = "0.1.0"\n');
+    expect(rustTarget.inputFingerprint!(sibling, "tests", "normal")).toBeDefined();
+    fs.writeFileSync(config, 'paths = ["rules"]\n');
+    expect(stage()).toBeDefined();
+    expect(rustTarget.inputFingerprint!(sibling, "tests", "normal")).toBeUndefined();
+    fs.writeFileSync(config, '[source.local]\ndirectory = "vendor"\n');
+    expect(stage()).toBeUndefined();
+    fs.writeFileSync(config, 'include = ["options.toml"]\n');
+    expect(stage()).toBeUndefined();
+    fs.rmSync(config);
+    expect(stage()).toBeDefined();
     const outside = path.join(makeTempDir("vs-rust-link-"), "rules");
     fs.renameSync(child, outside);
     fs.symlinkSync(outside, child);
     expect(stage()).toBeUndefined();
   });
+
+  it("reruns Cargo for linked Rust modules and keeps exploration independent of tests and drivers", async () => {
+    const body = "mod policy;\n#[test] fn verifies() { assert_eq!(policy::value(), 1); }\n";
+    const root = createMinimalWorkspace("vs-rust-linked-", "linked_inputs", '#[path = "../guard.inc"]\n' + body);
+    const app = path.join(root, "crates/app");
+    const source = path.join(app, "src/lib.rs");
+    const module = path.join(app, "guard.inc");
+    fs.writeFileSync(module, "pub fn value() -> u8 { 1 }\n");
+    await runCargoCmd(["generate-lockfile"], root);
+    const run = () => rustTarget.runTests!({
+      root, ownerDir: root, dirPrefix: "", owner: makeRustOwnerConfig(), specs: [], mode: "normal", fresh: false, memory: makeMemory(root),
+    });
+    const first = await run();
+    expect(first?.ok, first?.detail).toBe(true);
+    expect(first?.extraFiles).toContain(module);
+    expect((await run())?.summary).toContain("cached");
+    const explore = () => rustTarget.exploreFingerprint!(root, "normal");
+    const original = explore();
+    expect(original).toBeDefined();
+    fs.mkdirSync(path.join(app, "src/bin"));
+    fs.writeFileSync(path.join(app, "src/bin/driver.rs"), "fn main() {}\n");
+    fs.mkdirSync(path.join(app, "tests"));
+    fs.writeFileSync(path.join(app, "tests/check.rs"), "#[test] fn normal() { assert_eq!(2 + 3, 5); }\n");
+    expect(explore()).toBe(original);
+    const overrides = ["CARGO_PROFILE_DEV_DEBUG_ASSERTIONS", "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS"];
+    for (const key of overrides) {
+      const previous = process.env[key];
+      try {
+        process.env[key] = previous ? "" : "custom";
+        expect(explore()).not.toBe(original);
+      } finally {
+        if (previous === undefined) delete process.env[key];
+        else process.env[key] = previous;
+      }
+    }
+    const current = await run();
+    expect(current?.ok, current?.detail).toBe(true);
+    fs.writeFileSync(module, "pub fn value() -> u8 { 2 }\n");
+    expect(explore()).not.toBe(original);
+    expect((await run())?.ok).toBe(false);
+    fs.writeFileSync(source, body);
+    const external = path.join(makeTempDir("vs-rust-policy-"), "policy");
+    fs.writeFileSync(external, "pub fn value() -> u8 { 1 }\n");
+    fs.symlinkSync(external, path.join(app, "src/policy.rs"));
+    expect(new Map(collectTargetFastStamps("rust", root, root)).has("link:crates/app/src/policy.rs")).toBe(true);
+    for (const kind of ["types", "tests", "driver"] as const) expect(rustTarget.inputFingerprint!(root, kind, "normal")).toBeUndefined();
+    expect(explore()).toBeUndefined();
+    expect(await run()).toMatchObject({ ok: true, cacheable: false, summary: expect.stringContaining("Rust symlink") });
+    fs.writeFileSync(external, "pub fn value() -> u8 { 2 }\n");
+    expect((await run())?.ok).toBe(false);
+  }, 90_000);
 
   it("tracks embedded Rust assets in fast stamps and stage fingerprints", () => {
     const root = createMinimalWorkspace("vs-rust-assets-", "assets", [
@@ -1483,6 +1575,9 @@ fn increments() {
     expect(stage("types")).not.toBe(types);
     const source = path.join(app, "src/lib.rs");
     const previous = fs.readFileSync(source, "utf8");
+    fs.writeFileSync(source, 'mod nested { #[path = "../page.html"] mod policy; }\n');
+    expect(stage("types")).toBeUndefined();
+    fs.writeFileSync(source, previous);
     fs.appendFileSync(source, '\ninclude!("../fragment.in");');
     expect(stage("types")).toBeUndefined();
     fs.writeFileSync(path.join(app, "fragment.in"), 'const EMBED: &str = include_str!("metadata");');

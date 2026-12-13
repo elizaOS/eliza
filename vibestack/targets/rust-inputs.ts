@@ -17,7 +17,7 @@ export function rustSourceInputs(file: string): { includes: ReturnType<typeof ru
   return cachedFileData(file, "rustInputs", (bytes) => {
     const text = bytes.toString("utf8");
     const build = path.basename(file) === "build.rs";
-    const code = build || text.includes("env") || text.includes("include") ? rustCodeLines(text).join("\n") : "";
+    const code = build || /env|include|path/.test(text) ? rustCodeLines(text).join("\n") : "";
     let dynamic = build && dynamicBuildScript(code, text);
     for (const match of code.matchAll(/\b(?:option_)?env\s*!\s*[([{]/g)) {
       const key = rustPathLiteral(text.slice(match.index + match[0].length));
@@ -47,8 +47,14 @@ export function cargoInputs(file: string) {
     for (const scope of [manifest, table(manifest.workspace), ...Object.values(table(manifest.target)).map(table)]) {
       for (const key of ["dependencies", "dev-dependencies", "build-dependencies", "dev_dependencies", "build_dependencies"]) dependencies(scope[key]);
     }
+    const direct = paths.length;
     for (const patch of Object.values(table(manifest.patch))) dependencies(patch);
     dependencies(manifest.replace);
+    const localPatch = paths.length > direct;
+    const localSource = Object.values(table(manifest.source)).some((value) => {
+      const source = table(value);
+      return typeof source.directory === "string" || typeof source["local-registry"] === "string";
+    });
     const pkg = table(manifest.package);
     if (Object.values(pkg).some((value) => table(value).workspace === true)) inherited = true;
     const workspace = pkg.workspace;
@@ -63,7 +69,7 @@ export function cargoInputs(file: string) {
         if (isRecord(item) && typeof item.path === "string") sources.push(item.path);
       }
     }
-    return { paths, inherited, workspace: isRecord(manifest.workspace), customBuild, library, sources };
+    return { paths, inherited, workspace: isRecord(manifest.workspace), customBuild, library, sources, localPatch, localSource, configInclude: manifest.include !== undefined };
   });
 }
 
@@ -73,12 +79,13 @@ function trackedFile(root: string, file: string): boolean {
   return fs.realpathSync.native(file) === path.join(fs.realpathSync.native(root), rel);
 }
 
-export function untrackedRustInput(ownerDir: string, file: string): string | undefined {
+export function untrackedRustInput(ownerDir: string, file: string, replay = false): string | undefined {
   ownerDir = path.resolve(ownerDir);
   file = path.resolve(file);
   const rel = path.relative(ownerDir, file);
   const manifest = path.basename(file) === "Cargo.toml";
-  const config = path.basename(path.dirname(file)) === ".cargo" && /^config(?:\.toml)?$/.test(path.basename(file));
+  const config = /^config(?:\.toml)?$/.test(path.basename(file)) && (path.basename(path.dirname(file)) === ".cargo"
+    || (process.env.CARGO_HOME && path.dirname(file) === path.resolve(process.env.CARGO_HOME)));
   try {
     if (!manifest && !config) {
       const dynamic = file.endsWith(".rs") && rustSourceInputs(file).dynamic;
@@ -86,6 +93,8 @@ export function untrackedRustInput(ownerDir: string, file: string): string | und
     }
     const inputs = cargoInputs(file);
     if (inputs.customBuild) return `custom Cargo build script in ${rel}`;
+    if (config && (inputs.localSource || inputs.configInclude)) return `untracked Cargo source or included config in ${rel}`;
+    if (replay && (inputs.localPatch || (config && inputs.paths.length))) return `local Cargo override in ${rel}`;
     const base = config ? path.dirname(path.dirname(file)) : path.dirname(file);
     if (inputs.paths.some((dir) => !trackedFile(ownerDir, path.resolve(base, dir, "Cargo.toml")))) return `external Cargo dependency in ${rel}`;
     if (inputs.sources.some((src) => !src.endsWith(".rs") || !trackedFile(ownerDir, path.resolve(base, src)))) return `untracked Cargo source in ${rel}`;

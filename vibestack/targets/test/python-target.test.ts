@@ -664,6 +664,46 @@ describe("Mode-1 Python native emitter and TargetBackend", () => {
     expect(colocated?.detail).not.toContain("test_not_a_journey");
   });
 
+  it.each(["driver", "pythonpath"])("rechecks a pytest suite that imports a %s helper outside ordinary test inputs", async (kind) => {
+    const root = makeTempDir("vs-py-import-");
+    const owner = defaultPythonOwner();
+    const memory = makeMemory(root);
+    const suite = path.join(root, "tests");
+    fs.mkdirSync(path.join(suite, "drivers"), { recursive: true });
+    fs.writeFileSync(path.join(suite, "__init__.py"), "");
+    const module = kind === "driver" ? "tests.drivers.helpers" : "helpers";
+    fs.writeFileSync(path.join(suite, "test_calc.py"), "from " + module + " import value\ndef test_value(): assert value == 1\n");
+    const run = () => pythonTarget.runTests!({ root, ownerDir: root, dirPrefix: "", owner, specs: [], mode: "normal", fresh: false, memory });
+    const dir = kind === "driver" ? path.join(suite, "drivers") : makeTempDir("vs-py-helpers-");
+    if (kind === "pythonpath") fs.writeFileSync(path.join(root, "pytest.ini"), "[pytest]\npythonpath = " + JSON.stringify(dir) + "\n");
+    const helper = path.join(dir, "helpers.py");
+    fs.writeFileSync(helper, "value = 1\n");
+    const first = await run();
+    expect(first?.ok, first?.detail).toBe(true);
+    expect(first?.cacheable).toBe(false);
+    fs.writeFileSync(helper, "value = 2\n");
+    const changed = await run();
+    expect(changed?.ok, changed?.detail).toBe(false);
+    expect(changed?.detail).toContain("assert 2 == 1");
+  }, 60_000);
+
+  it("executes a linked pytest file and refuses to reuse a result across changes to the linked source", async () => {
+    const root = makeTempDir("vs-py-linked-");
+    const owner = defaultPythonOwner();
+    const memory = makeMemory(root);
+    const linked = path.join(makeTempDir("vs-py-source-"), "test_calc.py");
+    fs.writeFileSync(linked, "def test_linked(): assert 1\n");
+    fs.mkdirSync(path.join(root, "tests"));
+    fs.symlinkSync(linked, path.join(root, "tests", "test_calc.py"));
+    for (const kind of ["types", "tests", "driver"] as const) {
+      expect(pythonTarget.inputFingerprint!(root, kind, "normal")).toBeUndefined();
+    }
+    const run = () => pythonTarget.runTests!({ root, ownerDir: root, dirPrefix: "", owner, specs: [], mode: "normal", fresh: false, memory });
+    expect(await run()).toMatchObject({ ok: true, cacheable: false, detail: expect.stringContaining("1 passed") });
+    fs.writeFileSync(linked, "def test_linked(): assert 0\n");
+    expect(await run()).toMatchObject({ ok: false, cacheable: false, detail: expect.stringContaining("test_linked") });
+  }, 60_000);
+
   it("requires pytest to execute the suite despite selectors and rechecks supplied configuration paths", async () => {
     const root = makeTempDir("vs-py-selection-");
     const ownerDir = path.join(root, "apps", "api");

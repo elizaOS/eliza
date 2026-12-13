@@ -498,10 +498,69 @@ describe("qa/stories & qa/cache polyglot discovery and import closures", () => {
     expect(initial.closureFiles).not.toContain("src/unused.py");
     expect(initial.closureFiles).not.toContain("src/fixture.py");
     checkTestEnvironment(root, "PYTEST_ADDOPTS", "--collect-only", "NEXTEST_PROFILE");
+    const unresolved = () => computeStoryFingerprint(root, story).unresolvedInput;
+    try {
+      for (const option of ["--lf", "--stepwise", "@args.txt", "--config-file=custom.ini", "-p local_fixtures", "-o pythonpath=custom"]) {
+        vi.stubEnv("PYTEST_ADDOPTS", option);
+        expect(unresolved(), option).toContain("PYTEST_ADDOPTS");
+      }
+      vi.stubEnv("PYTEST_ADDOPTS", "--tb=short -p no:cacheprovider");
+      expect(unresolved()).toBeUndefined();
+      vi.stubEnv("PYTEST_PLUGINS", "local_fixtures");
+      expect(unresolved()).toContain("PYTEST_PLUGINS");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const project = path.join(root, "pyproject.toml");
+    fs.appendFileSync(project, '[tool.pytest.ini_options]\naddopts = "--last-failed"\n');
+    expect(unresolved()).toContain("pyproject.toml");
+    fs.writeFileSync(project, '[tool.pytest]\naddopts = ["--stepwise"]\n');
+    expect(unresolved()).toContain("pyproject.toml");
+    fs.writeFileSync(project, '[tool.pytest]\naddopts = ["--tb=short"]\n');
+    expect(unresolved()).toBeUndefined();
+    fs.writeFileSync(path.join(root, "pytest.ini"), "[pytest]\naddopts =\n  @args.txt\n");
+    expect(unresolved()).toContain("pytest.ini");
     let prev = planQa(root).stories[0]!.fingerprint;
     for (const [file, change] of [["src/calc/counts.py", "def total(): return 3\n"], ["fixture.py", "SCALE = 2\n"], ["pytest.ini", "[pytest]\naddopts = -x\n"]]) {
       fs.writeFileSync(path.join(root, file), change);
       prev = changedFingerprint(root, file, prev);
+    }
+  });
+
+  it("rejects settled Python QA receipts for an external import through a symlink or pytest pythonpath", () => {
+    const root = makeProject({
+      "spec/index.md": "# Demo\n\n## Story: Add\n\nAdd.\n",
+      "src/calc.py": "from shared import PLUS\ndef add(n): return n + PLUS\n",
+      "tests/test_calc.py": 'from src.calc import add\n# spec/index.md, "Story: Add"\ndef test_add(): assert add(1) == 2\n',
+    });
+    const external = makeProject({ "shared.py": "PLUS = 1\n" });
+    const link = path.join(root, "src", "shared.py");
+    const current = () => planQa(root).stories[0]!;
+    const save = () => {
+      const entry = current();
+      recordQaReceipt(root, { storyId: entry.story.id, fingerprint: entry.fingerprint, status: "pass" });
+      settleIndex(root);
+    };
+    save();
+    fs.symlinkSync(path.join(external, "shared.py"), link);
+    expect(current()).toMatchObject({ status: "stale", reason: expect.stringContaining("external Python imports") });
+    fs.unlinkSync(link);
+    fs.writeFileSync(path.join(root, "pytest.ini"), "[pytest]\npythonpath = " + JSON.stringify(external) + "\n");
+    save();
+    fs.writeFileSync(path.join(external, "shared.py"), "PLUS = 2\n");
+    expect(current()).toMatchObject({ status: "stale", reason: expect.stringContaining("external Python imports") });
+    fs.unlinkSync(path.join(root, "pytest.ini"));
+    fs.mkdirSync(path.join(root, "lib"));
+    fs.writeFileSync(path.join(root, "lib", "shared.py"), "PLUS = 1\n");
+    try {
+      vi.stubEnv("PYTHONPATH", "lib");
+      save();
+      expect(current()).toMatchObject({ status: "cached", closureFiles: expect.arrayContaining(["lib/shared.py"]) });
+      vi.stubEnv("PYTHONPATH", external);
+      save();
+      expect(current()).toMatchObject({ status: "stale", reason: expect.stringContaining("external Python imports") });
+    } finally {
+      vi.unstubAllEnvs();
     }
   });
 
@@ -811,14 +870,14 @@ describe("qa/stories & qa/cache polyglot discovery and import closures", () => {
     expect(stories).toHaveLength(1);
     expect(stories[0]!.testFiles).toEqual(["tests/calc.rs"]);
 
-    const mobileStory = { ...stories[0]!, srcFiles: [javaFile], testFiles: ["android/src/test/kotlin/CounterTest.kt"] };
-    const mobile = computeStoryFingerprint(root, mobileStory);
+    const androidStory = { ...stories[0]!, srcFiles: [javaFile], testFiles: ["android/src/test/kotlin/CounterTest.kt"] };
+    const mobile = computeStoryFingerprint(root, androidStory);
     expect(mobile.closureFiles).toEqual(expect.arrayContaining([javaFile, kotlinFile]));
     fs.writeFileSync(path.join(root, javaFile), "class Step { int n; }");
-    const updated = computeStoryFingerprint(root, mobileStory);
+    const updated = computeStoryFingerprint(root, androidStory);
     expect(updated.fingerprint).not.toBe(mobile.fingerprint);
     fs.writeFileSync(path.join(root, "android/src/main/java/New.java"), "class New {}");
-    expect(computeStoryFingerprint(root, mobileStory).fingerprint).not.toBe(updated.fingerprint);
+    expect(computeStoryFingerprint(root, androidStory).fingerprint).not.toBe(updated.fingerprint);
 
     const fp1 = computeStoryFingerprint(root, stories[0]!);
     expect(fp1.closureFiles).toContain("src/math.rs");
@@ -964,6 +1023,19 @@ describe("qa/runners live execution (pytest, cargo, forge) & injection safety", 
     );
     expect(code2).toBe(0);
     expect((JSON.parse(stdout2) as { skipped: boolean }).skipped).toBe(true);
+
+    try {
+      vi.stubEnv("PYTHONOPTIMIZE", "1");
+      vi.stubEnv("PYTEST_ADDOPTS", "--assert=plain");
+      let failed = "";
+      const code = await runQaCommand(["run", "--story", "Failing subtract", "--json"], root, {
+        stdout: (s) => { failed += s; }, stderr: () => {},
+      });
+      expect(code, failed).toBe(1);
+      expect(JSON.parse(failed).recorded).toMatchObject([{ status: "fail", note: expect.stringContaining("AssertionError") }]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   }, 60_000);
 
   it.skipIf(!hasCargo)("executes live cargo tests via runQaCommand and records v1 receipts", async () => {
@@ -1424,6 +1496,32 @@ describe("qa/runners live execution (pytest, cargo, forge) & injection safety", 
     expect(mapping?.get(stories[0]!.id)).toEqual(["TestStart::test_action"]);
     expect(mapping?.get(stories[1]!.id)).toEqual(["TestStop::test_action"]);
     await checkDistinctActions(root, stories);
+  }, 60_000);
+
+  it.skipIf(!hasPytest)("reruns pytest after a custom profile changes to setup-only", async () => {
+    const root = makeProject({
+      "spec/index.md": "# Demo\n\n## Story: Add\n\nAdd.\n",
+      "src/calc.py": "def add(n): return n + 1\n",
+      "tests/test_calc.py": 'from src.calc import add\n# spec/index.md, "Story: Add"\ndef test_add(): assert add(1) == 2\n',
+    });
+    const run = async (option: string) => {
+      fs.writeFileSync(path.join(root, "custom profile.ini"), "[pytest]\naddopts = " + option + "\n");
+      let report = "";
+      const code = await runQaCommand(["run", "--changed", "--json"], root, {
+        stdout: (s) => { report += s; }, stderr: () => {},
+      });
+      return { code, ...JSON.parse(report) };
+    };
+    try {
+      vi.stubEnv("PYTEST_ADDOPTS", '-c "custom profile.ini"');
+      expect(await run("-q")).toMatchObject({ code: 0, skipped: false, recorded: [{ status: "pass" }] });
+      settleIndex(root);
+      expect(await run("--setup-only")).toMatchObject({
+        code: 1, skipped: false, recorded: [{ status: "fail", note: expect.stringContaining("passing call for test_add") }],
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   }, 60_000);
 
   it.skipIf(!hasPytest)("reruns a chained pytest plugin assignment after its fixture changes", async () => {

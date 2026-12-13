@@ -5,13 +5,15 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
+import { hashAssetDirectory } from "./alchemy.ts";
 import { installedPackages, otherToolBuild, toolScripts, toolsCode, withExploreTools } from "./cache.ts";
 import { chromiumForExplore } from "./chromium.ts";
 import { loadConfig, ownerConfigFor, type ResolvedOwnerConfig } from "./config.ts";
 import { currentCheckMemo } from "./installed.ts";
-import { exec, findBin, onPath, startGroup } from "./run.ts";
+import { exec, findBin, onPath, startGroup, writeWhole } from "./run.ts";
 import { vibestackCommand } from "./skill-links.ts";
-import { getTarget } from "./targets/index.ts";
+import { pageEnvironment, targetEnvironment } from "./targets/stamps.ts";
+import { getTarget, loadTarget } from "./targets/index.ts";
 import { collectOwnerFiles, resolveDirectCargoCommand } from "./targets/shared.ts";
 import { profile, type TestProfile } from "./testing/profile.ts";
 import { appScript, COLOUR, COUNTEREXAMPLES, dependencyFiles, DRIVERS, fileDigest, filesUnder, indent, isTestFile, lockSliceDigest, manifest, NAMES_PATHS, packageFiles, packageManager, quoteCommandBin, readFileWithDigest, servedAt, TRACES, tsApi, workspacePackages, type Remember, type Reported } from "./util.ts";
@@ -297,6 +299,8 @@ function pageInputsInfo(
     for (const file of offered(dir, narrow)) read(file, true);
   };
   let complete = true;
+  const untrackedLinks = new Set<string>();
+  const onSymlink = (file: string) => { untrackedLinks.add(path.join(base, file)); };
   const follow = (from: string, name: string, quoted?: RegExpMatchArray, allowBare = true) => {
     const before = quoted?.input?.slice(0, quoted.index);
     const cssSource = from.endsWith(".css") && before !== undefined && /(?:@source(?:\s+not)?\s*|\bsource\(\s*)$/.test(before);
@@ -319,7 +323,8 @@ function pageInputsInfo(
             && /\bbase\s*:\s*$/.test(before ?? "") && isVitePublicBase(from, quoted);
           if (!publicBase) complete = false;
         } else if (withinScope(dir)) {
-          for (const f of packageFiles(dir, () => true)) {
+          untrackedLinks.delete(at);
+          for (const f of packageFiles(dir, () => true, { onSymlink: () => { complete = false; } })) {
             const scanned = realPath(path.join(dir, f));
             if (!withinScope(scanned)) continue;
             const own = path.relative(base, scanned).split(path.sep).join("/");
@@ -361,7 +366,7 @@ function pageInputsInfo(
       offer(dir, rest.startsWith("/") ? `.${rest}` : undefined);
     }
   };
-  for (const file of packageFiles(base, (file) => !checkedOnly(file) && !file.startsWith("gen/"))) read(path.join(base, file), true);
+  for (const file of packageFiles(base, (file) => !checkedOnly(file) && !file.startsWith("gen/"), { onSymlink })) read(path.join(base, file), true);
   const own = manifest(base);
   const words = new Set(reachableScriptBodies(own.scripts ?? {}, launch).flatMap((script) => script.split(/\s+/)));
   for (const word of words) if (word.startsWith("./") || word.startsWith("../")) follow(path.join(base, "package.json"), word);
@@ -398,7 +403,7 @@ function pageInputsInfo(
     for (const e of fs.readdirSync(gen, { withFileTypes: true })) if (e.isFile() && !e.name.endsWith(".qnt")) read(path.join(gen, e.name), true);
     walk();
   }
-  if (!complete) {
+  if (!complete || untrackedLinks.size) {
     if (memoKey) memo!.pageInputs.set(memoKey, undefined);
     return undefined;
   }
@@ -409,7 +414,7 @@ function pageInputsInfo(
     return undefined;
   }
   const runsTools = runsBuilt || [...tools].some((tool) => !isRuntimeTool(tool) && reads.has(tool));
-  const hash = createHash("sha256").update(JSON.stringify(["page-v2", process.versions.node, process.platform, process.arch, profile(mode), runsTools && toolsCode(), ...builtBytes ? [builtBytes] : []]));
+  const hash = createHash("sha256").update(JSON.stringify(["page-v3", pageEnvironment(), process.versions.node, process.platform, process.arch, profile(mode), runsTools && toolsCode(), ...builtBytes ? [builtBytes] : []]));
   for (const [name, file] of [...reads.keys()].filter((file) => !isTool(file)).map((file) => [path.relative(base, file).split(path.sep).join("/"), file]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     hash.update(`${name}\0${readDigests.get(file) ?? fileDigest(file)}\0`);
   }
@@ -542,6 +547,8 @@ export function isExploreExcludedPath(relPosix: string): boolean {
 
 export function nonTsExploreInputs(ownerDir: string, plan: ExplorePlan, mode: TestProfile): string | undefined {
   const backend = getTarget(plan.owner.lang);
+  const compiled = backend?.exploreFingerprint?.(ownerDir, mode);
+  if ((backend?.exploreFingerprint || plan.owner.lang === "rust") && !compiled) return undefined;
   const skipDirs = new Set<string>([...EXPLORE_SKIP_DIRS, ...(backend?.ignoreDirs ?? [])]);
   const manifests = new Set<string>([
     ...EXPLORE_MANIFEST_NAMES,
@@ -553,7 +560,9 @@ export function nonTsExploreInputs(ownerDir: string, plan: ExplorePlan, mode: Te
     ...(backend?.extensions ?? []),
   ]);
   const hash = createHash("sha256").update(JSON.stringify([
-    "explore-polyglot-v2",
+    "explore-polyglot-v3",
+    compiled,
+    targetEnvironment(plan.owner.lang, false),
     plan.owner.lang,
     process.platform,
     process.arch,
@@ -565,11 +574,15 @@ export function nonTsExploreInputs(ownerDir: string, plan: ExplorePlan, mode: Te
     plan.specFile ?? "",
   ]));
   const files = new Set<string>();
+  let linked = false;
   const collected = collectOwnerFiles(
     ownerDir,
     skipDirs,
     (name) => manifests.has(name) || exts.has(path.extname(name)),
+    [],
+    () => { linked = true; },
   );
+  if (linked) return undefined;
   for (const abs of collected) {
     const rel = path.relative(ownerDir, abs).split(path.sep).join("/");
     if (isExploreExcludedPath(rel)) continue;
@@ -632,6 +645,7 @@ function newestMtimeIn(dir: string, limitMs: number): boolean {
   for (const entry of entries) {
     if (entry.name === "node_modules" || entry.name === "dist" || entry.name === ".cache" || entry.name === ".spec-cache" || entry.name === ".turbo") continue;
     const full = path.join(dir, entry.name);
+    if (entry.isSymbolicLink()) return false;
     if (entry.isDirectory()) {
       if (!newestMtimeIn(full, limitMs)) return false;
     } else if (entry.isFile()) {
@@ -653,12 +667,24 @@ function viteConfigHasDevHooks(root: string): boolean {
   return false;
 }
 
+const previewReceipt = (root: string) => path.join(root, ".cache", "vite-preview.json");
+
+function previewKey(root: string, inputs: string): string {
+  return JSON.stringify([inputs, hashAssetDirectory(path.join(root, "dist")).hash]);
+}
+
+export function recordPreviewBuild(root: string, before: string): void {
+  if (isFile(path.join(root, "dist", "index.html")) && before === pageInputs(root)) {
+    writeWhole(previewReceipt(root), previewKey(root, before));
+  }
+}
+
 export function isFreshDist(root: string): boolean {
   if (process.env.VIBESTACK_EXPLORE_DEV === "1") return false;
   if (viteConfigHasDevHooks(root)) return false;
   const distIndex = path.join(root, "dist", "index.html");
   const distStat = fs.statSync(distIndex, { throwIfNoEntry: false });
-  if (!distStat?.isFile()) return false;
+  if (!distStat?.isFile() || !isFile(previewReceipt(root))) return false;
   const distMtime = distStat.mtimeMs;
   for (const name of ["index.html", "package.json", "tsconfig.json", "vite.config.ts", "vite.config.js", "vite.config.mts", "vite.config.mjs", ".env", ".env.local", ".env.development", ".env.production"]) {
     const stat = fs.statSync(path.join(root, name), { throwIfNoEntry: false });
@@ -682,7 +708,12 @@ export function isFreshDist(root: string): boolean {
       if (fs.existsSync(full) && !newestMtimeIn(full, distMtime)) return false;
     }
   }
-  return true;
+  try {
+    const inputs = pageInputs(root);
+    return inputs !== undefined && fs.readFileSync(previewReceipt(root), "utf8") === previewKey(root, inputs);
+  } catch {
+    return false;
+  }
 }
 
 function nodeBinPath(root: string): string {
@@ -887,12 +918,14 @@ export async function explore(
     return handleFresh(fresh, output);
   };
   const runRemembered = async (existingOrigin?: string): Promise<Reported<"explore">> => {
+    if (!launch || plan.url) return runFresh(existingOrigin);
     const explorer = installedPackages(bombadilExe, "@antithesishq/bombadil");
     if (plan.isTsLike) {
       const info = pageInputsInfo(root, mode, resolved, { script: plan.script, command: plan.command });
       if (info === undefined) return runFresh(existingOrigin);
       return withExploreTools(info.runsTools, () => remember(JSON.stringify([info.fingerprint, explorer, commandLabel, specFile, plan.url, plan.readyPath]), () => runFresh(existingOrigin), ([ok]) => ok && !signal?.aborted));
     }
+    await loadTarget(plan.owner.lang);
     const fingerprint = nonTsExploreInputs(root, plan, mode);
     if (fingerprint === undefined) return runFresh(existingOrigin);
     return withExploreTools(false, () => remember(JSON.stringify([fingerprint, explorer, commandLabel]), () => runFresh(existingOrigin), ([ok]) => ok && !signal?.aborted));

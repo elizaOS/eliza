@@ -3,8 +3,9 @@
 // small specs in vibestack/fixtures/, breaks one thing, and asserts which stage of `check` fails.
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
+import { tracingChannel } from "node:diagnostics_channel";
 import { EventEmitter, once } from "node:events";
 import fs from "node:fs";
 import { request as httpRequest } from "node:http";
@@ -18,13 +19,13 @@ import { gzipSync, zstdDecompressSync } from "node:zlib";
 import type { ESLint } from "eslint";
 import { Miniflare } from "miniflare";
 import { act, ANSWERS, violated } from "./action.ts";
-import { answeringCode, cacheCredentials, collectGarbage, entry, isActionEntry, recall, store, USE_TOUCH_MS, withFormalCache, type installedProgram as lookupTool } from "./cache.ts";
+import { answeringCode, cacheCredentials, collectGarbage, entry, isActionEntry, recall, remembered, store, USE_TOUCH_MS, withFormalCache, type installedProgram as lookupTool } from "./cache.ts";
 import { createBatchAuditor, LIB_FILE, isolatedCopies, parseProofFile, readVerdict, splice } from "./prove.ts";
 import { heading, isStd } from "./parse.ts";
 import { precomputeSimulations, prepareProofReceipts, prepareSimulationReceipts } from "./formal.ts";
 import { exec, run as tool, toolCpuSeconds } from "./run.ts";
 import { pendingSpecs, showPending, writeLedger } from "./review.ts";
-import { codeDirs, fileCitations, filesUnder, missingCitations, packageScripts, specCompanionPaths, testInputs, testReceipt, watchStamp, writeWhole } from "./util.ts";
+import { allDone, codeDirs, fileCitations, filesUnder, missingCitations, packageScripts, specCompanionPaths, testInputs, testReceipt, watchStamp, writeWhole } from "./util.ts";
 import { profile } from "./testing/profile.ts";
 import { generateTests } from "./testing/generate.ts";
 import { depsInstaller, installChromium } from "./chromium.ts";
@@ -2504,6 +2505,21 @@ it.effect("a till", effect () => {
     callHook(tokenPlugin.hotUpdate, { file: tokensFile, modules: [], server });
     assert.ok(sent.some((m) => (m as { type?: string; event?: string; data?: { css?: string } }).event === "vibestack:tokens" && (m as { data?: { css?: string } }).data?.css === ""), JSON.stringify(sent));
     assert.ok(fs.readFileSync(generatedThemeFile, "utf8").includes("--color-brand"), "structural edit must regenerate theme.css");
+    const latestColor = "oklch(0.48 0.2 70)";
+    parsed.color.light.primary = latestColor;
+    fs.writeFileSync(tokensFile, JSON.stringify(parsed, null, 2));
+    callHook(tokenPlugin.hotUpdate, { file: tokensFile, modules: [], server });
+    await until(() => read("generated/tokens.css", root).includes(latestColor), () => "second tokens.css write did not finish");
+    for (const file of [generatedThemeFile, generatedTokensFile]) {
+      const update = () => callHook(tokenPlugin.hotUpdate, { file, modules: [virtualMod], server });
+      assert.deepEqual(update(), [], `late echo from ${path.basename(file)}`);
+      assert.deepEqual(update(), [], "each environment sees the same echo");
+      const saved = fs.readFileSync(file, "utf8");
+      fs.writeFileSync(file, saved + "\n");
+      assert.equal(update(), undefined, "external change reaches the module graph");
+      fs.writeFileSync(file, saved);
+      assert.equal(update(), undefined, "restoring externally changed CSS also reaches the module graph");
+    }
     callHook(tokenPlugin.closeWatcher);
 
     let hotCalls = 0;
@@ -2565,6 +2581,34 @@ function eachCheckB() {
     fs.writeFileSync(path.join(root, "driver.mjs"), 'import fs from "node:fs"; import readline from "node:readline"; let n=0; for await (const line of readline.createInterface({input:process.stdin})) { const request=JSON.parse(line), {offset,limit}=JSON.parse(fs.readFileSync("driver.json","utf8")); if (!request.event) n=0; else if (n<limit) n++; console.log(JSON.stringify({state:n+offset})); }');
     fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({type:"module",scripts:{"driver:counter":`${JSON.stringify(process.execPath)} driver.mjs`}}));
     const machines = new Map([["counter", { domain, model, found }]]);
+    const counters = new Map(["first", "second", "third"].map((name) => [name, { domain, model: { ...model, name }, found }]));
+    const scripts = Object.fromEntries([...counters.keys()].map((name) => [`driver:${name}`, `${JSON.stringify(process.execPath)} scheduled-counter.mjs`]));
+    const owners = Array.from({ length: 2 }, () => scratch({
+      "package.json": JSON.stringify({ type: "module", scripts }),
+      "scheduled-counter.mjs": read("driver.mjs", root),
+      "driver.json": read("driver.json", root),
+    }));
+    const spawns = tracingChannel<{ process: ChildProcess }>("child_process.spawn");
+    let active = 0, peak = 0, launches = 0;
+    const watch = { start({ process: child }: { process: ChildProcess }) {
+      if (!child.spawnargs.some((arg) => arg.includes("scheduled-counter.mjs"))) return;
+      launches++;
+      peak = Math.max(peak, ++active);
+      child.once("close", () => { active--; });
+    } };
+    spawns.subscribe(watch);
+    try {
+      for (const pass of ["cold", "warm"]) {
+        const rows = (await allDone(owners.map((owner) => checkTraces(owner, counters, packageScripts(owner),
+          (key, run, keep) => remembered({ root: owner, fresh: false, used: new Set() }, entry(owner, "traces", ".", { inputs: key }), run, keep), new Map())))).flat();
+        assert.deepEqual(rows.map(([ok]) => ok), Array(6).fill(true), JSON.stringify(rows));
+        assert.equal(active, 0, pass);
+        assert.equal(launches, 6, pass);
+      }
+      assert.ok(peak <= Math.min(4, os.availableParallelism()), `${peak} external drivers ran together across two owners`);
+    } finally {
+      spawns.unsubscribe(watch);
+    }
     if (process.platform !== "win32") {
       const driver = `let state = 0;
 export const options = { keys: ["counter"], walks: 1, steps: 1 };

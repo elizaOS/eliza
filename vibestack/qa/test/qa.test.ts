@@ -906,7 +906,9 @@ describe("qa CLI commands", () => {
     writeFile(root, "src/export.ts", "// " + missing + "\nexport const report = () => 'report';\n");
     const explicit = await invoke(["run", "--story", "spec/index.md", "--changed", "--json"], root);
     expect(explicit.code).toBe(1);
-    expect(JSON.parse(explicit.stdout)).toMatchObject({ error: expect.stringContaining(missing), ranTestFiles: [], recorded: [] });
+    const chosen = JSON.parse(explicit.stdout);
+    expect(chosen).toMatchObject({ ok: false, error: expect.stringContaining(missing), ranTestFiles: ["test/create.test.ts", "test/delete.test.ts"] });
+    expect(chosen.recorded.map((receipt: { storyId: string }) => receipt.storyId)).not.toContain(missing);
     const args = ["run", "--changed", "--branch", "preview", "--summary", "--json"];
     const mixed = await invoke(args, root);
     expect(mixed.code).toBe(1);
