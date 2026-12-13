@@ -144,6 +144,7 @@ effect function requestHeaders(route: DeviceRoute, request: CloudRequest): Recor
   for (const [name, value] of Object.entries(request.headers ?? {})) {
     const normalized = name.toLowerCase()
     if (normalized === "authorization" || !admitsHeader(route, name)) throw invalidRequest("The cloud route does not admit a request header")
+    if (Object.hasOwn(headers, normalized) || value.trim() === "" || /[\u0000-\u001f\u007f]/.test(value)) throw invalidRequest("The cloud request header value is not usable")
     headers[normalized] = value
   }
   return headers

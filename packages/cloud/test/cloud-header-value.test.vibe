@@ -1,0 +1,13 @@
+// spec/cloud/client.md, "Story: Use the cloud from the device as configured"
+import { assert, it } from "@effect/vitest"
+import { createCloudClient } from "../src/client/client.vibe"
+
+it.effect("a blank or control-bearing header value is refused before sending (spec/cloud/client.md, 'Story: Use the cloud from the device as configured')", () =>
+  effect {
+    let calls = 0
+    const client = createCloudClient({ baseUrl: "https://api.example.com", credential: () => undefined, fetch: (async () => { calls += 1; return new Response("data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } }) }) as never })
+    const drain = async (key: string) => { const chunks = await client.chatCompletionStream({ model: "test-chat", messages: [{ role: "user", content: "Hello" }] }, { idempotencyKey: key }); for await (const _chunk of chunks) {} }
+    const outcome = try promise(() => drain(" ").then(() => "sent", () => "refused"))
+    const control = try promise(() => drain("a\nb").then(() => "sent", () => "refused"))
+    assert.deepStrictEqual([outcome, control, calls], ["refused", "refused", 0])
+  })
