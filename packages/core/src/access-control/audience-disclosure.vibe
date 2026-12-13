@@ -57,14 +57,16 @@ function audienceMembers(
   audience: TrustedDeliveryAudience,
 ): readonly UUID[] | null {
   if (!audience || typeof audience !== "object") return null
-  const { participantEntityIds, agentEntityId } = audience
+  const { participantEntityIds } = audience
+  const agentEntityId = typeof audience.agentEntityId === "string" ? audience.agentEntityId.trim() : ""
   if (!Array.isArray(participantEntityIds)) return null
-  if (typeof agentEntityId !== "string" || agentEntityId.length === 0) {
+  if (agentEntityId.length === 0) {
     return null
   }
   const members = new Set<UUID>()
-  for (const id of participantEntityIds) {
-    if (typeof id !== "string" || id.length === 0) return null
+  for (const rawId of participantEntityIds) {
+    if (typeof rawId !== "string" || rawId.trim().length === 0) return null
+    const id = rawId.trim() as UUID
     if (id === agentEntityId) continue
     members.add(id)
   }

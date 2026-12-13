@@ -1,0 +1,10 @@
+// spec/core/authorization.md, "Story: Read only the authorized records"
+import { assert, it } from "@effect/vitest"
+import { resolveAudienceAdmission } from "../src/access-control/audience-disclosure.vibe"
+
+it.effect("a padded audience member id is admitted under its trimmed id (spec/core/authorization.md, 'Story: Read only the authorized records')", () =>
+  effect {
+    const admission = resolveAudienceAdmission({ scope: "global" } as never, { participantEntityIds: [" user-1 ", "agent-1"], agentEntityId: "agent-1" } as never, () => "full")
+    assert.strictEqual(admission.level, "full")
+    assert.deepStrictEqual([...admission.perEntity.keys()], ["user-1"])
+  })
