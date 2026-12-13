@@ -5,5 +5,7 @@ import { webSearchSourceUrls } from "../src/edge.vibe"
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.deepStrictEqual(webSearchSourceUrls("see **https://example.com/a** and https://example.com/b: next"), ["https://example.com/a", "https://example.com/b"])
+    assert.deepStrictEqual(webSearchSourceUrls("See https://example.com/docs/guide?tag=release_ for the release notes."), ["https://example.com/docs/guide?tag=release_"])
+    assert.deepStrictEqual(webSearchSourceUrls("see _https://example.com/c_ now"), ["https://example.com/c"])
   })
 })
