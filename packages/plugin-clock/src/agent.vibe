@@ -39,7 +39,22 @@ const refused = (text: string): Refused => ({ refused: text })
 const changed = <R>(text: string, data: Data, resourceId: number, receipt: R) => ({ text, data, filed: [receipt] as const, resourceId: String(resourceId) })
 
 const givenInt = (value: MaybeInt) => (value.tag === "SomeInt" ? value.given : undefined)
-const givenText = (value: MaybeText) => (value.tag === "SomeText" && value.given.trim() !== "" ? value.given.trim() : undefined)
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name no label: trim() alone let a
+// label made only of them count as a named target or alarm label
+// instead of reading as unset like an empty one. Only an all-blank
+// value reads as unset; a visible value is returned unmutated apart
+// from trimming the ends.
+function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+export const givenText = (value: MaybeText) => (value.tag === "SomeText" ? visibleText(value.given) : undefined)
 const givenFlag = (value: MaybeFlag) => (value.tag === "SomeFlag" ? value.given : undefined)
 
 const pad = (value: number) => String(value).padStart(2, "0")
@@ -68,9 +83,11 @@ function daysMaskOf(named: readonly string[]): { readonly mask: number } | { rea
 const unknownDays = (unknown: readonly string[]) =>
   refused(`Not a day of the week: ${unknown.join(", ")}. Name each repeat day, sunday to saturday, or leave days out for an alarm that rings once.`)
 
-function labelOf(label: MaybeText, fallback: string): string | undefined {
+export function labelOf(label: MaybeText, fallback: string): string | undefined {
   if (label.tag === "NoText") return fallback
-  return Option.isSome(Schema.decodeUnknownOption(ClockLabel)(label.given.trim())) ? label.given.trim() : undefined
+  const visible = visibleText(label.given)
+  if (visible === undefined) return fallback
+  return Option.isSome(Schema.decodeUnknownOption(ClockLabel)(visible)) ? visible : undefined
 }
 
 const alarmLine = (alarm: Alarm) => `${hourMinute(alarm.hour, alarm.minute)}${alarm.label ? ` "${alarm.label}"` : ""} ${alarm.enabled ? alarm.phase.toLowerCase() : "off"}${alarm.missed ? ", missed" : ""} [${alarm.id}]`

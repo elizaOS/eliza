@@ -1,0 +1,13 @@
+// spec/clock/alarms.md, "Story: Manage my alarms"
+import { assert, it } from "@effect/vitest"
+import { givenText, labelOf } from "../src/agent.vibe"
+
+it.effect('a blank-rendering clock label reads as unset (spec/clock/alarms.md, "Story: Manage my alarms")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(givenText({ tag: "SomeText", given: "\u200b" }), undefined)
+    assert.strictEqual(givenText({ tag: "SomeText", given: " Wake " }), "Wake")
+    assert.strictEqual(labelOf({ tag: "SomeText", given: "\u1160" }, "Alarm"), "Alarm")
+    assert.strictEqual(labelOf({ tag: "SomeText", given: " Wake " }, "Alarm"), "Wake")
+  })
+})
+
