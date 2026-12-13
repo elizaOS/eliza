@@ -219,9 +219,10 @@ export function deletionNoticeOf(entry: DeferredDeletionEntry): DeletionNoticeVi
   const notice = noticeOf(entry)
   if (notice === "NoticeHidden") return null
   const kind = recordKindOf(entry.kind)
+  const title = entry.title?.trim() ?? ""
   return {
     key: `${kind}:${entry.id}`,
-    title: entry.title ?? `Selected ${NOUNS[kind]}`,
+    title: title === "" ? `Selected ${NOUNS[kind]}` : title,
     notice,
     message: messageOf(notice),
     canUndo: offersUndo(notice),
@@ -234,7 +235,7 @@ export function pendingDeletionNotices(entries: readonly DeferredDeletionEntry[]
 }
 
 export function deletionNoticeSignature(entries: readonly DeferredDeletionEntry[]): string {
-  return entries.map((entry) => [recordKindOf(entry.kind), entry.id, entry.phase].join(",")).join("|")
+  return entries.map((entry) => [recordKindOf(entry.kind), entry.id, entry.phase, entry.window, entry.hold, entry.expiresAt ?? "", entry.title?.trim() ?? ""].join(",")).join("|")
 }
 
 export function deletionReviewRefusal(status: string): string | undefined {
