@@ -1,0 +1,13 @@
+// spec/agent/approvals.md, "Story: Resolve what I reviewed, only on the screen"
+import { assert, it } from "@effect/vitest"
+import { approvalQueue } from "../src/approvals/queue.vibe"
+
+it.effect("a padded calendar action is still a calendar change (spec/agent/approvals.md, 'Story: Resolve what I reviewed, only on the screen')", () =>
+  effect {
+    const kept = new Map<string, unknown>()
+    const queue = approvalQueue({ getCache: async (key: string) => kept.get(key), setCache: async (key: string, value: unknown) => { kept.set(key, value); return true }, executor: () => undefined, logger: { error: () => undefined }, now: Effect.sync(() => Date.parse("2026-12-12T00:00:00.000Z")) } as never)
+    const record = try queue.request({ id: "a1", subjectUserId: "owner-1", requestedBy: "calendar", action: " Schedule_Event ", payload: {}, reason: "proposed", expiresAt: "2099-01-01T00:00:00.000Z" })
+    assert.strictEqual(record.action, " Schedule_Event ")
+    const listed = try queue.list({ phase: "Pending", limit: 10 } as never)
+    assert.strictEqual(listed.length, 1)
+  })

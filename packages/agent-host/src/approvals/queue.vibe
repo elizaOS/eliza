@@ -150,7 +150,7 @@ function recordOf(details: Details, phase: Phase): ApprovalRecord {
 }
 
 function kindOfAction(action: string): ApprovalKind {
-  return calendarActions.has(action) ? "CalendarChange" : "OtherChange"
+  return calendarActions.has(action.trim().toLowerCase()) ? "CalendarChange" : "OtherChange"
 }
 
 function isExecutor(value: unknown): value is CalendarApprovalExecutor {
