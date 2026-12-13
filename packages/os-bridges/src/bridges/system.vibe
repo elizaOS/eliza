@@ -155,7 +155,7 @@ schema PageOpened { status: "opened"; page: string; specific: boolean }
 schema Shade { status: "opened" | "standalone" | "permission-missing" | "unsupported" | "not-in-front" }
 schema Volume { stream: "music" | "ring" | "alarm" | "notification" | "system" | "voiceCall"; current: number; max: number }
 schema DeviceSettings { brightness: number; brightnessMode: "manual" | "automatic" | "unknown"; canWriteSettings: boolean; volumes: Volume[] }
-schema Flashlight { available: boolean; enabled: boolean }
+const Flashlight = Schema.Struct({ available: Schema.Boolean, enabled: Schema.Boolean }).check(Schema.makeFilter((light) => light.available || !light.enabled))
 schema Status { packageName: string; roles: Schema.Unknown[] }
 const RoleRow = Schema.Struct({ role: Schema.Literals(["home", "dialer", "sms", "assistant"]), androidRole: Schema.optionalKey(Schema.Unknown), held: Schema.Boolean, available: Schema.Boolean, holders: Schema.optionalKey(Schema.Unknown) })
 schema BuildInfo { launcher: boolean; version: string }

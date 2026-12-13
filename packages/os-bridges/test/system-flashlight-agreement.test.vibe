@@ -1,0 +1,13 @@
+// spec/os/android/system.md, "A fact is reported only as Android answered it, and unknown is never off"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { systemClient } from "../src/bridges/system.vibe"
+
+it.effect("an unavailable flashlight cannot report itself enabled (spec/os/android/system.md, 'A fact is reported only as Android answered it, and unknown is never off')", () =>
+  effect {
+    const clientOf = (reply: unknown) => systemClient({ setFlashlight: async () => reply } as never)
+    const ok = try promise(() => clientOf({ available: true, enabled: true }).setFlashlight({ enabled: true } as never))
+    assert.strictEqual(ok.enabled, true)
+    const impossible = try flip(tryPromise(() => clientOf({ available: false, enabled: true }).setFlashlight({ enabled: true } as never)))
+    assert.strictEqual(impossible.cause instanceof MalformedReply, true)
+  })
