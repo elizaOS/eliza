@@ -1,0 +1,24 @@
+module node {
+  /** @throws {never} */
+  export function jsonResponse(body: object, status: number): Response {
+    return Response.json(body, { status })
+  }
+}
+import { jsonResponse } from node
+// spec/wallet/custody.md, "Story: Hold my own keys on my device"
+import { assert, it } from "@effect/vitest"
+import { HttpClient, HttpClientResponse } from "effect/http"
+import { createWalletClient, walletPaths } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  const seen: string[] = []
+  const fakeHttp = HttpClient.make((req) => effect {
+    seen.push(`${req.method} ${req.url} ${req.headers["authorization"] ?? ""}`)
+    return HttpClientResponse.fromWeb(req, jsonResponse({ custody: "ready", canHold: true, accounts: [] }, 200))
+  })
+  provide Layer.succeed(HttpClient.HttpClient, fakeHttp) {
+    const client = createWalletClient({ baseUrl: " https://agent.local/// ", token: " launch-token " })
+    try client.status()
+    try Effect.try(() => assert.deepStrictEqual(seen, [`GET https://agent.local${walletPaths.wallet} Bearer launch-token`]))
+  }
+})
