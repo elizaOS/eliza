@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { isoEpochDay } from "../src/dates.vibe"
+
+it.effect("an hour-only ISO offset reads like the same offset with minutes", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(isoEpochDay("2026-12-13T10:00:00+07"), isoEpochDay("2026-12-13T10:00:00+07:00"))
+    assert.strictEqual(isoEpochDay("2026-12-13T10:00:00-05"), isoEpochDay("2026-12-13T10:00:00-05:00"))
+    assert.strictEqual(isoEpochDay("2026-12-13T25:00:00+07"), -2)
+  })
+})
