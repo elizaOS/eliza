@@ -7,4 +7,6 @@ it.effect("an access listed directly and on its step is one access (spec/core/pr
     const access = { providerName: "memory", purpose: "recall" }
     const text = trajectoryToPlaintext({ id: "t1", status: "done", providerAccesses: [access], steps: [{ providerAccesses: [access] }] } as never)
     assert.strictEqual(text.includes("provider accesses: 1"), true)
+    const twin = trajectoryToPlaintext({ id: "t1", status: "done", providerAccesses: [{ providerName: "memory", purpose: "recall" }], steps: [{ providerAccesses: [{ purpose: "recall", providerName: "memory" }] }] } as never)
+    assert.strictEqual(twin.includes("provider accesses: 1"), true)
   })

@@ -781,13 +781,15 @@ function collectProviderAccesses(
   const direct = Array.isArray(input.providerAccesses)
     ? input.providerAccesses
     : []
-  const seen = new Set<TrajectoryProviderAccessRecord>()
+  const seen = new Set<string>()
+  const keyOf = (access: TrajectoryProviderAccessRecord) => JSON.stringify(access, Object.keys(access).sort())
   return [
     ...(direct as TrajectoryProviderAccessRecord[]),
     ...steps.flatMap((step) => step.providerAccesses ?? []),
   ].filter((access) => {
-    if (seen.has(access)) return false
-    seen.add(access)
+    const key = keyOf(access)
+    if (seen.has(key)) return false
+    seen.add(key)
     return true
   })
 }
