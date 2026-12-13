@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { isMapsSelectionHandle } from "../src/routing.vibe"
+
+it.effect("a selection handle named past padding is recognized", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(isMapsSelectionHandle(" maps_3b0f6a52-6a4e-4c1b-9d55-0d1f2e3a4b5c "), true)
+    assert.strictEqual(isMapsSelectionHandle("maps_3b0f6a52-6a4e-4c1b-9d55-0d1f2e3a4b5c"), true)
+    assert.strictEqual(isMapsSelectionHandle(" ferry-building "), false)
+    assert.strictEqual(isMapsSelectionHandle(undefined), false)
+  })
+})
