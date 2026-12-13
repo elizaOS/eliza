@@ -232,8 +232,8 @@ export async function readShellOutputArtifactPage(options: {
   if (raw === undefined) {
     return { ok: false, message: `shell output artifact stream missing: ${options.handle}` }
   }
-  const offset = Math.max(0, Math.floor(options.offset ?? 0))
-  const limit = Math.min(Math.max(1, Math.floor(options.limit ?? ARTIFACT_PAGE_DEFAULT_CHARS)), ARTIFACT_PAGE_MAX_CHARS)
+  const offset = Math.max(0, Math.floor(options.offset !== undefined && Number.isFinite(options.offset) ? options.offset : 0))
+  const limit = Math.min(Math.max(1, Math.floor(options.limit !== undefined && Number.isFinite(options.limit) ? options.limit : ARTIFACT_PAGE_DEFAULT_CHARS)), ARTIFACT_PAGE_MAX_CHARS)
   const specSize = Math.min(Math.max(1, raw.length), 10_000)
   const specOffset = Math.min(offset, specSize)
   if (canCreateArtifact(initialShellSession, specSize)) {
