@@ -6,7 +6,7 @@ export const remindersRoutePrefix = "/api/reminders"
 
 const named = (value: string, field: string): string => {
   const trimmed = value.trim()
-  if (trimmed === "") throw new Error(`A reminder write needs a non-blank ${field}.`)
+  if (trimmed === "" || [...trimmed].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) throw new Error(`A reminder write needs a one-line ${field}.`)
   return trimmed
 }
 const itemPath = (id: string, verb = "") => `${remindersRoutePrefix}/items/${encodeURIComponent(named(id, "id"))}${verb === "" ? "" : `/${verb}`}`

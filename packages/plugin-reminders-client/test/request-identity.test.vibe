@@ -5,10 +5,12 @@ import { reminderWriteRequest } from "../src/requests.vibe"
 it.effect("no reminder write goes out under a blank id or key", effect () => {
   const blankId = Effect.try(() => reminderWriteRequest({ kind: "completeItem", id: "  " }, "key-1")) catch () => "refused"
   const blankKey = Effect.try(() => reminderWriteRequest({ kind: "completeItem", id: "item-1" }, " ")) catch () => "refused"
+  const splitId = Effect.try(() => reminderWriteRequest({ kind: "completeItem", id: "a\nb" }, "key-1")) catch () => "refused"
   const built = reminderWriteRequest({ kind: "completeItem", id: " item-1 " }, " key-1 ")
   try Effect.try(() => {
     assert.strictEqual(blankId, "refused")
     assert.strictEqual(blankKey, "refused")
+    assert.strictEqual(splitId, "refused")
     assert.strictEqual(built.url, "/api/reminders/items/item-1/complete")
     assert.strictEqual(built.headers["idempotency-key"], "key-1")
   })
