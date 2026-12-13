@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { getRecentMessagesData } from "../src/recent-messages-state.vibe"
+
+it.effect("a recent message named twice or not a row is read once or not at all (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    const state = { data: { providers: { RECENT_MESSAGES: { data: { recentMessages: [{ id: "1" }, { id: "1" }, null, "x", { id: "2" }] } } } } } as never
+    assert.deepStrictEqual(getRecentMessagesData(state).map((message) => message.id), ["1", "2"])
+    assert.deepStrictEqual(getRecentMessagesData(undefined), [])
+  })

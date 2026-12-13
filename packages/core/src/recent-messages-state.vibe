@@ -16,5 +16,14 @@ export function getRecentMessagesData(
   state: RecentMessagesState | undefined,
 ): Memory[] {
   const messages = state?.data?.providers?.RECENT_MESSAGES?.data?.recentMessages
-  return Array.isArray(messages) ? (messages as Memory[]) : []
+  if (!Array.isArray(messages)) return []
+  const seen = new Set<string>()
+  return messages.filter((message): message is Memory => {
+    if (typeof message !== "object" || message === null || Array.isArray(message)) return false
+    const id = (message as Memory).id
+    if (typeof id !== "string" || id.trim() === "") return true
+    if (seen.has(id)) return false
+    seen.add(id)
+    return true
+  })
 }
