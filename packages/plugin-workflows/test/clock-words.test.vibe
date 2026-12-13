@@ -1,0 +1,11 @@
+// spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"
+import { assert, it } from "@effect/vitest"
+import { clockWords, instantWords } from "../src/when.vibe"
+
+it.effect("an unreadable instant is said in words instead of throwing", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(clockWords(Number.NaN, "Asia/Jakarta"), "an unreadable time")
+    assert.strictEqual(instantWords(Number.POSITIVE_INFINITY, "Asia/Jakarta"), "an unreadable time")
+    assert.strictEqual(clockWords(0, "UTC"), "12:00 AM")
+  })
+})
