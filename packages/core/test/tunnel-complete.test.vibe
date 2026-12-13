@@ -1,0 +1,12 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { getTunnelService, tunnelSlotIsFree } from "../src/tunnel-service.vibe"
+
+it.effect("a partial tunnel service is not handed out as a tunnel (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    const partial = { getService: () => ({ startTunnel: async () => undefined }) } as never
+    assert.isNull(getTunnelService(partial))
+    assert.isFalse(tunnelSlotIsFree(partial))
+    const whole = { startTunnel: async () => undefined, stopTunnel: async () => undefined, getUrl: () => null, isActive: () => false, getStatus: () => ({}) }
+    assert.strictEqual(getTunnelService({ getService: () => whole } as never), whole)
+  })
