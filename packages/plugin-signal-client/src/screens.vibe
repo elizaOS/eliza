@@ -52,7 +52,7 @@ const filterMap: Readonly<Record<Filter, SignalFilter>> = {
 export function signalFailureOf(failure: SignalAccountFailure): Failure {
   switch (failure._tag) {
     case "SignalAccountUnreachable": return "Offline"
-    case "SignalAccountRefused": return failure.code === "SIGNAL_SIGNED_OUT" ? "Revoked" : "Unreachable"
+    case "SignalAccountRefused": return failure.code.trim().toUpperCase() === "SIGNAL_SIGNED_OUT" ? "Revoked" : "Unreachable"
     case "SignalAccountInvalid": return "Unreachable"
   }
 }

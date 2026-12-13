@@ -1,0 +1,10 @@
+// spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"
+import { assert, it } from "@effect/vitest"
+import { signalFailureOf } from "../src/screens.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(signalFailureOf({ _tag: "SignalAccountRefused", code: " signal_signed_out " } as never), "Revoked")
+    assert.strictEqual(signalFailureOf({ _tag: "SignalAccountRefused", code: "SIGNAL_RATE_LIMITED" } as never), "Unreachable")
+  })
+})
