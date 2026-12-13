@@ -78,14 +78,30 @@ export class TrajectoryLimitExceeded extends Data.TaggedError("TrajectoryLimitEx
   }
 }
 
+function readableLimit(value: number | undefined, fallback: number, allowInfinity = false): number {
+  if (value === undefined || Number.isNaN(value) || value < 0) return fallback
+  if (!Number.isFinite(value)) return allowInfinity ? value : fallback
+  return Math.floor(value)
+}
+
 export function mergeChainingLoopConfig(
   config?: Partial<ChainingLoopConfig>,
 ): ChainingLoopConfig {
+  const defaults = DEFAULT_CHAINING_LOOP_CONFIG
   return {
-    ...DEFAULT_CHAINING_LOOP_CONFIG,
-    ...config,
+    maxToolCalls: readableLimit(config?.maxToolCalls, defaults.maxToolCalls, true),
+    maxRepeatedFailures: readableLimit(config?.maxRepeatedFailures, defaults.maxRepeatedFailures),
+    maxRequiredToolMisses: readableLimit(config?.maxRequiredToolMisses, defaults.maxRequiredToolMisses),
+    maxUnavailableToolCallRetries: readableLimit(config?.maxUnavailableToolCallRetries, defaults.maxUnavailableToolCallRetries),
+    maxTerminalOnlyContinuations: readableLimit(config?.maxTerminalOnlyContinuations, defaults.maxTerminalOnlyContinuations),
+    maxRepeatedToolCalls: readableLimit(config?.maxRepeatedToolCalls, defaults.maxRepeatedToolCalls),
+    maxMemorySearchRounds: readableLimit(config?.maxMemorySearchRounds, defaults.maxMemorySearchRounds, true),
+    contextWindowTokens: readableLimit(config?.contextWindowTokens, defaults.contextWindowTokens) || defaults.contextWindowTokens,
+    contextWindowModelName: config?.contextWindowModelName,
+    compactionReserveTokens: readableLimit(config?.compactionReserveTokens, defaults.compactionReserveTokens),
     compactionReserveTokensExplicit: config?.compactionReserveTokens !== undefined
       || config?.compactionReserveTokensExplicit === true,
+    maxTrajectoryPromptTokens: readableLimit(config?.maxTrajectoryPromptTokens, defaults.maxTrajectoryPromptTokens),
   }
 }
 
@@ -94,7 +110,7 @@ effect function assertTrajectoryLimit(params: {
   max: number
   observed: number
 }): void!TrajectoryLimitExceeded {
-  if (params.observed > params.max) {
+  if (Number.isNaN(params.observed) || Number.isNaN(params.max) || params.observed > params.max) {
     throw new TrajectoryLimitExceeded(params)
   }
 }

@@ -1,0 +1,13 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { assertTrajectoryLimitOrThrow, mergeChainingLoopConfig } from "../src/runtime/limits.vibe"
+
+it.effect("unreadable chaining limits fall back to defaults (spec/core/execution.md, 'Story: Settle an action before publishing its callback')", () =>
+  effect {
+    const merged = mergeChainingLoopConfig({ maxToolCalls: undefined, maxRepeatedFailures: Number.NaN, maxRequiredToolMisses: -2, contextWindowTokens: 0 })
+    assert.strictEqual(merged.maxToolCalls, Number.POSITIVE_INFINITY)
+    assert.strictEqual(merged.maxRepeatedFailures, 2)
+    assert.strictEqual(merged.maxRequiredToolMisses, 3)
+    assert.strictEqual(merged.contextWindowTokens, 1000000)
+    assert.throws(() => assertTrajectoryLimitOrThrow({ kind: "tool_calls", max: 2, observed: Number.NaN }))
+  })
