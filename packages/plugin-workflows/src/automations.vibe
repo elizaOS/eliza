@@ -106,7 +106,14 @@ export function namedAutomations(rows: readonly AutomationRow[], reference: stri
   if (exact.length > 0) return exact
   const bare = withoutFiller(given)
   const full = rows.filter((row) => withoutFiller(spokenName(row.name)) === bare)
-  return full.length > 0 || whole ? full : rows.filter((row) => ` ${spokenName(row.name)} `.includes(` ${bare} `))
+  if (full.length > 0 || whole) return full
+  const singular = (value: string) => value.replace(/(\p{L}{3,})e?s$/u, "$1")
+  return rows.filter((row) => {
+    const name = spokenName(row.name)
+    return ` ${name} `.includes(` ${bare} `) ||
+      (singular(bare) !== bare && ` ${name} `.includes(` ${singular(bare)} `)) ||
+      (singular(name) !== name && ` ${singular(name)} `.includes(` ${bare} `))
+  })
 }
 
 effect function startPrompt(runtime: IAgentRuntime, row: AutomationRow): AutomationRun!! {

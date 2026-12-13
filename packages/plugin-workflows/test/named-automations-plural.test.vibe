@@ -1,0 +1,11 @@
+// spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"
+import { assert, it } from "@effect/vitest"
+import { namedAutomations } from "../src/automations.vibe"
+
+it.effect("an automation named in the plural matches its singular name", effect () => {
+  const rows = [{ name: "report" }, { name: "weekly reports" }, { name: "reporter" }] as never
+  try Effect.try(() => {
+    assert.deepStrictEqual(namedAutomations(rows, "reports").map((row) => row.name), ["report", "weekly reports"])
+    assert.deepStrictEqual(namedAutomations(rows, "report").map((row) => row.name), ["report"])
+  })
+})
