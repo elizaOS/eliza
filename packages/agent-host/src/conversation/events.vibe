@@ -56,6 +56,11 @@ module node {
     readonly takeStep: () => FeedStep | undefined
   }
 
+  export function eventReportProblem(code: string, cause: string): string | undefined {
+    if (!/^[A-Za-z0-9._:-]{1,128}$/.test(code)) return "the report names no error code"
+    return cause.length > 2000 || /[\u0000-\u0008\u000b-\u001f\u007f]/.test(cause) ? "the report cause does not read whole" : undefined
+  }
+
   export function createEventHub(): AgentEventHub {
     const holder = Effect.runSync(Effect.provide(Machine, machine()))
     const read = () => Effect.runSync(holder.get())
@@ -217,6 +222,7 @@ module node {
     }
 
     function report(code: string, cause: string, quiet: boolean, store: (kind: ReturnType<typeof noticeName>) => Promise<void>): Promise<void> {
+      if (eventReportProblem(code, cause) !== undefined) return Promise.resolve()
       const now = Date.now()
       expireDue(code, now)
       const reported = apply({ type: "reportError", code, cause, quiet })
@@ -267,4 +273,4 @@ module node {
   }
 }
 
-export { createEventHub, publishEventServiceKey, publishEventServiceType, type PublishEventService } from node
+export { createEventHub, eventReportProblem, publishEventServiceKey, publishEventServiceType, type PublishEventService } from node
