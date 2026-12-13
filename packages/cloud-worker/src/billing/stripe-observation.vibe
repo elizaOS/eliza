@@ -20,6 +20,11 @@ export function stripeClient(secret: string, apiUrl?: string) {
   return new Stripe(secret, { httpClient: client, maxNetworkRetries: 1, timeout: 6000 })
 }
 
+export function paidPeriodProblem(start: number, end: number): string | undefined {
+  return Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 0 && end > start
+    ? undefined : "the paid period does not run forward"
+}
+
 function resourceId(value: string | { id: string } | null | undefined) {
   return typeof value === "string" ? value : value?.id
 }
@@ -32,7 +37,8 @@ async function paidWindow(stripe: Stripe, priceId: string, customer: string, inv
       (invoice.billing_reason !== "subscription_create" && invoice.billing_reason !== "subscription_cycle")) return undefined
   const line = invoice.lines.data.find((line) => resourceId(line.pricing?.price_details?.price) === priceId &&
     line.parent?.subscription_item_details?.subscription_item === item.id && !line.parent.subscription_item_details.proration && line.quantity === 1)
-  if (!line || line.period.end !== item.current_period_end || line.period.start !== item.current_period_start) return undefined
+  if (!line || line.period.end !== item.current_period_end || line.period.start !== item.current_period_start ||
+      paidPeriodProblem(line.period.start, line.period.end) !== undefined) return undefined
   let condition: Payment["condition"] = "paid"
   let received = 0
   const charges = new Set<string>()

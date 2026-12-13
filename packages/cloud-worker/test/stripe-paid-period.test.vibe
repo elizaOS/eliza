@@ -1,0 +1,11 @@
+// spec/cloud/billing/subscriptions.md, "Story: Keep my plan as the provider says it is"
+import { assert, it } from "@effect/vitest"
+import { paidPeriodProblem } from "../src/billing/stripe-observation.vibe"
+
+it("an inverted, empty or fractional paid period is refused and a forward period stands (spec/cloud/billing/subscriptions.md, 'Story: Keep my plan as the provider says it is')", () => {
+    assert.strictEqual(paidPeriodProblem(1000, 2000), undefined)
+    assert.isTrue(paidPeriodProblem(2000, 1000) !== undefined)
+    assert.isTrue(paidPeriodProblem(1000, 1000) !== undefined)
+    assert.isTrue(paidPeriodProblem(1000.5, 2000) !== undefined)
+    assert.isTrue(paidPeriodProblem(-1, 2000) !== undefined)
+})
