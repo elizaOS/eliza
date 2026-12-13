@@ -1,0 +1,9 @@
+// spec/cloud/operator.md, "Story: Operate the deployment without reading secrets"
+import { assert, it } from "@effect/vitest"
+import { seedDuplicateProblem } from "../src/operator/admin.vibe"
+
+it("a seed naming one section twice is refused and each section once is applied (spec/cloud/operator.md, 'Story: Operate the deployment without reading secrets')", () => {
+    assert.strictEqual(seedDuplicateProblem("{\"clients\": [], \"prices\": []}"), undefined)
+    assert.strictEqual(seedDuplicateProblem("{\"clients\": [{\"clients\": 1}]}"), undefined)
+    assert.isTrue(seedDuplicateProblem("{\"clients\": [1], \"clients\": [2]}") !== undefined)
+})

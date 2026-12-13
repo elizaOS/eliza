@@ -223,10 +223,53 @@ export effect function migrateDeployment(file: string, environment: CloudEnviron
   }
 }
 
+export function seedDuplicateProblem(text: string): string | undefined {
+  let index = 0
+  const skipSpace = () => { while (index < text.length && /\s/.test(text[index]!)) index += 1 }
+  const readString = (): string | undefined => {
+    if (text[index] !== '"') return undefined
+    const start = index
+    index += 1
+    while (index < text.length) {
+      if (text[index] === "\\") index += 2
+      else if (text[index] === '"') { index += 1; try { return JSON.parse(text.slice(start, index)) as string } catch { return undefined } }
+      else index += 1
+    }
+    return undefined
+  }
+  skipSpace()
+  if (text[index] !== "{") return undefined
+  index += 1
+  const seen = new Set<string>()
+  skipSpace()
+  if (text[index] === "}") return undefined
+  while (index < text.length) {
+    skipSpace()
+    const key = readString()
+    if (key === undefined) return undefined
+    if (seen.has(key)) return "the seed names one section twice"
+    seen.add(key)
+    skipSpace()
+    if (text[index] !== ":") return undefined
+    index += 1
+    let depth = 0
+    while (index < text.length) {
+      const char = text[index]!
+      if (char === '"') { if (readString() === undefined) return undefined; continue }
+      if (char === "{" || char === "[") depth += 1
+      if (char === "}" || char === "]") { if (depth === 0) return undefined; depth -= 1 }
+      if (char === "," && depth === 0) { index += 1; break }
+      index += 1
+    }
+  }
+  return undefined
+}
+
 export effect function applySeed(file: string) {
   if ((try Deployment).environment !== "staging") throw new SeedInvalid({ problem: "a seed is applied only in staging" })
   const fs = try FileSystem.FileSystem
   const text = fs.readFileString(file) catch effect () => { throw new SeedInvalid({ problem: `cannot read ${file}` }) }
+  if (seedDuplicateProblem(text) !== undefined) throw new SeedInvalid({ problem: "the seed names one section twice" })
   const parsed = try Effect.try({ try: () => JSON.parse(text) as unknown, catch: () => new SeedInvalid({ problem: `${file} is not JSON` }) })
   const sections = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Unknown))(parsed) catch effect () => { throw new SeedInvalid({ problem: `${file} is not an object of seed sections` }) }
   const table = seedTable()
