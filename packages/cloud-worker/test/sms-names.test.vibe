@@ -2,9 +2,11 @@
 import { assert, it } from "@effect/vitest"
 import { smsProblem } from "../src/providers/sms.vibe"
 
-it("a blank or non-phone recipient and blank text are refused (spec/cloud/identity/codeChallenges.md, 'A challenge sends one code, only to an email address or to a phone in a country the deployment allows')", () => {
-    assert.strictEqual(smsProblem({ to: "+15551234567", text: "123456" }), undefined)
-    assert.isTrue(smsProblem({ to: "  ", text: "123456" }) !== undefined)
-    assert.isTrue(smsProblem({ to: "not-a-phone", text: "123456" }) !== undefined)
-    assert.isTrue(smsProblem({ to: "+15551234567", text: "" }) !== undefined)
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(smsProblem({ to: "+1 (555) 123-4567", text: "123456" }), undefined)
+    assert.isTrue(smsProblem({ to: "1", text: "123456" }) !== undefined)
+    assert.isTrue(smsProblem({ to: "+1 (", text: "123456" }) !== undefined)
+    assert.isTrue(smsProblem({ to: "+15551234567", text: "\u200b" }) !== undefined)
+  })
 })

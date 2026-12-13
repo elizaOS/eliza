@@ -10,8 +10,12 @@ export interface Sms {
 }
 
 export function smsProblem(sms: Sms): string | undefined {
-  if (!/^\+?[0-9][0-9 ()-]*$/.test(sms.to.trim())) return "sms names no phone number"
-  if (!/\S/.test(sms.text)) return "sms carries no text"
+  const to = sms.to.trim()
+  const digits = to.replace(/\D/g, "")
+  const opens = to.split("(").length - 1
+  const closes = to.split(")").length - 1
+  if (!/^\+?[0-9][0-9 ()-]*$/.test(to) || digits.length < 7 || digits.length > 15 || opens !== closes) return "sms names no phone number"
+  if (sms.text.replace(/[\s\p{Default_Ignorable_Code_Point}\p{Cc}]/gu, "") === "") return "sms carries no text"
   return undefined
 }
 
