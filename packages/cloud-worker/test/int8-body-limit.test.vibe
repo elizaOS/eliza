@@ -1,0 +1,14 @@
+// spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"
+import { assert, it } from "@effect/vitest"
+import { limitedBody, safeIntegerTypes } from "../src/worker-platform.vibe"
+
+it("a hex or empty int8 and a NaN body limit are refused (spec/cloud/deployment.md, 'Story: Serve the deployment from a Worker')", async () => {
+    const parse = safeIntegerTypes.getTypeParser(20)
+    assert.strictEqual(parse("42"), 42)
+    assert.throws(() => parse("0x10"))
+    assert.throws(() => parse(""))
+    assert.throws(() => parse(" 42"))
+    let failed = false
+    try { await limitedBody({ body: null }, Number.NaN) } catch { failed = true }
+    assert.isTrue(failed)
+})
