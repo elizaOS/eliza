@@ -36,7 +36,12 @@ const EXT_BY_MIME: ReadonlyMap<string, string> = new Map([
 const MIME_BY_EXT: ReadonlyMap<string, string> = new Map([
   ...Array.from(EXT_BY_MIME.entries(), ([mime, ext]): [string, string] => [ext, mime]),
   [".jpeg", "image/jpeg"],
+  [".m4a", "audio/x-m4a"],
 ])
+
+export function mimeForExtension(extension: string | undefined): string | undefined {
+  return extension === undefined ? undefined : MIME_BY_EXT.get(extension.toLowerCase())
+}
 
 function normalizeHeaderMime(mime?: string | null): string | undefined {
   if (!mime) return undefined
@@ -84,7 +89,7 @@ export effect function detectMime(opts: {
   filePath?: string
 }) {
   const ext = getFileExtension(opts.filePath)
-  const extension = mimeCandidate(ext ? MIME_BY_EXT.get(ext) : undefined)
+  const extension = mimeCandidate(mimeForExtension(ext))
   const header = mimeCandidate(normalizeHeaderMime(opts.headerMime))
   const sniffed = try sniffMime(opts.buffer)
   return chooseMime(mimeCandidate(sniffed), extension, header) || undefined

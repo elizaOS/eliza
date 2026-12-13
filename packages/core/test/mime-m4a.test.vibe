@@ -1,0 +1,9 @@
+// spec/core/media.md, "Specific sniffed types win and generic containers defer to a known extension"
+import { assert, it } from "@effect/vitest"
+import { extensionForMime, mimeForExtension } from "../src/media/mime.vibe"
+
+it("an m4a extension names its own mime type and round-trips (spec/core/media.md, 'Specific sniffed types win and generic containers defer to a known extension')", () => {
+    assert.strictEqual(mimeForExtension(".m4a"), "audio/x-m4a")
+    assert.strictEqual(extensionForMime("audio/x-m4a"), ".m4a")
+    assert.strictEqual(mimeForExtension(".mp4"), "video/mp4")
+})
