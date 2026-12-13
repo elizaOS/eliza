@@ -90,11 +90,15 @@ module node {
     program: Schema.optionalKey(Schema.Literal("communications-recap-v1")),
   })
   const Run = Schema.Struct({
-    startedAt: Schema.Number, finishedAt: Schema.Number,
+    startedAt: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), finishedAt: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
     status: Schemas.RunStatus,
     source: Schemas.RunSource,
-    error: Schema.optionalKey(Text), missedOccurrenceAt: Schema.optionalKey(Schema.Number),
-  })
+    error: Schema.optionalKey(Schema.String.check(Schema.makeFilter((value: string) => value.trim() !== ""))),
+    missedOccurrenceAt: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  }).check(Schema.makeFilter((run) =>
+    run.finishedAt >= run.startedAt
+    && (run.status === "RunSkipped") === (run.missedOccurrenceAt !== undefined)
+    && (run.missedOccurrenceAt === undefined || run.missedOccurrenceAt <= run.startedAt)))
   const TaskDetails = Schema.Struct({
     kind: Text, promptInstructions: Text,
     trigger: Schema.Union([
@@ -106,6 +110,7 @@ module node {
     firedAt: Schema.optionalKey(Schema.Number), lastDecisionLog: Schema.optionalKey(Text),
   })
   const decodeDetails = Schema.decodeUnknownSync(Details)
+  export const StoredTriggerRun = Run
   const decodeRun = Schema.decodeUnknownSync(Run)
   const decodeTaskDetails = Schema.decodeUnknownSync(TaskDetails)
 
@@ -261,7 +266,7 @@ import {
   appendRun, enabledTriggers, insertTask, readTask, readTrigger, savedTriggers, taskByKey, tasks, triggerRuns, writeTask, writeTrigger,
   type NewScheduledTask, type ScheduledTaskDetails, type StoredTask, type StoredTrigger, type TriggerDetails, type TriggerRun,
 } from node
-export { triggerIn } from node
+export { triggerIn, StoredTriggerRun } from node
 export type {
   NewScheduledTask, ScheduledTaskDetails, StoredTask, StoredTaskTrigger, StoredTrigger, TriggerDetails, TriggerRun,
 } from node

@@ -1,0 +1,10 @@
+// spec/agent/schedule/triggers.md, "The run history keeps the last 100 records"
+import { assert, it } from "@effect/vitest"
+import { StoredTriggerRun } from "../src/schedule/store.vibe"
+
+it.effect("a stored run finishes after it starts and a skipped run names its missed occurrence (spec/agent/schedule/triggers.md, 'The run history keeps the last 100 records')", () =>
+  effect {
+    const decode = (value: unknown) => Schema.decodeUnknownOption(StoredTriggerRun)(value)._tag
+    const own = { startedAt: 10, finishedAt: 12, status: "RunSuccess", source: "Scheduled" }
+    assert.deepStrictEqual([decode(own), decode({ ...own, finishedAt: 9 }), decode({ ...own, status: "RunSkipped" }), decode({ ...own, missedOccurrenceAt: 5 }), decode({ ...own, startedAt: 1.5 })], ["Some", "None", "None", "None", "None"])
+  })
