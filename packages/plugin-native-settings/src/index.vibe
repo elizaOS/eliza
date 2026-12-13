@@ -11,8 +11,9 @@ export error DeviceSettingRefused { requestedLevel: number }
 
 export type ProtectedSettingsTarget = SystemSettingsPage | "write-settings" | "home"
 
-function observedLevel(reading: ControlReading, requestedLevel: number): boolean {
-  return reading.kind === "reported" && reading.level === requestedLevel
+function observedLevel(reading: ControlReading, requestedLevel: number, fractional = false): boolean {
+  if (reading.kind !== "reported" || !Number.isFinite(reading.level)) return false
+  return fractional ? Math.round(reading.level) === requestedLevel : reading.level === requestedLevel
 }
 
 effect function handoffSettingsTarget(target: ProtectedSettingsTarget, device: SystemClient): SettingsHandoff!Cause.UnknownError {
@@ -44,7 +45,7 @@ export effect function applyBrightness(requestedLevel: number, device: SystemCli
   const openedNativeSettings = changed.reading.kind === "not-allowed"
     ? (try tryPromise(() => device.openWriteSettings())).outcome === "Opened"
     : false
-  return settingsOutcome(limits, requestedLevel, observedLevel(changed.reading, requestedLevel), openedNativeSettings)
+  return settingsOutcome(limits, requestedLevel, observedLevel(changed.reading, requestedLevel, true), openedNativeSettings)
 }
 
 export effect function applyVolume(stream: SystemVolumeStream, requestedLevel: number, device: SystemClient = System) {

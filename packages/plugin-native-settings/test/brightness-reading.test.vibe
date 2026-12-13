@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { applyBrightness } from "../src/index.vibe"
+
+it.effect("a fractional brightness reading rounding to the request confirms it", effect () => {
+  const device = (level: number) => ({
+    getDeviceSettings: async () => ({ canWriteSettings: true, volumes: [] }),
+    setScreenBrightness: async () => ({ reading: { kind: "reported", level } }),
+    openWriteSettings: async () => ({ outcome: "Opened" }),
+  })
+  const applied = try applyBrightness(128, device(127.5) as never)
+  const drifted = try applyBrightness(128, device(126.4) as never)
+  try Effect.try(() => {
+    assert.strictEqual(applied, "SettingApplied")
+    assert.strictEqual(drifted, "SettingUnconfirmed")
+  })
+})
