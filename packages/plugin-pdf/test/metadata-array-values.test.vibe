@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeMetadata } from "../src/index.vibe"
+
+it.effect("metadata listed as several values is read whole", effect () => {
+  const metadata = normalizeMetadata({ info: { Keywords: [" alpha ", "beta", "alpha", ""], Title: "Report" } })
+  const blank = normalizeMetadata({ info: { Keywords: ["", "  "] } })
+  try Effect.try(() => {
+    assert.strictEqual(metadata.keywords, "alpha, beta")
+    assert.strictEqual(metadata.title, "Report")
+    assert.isUndefined(blank.keywords)
+  })
+})
