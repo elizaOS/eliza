@@ -1,0 +1,11 @@
+// spec/core/plugins.md, "Story: Load and roll back a plugin"
+import { assert, it } from "@effect/vitest"
+import { isConnectorConfigured, isWechatConfigured } from "../src/connectors/connector-config.vibe"
+
+it.effect("a connector switched off in words is off, and its name reads past case (spec/core/plugins.md, 'Story: Load and roll back a plugin')", () =>
+  effect {
+    assert.isFalse(isConnectorConfigured("whatsapp", { enabled: "false", authDir: "/tmp/auth" }))
+    assert.isTrue(isConnectorConfigured("WhatsApp", { authDir: "/tmp/auth" }))
+    assert.isTrue(isConnectorConfigured("DiscordLocal", { clientId: "id", clientSecret: "secret" }))
+    assert.isFalse(isWechatConfigured({ accounts: { main: { enabled: "off", apiKey: "key" } } }))
+  })
