@@ -62,7 +62,7 @@ export effect function rankOwnerEntries(ownerId: string, entries: readonly RankE
     throw new BriefUnavailable({ reason: "ranker did not return item identifiers" })
   }
   const byId = new Map(owned.map((entry) => [entry.rankId, entry]))
-  return safeRanks(owned, owner, [...proposals]).slice(0, limit).flatMap((id) => {
+  return safeRanks(owned.map((entry) => ({ ...entry, rankOwner: owner })), owner, [...proposals]).slice(0, limit).flatMap((id) => {
     const entry = byId.get(id)
     return entry === undefined ? [] : [entry]
   })
