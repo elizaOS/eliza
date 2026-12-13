@@ -1023,6 +1023,7 @@ effect function validateDocumentRequesterContext(
     !Array.isArray(params.requesterRoomIds)
     || params.requesterRoomIds.length > DOCUMENT_LIST_MAX_REQUESTER_ROOMS
     || params.requesterRoomIds.some((roomId) => !isUuid(roomId))
+    || new Set(params.requesterRoomIds.map((roomId) => String(roomId).toLowerCase())).size !== params.requesterRoomIds.length
   ) {
     throw paginationError("Document list requester rooms are invalid", {
       roomCount: params.requesterRoomIds?.length,
@@ -1196,9 +1197,10 @@ effect function validateDocumentListQueryParams(
     || params.tags?.some(
       (tag) =>
         typeof tag !== "string"
-        || tag.length === 0
+        || tag.trim().length === 0
         || tag.length > DOCUMENT_LIST_MAX_TAG_LENGTH,
     )
+    || new Set(params.tags ?? []).size !== (params.tags?.length ?? 0)
   ) {
     throw paginationError("Document list tags exceed the supported bounds", {
       tagCount: params.tags?.length,

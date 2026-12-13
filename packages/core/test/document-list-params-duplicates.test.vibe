@@ -1,0 +1,12 @@
+// spec/core/storage.md, "A stale or malformed revision, or invalid pagination, exposes no page"
+import { assert, it } from "@effect/vitest"
+import { validateDocumentListQueryParamsOrThrow } from "../src/database/document-list-query.vibe"
+
+it.effect("a query naming one tag or room twice is refused (spec/core/storage.md, 'A stale or malformed revision, or invalid pagination, exposes no page')", () =>
+  effect {
+    const uuid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    const room = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    const params = { agentId: uuid, requesterEntityId: uuid, requesterRole: "OWNER", requesterRoomIds: [room], limit: 10, offset: 0 }
+    const check = (over: Record<string, unknown>) => { try { validateDocumentListQueryParamsOrThrow({ ...params, ...over } as never); return "ok" } catch { return "refused" } }
+    assert.deepStrictEqual([check({}), check({ tags: ["a", "a"] }), check({ tags: [" "] }), check({ requesterRoomIds: [room, room] })], ["ok", "refused", "refused", "refused"])
+  })
