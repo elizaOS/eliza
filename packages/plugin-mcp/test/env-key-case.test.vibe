@@ -4,8 +4,8 @@ import { filterMcpEnv } from "../src/policy.vibe"
 
 it.effect("each stdio env name passes once under its trimmed name", effect () => {
   try Effect.try(() => {
-    const filtered = filterMcpEnv({ Foo: "a", FOO: "b", " BAR ": "x" })
-    assert.deepStrictEqual(filtered.env, { Foo: "a", BAR: "x" })
-    assert.deepStrictEqual(filtered.blocked, ["FOO"])
+    const filtered = filterMcpEnv({ Foo: "a", FOO: "b", " Foo ": "c", " BAR ": "x" })
+    assert.deepStrictEqual(filtered.env, { Foo: "a", FOO: "b", BAR: "x" })
+    assert.deepStrictEqual(filtered.blocked, [" Foo "])
   })
 })
