@@ -79,11 +79,30 @@ export function reminderWhen(task: TaskRow, zone: string): string {
   const everyHours = stepOf(hour)
   if (everyMinutes !== undefined) return repeatWords({ every: everyMinutes })
   if (everyHours !== undefined) return repeatWords({ every: everyHours * 60 })
-  if (minute === "*") return repeatWords({ every: 1 })
-  if (hour === "*") return repeatWords({ every: 60 })
   const cronDays = parseCronExpression(task.trigger.expression)?.dayOfWeek
   const days = cronDays?.size === weekdayOrder.length ? [] : weekdayOrder.filter((day) => cronDays?.has(weekdayNumbers[day]))
-  return repeatWords({ time: hhmm(Number(hour) * 60 + Number(minute)), days })
+  const dayWords = days.length === 0 ? "every day" : `every ${days.map((day) => weekdayWords[day]).join(", ")}`
+  const valuesOf = (field: string | undefined, max: number): readonly number[] | undefined => {
+    if (field === undefined || field === "*") return undefined
+    const values: number[] = []
+    for (const part of field.split(",")) {
+      const range = /^(\d+)-(\d+)$/.exec(part)
+      if (range !== null) {
+        for (let value = Number(range[1]); value <= Number(range[2]) && value <= max; value += 1) values.push(value)
+      } else if (/^\d+$/.test(part) && Number(part) <= max) values.push(Number(part))
+      else return undefined
+    }
+    return values.length === 0 ? undefined : [...new Set(values)].sort((a, b) => a - b)
+  }
+  const minutes = valuesOf(minute, 59)
+  const hours = valuesOf(hour, 23)
+  if (minute === "*" && hours?.length === 1) return `every minute from ${hhmm(hours[0] * 60)} to ${hhmm(hours[0] * 60 + 59)}, ${dayWords}`
+  if (hour === "*" && minutes?.length === 1) return `every hour at :${String(minutes[0]).padStart(2, "0")}, ${dayWords}`
+  if (minutes !== undefined && hours !== undefined) {
+    const times = hours.flatMap((atHour) => minutes.map((atMinute) => hhmm(atHour * 60 + atMinute)))
+    return `${dayWords} at ${times.join(", ")}`
+  }
+  return "when it is fired"
 }
 
 export function reminderDueWithin(task: TaskRow, startAt: number, endAt: number): boolean {
