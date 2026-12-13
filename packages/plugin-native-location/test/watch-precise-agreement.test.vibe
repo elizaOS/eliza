@@ -1,0 +1,22 @@
+// spec/nativeLocation/index.md, "A fix is usable only with permission, valid coordinates, and allowed cache age"
+import { assert, it } from "@effect/vitest"
+import { locationWatchMachine, watchDeviceLocation } from "../src/index.vibe"
+
+it.effect("a watch fix is published only as precise as its grant", effect () => {
+  const nowMs = try Clock.currentTimeMillis
+  const seen: boolean[] = []
+  let listener: ((update: never) => void) | undefined
+  const client = {
+    checkPermissions: async () => ({ location: "granted", accuracy: "approximate" }),
+    watchPosition: async () => ({ watchId: "watch-1" }),
+    clearWatch: async () => {},
+    onLocation: async (fn: (update: never) => void) => { listener = fn; return { remove: async () => {} } },
+  }
+  provide locationWatchMachine() {
+    try Effect.scoped(effect {
+      try watchDeviceLocation(client as never, (result) => { seen.push(result.precise === true) }, { maxAge: 5000 })
+      listener?.({ coords: { latitude: 37.77, longitude: -122.41, accuracy: 500, timestamp: nowMs }, cached: false, precise: true } as never)
+    })
+  }
+  try Effect.try(() => assert.deepStrictEqual(seen, [false]))
+})

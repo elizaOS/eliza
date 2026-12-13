@@ -143,7 +143,7 @@ export effect function watchDeviceLocation(
       if (!Number.isSafeInteger(fix.latitudeMillionths) || !Number.isSafeInteger(fix.longitudeMillionths) ||
           !Number.isSafeInteger(fix.accuracyMm) || !Number.isSafeInteger(fix.measuredAtMs) ||
           !Number.isSafeInteger(maxAgeMs) || !mayUseLocation(grant, fix, nowMs, maxAgeMs)) return
-      onFix(update, current)
+      onFix({ ...update, precise: update.precise === true && grant === "PreciseLocation" }, current)
     }))),
     (handle) => effect {
       tryPromise(() => handle.remove()) catch () => undefined
