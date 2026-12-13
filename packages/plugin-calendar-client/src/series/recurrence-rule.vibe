@@ -40,8 +40,21 @@ function dateStamp(value: string, zone: string): string | undefined {
   return String(parts.year).padStart(4, "0") + String(parts.month).padStart(2, "0") + String(parts.day).padStart(2, "0")
 }
 
+function writtenInstantExists(value: string): boolean {
+  if (!Number.isFinite(Date.parse(value))) return false
+  const written = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(value)
+  if (written === null) return true
+  const month = Number(written[2])
+  const day = Number(written[3])
+  const date = new Date(Date.UTC(2000 + Number(written[1]) % 400, month - 1, day))
+  if (date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return false
+  return written[4] === undefined || (Number(written[4]) <= 23 && Number(written[5]) <= 59 && Number(written[6] ?? 0) <= 59)
+}
+
 export function reviewedGoogleRecurrenceLines(recurrence: CalendarRecurrence | null, allDayZone?: string): string[] | undefined {
-  if (recurrence === null || allDayZone === undefined) return reviewedRecurrenceLines(recurrence)
+  if (recurrence === null) return []
+  if ((recurrence.until !== undefined && !writtenInstantExists(recurrence.until)) || (recurrence.excluded ?? []).some((start) => !writtenInstantExists(start))) return undefined
+  if (allDayZone === undefined) return reviewedRecurrenceLines(recurrence)
   const bound = recurrence.until === undefined ? undefined : dateStamp(recurrence.until, "UTC")
   if (recurrence.until !== undefined && bound === undefined) return undefined
   const excluded: string[] = []
