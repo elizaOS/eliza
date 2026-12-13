@@ -25,7 +25,8 @@ export type SubscriptionObservation = {
 export error InvalidAllowancePeriod { key: string }
 
 export function renewalKey(environment: CloudEnvironment, invoiceId: string): string {
-  return `renewal/${environment}/${invoiceId}`
+  const invoice = invoiceId.trim()
+  return `renewal/${environment}/${invoice === "" ? "" : encodeURIComponent(invoice)}`
 }
 
 effect function savePeriod(tx: Tx, org: string, key: string, period: Period, event: Event, now: number) {

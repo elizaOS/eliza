@@ -1,0 +1,9 @@
+// spec/cloud/billing/allowance.md, "Story: Spend my plan's allowance before my credits, and never carry it over"
+import { assert, it } from "@effect/vitest"
+import { renewalKey } from "../src/billing/stripe-ledger.vibe"
+
+it("an invoice id carrying a slash keys one segment, and the empty prefix is kept (spec/cloud/billing/allowance.md, 'Story: Spend my plan's allowance before my credits, and never carry it over')", () => {
+    assert.strictEqual(renewalKey("production", "in_123"), "renewal/production/in_123")
+    assert.strictEqual(renewalKey("production", " in_1/extra "), "renewal/production/in_1%2Fextra")
+    assert.strictEqual(renewalKey("staging", ""), "renewal/staging/")
+})
