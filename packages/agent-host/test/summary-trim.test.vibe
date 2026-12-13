@@ -1,0 +1,10 @@
+// spec/agent/notificationSummaries.md, "One canonical privacy screen blocks sensitive, locked, invalid, opted-out and disabled notifications"
+import { assert, it } from "@effect/vitest"
+import { trimNotificationSummary } from "../src/notifications/classifier.vibe"
+
+it("a summary cut inside a joined emoji ends before it and short summaries stand (spec/agent/notificationSummaries.md, 'One canonical privacy screen blocks sensitive, locked, invalid, opted-out and disabled notifications')", () => {
+    assert.strictEqual(trimNotificationSummary("short", 140), "short")
+    const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}"
+    assert.strictEqual(trimNotificationSummary("a".repeat(10) + family + "tail", 16), "a".repeat(10) + "...")
+    assert.strictEqual(trimNotificationSummary("a".repeat(20), 10), "a".repeat(7) + "...")
+})
