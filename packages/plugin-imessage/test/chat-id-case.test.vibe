@@ -1,0 +1,10 @@
+// spec/imessage/context.md, "Setup status, pagination limits, and contact identifiers fail closed"
+import { assert, it } from "@effect/vitest"
+import { isValidIMessageTarget, normalizeIMessageTarget } from "../src/types.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(isValidIMessageTarget("CHAT_ID:abc"), true)
+    assert.strictEqual(normalizeIMessageTarget("CHAT_ID:abc"), "chat_id:abc")
+  })
+})
