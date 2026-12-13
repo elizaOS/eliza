@@ -39,10 +39,11 @@ export function createInspections(): Inspections {
   const kept = new Map<number, CalendarObject>()
   return {
     keep(ticket, object) {
+      if (!Number.isSafeInteger(ticket)) return
       kept.set(ticket, object)
       for (const older of kept.keys()) if (older < ticket) kept.delete(older)
     },
-    of: (ticket) => kept.get(ticket),
+    of: (ticket) => Number.isSafeInteger(ticket) ? kept.get(ticket) : undefined,
   }
 }
 

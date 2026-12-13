@@ -1,0 +1,11 @@
+// spec/calendar/screen/index.md, "Each detail of the phone's shown is inspected by the phone, and only the newest inspection counts"
+import { assert, it } from "@effect/vitest"
+import { createInspections } from "../src/screen/subject.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const inspections = createInspections()
+    inspections.keep(Number.NaN, { kind: "canonical-calendar-event", id: "e1", revision: "r1" })
+    assert.strictEqual(inspections.of(Number.NaN), undefined)
+  })
+})
