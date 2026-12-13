@@ -8,4 +8,8 @@ it("a blank, duplicated or unbounded problem is refused and readable problems ar
     assert.isTrue(recordProblemsProblem([""]) !== undefined)
     assert.isTrue(recordProblemsProblem(["same", "same"]) !== undefined)
     assert.isTrue(recordProblemsProblem(["x".repeat(1001)]) !== undefined)
+    assert.isTrue(recordProblemsProblem(Array.from({ length: 101 }, (_, i) => `p${i}`)) !== undefined)
+    assert.isTrue(recordProblemsProblem(["bad\u0001problem"]) !== undefined)
+    assert.isTrue(recordProblemsProblem([" untrimmed"]) !== undefined)
+    assert.isTrue(recordProblemsProblem(["\u200b\ufeff"]) !== undefined)
 })
