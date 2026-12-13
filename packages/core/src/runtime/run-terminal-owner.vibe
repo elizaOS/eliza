@@ -27,7 +27,7 @@ export interface RunTerminalState {
   terminalRequest?: TerminalRequest
 }
 
-const terminalEffectByState = new WeakMap<RunTerminalState, void!!>()
+const terminalScheduleByState = new WeakMap<RunTerminalState, Deferred.Deferred<void!!, ElizaError>>()
 
 effect function readAgentId(runtime: IAgentRuntime) {
   return foreignSync(() => runtime.agentId) catch () => undefined
@@ -161,33 +161,53 @@ function runEndedTask(state: RunTerminalState, terminal: TerminalRequest): () =>
 }
 
 export effect function requestRunTerminal(state: RunTerminalState, outcome: TurnOutcome, error?: unknown) {
+  const existing = terminalScheduleByState.get(state)
+  if (existing) {
+    return try Deferred.await(existing)
+  }
   if (state.terminalRequest) {
-    return terminalEffectByState.get(state) ?? Effect.void
+    return Effect.void
   }
   const terminal: TerminalRequest = {
     outcome: { ...outcome, effects: try mergeEffectReceipts(state.settledEffects, outcome.effects) },
     error,
   }
+  const pendingSchedule = try Deferred.make<void!!, ElizaError>()
+  const raced = terminalScheduleByState.get(state)
+  if (raced) {
+    return try Deferred.await(raced)
+  }
+  if (state.terminalRequest) {
+    return Effect.void
+  }
+  const trackOptions = {
+    kind: "room-state" as const,
+    ...(state.roomHandlerLease
+      ? { roomId: state.message.roomId, roomHandlerLease: state.roomHandlerLease }
+      : {}),
+  }
   state.terminalRequest = terminal
-  const scheduled = try (trackPostDeliveryTask(
-    state.runtime,
-    "RUN_ENDED",
-    runEndedTask(state, terminal),
-    {
-      kind: "room-state",
-      ...(state.roomHandlerLease
-        ? { roomId: state.message.roomId, roomHandlerLease: state.roomHandlerLease }
-        : {}),
-    },
-  ) catch effect (failure) => {
-    if (state.terminalRequest === terminal) {
-      state.terminalRequest = undefined
-      terminalEffectByState.delete(state)
-    }
-    throw failure
-  })
-  terminalEffectByState.set(state, scheduled)
-  return scheduled
+  terminalScheduleByState.set(state, pendingSchedule)
+  return try onExit(
+    trackPostDeliveryTask(
+      state.runtime,
+      "RUN_ENDED",
+      runEndedTask(state, terminal),
+      trackOptions,
+    ),
+    (scheduleExit) =>
+      effect {
+        if (Exit.isFailure(scheduleExit)) {
+          if (state.terminalRequest === terminal) {
+            state.terminalRequest = undefined
+          }
+          if (terminalScheduleByState.get(state) === pendingSchedule) {
+            terminalScheduleByState.delete(state)
+          }
+        }
+        try Deferred.done(pendingSchedule, scheduleExit)
+      },
+  )
 }
 
 module edge {

@@ -5,6 +5,7 @@ import {
   RunTerminalOwner,
   withRoomDeliverySettlement,
 } from "../src/index.vibe"
+import { runDetachedSync } from "../src/edge.vibe"
 import {
   requestRunTerminal,
   runOwnedWork,
@@ -72,10 +73,32 @@ module edge {
     throwOnReportErrorGetter?: boolean
     throwOnAgentIdGetter?: boolean
     queue?: RoomHandlerQueue
+    onCurrentOwnership?: () => void
+    onOwnsLease?: (roomId: string, lease: unknown) => boolean
   }): RuntimeHarness {
     const reported: ReportedEntry[] = []
     const emitted: RunEventPayload[] = []
-    const queue = options.queue ?? new RoomHandlerQueue()
+    const baseQueue = options.queue ?? new RoomHandlerQueue()
+    const queue = options.onCurrentOwnership || options.onOwnsLease
+      ? new Proxy(baseQueue, {
+        get(target, prop, receiver) {
+          if (prop === "currentOwnership" && options.onCurrentOwnership) {
+            const hook = options.onCurrentOwnership
+            return () => {
+              hook()
+              return target.currentOwnership()
+            }
+          }
+          if (prop === "ownsLease" && options.onOwnsLease) {
+            const hook = options.onOwnsLease
+            return (roomId: string, lease: Parameters<RoomHandlerQueue["ownsLease"]>[1]) =>
+              hook(roomId, lease)
+          }
+          const value = Reflect.get(target, prop, receiver)
+          return typeof value === "function" ? value.bind(target) : value
+        },
+      })
+      : baseQueue
     const agentId = stringToUuid(`agent-${options.tag}`)
     const runtime: Record<string, unknown> = {
       roomHandlerQueue: queue,
@@ -460,5 +483,119 @@ describe("run-terminal-owner", () => {
     try Deferred.succeed(secondDone, undefined)
     try Fiber.join(runner)
     assert.strictEqual(hDrain.emitted.length, 1)
+  })
+
+  it.live("requestRunTerminal shares in-flight scheduling outcome with concurrent duplicate callers across success and failure rollback", () => effect {
+    let dupSettledDuringInFlight = false
+    let dupSuccessFiber: Fiber.Fiber<void!!, ElizaError> | undefined
+    let stateSuccess: RunTerminalState | undefined
+
+    const hSuccess = makeRuntime({
+      tag: "inflight-ok",
+      onCurrentOwnership: () => {
+        if (!dupSuccessFiber && stateSuccess) {
+          let settled = false
+          dupSuccessFiber = Effect.runFork(
+            Effect.tap(
+              requestRunTerminal(
+                stateSuccess,
+                makeFailedOutcome("dup-during-inflight-ok"),
+                new Error("dup error"),
+              ),
+              () =>
+                Effect.sync(() => {
+                  settled = true
+                }),
+            ),
+          )
+          dupSettledDuringInFlight = settled
+        }
+      },
+    })
+    const mSuccess = makeMessage("inflight-ok")
+    stateSuccess = {
+      runtime: hSuccess.runtime,
+      runId: makeRunId("inflight-ok"),
+      message: mSuccess,
+      startTime: 1000,
+      pending: new Set(),
+      settledEffects: [],
+    }
+
+    const firstScheduled = try requestRunTerminal(stateSuccess, {
+      status: "completed",
+      reason: "first-ok",
+      effects: [],
+    })
+    assert.ok(dupSuccessFiber !== undefined)
+    assert.strictEqual(dupSettledDuringInFlight, false)
+    const dupScheduled = try Fiber.join(dupSuccessFiber)
+    assert.strictEqual(dupScheduled === firstScheduled, true)
+    const syncDupScheduled = try Effect.try(() =>
+      runDetachedSync(
+        requestRunTerminal(stateSuccess, makeFailedOutcome("sync-dup"), new Error("sync dup")),
+      ),
+    )
+    assert.strictEqual(syncDupScheduled === firstScheduled, true)
+    try dupScheduled
+    assert.strictEqual(hSuccess.emitted.length, 1)
+    assert.strictEqual(hSuccess.emitted[0]?.status, "completed")
+
+    let allowLease = false
+    let dupFailFiber: Fiber.Fiber<void!!, ElizaError> | undefined
+    let stateFail: RunTerminalState | undefined
+    const hFail = makeRuntime({
+      tag: "inflight-fail",
+      onOwnsLease: () => {
+        if (!dupFailFiber && stateFail) {
+          dupFailFiber = Effect.runFork(
+            requestRunTerminal(
+              stateFail,
+              makeFailedOutcome("dup-during-inflight-fail"),
+              new Error("dup fail error"),
+            ),
+          )
+        }
+        return allowLease
+      },
+    })
+    const mFail = makeMessage("inflight-fail")
+    stateFail = {
+      runtime: hFail.runtime,
+      runId: makeRunId("inflight-fail"),
+      message: mFail,
+      startTime: 1000,
+      roomHandlerLease: { release: () => makeResolvedPromise() },
+      pending: new Set(),
+      settledEffects: [],
+    }
+
+    const firstFailExit = try Effect.exit(
+      requestRunTerminal(stateFail, {
+        status: "completed",
+        reason: "first-fail",
+        effects: [],
+      }),
+    )
+    assert.strictEqual(Exit.isFailure(firstFailExit), true)
+    assert.strictEqual(stateFail.terminalRequest, undefined)
+    assert.ok(dupFailFiber !== undefined)
+    const dupFailExit = try Fiber.await(dupFailFiber)
+    if (!Exit.isFailure(dupFailExit)) {
+      assert.fail("expected in-flight duplicate to observe scheduling failure")
+    }
+    const dupCause = Cause.squash(dupFailExit.cause)
+    assert.ok(dupCause instanceof ElizaError)
+    assert.strictEqual(dupCause.code, "POST_DELIVERY_ROOM_LEASE_MISMATCH")
+
+    allowLease = true
+    const retried = try requestRunTerminal(stateFail, {
+      status: "completed",
+      reason: "retry-ok",
+      effects: [],
+    })
+    try retried
+    assert.strictEqual(hFail.emitted.length, 1)
+    assert.strictEqual(hFail.emitted[0]?.status, "completed")
   })
 })
