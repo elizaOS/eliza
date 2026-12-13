@@ -1,6 +1,6 @@
 // spec/workflow/admission.md, "One owner, workflow, submission, version and input survive a retry"
 import { assert, it } from "@effect/vitest"
-import { visibleText } from "../src/dispatch.vibe"
+import { createWorkflowDispatchService, visibleText } from "../src/dispatch.vibe"
 
 it.effect('a blank-rendering workflow id or dispatch key reads as unset (spec/workflow/admission.md, "One owner, workflow, submission, version and input survive a retry")', effect () => {
   try Effect.try(() => {
@@ -8,5 +8,15 @@ it.effect('a blank-rendering workflow id or dispatch key reads as unset (spec/wo
     assert.strictEqual(visibleText("\u1160"), undefined)
     assert.strictEqual(visibleText("\u0600"), undefined)
     assert.strictEqual(visibleText(" visible "), "visible")
+  })
+})
+
+it.effect('a blank-rendering workflow id takes the required refusal (spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds")', effect () => {
+  const dispatch = createWorkflowDispatchService(() => undefined)
+  const blank = try tryPromise(() => dispatch.execute("\u200b"))
+  const visible = try tryPromise(() => dispatch.execute("workflow-1", {}, { idempotencyKey: "\u1160" }))
+  try Effect.try(() => {
+    assert.deepStrictEqual(blank, { ok: false, error: "workflow id required" })
+    assert.deepStrictEqual(visible, { ok: false, error: "workflow service not registered" })
   })
 })
