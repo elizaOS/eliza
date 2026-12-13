@@ -1,0 +1,14 @@
+// spec/core/awarenessRegistry.md, "A registry keeps one ordered contributor and one cache per ID"
+import { assert, it } from "@effect/vitest"
+import { AwarenessRegistry } from "../src/awareness.vibe"
+
+it.effect("awareness contributors register once under a trimmed id (spec/core/awarenessRegistry.md, 'A registry keeps one ordered contributor and one cache per ID')", () =>
+  effect {
+    const registry = new AwarenessRegistry()
+    registry.register({ id: "  status  ", position: Number.NaN, cacheTtl: Number.NaN, summary: async () => "   " })
+    let refused = false
+    try { registry.register({ id: "status", position: 1, summary: async () => "x" }) } catch { refused = true }
+    assert.isTrue(refused)
+    const summary = try promise(() => registry.composeSummary({ reportError: () => {} } as never))
+    assert.strictEqual(summary, "[Self Status v1]\n")
+  })

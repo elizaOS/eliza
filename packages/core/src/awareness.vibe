@@ -70,17 +70,19 @@ export effect function registerAwarenessContributor(
   contributors: AwarenessContributors,
   contributor: AwarenessContributor,
 ): void!DuplicateAwarenessContributor {
-  if (contributors.ids.has(contributor.id)) {
+  const id = contributor.id.trim().normalize("NFC")
+  if (id === "" || contributors.ids.has(id)) {
     throw new DuplicateAwarenessContributor({
       message: `AwarenessRegistry: duplicate contributor id "${contributor.id}"`,
     })
   }
-  contributors.ids.add(contributor.id)
-  const idx = contributors.ordered.findIndex((c) => c.position > contributor.position)
+  const registered = { ...contributor, id, position: Number.isFinite(contributor.position) ? contributor.position : 0 }
+  contributors.ids.add(id)
+  const idx = contributors.ordered.findIndex((c) => c.position > registered.position)
   if (idx === -1) {
-    contributors.ordered.push(contributor)
+    contributors.ordered.push(registered)
   } else {
-    contributors.ordered.splice(idx, 0, contributor)
+    contributors.ordered.splice(idx, 0, registered)
   }
 }
 
@@ -94,7 +96,7 @@ export effect function composeAwarenessSummary(
       try foreignSync(() => runtime.reportError("AwarenessRegistry.summary", error.cause, { contributorId: contributor.id }))
       return `[${contributor.id}: unavailable]`
     }
-    if (line === "") continue
+    if (line.trim() === "") continue
     lines.push(toWellFormedUnicode(contributor.trusted ? line : sanitize(line)))
   }
   return `[Self Status v${SELF_STATUS_SCHEMA_VERSION}]\n${lines.join("\n")}`
@@ -126,7 +128,8 @@ effect function cachedSummary(
   contributor: AwarenessContributor,
   runtime: IAgentRuntime,
 ): string!Foreign {
-  const ttl = contributor.cacheTtl ?? DEFAULT_CACHE_TTL_MS
+  const ttl = contributor.cacheTtl !== undefined && Number.isFinite(contributor.cacheTtl) && contributor.cacheTtl > 0
+    ? contributor.cacheTtl : DEFAULT_CACHE_TTL_MS
   let cache = contributors.cache.get(contributor.id)
   if (!cache) {
     cache = new WeakMap()
