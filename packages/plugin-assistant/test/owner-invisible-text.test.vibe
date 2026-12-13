@@ -9,5 +9,8 @@ it.effect("no owner text that renders as nothing is verified", effect () => {
     assert.deepStrictEqual(forTheOwner("\u00AD"), {})
     assert.deepStrictEqual(forTheOwner("\u061C"), {})
     assert.deepStrictEqual(forTheOwner("\uFE0F"), {})
+    assert.deepStrictEqual(forTheOwner("\u180E"), {})
+    assert.deepStrictEqual(forTheOwner("\u2800"), {})
+    assert.deepStrictEqual(forTheOwner("\uFFF9"), {})
   })
 })

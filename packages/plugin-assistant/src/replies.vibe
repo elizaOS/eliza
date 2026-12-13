@@ -52,7 +52,7 @@ export interface Telling {
 }
 
 export function forTheOwner(text: string): Pick<ActionResult, "userFacingText" | "verifiedUserFacing"> {
-  const visible = text.replace(/[\p{Cf}\u034F\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/gu, "").trim()
+  const visible = text.replace(/[\p{Cf}\u034F\u2800\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/gu, "").trim()
   return visible === "" ? {} : { userFacingText: text, verifiedUserFacing: true }
 }
 
