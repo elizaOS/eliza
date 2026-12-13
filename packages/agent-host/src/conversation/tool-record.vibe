@@ -3,6 +3,7 @@ import { Schema } from "effect"
 import { truncateWellFormed, type GenerateTextParams, type ToolCall } from "@elizaos/core"
 import { carriesARecord, maxRecordedArguments, maxRecordedValueChars, recordedOutcome, recordedSteps, type RecordedOutcome } from "../../gen/agent__conversation__planning.ts"
 import type { PlannedStep } from "./planning.vibe"
+import { TOOL_SEARCH_NAME } from "./planner-profile.vibe"
 import { maxCueLength } from "./reply-text.vibe"
 
 type ChatMessage = NonNullable<GenerateTextParams["messages"]>[number]
@@ -76,6 +77,7 @@ const cueName = "cue"
 const maxRecordedDepth = 4
 const maxRecordedLeaves = 16
 const maxTranscriptBytes = 16_384
+export const maxToolSearchRecordBytes = 1_536
 
 const outcomeWords: Readonly<Record<RecordedOutcome, string>> = {
   RecordedDone: "done",
@@ -179,10 +181,93 @@ function scrubUnknown(value: unknown, text: string, notice: string): unknown {
   return value
 }
 
+function compactSearchEntries(results: readonly unknown[]): Record<string, unknown>[] {
+  return results.flatMap((entry): Record<string, unknown>[] => {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return []
+    const item = entry as Record<string, unknown>
+    if (item.kind === "action" && typeof item.name === "string") {
+      return [{ kind: "action", name: item.name, ...(typeof item.deferred === "boolean" ? { deferred: item.deferred } : {}) }]
+    }
+    if (item.kind === "device_op" && typeof item.type === "string") {
+      return [{
+        kind: "device_op",
+        ...(typeof item.action === "string" ? { action: item.action } : {}),
+        type: item.type,
+        ...(typeof item.family === "string" ? { family: item.family } : {}),
+      }]
+    }
+    if (item.kind === "app_guide" && typeof item.id === "string") {
+      return [{ kind: "app_guide", id: item.id, ...(typeof item.title === "string" ? { title: item.title } : {}) }]
+    }
+    return []
+  })
+}
+
+export function compactToolSearchContent(content: string, maxBytes = maxToolSearchRecordBytes): string {
+  if (content.length <= maxBytes) return content
+  const parsed = parseJsonSafe(content)
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return content
+  const record = parsed as Record<string, unknown>
+  if (Array.isArray(record.results)) {
+    const compactResults = compactSearchEntries(record.results)
+    const compact = JSON.stringify({
+      ...(typeof record.query === "string" ? { query: record.query } : {}),
+      ...(typeof record.kind === "string" ? { kind: record.kind } : {}),
+      count: typeof record.count === "number" ? record.count : compactResults.length,
+      compacted: true,
+      results: compactResults,
+    })
+    return compact.length < content.length ? compact : content
+  }
+  const data = typeof record.data === "object" && record.data !== null && !Array.isArray(record.data)
+    ? record.data as Record<string, unknown>
+    : undefined
+  const textParsed = typeof record.text === "string" ? parseJsonSafe(record.text) : undefined
+  const textRecord = typeof textParsed === "object" && textParsed !== null && !Array.isArray(textParsed)
+    ? textParsed as Record<string, unknown>
+    : undefined
+  const sourceResults = Array.isArray(data?.results) ? data.results : Array.isArray(textRecord?.results) ? textRecord.results : undefined
+  if (sourceResults !== undefined) {
+    const compactResults = compactSearchEntries(sourceResults)
+    const query = typeof data?.query === "string" ? data.query : typeof textRecord?.query === "string" ? textRecord.query : undefined
+    const kind = typeof data?.kind === "string" ? data.kind : typeof textRecord?.kind === "string" ? textRecord.kind : undefined
+    const count = typeof data?.count === "number" ? data.count : typeof textRecord?.count === "number" ? textRecord.count : compactResults.length
+    const compactBody = {
+      ...(query === undefined ? {} : { query }),
+      ...(kind === undefined ? {} : { kind }),
+      count,
+      compacted: true,
+      results: compactResults,
+    }
+    const compact = JSON.stringify({
+      ...record,
+      text: JSON.stringify(compactBody),
+      ...(data === undefined ? {} : {
+        data: {
+          ...(data.readOnlyOperation === true ? { readOnlyOperation: true } : {}),
+          ...compactBody,
+        },
+      }),
+    })
+    return compact.length < content.length ? compact : content
+  }
+  return content
+}
+
+function compactToolResultForRecord(result: RecordedToolResult): RecordedToolResult {
+  if (result.name !== TOOL_SEARCH_NAME) return result
+  const compacted = compactToolSearchContent(result.content)
+  return compacted === result.content ? result : { ...result, content: compacted }
+}
+
 function boundedTranscript(transcript: readonly RecordedExchange[]): RecordedExchange[] {
   const kept: RecordedExchange[] = []
   let bytes = 2
-  for (const exchange of transcript) {
+  for (const rawExchange of transcript) {
+    const exchange: RecordedExchange = {
+      ...rawExchange,
+      toolResults: rawExchange.toolResults.map(compactToolResultForRecord),
+    }
     const raw = JSON.stringify(exchange)
     if (bytes + raw.length <= maxTranscriptBytes) {
       kept.push(exchange)
@@ -375,12 +460,15 @@ export function recordedTurn(stored: unknown, redacted: boolean, replyId: string
         content: exchange.content,
         toolCalls: exchange.toolCalls.map((call) => ({ id: call.id, name: call.name, arguments: call.arguments })),
       },
-      ...exchange.toolResults.map((result): ChatMessage => ({
-        role: "tool",
-        toolCallId: result.toolCallId,
-        name: result.name,
-        content: result.content,
-      })),
+      ...exchange.toolResults.map((result): ChatMessage => {
+        const compacted = compactToolResultForRecord(result)
+        return {
+          role: "tool",
+          toolCallId: compacted.toolCallId,
+          name: compacted.name,
+          content: compacted.content,
+        }
+      }),
     ])
   }
   if (!carriesARecord(true, redacted, record.steps.length)) return []
