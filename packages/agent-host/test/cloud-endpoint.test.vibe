@@ -1,0 +1,9 @@
+// spec/agent/models/binding.md, "Plugins reach the cloud only through the cloud service of a cloud backend, and a managed Google change needs the owner's consent"
+import { assert, it } from "@effect/vitest"
+import { cloudEndpoint } from "../src/models/cloud-provider.vibe"
+
+it("a padded cloud base url with a trailing slash joins once and model names are read trimmed (spec/agent/models/binding.md, 'Plugins reach the cloud only through the cloud service of a cloud backend, and a managed Google change needs the owner's consent')", () => {
+    const endpoint = cloudEndpoint({ baseUrl: " https://cloud.example.com/ ", small: " small ", large: " large ", image: " image " })
+    assert.strictEqual(endpoint.url, "https://cloud.example.com/api/v1/chat/completions")
+    assert.deepStrictEqual(endpoint.models, { TextSmall: "small", TextLarge: "large", ImageDescription: "image" })
+})
