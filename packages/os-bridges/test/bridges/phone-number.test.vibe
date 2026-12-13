@@ -8,4 +8,5 @@ it("a trunk zero is dropped for its country and an unbalanced dial string names 
     assert.strictEqual(normalizePhoneNumber("+44 20..7946 0958"), null)
     assert.strictEqual(normalizePhoneNumber("123"), null)
     assert.strictEqual(normalizePhoneNumber("+1 (415) 555-0132"), "+14155550132")
+    assert.strictEqual(normalizePhoneNumber("+39 (0)6 12345678"), "+390612345678")
 })
