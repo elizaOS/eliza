@@ -3,7 +3,8 @@ import { assert, it } from "@effect/vitest"
 import { isFillerOnly, isFillerWord, spokenWordsOf } from "../src/voice/heuristics.vibe"
 
 it("a compound filler is filler and a word of substance is not (spec/agent/voice/session.md, 'Filler, sound annotations and the assistant's own echo are never a turn')", () => {
-    assert.isTrue(isFillerWord("uh-huh"))
+    assert.isFalse(isFillerWord("uh-huh"))
+    assert.isFalse(isFillerOnly(spokenWordsOf("Uh-huh.")))
     assert.isTrue(isFillerOnly(spokenWordsOf("mm-hmm")))
     assert.isFalse(isFillerWord("hello"))
 })

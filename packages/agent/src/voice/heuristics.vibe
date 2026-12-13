@@ -19,7 +19,7 @@ import { heardOf } from proved
 
 export type { ReplyWindow }
 
-const fillers: ReadonlySet<string> = new Set(["um", "uh", "uhh", "uhm", "umm", "hmm", "hm", "mm", "mmm", "er", "erm", "ah", "eh", "uh-huh", "mm-hmm"])
+const fillers: ReadonlySet<string> = new Set(["um", "uh", "uhh", "uhm", "umm", "hmm", "hm", "mm", "mmm", "er", "erm", "ah", "eh", "mm-hmm"])
 const annotation = /\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|[♪♫][^♪♫]*[♪♫]?/g
 const openAnnotation = /^[[(*][^\])*]*$/
 const wordPattern = /[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu
