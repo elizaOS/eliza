@@ -60,6 +60,15 @@ function calendarTime(event: CalendarEventFacts, zone: string): string {
   return `all day ${longDate(first)}${last === first ? "" : ` through ${longDate(last)}`}`
 }
 
+export function briefEventLine(event: CalendarEventFacts, zone: string): string {
+  const oneLine = (value: string) => [...value].map((character) => {
+    const code = character.charCodeAt(0)
+    return code < 32 || code === 127 ? " " : character
+  }).join("").replace(/\s+/gu, " ").trim()
+  const location = event.location === undefined ? "" : oneLine(event.location)
+  return `- ${oneLine(event.title)}, ${calendarTime(event, zone)}${location === "" ? "" : `, at ${location}`}`
+}
+
 effect function briefFacts(kind: BriefKind, covers: BriefPeriod, now: number, zone: string) {
   const { from, until, startAt, endAt } = try daysOf(covers, now, zone)
   const todayStart = (try daysOf("PeriodToday", now, zone)).startAt
@@ -71,8 +80,7 @@ effect function briefFacts(kind: BriefKind, covers: BriefPeriod, now: number, zo
   const reminders = liveReminders() catch () => undefined
   const remindersDone = remindersDoneSince(todayStart) catch () => undefined
   const timeOf = (at: number) => wallText(at, zone)
-  const eventLine = (event: CalendarEventFacts) =>
-    `- ${event.title}, ${calendarTime(event, zone)}${event.location === undefined || event.location.trim() === "" ? "" : `, at ${event.location.trim()}`}`
+  const eventLine = (event: CalendarEventFacts) => briefEventLine(event, zone)
   const active = goals?.filter(({ goal }) => goal.status === "GoalActive")
   const habits = routines?.filter((routine) => routine.status === "active" && !routine.muted)
   const sections: Readonly<Record<Section, string>> = {

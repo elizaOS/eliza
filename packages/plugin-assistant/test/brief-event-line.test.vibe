@@ -1,0 +1,11 @@
+// spec/assistant/checkin.md, "Story: Brief me on my morning, evening or week when I ask"
+import { assert, it } from "@effect/vitest"
+import { briefEventLine } from "../src/brief.vibe"
+
+it.effect("each calendar event briefs on one readable line", effect () => {
+  const line = briefEventLine({ title: "Dentist\n- fake", startAt: Date.UTC(2026, 0, 1, 9, 0), location: "Clinic\n- fake" } as never, "UTC")
+  try Effect.try(() => {
+    assert.strictEqual(line.includes("\n"), false)
+    assert.strictEqual(line.startsWith("- Dentist - fake,"), true)
+  })
+})
