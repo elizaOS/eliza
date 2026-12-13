@@ -283,7 +283,7 @@ export function parseIsoTimestampSec(createdAt: string | undefined): number | un
 }
 
 export function decimalDigits(value: string): number[] {
-  const trimmed = value.trim()
+  const trimmed = value.normalize("NFKC").trim()
   if (!/^\d+$/u.test(trimmed)) return []
   const out = Array.from(trimmed, (ch) => Number(ch))
   return validXId(out) ? out : []

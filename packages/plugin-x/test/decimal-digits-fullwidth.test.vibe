@@ -1,0 +1,9 @@
+// spec/x/index.md, "X cursors compare complete decimal provider IDs and stay with the selected session"
+import { assert, it } from "@effect/vitest"
+import { decimalDigits } from "../src/limits-and-text.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(decimalDigits("１２３"), decimalDigits("123"))
+  })
+})
