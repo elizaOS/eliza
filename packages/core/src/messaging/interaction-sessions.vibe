@@ -463,7 +463,18 @@ effect function validateAttachment(
       `${field.name} must be a media reference.`,
     )
   }
-  if (!/^\/api\/media\/[a-f0-9]{64}\.[a-z0-9]+$/.test(value.mediaUrl)) {
+  const extension = typeof value.mediaUrl === "string" ? value.mediaUrl.split(".").at(-1) ?? "" : ""
+  const typeOfExtension: Readonly<Record<string, string>> = {
+    png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp",
+    pdf: "application/pdf", txt: "text/plain", csv: "text/csv", md: "text/markdown", json: "application/json",
+    mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", mp4: "video/mp4", webm: "video/webm",
+  }
+  if (
+    Object.keys(value).some((key) => key !== "mediaUrl" && key !== "mimeType" && key !== "bytes")
+    || typeof value.mimeType !== "string" || value.mimeType.trim() !== value.mimeType || value.mimeType === ""
+    || (typeOfExtension[extension] !== undefined && typeOfExtension[extension] !== value.mimeType)
+    || !/^\/api\/media\/[a-f0-9]{64}\.[a-z0-9]+$/.test(value.mediaUrl)
+  ) {
     throw sessionError(
       "INVALID_MESSAGE_INTERACTION_RESPONSE",
       `${field.name} has an invalid media capability URL.`,
@@ -471,7 +482,7 @@ effect function validateAttachment(
   }
   if (
     !Number.isSafeInteger(value.bytes)
-    || value.bytes < 0
+    || value.bytes < 1
     || (field.maxBytes !== undefined && value.bytes > field.maxBytes)
   ) {
     throw sessionError(

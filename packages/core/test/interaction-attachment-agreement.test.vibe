@@ -1,0 +1,12 @@
+// spec/core/sessions.md, "Story: Retry an interaction without repeating its external effect"
+import { assert, it } from "@effect/vitest"
+import { validateMessageInteractionResponseOrThrow } from "../src/messaging/interaction-sessions.vibe"
+
+it.effect("an attachment whose type disagrees with its file is refused (spec/core/sessions.md, 'Story: Retry an interaction without repeating its external effect')", () =>
+  effect {
+    const schema = { fields: [{ name: "doc", type: "file", required: true, mimeTypes: ["application/pdf"] }], additionalFields: false } as never
+    const url = (ext: string) => `/api/media/${"a".repeat(64)}.${ext}`
+    assert.deepStrictEqual(validateMessageInteractionResponseOrThrow({ doc: { mediaUrl: url("pdf"), mimeType: "application/pdf", bytes: 10 } } as never, schema), { doc: { mediaUrl: url("pdf"), mimeType: "application/pdf", bytes: 10 } })
+    assert.throws(() => validateMessageInteractionResponseOrThrow({ doc: { mediaUrl: url("png"), mimeType: "application/pdf", bytes: 10 } } as never, schema))
+    assert.throws(() => validateMessageInteractionResponseOrThrow({ doc: { mediaUrl: url("pdf"), mimeType: "application/pdf", bytes: 0 } } as never, schema))
+  })
