@@ -1,0 +1,22 @@
+import { assert, it } from "@effect/vitest"
+import { observeCanvasRender, type CanvasFrame, type CanvasRenderEvent } from "../src/index.vibe"
+
+it.effect("a zero-fps render report is dropped, a fractional rate is forwarded", effect () => {
+  const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+  const seen: CanvasRenderEvent[] = []
+  let handler: ((event: CanvasRenderEvent) => void) | undefined
+  const port = {
+    addListener: async (_name: string, listener: (event: CanvasRenderEvent) => void) => {
+      handler = listener
+      return { remove: async () => {} }
+    },
+  }
+  try scoped(effect {
+    try observeCanvasRender(() => frame, "drawing", (event) => { seen.push(event) }, port as never)
+    handler?.({ timestamp: 1000, frameNumber: 1, fps: 0 })
+    handler?.({ timestamp: 1016, frameNumber: 2, fps: 59.94 })
+  })
+  try Effect.try(() => {
+    assert.deepStrictEqual(seen.map((event) => event.fps), [59.94])
+  })
+})
