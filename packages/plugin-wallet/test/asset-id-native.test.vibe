@@ -1,0 +1,11 @@
+// spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"
+import { assert, it } from "@effect/vitest"
+import { assetId } from "../src/chain.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(assetId({ kind: "native" }), "native")
+    assert.notStrictEqual(assetId({ kind: "token", address: "native" }), assetId({ kind: "native" }))
+    assert.strictEqual(assetId({ kind: "token", address: "0xabc" }), "token:0xabc")
+  })
+})
