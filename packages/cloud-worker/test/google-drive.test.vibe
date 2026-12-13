@@ -285,6 +285,7 @@ describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
 
     const sheetUnbounded = try cloud.call(`${driveBase}/sheets/sheet_1?includeGridData=true`, { headers })
     const sheetTooTall = try cloud.call(`${driveBase}/sheets/sheet_1/values?range=Sheet1!A1:B250`, { headers })
+    const sheetPastLastColumn = try cloud.call(`${driveBase}/sheets/sheet_1/values?range=Sheet1!AAAA1:AAAA5`, { headers })
     const sheetGet = try cloud.call(`${driveBase}/sheets/sheet_1?ranges=Sheet1!A1:D20&includeGridData=true`, { headers })
     const sheetValues = try cloud.call(`${driveBase}/sheets/sheet_1/values?range=Sheet1!A1:B5`, { headers })
     const sheetBatchValues = try cloud.call(`${driveBase}/sheets/sheet_1/values?ranges=Sheet1!A1:B2&ranges=Sheet1!C1:D2`, { headers })
@@ -336,6 +337,7 @@ describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
       assert.strictEqual(docOk.status, 200)
       assert.strictEqual(sheetUnbounded.status, 400)
       assert.strictEqual(sheetTooTall.status, 400)
+      assert.strictEqual(sheetPastLastColumn.status, 400)
       assert.strictEqual(sheetGet.status, 200)
       assert.strictEqual(sheetValues.status, 200)
       assert.strictEqual(sheetBatchValues.status, 200)
