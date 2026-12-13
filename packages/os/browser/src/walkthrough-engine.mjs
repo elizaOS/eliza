@@ -1295,6 +1295,8 @@ export function parsePlannerAction(raw) {
         if (val === null)
           return { ok: false, error: "Each fill_fields entry requires a string value." };
         const mode = item.mode === "fill" || item.mode === "select" ? item.mode : undefined;
+        if (fields.some((field) => field.ref === normalizeRef(item.ref)))
+          return { ok: false, error: "fill_fields names a field twice." };
         fields.push({
           ref: normalizeRef(item.ref),
           value: val,
