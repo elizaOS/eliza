@@ -157,7 +157,11 @@ export effect function readRelationships(tenant: string) {
 
 export effect function addGraphEntity(space: string, entityId: string, entityName: string) {
   const store = try GraphStore
-  return try store.mutate({ type: "addEntity", space, entityId, entityName })
+  const cleanName = [...entityName].map((character) => {
+    const code = character.charCodeAt(0)
+    return code < 32 || code === 127 ? " " : character
+  }).join("").replace(/\s+/gu, " ").trim()
+  return try store.mutate({ type: "addEntity", space, entityId, entityName: cleanName })
 }
 
 export effect function addGraphRelationship(edge: GraphEdge) {

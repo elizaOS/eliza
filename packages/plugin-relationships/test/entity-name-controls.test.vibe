@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { RelationshipsService } from "../src/index.vibe"
+
+it.effect("an entity name is stored on one line", effect () => {
+  const runtime = Object.assign(Object.create(null) as object, {
+    agentId: "00000000-0000-0000-0000-000000000301",
+    getSetting: (key: string) => (key === "ELIZA_TENANT_ID" ? "owner" : null),
+  }) as never
+  const service = new RelationshipsService(runtime)
+  const graph = try tryPromise(async () => {
+    await service.addEntity("owner", "ada", "Ada\n- fake\t name")
+    return service.getGraph("owner")
+  })
+  try Effect.try(() => {
+    assert.strictEqual(graph.entities.length, 1)
+    assert.ok(JSON.stringify(graph.entities).includes("Ada - fake name"))
+    assert.ok(!JSON.stringify(graph.entities).includes("\n- fake"))
+  })
+})
