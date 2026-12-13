@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { classifyScreenSignal } from "../src/signals.vibe"
+
+it.effect("a dotted classification names its signal", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(classifyScreenSignal({ classification: "device.locked" }), "DeviceLocked")
+    assert.strictEqual(classifyScreenSignal({ classification: "screen/off" }), "ScreenBlank")
+    assert.strictEqual(classifyScreenSignal({ classification: "foreground.use" }), "ForegroundUse")
+  })
+})
