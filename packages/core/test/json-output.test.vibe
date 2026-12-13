@@ -1,0 +1,108 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  containsToolCallShapedMarkup,
+  extractJsonObjects,
+  parseJsonObject,
+  parsePseudoTagToolInvocations,
+  stringifyForDiagnostics,
+  stripJsonStructuralJunkReply,
+} from "../src/runtime/json-output.vibe"
+
+module edge {
+  /** @throws {never} */
+  export function makeCircularError(): Error {
+    const err = new Error("circular failure")
+    ;(err as Error & { cause?: unknown }).cause = err
+    return err
+  }
+
+  /** @throws {never} */
+  export function makeRevokedProxy(): unknown {
+    const { proxy, revoke } = Proxy.revocable({ ok: true }, {})
+    revoke()
+    return proxy
+  }
+}
+
+import { makeCircularError, makeRevokedProxy } from edge
+
+describe("json-output hardening (spec/core/execution.md)", () => {
+  it("repairs object keys ending with a raw trailing backslash before ':' in parseJsonObject", () => {
+    const parsed = parseJsonObject<Record<string, string>>('{"C:\\": "root", "dir\\": "tmp"}')
+    assert.deepStrictEqual(parsed, { "C:\\": "root", "dir\\": "tmp" })
+
+    const validEscaped = parseJsonObject<Record<string, string>>('{"quoted \\"key\\"": "ok"}')
+    assert.deepStrictEqual(validEscaped, { 'quoted "key"': "ok" })
+  })
+
+  it("extracts JSON objects even when surrounding prose contains an unmatched double quote", () => {
+    const raw = 'Use a 24" monitor for {"ok": true, "size": "24\\""} output'
+    assert.deepStrictEqual(extractJsonObjects(raw), ['{"ok": true, "size": "24\\""}'])
+
+    const multiple = 'Quoted "prefix {"a": 1} and 12" gap {"b": "x}y"}'
+    assert.deepStrictEqual(extractJsonObjects(multiple), ['{"a": 1}', '{"b": "x}y"}'])
+  })
+
+  it("strips case-insensitive truncated tool_call and paired/truncated function_call markup while preserving prose", () => {
+    assert.strictEqual(containsToolCallShapedMarkup("<TOOL_CALL>SEARCH_WEB"), true)
+    assert.strictEqual(containsToolCallShapedMarkup("<function_call>SEARCH_WEB</function_call>"), true)
+
+    assert.strictEqual(
+      stripJsonStructuralJunkReply("Answer: <TOOL_CALL>SEARCH_WEB<ARG_KEY>q</ARG_KEY>"),
+      "Answer:",
+    )
+    assert.strictEqual(
+      stripJsonStructuralJunkReply("Answer: <Tool_Call><ARG_VALUE>x</ARG_VALUE>"),
+      "Answer:",
+    )
+    assert.strictEqual(
+      stripJsonStructuralJunkReply("Answer: <function_call>SEARCH_WEB</function_call>"),
+      "Answer:",
+    )
+    assert.strictEqual(
+      stripJsonStructuralJunkReply("Answer: <FUNCTION_CALL>SEARCH_WEB<arg_key>q</arg_key>"),
+      "Answer:",
+    )
+    assert.strictEqual(
+      stripJsonStructuralJunkReply("The <tool_call> tag explains syntax"),
+      "The <tool_call> tag explains syntax",
+    )
+  })
+
+  it("repairs raw newlines and trailing-backslash keys inside whole pseudo-tag JSON payloads without salvaging garbage", () => {
+    const withNewline = '<SEARCH_WEB>{"query": "line1\nline2", "C:\\": "root"}</SEARCH_WEB>'
+    assert.deepStrictEqual(parsePseudoTagToolInvocations(withNewline), [
+      {
+        name: "SEARCH_WEB",
+        params: { query: "line1\nline2", "C:\\": "root" },
+      },
+    ])
+
+    const trailingGarbage = '<SEARCH_WEB>{"query": "ok"} trailing</SEARCH_WEB>'
+    assert.deepStrictEqual(parsePseudoTagToolInvocations(trailingGarbage), [])
+  })
+
+  it("preserves Error name, message, and non-circular/circular cause in stringifyForDiagnostics without throwing", () => {
+    const cause = new Error("socket closed")
+    const err = new Error("db timeout", { cause })
+    const single = parseJsonObject<Record<string, unknown>>(stringifyForDiagnostics(err))
+    assert.strictEqual(single?.name, "Error")
+    assert.strictEqual(single?.message, "db timeout")
+    assert.deepStrictEqual(single?.cause, { name: "Error", message: "socket closed" })
+
+    const shared = new Error("shared err")
+    const nested = parseJsonObject<Record<string, unknown>>(
+      stringifyForDiagnostics({ first: shared, second: shared }),
+    )
+    assert.deepStrictEqual(nested?.first, { name: "Error", message: "shared err" })
+    assert.deepStrictEqual(nested?.second, { name: "Error", message: "shared err" })
+
+    const circular = parseJsonObject<Record<string, unknown>>(stringifyForDiagnostics(makeCircularError()))
+    assert.strictEqual(circular?.name, "Error")
+    assert.strictEqual(circular?.message, "circular failure")
+    assert.strictEqual(circular?.cause, "[Circular]")
+
+    assert.strictEqual(typeof stringifyForDiagnostics(makeRevokedProxy()), "string")
+  })
+})

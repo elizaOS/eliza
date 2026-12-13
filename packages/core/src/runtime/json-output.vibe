@@ -93,7 +93,7 @@ export function extractJsonObjects(raw: string): string[] {
       }
       continue
     }
-    if (char === "\"") {
+    if (char === "\"" && depth > 0) {
       inString = true
       continue
     }
@@ -259,7 +259,7 @@ function looksLikeJsonDelimiterAfterString(
     if (char === " " || char === "\n" || char === "\r" || char === "\t") {
       continue
     }
-    return char === "," || char === "}" || char === "]"
+    return char === "," || char === "}" || char === "]" || char === ":"
   }
   return true
 }
@@ -324,17 +324,37 @@ export function stringifyForDiagnostics(value: unknown): string {
   if (typeof value === "string") return value
 
   const ancestors: object[] = []
+  const wrapperToSource = new WeakMap<object, object>()
   try {
     const serialized = JSON.stringify(
       value,
       function(_key, nestedValue: unknown) {
         if (typeof nestedValue === "bigint") return `${nestedValue}n`
         if (nestedValue && typeof nestedValue === "object") {
-          while (ancestors.length && ancestors.at(-1) !== this) {
+          const holder: unknown = this && typeof this === "object"
+            ? (wrapperToSource.get(this as object) ?? this)
+            : this
+          while (ancestors.length && ancestors.at(-1) !== holder) {
             ancestors.pop()
           }
           if (ancestors.includes(nestedValue)) return "[Circular]"
           ancestors.push(nestedValue)
+          if (nestedValue instanceof Error) {
+            const projected: Record<string, unknown> = {
+              name: nestedValue.name,
+              message: nestedValue.message,
+            }
+            if (nestedValue.cause !== undefined) {
+              projected.cause = nestedValue.cause
+            }
+            for (const ownKey of Object.keys(nestedValue)) {
+              if (ownKey !== "name" && ownKey !== "message" && ownKey !== "cause") {
+                projected[ownKey] = (nestedValue as unknown as Record<string, unknown>)[ownKey]
+              }
+            }
+            wrapperToSource.set(projected, nestedValue)
+            return projected
+          }
         }
         return nestedValue
       },
@@ -364,8 +384,8 @@ const PSEUDO_TAG_INVOCATION_RE = new RegExp(
   `<(${PSEUDO_TOOL_SNAKE_NAME_SRC})>\\s*(\\{[\\s\\S]*?\\})\\s*<\\/\\1>`,
   "g",
 )
-const PAIRED_TOOL_CALL_RE = /<tool_call\b[\s\S]*?<\/tool_call>/gi
-const TRUNCATED_TOOL_CALL_RE = /<tool_call\b[^>]*>\s*(?=[A-Z][A-Z0-9_]{2,}|[\s\S]*?<arg_(?:key|value)\b)[\s\S]*$/g
+const PAIRED_TOOL_CALL_RE = /<(tool_call|function_call)\b[\s\S]*?<\/\1>/gi
+const TRUNCATED_TOOL_CALL_RE = /<(?:[tT][oO][oO][lL]|[fF][uU][nN][cC][tT][iI][oO][nN])_[cC][aA][lL][lL]\b[^>]*>\s*(?=[A-Z][A-Z0-9_]{2,}|[\s\S]*?<[aA][rR][gG]_(?:[kK][eE][yY]|[vV][aA][lL][uU][eE])\b)[\s\S]*$/g
 const JSON_PUNCTUATION_ONLY_RE = /^[\s{}[\]":,]+$/
 
 export function containsToolCallShapedMarkup(text: string): boolean {
@@ -380,15 +400,15 @@ export function parsePseudoTagToolInvocations(
   if (!text?.includes("<")) return []
   const calls: Array<{ name: string; params: Record<string, unknown> }> = []
   for (const match of text.matchAll(PSEUDO_TAG_INVOCATION_RE)) {
-    try {
-      const parsed: unknown = JSON.parse(match[2])
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        calls.push({
-          name: match[1],
-          params: parsed as Record<string, unknown>,
-        })
-      }
-    } catch {
+    const parsed = parseObjectCandidateWithRepairs<Record<string, unknown>>(
+      match[2],
+      "whole",
+    )
+    if (parsed) {
+      calls.push({
+        name: match[1],
+        params: parsed,
+      })
     }
   }
   return calls
