@@ -1,0 +1,13 @@
+// spec/inbox/outgoing.md, "A saved attachment of any type is a checked byte copy, never opened"
+import { assert, it } from "@effect/vitest"
+import { attachmentNameSafe } from "../src/mailbox/attachments.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(attachmentNameSafe("CON.txt"), false)
+    assert.strictEqual(attachmentNameSafe("report.pdf "), false)
+    assert.strictEqual(attachmentNameSafe("report."), false)
+    assert.strictEqual(attachmentNameSafe("\u200b.txt"), false)
+    assert.strictEqual(attachmentNameSafe("report.pdf"), true)
+  })
+})
