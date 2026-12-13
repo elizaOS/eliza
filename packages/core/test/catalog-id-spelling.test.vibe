@@ -8,4 +8,6 @@ it.effect("an underscored or repeatedly prefixed catalog id still resolves (spec
     assert.strictEqual(getConnectorAccountCatalogEntry("google_workspace")?.connectorId, "google")
     assert.strictEqual(getConnectorAccountCatalogEntry("@elizaos/plugin-plugin-google")?.connectorId, "google")
     assert.strictEqual(getConnectorAccountCatalogEntry("plugin_twitter")?.connectorId, "x")
+    assert.strictEqual(normalizeConnectorCatalogId("_google_"), "google")
+    assert.strictEqual(getConnectorAccountCatalogEntry("plugin_-google")?.connectorId, "google")
   })
