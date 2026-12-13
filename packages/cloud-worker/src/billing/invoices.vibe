@@ -120,6 +120,10 @@ const lockedPortal: ReadonlyArray<readonly [string, string]> = [
   [`metadata[${portalConfigurationKey}]`, portalConfigurationVersion]
 ]
 
+export function providerBaseUrl(apiUrl: string): string {
+  return apiUrl.replace(/\/+$/, "")
+}
+
 interface ProviderCall {
   readonly method: "GET" | "POST"
   readonly path: string
@@ -134,7 +138,7 @@ effect function provider<A>(call: ProviderCall, schema: Schema.Codec<A>): A!(Pro
   const key = deployment.secret(billing.secretKeyEnv) catch effect () => { throw new ProviderFailed({ path: call.path, status: 0 }) }
   const client = try HttpClient.HttpClient
   const form = new URLSearchParams(call.params === undefined ? [] : call.params.map(([name, value]) => [name, value]))
-  const url = `${billing.apiUrl}${call.path}${call.method === "GET" && call.params !== undefined ? `?${form.toString()}` : ""}`
+  const url = `${providerBaseUrl(billing.apiUrl)}${call.path}${call.method === "GET" && call.params !== undefined ? `?${form.toString()}` : ""}`
   let request = HttpClientRequest.setHeader(HttpClientRequest.make(call.method)(url), "authorization", `Bearer ${key}`)
   if (call.idempotencyKey !== undefined) request = HttpClientRequest.setHeader(request, "idempotency-key", call.idempotencyKey)
   if (call.method === "POST") request = HttpClientRequest.bodyText(request, form.toString(), "application/x-www-form-urlencoded")

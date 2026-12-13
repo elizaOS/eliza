@@ -1,0 +1,9 @@
+// spec/cloud/billing/subscriptions.md, "Story: Read my invoices and open the billing portal"
+import { assert, it } from "@effect/vitest"
+import { providerBaseUrl } from "../src/billing/invoices.vibe"
+
+it("a trailing-slash provider base joins its path once and a plain base is kept (spec/cloud/billing/subscriptions.md, 'Story: Read my invoices and open the billing portal')", () => {
+    assert.strictEqual(providerBaseUrl("https://api.example.com/"), "https://api.example.com")
+    assert.strictEqual(providerBaseUrl("https://api.example.com/base//"), "https://api.example.com/base")
+    assert.strictEqual(providerBaseUrl("https://api.example.com"), "https://api.example.com")
+})
