@@ -1,0 +1,10 @@
+// spec/os/browser/chromium.md, "Story: Replace the image's WebView provider only with the pinned one"
+import { assert, it } from "@effect/vitest"
+import { gnAssignment } from "../src/browser/chromium-build.vibe"
+
+it("a hash inside a quoted GN value is kept and a duplicate assignment is refused (spec/os/browser/chromium.md, 'Story: Replace the image's WebView provider only with the pinned one')", () => {
+    assert.strictEqual(gnAssignment("target_os = \"android\" # reviewed", "target_os"), "\"android\"")
+    assert.strictEqual(gnAssignment("system_webview_package_name = \"ai.elizaos#browser\"", "system_webview_package_name"), "\"ai.elizaos#browser\"")
+    assert.strictEqual(gnAssignment("target_os = \"android\"\ntarget_os = \"linux\"", "target_os"), undefined)
+    assert.strictEqual(gnAssignment("target_os = \"android", "target_os"), undefined)
+})

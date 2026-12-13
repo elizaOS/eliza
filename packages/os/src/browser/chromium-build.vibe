@@ -304,9 +304,25 @@ export effect function prepareChromium(options: PrepareChromium) {
   return prepared
 }
 
-function gnAssignment(gnArgs: string, name: string): string | undefined {
-  const matches = [...gnArgs.matchAll(new RegExp(`^\\s*${name}\\s*=\\s*([^#\\n]+)\\s*(?:#.*)?$`, "gm"))]
-  return matches.length === 1 ? matches[0]?.[1]?.trim() : undefined
+export function gnAssignment(gnArgs: string, name: string): string | undefined {
+  const values: string[] = []
+  for (const line of gnArgs.split(/\r?\n/)) {
+    const match = new RegExp(`^\\s*${name}\\s*=\\s*(.+)$`).exec(line)
+    if (match?.[1] === undefined) continue
+    let value = ""
+    let quoted = false
+    let escaped = false
+    for (const character of match[1]) {
+      if (!quoted && character === "#") break
+      value += character
+      if (escaped) escaped = false
+      else if (quoted && character === "\\") escaped = true
+      else if (character === '"') quoted = !quoted
+    }
+    if (quoted) return undefined
+    values.push(value.trim())
+  }
+  return values.length === 1 ? values[0] : undefined
 }
 
 export effect function chromiumBuildPlan(options: { readonly source: string; readonly build: string; readonly gnArgs: string; readonly jobs?: number | undefined; readonly target?: string | undefined }) {
