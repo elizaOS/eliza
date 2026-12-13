@@ -8,5 +8,8 @@ it.effect("http mail links are extracted inside a whole limit", effect () => {
     assert.deepStrictEqual(extractMailLinks(text, Number.NaN).links.map((link) => link.href), ["http://example.com/a", "https://example.org/b"])
     assert.deepStrictEqual(extractMailLinks(text, -1), { links: [], omitted: 2 })
     assert.strictEqual(extractMailLinks(text, 1).omitted, 1)
+    const many = Array.from({ length: 60 }, (_, i) => `https://example.com/${i}`).join(" ")
+    assert.strictEqual(extractMailLinks(many, Number.POSITIVE_INFINITY).links.length, 60)
+    assert.strictEqual(extractMailLinks(many, Number.POSITIVE_INFINITY).omitted, 0)
   })
 })
