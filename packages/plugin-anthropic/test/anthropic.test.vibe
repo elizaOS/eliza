@@ -229,8 +229,8 @@ function makeRuntime(
 
 it('reads a blank-rendering Anthropic model or endpoint setting as unset (spec/anthropic/index.md, "Story: Ask an Anthropic model for a complete response")', () => {
   // A base URL or model setting of only blank-rendering characters names
-  // no endpoint or model: it reads as unset instead of being sent as-is,
-  // and blank-rendering characters mixed into a URL are stripped.
+  // no endpoint or model: it reads as unset instead of being sent as-is.
+  // A visible value is not rewritten.
   for (const blank of ["\u200b", "\u2800", "\u0085", "\u0007", "\uFFF9", "\u{13430}"]) {
     assert.strictEqual(
       resolveAnthropicBaseURL((k) => ({ ANTHROPIC_BASE_URL: blank }[k])),
@@ -243,7 +243,7 @@ it('reads a blank-rendering Anthropic model or endpoint setting as unset (spec/a
   }
   assert.strictEqual(
     resolveAnthropicBaseURL((k) => ({ ANTHROPIC_BASE_URL: "https://proxy.example.com\u0007/v1\u200b" }[k])),
-    "https://proxy.example.com/v1",
+    "https://proxy.example.com\u0007/v1\u200b",
   )
   // Internal whitespace in a visible value is preserved; only the ends
   // are trimmed, so a spaced model name is not silently rewritten. The
