@@ -280,6 +280,9 @@ export function handleCloudTextEmbedding(runtime: IAgentRuntime, params: TextEmb
     if (first === undefined || first.embedding.length === 0) {
       throw new CloudModelFailed({ stage: "embedding", status: 502, detail: "Cloud embedding response returned no vector." })
     }
+    if ((dims !== undefined && first.embedding.length !== dims) || first.embedding.some((value) => !Number.isFinite(value))) {
+      throw new CloudModelFailed({ stage: "embedding", status: 502, detail: "Cloud embedding response returned a vector outside the requested space." })
+    }
     return [...first.embedding]
   })
 }
