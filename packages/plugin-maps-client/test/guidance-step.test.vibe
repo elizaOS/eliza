@@ -1,0 +1,17 @@
+// spec/maps/guidanceRecovery.md, "A passed maneuver stays passed"
+import { assert, it } from "@effect/vitest"
+import { atStep } from "../src/client/guidance.vibe"
+
+it.effect("regression", effect () => {
+  const progress = { alongMeters: 100, maneuverAlongMeters: [Number.NaN, 300], next: { index: 9 }, then: { index: 10 } } as never
+  const steps = [{ instruction: "Turn" }, { instruction: "Arrive" }] as never
+  const placed = atStep(progress, steps, 0)
+  const negative = atStep(progress, steps, -1)
+  const fractional = atStep(progress, steps, 0.5)
+  try Effect.try(() => {
+    assert.strictEqual(placed.next?.distanceMeters, 0)
+    assert.strictEqual(negative.next, undefined)
+    assert.strictEqual(negative.then, undefined)
+    assert.strictEqual(fractional.next, undefined)
+  })
+})

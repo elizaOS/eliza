@@ -64,11 +64,14 @@ export function advanceStep(
 
 export function atStep(progress: RouteProgress, steps: readonly RouteStep[], index: number): RouteProgress {
   const { next: _next, then: _then, ...rest } = progress
+  if (!Number.isSafeInteger(index) || index < 0) return rest
   const nextStep = steps[index]
   const thenStep = steps[index + 1]
+  const maneuverAt = progress.maneuverAlongMeters[index]
+  const distanceMeters = maneuverAt !== undefined && Number.isFinite(maneuverAt) && Number.isFinite(progress.alongMeters) ? Math.max(0, maneuverAt - progress.alongMeters) : 0
   return {
     ...rest,
-    ...(nextStep === undefined ? {} : { next: { index, step: nextStep, distanceMeters: Math.max(0, (progress.maneuverAlongMeters[index] ?? progress.alongMeters) - progress.alongMeters) } }),
+    ...(nextStep === undefined ? {} : { next: { index, step: nextStep, distanceMeters } }),
     ...(thenStep === undefined ? {} : { then: { index: index + 1, step: thenStep } }),
   }
 }
