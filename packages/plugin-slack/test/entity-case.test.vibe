@@ -1,0 +1,11 @@
+// spec/slack/index.md, "The agent reads the &, < and > a Slack member typed"
+import { assert, it } from "@effect/vitest"
+import { decodeSlackText } from "../src/text.vibe"
+
+it.effect("Slack entities are read in any letter case", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(decodeSlackText("fish &AMP; chips"), "fish & chips")
+    assert.strictEqual(decodeSlackText("&Lt;tag&GT;"), "<tag>")
+    assert.strictEqual(decodeSlackText("a &amp; b"), "a & b")
+  })
+})

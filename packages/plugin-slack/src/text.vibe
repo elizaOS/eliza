@@ -2,5 +2,5 @@
 import { slackEntityText } from "../gen/slack.effect.vibe"
 
 export function decodeSlackText(text: string): string {
-  return text.replace(/&(amp|lt|gt);/g, (_entity, name: string) => slackEntityText(name))
+  return text.replace(/&(amp|lt|gt);/gi, (_entity, name: string) => slackEntityText(name.toLowerCase()))
 }
