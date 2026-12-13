@@ -1,10 +1,13 @@
 // spec/cloud/billing/subscriptions.md, "Story: Read my invoices and open the billing portal"
 import { assert, it } from "@effect/vitest"
-import { invoiceCursorProblem } from "../src/billing/invoices.vibe"
+import { invoiceCursorProblem, invoiceLineTextProblem } from "../src/billing/invoices.vibe"
 
 it("a page ending at no invoice is refused and a named cursor pages on (spec/cloud/billing/subscriptions.md, 'Story: Read my invoices and open the billing portal')", () => {
     assert.strictEqual(invoiceCursorProblem(false, undefined), undefined)
     assert.strictEqual(invoiceCursorProblem(true, "in_123"), undefined)
     assert.isTrue(invoiceCursorProblem(true, "not-an-invoice") !== undefined)
     assert.isTrue(invoiceCursorProblem(true, undefined) !== undefined)
+    assert.strictEqual(invoiceLineTextProblem([{ description: "Seat" }]), undefined)
+    assert.isTrue(invoiceLineTextProblem([{ description: "x".repeat(2001) }]) !== undefined)
+    assert.isTrue(invoiceLineTextProblem([{ description: "bad\u0001line" }]) !== undefined)
 })

@@ -204,7 +204,9 @@ effect function listInvoices(organizationId: string, limit: number, cursor: stri
   }, ProviderInvoices)
   const invoices = listed.data.flatMap((invoice) => {
     const status = issued(invoice)
-    return status !== undefined && invoice.customer !== null && invoiceVisible(subscription, invoice.customer) ? [summaryOf(invoice, status)] : []
+    if (status === undefined || invoice.customer === null || !invoiceVisible(subscription, invoice.customer)) return []
+    if (invoiceLineTextProblem(invoice.lines.data) !== undefined) throw new ProviderFailed({ path: "/v1/invoices", status: 200 })
+    return [summaryOf(invoice, status)]
   })
   const last = listed.data.at(-1)
   if (invoiceCursorProblem(listed.has_more, last?.id) !== undefined) throw new ProviderFailed({ path: "/v1/invoices", status: 200 })
