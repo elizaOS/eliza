@@ -22,10 +22,18 @@ const aliases: Readonly<Record<string, string>> = {
   mt: "America/Denver", mst: "America/Denver", mdt: "America/Denver", mountain: "America/Denver",
   ct: "America/Chicago", cst: "America/Chicago", cdt: "America/Chicago", central: "America/Chicago",
   et: "America/New_York", est: "America/New_York", edt: "America/New_York", eastern: "America/New_York",
+  sgt: "Asia/Singapore", hkt: "Asia/Hong_Kong", awst: "Australia/Perth", acst: "Australia/Adelaide",
+  nzdt: "Pacific/Auckland", chst: "Pacific/Guam", pkt: "Asia/Karachi", npt: "Asia/Kathmandu",
+  jakarta: "Asia/Jakarta", makassar: "Asia/Makassar", jayapura: "Asia/Jayapura", tokyo: "Asia/Tokyo",
+  seoul: "Asia/Seoul", shanghai: "Asia/Shanghai", singapore: "Asia/Singapore", kolkata: "Asia/Kolkata",
+  dubai: "Asia/Dubai", london: "Europe/London", paris: "Europe/Paris", berlin: "Europe/Berlin",
+  sydney: "Australia/Sydney", perth: "Australia/Perth", auckland: "Pacific/Auckland",
+  "new york": "America/New_York", "los angeles": "America/Los_Angeles", chicago: "America/Chicago",
+  denver: "America/Denver", toronto: "America/Toronto", "sao paulo": "America/Sao_Paulo",
 }
 
 export function resolveZone(named: string): string | undefined {
-  const plain = named.trim().replace(/[.,!;]+$/u, "").replace(/\s+time$/iu, "").trim()
+  const plain = named.trim().replace(/[.,!;]+$/u, "").replace(/\s+time(?:\s+zone)?$/iu, "").trim()
   if (plain === "" || plain.length > 64) return undefined
   const alias = plain.toLowerCase()
   if (Object.hasOwn(aliases, alias)) return aliases[alias]
