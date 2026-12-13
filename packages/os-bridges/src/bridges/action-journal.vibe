@@ -83,6 +83,7 @@ const Entry = Schema.Union([
     result: Schema.optionalKey(Fields),
   }).check(Schema.makeFilter((entry) => entry.status !== "succeeded" || entry.attemptId !== undefined)),
 ])
+export const decodeJournalEntry = Schema.decodeUnknownOption(Entry)
 schema Reserved { created: boolean; entry: Entry }
 schema Stored { entry: Entry }
 const Found = Schema.Struct({ entry: Schema.NullOr(Entry) })

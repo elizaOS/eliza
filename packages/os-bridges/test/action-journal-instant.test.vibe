@@ -1,6 +1,6 @@
 // spec/os/android/deletionWindow.md, "A record waiting in its window is hidden from its list only while queued with its clock intact"
 import { assert, it } from "@effect/vitest"
-import { isJournalInstant } from "../src/bridges/action-journal.vibe"
+import { decodeJournalEntry, isJournalInstant } from "../src/bridges/action-journal.vibe"
 
 it("a negative, fractional or NaN journal instant is refused and a real instant stands (spec/os/android/deletionWindow.md, 'A record waiting in its window is hidden from its list only while queued with its clock intact')", () => {
     assert.isTrue(isJournalInstant(0))
@@ -8,4 +8,9 @@ it("a negative, fractional or NaN journal instant is refused and a real instant 
     assert.isFalse(isJournalInstant(-1))
     assert.isFalse(isJournalInstant(1.5))
     assert.isFalse(isJournalInstant(Number.NaN))
+    const base = { scope: "a".repeat(64), proposalId: "proposal-1", operationId: "operation-1", operationHash: "b".repeat(64), record: {}, createdAt: 1700000000000 }
+    assert.strictEqual(decodeJournalEntry({ ...base, phase: "applying", attemptId: "attempt-1", applyingAt: 1700000000001 })._tag, "Some")
+    assert.strictEqual(decodeJournalEntry({ ...base, phase: "terminal", status: "failed", summary: "no", attemptId: "attempt-1", finishedAt: 1700000000002 })._tag, "Some")
+    assert.strictEqual(decodeJournalEntry({ ...base, phase: "terminal", status: "failed", summary: "no", attemptId: "attempt-1", finishedAt: 1.5 })._tag, "None")
+    assert.strictEqual(decodeJournalEntry({ ...base, phase: "applying", attemptId: "not an id!" })._tag, "None")
 })
