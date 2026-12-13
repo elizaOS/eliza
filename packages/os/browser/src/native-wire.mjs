@@ -152,6 +152,9 @@ export class NativeMessageAssembler {
       !Number.isSafeInteger(frame.index) ||
       !Number.isSafeInteger(frame.count) ||
       frame.count < 1 ||
+      frame.count > 1024 ||
+      frame.id.length > 128 ||
+      this.pending.size > 16 ||
       frame.index < 0 ||
       frame.index >= frame.count ||
       typeof frame.data !== "string"
