@@ -555,9 +555,11 @@ export function serializeSceneForPrompt(scene: Scene, options: SerializeOptions 
   const orderedOcr = [...scene.ocr].sort((a, b) => b.conf - a.conf || a.text.localeCompare(b.text))
   const orderedApps = [...scene.apps].sort((a, b) => b.windows.length - a.windows.length || a.name.localeCompare(b.name))
 
-  const ocrSlice = options.maxOcrBoxes ? orderedOcr.slice(0, options.maxOcrBoxes) : orderedOcr
-  const axSlice = options.maxAxNodes ? orderedAx.slice(0, options.maxAxNodes) : orderedAx
-  const appSlice = options.maxApps ? orderedApps.slice(0, options.maxApps) : orderedApps
+  const capped = <Row>(rows: readonly Row[], cap: number | undefined): readonly Row[] =>
+    cap !== undefined && Number.isFinite(cap) && cap > 0 ? rows.slice(0, Math.floor(cap)) : rows
+  const ocrSlice = capped(orderedOcr, options.maxOcrBoxes)
+  const axSlice = capped(orderedAx, options.maxAxNodes)
+  const appSlice = capped(orderedApps, options.maxApps)
 
   const payload = {
     timestamp: scene.timestamp,
