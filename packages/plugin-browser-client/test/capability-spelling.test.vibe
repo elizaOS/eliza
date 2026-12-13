@@ -1,12 +1,15 @@
 // spec/browser/control.md, "Story: Offer only the Browser controls my phone negotiated"
 import { assert, it } from "@effect/vitest"
-import { browserControlCapabilityAvailable, isBrowserControlType } from "../src/contract.vibe"
+import { browserControlCapabilityAvailable, browserControlFormAvailable, isBrowserControlType, parseBrowserControl } from "../src/contract.vibe"
 
 it.effect("a negotiated Browser capability reads past case and padding", effect () => {
   try Effect.try(() => {
     assert.strictEqual(browserControlCapabilityAvailable("browser_search", [" Browser.Search.V1 "]), true)
     assert.strictEqual(browserControlCapabilityAvailable("browser_search", []), false)
-    assert.strictEqual(isBrowserControlType(" Browser_Search "), true)
+    assert.strictEqual(isBrowserControlType("browser_search"), true)
+    assert.strictEqual(isBrowserControlType(" Browser_Search "), false)
     assert.strictEqual(isBrowserControlType("browser_delete"), false)
+    assert.deepStrictEqual(parseBrowserControl({ type: " Browser_Search ", query: "cats" }), { ok: true, operation: { type: "browser_search", query: "cats" } })
+    assert.strictEqual(browserControlFormAvailable({ type: "browser_tab_close", all: true }, [" Browser.Tabs.V1 ", " Browser.Tabs.Close-All.V1 "]), true)
   })
 })

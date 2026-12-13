@@ -86,7 +86,7 @@ function negotiatedOf(capabilities: readonly string[] | undefined): Negotiated {
 }
 
 export function isBrowserControlType(type: unknown): type is BrowserControlType {
-  return typeof type === "string" && Object.hasOwn(CONTROLS, type.trim().toLowerCase())
+  return typeof type === "string" && Object.hasOwn(CONTROLS, type)
 }
 
 export function isBrowserControl(value: unknown): value is BrowserControlOperation {
@@ -120,12 +120,12 @@ export function browserControlFormAvailable(operation: BrowserControlOperation, 
   const negotiated = negotiatedOf(capabilities)
   return form === undefined
     ? controlOffered(CONTROLS[operation.type], negotiated)
-    : closeFormOffered(form, negotiated, capabilities?.includes(BROWSER_TABS_CLOSE_ALL_CAPABILITY) === true)
+    : closeFormOffered(form, negotiated, negotiated.closeAllCapability)
 }
 
 export function browserCloseAnswer(operation: BrowserControlOperation, capabilities?: readonly string[]): CloseAnswer | undefined {
   const form = closeForm(operation)
-  return form === undefined ? undefined : closeAnswer(form, negotiatedOf(capabilities), capabilities?.includes(BROWSER_TABS_CLOSE_ALL_CAPABILITY) === true)
+  return form === undefined ? undefined : closeAnswer(form, negotiatedOf(capabilities), negotiatedOf(capabilities).closeAllCapability)
 }
 
 export function browserCloseAllNotice(closing: readonly BrowserTabLine[] | null): string | undefined {
@@ -204,7 +204,11 @@ function searchSite(value: unknown): string | undefined {
 }
 
 export function parseBrowserControl(value: unknown): BrowserParse<BrowserControlOperation> {
-  if (!isBrowserControl(value)) return refuse("Unsupported Browser operation")
+  const named = typeof value === "object" && value !== null && "type" in value && typeof value.type === "string"
+    ? { ...value, type: value.type.trim().toLowerCase() }
+    : value
+  if (!isBrowserControl(named)) return refuse("Unsupported Browser operation")
+  value = named
   const accept = (operation: BrowserControlOperation): BrowserParse<BrowserControlOperation> => ({ ok: true, operation })
   switch (value.type) {
     case "browser_search": {
