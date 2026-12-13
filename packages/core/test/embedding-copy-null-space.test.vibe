@@ -1,0 +1,12 @@
+// spec/core/embeddingSpace.md, "Story: Keep stored vectors in their verified representation"
+import { assert, it } from "@effect/vitest"
+import { copyEmbeddingVectorSpaceOrThrow, identifyEmbeddingVectorOrThrow } from "../src/embedding-vector-space.vibe"
+
+it.effect("a null space is not copied onto a different vector (spec/core/embeddingSpace.md, 'Story: Keep stored vectors in their verified representation')", () =>
+  effect {
+    const source = identifyEmbeddingVectorOrThrow([1, 2], null)
+    assert.throws(() => copyEmbeddingVectorSpaceOrThrow(source, [1]))
+    const target = [1, 2]
+    copyEmbeddingVectorSpaceOrThrow(source, target)
+    assert.deepStrictEqual(target, [1, 2])
+  })
