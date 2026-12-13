@@ -98,9 +98,15 @@ export effect function mcpToolActions(server: McpServer) {
   const policy = try McpConnectionPolicy
   const listed = try listMcpTools(server)
   const taken = new Set<string>()
-  return listed.tools.map((tool): Action => ({
+  const seenTools = new Set<string>()
+  return listed.tools.filter((tool) => {
+    const named = tool.name.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() !== ""
+    if (!named || seenTools.has(tool.name)) return false
+    seenTools.add(tool.name)
+    return true
+  }).map((tool): Action => ({
     name: actionName(server.serverId, tool.name, taken),
-    description: tool.description ?? `Call ${tool.name} on the ${server.serverId} MCP server.`,
+    description: tool.description !== undefined && tool.description.trim() !== "" ? tool.description : `Call ${tool.name} on the ${server.serverId} MCP server.`,
     contexts: ["connectors"],
     roleGate: { minRole: "ADMIN" },
     parameters: mcpToolParameters(tool.inputSchema),
