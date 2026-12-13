@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { speakTalkMode, type TalkSession } from "../src/index.vibe"
+
+it.effect("padded speak text reaches the bridge trimmed", effect () => {
+  const session: TalkSession = { conversationId: "talk-1", ownerSession: true, active: true, captureLease: true, outputFocus: true, onCall: false }
+  const sent: string[] = []
+  const port = { speak: async ({ text }: { text: string }) => { sent.push(text); return { completed: true, interrupted: false, usedSystemTts: false } } }
+  const spoken = try speakTalkMode(session, { text: "  Hello there  " }, port as never)
+  try Effect.try(() => {
+    assert.deepStrictEqual(sent, ["Hello there"])
+    assert.strictEqual(spoken.completed, true)
+  })
+})
