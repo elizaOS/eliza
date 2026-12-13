@@ -1,0 +1,10 @@
+// spec/x/threads.md, "Duplicate detection catches exact repeats and 90% word-overlap posts while page limits stay within endpoint bounds"
+import { assert, it } from "@effect/vitest"
+import { parseActionResponseFromText } from "../src/limits-and-text.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(parseActionResponseFromText("do not [LIKE] this"), { like: false, retweet: false, quote: false, reply: false })
+    assert.deepStrictEqual(parseActionResponseFromText("[LIKE] and [REPLY]"), { like: true, retweet: false, quote: false, reply: true })
+  })
+})
