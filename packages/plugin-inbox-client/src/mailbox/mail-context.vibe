@@ -59,9 +59,10 @@ export const MAIL_CONTEXT_REVIEW_TTL_MS: number = handoffTtlMs
 
 export effect function reviewMailContext(source: MailContextSource, destination: MailContextDestination): ReviewedMailContext!MailContextRefused {
   const copy = structuredClone({ source, destination })
+  const named = (value: string) => value.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() !== ""
   const admitted = handoffReviewable({
-    sourceNamed: source.accountId !== "" && source.messageId !== "" && source.revision !== "",
-    destinationNamed: destination.sessionId !== "" && destination.agentId !== "",
+    sourceNamed: named(source.accountId) && named(source.messageId) && named(source.revision),
+    destinationNamed: named(destination.ownerId) && named(destination.agentId) && named(destination.sessionId) && named(destination.origin),
     sourceBytes: utf8Length(JSON.stringify(copy.source)),
   })
   if (!admitted) throw new MailContextRefused({ reason: utf8Length(JSON.stringify(copy.source)) > handoffMaxBytes ? "too-large" : "unselected" })

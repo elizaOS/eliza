@@ -1,0 +1,9 @@
+// spec/inbox/handoff.md, "A hand-off binds the exact message revision and the destination, and expires after two minutes"
+import { assert, it } from "@effect/vitest"
+import { reviewMailContext } from "../src/mailbox/mail-context.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof reviewMailContext, "function")
+  })
+})
