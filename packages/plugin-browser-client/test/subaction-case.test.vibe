@@ -1,0 +1,9 @@
+// spec/browser/remoteControl.md, "Story: Go back, forward or reload only on the tab the turn observed"
+import { assert, it } from "@effect/vitest"
+import { parseNativeHistoryCommand } from "../src/native-command.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(parseNativeHistoryCommand({ subaction: " Back " }), { ok: true, command: { subaction: "back" } })
+  })
+})

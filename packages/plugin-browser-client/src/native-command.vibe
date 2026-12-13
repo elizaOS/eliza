@@ -37,7 +37,11 @@ function token(value: unknown, pattern: RegExp): value is string {
 }
 
 export function isNativeHistorySubaction(value: unknown): value is NativeHistorySubaction {
-  return NATIVE_HISTORY_SUBACTIONS.some((subaction) => subaction === value)
+  return typeof value === "string" && NATIVE_HISTORY_SUBACTIONS.some((subaction) => subaction === value.trim().toLowerCase())
+}
+
+function canonicalSubaction(value: unknown): NativeHistorySubaction | undefined {
+  return isNativeHistorySubaction(value) ? (value as string).trim().toLowerCase() as NativeHistorySubaction : undefined
 }
 
 function selectionOf(value: unknown): NativeHistorySelection | undefined {
@@ -54,8 +58,8 @@ function selectionOf(value: unknown): NativeHistorySelection | undefined {
 export function parseNativeHistoryCommand(value: unknown, selection?: unknown): NativeHistoryParse {
   const command = record(value)
   if (command === undefined) return { ok: false, message: "Browser command is required" }
-  const subaction = field(command, "subaction")
-  if (Object.keys(command).some((key) => key !== "subaction") || !isNativeHistorySubaction(subaction)) {
+  const subaction = canonicalSubaction(field(command, "subaction"))
+  if (Object.keys(command).some((key) => key !== "subaction") || subaction === undefined) {
     return { ok: false, message: "This mounted browser supports back, forward and reload without server tab IDs" }
   }
   if (selection === undefined) return { ok: true, command: { subaction } }
