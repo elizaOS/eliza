@@ -1,14 +1,20 @@
 // spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"
 import { assert, it } from "@effect/vitest"
-import { delayMs, scheduleOnce } from "../src/timing.vibe"
+import { delayMs, scheduleOnce, schedulePeriodic } from "../src/timing.vibe"
 
 it.effect("regression", effect () => {
-  try Effect.promise(() => delayMs(Number.NaN))
-  try Effect.promise(() => delayMs(Number.POSITIVE_INFINITY))
+  let resolved = false
+  void delayMs(Number.POSITIVE_INFINITY).then(() => { resolved = true })
+  void delayMs(Number.NaN).then(() => { resolved = true })
   const fired: string[] = []
-  scheduleOnce(Number.NaN, () => fired.push("once"))
+  scheduleOnce(Number.NaN, () => fired.push("once-nan"))
+  scheduleOnce(Number.POSITIVE_INFINITY, () => fired.push("once-infinity"))
+  const periodic = schedulePeriodic(Number.POSITIVE_INFINITY, () => fired.push("periodic"))
+  schedulePeriodic(Number.NaN, () => fired.push("periodic-nan"))
   try Effect.sleep("50 millis")
+  periodic.cancel()
   try Effect.try(() => {
-    assert.deepStrictEqual(fired, ["once"])
+    assert.deepStrictEqual(fired, [])
+    assert.strictEqual(resolved, false)
   })
 })
