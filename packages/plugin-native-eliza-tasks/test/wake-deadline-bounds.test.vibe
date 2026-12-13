@@ -1,0 +1,21 @@
+import { assert, it } from "@effect/vitest"
+import { elizaTasksMachine, observeTaskWakes, scheduleTaskWake } from "../src/index.vibe"
+
+it.effect("a wake with an unreadable deadline is ignored", effect () => {
+  const observed: string[] = []
+  let handler: ((event: unknown) => void) | undefined
+  const port = {
+    scheduleNext: async () => ({ scheduled: true, identifier: "ai.eliza.tasks.refresh", earliestBeginAtMs: null, reason: null }),
+    addListener: async (_name: string, listener: (event: unknown) => void) => { handler = listener; return { remove: async () => {} } },
+  }
+  provide elizaTasksMachine() {
+    const { schedule } = try scheduleTaskWake({ earliestBeginSec: 1 }, port as never)
+    const dueAt = schedule.refreshAt + 500
+    try scoped(effect {
+      try observeTaskWakes((wake) => { observed.push(wake.kind) }, {}, port as never)
+      handler?.({ kind: "refresh", identifier: "ai.eliza.tasks.refresh", deadlineSec: -5, firedAtMs: dueAt, payload: {} })
+      handler?.({ kind: "refresh", identifier: "ai.eliza.tasks.refresh", deadlineSec: 25, firedAtMs: dueAt, payload: {} })
+    })
+    try Effect.try(() => assert.deepStrictEqual(observed, ["refresh"]))
+  }
+})
