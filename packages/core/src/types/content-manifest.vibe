@@ -6,7 +6,6 @@ import {
   type InvalidContentContract,
   READ_RANGE_UNITS,
   type ReadRangeUnit,
-  rejectUnknownKeys,
   requireRecord,
   safeOffset,
   validateContentReference,
@@ -76,10 +75,84 @@ effect function timestamp(value: unknown, label: string): string!InvalidContentM
   return text
 }
 
+function readOwnEnumerableKeys(value: Record<string, unknown>): string[] | null {
+  try {
+    return Object.keys(value)
+  } catch {
+    return null
+  }
+}
+
+function readPropertyOnce(
+  record: Record<string, unknown>,
+  key: string,
+): { readonly ok: true; readonly value: unknown } | { readonly ok: false } {
+  try {
+    return { ok: true, value: record[key] }
+  } catch {
+    return { ok: false }
+  }
+}
+
+function readArrayLength(value: unknown): number | null {
+  try {
+    if (!Array.isArray(value)) return null
+    const length = value.length
+    return typeof length === "number" && Number.isSafeInteger(length) && length >= 0 ? length : null
+  } catch {
+    return null
+  }
+}
+
+function readOwnArrayElement(
+  value: readonly unknown[],
+  index: number,
+): { readonly status: "ok"; readonly value: unknown } | { readonly status: "missing" } | { readonly status: "error" } {
+  try {
+    if (!Object.prototype.hasOwnProperty.call(value, index)) return { status: "missing" }
+    return { status: "ok", value: value[index] }
+  } catch {
+    return { status: "error" }
+  }
+}
+
+effect function snapshotRecord<E>(
+  value: unknown,
+  allowed: ReadonlySet<string>,
+  label: string,
+  fail: (message: string) => E,
+): Record<string, unknown>!E {
+  const record = try requireRecord(value, label, fail)
+  const keys = readOwnEnumerableKeys(record)
+  if (keys === null) throw fail(`${label} must be an object`)
+  const unknown: string[] = []
+  for (const key of keys) {
+    if (!allowed.has(key)) unknown.push(key)
+  }
+  if (unknown.length > 0) throw fail(`${label} contains unsupported field(s): ${unknown.join(", ")}`)
+  const snapshot = Object.create(null) as Record<string, unknown>
+  for (const key of keys) {
+    if (Object.prototype.hasOwnProperty.call(snapshot, key)) continue
+    const prop = readPropertyOnce(record, key)
+    if (!prop.ok) throw fail(`${label}.${key} could not be read`)
+    snapshot[key] = prop.value
+  }
+  return snapshot
+}
+
 effect function list(value: unknown, label: string, max: number, tooMany: string): unknown[]!InvalidContentManifest {
-  if (!Array.isArray(value)) throw invalid(`${label} must be an array`)
-  if (value.length > max) throw invalid(tooMany)
-  return value
+  const length = readArrayLength(value)
+  if (length === null) throw invalid(`${label} must be an array`)
+  if (length > max) throw invalid(tooMany)
+  const raw = value as readonly unknown[]
+  const items: unknown[] = []
+  for (let index = 0; index < length; index++) {
+    const element = readOwnArrayElement(raw, index)
+    if (element.status === "missing") throw invalid(`${label}[${index}] must be present`)
+    if (element.status === "error") throw invalid(`${label}[${index}] could not be read`)
+    items.push(element.value)
+  }
+  return items
 }
 
 export effect function mapPresent<T, A, E>(values: readonly T[], each: (value: T, index: number) => A!E): A[]!E {
@@ -108,13 +181,13 @@ effect function revisionOf(
 }
 
 effect function contentRange(rawRange: unknown, label: string): CompactionContentRange!InvalidContentManifest {
-  const range = try requireRecord(rawRange, label, invalid)
-  try rejectUnknownKeys(range, RANGE_KEYS, "content manifest range", invalid)
-  if (typeof range.unit !== "string" || !RANGE_UNITS.has(range.unit)) throw invalid("content manifest range unit is unsupported")
+  const range = try snapshotRecord(rawRange, RANGE_KEYS, label, invalid)
+  const unit = range.unit
+  if (typeof unit !== "string" || !RANGE_UNITS.has(unit)) throw invalid("content manifest range unit is unsupported")
   const start = try safeOffset(range.start, "content manifest range.start", invalid)
   const end = try safeOffset(range.end, "content manifest range.end", invalid)
   if (start > end) throw invalid("content manifest range start exceeds end")
-  return { unit: range.unit as ReadRangeUnit, start, end }
+  return { unit: unit as ReadRangeUnit, start, end }
 }
 
 effect function contentEntry(
@@ -123,8 +196,7 @@ effect function contentEntry(
   seen: Map<string, string | undefined>,
 ): CompactionContentEntry!ManifestFailure {
   const label = `contentRefs[${entryIndex}]`
-  const entry = try requireRecord(rawEntry, label, invalid)
-  try rejectUnknownKeys(entry, ENTRY_KEYS, label, invalid)
+  const entry = try snapshotRecord(rawEntry, ENTRY_KEYS, label, invalid)
   const reference = try validateContentReference(entry.reference)
   if (reference.resumability !== "restart-safe") throw invalid("content manifest references must declare restart-safe resumability")
   const revision = try revisionOf(
@@ -138,8 +210,10 @@ effect function contentEntry(
   )
   const ranges = try list(entry.rangesUsed, `${label}.rangesUsed`, COMPACTION_CONTENT_MANIFEST_MAX_RANGES_PER_REFERENCE, "content manifest entry has too many ranges")
   const rangesUsed = try mapPresent(ranges, (rawRange, rangeIndex) => contentRange(rawRange, `${label}.rangesUsed[${rangeIndex}]`))
-  if (typeof entry.retained !== "boolean") throw invalid(`${label}.retained must be boolean`)
-  const expiresAt = entry.expiresAt === undefined ? reference.expiresAt : try timestamp(entry.expiresAt, `${label}.expiresAt`)
+  const retained = entry.retained
+  if (typeof retained !== "boolean") throw invalid(`${label}.retained must be boolean`)
+  const rawExpiresAt = entry.expiresAt
+  const expiresAt = rawExpiresAt === undefined ? reference.expiresAt : try timestamp(rawExpiresAt, `${label}.expiresAt`)
   if (reference.expiresAt !== undefined && expiresAt !== reference.expiresAt) throw invalid("content manifest reference expiry mismatch")
   return {
     reference,
@@ -147,14 +221,13 @@ effect function contentEntry(
     reason: try nonempty(entry.reason, `${label}.reason`),
     rangesUsed,
     lastUsedAt: try timestamp(entry.lastUsedAt, `${label}.lastUsedAt`),
-    retained: entry.retained,
+    retained,
     ...(expiresAt === undefined ? {} : { expiresAt }),
   }
 }
 
 effect function modifiedFile(raw: unknown, index: number, seen: Map<string, string | undefined>): CompactionContentManifest["modifiedFiles"][number]!ManifestFailure {
-  const item = try requireRecord(raw, `modifiedFiles[${index}]`, invalid)
-  try rejectUnknownKeys(item, MODIFIED_FILE_KEYS, `modifiedFiles[${index}]`, invalid)
+  const item = try snapshotRecord(raw, MODIFIED_FILE_KEYS, `modifiedFiles[${index}]`, invalid)
   const reference = try validateContentReference(item.reference)
   if (reference.kind !== "file") throw invalid("modifiedFiles references must have kind=file")
   const revision = try revisionOf(
@@ -169,21 +242,27 @@ effect function modifiedFile(raw: unknown, index: number, seen: Map<string, stri
   return { reference, ...(revision ? { revision } : {}) }
 }
 
-effect function pendingProcess(raw: unknown, index: number): CompactionContentManifest["pendingProcesses"][number]!ManifestFailure {
-  const item = try requireRecord(raw, `pendingProcesses[${index}]`, invalid)
-  try rejectUnknownKeys(item, PENDING_PROCESS_KEYS, `pendingProcesses[${index}]`, invalid)
+effect function pendingProcess(
+  raw: unknown,
+  index: number,
+  seen: Set<string>,
+): CompactionContentManifest["pendingProcesses"][number]!ManifestFailure {
+  const item = try snapshotRecord(raw, PENDING_PROCESS_KEYS, `pendingProcesses[${index}]`, invalid)
   const id = try nonempty(item.id, `pendingProcesses[${index}].id`)
   if (!SAFE_ID.test(id)) throw invalid("pending process id is not opaque")
+  if (seen.has(id)) throw invalid("pending processes contain a duplicate id")
+  seen.add(id)
+  const rawOutputReference = item.outputReference
+  const rawOffset = item.offset
   return {
     id,
-    ...(item.outputReference === undefined ? {} : { outputReference: try validateContentReference(item.outputReference) }),
-    ...(item.offset === undefined ? {} : { offset: try safeOffset(item.offset, "pending process offset", invalid) }),
+    ...(rawOutputReference === undefined ? {} : { outputReference: try validateContentReference(rawOutputReference) }),
+    ...(rawOffset === undefined ? {} : { offset: try safeOffset(rawOffset, "pending process offset", invalid) }),
   }
 }
 
 export effect function validateCompactionContentManifest(value: unknown): CompactionContentManifest!ManifestFailure {
-  const input = try requireRecord(value, "content manifest", invalid)
-  try rejectUnknownKeys(input, MANIFEST_KEYS, "content manifest", invalid)
+  const input = try snapshotRecord(value, MANIFEST_KEYS, "content manifest", invalid)
   if (input.schemaVersion !== COMPACTION_CONTENT_MANIFEST_SCHEMA_VERSION) throw invalid("content manifest schemaVersion is unsupported")
   const rawRefs = try list(input.contentRefs, "content manifest contentRefs", COMPACTION_CONTENT_MANIFEST_MAX_REFERENCES, "content manifest has too many references")
   const seenReferences = new Map<string, string | undefined>()
@@ -192,7 +271,8 @@ export effect function validateCompactionContentManifest(value: unknown): Compac
   const seenModifiedFiles = new Map<string, string | undefined>()
   const modifiedFiles = try mapPresent(rawFiles, (raw, index) => modifiedFile(raw, index, seenModifiedFiles))
   const rawProcesses = try list(input.pendingProcesses, "content manifest pendingProcesses", COMPACTION_CONTENT_MANIFEST_MAX_PENDING_PROCESSES, "content manifest has too many pending processes")
-  const pendingProcesses = try mapPresent(rawProcesses, pendingProcess)
+  const seenProcesses = new Set<string>()
+  const pendingProcesses = try mapPresent(rawProcesses, (raw, index) => pendingProcess(raw, index, seenProcesses))
   const manifest: CompactionContentManifest = {
     schemaVersion: COMPACTION_CONTENT_MANIFEST_SCHEMA_VERSION,
     contentRefs,

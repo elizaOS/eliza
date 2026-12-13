@@ -1,0 +1,618 @@
+// spec/core/index.md, "Compatibility translates asynchronous results without losing failures"; spec/core/packageExports.md, "An admitted pack serves exactly the declared leaves, each free of host-only code"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  buildReadSliceOrThrow,
+  type ContentReference,
+  isContentReference,
+  isReadView,
+  rejectUnknownKeys,
+  requireRecord,
+  safeOffset,
+  validateContentReference,
+  validateContentReferenceOrThrow,
+  validateReadSliceOrThrow,
+  validateReadViewOrThrow,
+} from "../src/types/content.vibe"
+import {
+  COMPACTION_CONTENT_MANIFEST_SCHEMA_VERSION,
+  type CompactionContentEntry,
+  validateCompactionContentManifest,
+  validateCompactionContentManifestOrThrow,
+} from "../src/types/content-manifest.vibe"
+
+const SLICE_SHA = "a".repeat(64)
+const SOURCE_SHA = "b".repeat(64)
+const TIMESTAMP = "2026-12-13T12:00:00.000Z"
+const EXPIRES_AT = "2026-12-14T12:00:00.000Z"
+
+module helpers {
+  import type { CompactionContentEntry, CompactionContentManifest } from "../src/types/content-manifest.vibe"
+
+  /** @throws {never} */
+  export function catchSync(fn: () => unknown): unknown {
+    try {
+      fn()
+      return undefined
+    } catch (error) {
+      return error
+    }
+  }
+
+  /** @throws {never} */
+  export function makeSparseArray(length: number, entries: ReadonlyArray<readonly [number, unknown]> = []): unknown[] {
+    const arr = new Array<unknown>(length)
+    for (const [index, value] of entries) {
+      arr[index] = value
+    }
+    return arr
+  }
+
+  /** @throws {never} */
+  export function makeRevokedProxy(): unknown {
+    const { proxy, revoke } = Proxy.revocable({ kind: "file", ref: "doc-1" }, {})
+    revoke()
+    return proxy
+  }
+
+  /** @throws {never} */
+  export function makeInheritedRecord(proto: Record<string, unknown>): unknown {
+    return Object.create(proto)
+  }
+
+  /** @throws {never} */
+  export function makeNullProtoRecord(entries: ReadonlyArray<readonly [string, unknown]>): Record<string, unknown> {
+    const obj = Object.create(null) as Record<string, unknown>
+    for (const [key, value] of entries) {
+      obj[key] = value
+    }
+    return obj
+  }
+
+  /** @throws {never} */
+  export function makeThrowingGetterObject(field: string, base: Record<string, unknown> = {}): Record<string, unknown> {
+    const obj: Record<string, unknown> = { ...base }
+    Object.defineProperty(obj, field, {
+      enumerable: true,
+      get() {
+        throw new Error(`boom:${field}`)
+      },
+    })
+    return obj
+  }
+
+  /** @throws {never} */
+  export function makeThrowingArrayElement(index: number): unknown[] {
+    const arr = new Array<unknown>(index + 1)
+    Object.defineProperty(arr, String(index), {
+      enumerable: true,
+      get() {
+        throw new Error(`boom:array:${index}`)
+      },
+    })
+    return arr
+  }
+
+  /** @throws {never} */
+  export function makeFlippingReference(): { readonly target: unknown; readonly counts: Record<string, number> } {
+    const counts: Record<string, number> = { kind: 0, ref: 0, revision: 0, resumability: 0, expiresAt: 0 }
+    const target: Record<string, unknown> = {}
+    Object.defineProperty(target, "kind", {
+      enumerable: true,
+      get() {
+        counts.kind += 1
+        return counts.kind <= 2 ? "file" : "evil-kind"
+      },
+    })
+    Object.defineProperty(target, "ref", {
+      enumerable: true,
+      get() {
+        counts.ref += 1
+        return counts.ref <= 2 ? "doc-1" : "../../../etc/passwd"
+      },
+    })
+    Object.defineProperty(target, "revision", {
+      enumerable: true,
+      get() {
+        counts.revision += 1
+        return counts.revision === 1 ? "rev-1" : "   "
+      },
+    })
+    Object.defineProperty(target, "resumability", {
+      enumerable: true,
+      get() {
+        counts.resumability += 1
+        return counts.resumability === 1 ? "restart-safe" : "non-resumable"
+      },
+    })
+    Object.defineProperty(target, "expiresAt", {
+      enumerable: true,
+      get() {
+        counts.expiresAt += 1
+        return counts.expiresAt === 1 ? "2026-12-14T12:00:00.000Z" : "not-a-timestamp"
+      },
+    })
+    return { target, counts }
+  }
+
+  /** @throws {never} */
+  export function makeFlippingSlice(sliceSha: string, sourceSha: string): {
+    readonly target: unknown
+    readonly counts: Record<string, number>
+  } {
+    const counts: Record<string, number> = {
+      unit: 0,
+      completeness: 0,
+      hasMore: 0,
+      sourceSha256: 0,
+    }
+    const range: Record<string, unknown> = { start: 0, end: 10, total: 10 }
+    Object.defineProperty(range, "unit", {
+      enumerable: true,
+      get() {
+        counts.unit += 1
+        return counts.unit <= 2 ? "line" : "evil-unit"
+      },
+    })
+    const target: Record<string, unknown> = {
+      range,
+      hasPrevious: false,
+      sliceSha256: sliceSha,
+    }
+    Object.defineProperty(target, "hasMore", {
+      enumerable: true,
+      get() {
+        counts.hasMore += 1
+        return counts.hasMore === 1 ? false : true
+      },
+    })
+    Object.defineProperty(target, "completeness", {
+      enumerable: true,
+      get() {
+        counts.completeness += 1
+        return counts.completeness <= 2 ? "complete" : "evil-completeness"
+      },
+    })
+    Object.defineProperty(target, "sourceSha256", {
+      enumerable: true,
+      get() {
+        counts.sourceSha256 += 1
+        return counts.sourceSha256 === 1 ? sourceSha : "not-a-sha"
+      },
+    })
+    return { target, counts }
+  }
+
+  /** @throws {never} */
+  export function makeFlippingManifest(timestamp: string): {
+    readonly target: unknown
+    readonly counts: Record<string, number>
+  } {
+    const counts: Record<string, number> = {
+      unit: 0,
+      retained: 0,
+      expiresAt: 0,
+      offset: 0,
+    }
+    const range: Record<string, unknown> = { start: 0, end: 5 }
+    Object.defineProperty(range, "unit", {
+      enumerable: true,
+      get() {
+        counts.unit += 1
+        return counts.unit <= 2 ? "line" : "evil-unit"
+      },
+    })
+    const entry: Record<string, unknown> = {
+      reference: { kind: "file", ref: "doc-1", resumability: "restart-safe" },
+      reason: "tool:read",
+      rangesUsed: [range],
+      lastUsedAt: timestamp,
+    }
+    Object.defineProperty(entry, "retained", {
+      enumerable: true,
+      get() {
+        counts.retained += 1
+        return counts.retained === 1 ? true : "forged-retained"
+      },
+    })
+    Object.defineProperty(entry, "expiresAt", {
+      enumerable: true,
+      get() {
+        counts.expiresAt += 1
+        return counts.expiresAt === 1 ? "2026-12-14T12:00:00.000Z" : "not-a-date"
+      },
+    })
+    const process: Record<string, unknown> = { id: "proc-1" }
+    Object.defineProperty(process, "offset", {
+      enumerable: true,
+      get() {
+        counts.offset += 1
+        return counts.offset === 1 ? 5 : -1
+      },
+    })
+    return {
+      target: {
+        schemaVersion: 1,
+        contentRefs: [entry],
+        modifiedFiles: [],
+        pendingProcesses: [process],
+      },
+      counts,
+    }
+  }
+
+  /** @throws {never} */
+  export function makeFlippingBuildSliceInput(sliceSha: string): {
+    readonly target: unknown
+    readonly counts: Record<string, number>
+  } {
+    const counts: Record<string, number> = { range: 0, start: 0, end: 0, completeness: 0 }
+    const range: Record<string, unknown> = { unit: "line", total: 10 }
+    Object.defineProperty(range, "start", {
+      enumerable: true,
+      get() {
+        counts.start += 1
+        return counts.start === 1 ? 0 : 99
+      },
+    })
+    Object.defineProperty(range, "end", {
+      enumerable: true,
+      get() {
+        counts.end += 1
+        return counts.end === 1 ? 5 : 99
+      },
+    })
+    const target: Record<string, unknown> = {
+      sliceSha256: sliceSha,
+      revision: "rev-1",
+    }
+    Object.defineProperty(target, "range", {
+      enumerable: true,
+      get() {
+        counts.range += 1
+        return counts.range === 1 ? range : null
+      },
+    })
+    Object.defineProperty(target, "completeness", {
+      enumerable: true,
+      get() {
+        counts.completeness += 1
+        return counts.completeness === 1 ? "partial-recoverable" : "complete"
+      },
+    })
+    return { target, counts }
+  }
+
+  /** @throws {never} */
+  export function makeValidManifest(entry: CompactionContentEntry): CompactionContentManifest {
+    return {
+      schemaVersion: 1,
+      contentRefs: [entry],
+      modifiedFiles: [],
+      pendingProcesses: [],
+    }
+  }
+}
+
+import {
+  catchSync,
+  makeFlippingBuildSliceInput,
+  makeFlippingManifest,
+  makeFlippingReference,
+  makeFlippingSlice,
+  makeInheritedRecord,
+  makeNullProtoRecord,
+  makeRevokedProxy,
+  makeSparseArray,
+  makeThrowingArrayElement,
+  makeThrowingGetterObject,
+  makeValidManifest,
+} from helpers
+
+function validEntry(ref = "doc-1"): CompactionContentEntry {
+  return {
+    reference: {
+      kind: "file",
+      ref,
+      revision: "rev-1",
+      resumability: "restart-safe",
+      expiresAt: EXPIRES_AT,
+    },
+    revision: "rev-1",
+    reason: "tool:read",
+    rangesUsed: [{ unit: "line", start: 0, end: 10 }],
+    lastUsedAt: TIMESTAMP,
+    retained: true,
+    expiresAt: EXPIRES_AT,
+  }
+}
+
+function typedFailureTag(outcome: Exit.Exit<unknown, { readonly _tag: string }>): string | undefined {
+  if (!Exit.isFailure(outcome)) return undefined
+  const failure = Cause.findErrorOption(outcome.cause)
+  return Option.isSome(failure) ? failure.value._tag : undefined
+}
+
+describe("progressive content contract and manifest validation", () => {
+  it("rejects sparse arrays in compaction content manifests while accepting dense manifests", () => {
+    const dense = makeValidManifest(validEntry())
+    const validated = validateCompactionContentManifestOrThrow(dense)
+    assert.strictEqual(validated.contentRefs.length, 1)
+
+    const sparseContentRefs = validateCompactionContentManifest({
+      schemaVersion: COMPACTION_CONTENT_MANIFEST_SCHEMA_VERSION,
+      contentRefs: makeSparseArray(2, [[1, validEntry()]]),
+      modifiedFiles: [],
+      pendingProcesses: [],
+    })
+    assert.strictEqual(typedFailureTag(runSyncExit(sparseContentRefs)), "InvalidContentManifest")
+
+    const sparseRanges = validateCompactionContentManifest({
+      schemaVersion: COMPACTION_CONTENT_MANIFEST_SCHEMA_VERSION,
+      contentRefs: [
+        {
+          ...validEntry(),
+          rangesUsed: makeSparseArray(1),
+        },
+      ],
+      modifiedFiles: [],
+      pendingProcesses: [],
+    })
+    assert.strictEqual(typedFailureTag(runSyncExit(sparseRanges)), "InvalidContentManifest")
+
+    const sparseModified = validateCompactionContentManifest({
+      schemaVersion: COMPACTION_CONTENT_MANIFEST_SCHEMA_VERSION,
+      contentRefs: [],
+      modifiedFiles: makeSparseArray(1),
+      pendingProcesses: [],
+    })
+    assert.strictEqual(typedFailureTag(runSyncExit(sparseModified)), "InvalidContentManifest")
+
+    const sparsePending = validateCompactionContentManifest({
+      schemaVersion: COMPACTION_CONTENT_MANIFEST_SCHEMA_VERSION,
+      contentRefs: [],
+      modifiedFiles: [],
+      pendingProcesses: makeSparseArray(1),
+    })
+    assert.strictEqual(typedFailureTag(runSyncExit(sparsePending)), "InvalidContentManifest")
+  })
+
+  it("rejects duplicate pending process ids in compaction content manifests", () => {
+    const distinct = validateCompactionContentManifestOrThrow({
+      schemaVersion: COMPACTION_CONTENT_MANIFEST_SCHEMA_VERSION,
+      contentRefs: [],
+      modifiedFiles: [],
+      pendingProcesses: [
+        { id: "proc-1", offset: 10 },
+        { id: "proc-2", offset: 20 },
+      ],
+    })
+    assert.strictEqual(distinct.pendingProcesses.length, 2)
+
+    const duplicate = validateCompactionContentManifest({
+      schemaVersion: COMPACTION_CONTENT_MANIFEST_SCHEMA_VERSION,
+      contentRefs: [],
+      modifiedFiles: [],
+      pendingProcesses: [
+        { id: "proc-1", offset: 10 },
+        { id: "proc-1", offset: 20 },
+      ],
+    })
+    assert.strictEqual(typedFailureTag(runSyncExit(duplicate)), "InvalidContentManifest")
+  })
+
+  it("reads getters once and blocks TOCTOU validation bypasses across references, slices, and manifests", () => {
+    const flippingRef = makeFlippingReference()
+    const reference = validateContentReferenceOrThrow(flippingRef.target)
+    assert.strictEqual(reference.kind, "file")
+    assert.strictEqual(reference.ref, "doc-1")
+    assert.strictEqual(reference.revision, "rev-1")
+    assert.strictEqual(reference.resumability, "restart-safe")
+    assert.strictEqual(reference.expiresAt, EXPIRES_AT)
+    assert.deepStrictEqual(flippingRef.counts, {
+      kind: 1,
+      ref: 1,
+      revision: 1,
+      resumability: 1,
+      expiresAt: 1,
+    })
+
+    const flippingSlice = makeFlippingSlice(SLICE_SHA, SOURCE_SHA)
+    const slice = validateReadSliceOrThrow(flippingSlice.target)
+    assert.strictEqual(slice.range.unit, "line")
+    assert.strictEqual(slice.completeness, "complete")
+    assert.strictEqual(slice.hasMore, false)
+    assert.strictEqual(slice.sourceSha256, SOURCE_SHA)
+    assert.deepStrictEqual(flippingSlice.counts, {
+      unit: 1,
+      completeness: 1,
+      hasMore: 1,
+      sourceSha256: 1,
+    })
+
+    const flippingManifest = makeFlippingManifest(TIMESTAMP)
+    const manifest = validateCompactionContentManifestOrThrow(flippingManifest.target)
+    assert.strictEqual(manifest.contentRefs[0].rangesUsed[0].unit, "line")
+    assert.strictEqual(manifest.contentRefs[0].retained, true)
+    assert.strictEqual(manifest.contentRefs[0].expiresAt, EXPIRES_AT)
+    assert.strictEqual(manifest.pendingProcesses[0].offset, 5)
+    assert.deepStrictEqual(flippingManifest.counts, {
+      unit: 1,
+      retained: 1,
+      expiresAt: 1,
+      offset: 1,
+    })
+  })
+
+  it("rejects non-plain records, prototype-inherited fields, revoked proxies, and throwing getters with typed failures", () => {
+    const inherited = makeInheritedRecord({ kind: "file", ref: "doc-1", extra: "bad" })
+    assert.strictEqual(typedFailureTag(runSyncExit(validateContentReference(inherited))), "InvalidContentContract")
+    assert.strictEqual(isContentReference(inherited), false)
+
+    const nullProtoRef = makeNullProtoRecord([
+      ["kind", "file"],
+      ["ref", "doc-1"],
+    ])
+    const validatedNullProto = validateContentReferenceOrThrow(nullProtoRef)
+    assert.deepStrictEqual(validatedNullProto, { kind: "file", ref: "doc-1" })
+
+    assert.strictEqual(typedFailureTag(runSyncExit(validateContentReference(new Date()))), "InvalidContentContract")
+    assert.strictEqual(typedFailureTag(runSyncExit(validateCompactionContentManifest(new Map()))), "InvalidContentManifest")
+
+    const revoked = makeRevokedProxy()
+    assert.strictEqual(typedFailureTag(runSyncExit(validateContentReference(revoked))), "InvalidContentContract")
+    assert.strictEqual(typedFailureTag(runSyncExit(validateCompactionContentManifest(revoked))), "InvalidContentManifest")
+    assert.strictEqual(isContentReference(revoked), false)
+    assert.strictEqual(isReadView(revoked), false)
+
+    const revokedRecordExit = runSyncExit(requireRecord(revoked, "target", (message) => ({ _tag: "CustomErr" as const, message })))
+    assert.strictEqual(typedFailureTag(revokedRecordExit), "CustomErr")
+
+    const revokedKeysExit = runSyncExit(
+      rejectUnknownKeys(revoked as Record<string, unknown>, new Set(["kind"]), "target", (message) => ({ _tag: "CustomErr" as const, message })),
+    )
+    assert.strictEqual(typedFailureTag(revokedKeysExit), "CustomErr")
+
+    const throwingRef = makeThrowingGetterObject("kind", { ref: "doc-1" })
+    assert.strictEqual(typedFailureTag(runSyncExit(validateContentReference(throwingRef))), "InvalidContentContract")
+
+    const throwingManifestArray = {
+      schemaVersion: COMPACTION_CONTENT_MANIFEST_SCHEMA_VERSION,
+      contentRefs: makeThrowingArrayElement(0),
+      modifiedFiles: [],
+      pendingProcesses: [],
+    }
+    assert.strictEqual(typedFailureTag(runSyncExit(validateCompactionContentManifest(throwingManifestArray))), "InvalidContentManifest")
+
+    const revokedViewErr = catchSync(() => validateReadViewOrThrow(revoked))
+    assert.instanceOf(revokedViewErr, TypeError)
+    assert.include((revokedViewErr as Error).message, "Invalid progressive content contract:")
+  })
+
+  it("hardens buildReadSlice against malformed inputs, unsupported derived fields, getter re-reads, and negative zero offsets", () => {
+    const nullErr = catchSync(() => buildReadSliceOrThrow(null as never))
+    assert.instanceOf(nullErr, TypeError)
+    assert.include((nullErr as Error).message, "Invalid progressive content contract:")
+
+    const missingRangeErr = catchSync(() => buildReadSliceOrThrow({ range: null, completeness: "complete", sliceSha256: SLICE_SHA } as never))
+    assert.instanceOf(missingRangeErr, TypeError)
+    assert.include((missingRangeErr as Error).message, "Invalid progressive content contract:")
+
+    const symbolStartErr = catchSync(() =>
+      buildReadSliceOrThrow({
+        range: { unit: "line", start: Symbol("s") as never, end: 1 },
+        completeness: "complete",
+        sliceSha256: SLICE_SHA,
+      }),
+    )
+    assert.instanceOf(symbolStartErr, TypeError)
+    assert.include((symbolStartErr as Error).message, "Invalid progressive content contract:")
+
+    const extraDerivedErr = catchSync(() =>
+      buildReadSliceOrThrow({
+        range: { unit: "line", start: 0, end: 10 },
+        completeness: "complete",
+        sliceSha256: SLICE_SHA,
+        hasPrevious: "bogus",
+        hasMore: "bogus",
+      } as never),
+    )
+    assert.instanceOf(extraDerivedErr, TypeError)
+    assert.include((extraDerivedErr as Error).message, "unsupported field(s)")
+
+    const extraNextOffsetErr = catchSync(() =>
+      buildReadSliceOrThrow({
+        range: { unit: "line", start: 0, end: 5, total: 10 },
+        completeness: "partial-recoverable",
+        revision: "rev-1",
+        sliceSha256: SLICE_SHA,
+        nextOffset: 999,
+      } as never),
+    )
+    assert.instanceOf(extraNextOffsetErr, TypeError)
+    assert.include((extraNextOffsetErr as Error).message, "unsupported field(s)")
+
+    const flipping = makeFlippingBuildSliceInput(SLICE_SHA)
+    const built = buildReadSliceOrThrow(flipping.target as never)
+    assert.strictEqual(built.range.start, 0)
+    assert.strictEqual(built.range.end, 5)
+    assert.strictEqual(built.nextOffset, 5)
+    assert.strictEqual(built.hasMore, true)
+    assert.deepStrictEqual(flipping.counts, { range: 1, start: 1, end: 1, completeness: 1 })
+
+    const zeroNormalized = buildReadSliceOrThrow({
+      range: { unit: "byte", start: -0, end: -0, total: -0 },
+      completeness: "complete",
+      sliceSha256: SLICE_SHA,
+    })
+    assert.strictEqual(Object.is(zeroNormalized.range.start, 0), true)
+    assert.strictEqual(Object.is(zeroNormalized.range.end, 0), true)
+    assert.strictEqual(Object.is(zeroNormalized.range.total, 0), true)
+
+    const offsetExit = runSyncExit(safeOffset(-0, "offset", (message) => ({ _tag: "Err" as const, message })))
+    assert.strictEqual(Exit.isSuccess(offsetExit), true)
+    if (Exit.isSuccess(offsetExit)) {
+      assert.strictEqual(Object.is(offsetExit.value, 0), true)
+    }
+  })
+
+  it("rejects partial-recoverable slices at or past total end-of-file while preserving valid pagination", () => {
+    const eofRecoverable = catchSync(() =>
+      validateReadSliceOrThrow({
+        range: { unit: "line", start: 0, end: 10, total: 10 },
+        hasPrevious: false,
+        hasMore: true,
+        nextOffset: 10,
+        completeness: "partial-recoverable",
+        revision: "rev-1",
+        sliceSha256: SLICE_SHA,
+      }),
+    )
+    assert.instanceOf(eofRecoverable, TypeError)
+    assert.include((eofRecoverable as Error).message, "strictly less than total")
+
+    const eofBuilt = catchSync(() =>
+      buildReadSliceOrThrow({
+        range: { unit: "line", start: 0, end: 10, total: 10 },
+        completeness: "partial-recoverable",
+        revision: "rev-1",
+        sliceSha256: SLICE_SHA,
+      }),
+    )
+    assert.instanceOf(eofBuilt, TypeError)
+    assert.include((eofBuilt as Error).message, "strictly less than total")
+
+    const page1 = buildReadSliceOrThrow({
+      range: { unit: "line", start: 0, end: 5, total: 10 },
+      completeness: "partial-recoverable",
+      revision: "rev-1",
+      sliceSha256: SLICE_SHA,
+    })
+    assert.strictEqual(page1.hasPrevious, false)
+    assert.strictEqual(page1.hasMore, true)
+    assert.strictEqual(page1.nextOffset, 5)
+
+    const page2 = buildReadSliceOrThrow({
+      range: { unit: "line", start: 5, end: 10, total: 10 },
+      completeness: "complete",
+      revision: "rev-1",
+      sliceSha256: SLICE_SHA,
+    })
+    assert.strictEqual(page2.hasPrevious, true)
+    assert.strictEqual(page2.hasMore, false)
+    assert.strictEqual(page2.nextOffset, undefined)
+
+    const openEnded = buildReadSliceOrThrow({
+      range: { unit: "line", start: 0, end: 5 },
+      completeness: "partial-recoverable",
+      revision: "rev-1",
+      sliceSha256: SLICE_SHA,
+    })
+    assert.strictEqual(openEnded.hasMore, true)
+    assert.strictEqual(openEnded.nextOffset, 5)
+
+    const ref: ContentReference = { kind: "file", ref: "doc-1", revision: "rev-1" }
+    const view = validateReadViewOrThrow({ reference: ref, slice: page1 })
+    assert.strictEqual(view.reference.ref, "doc-1")
+    assert.strictEqual(view.slice.nextOffset, 5)
+  })
+})

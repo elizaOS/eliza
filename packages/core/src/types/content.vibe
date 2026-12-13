@@ -105,6 +105,14 @@ const READ_SLICE_KEYS = new Set([
   "reason",
 ])
 const READ_VIEW_KEYS = new Set(["reference", "slice"])
+const BUILD_READ_SLICE_KEYS = new Set([
+  "range",
+  "completeness",
+  "sliceSha256",
+  "revision",
+  "sourceSha256",
+  "reason",
+])
 
 export error InvalidContentContract { message: string }
 
@@ -112,9 +120,39 @@ function invalid(message: string): InvalidContentContract {
   return new InvalidContentContract({ message: `Invalid progressive content contract: ${message}` })
 }
 
+function isPlainRecordObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== "object") return false
+  try {
+    if (Array.isArray(value)) return false
+    const proto: unknown = Object.getPrototypeOf(value)
+    return proto === Object.prototype || proto === null
+  } catch {
+    return false
+  }
+}
+
+function readOwnEnumerableKeys(value: Record<string, unknown>): string[] | null {
+  try {
+    return Object.keys(value)
+  } catch {
+    return null
+  }
+}
+
+function readPropertyOnce(
+  record: Record<string, unknown>,
+  key: string,
+): { readonly ok: true; readonly value: unknown } | { readonly ok: false } {
+  try {
+    return { ok: true, value: record[key] }
+  } catch {
+    return { ok: false }
+  }
+}
+
 export effect function requireRecord<E>(value: unknown, label: string, fail: (message: string) => E): Record<string, unknown>!E {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) throw fail(`${label} must be an object`)
-  return value as Record<string, unknown>
+  if (!isPlainRecordObject(value)) throw fail(`${label} must be an object`)
+  return value
 }
 
 export effect function rejectUnknownKeys<E>(
@@ -123,13 +161,39 @@ export effect function rejectUnknownKeys<E>(
   label: string,
   fail: (message: string) => E,
 ): void!E {
-  const unknown = Object.keys(value).filter((key) => !allowed.has(key))
+  const keys = readOwnEnumerableKeys(value)
+  if (keys === null) throw fail(`${label} must be an object`)
+  const unknown = keys.filter((key) => !allowed.has(key))
   if (unknown.length > 0) throw fail(`${label} contains unsupported field(s): ${unknown.join(", ")}`)
+}
+
+effect function snapshotRecord<E>(
+  value: unknown,
+  allowed: ReadonlySet<string>,
+  label: string,
+  fail: (message: string) => E,
+): Record<string, unknown>!E {
+  const record = try requireRecord(value, label, fail)
+  const keys = readOwnEnumerableKeys(record)
+  if (keys === null) throw fail(`${label} must be an object`)
+  const unknown: string[] = []
+  for (const key of keys) {
+    if (!allowed.has(key)) unknown.push(key)
+  }
+  if (unknown.length > 0) throw fail(`${label} contains unsupported field(s): ${unknown.join(", ")}`)
+  const snapshot = Object.create(null) as Record<string, unknown>
+  for (const key of keys) {
+    if (Object.prototype.hasOwnProperty.call(snapshot, key)) continue
+    const prop = readPropertyOnce(record, key)
+    if (!prop.ok) throw fail(`${label}.${key} could not be read`)
+    snapshot[key] = prop.value
+  }
+  return snapshot
 }
 
 export effect function safeOffset<E>(value: unknown, label: string, fail: (message: string) => E): number!E {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) throw fail(`${label} must be a nonnegative safe integer`)
-  return value
+  return value === 0 ? 0 : value
 }
 
 effect function optionalSafeOffset(value: unknown, label: string): (number | undefined)!InvalidContentContract {
@@ -156,10 +220,11 @@ effect function optionalTimestamp(value: unknown, label: string): (string | unde
 }
 
 export effect function validateContentReference(value: unknown): ContentReference!InvalidContentContract {
-  const input = try requireRecord(value, "reference", invalid)
-  try rejectUnknownKeys(input, CONTENT_REFERENCE_KEYS, "reference", invalid)
-  if (typeof input.kind !== "string" || !CONTENT_REFERENCE_KIND_SET.has(input.kind)) throw invalid("reference.kind is unsupported")
-  if (typeof input.ref !== "string" || !OPAQUE_REFERENCE_PATTERN.test(input.ref)) {
+  const input = try snapshotRecord(value, CONTENT_REFERENCE_KEYS, "reference", invalid)
+  const kind = input.kind
+  if (typeof kind !== "string" || !CONTENT_REFERENCE_KIND_SET.has(kind)) throw invalid("reference.kind is unsupported")
+  const ref = input.ref
+  if (typeof ref !== "string" || !OPAQUE_REFERENCE_PATTERN.test(ref)) {
     throw invalid("reference.ref must be an opaque token without paths, addresses, or whitespace")
   }
   const resumability = try optionalNonEmptyString(input.resumability, "reference.resumability")
@@ -168,8 +233,8 @@ export effect function validateContentReference(value: unknown): ContentReferenc
   if (expiresAt !== undefined && resumability !== "restart-safe") throw invalid("reference.expiresAt requires resumability=restart-safe")
   const revision = try optionalNonEmptyString(input.revision, "reference.revision")
   return {
-    kind: input.kind as ContentReferenceKind,
-    ref: input.ref,
+    kind: kind as ContentReferenceKind,
+    ref,
     ...(revision === undefined ? {} : { revision }),
     ...(resumability === undefined ? {} : { resumability: resumability as ContentReferenceResumability }),
     ...(expiresAt === undefined ? {} : { expiresAt }),
@@ -182,33 +247,36 @@ export function isContentReference(value: unknown): value is ContentReference {
 }
 
 effect function validateReadSlice(value: unknown): ReadSlice!InvalidContentContract {
-  const input = try requireRecord(value, "slice", invalid)
-  try rejectUnknownKeys(input, READ_SLICE_KEYS, "slice", invalid)
-  const rawRange = try requireRecord(input.range, "slice.range", invalid)
-  try rejectUnknownKeys(rawRange, READ_RANGE_KEYS, "slice.range", invalid)
-  if (typeof rawRange.unit !== "string" || !READ_RANGE_UNIT_SET.has(rawRange.unit)) throw invalid("slice.range.unit is unsupported")
+  const input = try snapshotRecord(value, READ_SLICE_KEYS, "slice", invalid)
+  const rawRange = try snapshotRecord(input.range, READ_RANGE_KEYS, "slice.range", invalid)
+  const unit = rawRange.unit
+  if (typeof unit !== "string" || !READ_RANGE_UNIT_SET.has(unit)) throw invalid("slice.range.unit is unsupported")
   const start = try safeOffset(rawRange.start, "slice.range.start", invalid)
   const end = try safeOffset(rawRange.end, "slice.range.end", invalid)
   const total = try optionalSafeOffset(rawRange.total, "slice.range.total")
   if (start > end) throw invalid("slice.range.start must not exceed end")
   if (total !== undefined && end > total) throw invalid("slice.range.end must not exceed total")
-  if (input.hasPrevious !== start > 0) throw invalid("slice.hasPrevious must equal range.start > 0")
-  if (typeof input.hasMore !== "boolean") throw invalid("slice.hasMore must be boolean")
-  if (typeof input.completeness !== "string" || !READ_COMPLETENESS_SET.has(input.completeness)) throw invalid("slice.completeness is unsupported")
-  const completeness = input.completeness as ReadCompleteness
+  if (input.hasPrevious !== (start > 0)) throw invalid("slice.hasPrevious must equal range.start > 0")
+  const hasMore = input.hasMore
+  if (typeof hasMore !== "boolean") throw invalid("slice.hasMore must be boolean")
+  const rawCompleteness = input.completeness
+  if (typeof rawCompleteness !== "string" || !READ_COMPLETENESS_SET.has(rawCompleteness)) throw invalid("slice.completeness is unsupported")
+  const completeness = rawCompleteness as ReadCompleteness
   const nextOffset = try optionalSafeOffset(input.nextOffset, "slice.nextOffset")
   const recoverable = completeness === "partial-recoverable"
-  if (input.hasMore !== recoverable) throw invalid("slice.hasMore is true only for partial-recoverable slices")
+  if (hasMore !== recoverable) throw invalid("slice.hasMore is true only for partial-recoverable slices")
   if (recoverable && (nextOffset !== end || end <= start)) throw invalid("recoverable slice.nextOffset must equal an advancing range.end")
+  if (recoverable && total !== undefined && end >= total) throw invalid("recoverable slice.range.end must be strictly less than total")
   if (!recoverable && nextOffset !== undefined) throw invalid("slice.nextOffset is allowed only for partial-recoverable slices")
   if (completeness === "complete" && total !== undefined && end !== total) throw invalid("complete slice.range.end must equal total")
   const revision = try optionalNonEmptyString(input.revision, "slice.revision")
-  const sourceSha256 = input.sourceSha256 === undefined ? undefined : try sha256(input.sourceSha256, "slice.sourceSha256")
+  const rawSourceSha256 = input.sourceSha256
+  const sourceSha256 = rawSourceSha256 === undefined ? undefined : try sha256(rawSourceSha256, "slice.sourceSha256")
   if (recoverable && revision === undefined && sourceSha256 === undefined) throw invalid("recoverable slices require revision or sourceSha256 identity")
   const reason = try optionalNonEmptyString(input.reason, "slice.reason")
   const sliceSha256 = try sha256(input.sliceSha256, "slice.sliceSha256")
   return {
-    range: { unit: rawRange.unit as ReadRangeUnit, start, end, ...(total === undefined ? {} : { total }) },
+    range: { unit: unit as ReadRangeUnit, start, end, ...(total === undefined ? {} : { total }) },
     hasPrevious: start > 0,
     hasMore: recoverable,
     ...(recoverable ? { nextOffset: end } : {}),
@@ -222,8 +290,7 @@ effect function validateReadSlice(value: unknown): ReadSlice!InvalidContentContr
 export const validateReadSliceOrThrow = thrown(failingAs(TypeError, validateReadSlice))
 
 effect function validateReadView(value: unknown): ReadView!InvalidContentContract {
-  const input = try requireRecord(value, "readView", invalid)
-  try rejectUnknownKeys(input, READ_VIEW_KEYS, "readView", invalid)
+  const input = try snapshotRecord(value, READ_VIEW_KEYS, "readView", invalid)
   const reference = try validateContentReference(input.reference)
   const slice = try validateReadSlice(input.slice)
   if (reference.revision !== undefined && slice.revision !== undefined && reference.revision !== slice.revision) {
@@ -243,11 +310,17 @@ effect function buildContentReference(input: ContentReference): ContentReference
 export const buildContentReferenceOrThrow = thrown(failingAs(TypeError, buildContentReference))
 
 effect function buildReadSlice(input: BuildReadSliceInput): ReadSlice!InvalidContentContract {
+  const snapshot = try snapshotRecord(input, BUILD_READ_SLICE_KEYS, "slice", invalid)
+  const rawRange = try snapshotRecord(snapshot.range, READ_RANGE_KEYS, "slice.range", invalid)
+  const start = try safeOffset(rawRange.start, "slice.range.start", invalid)
+  const end = try safeOffset(rawRange.end, "slice.range.end", invalid)
+  const recoverable = snapshot.completeness === "partial-recoverable"
   return try validateReadSlice({
-    ...input,
-    hasPrevious: input.range.start > 0,
-    hasMore: input.completeness === "partial-recoverable",
-    ...(input.completeness === "partial-recoverable" ? { nextOffset: input.range.end } : {}),
+    ...snapshot,
+    range: rawRange,
+    hasPrevious: start > 0,
+    hasMore: recoverable,
+    ...(recoverable ? { nextOffset: end } : {}),
   })
 }
 export const buildReadSliceOrThrow = thrown(failingAs(TypeError, buildReadSlice))
