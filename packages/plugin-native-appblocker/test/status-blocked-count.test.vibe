@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { getStatus } from "../src/index.vibe"
+
+it.effect("status counts the distinct blocked apps it lists", effect () => {
+  const status = {
+    status: "inactive", available: true, active: false, platform: "android", engine: "usage-stats-overlay",
+    capabilities: { canSelectApps: true, canBlockApps: true, canScheduleTimedBlocks: true, canUnblockEarly: true, requiresFamilyControls: false, requiresUsageAccess: true, requiresOverlay: true },
+    blockedCount: 5, blockedPackageNames: [" com.example.social ", "com.example.social", "  ", "com.example.video"], endsAt: null, permissionStatus: "granted", canRequest: false, canOpenSettings: false, settingsTarget: null,
+  }
+  const port = { getStatus: async () => status }
+  const read = try getStatus(port as never)
+  try Effect.try(() => {
+    assert.deepStrictEqual(read.blockedPackageNames, ["com.example.social", "com.example.video"])
+    assert.strictEqual(read.blockedCount, 2)
+  })
+})
