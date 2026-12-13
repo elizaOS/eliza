@@ -7,5 +7,8 @@ it.effect("a Drive text file reads past its mime spelling", effect () => {
     assert.strictEqual(isReadableTextMime(" Text/Plain; charset=utf-8 "), true)
     assert.strictEqual(isReadableTextMime("APPLICATION/JSON"), true)
     assert.strictEqual(isReadableTextMime("application/pdf"), false)
+    assert.strictEqual(isReadableTextMime("text/"), false)
+    assert.strictEqual(isReadableTextMime("text/; charset=utf-8"), false)
+    assert.strictEqual(isReadableTextMime("text/plain garbage"), false)
   })
 })
