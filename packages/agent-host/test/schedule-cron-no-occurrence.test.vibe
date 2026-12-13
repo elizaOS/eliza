@@ -1,0 +1,11 @@
+// spec/agent/schedule/scheduledTasks.md, "Story: Keep a recurring task exact through retries, races and restarts"
+import { assert, it } from "@effect/vitest"
+import { scheduledTaskService } from "../src/schedule/scheduled-tasks.vibe"
+
+it.effect("a cron date that never occurs is refused at creation (spec/agent/schedule/scheduledTasks.md, 'Story: Keep a recurring task exact through retries, races and restarts')", () =>
+  effect {
+    const tasks = scheduledTaskService({ adapter: {}, processStart: 0, defaultDelivery: async () => ({ kind: "delivered" }) } as never)
+    const base = { kind: "reminder", ownerVisible: true, promptInstructions: "Drink water" }
+    await assert.rejects(Effect.runPromise(tasks.create({ ...base, trigger: { kind: "cron", expression: "0 9 30 2 *", tz: "UTC" } } as never)))
+    await assert.rejects(Effect.runPromise(tasks.create({ ...base, trigger: { kind: "cron", expression: "0 9 31 4 *", tz: "UTC" } } as never)))
+  })

@@ -296,6 +296,9 @@ export function scheduledTaskService(host: ScheduledTaskHost) {
     effect create(task: NewTask) {
       const refusal = usable(task.trigger)
       if (refusal !== undefined) throw new TaskRefused({ reason: refusal })
+      if (task.trigger.kind === "cron" && firstDue(task.trigger, try Clock.currentTimeMillis).tag === "NoMoreOccurrences") {
+        throw new TaskRefused({ reason: "The cron trigger has no next occurrence" })
+      }
       if (task.delivery !== undefined) deliveries.set(task.kind, task.delivery)
       const now = try Clock.currentTimeMillis
       const made = try createScheduledTask(adapter, {
