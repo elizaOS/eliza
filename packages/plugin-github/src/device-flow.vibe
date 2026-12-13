@@ -43,7 +43,7 @@ schema GitHubIdentity {
 const activeFlows = new Map<string, GitHubDeviceFlowPublicStatus>()
 
 export function getGitHubDeviceFlowStatus(agentKey: string): GitHubDeviceFlowPublicStatus | undefined {
-  return activeFlows.get(agentKey.trim())
+  return activeFlows.get(agentKeyOf(agentKey))
 }
 
 function verificationPage(uri: string): boolean {
@@ -92,8 +92,10 @@ function recordPublicFlow(agentKey: string, userCode: string, verificationUri: s
   }
 }
 
+export function agentKeyOf(agentKey: string): string { return agentKey.trim() }
+
 export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agentKeyInput: string) {
-  const agentKey = agentKeyInput.trim()
+  const agentKey = agentKeyOf(agentKeyInput)
   const raw = runtime.getSetting("GITHUB_OAUTH_CLIENT_ID")
   const clientId = typeof raw === "string" ? raw.trim() : ""
   if (agentKey === "" || clientId === "") throw new GitHubDeviceConnectionFailed({ stage: "configuration" })
@@ -111,7 +113,7 @@ export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agent
     verificationUri: challenge.verification_uri,
     expiresInSeconds: challenge.expires_in,
     effect poll(flowId: string, authenticatedAgent: string) {
-      if (binding.flowId !== flowId || binding.agentKey !== authenticatedAgent.trim()) throw new GitHubDeviceConnectionFailed({ stage: "unknown-flow" })
+      if (binding.flowId !== flowId || binding.agentKey !== agentKeyOf(authenticatedAgent)) throw new GitHubDeviceConnectionFailed({ stage: "unknown-flow" })
       const before = try model.state()
       const nowMs = try Clock.currentTimeMillis
       if (enabled(before, { type: "expireGitHubDevice", nowMs }, "GitHubDeviceHost")) {
