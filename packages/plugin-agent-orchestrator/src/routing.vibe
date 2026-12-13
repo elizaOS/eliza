@@ -286,10 +286,17 @@ export function detectStalledSessions(
   nowMs: number,
   stallThresholdMs = 180_000,
 ): readonly SessionInfo[] {
-  return sessions.filter((s) =>
-    (s.status === "running" || s.status === "busy" || s.status === "tool_running")
-    && nowMs - s.lastActivityAt >= stallThresholdMs,
-  )
+  if (!Number.isSafeInteger(nowMs) || !Number.isSafeInteger(stallThresholdMs) || stallThresholdMs <= 0) return []
+  const seen = new Set<string>()
+  return sessions.filter((s) => {
+    const status = typeof s.status === "string" ? s.status.trim().toLowerCase().replace(/[\s-]+/g, "_") : ""
+    const stalled = (status === "running" || status === "busy" || status === "tool_running")
+      && Number.isSafeInteger(s.lastActivityAt) && s.lastActivityAt <= nowMs
+      && nowMs - s.lastActivityAt >= stallThresholdMs
+    if (!stalled || seen.has(s.id)) return false
+    seen.add(s.id)
+    return true
+  })
 }
 
 export class TaskWatchdogService extends Service {

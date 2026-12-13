@@ -1,0 +1,18 @@
+// spec/agentOrchestrator/lanesAndRouting.md, "Multi-lane wave execution prevents scope collisions and enforces concurrency and budget caps"
+import { assert, it } from "@effect/vitest"
+import { detectStalledSessions } from "../src/routing.vibe"
+
+it.effect("regression", effect () => {
+  const sessions = [
+    { id: "a", status: " Running ", lastActivityAt: 0 },
+    { id: "a", status: "running", lastActivityAt: 0 },
+    { id: "b", status: "running", lastActivityAt: Number.NaN },
+    { id: "c", status: "idle", lastActivityAt: 0 },
+  ] as never
+  const stalled = detectStalledSessions(sessions, 200_000, 180_000)
+  const negative = detectStalledSessions(sessions, 200_000, -5)
+  try Effect.try(() => {
+    assert.deepStrictEqual(stalled.map((s) => s.id), ["a"])
+    assert.deepStrictEqual(negative, [])
+  })
+})
