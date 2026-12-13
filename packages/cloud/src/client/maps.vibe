@@ -4,7 +4,7 @@ import {
   MapsCapabilities, MapsPlaceResponse, MapsPlacesResponse, MapsRoutesResponse, MapsViewportResponse,
   type PlaceDetailsRequest, type PlacesSearchRequest, type RoutesRequest, type TextSearchRequest, type TileAddress, type ViewportRequest
 } from "../services/maps.schema.ts"
-import { answerOf, bytesOf, type CallOptions } from "./answer.vibe"
+import { answerOf, bytesOf, unreadable, type CallOptions } from "./answer.vibe"
 import type { CloudTransport } from "./client.vibe"
 import type { CloudError } from "./errors.vibe"
 import { idempotencyKey, routesByName, type DeviceRoute } from "./routes.vibe"
@@ -89,6 +89,10 @@ export function mapsCalls(transport: CloudTransport) {
     mapsViewport: (request: ViewportRequest, options: CallOptions = {}): Promise<MapsViewportResponse> =>
       post(routesByName.mapsViewport, MapsViewportResponse, request, options),
     async mapsTile(tile: TileAddress, options: CallOptions = {}): Promise<MapsTile> {
+      if (!Number.isSafeInteger(tile.z) || tile.z < 0 || tile.z > 22
+        || !Number.isSafeInteger(tile.x) || tile.x < 0 || tile.x >= 2 ** tile.z
+        || !Number.isSafeInteger(tile.y) || tile.y < 0 || tile.y >= 2 ** tile.z)
+        throw unreadable("maps tile address")
       const route = routesByName.mapsTile
       const answer = await transport.call(route, {
         params: { z: String(tile.z), x: String(tile.x), y: String(tile.y) }, headers: freshKey(route), signal: options.signal

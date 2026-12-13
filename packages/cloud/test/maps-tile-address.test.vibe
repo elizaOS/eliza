@@ -1,0 +1,15 @@
+// spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"
+import { assert, it } from "@effect/vitest"
+import { mapsCalls } from "../src/client/maps.vibe"
+
+it.effect("a tile outside its zoom grid is never asked for (spec/cloud/services/maps.md, 'Story: Answer a maps request once and pay for it once')", () =>
+  effect {
+    let calls = 0
+    const transport = { call: async () => { calls += 1; return { headers: new Headers({ "content-type": "image/png" }), arrayBuffer: async () => new ArrayBuffer(1), text: async () => "" } } } as never
+    const outcome = (tile: unknown) => mapsCalls(transport).mapsTile(tile as never).then(() => "asked", () => "refused")
+    assert.strictEqual(try promise(() => outcome({ z: 2, x: 1, y: 3 })), "asked")
+    assert.strictEqual(try promise(() => outcome({ z: 23, x: 0, y: 0 })), "refused")
+    assert.strictEqual(try promise(() => outcome({ z: 2, x: 4, y: 0 })), "refused")
+    assert.strictEqual(try promise(() => outcome({ z: 2, x: 0, y: 1.5 })), "refused")
+    assert.strictEqual(calls, 1)
+  })
