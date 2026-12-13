@@ -24,7 +24,7 @@ const filters: Readonly<Record<Filter, ChatFilter>> = {
 export function failureOf(failure: TelegramAccountFailure): Failure {
   switch (failure._tag) {
     case "TelegramAccountUnreachable": return "Offline"
-    case "TelegramAccountRefused": return failure.code === "TELEGRAM_SIGNED_OUT" ? "Revoked" : "Unreachable"
+    case "TelegramAccountRefused": return typeof failure.code === "string" && failure.code.trim().toUpperCase() === "TELEGRAM_SIGNED_OUT" ? "Revoked" : "Unreachable"
     case "TelegramAccountInvalid": return "Unreachable"
   }
 }

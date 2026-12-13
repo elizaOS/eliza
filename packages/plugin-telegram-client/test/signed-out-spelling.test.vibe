@@ -1,0 +1,11 @@
+// spec/telegram/chats.md, "Story: Read my Telegram chats without the assistant taking over"
+import { assert, it } from "@effect/vitest"
+import { failureOf } from "../src/chat-list.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(failureOf({ _tag: "TelegramAccountRefused", code: " telegram_signed_out " } as never), "Revoked")
+    assert.strictEqual(failureOf({ _tag: "TelegramAccountRefused", code: "TELEGRAM_SIGNED_OUT" } as never), "Revoked")
+    assert.strictEqual(failureOf({ _tag: "TelegramAccountRefused", code: "FLOOD_WAIT" } as never), "Unreachable")
+  })
+})
