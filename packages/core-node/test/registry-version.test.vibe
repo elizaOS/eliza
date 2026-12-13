@@ -1,0 +1,9 @@
+// spec/core/catalog.md, "A valid runtime registration overrides its id and invalidates cached indexes"
+import { assert, it } from "@effect/vitest"
+import { nextRegistryVersion } from "../src/catalog/registry.vibe"
+
+it("each registration moves the registry version and an unreadable version restarts it (spec/core/catalog.md, 'A valid runtime registration overrides its id and invalidates cached indexes')", () => {
+    assert.strictEqual(nextRegistryVersion(undefined), 1)
+    assert.strictEqual(nextRegistryVersion(1), 2)
+    assert.strictEqual(nextRegistryVersion(Number.NaN), 1)
+})

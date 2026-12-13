@@ -50,7 +50,11 @@ effect function catalogMachine() {
 
 type CatalogOwned = Effect.Success<ReturnType<typeof catalogMachine>>
 
-function shared(): { entries: RegistryEntry[]; catalog?: CatalogOwned } {
+export function nextRegistryVersion(current: number | undefined): number {
+  return current !== undefined && Number.isSafeInteger(current) && current >= 0 ? current + 1 : 1
+}
+
+function shared(): { entries: RegistryEntry[]; catalog?: CatalogOwned; version?: number } {
   return getAmbientSingleton(RUNTIME_ENTRIES_KEY, () => ({ entries: [] as RegistryEntry[] }))
 }
 
@@ -78,7 +82,9 @@ effect function registerRegistryEntry(entry: RegistryEntry) {
   const idx = entries.findIndex((e) => e.id === normalized.id)
   const position = idx >= 0 ? idx : entries.length
   entries[position] = normalized
-  try catalog().step({ type: "register", id: normalized.id, version: position, valid: true }, () => [undefined, null] as const)
+  const slot = shared()
+  slot.version = nextRegistryVersion(slot.version)
+  try catalog().step({ type: "register", id: normalized.id, version: slot.version, valid: true }, () => [undefined, null] as const)
 }
 
 export const registerRegistryEntryOrThrow = thrown(failingAs(Error, registerRegistryEntry))
