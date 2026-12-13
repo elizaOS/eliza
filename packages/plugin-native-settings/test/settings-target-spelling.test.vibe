@@ -9,5 +9,7 @@ it.effect("the settings page named past case and padding opens", effect () => {
     openSettingsPage: async ({ page }: { page: string }) => { opened.push(page); return { outcome: "Opened" } },
   }
   try openProtectedSettings(" Display " as never, device as never)
-  try Effect.try(() => assert.deepStrictEqual(opened, ["display"]))
+  try openProtectedSettings("write settings" as never, device as never)
+  try openProtectedSettings("writeSettings" as never, device as never)
+  try Effect.try(() => assert.deepStrictEqual(opened, ["display", "write-settings", "write-settings"]))
 })

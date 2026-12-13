@@ -26,7 +26,7 @@ effect function handoffSettingsTarget(target: ProtectedSettingsTarget, device: S
 }
 
 export effect function openProtectedSettings(rawTarget: ProtectedSettingsTarget, device: SystemClient = System) {
-  const target = rawTarget.trim().toLowerCase().replace(/_/gu, "-") as ProtectedSettingsTarget
+  const target = rawTarget.trim().replace(/([a-z0-9])([A-Z])/gu, "$1-$2").toLowerCase().replace(/[\s_]+/gu, "-").replace(/-{2,}/gu, "-") as ProtectedSettingsTarget
   const handoff = try handoffSettingsTarget(target, device)
   const openedNativeSettings = handoff.outcome === "Opened"
   return {
