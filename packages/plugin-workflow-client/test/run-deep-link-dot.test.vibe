@@ -1,10 +1,13 @@
 // spec/workflow/notices.md, "A notice opens only its own run, at its own version, of a workflow still present"
 import { assert, it } from "@effect/vitest"
-import { workflowRunDeepLink } from "../src/client/notices.vibe"
+import { parseWorkflowRunDeepLink, workflowRunDeepLink } from "../src/client/notices.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(workflowRunDeepLink({ workflowId: "wf-1", runId: "..", versionId: "v1" }), "eliza://workflows/runs/%2E%2E?workflowId=wf-1&versionId=v1")
     assert.strictEqual(workflowRunDeepLink({ workflowId: "wf-1", runId: "run-1", versionId: "v1" }), "eliza://workflows/runs/run-1?workflowId=wf-1&versionId=v1")
+    assert.strictEqual(workflowRunDeepLink({ workflowId: "wf-1", runId: ".", versionId: "v1" }), "eliza://workflows/runs/%2E?workflowId=wf-1&versionId=v1")
+    assert.deepStrictEqual(parseWorkflowRunDeepLink(workflowRunDeepLink({ workflowId: "wf-1", runId: "..", versionId: "v1" })), { runId: "..", workflowId: "wf-1", versionId: "v1" })
+    assert.deepStrictEqual(parseWorkflowRunDeepLink(workflowRunDeepLink({ workflowId: "wf-1", runId: ".", versionId: "v1" })), { runId: ".", workflowId: "wf-1", versionId: "v1" })
   })
 })
