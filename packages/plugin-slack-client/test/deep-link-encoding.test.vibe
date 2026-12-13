@@ -1,0 +1,11 @@
+// spec/slack/screen.md, "Story: Return to my Slack workspace exactly as I left it"
+import { assert, it } from "@effect/vitest"
+import { slackConversationDeepLink, slackDraftDeepLink } from "../src/client.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(slackConversationDeepLink("a/b", "c?d", "1 2"), "/slack/conversations/a%2Fb/c%3Fd/1%202")
+    assert.strictEqual(slackDraftDeepLink("draft/1"), "/slack/drafts/draft%2F1")
+    assert.strictEqual(slackConversationDeepLink("acct", "C123"), "/slack/conversations/acct/C123")
+  })
+})
