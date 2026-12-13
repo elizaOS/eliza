@@ -107,7 +107,13 @@ function normalizeHost(host: string): string {
 export function allowedHostProblem(allowedHosts: readonly string[]): string | undefined {
   for (const entry of allowedHosts) {
     const host = normalizeHost(entry)
-    if (host === "" || /[\s\/:@*?#\[\]]/.test(host) || host.startsWith(".") || host.includes("..") || host.split(".").some((label) => label.startsWith("-") || label.endsWith("-"))) return "allowedHosts must name plain hosts"
+    if (host.startsWith("[") && host.endsWith("]")) {
+      let bracketed = false
+      try { bracketed = new URL(`https://${host}/`).hostname === host && host.includes(":") } catch { bracketed = false }
+      if (!bracketed) return "allowedHosts must name plain hosts"
+      continue
+    }
+    if (host === "" || host.endsWith(".") || /[\s\/:@*?#\[\]]/.test(host) || host.startsWith(".") || host.includes("..") || host.split(".").some((label) => label === "" || label.startsWith("-") || label.endsWith("-"))) return "allowedHosts must name plain hosts"
   }
   return undefined
 }
