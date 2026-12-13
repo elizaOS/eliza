@@ -8,6 +8,7 @@ import type { AndroidRoleName, DataResetPlugin, LaunchTarget, SystemClient, Syst
 import { isSystemHandoff, mayUseSystemSurface, type SystemAuthority, type SystemOperation } from "../gen/nativeSystem.effect.vibe"
 
 export error SystemSurfaceRefused { operation: SystemOperation; authority: SystemAuthority }
+export error SystemRoleAmbiguous { role: AndroidRoleName }
 
 export interface NativeLocaleResult {
   readonly locale: string
@@ -64,7 +65,12 @@ export effect function checkNativeSystemRole(
 ) {
   try requireSystemSurface(authority, "CheckSystemRole")
   const status = try tryPromise(() => device.getStatus())
-  const entry = status.roles.find((candidate) => candidate.role === role)
+  const entries = status.roles.filter((candidate) => candidate.role === role)
+  const entry = entries[0]
+  const conflicting = entry !== undefined && entries.some((candidate) =>
+    candidate.androidRole !== entry.androidRole || candidate.held !== entry.held ||
+    candidate.available !== entry.available || JSON.stringify(candidate.holders) !== JSON.stringify(entry.holders))
+  if (conflicting) throw new SystemRoleAmbiguous({ role })
   return { status, role: entry, handoff: isSystemHandoff("CheckSystemRole") }
 }
 

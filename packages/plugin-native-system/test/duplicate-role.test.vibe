@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { SystemRoleAmbiguous, checkNativeSystemRole, type SystemAuthority } from "../src/index.vibe"
+
+const authority: SystemAuthority = { registered: true, foregroundOwner: true, capabilityAllowed: true, confirmedReset: true }
+
+it.effect("a role reported two ways is refused, an identical repeat reads", effect () => {
+  const entry = { role: "dialer", androidRole: "android.app.role.DIALER", held: false, available: true, holders: [] as string[] }
+  const conflicting = { getStatus: async () => ({ packageName: "ai.eliza.app", roles: [entry, { ...entry, held: true, holders: ["ai.eliza.app"] }] }) }
+  const repeated = { getStatus: async () => ({ packageName: "ai.eliza.app", roles: [entry, { ...entry }] }) }
+  const refused = checkNativeSystemRole("dialer", authority, conflicting as never) catch (error) =>
+    error instanceof SystemRoleAmbiguous ? error.role : "unexpected"
+  const read = try checkNativeSystemRole("dialer", authority, repeated as never)
+  try Effect.try(() => {
+    assert.strictEqual(refused, "dialer")
+    assert.strictEqual(read.role?.held, false)
+  })
+})
