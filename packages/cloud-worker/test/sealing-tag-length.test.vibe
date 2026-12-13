@@ -1,0 +1,11 @@
+// spec/cloud/shared/types.md, "Story: Speak one refusal language"
+import { assert, it } from "@effect/vitest"
+import { sealWith, unsealWith } from "../src/shared/sealing.vibe"
+
+it("a sealed value with a truncated tag does not unseal (spec/cloud/shared/types.md, 'Story: Speak one refusal language')", () => {
+    const key = Buffer.alloc(32, 7).toString("base64")
+    const sealed = sealWith(key, "totp-secret", "hello")
+    assert.strictEqual(unsealWith(key, "totp-secret", sealed.iv, sealed.tag, sealed.data), "hello")
+    const truncated = Buffer.from(sealed.tag, "base64url").subarray(0, 8).toString("base64url")
+    assert.throws(() => unsealWith(key, "totp-secret", sealed.iv, truncated, sealed.data))
+})
