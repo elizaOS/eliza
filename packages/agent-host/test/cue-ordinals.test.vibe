@@ -1,0 +1,9 @@
+// spec/agent/conversation/planning.md, "A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole"
+import { assert, it } from "@effect/vitest"
+import { cueTextAdmitted } from "../src/conversation/reply-text.vibe"
+
+it("a cue naming a first or second is refused and a plain cue is spoken (spec/agent/conversation/planning.md, 'A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole')", () => {
+    assert.isTrue(cueTextAdmitted("I will look into that for you."))
+    assert.isFalse(cueTextAdmitted("First I will check that for you."))
+    assert.isFalse(cueTextAdmitted("I will check the second one for you."))
+})
