@@ -38,6 +38,20 @@ module node {
   } from "@elizaos/core"
   import { sqlScopeAllows, type SqlActor, type SqlRecordScope } from "../gen/sql.ts"
 
+  const BLANK_RENDERING =
+    /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+  // Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+  // control or format controls) name nothing here: trim() alone let a value
+  // made only of them count as given instead of reading as unset like an
+  // empty one. Only an all-blank value reads as unset; a visible value is
+  // returned unmutated apart from trimming the ends.
+  export function visibleText(value: string | undefined): string | undefined {
+    if (value === undefined) return undefined
+    const trimmed = value.trim()
+    return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+  }
+
   export interface SqlQueryResult<T = Record<string, unknown>> {
     readonly rows: readonly T[]
     readonly affectedRows?: number
@@ -683,7 +697,7 @@ module node {
 
     async searchEntitiesByName(params: { query: string; agentId: UUID; limit?: number }): Promise<Entity[]> {
       this.own(params.agentId)
-      const q = params.query.trim().toLowerCase()
+      const q = (visibleText(params.query) ?? "").toLowerCase()
       const matched = (await this.listScopedEntities()).filter((e) => e.names.some((n) => n.toLowerCase().includes(q)))
       return params.limit === undefined ? matched : matched.slice(0, params.limit)
     }
@@ -1267,7 +1281,7 @@ module node {
         ],
       )
       const memberRooms = params.entityId === undefined ? undefined : new Set(await this.getRoomsForParticipants([params.entityId]))
-      const text = params.textContains?.trim().toLowerCase()
+      const text = visibleText(params.textContains)?.toLowerCase()
       const ascending = params.orderDirection === "asc"
       let memories = this.filterVisible(res.rows).filter((memory) => {
         const recorded = memory.createdAt ?? 0
@@ -1364,7 +1378,7 @@ module node {
     }
 
     async searchMessages(params: Parameters<IDatabaseAdapter["searchMessages"]>[0]): Promise<MessageSearchHit[]> {
-      const q = params.query.trim().toLowerCase()
+      const q = (visibleText(params.query) ?? "").toLowerCase()
       if (q.length === 0 || params.roomIds.length === 0) return []
       const memories = await this.getMemoriesByRoomIds({
         roomIds: params.roomIds,
@@ -1905,5 +1919,5 @@ module node {
   }
 }
 
-import { createPgliteClient, createPostgresClient, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, type SqlQueryClient, type SqlQueryResult } from node
-export { createPgliteClient, createPostgresClient, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, type SqlQueryClient, type SqlQueryResult }
+import { createPgliteClient, createPostgresClient, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, visibleText, type SqlQueryClient, type SqlQueryResult } from node
+export { createPgliteClient, createPostgresClient, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, visibleText, type SqlQueryClient, type SqlQueryResult }
