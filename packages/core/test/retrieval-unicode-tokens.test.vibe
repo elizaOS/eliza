@@ -5,6 +5,7 @@ import { retrieveCapabilitiesOrThrow, tokenizeCapabilityIntent } from "../src/ca
 it.effect("an accented keyword matches the same accented intent (spec/core/retrieval.md, 'Story: Ranked retrieval')", () =>
   effect {
     assert.deepStrictEqual(tokenizeCapabilityIntent("café menu"), ["café", "menu"])
+    assert.deepStrictEqual(tokenizeCapabilityIntent("cafe\u0301 menu"), ["cafe\u0301", "menu"])
     const catalog = [{ capabilityId: "cafe.menu", domain: "food", summary: "Show the menu", keywords: ["café"], operations: [], promptTokenEstimate: 10 }]
     const found = retrieveCapabilitiesOrThrow({ catalog, intentText: "café" } as never)
     assert.strictEqual(found.results.length, 1)

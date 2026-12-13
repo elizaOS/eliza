@@ -57,7 +57,7 @@ const SUMMARY_WEIGHT = 1
 export function tokenizeCapabilityIntent(text: string): string[] {
   return text
     .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
+    .split(/[^\p{L}\p{M}\p{N}]+/u)
     .filter((token) => token.length > 1)
 }
 
