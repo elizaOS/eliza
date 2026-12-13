@@ -1,0 +1,12 @@
+// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+import { assert, it } from "@effect/vitest"
+import { buildDeepLink } from "../src/inbox/deep-links.vibe"
+
+it.effect("a Slack deep link names a thread only at a full timestamp", effect () => {
+  try Effect.try(() => {
+    const room = { channelId: "C1" }
+    const world = { teamId: "T1" }
+    assert.strictEqual(buildDeepLink({ source: "slack", room, world, messageId: "p123" }), "slack://channel?team=T1&id=C1")
+    assert.strictEqual(buildDeepLink({ source: "slack", room, world, messageId: "p1700000000123456" }), "https://app.slack.com/client/T1/C1/thread/C1-1700000000.123456")
+  })
+})

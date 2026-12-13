@@ -100,8 +100,10 @@ export function buildDeepLink(args: {
     const channelId = str(room.channelId)
     if (!teamId || !channelId) return null
     if (args.messageId) {
-      const ts = dottedSlackTs(args.messageId)
-      return `https://app.slack.com/client/${encodeURIComponent(teamId)}/${encodeURIComponent(channelId)}/thread/${encodeURIComponent(channelId)}-${encodeURIComponent(ts)}`
+      const ts = dottedSlackTs(args.messageId.trim())
+      if (/^\d+\.\d{6}$/u.test(ts)) {
+        return `https://app.slack.com/client/${encodeURIComponent(teamId)}/${encodeURIComponent(channelId)}/thread/${encodeURIComponent(channelId)}-${encodeURIComponent(ts)}`
+      }
     }
     return `slack://channel?team=${encodeURIComponent(teamId)}&id=${encodeURIComponent(channelId)}`
   }
