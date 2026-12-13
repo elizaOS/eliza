@@ -1,6 +1,6 @@
 // spec/core/outboundStyle.md, "Story: Reuse scoped rephrasing while retaining original text on failure"; spec/core/outboundStyle.md, "Cache hits move to most recent and capacity evicts only the oldest key"; spec/core/outboundStyle.md, "Typed notices and already-styled content bypass the rewrite model"
 import { cacheContains, cachedEntry, storeRewrite, touchCache, type StyleCacheEntry, type StyleCacheKey } from "../../gen/core__outboundStyle.effect.vibe"
-import { foreign, promised } from "../edge.vibe"
+import { foreign, foreignSync, promised } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
 import { readReminderPresentation } from "../types/reminder-presentation.vibe"
 import { runWithTrajectoryPurpose } from "../trajectory-context.vibe"
@@ -30,18 +30,68 @@ function joinLines(...parts: (string | undefined | false)[]): string {
   return parts.filter((p): p is string => typeof p === "string").join("\n")
 }
 
+function normalizePromptLines(value: unknown): string[] {
+  if (typeof value === "string") {
+    const trimmed = value.trim()
+    return trimmed.length > 0 ? [trimmed] : []
+  }
+  if (!Array.isArray(value)) return []
+  const lines: string[] = []
+  for (const entry of value) {
+    if (typeof entry === "string" && entry.trim().length > 0) {
+      lines.push(entry)
+    }
+  }
+  return lines
+}
+
+function readOwnBooleanFlag(record: unknown, key: string): boolean {
+  if (record === null || typeof record !== "object" || Array.isArray(record)) {
+    return false
+  }
+  const descriptor = Object.getOwnPropertyDescriptor(record, key)
+  return (
+    descriptor !== undefined
+    && Object.hasOwn(descriptor, "value")
+    && descriptor.value === true
+  )
+}
+
+function isDisabledRewriteOverride(value: unknown): boolean {
+  if (typeof value === "boolean") return value === false
+  if (typeof value === "number") return value === 0
+  if (typeof value === "string") {
+    return ["false", "0", "no", "off"].includes(value.trim().toLowerCase())
+  }
+  return false
+}
+
+effect function readRewriteOverride(runtime: IAgentRuntime) {
+  if (typeof runtime.getSetting !== "function") return undefined
+  return foreignSync(() => runtime.getSetting("OUTBOUND_VOICE_REWRITE")) catch () => undefined
+}
+
+effect function reportVoiceGateError(
+  runtime: IAgentRuntime,
+  error: unknown,
+  diagnostic: Record<string, unknown>,
+) {
+  if (typeof runtime.reportError !== "function") return
+  foreignSync(() => runtime.reportError("voice-gate", error, diagnostic)) catch () => undefined
+}
+
 export function buildVoiceGatePrompt(
   character: IAgentRuntime["character"],
   rawText: string,
 ): string {
-  const name = character?.name?.trim() || "the assistant"
-  const bio = Array.isArray(character?.bio)
-    ? character.bio.filter((b) => typeof b === "string" && b.trim())
-    : []
+  const name = typeof character?.name === "string" && character.name.trim().length > 0
+    ? character.name.trim()
+    : "the assistant"
+  const bio = normalizePromptLines(character?.bio)
   const style = [
-    ...(character?.style?.all ?? []),
-    ...(character?.style?.chat ?? []),
-  ].filter((s) => typeof s === "string" && s.trim())
+    ...normalizePromptLines(character?.style?.all),
+    ...normalizePromptLines(character?.style?.chat),
+  ]
 
   return joinLines(
     `You are ${name}. Rewrite the message below so it reads as if you, a real person, wrote it yourself in your own natural voice. It must sound human, never like a canned system string.`,
@@ -98,14 +148,8 @@ export effect function ensureAgentVoice(
     const { agentVoiced: _provenance, ...status } = content
     return { ...status, text: systemNoticeText(notice) }
   }
-  const rewriteOverride = runtime.getSetting?.("OUTBOUND_VOICE_REWRITE")
-  if (
-    rewriteOverride !== undefined
-    && rewriteOverride !== null
-    && ["false", "0", "no", "off"].includes(
-      String(rewriteOverride).trim().toLowerCase(),
-    )
-  ) {
+  const rewriteOverride = try readRewriteOverride(runtime)
+  if (isDisabledRewriteOverride(rewriteOverride)) {
     return content
   }
   const raw = typeof content.text === "string" ? content.text : ""
@@ -120,10 +164,7 @@ export effect function ensureAgentVoice(
     return { ...content, text: cached, agentVoiced: true }
   }
 
-  const escalationDiagnostic = content.metadata !== null
-    && typeof content.metadata === "object"
-    && "escalation" in content.metadata
-    && content.metadata.escalation === true
+  const escalationDiagnostic = readOwnBooleanFlag(content.metadata, "escalation")
   const diagnostic = {
     source: options.source,
     agentId: runtime.agentId,
@@ -138,15 +179,15 @@ export effect function ensureAgentVoice(
       )
     }),
     (response) => typeof response === "string" ? stripReasoningBlocks(response).trim() : "",
-  ) catch ({ cause }) => {
-    runtime.reportError("voice-gate", cause, diagnostic)
+  ) catch effect ({ cause }) => {
+    try reportVoiceGateError(runtime, cause, diagnostic)
     return undefined
   }
   if (rephrased === undefined) return content
 
   if (rephrased.length === 0) {
-    runtime.reportError(
-      "voice-gate",
+    try reportVoiceGateError(
+      runtime,
       new Error("voice-gate rephrase returned empty output"),
       diagnostic,
     )

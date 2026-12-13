@@ -1,0 +1,289 @@
+// spec/core/outboundStyle.md, "Story: Reuse scoped rephrasing while retaining original text on failure"; spec/core/outboundStyle.md, "Typed notices and already-styled content bypass the rewrite model"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  buildVoiceGatePrompt,
+  ensureAgentVoice,
+  type Content,
+  type IAgentRuntime,
+} from "../src/index.vibe"
+
+module edge {
+  import type { Content, IAgentRuntime, UUID } from "../src/index.vibe"
+
+  export interface VoiceRuntimeOptions {
+    agentId: string
+    character?: unknown
+    getSettingMode?: "default" | "null-proto" | "throw" | "off"
+    useModel: (modelType: string, params: { prompt: string }) => Promise<unknown>
+    reportErrorMode?: "record" | "throw" | "missing"
+  }
+
+  /** @throws {never} */
+  export function makeVoiceRuntime(options: VoiceRuntimeOptions) {
+    const reported: Array<{ scope: string; error: unknown; context?: Record<string, unknown> }> = []
+    const prompts: string[] = []
+    const getSetting = () => {
+      if (options.getSettingMode === "null-proto") return Object.create(null)
+      if (options.getSettingMode === "throw") throw new Error("settings store unavailable")
+      if (options.getSettingMode === "off") return " OFF "
+      return undefined
+    }
+    const runtime: Record<string, unknown> = {
+      agentId: options.agentId as UUID,
+      character: options.character ?? { name: "Eliza", bio: ["Helpful assistant"] },
+      getSetting,
+      useModel: async (modelType: string, params: { prompt: string }) => {
+        prompts.push(params.prompt)
+        return options.useModel(modelType, params)
+      },
+    }
+    if (options.reportErrorMode !== "missing") {
+      runtime.reportError = (scope: string, error: unknown, context?: Record<string, unknown>) => {
+        reported.push({ scope, error, context })
+        if (options.reportErrorMode === "throw") {
+          throw new Error("diagnostics sink unavailable")
+        }
+      }
+    }
+    return {
+      runtime: runtime as unknown as IAgentRuntime,
+      reported,
+      prompts,
+    }
+  }
+
+  /** @throws {never} */
+  export function makeInheritedEscalationContent(text: string): Content {
+    const metadata = Object.create({ escalation: true }) as Content["metadata"]
+    return { text, metadata }
+  }
+
+  /** @throws {never} */
+  export function makeThrowingEscalationGetterContent(text: string): {
+    content: Content
+    getCalls: () => number
+  } {
+    let calls = 0
+    const metadata: Record<string, unknown> = {}
+    Object.defineProperty(metadata, "escalation", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        calls += 1
+        throw new Error("getter must not run")
+      },
+    })
+    return {
+      content: { text, metadata: metadata as Content["metadata"] },
+      getCalls: () => calls,
+    }
+  }
+}
+
+import {
+  makeInheritedEscalationContent,
+  makeThrowingEscalationGetterContent,
+  makeVoiceRuntime,
+} from edge
+
+describe('voice-gate prompt normalization and fail-safe error isolation (spec/core/outboundStyle.md, "Story: Reuse scoped rephrasing while retaining original text on failure")', () => {
+  it("preserves string bio and style directives without char-by-char spreading or crashing on malformed character fields", () => {
+    const scalarCharacter = {
+      name: "  Nova  ",
+      bio: "  Calm field engineer  ",
+      style: {
+        all: "concise",
+        chat: "warm and direct",
+      },
+    } as unknown as IAgentRuntime["character"]
+
+    const prompt = buildVoiceGatePrompt(scalarCharacter, "Task finished with 3 items.")
+    assert.include(prompt, "You are Nova.")
+    assert.include(prompt, "About you:\n- Calm field engineer")
+    assert.include(prompt, "Your voice and tone:\n- concise\n- warm and direct")
+    assert.notInclude(prompt, "\n- c\n- o\n- n\n")
+
+    const malformedCharacter = {
+      name: 404,
+      bio: 123,
+      style: {
+        all: { bad: true },
+        chat: 99,
+      },
+    } as unknown as IAgentRuntime["character"]
+
+    const fallbackPrompt = buildVoiceGatePrompt(malformedCharacter, "Status ok.")
+    assert.include(fallbackPrompt, "You are the assistant.")
+    assert.notInclude(fallbackPrompt, "About you:")
+    assert.notInclude(fallbackPrompt, "Your voice and tone:")
+
+    const blankBioCharacter = {
+      name: "   ",
+      bio: "   ",
+      style: {
+        all: ["  ", "plainspoken"],
+        chat: "   ",
+      },
+    } as unknown as IAgentRuntime["character"]
+
+    const blankPrompt = buildVoiceGatePrompt(blankBioCharacter, "Status ok.")
+    assert.include(blankPrompt, "You are the assistant.")
+    assert.notInclude(blankPrompt, "About you:")
+    assert.include(blankPrompt, "Your voice and tone:\n- plainspoken")
+  })
+
+  it("retains original content when runtime.reportError throws or is absent on both model failure and empty output", async () => {
+    const failingContent: Content = { text: "Server restarted cleanly." }
+    const throwOnModelFail = makeVoiceRuntime({
+      agentId: "00000000-0000-0000-0000-000000004861",
+      reportErrorMode: "throw",
+      useModel: async () => {
+        throw new Error("provider down")
+      },
+    })
+
+    const out1 = await ensureAgentVoice(throwOnModelFail.runtime, failingContent, {
+      source: "discord",
+    })
+    assert.strictEqual(out1, failingContent)
+    assert.strictEqual(throwOnModelFail.reported.length, 1)
+    assert.strictEqual(throwOnModelFail.reported[0]?.scope, "voice-gate")
+    assert.deepStrictEqual(throwOnModelFail.reported[0]?.context, {
+      source: "discord",
+      agentId: throwOnModelFail.runtime.agentId,
+    })
+
+    const emptyContent: Content = { text: "All checks passed." }
+    const throwOnEmpty = makeVoiceRuntime({
+      agentId: "00000000-0000-0000-0000-000000004862",
+      reportErrorMode: "throw",
+      useModel: async () => "<think>internal only</think>   ",
+    })
+
+    const out2 = await ensureAgentVoice(throwOnEmpty.runtime, emptyContent, {
+      source: "telegram",
+    })
+    assert.strictEqual(out2, emptyContent)
+    assert.strictEqual(throwOnEmpty.reported.length, 1)
+    assert.strictEqual(throwOnEmpty.reported[0]?.scope, "voice-gate")
+    assert.deepStrictEqual(throwOnEmpty.reported[0]?.context, {
+      source: "telegram",
+      agentId: throwOnEmpty.runtime.agentId,
+    })
+
+    const missingOnModelFail = makeVoiceRuntime({
+      agentId: "00000000-0000-0000-0000-000000004863",
+      reportErrorMode: "missing",
+      useModel: async () => {
+        throw new Error("network timeout")
+      },
+    })
+    const out3 = await ensureAgentVoice(missingOnModelFail.runtime, failingContent, {
+      source: "slack",
+    })
+    assert.strictEqual(out3, failingContent)
+
+    const missingOnEmpty = makeVoiceRuntime({
+      agentId: "00000000-0000-0000-0000-000000004864",
+      reportErrorMode: "missing",
+      useModel: async () => "",
+    })
+    const out4 = await ensureAgentVoice(missingOnEmpty.runtime, emptyContent, {
+      source: "slack",
+    })
+    assert.strictEqual(out4, emptyContent)
+  })
+
+  it("reads content.metadata.escalation only from own data properties without invoking getters or prototypes", async () => {
+    const protoRuntime = makeVoiceRuntime({
+      agentId: "00000000-0000-0000-0000-000000004865",
+      reportErrorMode: "record",
+      useModel: async () => {
+        throw new Error("boom")
+      },
+    })
+    const protoContent = makeInheritedEscalationContent("Alert 1")
+    const protoOut = await ensureAgentVoice(protoRuntime.runtime, protoContent, {
+      source: "discord",
+    })
+    assert.strictEqual(protoOut, protoContent)
+    assert.deepStrictEqual(protoRuntime.reported[0]?.context, {
+      source: "discord",
+      agentId: protoRuntime.runtime.agentId,
+    })
+
+    const getterCase = makeThrowingEscalationGetterContent("Alert 2")
+    const getterRuntime = makeVoiceRuntime({
+      agentId: "00000000-0000-0000-0000-000000004866",
+      reportErrorMode: "record",
+      useModel: async () => {
+        throw new Error("boom")
+      },
+    })
+    const getterOut = await ensureAgentVoice(getterRuntime.runtime, getterCase.content, {
+      source: "discord",
+    })
+    assert.strictEqual(getterOut, getterCase.content)
+    assert.strictEqual(getterCase.getCalls(), 0)
+    assert.deepStrictEqual(getterRuntime.reported[0]?.context, {
+      source: "discord",
+      agentId: getterRuntime.runtime.agentId,
+    })
+
+    const ownEscalationRuntime = makeVoiceRuntime({
+      agentId: "00000000-0000-0000-0000-000000004867",
+      reportErrorMode: "record",
+      useModel: async () => {
+        throw new Error("boom")
+      },
+    })
+    const ownEscalationContent: Content = { text: "Alert 3", metadata: { escalation: true } }
+    const ownOut = await ensureAgentVoice(ownEscalationRuntime.runtime, ownEscalationContent, {
+      source: "discord",
+    })
+    assert.strictEqual(ownOut, ownEscalationContent)
+    assert.deepStrictEqual(ownEscalationRuntime.reported[0]?.context, {
+      source: "discord",
+      agentId: ownEscalationRuntime.runtime.agentId,
+      diagnosticOnly: true,
+    })
+  })
+
+  it("does not throw on non-primitive or failing OUTBOUND_VOICE_REWRITE settings while honoring primitive disable flags", async () => {
+    const nullProtoRuntime = makeVoiceRuntime({
+      agentId: "00000000-0000-0000-0000-000000004868",
+      getSettingMode: "null-proto",
+      useModel: async () => "Voiced reply.",
+    })
+    const out1 = await ensureAgentVoice(
+      nullProtoRuntime.runtime,
+      { text: "Original reply." },
+      { source: "discord" },
+    )
+    assert.deepStrictEqual(out1, { text: "Voiced reply.", agentVoiced: true })
+
+    const throwingSettingRuntime = makeVoiceRuntime({
+      agentId: "00000000-0000-0000-0000-000000004869",
+      getSettingMode: "throw",
+      useModel: async () => "Voiced after setting error.",
+    })
+    const out2 = await ensureAgentVoice(
+      throwingSettingRuntime.runtime,
+      { text: "Original reply 2." },
+      { source: "discord" },
+    )
+    assert.deepStrictEqual(out2, { text: "Voiced after setting error.", agentVoiced: true })
+
+    const disabledRuntime = makeVoiceRuntime({
+      agentId: "00000000-0000-0000-0000-00000000486a",
+      getSettingMode: "off",
+      useModel: async () => "Should not run.",
+    })
+    const rawContent: Content = { text: "Bypassed." }
+    const out3 = await ensureAgentVoice(disabledRuntime.runtime, rawContent, {
+      source: "discord",
+    })
+    assert.strictEqual(out3, rawContent)
+    assert.strictEqual(disabledRuntime.prompts.length, 0)
+  })
+})
