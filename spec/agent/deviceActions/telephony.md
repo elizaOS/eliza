@@ -480,6 +480,12 @@ digits. `unclear` offers nothing and is handed back to the model, which asks
 the owner in its own words whether the last four digits will do, since no
 other part is available.
 
+For a question asking only who sent the newest phone text, the host
+limits any proposed text read to the reviewed last-four read. It does
+not share the conversation, body, history or whole number. If this read
+is unavailable, nothing broader can substitute for it. An explicit request
+for the whole number, the message contents, or a time window is distinct.
+
 ```quint
 type SenderScope = WholeSenderAsked | LastFourAsked | SenderScopeUnclear
 type SenderReadForm = ReadWholeSender | ReadSenderEnding | AskSenderScope
