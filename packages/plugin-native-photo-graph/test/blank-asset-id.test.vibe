@@ -1,6 +1,6 @@
 // spec/nativePhotoGraph/index.md, "Scanning requires granted photo access and skips assets already indexed"
 import { assert, it } from "@effect/vitest"
-import { visibleId, visibleText } from "../src/bridge.vibe"
+import { selectGeofenceCandidates, visibleId, visibleText } from "../src/bridge.vibe"
 
 it.effect('a blank-rendering asset or place id reads as unset (spec/nativePhotoGraph/index.md, "Scanning requires granted photo access and skips assets already indexed")', effect () => {
   try Effect.try(() => {
@@ -10,5 +10,6 @@ it.effect('a blank-rendering asset or place id reads as unset (spec/nativePhotoG
     assert.strictEqual(visibleText(" visible "), "visible")
     assert.strictEqual(visibleId("asset-1\u200b"), "asset-1")
     assert.strictEqual(visibleId("\u0600"), undefined)
+    assert.deepStrictEqual(selectGeofenceCandidates([{ id: "place\u200b1", latitude: 1, longitude: 2 }, { id: "place1", latitude: 3, longitude: 4 }]).map((place) => place.id), ["place1"])
   })
 })
