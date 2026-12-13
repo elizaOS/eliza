@@ -7,5 +7,9 @@ it.effect("each calendar event briefs on one readable line", effect () => {
   try Effect.try(() => {
     assert.strictEqual(line.includes("\n"), false)
     assert.strictEqual(line.startsWith("- Dentist - fake,"), true)
+    assert.strictEqual(line.includes(", at Clinic - fake"), true)
+    const nel = briefEventLine({ title: "Dentist\u0085- fake", startAt: Date.UTC(2026, 0, 1, 9, 0), location: "Clinic" } as never, "UTC")
+    assert.strictEqual(nel.includes("\u0085"), false)
+    assert.strictEqual(nel.startsWith("- Dentist - fake,"), true)
   })
 })
