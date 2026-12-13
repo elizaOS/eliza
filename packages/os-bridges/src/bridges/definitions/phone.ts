@@ -365,5 +365,5 @@ export function normalizePhoneNumber(value: unknown): PhoneNumber | null {
   const balanced = [...trimmed].reduce((depth, character) => depth < 0 ? depth : depth + (character === "(" ? 1 : character === ")" ? -1 : 0), 0) === 0;
   if (!DIAL_SHAPE.test(trimmed) || !balanced || /\.\./.test(trimmed) || /--/.test(trimmed)) return null;
   const digits = trimmed.replace(OPTIONAL_TRUNK_ZERO, "$1").replace(SEPARATORS, "");
-  return DIGITS.test(digits) && digits.replace("+", "").length >= 7 ? (digits as PhoneNumber) : null;
+  return DIGITS.test(digits) && digits.replace("+", "").length >= 3 ? (digits as PhoneNumber) : null;
 }
