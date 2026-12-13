@@ -9,4 +9,7 @@ it.effect("a partial tunnel service is not handed out as a tunnel (spec/core/pro
     assert.isFalse(tunnelSlotIsFree(partial))
     const whole = { startTunnel: async () => undefined, stopTunnel: async () => undefined, getUrl: () => null, isActive: () => false, getStatus: () => ({}) }
     assert.strictEqual(getTunnelService({ getService: () => whole } as never), whole)
+    const throwing = { startTunnel: async () => undefined, get stopTunnel(): never { throw new Error("no") } }
+    assert.isNull(getTunnelService({ getService: () => throwing } as never))
+    assert.isFalse(tunnelSlotIsFree({ getService: () => throwing } as never))
   })
