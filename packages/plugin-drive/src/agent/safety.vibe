@@ -20,7 +20,7 @@ export function utf8ByteLength(text: string): number {
 }
 
 export function truncateUtf8(text: string, maxBytes = DRIVE_MAX_TEXT_BYTES): { readonly text: string; readonly truncated: boolean } {
-  if (maxBytes <= 0) return { text: "", truncated: text.length > 0 }
+  if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) return { text: "", truncated: text.length > 0 }
   const bytes = encoder.encode(text)
   if (bytes.length <= maxBytes) return { text, truncated: false }
   let low = 0
@@ -35,6 +35,7 @@ export function truncateUtf8(text: string, maxBytes = DRIVE_MAX_TEXT_BYTES): { r
 
 export function sanitizeDriveLabel(value: string, maxChars = 160): string {
   const cleaned = value.replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim()
+  if (!Number.isSafeInteger(maxChars) || maxChars <= 0) return ""
   return cleaned.length <= maxChars ? cleaned : `${cleaned.slice(0, maxChars - 1)}…`
 }
 

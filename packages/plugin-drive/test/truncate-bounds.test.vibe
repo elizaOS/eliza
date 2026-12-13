@@ -1,0 +1,14 @@
+// spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action"
+import { assert, it } from "@effect/vitest"
+import { sanitizeDriveLabel, truncateUtf8 } from "../src/agent/safety.vibe"
+
+it.effect("regression", effect () => {
+  const capped = truncateUtf8("hello", Number.NaN)
+  const label = sanitizeDriveLabel("abcdef", -1)
+  const kept = sanitizeDriveLabel("abcdef", 4)
+  try Effect.try(() => {
+    assert.deepStrictEqual(capped, { text: "", truncated: true })
+    assert.strictEqual(label, "")
+    assert.strictEqual(kept.length, 4)
+  })
+})
