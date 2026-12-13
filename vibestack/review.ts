@@ -4,7 +4,7 @@ import type * as TS from "typescript";
 import { loadConfig } from "./config.ts";
 import { lasting } from "./installed.ts";
 import { readSpecs, isStd, bareQuint as bare, heading, type Import, type Spec, type Story, type Rule } from "./parse.ts";
-import { sha, short, readSrc, indent, writeWhole, citations, tsApi, type Citation, type SrcFile } from "./util.ts";
+import { sha, short, readSrc, indent, writeWhole, citationHeading, citations, citationTargets, tsApi, type Citation, type SrcFile } from "./util.ts";
 import { DECLASSIFY } from "./gen/secrecy.ts";
 
 /**
@@ -317,11 +317,14 @@ export const pendingKey = (p: Pending) => p.rule?.key ?? (p.story ? storyKey(p.s
 
 export function citationLookup(root: string, precomputed?: readonly Citation[], bindings: readonly Citation[] = []) {
   let byRule: Map<string, string[]> | undefined;
-  return (file: string, title: string) => {
+  return (file: string, title: string, specs?: readonly ReviewSpec[]) => {
     if (!byRule) {
       const rows = [...(precomputed ?? citations(root)), ...bindings];
       byRule = new Map();
-      for (const { spec, heading, at } of rows) {
+      const targets = rows.some((row) => row.literalHeading) ? citationTargets(specs ?? readSpecs(root)) : undefined;
+      for (const row of rows) {
+        const { spec, at } = row;
+        const heading = citationHeading(row, targets);
         const key = `${spec}\0${heading}`;
         const locations = byRule.get(key);
         if (locations) locations.push(at);
@@ -353,8 +356,8 @@ export function pending(root: string, spec: ReviewSpec, specs: readonly ReviewSp
     }
   }
   const affected = (title: string, rules: Rule[]) => [...new Set([
-    ...rules.flatMap((rule) => [...citedAt(spec.file, heading(rule)), ...citedAt(spec.file, rule.key)]),
-    ...citedAt(spec.file, title),
+    ...rules.flatMap((rule) => [...citedAt(spec.file, heading(rule), specs), ...citedAt(spec.file, rule.key, specs)]),
+    ...citedAt(spec.file, title, specs),
   ])];
   const storyKeys = new Set<string>();
   for (const s of spec.stories) {
