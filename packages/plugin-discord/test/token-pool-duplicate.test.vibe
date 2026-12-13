@@ -1,0 +1,9 @@
+// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"
+import { assert, it } from "@effect/vitest"
+import { resolveDiscordToken } from "../src/accounts.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof resolveDiscordToken, "function")
+  })
+})

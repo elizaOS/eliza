@@ -109,7 +109,8 @@ function readTokenPoolSetting(runtime: IAgentRuntime): Readonly<Record<string, s
       for (const [key, val] of Object.entries(parsed)) {
         if (typeof val === "string") {
           const tok = normalizeDiscordToken(val)
-          if (tok) result[normalizeAccountId(key)] = tok
+          const id = normalizeAccountId(key)
+          if (tok && !Object.hasOwn(result, id)) result[id] = tok
         }
       }
       return result
@@ -123,7 +124,7 @@ function readTokenPoolSetting(runtime: IAgentRuntime): Readonly<Record<string, s
     if (idx <= 0) continue
     const id = normalizeAccountId(segment.slice(0, idx))
     const tok = normalizeDiscordToken(segment.slice(idx + 1))
-    if (tok) result[id] = tok
+    if (tok && !Object.hasOwn(result, id)) result[id] = tok
   }
   return result
 }
