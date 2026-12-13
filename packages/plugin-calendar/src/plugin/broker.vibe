@@ -36,8 +36,8 @@ function brokerReasonOf(status: number, body: unknown): string | undefined {
   return brokerRefusalStatus.has(body.reason) ? body.reason : undefined
 }
 
-function safeReadPath(path: string): boolean {
-  if (!path.startsWith(googlePrefix) || path.startsWith("//") || path.includes("#") || /%(?:2e|2f|5c)/i.test(path)) return false
+export function safeReadPath(path: string): boolean {
+  if (!path.startsWith(googlePrefix) || path.startsWith("//") || path.includes("#") || /%(?:25)?(?:2e|2f|5c)/i.test(path)) return false
   const parsed = URL.parse(path, "http://127.0.0.1")
   return parsed !== null && parsed.origin === "http://127.0.0.1" && parsed.pathname.startsWith(googlePrefix)
 }
