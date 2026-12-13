@@ -1,0 +1,12 @@
+// spec/agent/deviceActions/index.md, "An unclaimed offer retires at its deadline or at the end of its turn"
+import { assert, it } from "@effect/vitest"
+import { workflowDeviceOffer } from "../src/device-actions/workflow-offer.vibe"
+
+it.effect("workflow offer timing must bound the wait (spec/agent/deviceActions/index.md, 'An unclaimed offer retires at its deadline or at the end of its turn')", () =>
+  effect {
+    const refused = (timing: { deadlineMs: number; pollMs: number }) => { try { workflowDeviceOffer({ adapter: {} } as never, timing); return false } catch { return true } }
+    assert.isTrue(refused({ deadlineMs: Number.NaN, pollMs: 1_000 }))
+    assert.isTrue(refused({ deadlineMs: 60_000, pollMs: 0 }))
+    assert.isTrue(refused({ deadlineMs: -1, pollMs: 1_000 }))
+    assert.isFalse(refused({ deadlineMs: 60_000, pollMs: 1_000 }))
+  })

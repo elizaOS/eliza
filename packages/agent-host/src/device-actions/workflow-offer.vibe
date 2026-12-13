@@ -114,6 +114,9 @@ effect function offered(adapter: IDatabaseAdapter, timing: WorkflowOfferTiming, 
 }
 
 export function workflowDeviceOffer(runtime: Pick<IAgentRuntime, "adapter">, timing: WorkflowOfferTiming = defaultTiming): WorkflowDeviceOffer {
+  if (!Number.isFinite(timing.deadlineMs) || timing.deadlineMs < 1 || !Number.isFinite(timing.pollMs) || timing.pollMs < 1) {
+    throw new RangeError("Invalid workflow offer timing")
+  }
   return {
     enrollment: () => runPromise(map(enrolledDevice(runtime.adapter), (device) => device?.target)),
     perform: (binding, target, operation, signal) =>
