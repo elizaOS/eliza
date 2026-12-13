@@ -33,9 +33,18 @@ const phases: Readonly<Record<(typeof Legacy.Type)["legacyDeviceGrant"]["phase"]
   code_issued: "OldCodeIssued", exchanged: "OldExchanged", active: "OldActive", expired: "OldExpired", ended: "OldEnded"
 }
 
+export function legacyGrantProblem(old: { clientId: string; credentialId: string; codeExpiresAt: number; keyExpiresAt: number; epoch: number; observedAt: number }): string | undefined {
+  const named = (value: string) => value.trim() !== "" && value.length <= 256
+  const instant = (value: number) => Number.isSafeInteger(value) && value >= 0
+  return named(old.clientId) && named(old.credentialId) && instant(old.codeExpiresAt) &&
+    instant(old.keyExpiresAt) && instant(old.epoch) && instant(old.observedAt)
+    ? undefined : "the legacy grant names no client, credential, epoch or instant that can stand"
+}
+
 export effect function decodeGrant(input: unknown): Grant!NotAState {
   const old = Option.getOrUndefined(Schema.decodeUnknownOption(Legacy)(input))?.legacyDeviceGrant
   if (old === undefined) return try decodeState(input)
+  if (legacyGrantProblem(old) !== undefined) throw new NotAState({ input })
   const stored = Option.getOrUndefined(Schema.decodeUnknownOption(OldState)(old.state))
   const nested = Option.getOrUndefined(Schema.decodeUnknownOption(BoundClient)(stored?.client))
   const flat = Option.getOrUndefined(Schema.decodeUnknownOption(Client)(stored))

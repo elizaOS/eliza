@@ -1,0 +1,12 @@
+// spec/cloud/nativeClients/deviceKeys.md, "Story: Sign a device in and keep its key"
+import { assert, it } from "@effect/vitest"
+import { legacyGrantProblem } from "../src/native-clients/grants.vibe"
+
+it("a legacy grant with blank names or a negative epoch is refused and a named grant stands (spec/cloud/nativeClients/deviceKeys.md, 'Story: Sign a device in and keep its key')", () => {
+    const good = { clientId: "com.example.app", credentialId: "cred-1", codeExpiresAt: 1000, keyExpiresAt: 2000, epoch: 1, observedAt: 500 }
+    assert.strictEqual(legacyGrantProblem(good), undefined)
+    assert.isTrue(legacyGrantProblem({ ...good, clientId: "" }) !== undefined)
+    assert.isTrue(legacyGrantProblem({ ...good, credentialId: " " }) !== undefined)
+    assert.isTrue(legacyGrantProblem({ ...good, epoch: -1 }) !== undefined)
+    assert.isTrue(legacyGrantProblem({ ...good, codeExpiresAt: -5 }) !== undefined)
+})
