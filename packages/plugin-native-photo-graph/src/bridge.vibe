@@ -114,7 +114,8 @@ export effect function currentPhotoGraphIndex() {
   return try index.get()
 }
 
-export effect function indexPhotoGraphAsset(access: PhotoAccess, assetId: string) {
+export effect function indexPhotoGraphAsset(access: PhotoAccess, rawAssetId: string) {
+  const assetId = rawAssetId.trim()
   const index = try Machine
   return index.send({ type: "indexAsset", access, assetId }) catch effect () => {
     throw new PhotoGraphRefused({
