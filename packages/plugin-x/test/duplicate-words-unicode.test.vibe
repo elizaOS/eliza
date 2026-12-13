@@ -1,0 +1,10 @@
+// spec/x/threads.md, "Duplicate detection catches exact repeats and 90% word-overlap posts while page limits stay within endpoint bounds"
+import { assert, it } from "@effect/vitest"
+import { isDuplicateTweetText, normalizeTweetWords } from "../src/limits-and-text.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(normalizeTweetWords("ｈｅｌｌｏ café"), ["hello", "cafe"])
+    assert.strictEqual(isDuplicateTweetText("ｈｅｌｌｏ world again today", ["hello world again today"]), true)
+  })
+})
