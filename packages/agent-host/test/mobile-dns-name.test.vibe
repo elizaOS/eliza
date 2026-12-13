@@ -1,0 +1,11 @@
+// spec/agent/host/launch.md, "A phone agent without a usable system resolver resolves external names through the native host's resolvers"
+import { assert, it } from "@effect/vitest"
+import { lookupNameOf } from "../src/host/mobile-dns.vibe"
+
+it("a loopback name written cased, dotted or bracketed is not sent to an external resolver (spec/agent/host/launch.md, 'A phone agent without a usable system resolver resolves external names through the native host's resolvers')", () => {
+    assert.strictEqual(lookupNameOf("LOCALHOST."), "LoopbackName")
+    assert.strictEqual(lookupNameOf("app.localhost"), "LoopbackName")
+    assert.strictEqual(lookupNameOf("[::1]"), "AddressLiteral")
+    assert.strictEqual(lookupNameOf("127.1"), "AddressLiteral")
+    assert.strictEqual(lookupNameOf("example.com"), "ExternalName")
+})
