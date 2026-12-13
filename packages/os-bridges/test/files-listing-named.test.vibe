@@ -1,0 +1,15 @@
+// spec/os/android/files/storage.md, "Story: Change files only as reviewed"
+import { assert, it } from "@effect/vitest"
+import { filesClient } from "../src/bridges/files.vibe"
+
+it.effect("a listing entry naming another file is refused (spec/os/android/files/storage.md, 'Story: Change files only as reviewed')", () =>
+  effect {
+    const entry = { path: "Docs/a.txt", name: "a.txt", directory: false, mimeType: "text/plain", size: 3, modified: 1 }
+    const clientOf = (entries: unknown) => filesClient({ storageList: async () => ({ status: "ready", entries }) } as never)
+    const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+    const ok = try promise(() => clientOf([entry]).storageList({ path: "Docs" } as never))
+    assert.strictEqual(ok.entries?.length, 1)
+    const renamed = try promise(() => failureOf(clientOf([{ ...entry, name: "b.txt" }]).storageList({ path: "Docs" } as never)))
+    const fractional = try promise(() => failureOf(clientOf([{ ...entry, size: 1.5 }]).storageList({ path: "Docs" } as never)))
+    assert.deepStrictEqual([renamed, fractional], ["MalformedReply", "MalformedReply"])
+  })
