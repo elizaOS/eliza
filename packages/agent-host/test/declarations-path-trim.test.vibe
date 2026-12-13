@@ -1,0 +1,9 @@
+// spec/agent/views.md, "Views are declared once at boot with distinct ids, paths and names, and never change after"
+import { assert, it } from "@effect/vitest"
+import { declareViews } from "../src/views/declarations.vibe"
+
+it.effect("a declared view path is trimmed like its name (spec/agent/views.md, 'Views are declared once at boot with distinct ids, paths and names, and never change after')", () =>
+  effect {
+    const declared = try declareViews([], [{ id: "chat", label: "Chat", path: "  /chat  ", aliases: [] }] as never)
+    assert.strictEqual(declared.views[0]?.path, "/chat")
+  })
