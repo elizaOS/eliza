@@ -1,0 +1,10 @@
+// spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"
+import { assert, it } from "@effect/vitest"
+import { normalizeDiscordAllowList, resolveDiscordUserAllowed } from "../src/access.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(resolveDiscordUserAllowed({ allowList: ["Discord:123456789012345678"], userId: "123456789012345678" }), true)
+    assert.strictEqual(normalizeDiscordAllowList(["USER:123456789012345678"])?.ids.has("123456789012345678"), true)
+  })
+})
