@@ -4,7 +4,8 @@ import { buildDeepLink } from "../src/inbox/deep-links.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(buildDeepLink({ source: "imessage", room: { handle: "a?b@example.com" } }), "imessage://a%3Fb%40example.com")
-    assert.strictEqual(buildDeepLink({ source: "imessage", room: { handle: "+15551234567" } }), "imessage://%2B15551234567")
+    assert.strictEqual(buildDeepLink({ source: "imessage", room: { handle: "a?b@example.com" } }), "imessage://a%3Fb@example.com")
+    assert.strictEqual(buildDeepLink({ source: "imessage", room: { handle: "+15551234567" } }), "imessage://+15551234567")
+    assert.strictEqual(buildDeepLink({ source: "imessage", room: { handle: "user@example.com" } }), "imessage://user@example.com")
   })
 })
