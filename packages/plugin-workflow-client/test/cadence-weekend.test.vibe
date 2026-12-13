@@ -1,0 +1,11 @@
+// spec/workflow/screen/list.md, "Story: Find a workflow"
+import { assert, it } from "@effect/vitest"
+import { cadence, nextClock } from "../src/screen/when.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(cadence("0 9 * * 6,0"), "Every weekend at 9am")
+    assert.strictEqual(cadence("0 9 * * 0,6"), "Every weekend at 9am")
+    assert.strictEqual(nextClock("0 9 * * 5-1", "UTC", 0), undefined)
+  })
+})
