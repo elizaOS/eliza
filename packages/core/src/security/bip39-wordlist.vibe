@@ -2065,7 +2065,7 @@ const MNEMONIC_WINDOW_SIZES = [24, 21, 18, 15, 12] as const
 
 const ASCII_WORD = /^[a-zA-Z]{3,8}$/
 
-const CANDIDATE_WORD_RE = /(?<![\p{L}\p{N}_])[a-zA-Z]{3,8}(?![\p{L}\p{N}_])/gu
+const CANDIDATE_WORD_RE = /(?<![\p{L}\p{M}\p{N}_])[a-zA-Z]{3,8}(?![\p{L}\p{M}\p{N}_])/gu
 
 function checksumMatchesIndices(
   indices: ArrayLike<number>,
