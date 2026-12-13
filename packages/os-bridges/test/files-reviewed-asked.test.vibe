@@ -1,0 +1,14 @@
+// spec/os/android/files/storage.md, "Story: Change files only as reviewed"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../src/bridges/bridge.vibe"
+import { filesClient } from "../src/bridges/files.vibe"
+
+it.effect("a ready reviewed reply answering fewer files than asked is refused (spec/os/android/files/storage.md, 'Story: Change files only as reviewed')", () =>
+  effect {
+    const clientOf = (reviewed: unknown) => filesClient({ storageReviewedIdentities: async () => ({ status: "ready", reviewed }) } as never)
+    const ok = try promise(() => clientOf(["tok-a", "tok-b"]).storageReviewedIdentities({ paths: ["a.txt", "b.txt"] } as never))
+    assert.strictEqual(ok.reviewed?.length, 2)
+    const short = try flip(tryPromise(() => clientOf(["tok-a"]).storageReviewedIdentities({ paths: ["a.txt", "b.txt"] } as never)))
+    const blank = try flip(tryPromise(() => clientOf(["tok-a", " "]).storageReviewedIdentities({ paths: ["a.txt", "b.txt"] } as never)))
+    assert.deepStrictEqual([short.cause instanceof MalformedReply, blank.cause instanceof MalformedReply], [true, true])
+  })
