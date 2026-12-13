@@ -142,6 +142,9 @@ interface InternalSession {
 
 export const MEETINGS_SERVICE_TYPE = "meetings" as const
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
 export class MeetingService extends Service {
   static readonly serviceType = MEETINGS_SERVICE_TYPE
   static readonly allowsMultiple = false as const
@@ -787,9 +790,17 @@ export class MeetingService extends Service {
     await session.billingFinalized
   }
 
+  // Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+  // NEL, control or format controls) name no policy, org or bot: trim()
+  // alone lets a value made only of them through as configured, so a blank
+  // capture policy read as PolicyInvalid instead of unset and a blank org
+  // id counted as org-managed. Only an all-blank value reads as unset; a
+  // visible value is returned unmutated apart from trimming the ends.
   private settingString(key: string): string | null {
     const value = this.runtime.getSetting(key)
-    return typeof value === "string" && value.trim() ? value.trim() : null
+    if (typeof value !== "string") return null
+    const trimmed = value.trim()
+    return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : null
   }
 
   private evaluateCapturePolicy(): { readonly policy: CapturePolicySetting; readonly orgManaged: boolean } {

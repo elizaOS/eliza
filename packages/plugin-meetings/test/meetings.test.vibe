@@ -1151,3 +1151,20 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
     },
   )
 })
+
+it.effect('a blank-rendering capture policy and org id read as unset, not invalid or org-managed (spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle")', effect () => {
+  const { runtime } = try makeRuntime({
+    ELIZA_MEETINGS_CAPTURE_POLICY: "\u200b\u1160",
+    ELIZAOS_CLOUD_ORG_ID: "\u2800\uFFA0",
+  })
+  const service = new MeetingService(runtime, {
+    adapters: new Map(),
+    createPipeline: () => undefined as never,
+  })
+  const evaluated = (service as unknown as { evaluateCapturePolicy: () => { policy: string; orgManaged: boolean } }).evaluateCapturePolicy()
+  try Effect.try(() => {
+    assert.strictEqual(evaluated.policy, "PolicyUnset")
+    assert.strictEqual(evaluated.orgManaged, false)
+  })
+  try Effect.tryPromise(() => service.stop())
+})
