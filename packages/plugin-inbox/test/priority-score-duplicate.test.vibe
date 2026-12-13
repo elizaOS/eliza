@@ -4,6 +4,18 @@ import { scoreInboxMessages } from "../src/inbox/priority-scoring.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof scoreInboxMessages, "function")
+    const runtime = { agentId: "dup-test", useModel: () => Promise.resolve(JSON.stringify({ scores: [
+      { id: "m1", score: 90, category: "important", flags: [] },
+      { id: "m1", score: 10, category: "casual", flags: [] },
+      { id: "m2", score: "bad", category: "important", flags: [] },
+      { id: "m2", score: 70, category: "planning", flags: [] },
+    ] })) } as never
+    const scores = try scoreInboxMessages(runtime, [
+      { id: "m1", senderName: "Alice", channel: "gmail", snippet: "one" },
+      { id: "m2", senderName: "Bob", channel: "gmail", snippet: "two" },
+    ])
+    assert.strictEqual(scores.get("m1")?.score, 90)
+    assert.strictEqual(scores.get("m1")?.category, "important")
+    assert.strictEqual(scores.get("m2")?.score, 70)
   })
 })
