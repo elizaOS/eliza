@@ -23,7 +23,7 @@ export interface ReminderPresentationAuthority {
 }
 
 const hasVisibleText = (value: string): boolean =>
-  value.replace(/[\s\u00a0\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u2000-\u200f\u2028-\u202f\u205f-\u206f\u2800\u3000\u3164\ufeff\uffa0]/gu, "") !== ""
+  value.replace(/[\s\p{Default_Ignorable_Code_Point}\u00a0\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u2000-\u200f\u2028-\u202f\u205f-\u206f\u2800\u3000\u3164\ufeff\uffa0\ufff9-\ufffb\u{13430}-\u{1343f}]/gu, "") !== ""
 
 export function reminderPresentationValid(body: string, chatText: string, title: string): boolean {
   return hasVisibleText(body) && hasVisibleText(title) && chatText.startsWith(body)

@@ -6,6 +6,8 @@ it.effect("a reminder whose body or title only renders blank is not valid", effe
   try Effect.try(() => {
     assert.strictEqual(reminderPresentationValid("\u200b", "\u200b at nine", "Reminder"), false)
     assert.strictEqual(reminderPresentationValid("Vitamins", "Vitamins at nine", "\u2800\ufeff"), false)
+    assert.strictEqual(reminderPresentationValid("\u00ad\ufff9", "\u00ad\ufff9 at nine", "Reminder"), false)
+    assert.strictEqual(reminderPresentationValid("Vitamins", "Vitamins at nine", "\u{13430}"), false)
     assert.strictEqual(reminderPresentationValid("Vitamins", "Vitamins at nine", "Reminder"), true)
   })
 })
