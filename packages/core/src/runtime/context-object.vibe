@@ -182,8 +182,15 @@ export function createContextObject({
   limits,
   events = [],
 }: CreateContextObjectOptions): ContextObject {
+  const seen = new Set<string>()
+  const uniqueEvents = events.filter((event) => {
+    const key = event.id?.trim() ?? ""
+    if (key === "" || seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
   return {
-    id,
+    id: id.trim(),
     version: "v5",
     createdAt,
     metadata,
@@ -192,7 +199,7 @@ export function createContextObject({
     plannedQueue,
     metrics,
     limits,
-    events: [...events],
+    events: uniqueEvents,
   }
 }
 
@@ -200,6 +207,10 @@ export function appendContextEvent(
   context: ContextObject,
   event: ContextEvent,
 ): ContextObject {
+  const key = event.id?.trim() ?? ""
+  if (key === "" || context.events.some((existing) => existing.id?.trim() === key)) {
+    return context
+  }
   return {
     ...context,
     events: [...context.events, event],
