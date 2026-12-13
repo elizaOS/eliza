@@ -6,5 +6,7 @@ it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.deepStrictEqual(searchWords("\u200b Meet"), ["meet"])
     assert.strictEqual(matchesSearch({ title: "Team Meet", place: "", notes: "" }, [" MEET "]), true)
+    assert.strictEqual(matchesSearch({ title: "Te\u200bam", place: "", notes: "" }, ["team"]), true)
+    assert.strictEqual(matchesSearch({ title: "Team", place: "", notes: "" }, ["te\u200bam"]), true)
   })
 })

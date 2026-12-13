@@ -80,8 +80,8 @@ export function searchWords(query: string): ReadonlyArray<string> {
 }
 
 export function matchesSearch(row: Pick<ShownRow, "title" | "place" | "notes">, words: ReadonlyArray<string>): boolean {
-  const text = `${row.title} ${row.place} ${row.notes}`.toLocaleLowerCase()
-  return words.map((word) => word.trim().toLocaleLowerCase()).filter((word) => word !== "").every((word) => text.includes(word))
+  const text = `${row.title} ${row.place} ${row.notes}`.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").toLocaleLowerCase()
+  return words.map((word) => word.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").trim().toLocaleLowerCase()).filter((word) => word !== "").every((word) => text.includes(word))
 }
 
 export function androidWindowOf({ begin, end, allDay }: Pick<ShownRow, "begin" | "end" | "allDay">): { begin: number; end: number } {
