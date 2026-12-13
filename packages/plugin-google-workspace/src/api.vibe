@@ -180,9 +180,18 @@ export interface CalendarEventCreateInput {
   readonly endIso: string
 }
 
+function isoInstantMs(value: string): number {
+  const written = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/u.exec(value)
+  if (written === null) return Number.NaN
+  const day = new Date(Date.UTC(Number(written[1]), Number(written[2]) - 1, Number(written[3])))
+  const real = day.getUTCMonth() === Number(written[2]) - 1 && day.getUTCDate() === Number(written[3]) &&
+    Number(written[4]) <= 23 && Number(written[5]) <= 59 && Number(written[6] ?? 0) <= 59
+  return real ? Date.parse(value) : Number.NaN
+}
+
 export function calendarEventReads(event: CalendarEventCreateInput): boolean {
-  const startMs = Date.parse(event.startIso)
-  const endMs = Date.parse(event.endIso)
+  const startMs = isoInstantMs(event.startIso)
+  const endMs = isoInstantMs(event.endIso)
   return /[\p{L}\p{N}]/u.test(event.summary) && Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs
 }
 
