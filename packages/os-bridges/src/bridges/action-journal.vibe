@@ -51,7 +51,7 @@ export function isOperationId(value: unknown): value is OperationId {
   return typeof value === "string" && ID.test(value)
 }
 
-export type JournalRequestProblem = "invalid-scope" | "invalid-proposal" | "invalid-operation" | "invalid-hash" | "invalid-deletion"
+export type JournalRequestProblem = "invalid-scope" | "invalid-proposal" | "invalid-operation" | "invalid-hash" | "invalid-deletion" | "invalid-reply"
 
 export error InvalidJournalRequest { problem: JournalRequestProblem }
 
@@ -95,29 +95,43 @@ effect function checkTarget(target: ActionJournalTarget) {
   if (!isProposalId(target.proposalId)) throw new InvalidJournalRequest({ problem: "invalid-proposal" })
 }
 
+export function entryMatchesTarget(entry: ActionJournalEntry, target: ActionJournalTarget): boolean {
+  return entry.scope === target.scope && entry.proposalId === target.proposalId
+}
+
+effect function checkedEntry(entry: ActionJournalEntry, target: ActionJournalTarget) {
+  if (!entryMatchesTarget(entry, target)) throw new InvalidJournalRequest({ problem: "invalid-reply" })
+  return entry
+}
+
 export function createActionJournalClient(plugin: ActionJournalPlugin = actionJournalPlugin()): ActionJournalClient {
   return {
     reserve: (input) => settled(effect {
       try checkTarget(input)
       if (!isOperationId(input.operationId)) throw new InvalidJournalRequest({ problem: "invalid-operation" })
       if (!isOperationHash(input.operationHash)) throw new InvalidJournalRequest({ problem: "invalid-hash" })
-      return try nativeReply(PLUGIN, "reserve", Reserved, () => plugin.reserve(input))
+      const reserved = try nativeReply(PLUGIN, "reserve", Reserved, () => plugin.reserve(input))
+      try checkedEntry(reserved.entry, input)
+      return reserved
     }),
     markApplying: (input) => settled(effect {
       try checkTarget(input)
-      return (try nativeReply(PLUGIN, "markApplying", Stored, () => plugin.markApplying(input))).entry
+      return try checkedEntry((try nativeReply(PLUGIN, "markApplying", Stored, () => plugin.markApplying(input))).entry, input)
     }),
     finish: (input) => settled(effect {
       try checkTarget(input)
-      return (try nativeReply(PLUGIN, "finish", Stored, () => plugin.finish(input))).entry
+      return try checkedEntry((try nativeReply(PLUGIN, "finish", Stored, () => plugin.finish(input))).entry, input)
     }),
     get: (input) => settled(effect {
       try checkTarget(input)
-      return (try nativeReply(PLUGIN, "get", Found, () => plugin.get(input))).entry
+      const entry = (try nativeReply(PLUGIN, "get", Found, () => plugin.get(input))).entry
+      return entry === null ? null : try checkedEntry(entry, input)
     }),
     list: (scope) => settled(effect {
       if (!isJournalScope(scope)) throw new InvalidJournalRequest({ problem: "invalid-scope" })
-      return (try nativeReply(PLUGIN, "list", Listed, () => plugin.list({ scope }))).entries
+      const entries = (try nativeReply(PLUGIN, "list", Listed, () => plugin.list({ scope }))).entries
+      if (entries.some((entry) => entry.scope !== scope)) throw new InvalidJournalRequest({ problem: "invalid-reply" })
+      return entries
     }),
   }
 }

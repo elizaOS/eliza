@@ -1,0 +1,11 @@
+// spec/os/android/deferredDeletion.md, "Story: Keep one winner between Undo and the provider"
+import { assert, it } from "@effect/vitest"
+import { entryMatchesTarget } from "../src/bridges/action-journal.vibe"
+
+it("an entry from another scope or proposal does not match the target asked for (spec/os/android/deferredDeletion.md, 'Story: Keep one winner between Undo and the provider')", () => {
+    const scope = "a".repeat(64)
+    const entry = { scope, proposalId: "proposal-1" } as never
+    assert.isTrue(entryMatchesTarget(entry, { scope, proposalId: "proposal-1" } as never))
+    assert.isFalse(entryMatchesTarget(entry, { scope: "b".repeat(64), proposalId: "proposal-1" } as never))
+    assert.isFalse(entryMatchesTarget(entry, { scope, proposalId: "proposal-2" } as never))
+})
