@@ -1,12 +1,15 @@
 // spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"
 import { assert, it } from "@effect/vitest"
-import { addGraphEntity, makeMemoryGraphStoreLayer, matchingIdentities, recordGraphIdentity, resolveIdentity } from "../src/artifact.vibe"
+import { addGraphEntity, makeMemoryGraphStoreLayer, matchingIdentities, recordGraphIdentity, resolveIdentity } from "../src/index.vibe"
 
 it("a stored mixed-case identity resolves in any case within its tenant", () => {
     const stored = [{ tenant: "t1", entity: "e1", identitySource: "Email", identityValue: "Alice@Example.com" }] as never
     assert.strictEqual(matchingIdentities(stored, "t1", "email", "alice@example.com").length, 1)
     assert.strictEqual(matchingIdentities(stored, "t1", "EMAIL", " ALICE@EXAMPLE.COM ").length, 1)
     assert.strictEqual(matchingIdentities(stored, "other", "email", "alice@example.com").length, 0)
+    const opaque = [{ tenant: "t1", entity: "e2", identitySource: "solana", identityValue: "AbC" }] as never
+    assert.strictEqual(matchingIdentities(opaque, "t1", "solana", "abc").length, 0)
+    assert.strictEqual(matchingIdentities(opaque, "t1", "solana", "AbC").length, 1)
     assert.strictEqual(typeof resolveIdentity, "function")
     assert.strictEqual(typeof recordGraphIdentity, "function")
     assert.strictEqual(typeof addGraphEntity, "function")

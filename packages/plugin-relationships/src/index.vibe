@@ -142,17 +142,22 @@ export function makeDatabaseGraphStoreLayer(adapter: GraphCacheAdapter, cacheKey
   return Layer.succeed(GraphStore, makeDatabaseGraphStore(adapter, cacheKey))
 }
 
+function foldedIdentity(source: string, identity: string): string {
+  const trimmed = identity.trim()
+  return source.trim().toLowerCase().includes("email") || trimmed.includes("@") ? trimmed.toLowerCase() : trimmed
+}
+
 export function matchingIdentities(identities: readonly GraphIdentity[], tenant: string, source: string, identity: string): GraphIdentity[] {
   const cleanTenant = tenant.trim()
   const cleanSource = source.trim().toLowerCase()
-  const cleanIdentity = identity.trim().toLowerCase()
-  return identities.filter((claim) => claim.tenant.trim() === cleanTenant && claim.identitySource.trim().toLowerCase() === cleanSource && claim.identityValue.trim().toLowerCase() === cleanIdentity)
+  const cleanIdentity = foldedIdentity(source, identity)
+  return identities.filter((claim) => claim.tenant.trim() === cleanTenant && claim.identitySource.trim().toLowerCase() === cleanSource && foldedIdentity(claim.identitySource, claim.identityValue) === cleanIdentity)
 }
 
 export effect function resolveIdentity(tenant: string, source: string, identity: string) {
   const cleanTenant = tenant.trim()
   const cleanSource = source.trim().toLowerCase()
-  const cleanIdentity = identity.trim().toLowerCase()
+  const cleanIdentity = identity.trim()
   if (cleanTenant === "" || cleanSource === "" || cleanIdentity === "") return undefined
   const graph = try (try GraphStore).snapshot(cleanTenant)
   const matching = matchingIdentities(graph.identities, cleanTenant, cleanSource, cleanIdentity)
@@ -182,7 +187,7 @@ export effect function recordGraphIdentity(claim: GraphIdentity) {
     tenant: claim.tenant.trim(),
     entity: claim.entity.trim(),
     identitySource: claim.identitySource.trim().toLowerCase(),
-    identityValue: claim.identityValue.trim().toLowerCase(),
+    identityValue: claim.identityValue.trim(),
   }
   return try store.mutate({ type: "recordIdentity", claim: folded })
 }
