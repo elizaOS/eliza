@@ -8,5 +8,7 @@ it.effect("a wildcard domain on the Safari policy list is honoured", effect () =
     assert.strictEqual(domainMatchesPolicyList("login.bank.example", ["*.bank.example"]), true)
     assert.strictEqual(evaluateSafariDomainAccess("login.bank.example", { allowedDomains: ["bank.example"], blockedDomains: ["*.bank.example"] }).permitted, false)
     assert.strictEqual(domainMatchesPolicyList("notbank.example", ["*.bank.example"]), false)
+    assert.strictEqual(domainMatchesPolicyList("bank.example", ["*.bank.example"]), false)
+    assert.strictEqual(domainMatchesPolicyList("bank.example", ["bank.example"]), true)
   })
 })

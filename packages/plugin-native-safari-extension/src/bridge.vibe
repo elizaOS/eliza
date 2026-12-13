@@ -98,7 +98,8 @@ export function domainMatchesPolicyList(domain: string, list: readonly string[])
   if (clean === "") return false
   return list.some((entry) => {
     const normalized = normalizeSafariDomain(entry)
-    return normalized !== "" && (clean === normalized || clean.endsWith(`.${normalized}`))
+    if (normalized === "") return false
+    return entry.trim().startsWith("*.") ? clean !== normalized && clean.endsWith(`.${normalized}`) : clean === normalized || clean.endsWith(`.${normalized}`)
   })
 }
 
