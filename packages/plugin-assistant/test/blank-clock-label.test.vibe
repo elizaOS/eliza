@@ -1,0 +1,13 @@
+// spec/agent/deviceActions/operations.md, "Each operation has one capability need, which a clock-only device meets only for the Clock handoff"
+import { assert, it } from "@effect/vitest"
+import { visibleText } from "../src/clock.vibe"
+
+it.effect('blank-rendering text reads as unset (spec/agent/deviceActions/operations.md, "Each operation has one capability need, which a clock-only device meets only for the Clock handoff")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(visibleText("\u200b"), undefined)
+    assert.strictEqual(visibleText("\u1160"), undefined)
+    assert.strictEqual(visibleText("\u0600"), undefined)
+    assert.strictEqual(visibleText("\u2800"), undefined)
+    assert.strictEqual(visibleText(" visible "), "visible")
+  })
+})

@@ -57,7 +57,7 @@ const pad = (value: number) => String(value).padStart(2, "0")
 
 export function describeClockHandoff(operation: ClockHandoffOperation, product: string): string {
   switch (operation.action) {
-    case "set": return `Ask Clock to set ${pad(operation.hour)}:${pad(operation.minute)} in ${operation.timeZone}${operation.days?.length ? `, repeating ${describeClockDays(operation.days)}` : ""}${operation.label ? ` named “${operation.label}”` : ""}. Review the alarm in Clock; ${product} cannot confirm creation or ringing.`
+    case "set": return `Ask Clock to set ${pad(operation.hour)}:${pad(operation.minute)} in ${operation.timeZone}${operation.days?.length ? `, repeating ${describeClockDays(operation.days)}` : ""}${visibleText(operation.label) ? ` named “${visibleText(operation.label)}”` : ""}. Review the alarm in Clock; ${product} cannot confirm creation or ringing.`
     case "show": return "Open Clock’s alarms page."
     case "snooze": return `Open Clock so you can choose the intended alarm and snooze it yourself. Select the duration there; ${operation.snoozeMinutes} minutes will not be applied automatically. Completion stays unverified.`
     case "dismiss": return `Open Clock so you can choose the intended alarm and dismiss it yourself. ${product} will not dismiss or disable an alarm automatically. Completion stays unverified.`
@@ -116,6 +116,21 @@ export interface ClockHandoffForm {
   readonly days: readonly number[]
 }
 
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 export type FormRefusal = { readonly refused: string }
 
 function hasControlChar(value: string): boolean {
@@ -136,7 +151,7 @@ export function buildClockHandoffRequest(form: ClockHandoffForm, timeZone: strin
       const days = ascending(form.days)
       if (form.days.length > 0 && (days.length > 7 || new Set(days).size !== days.length || days.some((day) => !Number.isInteger(day) || day < 1 || day > 7))) return { refused: "Choose each repeat day once." }
       return {
-        action: "set", hour: Number(time[1]), minute: Number(time[2]), label: form.label.trim(), timeZone: zone, reviewed: true,
+        action: "set", hour: Number(time[1]), minute: Number(time[2]), label: visibleText(form.label) ?? "", timeZone: zone, reviewed: true,
         ...(days.length > 0 ? { days: days as ClockDay[] } : {}),
       }
     }
