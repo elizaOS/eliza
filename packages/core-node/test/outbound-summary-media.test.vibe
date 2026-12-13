@@ -1,0 +1,9 @@
+// spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"
+import { assert, it } from "@effect/vitest"
+import { summarizeOutboundAttachmentUrl } from "../src/media/outbound.vibe"
+
+it.effect("a data URL summary names the media type without its parameters (spec/core/media.md, 'Story: Fetch an attachment through its correct trust boundary')", () =>
+  effect {
+    assert.deepStrictEqual(summarizeOutboundAttachmentUrl("data:Text/Plain;charset=utf-8;base64,aGk="), { scheme: "data", path: "text/plain" })
+    assert.deepStrictEqual(summarizeOutboundAttachmentUrl("data:,hello"), { scheme: "data", path: "application/octet-stream" })
+  })

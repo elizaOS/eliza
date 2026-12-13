@@ -85,7 +85,7 @@ export function summarizeOutboundAttachmentUrl(url: string): {
   if (isDataUrl(trimmed)) {
     const comma = findDataUrlComma(trimmed)
     const { mediaType } = parseDataUrlHeader(comma >= 0 ? trimmed.slice(5, comma) : "")
-    return { scheme: "data", path: mediaType || "application/octet-stream" }
+    return { scheme: "data", path: mediaType?.split(";")[0]?.trim().toLowerCase() || "application/octet-stream" }
   }
   try {
     const parsed = new URL(trimmed)
