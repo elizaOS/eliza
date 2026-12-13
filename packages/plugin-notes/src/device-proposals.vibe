@@ -241,6 +241,13 @@ export function visibleText(value: string | undefined): string | undefined {
   return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
 }
 
+// A model edit whose new title or appended text renders as nothing is
+// not an edit the owner can review; a blank-only body replacement
+// reads as clearing the body, like an empty one.
+export function blankOnlyEditText(value: string): boolean {
+  return value.trim() !== "" && visibleText(value) === undefined
+}
+
 const lookupUnkept = refused("NOTES_LOOKUP_UNAVAILABLE", "The lookup's intent could not be kept. Nothing was read or changed.", "I can't look that note up on your phone right now.")
 const deletionUnavailable = refused("NOTES_DELETE_UNAVAILABLE", "This phone cannot return the looked-up note to this conversation, so its deletion cannot be offered. Nothing was read or deleted.",
   "I can't prepare that deletion on your phone right now.")
@@ -386,8 +393,14 @@ effect function readEdit(runtime: IAgentRuntime, request: string, fields: Fields
   if (changes.length === 0 && extracted.textEdit === null) return { reading: "NothingToChange" }
   if (changes.length > 0 && extracted.textEdit !== null) throw unread("The edit both replaced and edited text")
   const replaced = changes.flatMap((change: unknown) => typeof change === "object" && change !== null && "field" in change && "value" in change
-    && (change.field === "title" || change.field === "body") && typeof change.value === "string" ? [[change.field, change.value] as const] : [])
+    && (change.field === "title" || change.field === "body") && typeof change.value === "string"
+    && !(change.field === "title" && blankOnlyEditText(change.value))
+    ? [[change.field, change.field === "body" && blankOnlyEditText(change.value) ? "" : change.value] as const] : [])
   if (replaced.length !== changes.length) throw unread("The edit named a field it cannot change")
+  const editRecord = extracted.textEdit !== null && typeof extracted.textEdit === "object" ? extracted.textEdit as Record<string, unknown> : undefined
+  const editText = editRecord === undefined ? undefined : typeof editRecord.text === "string" ? editRecord.text
+    : editRecord.field === "title" && typeof editRecord.newText === "string" ? editRecord.newText : undefined
+  if (editText !== undefined && blankOnlyEditText(editText)) throw unread("The edit named no visible text")
   const patch = Option.getOrUndefined(readPatch(extracted.textEdit === null ? Object.fromEntries(replaced) : { textEdit: extracted.textEdit }))
   if (patch === undefined) throw unread("The edit was not a valid Notes patch")
   const carrier: StickyNote = { id: "device-note", title: fields.title, body: fields.body === "" ? "" : `\n${fields.body}`, color: "yellow", createdAt: epoch, updatedAt: epoch }
