@@ -1,0 +1,10 @@
+// spec/cloud/billing/subscriptions.md, "Story: Read my invoices and open the billing portal"
+import { assert, it } from "@effect/vitest"
+import { invoicePageProblem } from "../src/billing/invoices.vibe"
+
+it("a duplicated, unnamed or unadvancing invoice page is refused and a plain page is read (spec/cloud/billing/subscriptions.md, 'Story: Read my invoices and open the billing portal')", () => {
+    assert.strictEqual(invoicePageProblem(["in_1", "in_2"], true), undefined)
+    assert.isTrue(invoicePageProblem(["in_1", "in_1"], false) !== undefined)
+    assert.isTrue(invoicePageProblem([""], false) !== undefined)
+    assert.isTrue(invoicePageProblem([], true) !== undefined)
+})
