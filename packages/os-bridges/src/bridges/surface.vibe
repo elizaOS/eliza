@@ -174,7 +174,7 @@ export function onSurfaceNotice(realm: SurfaceOwnerOptions, listener: (notice: S
       if (sameRealm(realm, event) && event.exists !== false) listener({ kind: "navigation-changed", event })
     })),
     plugin.addListener("surfaceCrashed", heard(Crashed, (event) => {
-      if (sameRealm(realm, event)) listener({ kind: "surface-crashed", event })
+      if (sameRealm(realm, event) && event.didCrash) listener({ kind: "surface-crashed", event })
     })),
     plugin.addListener("surfaceClosed", heard(Closed, (event) => {
       if (sameRealm(realm, event)) listener({ kind: "surface-closed", event })

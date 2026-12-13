@@ -1,0 +1,14 @@
+// spec/os/browser/surface/lifecycle.md, "A surface that crashed or lost its profile is closed before it is reported, once, to its owner's live realm"
+import { assert, it } from "@effect/vitest"
+import { onSurfaceNotice } from "../src/bridges/surface.vibe"
+
+it.effect("a crash notice saying it did not crash is not reported (spec/os/browser/surface/lifecycle.md, 'A surface that crashed or lost its profile is closed before it is reported, once, to its owner's live realm')", () =>
+  effect {
+    const handlers = new Map<string, (raw: unknown) => void>()
+    const plugin = { addListener: async (name: string, handler: (raw: unknown) => void) => { handlers.set(name, handler); return { remove: async () => {} } } }
+    const seen: string[] = []
+    try promise(() => onSurfaceNotice({ owner: "o", session: "s", epoch: 1 } as never, (notice) => seen.push(notice.kind), plugin as never))
+    handlers.get("surfaceCrashed")?.({ id: "tab-1", owner: "o", session: "s", epoch: 1, didCrash: false, url: null })
+    handlers.get("surfaceCrashed")?.({ id: "tab-1", owner: "o", session: "s", epoch: 1, didCrash: true, url: null })
+    assert.deepStrictEqual(seen, ["surface-crashed"])
+  })
