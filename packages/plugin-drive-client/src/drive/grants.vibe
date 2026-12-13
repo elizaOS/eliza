@@ -50,7 +50,7 @@ function heldDriveCapabilities(granted: readonly string[]): DriveCapability[] {
 function grantOf(account: DriveAccount | null | undefined) {
   return {
     connected: account?.connected === true,
-    hasConnection: typeof account?.connectionId === "string" && account.connectionId !== "",
+    hasConnection: typeof account?.connectionId === "string" && account.connectionId.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() !== "",
     held: heldDriveCapabilities(account?.grantedCapabilities ?? []),
   }
 }

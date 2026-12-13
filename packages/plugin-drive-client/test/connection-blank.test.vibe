@@ -1,0 +1,9 @@
+// spec/drive/index.md, "scopes caches to one session and connection"
+import { assert, it } from "@effect/vitest"
+import { driveAccountIsReadable } from "../src/drive/grants.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(driveAccountIsReadable({ connected: true, connectionId: "   ", grantedCapabilities: ["google.drive.read"] } as never), false)
+  })
+})
