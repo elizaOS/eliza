@@ -1,0 +1,18 @@
+// spec/agent/conversation/conversations.md, "A fork copies every message before the chosen one, and only those, before it is listed"
+import { assert, it } from "@effect/vitest"
+import { forkService, textDigest } from "../src/conversation/fork.vibe"
+
+it.effect("completing a fork removes held rows that are not its recorded copies (spec/agent/conversation/conversations.md, 'A fork copies every message before the chosen one, and only those, before it is listed')", () =>
+  effect {
+    const deleted: string[][] = []
+    const upserted: unknown[] = []
+    const source = { id: "source-1", roomId: "source-room", title: "Chat", createdAt: 1, updatedAt: 2, seq: 1, publication: "Published" }
+    const pending = { id: "fork-1", roomId: "fork-room", title: "Chat · edit", createdAt: 1, updatedAt: 2, seq: 2, publication: "ForkPending" }
+    const messages = [{ id: "m1", roomId: "source-room", entityId: "owner", createdAt: 1, content: { text: "Hi" } }, { id: "m2", roomId: "source-room", entityId: "owner", createdAt: 2, content: { text: "Edit me" } }]
+    const runtime = { adapter: { getMemories: async ({ roomId }: { roomId: string }) => roomId === "source-room" ? messages : [{ id: "extra", roomId, entityId: "owner", content: { text: "Later" } }, { id: "wrong", roomId, entityId: "owner", content: { text: "Other" } }], getCaches: async () => new Map([["conversation-forks:source-1", { forks: [{ forkId: "fork-1", requestId: "req-1", boundary: "m2", boundaryAt: 2, textDigest: textDigest("Edit me"), copies: 1 }] }]]), deleteMemories: async (ids: string[]) => { deleted.push(ids) }, upsertMemories: async (rows: unknown[]) => { upserted.push(...rows) } }, roomHandlerQueue: { withLease: (_room: string, work: () => Promise<unknown>) => work() } }
+    const store = { find: async () => undefined, findPending: async () => pending }
+    const result = try promise(() => forkService(runtime as never, store as never, "owner" as never).begin(source as never, { messageId: "m2", requestId: "req-1", expectedText: "Edit me" }))
+    assert.strictEqual(result.kind, "forked")
+    assert.deepStrictEqual(deleted, [["extra", "wrong"]])
+    assert.strictEqual(upserted.length, 1)
+  })

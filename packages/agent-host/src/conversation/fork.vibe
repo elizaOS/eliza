@@ -136,7 +136,12 @@ module node {
     const pending = await store.findPending(prior.forkId)
     if (pending === undefined) throw new Error("The fork's conversation was not stored")
     const held = await runtime.adapter.getMemories({ roomId: pending.roomId, tableName: "messages" })
-    if (held.length !== prior.copies) await copyPrefix(runtime, source, prefixOf(source, placed, modelIdOf(placed, prior.boundary)), pending)
+    const prefix = prefixOf(source, placed, modelIdOf(placed, prior.boundary))
+    const expected = new Set(prefix.map((memory) => stringToUuid(`conversation-fork:${pending.roomId}:${memory.id}`)))
+    const heldIds = held.flatMap((memory) => memory.id === undefined ? [] : [memory.id])
+    const extra = heldIds.filter((id, at) => !expected.has(id) || heldIds.indexOf(id) !== at)
+    if (extra.length > 0) await runtime.adapter.deleteMemories(extra)
+    if (held.length !== prior.copies || heldIds.some((id) => !expected.has(id))) await copyPrefix(runtime, source, prefix, pending)
     return pending
   }
 
