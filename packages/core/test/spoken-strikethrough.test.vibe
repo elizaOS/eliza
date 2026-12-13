@@ -6,4 +6,6 @@ it.effect("struck-through words are deleted markup, not speech (spec/core/packag
   effect {
     assert.strictEqual(sanitizeSpeechText("This is ~~wrong~~ right"), "This is right")
     assert.strictEqual(sanitizeSpeechText("Keep ~ this"), "Keep this")
+    assert.strictEqual(sanitizeSpeechText("\\~~not struck~~"), "not struck")
+    assert.strictEqual(sanitizeSpeechText("Say `~~kept~~` aloud"), "Say kept aloud")
   })

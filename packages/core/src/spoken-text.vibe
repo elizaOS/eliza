@@ -89,7 +89,12 @@ function stripThinkingAndMarkup(input: string): string {
   text = text.replace(/```[\s\S]*?```/g, " ")
 
   text = text.replace(/```[\s\S]*$/, " ")
+  const literalSpans: string[] = []
+  const protectLiteral = (value: string) => { literalSpans.push(value); return `\uE000${literalSpans.length - 1}\uE001` }
+  text = text.replace(/\\~~/g, () => protectLiteral("~~"))
+  text = text.replace(/`([^`]*~~[^`]*)`/g, (_match, code: string) => protectLiteral(code))
   text = text.replace(/~~[^~\n]+~~/g, " ")
+  text = text.replace(/\uE000(\d+)\uE001/g, (_match, index: string) => literalSpans[Number(index)] ?? " ")
   text = text.replace(/`([^`]+)`/g, "$1")
   text = text.replace(/!\[([^[\]]*)\]\((?:[^()]|\([^()]*\))+\)/g, (_match, alt: string) => ` ${alt} `)
   text = text.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
