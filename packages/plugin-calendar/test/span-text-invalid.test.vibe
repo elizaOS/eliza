@@ -1,0 +1,9 @@
+// spec/calendar/actions.md, "Story: Ask when I am free and get openings from my real calendar"
+import { assert, it } from "@effect/vitest"
+import { spanText } from "../src/plugin/free-time.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(spanText({ begin: Number.NaN, finish: 0 }, "UTC"), "")
+  })
+})
