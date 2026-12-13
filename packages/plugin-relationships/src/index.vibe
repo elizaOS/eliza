@@ -252,9 +252,21 @@ function getService(runtime: IAgentRuntime): RelationshipsService | undefined {
   return runtimeServices.get(runtime)
 }
 
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// NEL, control or format controls) name no tenant: trim() alone lets a
+// value made only of them through as a configured ELIZA_TENANT_ID, scoping
+// the relationship graph to a blank tenant instead of falling back to the
+// agent id (and colliding with any other blank-tenant graph). Only an
+// all-blank value reads as unset; a visible value is returned unmutated
+// apart from trimming the ends.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
 function tenantOf(runtime: IAgentRuntime): string {
   const configured = runtime.getSetting?.("ELIZA_TENANT_ID")
-  return typeof configured === "string" && configured.trim() !== "" ? configured.trim() : runtime.agentId
+  if (typeof configured !== "string") return runtime.agentId
+  const trimmed = configured.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : runtime.agentId
 }
 
 async function withTenantGraph<R>(
