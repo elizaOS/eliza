@@ -1,0 +1,14 @@
+// spec/maps/routing.md, "A place named with its locality is taken only from that locality, and otherwise Maps asks which one"
+import { assert, describe, it } from "@effect/vitest"
+import { placeKey } from "../src/routing.vibe"
+
+describe("placeKey Latin letters", () => {
+  it("folds letters NFKD cannot decompose to the spelling typed without them", () => {
+    assert.strictEqual(placeKey("København"), placeKey("Kobenhavn"))
+    assert.strictEqual(placeKey("Łódź"), placeKey("Lodz"))
+    assert.strictEqual(placeKey("Straße"), placeKey("Strasse"))
+    assert.strictEqual(placeKey("Ærøskøbing"), "aeroskobing")
+    assert.strictEqual(placeKey("Þingvellir"), "thingvellir")
+    assert.strictEqual(placeKey("Café"), "cafe")
+  })
+})
