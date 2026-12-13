@@ -1,0 +1,14 @@
+// spec/agent/schedule/triggers.md, "A run delivers only to the room it started with and succeeds only when its turn completed"
+import { assert, it } from "@effect/vitest"
+import { Schema } from "effect"
+import { TriggerDetailsSchema } from "../src/schedule/store.vibe"
+
+it.effect("stored trigger details name one timing only (spec/agent/schedule/triggers.md, 'A run delivers only to the room it started with and succeeds only when its turn completed')", () =>
+  effect {
+    const decode = Schema.decodeUnknownOption(TriggerDetailsSchema)
+    const base = { displayName: "Tea", instructions: "Make tea", timezone: "UTC" }
+    assert.strictEqual(decode({ ...base, triggerType: "once", scheduledAtIso: "2027-01-01T00:00:00Z" })._tag, "Some")
+    assert.strictEqual(decode({ ...base, triggerType: "once", scheduledAtIso: "2027-01-01T00:00:00Z", cronExpression: "* * * * *" })._tag, "None")
+    assert.strictEqual(decode({ ...base, triggerType: "cron", cronExpression: "* * * * *", eventKind: "wake" })._tag, "None")
+    assert.strictEqual(decode({ ...base, triggerType: "event", scheduledAtIso: "2027-01-01T00:00:00Z" })._tag, "None")
+  })

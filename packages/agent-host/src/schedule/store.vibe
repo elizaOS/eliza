@@ -88,7 +88,19 @@ module node {
     displayName: Text, instructions: Text, triggerType: Schema.Literals(["once", "cron", "event"]), timezone: Text,
     scheduledAtIso: Schema.optionalKey(Text), cronExpression: Schema.optionalKey(Text), eventKind: Schema.optionalKey(Text),
     program: Schema.optionalKey(Schema.Literal("communications-recap-v1")),
-  })
+  }).check(Schema.makeFilter((details: {
+    readonly triggerType: string
+    readonly scheduledAtIso?: string
+    readonly cronExpression?: string
+    readonly eventKind?: string
+  }) => {
+    const named = [details.scheduledAtIso, details.cronExpression, details.eventKind].filter((field) => field !== undefined).length
+    return named <= 1
+      && (details.triggerType !== "once" || details.cronExpression === undefined)
+      && (details.triggerType !== "cron" || details.scheduledAtIso === undefined)
+      && (details.triggerType !== "event" || details.scheduledAtIso === undefined)
+  }))
+  export const TriggerDetailsSchema = Details
   const Run = Schema.Struct({
     startedAt: Schema.Number, finishedAt: Schema.Number,
     status: Schemas.RunStatus,
@@ -261,7 +273,7 @@ import {
   appendRun, enabledTriggers, insertTask, readTask, readTrigger, savedTriggers, taskByKey, tasks, triggerRuns, writeTask, writeTrigger,
   type NewScheduledTask, type ScheduledTaskDetails, type StoredTask, type StoredTrigger, type TriggerDetails, type TriggerRun,
 } from node
-export { triggerIn } from node
+export { triggerIn, TriggerDetailsSchema } from node
 export type {
   NewScheduledTask, ScheduledTaskDetails, StoredTask, StoredTaskTrigger, StoredTrigger, TriggerDetails, TriggerRun,
 } from node
