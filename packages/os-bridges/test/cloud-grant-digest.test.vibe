@@ -1,6 +1,6 @@
 // spec/os/signIn/cloudRequests.md, "A reply body up to 8 MiB returns inline, up to 64 MiB through a one-use cache grant, and a larger one is refused"
 import { assert, it } from "@effect/vitest"
-import { cloudTarget, isCanonicalBase64 } from "../src/bridges/cloud.vibe"
+import { cloudTarget, grantDigestMatches, isCanonicalBase64 } from "../src/bridges/cloud.vibe"
 
 it("a query joins an existing query once, a fragment is dropped, and base64 is canonical (spec/os/signIn/cloudRequests.md, 'A reply body up to 8 MiB returns inline, up to 64 MiB through a one-use cache grant, and a larger one is refused')", () => {
     assert.strictEqual(cloudTarget({ path: "/x?a=1#frag", query: { b: "2", " ": "3" } } as never), "/x?a=1&b=2")
@@ -8,4 +8,7 @@ it("a query joins an existing query once, a fragment is dropped, and base64 is c
     assert.isTrue(isCanonicalBase64("aGVsbG8="))
     assert.isFalse(isCanonicalBase64("abcde"))
     assert.isFalse(isCanonicalBase64("ab=c"))
+    assert.isTrue(grantDigestMatches("a".repeat(64), "A".repeat(64)))
+    assert.isFalse(grantDigestMatches("a".repeat(64), "b".repeat(64)))
+    assert.isFalse(grantDigestMatches("a".repeat(64), "not-a-digest"))
 })

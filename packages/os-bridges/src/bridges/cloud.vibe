@@ -112,6 +112,10 @@ effect function answer<A, I>(method: string, shape: Schema.Codec<A, I>, run: () 
   return try mapError(Schema.decodeUnknownEffect(shape)(raw), (issue) => new MalformedReply({ plugin: PLUGIN, method, issue: issue.message }))
 }
 
+export function grantDigestMatches(digest: string, announced: string): boolean {
+  return /^[0-9a-f]{64}$/.test(digest) && digest === announced.trim().toLowerCase()
+}
+
 export function cloudTarget(request: CloudRequest): string {
   const pairs = Object.entries(request.query ?? {}).filter(([key]) => key.trim() !== "").map(([key, value]) => `${encodeURIComponent(key.trim())}=${encodeURIComponent(value)}`)
   const path = request.path.split("#")[0] ?? request.path
@@ -141,7 +145,7 @@ effect function granted(plugin: ElizaCloudPlugin, grant: BodyGrantId, size: numb
   if (read !== size) try malformed("The granted body is shorter than announced")
   const body = joined(parts)
   const digest = try tryPromise({ try: () => sha256Hex(body), catch: () => new MalformedReply({ plugin: PLUGIN, method: "readGrant", issue: "The granted body could not be hashed" }) })
-  if (digest !== sha256) try malformed("The granted body does not match its digest")
+  if (!grantDigestMatches(digest, sha256)) try malformed("The granted body does not match its digest")
   return body
 }
 
