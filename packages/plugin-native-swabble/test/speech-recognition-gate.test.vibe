@@ -1,0 +1,22 @@
+import { assert, it } from "@effect/vitest"
+import { SwabbleLeaseRefused, startWakeListening, type WakeLease } from "../src/index.vibe"
+
+it.effect("wake listening is refused when speech recognition is denied or unsupported", effect () => {
+  const lease: WakeLease = { leaseId: "listener-1", enabled: true, microphoneGranted: true, ownerEnabled: true }
+  const portFor = (speechRecognition: string, calls: string[]) => ({
+    checkPermissions: async () => ({ microphone: "granted", speechRecognition }),
+    start: async () => { calls.push("start"); return { started: true } },
+  })
+  const deniedCalls: string[] = []
+  const unsupportedCalls: string[] = []
+  const denied = startWakeListening(lease, { config: { triggers: ["eliza"] } }, portFor("denied", deniedCalls) as never) catch (error) =>
+    error instanceof SwabbleLeaseRefused ? "refused" : "unexpected"
+  const unsupported = startWakeListening(lease, { config: { triggers: ["eliza"] } }, portFor("not_supported", unsupportedCalls) as never) catch (error) =>
+    error instanceof SwabbleLeaseRefused ? "refused" : "unexpected"
+  try Effect.try(() => {
+    assert.strictEqual(denied, "refused")
+    assert.strictEqual(unsupported, "refused")
+    assert.deepStrictEqual(deniedCalls, [])
+    assert.deepStrictEqual(unsupportedCalls, [])
+  })
+})
