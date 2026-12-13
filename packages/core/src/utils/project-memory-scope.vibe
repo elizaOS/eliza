@@ -52,7 +52,7 @@ export effect function scopeMemoryFilterToProject<T extends WorldScopedFilter>(f
   const projectId = normalizeProjectId(opts.projectId)
   if (!projectId) return filter
   const worldId = try projectWorldId(opts.agentId, projectId)
-  if (filter.worldId != null && filter.worldId !== worldId) {
+  if (filter.worldId != null && filter.worldId.toLowerCase() !== worldId.toLowerCase()) {
     throw projectMemoryScopeError(
       `scopeMemoryFilterToProject: filter.worldId (${filter.worldId}) conflicts with active project world (${worldId}); refusing cross-project read`,
       "PROJECT_MEMORY_SCOPE_FILTER_WORLD_CONFLICT",
@@ -71,7 +71,7 @@ export effect function scopeMemoryToProject<T extends WorldScopedMemory>(memory:
   const projectId = normalizeProjectId(opts.projectId)
   if (!projectId) return memory
   const worldId = try projectWorldId(opts.agentId, projectId)
-  if (memory.worldId != null && memory.worldId !== worldId) {
+  if (memory.worldId != null && memory.worldId.toLowerCase() !== worldId.toLowerCase()) {
     throw projectMemoryScopeError(
       `scopeMemoryToProject: memory.worldId (${memory.worldId}) conflicts with active project world (${worldId}); refusing to write cross-project memory`,
       "PROJECT_MEMORY_SCOPE_MEMORY_WORLD_CONFLICT",
@@ -87,7 +87,7 @@ export effect function assertMemoriesInProject<T extends WorldScopedMemory>(memo
   const worldId = try projectWorldId(opts.agentId, projectId)
   for (const memory of memories) {
     if (memory.worldId == null) continue
-    if (memory.worldId !== worldId) {
+    if (memory.worldId.toLowerCase() !== worldId.toLowerCase()) {
       throw projectMemoryScopeError(
         `assertMemoriesInProject: retrieved memory in world ${memory.worldId} does not belong to active project world ${worldId}; refusing cross-project leak`,
         "PROJECT_MEMORY_SCOPE_RETRIEVED_WORLD_CONFLICT",

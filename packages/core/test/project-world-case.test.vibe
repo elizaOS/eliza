@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { scopeMemoryFilterToProjectOrThrow } from "../src/utils/project-memory-scope.vibe"
+
+it("a filter naming the project world in capitals is the same world (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () => {
+    const agentId = "123e4567-e89b-12d3-a456-426614174000" as never
+    const scoped = scopeMemoryFilterToProjectOrThrow({}, { agentId, projectId: "p" })
+    const again = scopeMemoryFilterToProjectOrThrow({ worldId: scoped.worldId?.toUpperCase() as never }, { agentId, projectId: "p" })
+    assert.strictEqual(again.worldId, scoped.worldId)
+})
