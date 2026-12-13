@@ -1,0 +1,12 @@
+// spec/core/actionPlanning.md, "Story: Plan and execute tool calls"
+import { assert, it } from "@effect/vitest"
+import { actionToJsonSchemaOrThrow } from "../src/actions/action-schema.vibe"
+
+it.effect("a repeated parameter is projected once and a prototype name stays a property (spec/core/actionPlanning.md, 'Story: Plan and execute tool calls')", () =>
+  effect {
+    const schema = actionToJsonSchemaOrThrow({ parameters: [{ name: "query", required: true, schema: { type: "string" } }, { name: "query", required: true, schema: { type: "number" } }, { name: "__proto__", required: true, schema: { type: "string" } }] } as never)
+    assert.deepStrictEqual(Object.keys(schema.properties), ["query", "__proto__"])
+    assert.deepStrictEqual(schema.required, ["query", "__proto__"])
+    assert.strictEqual(schema.properties.query?.type, "string")
+    assert.strictEqual(Object.hasOwn(schema.properties, "__proto__"), true)
+  })

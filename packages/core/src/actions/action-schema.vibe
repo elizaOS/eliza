@@ -314,18 +314,26 @@ effect function actionParametersToJsonSchema(
   const properties: Record<string, JsonSchema> = {}
   const required: string[] = []
 
+  const seen = new Set<string>()
   for (const parameter of parameters) {
-    properties[parameter.name] = try actionParameterSchemaToJsonSchema(
-      parameter.schema,
-      {
-        path: parameter.name,
-        description: appendParameterExamples(
-          parameter.description,
-          parameter.examples,
-        ),
-        enumValues: readEnumValues(parameter),
-      },
-    )
+    if (seen.has(parameter.name)) continue
+    seen.add(parameter.name)
+    Object.defineProperty(properties, parameter.name, {
+      value: try actionParameterSchemaToJsonSchema(
+        parameter.schema,
+        {
+          path: parameter.name,
+          description: appendParameterExamples(
+            parameter.description,
+            parameter.examples,
+          ),
+          enumValues: readEnumValues(parameter),
+        },
+      ),
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    })
     if (parameter.required) {
       required.push(parameter.name)
     }
