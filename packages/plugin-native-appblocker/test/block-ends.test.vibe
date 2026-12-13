@@ -1,9 +1,12 @@
 // spec/nativeAppblocker/index.md, "Story: Block only the apps I selected for a chosen interval"
 import { assert, it } from "@effect/vitest"
-import { getStatus } from "../src/index.vibe"
+import { deadlineInterval } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof getStatus, "function")
+    assert.deepStrictEqual(deadlineInterval("2026-12-31"), { tag: "TimedAppBlock", deadline: Date.UTC(2026, 11, 31) })
+    assert.deepStrictEqual(deadlineInterval("2026-02-30"), { tag: "TimedAppBlock", deadline: 0 })
+    assert.deepStrictEqual(deadlineInterval("2026-02-30T00:00:00Z"), { tag: "TimedAppBlock", deadline: 0 })
+    assert.deepStrictEqual(deadlineInterval(null), { tag: "IndefiniteAppBlock" })
   })
 })
