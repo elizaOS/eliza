@@ -1,0 +1,10 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"
+import { assert, it } from "@effect/vitest"
+import { createItem, emptyReminders } from "../src/document.vibe"
+
+it.effect("a subtask title is stored on one line", effect () => {
+  const item = createItem(emptyReminders(1000), 1000, {
+    id: "rem-1", title: "Trip", subtasks: [{ id: "sub-1", title: "pack\n- fake\t bag", done: false }],
+  }).value
+  try Effect.try(() => assert.deepStrictEqual(item.subtasks.map((sub) => sub.title), ["pack - fake bag"]))
+})
