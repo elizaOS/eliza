@@ -127,9 +127,11 @@ export effect function startWakeListening(lease: WakeLease, options: SwabbleStar
   if (permissions.microphone !== "granted") {
     throw new SwabbleLeaseRefused()
   }
-  return try callSwabble("start", StartResultPayload, () => port.start({
+  const result = try callSwabble("start", StartResultPayload, () => port.start({
     config: { ...options.config, triggers },
   }))
+  if (!result.started) throw new SwabbleLeaseRefused()
+  return result
 }
 
 export effect function stopWakeListening(lease: WakeLease, port: SwabblePlugin = Swabble): WakeLease!SwabbleBridgeError {

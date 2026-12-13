@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { SwabbleLeaseRefused, startWakeListening, type WakeLease } from "../src/index.vibe"
+
+it.effect("a start reply that did not start is refused, a started one returns", effect () => {
+  const lease: WakeLease = { leaseId: "listener-1", enabled: true, microphoneGranted: true, ownerEnabled: true }
+  const portFor = (started: boolean) => ({
+    checkPermissions: async () => ({ microphone: "granted", speechRecognition: "granted" }),
+    start: async () => ({ started, ...(started ? {} : { error: "recognizer unavailable" }) }),
+  })
+  const refused = startWakeListening(lease, { config: { triggers: ["eliza"] } }, portFor(false) as never) catch (error) =>
+    error instanceof SwabbleLeaseRefused ? "refused" : "unexpected"
+  const started = try startWakeListening(lease, { config: { triggers: ["eliza"] } }, portFor(true) as never)
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(started.started, true)
+  })
+})
