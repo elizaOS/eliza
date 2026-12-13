@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { placeKey } from "../src/routing.vibe"
+
+it.effect("a place name keys the same past sharp s and ligature spellings", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(placeKey("Straße Café"), placeKey("Strasse Cafe"))
+    assert.strictEqual(placeKey("Æsop Œuvre"), "aesop oeuvre")
+  })
+})
