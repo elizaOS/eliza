@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { screenBreakdown } from "../src/signals.vibe"
+
+it.effect("each breakdown source is named once however its case is written", effect () => {
+  const window = { fromMs: 0, untilMs: 10_000 }
+  const event = (sourceId: string, fromMs: number) => ({
+    subjectId: "owner-1", sourceId, fromMs, untilMs: fromMs + 1000, foreground: true,
+  })
+  const breakdown = screenBreakdown("owner-1", window, [
+    event("Phone", 1000), event("phone", 3000), event("tablet", 5000),
+  ] as never)
+  try Effect.try(() => assert.deepStrictEqual(breakdown.sources, ["Phone", "tablet"]))
+})
