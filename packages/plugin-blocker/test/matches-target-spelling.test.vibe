@@ -8,4 +8,9 @@ it.effect("a blocked website the device names as a URL still matches", effect ()
   const block = { blockKind: "WebsiteBlock", targets: ["example.com"], expiry: Date.now() + 60_000 }
   const read = try backend.read(block as never)
   try Effect.try(() => assert.strictEqual(read, true))
+  const emptyWebsite = { getStatus: async () => ({ active: true, blockedWebsites: [] }) }
+  const emptyBackend = createNativeFocusBackend({} as never, emptyWebsite as never)
+  const blankBlock = { blockKind: "WebsiteBlock", targets: ["", "  "], expiry: Date.now() + 60_000 }
+  const blankRead = try emptyBackend.read(blankBlock as never)
+  try Effect.try(() => assert.strictEqual(blankRead, false))
 })

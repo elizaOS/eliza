@@ -79,7 +79,7 @@ function matchesTargets(seen: readonly string[], expected: readonly string[]): b
   const fold = (target: string) => canonicalWebsiteDomain(target)
   const unique = new Set(seen.map(fold).filter((target) => target !== ""))
   const wanted = [...new Set(expected.map(fold).filter((target) => target !== ""))]
-  return unique.size === wanted.length && wanted.every((target) => unique.has(target))
+  return wanted.length > 0 && unique.size === wanted.length && wanted.every((target) => unique.has(target))
 }
 
 effect function nativeFocusStatus(kind: BlockKind, app: AppBlockerPlugin, website: WebsiteBlockerPlugin) {
