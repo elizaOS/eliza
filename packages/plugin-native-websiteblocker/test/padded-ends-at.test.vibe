@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { getStatus } from "../src/index.vibe"
+
+it.effect("an active block with a padded end instant stays active", effect () => {
+  const status = {
+    status: "active", available: true, active: true, hostsFilePath: null,
+    endsAt: " 2999-01-01T00:00:00Z ",
+    websites: ["example.com"], requestedWebsites: ["example.com"],
+    blockedWebsites: ["example.com"], allowedWebsites: [],
+    matchMode: "subdomain", canUnblockEarly: true, requiresElevation: false, engine: "vpn-dns",
+    platform: "android", supportsElevationPrompt: false, elevationPromptMethod: "vpn-consent", permissionStatus: "granted",
+  }
+  const port = { getStatus: async () => status }
+  const read = try getStatus(port as never)
+  try Effect.try(() => {
+    assert.strictEqual(read.active, true)
+    assert.strictEqual(read.status, "active")
+  })
+})

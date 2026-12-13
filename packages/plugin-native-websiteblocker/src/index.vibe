@@ -135,8 +135,8 @@ export function matchesDomain(candidateDomain: string, ruleDomain: string, mode:
 }
 
 function websiteWindow(endsAt: string | null): WebsiteWindow {
-  if (endsAt === null) return { tag: "WebsiteNoExpiry" }
-  const parsed = Date.parse(endsAt)
+  if (endsAt === null || endsAt.trim() === "") return { tag: "WebsiteNoExpiry" }
+  const parsed = Date.parse(endsAt.trim())
   const deadline = Number.isSafeInteger(parsed) ? parsed : 0
   return { tag: "WebsiteExpiresAt", deadline }
 }
