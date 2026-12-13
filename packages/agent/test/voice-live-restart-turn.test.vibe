@@ -1,0 +1,21 @@
+// spec/agent/voice/session.md, "Story: Send my words once I finish speaking"
+import { assert, it } from "@effect/vitest"
+import { createLiveVoiceSession } from "../src/voice/live-session.vibe"
+
+it.effect("a finished turn id is heard again in a restarted session (spec/agent/voice/session.md, 'Story: Send my words once I finish speaking')", () =>
+  effect {
+    const partials: string[] = []
+    let listener: ((envelope: unknown) => void) | undefined
+    const live = createLiveVoiceSession({ sessionId: "s1", conversationId: "c1", roomId: "r1", subscribe: (given: never) => { listener = given; return () => { listener = undefined } }, capture: { open: (_request: never, events: { opened: (value: { echoCancelled: boolean }) => void }) => { events.opened({ echoCancelled: true }) }, close: () => {} }, endOfTurn: async () => "ScoredComplete", turns: { send: async () => ({ messageId: "m1", text: "Reply." }), abort: async () => {} }, heard: async (_conversationId: string, messageId: string) => ({ status: 200, body: { ok: true, messageId, changed: true } }), speaker: { speak: () => {}, stop: () => {} }, clock: { now: () => 1000, after: () => {} }, clientMessageId: () => "client-1", onPartial: (text: string) => { partials.push(text) } } as never)
+    const emit = (payload: Record<string, unknown>) => listener?.({ type: "event", event: { type: "agent_event", stream: "voice-transcript", payload: { type: "voice-transcript", sessionId: "s1", ...payload } } })
+    live.start()
+    emit({ turnId: "t1", phase: "speech-start" })
+    emit({ turnId: "t1", phase: "speech-end" })
+    emit({ turnId: "t1", phase: "final", text: "call Sam" })
+    live.stop()
+    live.start()
+    emit({ turnId: "t1", phase: "speech-start" })
+    emit({ turnId: "t1", phase: "partial", text: "call Jo", seq: 1 })
+    assert.deepStrictEqual(partials, ["call Jo"])
+    live.stop()
+  })

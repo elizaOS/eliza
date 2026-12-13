@@ -138,6 +138,7 @@ export function createLiveVoiceSession(options: LiveVoiceSessionOptions): LiveVo
     start(mode: InputMode = "ConversationMode", duplex: Duplex = "FullDuplex", profile: VoiceProfile = defaultVoiceProfile) {
       if (!canStart(session.state, profile)) return
       if (unsubscribe === undefined) unsubscribe = subscribe(receive)
+      finished.clear()
       current = undefined
       session.start(mode, duplex, profile)
     },
