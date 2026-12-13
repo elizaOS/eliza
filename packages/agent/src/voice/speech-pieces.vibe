@@ -76,6 +76,7 @@ export effect function speakCloudSpeechChunks(
   let heard = false
   for (const [index, piece] of pieces.entries()) {
     if (stopped()) throw new CloudSpeechStopped()
+    if (piece.trim() === "") continue
     let active = true
     const started = () => {
       if (!active || heard || stopped()) return
