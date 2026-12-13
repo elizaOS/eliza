@@ -344,7 +344,8 @@ function formatAccuracy(accuracy?: number): string {
 }
 
 function formatCoords(latitude: number, longitude: number): string {
-  return `${latitude.toFixed(6)}, ${longitude.toFixed(6)}`
+  const valid = Number.isFinite(latitude) && Number.isFinite(longitude) && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180
+  return valid ? `${latitude.toFixed(6)}, ${longitude.toFixed(6)}` : "unknown coordinates"
 }
 
 export function formatLocationText(location: NormalizedLocation): string {
