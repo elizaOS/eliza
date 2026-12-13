@@ -6,6 +6,7 @@ it.effect('a blank-rendering automation name reads as its fallback (spec/workflo
   try Effect.try(() => {
     assert.strictEqual(visibleText("\u200b"), undefined)
     assert.strictEqual(visibleText("\u1160"), undefined)
+    assert.strictEqual(visibleText("\u0600"), undefined)
     assert.strictEqual(visibleText(" visible "), "visible")
   })
 })

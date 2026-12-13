@@ -57,7 +57,7 @@ const promptsOf = (runtime: IAgentRuntime) => serviceWith<PromptTriggersApi>(run
 const tasksOf = (runtime: IAgentRuntime) => serviceWith<ScheduledTasksApi>(runtime, scheduledTasksServiceType, ["list", "fire"])
 
 const BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
 
 // Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
 // control or format controls) name nothing here: trim() alone let a value
