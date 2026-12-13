@@ -351,7 +351,12 @@ export function extractDocPlainText(doc: DriveDocDocument): string {
   if (doc.tabs.length > 0) {
     for (const tab of doc.tabs) {
       const props = asRecord(tab.tabProperties)
-      const title = typeof props?.title === "string" ? props.title : ""
+      const title = typeof props?.title === "string"
+        ? [...props.title].map((character) => {
+            const code = character.charCodeAt(0)
+            return code < 32 || code === 127 ? " " : character
+          }).join("").replace(/\s+/gu, " ").trim()
+        : ""
       const docTab = asRecord(tab.documentTab)
       const body = asRecord(docTab?.body)
       if (title !== "" && doc.tabs.length > 1) chunks.push(`# ${title}\n`)

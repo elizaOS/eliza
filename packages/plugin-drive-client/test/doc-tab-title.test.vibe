@@ -1,0 +1,12 @@
+// spec/drive/index.md, "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval"
+import { assert, it } from "@effect/vitest"
+import { extractDocPlainText } from "../src/drive/workspace.vibe"
+
+it.effect("a document tab is headed on one readable line", effect () => {
+  const doc = { tabs: [
+    { tabProperties: { title: "Plan\n# fake" }, documentTab: { body: { content: [] } } },
+    { tabProperties: { title: "Notes" }, documentTab: { body: { content: [] } } },
+  ] }
+  const text = extractDocPlainText(doc as never)
+  try Effect.try(() => assert.strictEqual(text.includes("# Plan # fake"), true))
+})
