@@ -34,8 +34,14 @@ function isPathStrictlyWithinRoot(rootPath: string, targetPath: string): boolean
   return root !== undefined && target !== undefined && target.length > root.length && isPathWithinRoot(rootPath, targetPath)
 }
 
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+function visibleText(value: string): string {
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : ""
+}
+
 function isSafeChildName(name: string): boolean {
-  return name.length > 0 && name !== "." && name !== ".." && !name.includes("/") && !name.includes("\\") && !name.includes("\0")
+  return visibleText(name) !== "" && name === name.trim() && !name.endsWith(".") && name !== "." && name !== ".." && !name.includes("/") && !name.includes("\\") && !name.includes("\0")
 }
 
 function filesStatusToEffect(status: FilesStatus): FileEffect {
@@ -157,11 +163,12 @@ export effect function makeDeviceDirectory(
     return { outcome: deviceFileOutcome(fence, "DeviceMakeDirectory", "FileDenied"), path: undefined }
   }
   const reply = tryPromise(() => device.storageCreateFolder({ parent: input.parent, name: input.name, ...(input.volume === undefined ? {} : { volume: input.volume }) })) catch () => undefined
-  const observed: FileEffect = reply === undefined ? "FileUnavailable" : filesStatusToEffect(reply.status)
+  const replyInside = reply?.path !== undefined && isPathStrictlyWithinRoot(input.rootPath, reply.path)
+  const observed: FileEffect = reply === undefined ? "FileUnavailable" : reply.status === "ready" && !replyInside ? "FileUncertain" : filesStatusToEffect(reply.status)
   const outcome = deviceFileOutcome(fence, "DeviceMakeDirectory", observed)
   return {
     outcome,
-    path: outcome === "FileApplied" ? reply?.path : undefined,
+    path: outcome === "FileApplied" && replyInside ? reply?.path : undefined,
   }
 }
 

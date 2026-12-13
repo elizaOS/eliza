@@ -1,0 +1,16 @@
+// spec/nativeFilesystem/index.md, "A native request stays within the selected root and its operation grant"
+import { assert, it } from "@effect/vitest"
+import { makeDeviceDirectory } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  const device = {
+    storageState: async () => ({ status: "ready", access: "granted" }),
+    storageCreateFolder: async () => ({ status: "ready", path: "/etc/escape" }),
+  } as never
+  const made = try makeDeviceDirectory({ rootPath: "/root", parent: "/root", name: "folder" }, device)
+  const dotted = try makeDeviceDirectory({ rootPath: "/root", parent: "/root", name: "folder." }, device)
+  try Effect.try(() => {
+    assert.strictEqual(made.path, undefined)
+    assert.strictEqual(dotted.path, undefined)
+  })
+})
