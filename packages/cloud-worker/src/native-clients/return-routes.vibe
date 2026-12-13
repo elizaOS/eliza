@@ -71,9 +71,9 @@ effect function pageResponse(answer: PageAnswer) {
   })
 }
 
-function forwardedOrigin(context: RouteContext): string {
-  const host = (context.request.headers["x-forwarded-host"] ?? context.request.headers.host ?? "").split(",")[0]?.trim() ?? ""
-  return `https://${host}`
+export function forwardedOrigin(context: RouteContext): string {
+  const host = (context.request.headers["x-forwarded-host"] ?? context.request.headers.host ?? "").split(",")[0]?.trim().toLowerCase() ?? ""
+  return /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*|\[[0-9a-f:]+\])(?::\d{1,5})?$/.test(host) ? `https://${host}` : ""
 }
 
 effect function servePage(context: RouteContext) {

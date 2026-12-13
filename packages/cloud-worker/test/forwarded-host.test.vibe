@@ -1,0 +1,12 @@
+// spec/cloud/returnPages.md, "Story: Bring me back to the app when its link did not open"
+import { assert, it } from "@effect/vitest"
+import { forwardedOrigin } from "../src/native-clients/return-routes.vibe"
+
+it("a cased host reads as its origin and a host carrying a path names none (spec/cloud/returnPages.md, 'Story: Bring me back to the app when its link did not open')", () => {
+    const at = (host: string) => forwardedOrigin({ request: { headers: { "x-forwarded-host": host } } } as never)
+    assert.strictEqual(at("EXAMPLE.com, proxy.example"), "https://example.com")
+    assert.strictEqual(at("example.com:8443"), "https://example.com:8443")
+    assert.strictEqual(at("evil.com/path"), "")
+    assert.strictEqual(at("user@example.com"), "")
+    assert.strictEqual(at(""), "")
+})
