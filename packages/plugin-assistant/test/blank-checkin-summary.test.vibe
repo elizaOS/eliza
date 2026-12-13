@@ -1,0 +1,15 @@
+// spec/assistant/checkin.md, "Story: Summarize my day only from a real answer"
+import { assert, it } from "@effect/vitest"
+import { judgeSummary, visibleText } from "../src/checkin.vibe"
+
+it.effect('blank-rendering text reads as unset (spec/assistant/checkin.md, "Story: Summarize my day only from a real answer")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(visibleText("\u200b"), undefined)
+    assert.strictEqual(visibleText("\u1160"), undefined)
+    assert.strictEqual(visibleText("\u0600"), undefined)
+    assert.strictEqual(visibleText(" visible "), "visible")
+    assert.strictEqual(judgeSummary("\u200b", "2026-12-14"), "BlankSummary")
+    assert.strictEqual(judgeSummary("\u1160", "2026-12-14"), "BlankSummary")
+    assert.strictEqual(judgeSummary("A quiet day.", "2026-12-14"), "ValidSummary")
+  })
+})

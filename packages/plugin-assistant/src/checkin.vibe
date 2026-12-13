@@ -32,10 +32,25 @@ const monthNumbers: Readonly<Record<string, number>> = {
 }
 const monthNames = Object.keys(monthNumbers).sort((a, b) => b.length - a.length).join("|")
 
-function judgeSummary(text: string | undefined, reportDate: string): RenderResult {
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+export function judgeSummary(text: string | undefined, reportDate: string): RenderResult {
   if (text === undefined) return "NoModel"
-  const summary = text.trim()
-  if (summary === "") return "BlankSummary"
+  const summary = visibleText(text)
+  if (summary === undefined) return "BlankSummary"
   if (/^(?:i\s+(?:can(?:no|')t|cannot|am unable to|won't)|sorry,\s+i)/iu.test(summary)) return "GenerationRefused"
   const [year, month, day] = reportDate.split("-").map(Number)
   for (const iso of summary.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/gu)) {
@@ -142,7 +157,7 @@ export effect function runCheckin(kind: "morning" | "night") {
     const result = judgeSummary(said, date)
     const rendered = try orDie(checkin.send({ type: "renderCheckin", result }))
     if (rendered.checkinPhase !== "Rendered" || said === undefined) return { stored: false, result, date, summary: undefined }
-    const summary = said.trim()
+    const summary = visibleText(said) ?? said.trim()
     const written = try (writeRecord(reportKey(date, kind), { date, kind, summary, generatedAt: at }) |> Effect.as(%, true) |> Effect.catchDefect(%, () => Effect.succeed(false)))
     const settled = try orDie(checkin.send({ type: "persistCheckin", written }))
     return { stored: settled.checkinPhase === "SummaryStored", result, date, summary }
