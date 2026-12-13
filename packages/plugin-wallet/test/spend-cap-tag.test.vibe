@@ -1,0 +1,10 @@
+// spec/wallet/index.md, "The payment must fit each budget before it spends"
+import { assert, it } from "@effect/vitest"
+import { spendCaps } from "../src/networks.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const setting = (key: string) => key.includes("A_x2d_B") ? "5" : ""
+    assert.strictEqual(spendCaps(setting, "EvmWallet", "a-b")?.serviceRequest, "5")
+  })
+})
