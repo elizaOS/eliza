@@ -1,0 +1,13 @@
+// spec/agent/schedule/triggers.md, "A new trigger is saved disabled, for a conversation that can take it, with a future first instant or an event name"
+import { assert, it } from "@effect/vitest"
+import { readTriggerCreateDraft, triggerRevisionOf } from "../src/schedule/trigger-routes.vibe"
+
+it.effect("a trigger instant, revision, zone and delivery id are read as written (spec/agent/schedule/triggers.md, 'A new trigger is saved disabled, for a conversation that can take it, with a future first instant or an event name')", () =>
+  effect {
+    const draft = (scheduledAtIso: string) => ({ kind: "prompt", displayName: "Wake", instructions: "Say hi", timezone: "utc", deliveryConversationId: " conv-1 ", wakeMode: "inject_now", enabled: false, triggerType: "once", scheduledAtIso })
+    assert.strictEqual(readTriggerCreateDraft(draft("2026-02-30T00:00:00Z")), undefined)
+    assert.strictEqual(readTriggerCreateDraft(draft("Jan 1 2027")), undefined)
+    const kept = readTriggerCreateDraft(draft("2027-01-01T00:00:00Z"))
+    assert.deepStrictEqual([kept?.timezone, kept?.deliveryConversationId], ["UTC", "conv-1"])
+    assert.deepStrictEqual([triggerRevisionOf("3"), triggerRevisionOf("0x10"), triggerRevisionOf("1e2"), triggerRevisionOf("01"), triggerRevisionOf(undefined)], [3, null, null, null, undefined])
+  })
