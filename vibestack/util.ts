@@ -1310,13 +1310,14 @@ export function readValidTypecheckReceipt(
 const specDirContext = new AsyncLocalStorage<string>();
 export const withSpecDir = <T>(specDir: string, run: () => T): T => specDirContext.run(specDir, run);
 
-const QUOTED_HEADING = '(?:[^"\\\\]|\\\\(?:["\\\\]|(?!["\\\\]))|"(?=[^\\s"\';),`])[^"]*")+';
-const citationMatchers = new Map<string, { global: RegExp; test: RegExp }>();
+const QUOTED_HEADING = /((?:[^"\\]|\\(?:["\\]|(?!["\\]))|"(?=[^\s"';),`])[^"]*")+\\?)"/.source;
+const quotedHeading = new RegExp("^" + QUOTED_HEADING);
+const citationMatchers = new Map<string, { prefix: RegExp; test: RegExp }>();
 function citationMatcher(specDir: string) {
   let entry = citationMatchers.get(specDir);
   if (!entry) {
-    const source = `(?<![\\w/.-])(${escapeRegex(specDir)}\\/${CITED_SPEC_PATH}), "(${QUOTED_HEADING})"`;
-    entry = { global: new RegExp(source, "g"), test: new RegExp(source) };
+    const source = `(?<![\\w/.-])(${escapeRegex(specDir)}\\/${CITED_SPEC_PATH}), "`;
+    entry = { prefix: new RegExp(source, "g"), test: new RegExp(source + QUOTED_HEADING) };
     citationMatchers.set(specDir, entry);
   }
   return entry;
@@ -1334,7 +1335,10 @@ class ActiveCitationRegExp extends RegExp {
 /** Where code cites a story or rule (AGENTS.md, "Tests"). */
 export const HAS_CITATION: RegExp = new ActiveCitationRegExp();
 /** A citation of `heading` in `spec`; `at` is `file:line`, a path from the checking root. */
-export interface Citation { at: string; spec: string; heading: string }
+export interface Citation { at: string; spec: string; heading: string; literalHeading?: string }
+export const citationHeading = (row: Citation, targets?: Pick<ReadonlySet<string>, "has">) =>
+  row.literalHeading && (!targets || targets.has(row.spec + "\0" + row.literalHeading)) ? row.literalHeading : row.heading;
+export const citationKey = (row: Citation) => row.spec + "\0" + citationHeading(row);
 type CitationRange = [from: number, to: number, title?: boolean];
 function scriptCitationRanges(file: string, text: string, script?: ScriptRegistration): CitationRange[] {
   const tokens = script?.tokens ?? tokenize(text, file);
@@ -1396,7 +1400,7 @@ function citationMatches(file: string, text: string, specDir: string, includeDoc
     ranges = includeDocs ? [...comments, ...docstrings].sort(([a], [b]) => a - b) : comments;
   } else if (/\.(?:[cm]?[jt]sx?|vibex?|java)$/i.test(file)) ranges = scriptCitationRanges(file, text, script);
   else ranges = [[0, text.length]];
-  const pattern = citationMatcher(specDir).global;
+  const pattern = citationMatcher(specDir).prefix;
   let line = 1;
   let pos = 0;
   for (const [from, to, title] of ranges) {
@@ -1404,13 +1408,19 @@ function citationMatches(file: string, text: string, specDir: string, includeDoc
     if (!part.includes(specDir + "/")) continue;
     const decoded = title && part.includes("\\") ? unescapeTitle(part) : undefined;
     for (const row of (decoded?.text ?? part).matchAll(/[^\n]+/g)) {
-      for (const match of row[0].matchAll(pattern)) {
+      const prefixes = [...row[0].matchAll(pattern)];
+      for (const [i, match] of prefixes.entries()) {
+        const offset = match.index + match[0].length;
+        const quoted = quotedHeading.exec(row[0].slice(offset, prefixes[i + 1]?.index));
+        if (!quoted) continue;
         const index = row.index + match.index;
-        const limit = index + match[0].length;
+        const limit = row.index + offset + quoted[0].length;
         const start = from + (decoded?.offset(index, "start") ?? index);
         const end = from + (decoded?.offset(limit, "end") ?? limit);
         while (pos < start) if (text[pos++] === "\n") line++;
-        found.push({ start, end, citation: { at: file + ":" + line, spec: match[1], heading: match[2].replace(/\\(["\\])/g, "$1") } });
+        const literalHeading = quoted[1];
+        const heading = literalHeading.replace(/\\(["\\])/g, "$1");
+        found.push({ start, end, citation: { at: file + ":" + line, spec: match[1], heading, ...(heading === literalHeading ? {} : { literalHeading }) } });
       }
     }
   }
@@ -1447,7 +1457,7 @@ export const citations = (root: string, dirs = codeDirs(root)): Citation[] => {
     .flatMap((f) => cachedFileCitations(dir + f, path.join(root, dir, f), specDir)));
 };
 
-export function citationTargets(specs: readonly Spec[]) {
+export function citationTargets(specs: readonly Pick<Spec, "file" | "stories" | "rules">[]) {
   const valid = new Map<string, string[]>();
   const add = (spec: string, title: string, key: string) => {
     const target = spec + "\0" + title;
@@ -1469,8 +1479,9 @@ export function missingCitations(specs: Spec[], found: Citation[]): string[] {
   const valid = citationTargets(specs);
   const issues: string[] = [];
   for (const c of found) {
-    const keys = valid.get(c.spec + "\0" + c.heading);
-    const citation = c.at + "  " + c.spec + ', "' + c.heading + '"';
+    const title = citationHeading(c, valid);
+    const keys = valid.get(c.spec + "\0" + title);
+    const citation = c.at + "  " + c.spec + ', "' + title + '"';
     if (!keys) issues.push(citation);
     else if (keys.length > 1) issues.push(citation + " is ambiguous. Cite the full heading " + keys.map((key) => JSON.stringify(key)).join(" or "));
   }

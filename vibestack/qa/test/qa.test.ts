@@ -1,4 +1,5 @@
 import { readSpecs } from "../../parse.ts";
+import { citationLookup } from "../../review.ts";
 import { danglingCitations, fileCitationSpans } from "../../util.ts";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -1851,6 +1852,36 @@ describe("qa audit hardening regressions", () => {
       expect(spans.map(({ citation }) => citation.heading), file).toEqual([heading, "Story: Continue"]);
       expect(spans.map(({ start, end }) => source.slice(start, end)), file)
         .toEqual([citation, next].map((text) => title ? JSON.stringify(text).slice(1, -1) : text));
+    }
+  });
+
+  it("keeps literal paths distinct from escaped headings when matching adjacent citations and selecting tests", () => {
+    const spec = "spec/index.md";
+    const headings = ["Story: C:\\", "Story: \\\\server\\share", "Story: \\server\\share", 'Story: "Go" in C:\\Docs'];
+    const links = headings.map((heading, i) => i === 3 ? spec + ", " + JSON.stringify(heading) : cite(spec, heading));
+    const source = "// " + links.join("; ");
+    const spans = fileCitationSpans("src/paths.ts", source, "spec");
+    expect(spans.map(({ start, end }) => source.slice(start, end))).toEqual(links);
+    const test = "test/paths.test.ts";
+    const root = makeProject({
+      "package.json": '{"name":"paths","type":"module"}',
+      [spec]: "# Paths\n\n" + headings.map((heading) => "## " + heading + "\n\nOpen the path.\n").join("\n"),
+      "src/paths.ts": source + "\nexport const open = () => true;\n",
+      [test]: [
+        'import { it, expect } from "vitest";',
+        'import { open } from "../src/paths.ts";',
+        ...links.map((link, i) => 'it("case ' + i + '", () => { /* ' + link + ' */ expect(open()).toBe(true); });'),
+      ].join("\n"),
+    });
+    expect(danglingCitations(root, readSpecs(root))).toEqual([]);
+    const stories = discoverStories(root);
+    expect(stories.map((story) => story.title)).toEqual(headings);
+    const citedAt = citationLookup(root);
+    for (const [i, story] of stories.entries()) {
+      expect(citedAt(spec, story.title).sort()).toEqual(["src/paths.ts:1", test + ":" + (i + 3)]);
+      expect(story.srcFiles).toEqual(["src/paths.ts"]);
+      expect(story.journeyFiles).toEqual([test]);
+      expect(resolveSurgicalTestFilter(path.join(root, test), [story])?.pattern).toBe("^case " + i + "$");
     }
   });
 
