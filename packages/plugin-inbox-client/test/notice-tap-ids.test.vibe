@@ -1,0 +1,11 @@
+// spec/inbox/backgroundNotices.md, "Story: Open the Inbox or ask about the exact notification I tapped"
+import { assert, it } from "@effect/vitest"
+import { readMailNoticeTap } from "../src/mailbox/background-notices.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const tap = readMailNoticeTap({ token: "t", grantId: "g", credentialId: "c", userId: "u", generation: "1", messageId: "", threadId: "\u200b" })
+    assert.deepStrictEqual(tap, { token: "t", grantId: "g", credentialId: "c", userId: "u", generation: "1" })
+    assert.strictEqual(readMailNoticeTap({ token: "t", grantId: "g", credentialId: "c", userId: "u", generation: "1", messageId: "m1" })?.messageId, "m1")
+  })
+})

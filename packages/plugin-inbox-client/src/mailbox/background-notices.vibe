@@ -72,8 +72,8 @@ export function readMailNoticeTap(value: Partial<MailNoticeTap> | null | undefin
   return {
     token, grantId, credentialId, userId, generation,
     ...(value.question === true ? { question: true } : {}),
-    ...(typeof value.messageId === "string" ? { messageId: value.messageId } : {}),
-    ...(typeof value.threadId === "string" ? { threadId: value.threadId } : {}),
+    ...(typeof value.messageId === "string" && value.messageId.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() !== "" ? { messageId: value.messageId } : {}),
+    ...(typeof value.threadId === "string" && value.threadId.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() !== "" ? { threadId: value.threadId } : {}),
   }
 }
 
