@@ -1,0 +1,13 @@
+// spec/nativePasswords/index.md, "Story: Manage saved passwords without revealing them to the application renderer"
+import { assert, it } from "@effect/vitest"
+import { removeVaultEntry, revealVaultPassword } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  let calls = 0
+  const device = { status: async () => { calls += 1; return { available: true, locked: false, custody: "device-unlocked", unlockRemainingMs: null } }, remove: async () => { calls += 1 }, reveal: async () => { calls += 1; return {} } } as never
+  const removed = removeVaultEntry({ appOwner: true, id: "\u200b", expectedRevision: -1, currentRevision: -1 }, device) catch (error) => error._tag
+  const revealed = revealVaultPassword({ appOwner: true, id: "entry-1", expectedRevision: 1.5, nativeAffordance: true }, device) catch (error) => error._tag
+  try Effect.try(() => {
+    assert.deepStrictEqual([removed, revealed, calls], ["VaultOperationRefused", "VaultOperationRefused", 0])
+  })
+})
