@@ -102,14 +102,14 @@ MeetingService.dependencyFactory = (_runtime: IAgentRuntime) => ({
   importZoomCloudMeeting,
 })
 
-function isMeetingsFeatureEnabled(config: Record<string, unknown> | undefined): boolean {
+export function isMeetingsFeatureEnabled(config: Record<string, unknown> | undefined): boolean {
   const features = config?.features
   if (!features || typeof features !== "object") return false
   const entry = (features as Record<string, unknown>).meetings
   if (entry === true) return true
   if (entry && typeof entry === "object") {
     const enabled = (entry as Record<string, unknown>).enabled
-    return enabled !== false && enabled !== 0 && !(typeof enabled === "string" && ["false", "off", "no", "0"].includes(enabled.trim().toLowerCase()))
+    return enabled !== false && enabled !== 0 && !(typeof enabled === "string" && ["false", "off", "no", "0", "disabled", "inactive"].includes(enabled.trim().toLowerCase()))
   }
   return false
 }

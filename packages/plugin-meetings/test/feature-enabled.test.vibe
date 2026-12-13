@@ -1,9 +1,13 @@
 // spec/meetings/index.md, "Meetings actions and providers serve owner-only meeting capture and bounded transcripts"
 import { assert, it } from "@effect/vitest"
-import { createMeetingsPlugin } from "../src/index.vibe"
+import { isMeetingsFeatureEnabled } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof createMeetingsPlugin, "function")
+    assert.strictEqual(isMeetingsFeatureEnabled({ features: { meetings: { enabled: "off" } } }), false)
+    assert.strictEqual(isMeetingsFeatureEnabled({ features: { meetings: { enabled: " Disabled " } } }), false)
+    assert.strictEqual(isMeetingsFeatureEnabled({ features: { meetings: { enabled: 0 } } }), false)
+    assert.strictEqual(isMeetingsFeatureEnabled({ features: { meetings: { enabled: true } } }), true)
+    assert.strictEqual(isMeetingsFeatureEnabled(undefined), false)
   })
 })
