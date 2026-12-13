@@ -149,6 +149,10 @@ interface MutableTrajectory {
 
 const runtimeLoggers = new WeakMap<IAgentRuntime, TrajectoryLoggerService>()
 
+export function completionRewardOf(step: { readonly action?: unknown } | undefined, reward: number | undefined): number {
+  return step !== undefined && step.action === undefined && typeof reward === "number" && Number.isFinite(reward) ? reward : 0
+}
+
 export class TrajectoryLoggerService extends Service {
   static override serviceType = ServiceType.TRAJECTORIES
   capabilityDescription = "Captures in-flight and completed agent trajectories in a bounded ring buffer with phase inspection routes"
@@ -397,9 +401,7 @@ export class TrajectoryLoggerService extends Service {
     }))
     if (!target) return
     const step = target.steps.find((s) => s.stepId === stepId)
-    if (step && step.action === undefined && typeof reward === "number" && Number.isFinite(reward)) {
-      target.reward += reward
-    }
+    target.reward += completionRewardOf(step, reward)
     if (step) {
       this.seq += 1
       step.action = {
