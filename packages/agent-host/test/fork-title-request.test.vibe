@@ -1,0 +1,10 @@
+// spec/agent/conversation/conversations.md, "Story: Fork a conversation at a message without changing the original"
+import { assert, it } from "@effect/vitest"
+import { forkTitle } from "../src/conversation/fork.vibe"
+
+it.effect("a fork title names its conversation once (spec/agent/conversation/conversations.md, 'Story: Fork a conversation at a message without changing the original')", () =>
+  effect {
+    assert.strictEqual(forkTitle("  Chat  "), "Chat · edit")
+    assert.strictEqual(forkTitle("Chat · edit"), "Chat · edit")
+    assert.strictEqual(forkTitle("   "), "Untitled · edit")
+  })

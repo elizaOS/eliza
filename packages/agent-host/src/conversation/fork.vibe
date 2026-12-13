@@ -43,8 +43,8 @@ module node {
   })
   const Kept = Schema.Struct({ forks: Schema.Array(StoredFork) })
   const Request = Schema.Struct({
-    messageId: Schema.String.check(Schema.isMinLength(1)),
-    requestId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+    messageId: Schema.String.check(Schema.isPattern(/\S/)),
+    requestId: Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(200)),
     expectedText: Schema.String,
   })
   const kept = Schema.decodeUnknownOption(Kept)
@@ -52,7 +52,10 @@ module node {
 
   const sourceId = 1
   const forkKey = (record: ConversationRecord) => `conversation-forks:${record.id}`
-  export const forkTitle = (title: string) => `${title} · edit`
+  export const forkTitle = (title: string) => {
+    const named = title.trim().replace(/(?:\s*·\s*edit)+$/i, "").trim()
+    return `${named === "" ? "Untitled" : named} · edit`
+  }
   export const textDigest = (text: string) => createHash("sha256").update(text).digest("hex")
   const failure = (status: number, error: string) => ({ status, body: { error } })
 
@@ -190,7 +193,7 @@ module node {
         if (source === undefined) return failure(404, "unknown_conversation")
         const request = requestBody(body)
         if (request._tag !== "Some") return failure(400, "invalid_fork")
-        const result = await forks.begin(source, request.value, signal)
+        const result = await forks.begin(source, { ...request.value, messageId: request.value.messageId.trim(), requestId: request.value.requestId.trim() }, signal)
         switch (result.kind) {
           case "unknown": return failure(404, "unknown_message")
           case "textChanged": return failure(409, "message_changed")
