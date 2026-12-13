@@ -24,6 +24,11 @@ function resourceId(value: string | { id: string } | null | undefined) {
   return typeof value === "string" ? value : value?.id
 }
 
+export function paymentChargeProblem(paymentAmount: number, chargeAmount: number): string | undefined {
+  return Number.isSafeInteger(paymentAmount) && Number.isSafeInteger(chargeAmount) && paymentAmount > 0 && paymentAmount <= chargeAmount
+    ? undefined : "the charge does not cover the payment it is counted for"
+}
+
 type VerifiedPayment = { payment: Payment; chargeIds: string[] }
 
 async function paidWindow(stripe: Stripe, priceId: string, customer: string, invoice: Stripe.Invoice, item: Stripe.SubscriptionItem): Promise<VerifiedPayment | undefined> {
@@ -49,7 +54,7 @@ async function paidWindow(stripe: Stripe, priceId: string, customer: string, inv
     if (!chargeId) continue
     const charge = await stripe.charges.retrieve(chargeId)
     if (charge.id !== chargeId || charge.livemode !== invoice.livemode || resourceId(charge.customer) !== customer ||
-        !charge.paid || !charge.captured || charge.currency !== "usd") continue
+        !charge.paid || !charge.captured || charge.currency !== "usd" || paymentChargeProblem(payment.amount_paid, charge.amount) !== undefined) continue
     charges.add(charge.id)
     received += payment.amount_paid
     if (charge.amount_refunded > 0) condition = "refunded"

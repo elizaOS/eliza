@@ -1,0 +1,10 @@
+// spec/cloud/billing/subscriptions.md, "Story: Keep my plan as the provider says it is"
+import { assert, it } from "@effect/vitest"
+import { paymentChargeProblem } from "../src/billing/stripe-observation.vibe"
+
+it("a payment larger than its charge is not counted and a covered payment is (spec/cloud/billing/subscriptions.md, 'Story: Keep my plan as the provider says it is')", () => {
+    assert.strictEqual(paymentChargeProblem(1000, 1000), undefined)
+    assert.strictEqual(paymentChargeProblem(500, 1000), undefined)
+    assert.isTrue(paymentChargeProblem(10000, 100) !== undefined)
+    assert.isTrue(paymentChargeProblem(0, 100) !== undefined)
+})
