@@ -5,6 +5,21 @@ import { getApiKey, getBaseURL, getTranscriptionModel, getTTSInstructions, getTT
 import { OpenAiFailure } from "./errors.vibe"
 import { fetchAudioMedia, openAiPost, resolveAllowKeyless } from "./transport.vibe"
 
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 export type AudioMimeType =
   | "audio/wav"
   | "audio/mpeg"
@@ -224,7 +239,7 @@ export function handleTranscription(runtime: IAgentRuntime, input: Transcription
     let timestampGranularities: Array<"word" | "segment"> | undefined
 
     if (typeof input === "string") {
-      if (input.trim().length === 0) {
+      if (visibleText(input) === undefined) {
         throw new OpenAiFailure({ reason: "TRANSCRIPTION requires a valid audio URL.", retryable: false })
       }
       blob = try fetchTranscriptionBlob(input)
@@ -234,7 +249,7 @@ export function handleTranscription(runtime: IAgentRuntime, input: Transcription
       blob = makeAudioBlob(input, detectAudioMimeType(input))
     } else if (typeof input === "object" && input !== null) {
       const record = input as Partial<LocalTranscriptionParams> & Partial<TranscriptionParams>
-      if (record.model) modelName = record.model
+      if (visibleText(record.model)) modelName = visibleText(record.model)!
       language = record.language
       responseFormat = record.responseFormat
       prompt = record.prompt
@@ -248,7 +263,7 @@ export function handleTranscription(runtime: IAgentRuntime, input: Transcription
         const mimeType = record.mimeType ?? detectAudioMimeType(bytes)
         blob = makeAudioBlob(bytes, mimeType)
       } else if (typeof record.audioUrl === "string") {
-        if (record.audioUrl.trim().length === 0) {
+        if (visibleText(record.audioUrl) === undefined) {
           throw new OpenAiFailure({
             reason: "TRANSCRIPTION requires audio bytes or a non-empty audioUrl; received an empty audioUrl with no audio.",
             retryable: false,
@@ -320,16 +335,16 @@ export function handleTextToSpeech(
   return runPromise(effect {
     const request: ExtendedTextToSpeechParams = typeof input === "string" ? { text: input } : input
     const text = request.text
-    if (!text || text.trim().length === 0) {
+    if (visibleText(text) === undefined) {
       throw new OpenAiFailure({ reason: "TEXT_TO_SPEECH requires non-empty text.", retryable: false })
     }
     if (text.length > 4096) {
       throw new OpenAiFailure({ reason: "TEXT_TO_SPEECH text exceeds 4096 character limit.", retryable: false })
     }
-    const model = request.model ?? getTTSModel(runtime)
-    const voice = request.voice ?? getTTSVoice(runtime)
+    const model = visibleText(request.model) ?? getTTSModel(runtime)
+    const voice = visibleText(request.voice) ?? getTTSVoice(runtime)
     const format: TTSOutputFormat = request.format ?? "mp3"
-    const instructions = request.instructions ?? getTTSInstructions(runtime)
+    const instructions = visibleText(request.instructions) ?? getTTSInstructions(runtime)
     const payload: Record<string, string | number> = {
       model,
       voice,
