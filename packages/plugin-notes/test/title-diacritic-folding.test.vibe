@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { lookupMatches, sameTitle } from "../src/lookup.vibe"
+
+it.effect("a note title matches past its diacritics", effect () => {
+  const notes = [{ id: "note-1", title: "Café Plan", body: "walk", color: "yellow" }]
+  const matches = lookupMatches(notes as never, "title", "cafe plan")
+  try Effect.try(() => {
+    assert.strictEqual(sameTitle("Café Plan", "cafe plan"), true)
+    assert.deepStrictEqual(matches.map((match) => match.note.id), ["note-1"])
+  })
+})
