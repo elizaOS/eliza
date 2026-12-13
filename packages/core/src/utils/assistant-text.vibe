@@ -123,7 +123,7 @@ function tryParseObject(input: string): Record<string, unknown> | null {
 function isResponseHandlerPayload(
   value: Record<string, unknown>,
 ): value is Record<string, unknown> & { replyText: string } {
-  const shouldRespond = value.shouldRespond
+  const shouldRespond = typeof value.shouldRespond === "string" ? value.shouldRespond.trim().toUpperCase() : value.shouldRespond
   return (
     typeof value.replyText === "string"
     && (shouldRespond === "RESPOND"

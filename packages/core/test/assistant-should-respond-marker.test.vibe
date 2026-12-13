@@ -1,0 +1,9 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { extractAssistantReplyText } from "../src/utils/assistant-text.vibe"
+
+it.effect("a padded lowercase decision still marks a response payload (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(extractAssistantReplyText(JSON.stringify({ shouldRespond: " respond ", replyText: "hi" })), "hi")
+    assert.strictEqual(extractAssistantReplyText(JSON.stringify({ shouldRespond: "RESPOND", replyText: "hey" })), "hey")
+  })
