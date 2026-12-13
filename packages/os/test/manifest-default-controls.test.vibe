@@ -14,4 +14,6 @@ it("a padded default variant is read and a credentialed or control-carrying mani
     assert.isTrue(validateOsOtaManifest(ota, otaPolicy).ok)
     assert.isFalse(validateOsOtaManifest({ ...ota, buildFingerprint: "abc\u0000def" }, otaPolicy).ok)
     assert.isFalse(validateOsOtaManifest({ ...ota, buildTimestamp: 1730000000000 }, otaPolicy).ok)
+    assert.isTrue(validateApkIndexManifest({ schema: "eliza-update/index-v1", variants: { stable: { ...entry, releaseNotes: "Line one\n\n\tLine two" } } }, policy).ok)
+    assert.isFalse(validateApkIndexManifest({ schema: "eliza-update/index-v1", variants: { stable: { ...entry, releaseNotes: "bad\u0000notes" } } }, policy).ok)
 })

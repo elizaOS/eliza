@@ -187,7 +187,7 @@ export function validateApkReleaseManifest(
     problems.push("publishedAt must be a non-empty string when provided")
   }
   const releaseNotes = raw.releaseNotes === undefined ? undefined : typeof raw.releaseNotes === "string" ? raw.releaseNotes : ""
-  if (raw.releaseNotes !== undefined && (typeof raw.releaseNotes !== "string" || /[\p{Cc}\p{Cf}]/u.test(releaseNotes ?? ""))) {
+  if (raw.releaseNotes !== undefined && (typeof raw.releaseNotes !== "string" || /[\p{Cc}\p{Cf}]/u.test((releaseNotes ?? "").replace(/[\r\n\t]/g, "")))) {
     problems.push("releaseNotes must be printable text when provided")
   }
   if (problems.length > 0) return { ok: false, problems }
