@@ -1,0 +1,14 @@
+// spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers"
+import { assert, it } from "@effect/vitest"
+import { TrajectoryLoggerService } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+  const runId = service.startTrajectory("agent-1", { trajectoryId: "turn-span", source: "chat" })
+  try tryPromise(() => service.endTrajectory(runId, "completed"))
+  const summary = service.listSummaries().find((item) => item.id === runId)
+  try Effect.try(() => {
+    assert.isTrue((summary?.durationMs ?? -1) >= 0)
+    assert.isTrue(typeof summary?.createdAt === "string" && summary.createdAt.length > 0)
+  })
+})

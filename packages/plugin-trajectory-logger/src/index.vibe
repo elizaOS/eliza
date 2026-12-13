@@ -495,12 +495,12 @@ export class TrajectoryLoggerService extends Service {
         status: item.status,
         startTime: item.startTime,
         endTime: item.endTime,
-        durationMs: item.endTime === null ? null : item.endTime - item.startTime,
+        durationMs: item.endTime === null || !Number.isFinite(item.endTime) || !Number.isFinite(item.startTime) ? null : Math.max(0, item.endTime - item.startTime),
         llmCallCount,
         providerAccessCount,
         totalPromptTokens,
         totalCompletionTokens,
-        createdAt: new Date(item.startTime).toISOString(),
+        createdAt: Number.isFinite(item.startTime) && Math.abs(item.startTime) <= 8_640_000_000_000_000 ? new Date(item.startTime).toISOString() : new Date(0).toISOString(),
         stepCount: item.steps.length,
         totalReward: item.reward,
       }
@@ -517,7 +517,7 @@ export class TrajectoryLoggerService extends Service {
       status: item.status,
       startTime: item.startTime,
       endTime: item.endTime ?? undefined,
-      durationMs: item.endTime === null ? undefined : item.endTime - item.startTime,
+      durationMs: item.endTime === null || !Number.isFinite(item.endTime) || !Number.isFinite(item.startTime) ? undefined : Math.max(0, item.endTime - item.startTime),
       steps: [...item.steps],
       metadata: { ...item.metadata },
     }
