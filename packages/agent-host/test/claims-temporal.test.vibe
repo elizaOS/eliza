@@ -1,0 +1,10 @@
+// spec/agent/conversation/planning.md, "A reply that says it opened, started or created something while nothing ran in this turn is asked to do it, and a sentence that it was not done is the last resort"
+import { assert, it } from "@effect/vitest"
+import { claimsWork, sendClaimOf } from "../src/conversation/claims.vibe"
+
+it("a claim timed with after or when is heard and a denied claim is not (spec/agent/conversation/planning.md, 'A reply that says it opened, started or created something while nothing ran in this turn is asked to do it, and a sentence that it was not done is the last resort')", () => {
+    assert.isTrue(claimsWork("I opened it after lunch."))
+    assert.isTrue(claimsWork("I created the note when you asked."))
+    assert.isFalse(claimsWork("I have not opened it yet."))
+    assert.strictEqual(sendClaimOf("I sent it after lunch."), "ClaimsSent")
+})
