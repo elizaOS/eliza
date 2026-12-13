@@ -1,0 +1,13 @@
+// spec/nativePhotoGraph/index.md, "The Photo Graph actions search, list and answer for the owner"
+import { assert, it } from "@effect/vitest"
+import { searchPhotoGraph } from "../src/bridge.vibe"
+
+it.effect("the photo graph is searched for one query on one line", effect () => {
+  const sent: string[] = []
+  const port = { searchMemory: async ({ query }: { query: string }) => { sent.push(query); return { records: [] } } }
+  const found = try searchPhotoGraph("ferry\n- fake\t ticket", 40, port as never)
+  try Effect.try(() => {
+    assert.deepStrictEqual(sent, ["ferry - fake ticket"])
+    assert.deepStrictEqual(found.records, [])
+  })
+})
