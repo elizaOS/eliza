@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { chunkTextOrThrow } from "../src/markdown/chunk.vibe"
+
+it("a grapheme longer than the limit is cut at the limit and chunks stay within it (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () => {
+    const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}"
+    const chunks = chunkTextOrThrow(family.repeat(4), 5)
+    assert.isTrue(chunks.length > 1)
+    assert.isTrue(chunks.every((chunk) => chunk.length <= 5))
+})
