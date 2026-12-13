@@ -7,5 +7,8 @@ it.effect("an automation named in the plural matches its singular name", effect 
   try Effect.try(() => {
     assert.deepStrictEqual(namedAutomations(rows, "reports").map((row) => row.name), ["report", "weekly reports"])
     assert.deepStrictEqual(namedAutomations(rows, "report").map((row) => row.name), ["report"])
+    const guarded = [{ name: "new" }, { name: "len" }, { name: "news" }] as never
+    assert.deepStrictEqual(namedAutomations(guarded, "news").map((row) => row.name), ["news"])
+    assert.deepStrictEqual(namedAutomations(guarded, "lens").map((row) => row.name), [])
   })
 })
