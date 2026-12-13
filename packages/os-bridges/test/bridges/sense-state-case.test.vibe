@@ -1,0 +1,9 @@
+// spec/os/voice/listener.md, "The status chip and host can pause listening, and the host can turn it off, but neither can start it"
+import { assert, it } from "@effect/vitest"
+import { parseListenerStatus } from "../../src/bridges/sense.vibe"
+
+it.effect("a lower-case listening state still reads as listening (spec/os/voice/listener.md, 'The status chip and host can pause listening, and the host can turn it off, but neither can start it')", () =>
+  effect {
+    const status = parseListenerStatus({ available: true, state: " listening ", label: "Listening", consented: true, listening: true, microphoneOpen: true })
+    assert.deepStrictEqual(status, { available: true, state: "LISTENING", label: "Listening", consented: true, listening: true, microphoneOpen: true })
+  })
