@@ -56,8 +56,19 @@ export async function isOwnerFactTurn({ runtime, message }: Pick<EvaluatorRunCon
   return message.entityId === await resolveCanonicalOwnerIdForMessage(runtime, message)
 }
 
+export function travelInstantsValid(startAt: number, endAt: number): boolean {
+  return Number.isFinite(startAt) && Number.isFinite(endAt) && endAt > startAt
+}
+
+export function sanitizeTravel(travel: Travel | undefined): Travel | undefined {
+  if (travel === undefined || !travelInstantsValid(travel.startAt, travel.endAt)) return undefined
+  const zone = travel.zone.trim()
+  if (zone !== "" && resolveZone(zone) !== zone) return undefined
+  return { startAt: travel.startAt, endAt: travel.endAt, zone }
+}
+
 export effect function ownerFacts() {
-  const travel = try readRecord(travelKey, decodeTravel)
+  const travel = sanitizeTravel(try readRecord(travelKey, decodeTravel))
   provide stored(zoneKey) {
     const zone = (try (try Machine).get()).storedZone
     return (travel === undefined ? { zone } : { zone, travel }) satisfies OwnerFacts
@@ -94,7 +105,7 @@ export effect function timezoneState(key: string) {
 
 export effect function recordTravel(startAt: number, endAt: number, named: string) {
   const zone = resolveZone(named)
-  if (zone === undefined || endAt <= startAt) return false
+  if (zone === undefined || !travelInstantsValid(startAt, endAt)) return false
   try keepTrip({ startAt, endAt, zone })
   return true
 }

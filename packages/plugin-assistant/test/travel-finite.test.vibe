@@ -1,0 +1,14 @@
+// spec/assistant/travel.md, "A trip ends at the return within thirty days, and otherwise thirty days after the message"
+import { assert, it } from "@effect/vitest"
+import { sanitizeTravel, travelInstantsValid } from "../src/timezone.vibe"
+
+it('Keep only a real stored trip and refuse unreadable travel instants (spec/assistant/travel.md, A trip ends at the return)', () => {
+  assert.strictEqual(travelInstantsValid(Number.NaN, Number.NaN), false)
+  assert.strictEqual(travelInstantsValid(1000, Number.POSITIVE_INFINITY), false)
+  assert.strictEqual(travelInstantsValid(2000, 1000), false)
+  assert.strictEqual(travelInstantsValid(1000, 2000), true)
+  assert.strictEqual(sanitizeTravel({ startAt: 2000, endAt: 1000, zone: "UTC" }), undefined)
+  assert.strictEqual(sanitizeTravel({ startAt: 1000, endAt: 2000, zone: "Not/AZone" }), undefined)
+  assert.deepStrictEqual(sanitizeTravel({ startAt: 1000, endAt: 2000, zone: " UTC " }), { startAt: 1000, endAt: 2000, zone: "UTC" })
+  assert.deepStrictEqual(sanitizeTravel({ startAt: 1000, endAt: 2000, zone: "" }), { startAt: 1000, endAt: 2000, zone: "" })
+})
