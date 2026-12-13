@@ -89,7 +89,7 @@ export effect function adoptEarlierClock(text: string, at: Moment) {
   if (earlier === undefined) throw new ClockEarlierUnreadable({ reason: "The earlier Clock snapshot is not a Clock records snapshot." })
   const alarms = present(earlier.alarms, readAlarm).slice(0, maxAlarms).map((row, index) => adoptAlarm(row, index + 1, at))
   const timers = present(earlier.timers, readTimer).slice(0, maxTimers).map((row, index) => adoptTimer(row, index + 1, at))
-  const cities = [...new Set(present(earlier.world, readCity).flatMap((row) => cityForZone(row.timeZone, row.city)?.id ?? []))].slice(0, maxCities)
+  const cities = [...new Set(present(earlier.world, readCity).flatMap((row) => cityForZone(row.timeZone.trim(), row.city.trim())?.id ?? []))].slice(0, maxCities)
   return {
     alarms: decodeAlarms({ ...noAlarms, issued: alarms.length, items: alarms }) catch () => noAlarms,
     timers: decodeTimers({ issued: timers.length, items: timers }) catch () => noTimers,

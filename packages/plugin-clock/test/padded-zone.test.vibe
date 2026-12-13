@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { adoptEarlierClock } from "../src/adopt.vibe"
+
+it.effect("an adopted world city survives a padded zone name", effect () => {
+  const now = Date.UTC(2026, 11, 1, 6, 0)
+  const text = JSON.stringify({ world: [{ city: "", timeZone: " Europe/London " }, { city: " Tokyo ", timeZone: " Asia/Tokyo " }] })
+  const adopted = try adoptEarlierClock(text, { now, zone: "UTC" } as never)
+  try Effect.try(() => {
+    assert.strictEqual(adopted.world.cities.length, 2)
+  })
+})
