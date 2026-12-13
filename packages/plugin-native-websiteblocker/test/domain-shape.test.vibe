@@ -1,0 +1,13 @@
+// spec/nativeWebsiteBlocker/index.md, "Story: Block distracting websites for a chosen interval"
+import { assert, it } from "@effect/vitest"
+import { classifyDomainRelation, matchesDomain } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  const wildcard = classifyDomainRelation("example.com", "*.example.com")
+  const underscore = matchesDomain("bad_host.example", "bad_host.example")
+  const single = matchesDomain("localhost", "localhost")
+  const real = matchesDomain("www.example.com", "example.com", "IncludeSubdomains")
+  try Effect.try(() => {
+    assert.deepStrictEqual([wildcard, underscore, single, real], ["DomainUnrelated", false, false, true])
+  })
+})

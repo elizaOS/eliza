@@ -118,7 +118,8 @@ function normalizeDomain(raw: string): string {
   const parsed = URL.parse(`https://${trimmed}`)
   if (parsed === null) return ""
   const domain = parsed.hostname.replace(/^\.+|\.+$/g, "")
-  return domain === "" || domain.includes("..") ? "" : domain
+  if (domain === "" || domain.includes("..") || !domain.includes(".")) return ""
+  return domain.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label)) ? domain : ""
 }
 
 export function classifyDomainRelation(candidateDomain: string, ruleDomain: string): DomainRelation {
@@ -155,7 +156,7 @@ export effect function applyWebsiteBlock(options: { domains: readonly string[]; 
   const permission = try nativeReply("ElizaWebsiteBlocker", "checkPermissions", WebPermission, () => port.checkPermissions())
   const nowMs = try Clock.currentTimeMillis
   const delta = (options.durationMinutes ?? 0) * 60000
-  if (options.durationMinutes !== undefined && (!Number.isSafeInteger(delta) || delta <= 0 || !Number.isSafeInteger(nowMs + delta))) {
+  if (options.durationMinutes !== undefined && (!Number.isSafeInteger(options.durationMinutes) || !Number.isSafeInteger(delta) || delta <= 0 || !Number.isSafeInteger(nowMs + delta))) {
     throw new WebsiteBlockSelectionRefused()
   }
   const window: WebsiteWindow = options.durationMinutes === undefined ? { tag: "WebsiteNoExpiry" } : { tag: "WebsiteExpiresAt", deadline: nowMs + delta }
