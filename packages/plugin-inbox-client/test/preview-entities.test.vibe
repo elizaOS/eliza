@@ -1,0 +1,12 @@
+// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+import { assert, it } from "@effect/vitest"
+import { decodeMailPreview, sanitizeHeaderValue } from "../src/mailbox/preview.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(decodeMailPreview("Copyright &copy; 2026 &mdash; it&rsquo;s here&hellip;"), "Copyright \u00a9 2026 \u2014 it\u2019s here\u2026")
+    assert.strictEqual(sanitizeHeaderValue("Subject\u2028Injected"), null)
+    assert.strictEqual(sanitizeHeaderValue("Subject\u2029Injected"), null)
+    assert.strictEqual(sanitizeHeaderValue("Plain subject"), "Plain subject")
+  })
+})

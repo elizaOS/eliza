@@ -36,6 +36,42 @@ const NAMED_ENTITIES: Readonly<Record<string, string>> = {
   "&quot;": '"',
   "&apos;": "'",
   "&nbsp;": "\u00a0",
+  "&copy;": "\u00a9",
+  "&reg;": "\u00ae",
+  "&trade;": "\u2122",
+  "&hellip;": "\u2026",
+  "&mdash;": "\u2014",
+  "&ndash;": "\u2013",
+  "&lsquo;": "\u2018",
+  "&rsquo;": "\u2019",
+  "&ldquo;": "\u201c",
+  "&rdquo;": "\u201d",
+  "&bull;": "\u2022",
+  "&middot;": "\u00b7",
+  "&deg;": "\u00b0",
+  "&plusmn;": "\u00b1",
+  "&times;": "\u00d7",
+  "&divide;": "\u00f7",
+  "&euro;": "\u20ac",
+  "&pound;": "\u00a3",
+  "&yen;": "\u00a5",
+  "&cent;": "\u00a2",
+  "&sect;": "\u00a7",
+  "&para;": "\u00b6",
+  "&laquo;": "\u00ab",
+  "&raquo;": "\u00bb",
+  "&iexcl;": "\u00a1",
+  "&iquest;": "\u00bf",
+  "&szlig;": "\u00df",
+  "&agrave;": "\u00e0",
+  "&aacute;": "\u00e1",
+  "&eacute;": "\u00e9",
+  "&egrave;": "\u00e8",
+  "&ccedil;": "\u00e7",
+  "&ntilde;": "\u00f1",
+  "&ouml;": "\u00f6",
+  "&uuml;": "\u00fc",
+  "&auml;": "\u00e4",
 }
 
 function decodeHtmlEntity(reference: string): string {
@@ -74,7 +110,7 @@ export function stripHtmlToPlainText(input: string): string {
 }
 
 export function sanitizeHeaderValue(value: string): string | null {
-  if (value.includes("\r") || value.includes("\n") || value.includes("\0")) return null
+  if (/[\r\n\0\u2028\u2029]/.test(value)) return null
   return replaceAsciiControlChars(value).replace(/\s+/g, " ").trim()
 }
 
