@@ -240,6 +240,7 @@ function stopped<S extends RecordingStream, C extends RecordingChunk>(core: Core
 
 function received<S extends RecordingStream, C extends RecordingChunk>(core: Core<S, C>, s: Recording<S, C>, chunk: C): void {
   if (core.current !== s || s.ended) return
+  if (!Number.isSafeInteger(chunk.size) || chunk.size < 0) return
   s.bytes += chunk.size
   s.chunks.push(chunk)
   if (s.bytes > core.options.maximumBytes) finish(core)

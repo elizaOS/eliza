@@ -1,0 +1,23 @@
+// spec/agent/voice/clientAudio.md, "Story: Dictate into my draft without losing my own words"
+import { assert, it } from "@effect/vitest"
+import { RecordedTranscriptionController } from "../src/voice/recorded-transcription.vibe"
+
+it.effect("a negative chunk does not shrink the recording byte count (spec/agent/voice/clientAudio.md, 'Story: Dictate into my draft without losing my own words')", () =>
+  effect {
+    const transcripts: Array<[string, boolean]> = []
+    const encoded: string[] = []
+    const errors: string[] = []
+    let events: { data: (chunk: never) => void; stopped: () => void; failed: () => void } | undefined
+    let state = "inactive"
+    const options = { authorize: async () => {}, acquire: async () => ({ getTracks: () => [{ stop: () => {} }] }), recorder: (_stream: never, given: never) => { events = given; return { state: () => state, mimeType: () => "audio/webm", start: () => { state = "recording" }, stop: () => { state = "inactive"; events?.stopped() } } }, encode: async (chunks: Array<{ label: string }>) => { const label = chunks.map((chunk) => chunk.label).join("+"); encoded.push(label); return label }, transcribe: async () => ({ text: "  hello  " }), preview: async () => () => {}, changed: ({ error }: { error: unknown }) => { if (error !== null) errors.push(typeof error === "object" && error !== null && "code" in error ? String(error.code) : "other") }, maximumBytes: 10, maximumMs: 60000, timesliceMs: 250 }
+    const controller = try RecordedTranscriptionController.open(options as never)
+    try promise(() => controller.start((text: string, final: boolean) => { transcripts.push([text, final]) }, () => () => {}))
+    const settle = async () => { for (let i = 0; i < 50 && controller.pending; i++) await new Promise((resolve) => setTimeout(resolve, 1)) }
+    events?.data({ size: 8, type: "audio/webm", label: "a" } as never)
+    events?.data({ size: -100, type: "audio/webm", label: "bad" } as never)
+    events?.data({ size: 8, type: "audio/webm", label: "b" } as never)
+    try promise(settle)
+    assert.deepStrictEqual(encoded, [])
+    assert.deepStrictEqual(errors, ["too-large"])
+    assert.deepStrictEqual(transcripts, [])
+  })
