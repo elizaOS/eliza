@@ -28,7 +28,8 @@ function normalizedLookup(value: string): string {
 }
 
 export function sameTitle(title: string, value: string): boolean {
-  return normalizedLookup(title) === normalizedLookup(value)
+  const named = normalizedLookup(title)
+  return named !== "" && named === normalizedLookup(value)
 }
 
 export function titleAppearsAsNamedPhrase(text: string, title: string): boolean {
