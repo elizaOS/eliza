@@ -109,7 +109,7 @@ module node {
       }
       const { text: inline, inReplyTo, actions, systemNotice } = reply.content
       const stored = typeof inline === "string" || messageTextSourceDescriptor(reply.content) !== null
-      if (!stored || systemNotice !== undefined || (!inReplyTo && !actions?.includes("REPLY"))) {
+      if (!stored || systemNotice !== undefined || !((typeof inReplyTo === "string" && inReplyTo.trim() !== "") || actions?.includes("REPLY"))) {
         return error(404, "unknown_message")
       }
       const text = await storedText(tx, reply)

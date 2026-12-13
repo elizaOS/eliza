@@ -1,0 +1,12 @@
+// spec/agent/conversation/turns.md, "A heard report only moves the heard boundary of an agent reply back, and never changes the reply"
+import { assert, it } from "@effect/vitest"
+import { recordHeard } from "../src/conversation/heard.vibe"
+
+it.effect("a blank inReplyTo does not make a message an agent reply (spec/agent/conversation/turns.md, 'A heard report only moves the heard boundary of an agent reply back, and never changes the reply')", () =>
+  effect {
+    const id = "6f1c1f3e-1d2b-4c55-9a0e-2f7f0c9d1a11"
+    const runtimeOf = (inReplyTo: string) => ({ agentId: "agent", adapter: { transaction: async (work: (tx: unknown) => Promise<unknown>) => work({ getMemoriesByIds: async () => [{ roomId: "room", entityId: "agent", content: { text: "Hello there", inReplyTo } }], updateMemories: async () => {} }) } }) as never
+    const blank = try promise(() => recordHeard(runtimeOf("   "), "room" as never, id, { heardText: "Hello" }))
+    const named = try promise(() => recordHeard(runtimeOf("user-1"), "room" as never, id, { heardText: "Hello" }))
+    assert.deepStrictEqual([blank.status, named.status], [404, 200])
+  })
