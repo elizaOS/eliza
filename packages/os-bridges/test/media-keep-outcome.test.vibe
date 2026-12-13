@@ -1,0 +1,9 @@
+// spec/os/android/media/catalog.md, "Story: Page my photos without repeats"
+import { assert, it } from "@effect/vitest"
+import { KeepOutcome } from "../src/bridges/media.schema.vibe"
+
+it.effect("a saved capture naming no item is refused (spec/os/android/media/catalog.md, 'Story: Page my photos without repeats')", () =>
+  effect {
+    const decode = (value: unknown) => Schema.decodeUnknownOption(KeepOutcome)(value)._tag
+    assert.deepStrictEqual([decode({ status: "saved", id: "m1" }), decode({ status: "saved" }), decode({ status: "failed", message: " " }), decode({ status: "failed", message: "No room" })], ["Some", "None", "None", "Some"])
+  })
