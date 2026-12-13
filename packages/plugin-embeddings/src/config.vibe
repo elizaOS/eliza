@@ -35,7 +35,7 @@ export effect function readPositiveIntegerSetting(
 ): number!EmbeddingProviderFailed {
   const value = getSetting(runtime, key)
   const trimmed = value?.trim()
-  if (trimmed === undefined || trimmed === "") {
+  if (trimmed === undefined || !/[\p{L}\p{N}]/u.test(trimmed)) {
     return defaultValue
   }
   if (!DECIMAL_INTEGER_PATTERN.test(trimmed)) {
@@ -133,7 +133,7 @@ export function getEmbeddingFallbackModel(runtime: IAgentRuntime): string {
 
 export function hasExplicitDimensions(runtime: IAgentRuntime): boolean {
   const value = getSetting(runtime, "EMBEDDING_DIMENSIONS")
-  return typeof value === "string" && value.trim().length > 0
+  return typeof value === "string" && /[\p{L}\p{N}]/u.test(value)
 }
 
 export effect function resolveEmbeddingDimension(runtime: IAgentRuntime): VectorDimension!EmbeddingProviderFailed {
