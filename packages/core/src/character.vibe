@@ -231,9 +231,47 @@ function appendNormalizedDocuments(
 }
 
 function normalizeOptionalList<T>(value: unknown): T[] {
-  if (value === undefined) return []
   if (safeArrayLength(value) !== null) return collectDenseOwnArray<T>(value)
-  return value as T[]
+  return []
+}
+
+function cloneOwnRecord(
+  value: unknown,
+  strict: boolean,
+  field: string,
+):
+  | { readonly ok: true; readonly value: Record<string, unknown> | undefined }
+  | { readonly ok: false; readonly message: string } {
+  if (value === undefined) return { ok: true, value: undefined }
+  const record = safeRecord(value)
+  if (!record) {
+    return strict
+      ? { ok: false, message: `${field}: Expected object` }
+      : { ok: true, value: undefined }
+  }
+  let keys: string[]
+  try {
+    keys = Object.keys(record)
+  } catch {
+    return strict
+      ? { ok: false, message: `${field}: Property read failed` }
+      : { ok: true, value: undefined }
+  }
+  const copy: Record<string, unknown> = {}
+  for (let index = 0; index < keys.length; index++) {
+    const key = keys[index]
+    let entryValue: unknown
+    try {
+      entryValue = record[key]
+    } catch {
+      if (strict) {
+        return { ok: false, message: `${field}: Property read failed` }
+      }
+      continue
+    }
+    defineOwnValue(copy, key, entryValue)
+  }
+  return { ok: true, value: copy }
 }
 
 function emptyNormalizedCharacterInput(): NormalizedCharacterInput {
@@ -312,6 +350,14 @@ function normalizeCharacterRecord(
   const documentsRaw = documentsProp.ok ? documentsProp.value : undefined
   const knowledgeRaw = knowledgeProp.ok ? knowledgeProp.value : undefined
   const messageExamplesRaw = messageExamplesProp.ok ? messageExamplesProp.value : undefined
+  const postExamplesRaw = postExamplesProp.ok ? postExamplesProp.value : undefined
+  const topicsRaw = topicsProp.ok ? topicsProp.value : undefined
+  const adjectivesRaw = adjectivesProp.ok ? adjectivesProp.value : undefined
+  const pluginsRaw = pluginsProp.ok ? pluginsProp.value : undefined
+  const templatesRaw = templatesProp.ok ? templatesProp.value : undefined
+  const settingsRaw = settingsProp.ok ? settingsProp.value : undefined
+  const secretsRaw = secretsProp.ok ? secretsProp.value : undefined
+  const styleRaw = styleProp.ok ? styleProp.value : undefined
 
   if (strict) {
     if (documentsRaw !== undefined && safeArrayLength(documentsRaw) === null) {
@@ -323,7 +369,28 @@ function normalizeCharacterRecord(
     if (messageExamplesRaw !== undefined && safeArrayLength(messageExamplesRaw) === null) {
       return { ok: false, message: "messageExamples: Expected array" }
     }
+    if (postExamplesRaw !== undefined && safeArrayLength(postExamplesRaw) === null) {
+      return { ok: false, message: "postExamples: Expected array" }
+    }
+    if (topicsRaw !== undefined && safeArrayLength(topicsRaw) === null) {
+      return { ok: false, message: "topics: Expected array" }
+    }
+    if (adjectivesRaw !== undefined && safeArrayLength(adjectivesRaw) === null) {
+      return { ok: false, message: "adjectives: Expected array" }
+    }
+    if (pluginsRaw !== undefined && safeArrayLength(pluginsRaw) === null) {
+      return { ok: false, message: "plugins: Expected array" }
+    }
   }
+
+  const templatesClone = cloneOwnRecord(templatesRaw, strict, "templates")
+  if (!templatesClone.ok) return templatesClone
+  const settingsClone = cloneOwnRecord(settingsRaw, strict, "settings")
+  if (!settingsClone.ok) return settingsClone
+  const secretsClone = cloneOwnRecord(secretsRaw, strict, "secrets")
+  if (!secretsClone.ok) return secretsClone
+  const styleClone = cloneOwnRecord(styleRaw, strict, "style")
+  if (!styleClone.ok) return styleClone
 
   const bioValue = bioProp.ok ? bioProp.value : undefined
   const normalizedBio = bioValue === undefined
@@ -343,19 +410,17 @@ function normalizeCharacterRecord(
       name: nameProp.ok ? (nameProp.value as string | undefined) : undefined,
       username: usernameProp.ok ? (usernameProp.value as string | undefined) : undefined,
       system: systemProp.ok ? (systemProp.value as string | undefined) : undefined,
-      templates: (templatesProp.ok ? templatesProp.value : undefined) as Record<string, TemplateType> ?? {},
+      templates: (templatesClone.value as Record<string, TemplateType> | undefined) ?? {},
       bio: normalizedBio,
       messageExamples: normalizeMessageExamples(messageExamplesRaw),
-      postExamples: normalizeOptionalList<string>(postExamplesProp.ok ? postExamplesProp.value : undefined),
-      topics: normalizeOptionalList<string>(topicsProp.ok ? topicsProp.value : undefined),
-      adjectives: normalizeOptionalList<string>(adjectivesProp.ok ? adjectivesProp.value : undefined),
+      postExamples: normalizeOptionalList<string>(postExamplesRaw),
+      topics: normalizeOptionalList<string>(topicsRaw),
+      adjectives: normalizeOptionalList<string>(adjectivesRaw),
       documents: normalizedDocuments,
-      plugins: normalizeOptionalList<string>(pluginsProp.ok ? pluginsProp.value : undefined),
-      settings: (settingsProp.ok ? settingsProp.value : undefined) as CharacterSettings ?? {},
-      secrets: (secretsProp.ok ? secretsProp.value : undefined) as Record<string, string> ?? {},
-      style: styleProp.ok
-        ? (styleProp.value as { all?: string[]; chat?: string[]; post?: string[] } | undefined)
-        : undefined,
+      plugins: normalizeOptionalList<string>(pluginsRaw),
+      settings: (settingsClone.value as CharacterSettings | undefined) ?? {},
+      secrets: (secretsClone.value as Record<string, string> | undefined) ?? {},
+      style: styleClone.value as { all?: string[]; chat?: string[]; post?: string[] } | undefined,
       advancedPlanning: advancedPlanningProp.ok
         ? (advancedPlanningProp.value as boolean | undefined)
         : undefined,

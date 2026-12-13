@@ -284,4 +284,112 @@ describe("character input hardening", () => {
     const mergedNull = mergeCharacterDefaults(null as unknown as CharacterInput)
     assert.strictEqual(mergedNull.name, "Unnamed Character")
   })
+
+  it("coerces non-array optional string lists to empty arrays in lenient normalization while rejecting them in parseCharacterOrThrow", () => {
+    const coerced = normalizeCharacterInput({
+      name: "Eliza",
+      plugins: "evil" as unknown as string[],
+      topics: "secret" as unknown as string[],
+      postExamples: { bad: true } as unknown as string[],
+      adjectives: 42 as unknown as string[],
+    })
+    assert.deepStrictEqual(coerced.plugins, [])
+    assert.deepStrictEqual(coerced.topics, [])
+    assert.deepStrictEqual(coerced.postExamples, [])
+    assert.deepStrictEqual(coerced.adjectives, [])
+
+    const merged = mergeCharacterDefaults({
+      plugins: "evil" as unknown as string[],
+      topics: "secret" as unknown as string[],
+      postExamples: "post" as unknown as string[],
+      adjectives: "bold" as unknown as string[],
+    })
+    assert.deepStrictEqual(merged.plugins, [])
+    assert.deepStrictEqual(merged.topics, [])
+    assert.deepStrictEqual(merged.postExamples, [])
+    assert.deepStrictEqual(merged.adjectives, [])
+
+    for (const field of ["plugins", "topics", "postExamples", "adjectives"] as const) {
+      expectThrowsError(
+        () => parseCharacterOrThrow({
+          name: "Eliza",
+          [field]: "evil" as unknown as string[],
+        }),
+        /Character validation failed/u,
+      )
+    }
+  })
+
+  it("detaches nested record fields against revoked proxies, throwing getters, and caller aliasing", () => {
+    const revoked = makeRevokedProxy({ model: "gpt" })
+    const throwingSettings = {
+      okKey: "kept",
+      get boom() {
+        return Object.keys(revoked)
+      },
+    }
+    const throwingSecrets = {
+      API_KEY: "safe",
+      get bad() {
+        return Object.keys(revoked)
+      },
+    }
+
+    const fromRevoked = normalizeCharacterInput({
+      name: "Eliza",
+      settings: revoked as unknown as CharacterInput["settings"],
+      secrets: revoked as unknown as CharacterInput["secrets"],
+      templates: revoked as unknown as CharacterInput["templates"],
+      style: revoked as unknown as CharacterInput["style"],
+    })
+    assert.deepStrictEqual(fromRevoked.settings, {})
+    assert.deepStrictEqual(fromRevoked.secrets, {})
+    assert.deepStrictEqual(fromRevoked.templates, {})
+    assert.strictEqual(fromRevoked.style, undefined)
+    assert.strictEqual(typeof JSON.stringify(fromRevoked), "string")
+
+    const fromThrowing = mergeCharacterDefaults({
+      name: "Eliza",
+      settings: throwingSettings as unknown as CharacterInput["settings"],
+      secrets: throwingSecrets as unknown as CharacterInput["secrets"],
+    })
+    assert.deepStrictEqual(fromThrowing.settings, { okKey: "kept" })
+    assert.deepStrictEqual(fromThrowing.secrets, { API_KEY: "safe" })
+    assert.strictEqual(typeof JSON.stringify(fromThrowing), "string")
+
+    expectThrowsError(
+      () => parseCharacterOrThrow({
+        name: "Eliza",
+        settings: revoked as unknown as CharacterInput["settings"],
+      }),
+      /Character validation failed/u,
+    )
+    expectThrowsError(
+      () => parseCharacterOrThrow({
+        name: "Eliza",
+        secrets: throwingSecrets as unknown as CharacterInput["secrets"],
+      }),
+      /Character validation failed/u,
+    )
+
+    const inputSettings: Record<string, unknown> = { shouldRespondModel: "small" }
+    const inputSecrets: Record<string, string> = { TOKEN: "initial" }
+    const inputTemplates: Record<string, string> = { greeting: "hello" }
+    const inputStyle = { all: ["concise"] }
+    const created = createCharacter({
+      name: "Eliza",
+      settings: inputSettings as CharacterInput["settings"],
+      secrets: inputSecrets,
+      templates: inputTemplates,
+      style: inputStyle,
+    })
+    inputSettings.shouldRespondModel = "mutated"
+    inputSecrets.TOKEN = "mutated"
+    inputTemplates.greeting = "mutated"
+    inputStyle.all = ["mutated"]
+    assert.strictEqual(created.settings?.shouldRespondModel, "small")
+    assert.strictEqual(created.secrets?.TOKEN, "initial")
+    assert.strictEqual(created.templates?.greeting, "hello")
+    assert.deepStrictEqual(created.style?.all, ["concise"])
+  })
 })
