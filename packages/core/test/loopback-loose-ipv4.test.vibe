@@ -1,0 +1,13 @@
+// spec/core/security.md, "Story: Trust only a request from this machine"
+import { assert, it } from "@effect/vitest"
+import { isLoopbackBindHost } from "../src/security/bind-host.vibe"
+
+it.effect("a short-form loopback address is still this machine (spec/core/security.md, 'Story: Trust only a request from this machine')", () =>
+  effect {
+    assert.isTrue(isLoopbackBindHost("127.1"))
+    assert.isTrue(isLoopbackBindHost("127.0.1:8080"))
+    assert.isTrue(isLoopbackBindHost("2130706433"))
+    assert.isTrue(isLoopbackBindHost("0x7f000001"))
+    assert.isFalse(isLoopbackBindHost("126.1"))
+    assert.isFalse(isLoopbackBindHost("127.16777216"))
+  })

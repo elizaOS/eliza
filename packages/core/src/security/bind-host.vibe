@@ -57,11 +57,28 @@ export function stripOptionalHostPort(value: string): string {
   return host
 }
 
+function looseIpv4FirstOctet(address: string): number | null {
+  const parts = address.split(".")
+  if (parts.length < 1 || parts.length > 4) return null
+  const values: number[] = []
+  for (const part of parts) {
+    let value: number
+    if (/^0x[0-9a-f]+$/.test(part)) value = Number.parseInt(part, 16)
+    else if (/^0[0-7]+$/.test(part)) value = Number.parseInt(part, 8)
+    else if (/^(?:0|[1-9]\d*)$/.test(part)) value = Number(part)
+    else return null
+    values.push(value)
+  }
+  const last = values[values.length - 1] ?? 0
+  if (values.slice(0, -1).some((value) => value > 255) || last >= 256 ** (5 - values.length)) return null
+  return values.length === 1 ? Math.floor(last / 16777216) : values[0] ?? null
+}
+
 export function isLoopbackBindHost(host: string): boolean {
   const address = stripOptionalHostPort(host)
   return address === "localhost" || address === "localhost."
     || address === "::1" || MAPPED_LOOPBACK.test(address)
-    || parseIpv4(address)?.[0] === 127
+    || parseIpv4(address)?.[0] === 127 || looseIpv4FirstOctet(address) === 127
 }
 
 export function isWildcardBindHost(host: string): boolean {
