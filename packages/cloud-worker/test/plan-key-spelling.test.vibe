@@ -1,0 +1,10 @@
+// spec/cloud/billing/plans.md, "Story: Offer the paid plans as the provider sells them"
+import { assert, it } from "@effect/vitest"
+import { parsePlanKey } from "../src/billing/plans.vibe"
+
+it("a plan key written in camel case or with a hyphen is read (spec/cloud/billing/plans.md, 'Story: Offer the paid plans as the provider sells them')", () => {
+    assert.strictEqual(parsePlanKey("PlusMonthly"), "PlusMonthly")
+    assert.strictEqual(parsePlanKey(" plus-monthly "), "PlusMonthly")
+    assert.strictEqual(parsePlanKey("PRO_MONTHLY"), "ProMonthly")
+    assert.strictEqual(parsePlanKey("team_monthly"), undefined)
+})

@@ -17,7 +17,10 @@ export function wirePlanKey(key: PlanKey): WirePlanKey {
 }
 
 export function parsePlanKey(input: unknown): PlanKey | undefined {
-  switch (input) {
+  const normalized = typeof input === "string"
+    ? input.trim().replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase().replace(/[-\s]+/g, "_")
+    : input
+  switch (normalized) {
     case "free": return "Free"
     case "plus_monthly": return "PlusMonthly"
     case "pro_monthly": return "ProMonthly"
