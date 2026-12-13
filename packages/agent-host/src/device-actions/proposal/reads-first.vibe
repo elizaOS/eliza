@@ -46,9 +46,23 @@ export function phoneReadOutOfScope(request: string): boolean {
 export function latestSenderOnly(request: string): boolean {
   const words = request.trim().replace(/\s+/gu, " ").replace(politeLead, "").replace(/^tell me /iu, "")
     .replace(/[.!?]+$/u, "").replace(/,? please$/iu, "")
-  return /^who (?:(?:texted|messaged) me (?:last|most recently|just now)|(?:last|just) (?:texted|messaged) me)$/iu.test(words) ||
+    .replace(/(?:[,?.! ]+)(?:(?:just|only) )?(?:the )?last (?:4|four)(?: digits)?(?: only)?$/iu, "")
+  return /^(?:(?:look up|check|show|show me|find|get|identify) )?(?:the )?sender of (?:my|the) (?:newest|latest|last|most recent) (?:incoming )?(?:sms|text(?: message)?|message)$/iu.test(words) ||
+    /^who (?:(?:texted|messaged) me (?:last|most recently|just now)|(?:last|just) (?:texted|messaged) me)$/iu.test(words) ||
     /^who sent (?:me )?(?:(?:my|the) )?(?:latest|last|newest|most recent) (?:incoming )?(?:text(?: message)?|sms|message)$/iu.test(words) ||
     /^who (?:is|was) (?:my|the) (?:latest|last|newest|most recent) (?:incoming )?(?:text(?: message)?|sms|message) from$/iu.test(words)
+}
+
+const deniedRead = /\b(?:do not|don['’]t|never)\s+(?:access|share|check|look (?:at|up)|open|list|read|fetch|summari[sz]e)\s+(?:(?:my|the|any|recent|phone|unread|last|latest|incoming|new)\s+)*(?:texts?|messages?|sms|calls?|call log|inbox)\b/iu
+const priorQuestion = /^(?:(?:what|when|why|how)\s+)?(?:did|have|had)\s+(?:i|we)\s+(?:just\s+)?(?:ask|asked|tell|told|say|said|request|requested)\b.*\b(?:texts?|messages?|sms|calls?|inbox)\b/iu
+
+export function excludesPhoneRead(request: string): boolean {
+  return deniedRead.test(request) || priorQuestion.test(request.trim().replace(politeLead, ""))
+}
+
+export function phoneRecordRead(type: string): boolean {
+  return type === "messages_read_recent" || type === "messages_read_selected" ||
+    type === "sms_latest_sender" || type === "calls_read_recent"
 }
 
 const sendStatus = /(?:^(?:(?:hey|ok(?:ay)?|so|and|also|alpha|now)[\s,]+)*(?:did|was|were|has|have|is|are)\b|\b(?:whether|if)\b).*\b(?:sent|send|deliver(?:ed|y)?|went\s+through|go(?:ne)?\s+through)\b/i
@@ -70,6 +84,7 @@ function operationType(params: Record<string, unknown>): string {
 
 export function readsFirst(turn: DeviceTurn, tool: string): readonly ReadFirst[] {
   const request = turn.ownerText.trim()
+  if (excludesPhoneRead(request)) return []
   const offered = offeredForms(turn.runtime, turn).filter((form) => availableNow(form, turn)).flatMap(({ types }) => types)
   if (latestSenderOnly(request)) {
     const available = offered.includes("sms_latest_sender")
@@ -78,7 +93,8 @@ export function readsFirst(turn: DeviceTurn, tool: string): readonly ReadFirst[]
         ? "The owner asked only who sent the latest text. Request sms_latest_sender with last-four disclosure. Never read messages or infer the sender from history."
         : "The phone does not offer a latest-sender read. Explain that limitation without looking up message history.",
       notRead: "I couldn't check the latest sender.",
-      reads: (params) => operationType(params) === "sms_latest_sender",
+      // A requested text read is narrowed during grounding. Refused reads still count as attempts.
+      reads: (params) => phoneRecordRead(operationType(params)) && operationType(params) !== "calls_read_recent",
     }]
   }
   return records.filter((record) => offered.includes(record.operation) && asksAbout(request, record)).map(({ operation, what }) => ({

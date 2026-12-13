@@ -76,6 +76,52 @@ module node {
     }
   }
 
+  /** @throws {never} */
+  export async function narrowTextRequests(runtime: AgentRuntime, socket: string, token: string, cloud: CloudFake) {
+    configurePlannerProfile(runtime, { coreTools: [proposeTool], directDeviceOps: ["calls_read_recent", "messages_read_recent"] })
+    const client = deviceClient(socket, token, runtime.agentId, capabilities.join(","))
+    await client.call("POST", "/api/client-devices/register", { capabilities, workflowProtocol: 1 })
+    const history = { type: "messages_read_recent", window: "all" }
+    const calls = { type: "calls_read_recent" }
+    const withoutSender = capabilities.filter((name) => !name.startsWith("sms.latest-sender.")).join(",")
+    const exercise = async (text: string, operation: unknown, caps?: string) => {
+      const { conversation } = (await client.host("POST", "/api/conversations", {})).json as { conversation: { id: string } }
+      const previous = new Set((await proposals(client)).map(({ id }) => id))
+      const before = cloud.calls.length
+      const answer = reply("No phone read.")
+      cloud.script(...(operation === undefined ? [answer] : [toolCalls("", propose(operation)), answer]))
+      const turn = (await client.call("POST", "/api/conversations/" + conversation.id + "/messages", { text, metadata: direct }, caps)).json as Turn
+      const fresh = (await proposals(client)).filter(({ id }) => !previous.has(id))
+      const plans = cloud.calls.slice(before).filter(({ path }) => path.endsWith("/chat/completions")).length
+      const entry = fresh[0]
+      return {
+        plans, proposals: fresh.length, review: entry?.state === "pending" && entry.execution === undefined &&
+          entry.payload.requestMessageId === undefined && entry.readReplyOrigin?.inReplyTo === turn.userMessageId &&
+          entry.readReplyOrigin?.conversationId === conversation.id, operation: entry?.payload.operation,
+      }
+    }
+    const denied = "Please do not read my messages."
+    const meta = "What did I ask you about my texts earlier?"
+    const rejected = [
+      await exercise(denied, undefined), await exercise(meta, undefined),
+      await exercise(denied, history), await exercise(meta, history),
+      await exercise("Who texted me last?", calls),
+    ]
+    const prior = await exercise("Read all my messages, ask first.", { ...history, reviewRequested: true })
+    const missing = await exercise("Who texted me last?", history, withoutSender)
+    const limited = []
+    for (const words of ["Who texted me last?", "Who texted me last? Just the last four.", "Look up the sender of my newest text."]) {
+      const result = await exercise(words, history)
+      limited.push(result)
+      const pending = (await proposals(client)).find((entry) => entry.state === "pending" && sameOperation({ type: "sms_latest_sender" })(entry))
+      if (pending) await client.call("POST", "/api/client-devices/proposals/" + pending.id + "/decision", { digest: pending.digest, decision: "decline" })
+    }
+    return {
+      noForcedLookups: rejected.slice(0, 2).every(({ plans }) => plans === 1),
+      refused: rejected.map(({ proposals }) => proposals), prior: prior.proposals, missing: missing.proposals, limited,
+    }
+  }
+
   const reportOf = /The step's own report: (".*")$/mu
   const retold = "I didn't set that up, so nothing was called, sent or saved. Tell me who or what to use instead."
 
@@ -465,7 +511,7 @@ module node {
   }
 }
 
-import { pendingCallRead, proposeTool, roleGuidanceFromChat, smsReceiptFromChat, telephonyFromChat } from node
+import { narrowTextRequests, pendingCallRead, proposeTool, roleGuidanceFromChat, smsReceiptFromChat, telephonyFromChat } from node
 
 const review = "Review this request on your phone before it can run."
 const numberNotWritten = "I didn't set that up, because that number isn't one you wrote in your message. Nothing was called or sent. Tell me the number to use."
@@ -475,6 +521,14 @@ const nameNotWritten = "I didn't set that up, because that name isn't one you wr
 const senderGone = "No current SMS sender for this reply. Ask who texted you or choose a recipient."
 const threadDeleteRefused = "I can't delete a conversation from here, so nothing was opened or deleted. I can open it in Messages, where you can delete it."
 const emergencyKeypad = "Opening the keypad. Dial your local emergency number (911 in the US and Canada, 112 in most of Europe) and tap Call."
+
+it.live(`Only a reviewed sender ending is offered and negative requests never read phone history (spec/agent/deviceActions/telephony.md, "A latest-sender read names the whole address only when the owner asked for the whole number, on a phone that names it")`, effect () => {
+  const observed = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", proposeTool] }, "scoped text requests", narrowTextRequests)
+  const one = { plans: 1, proposals: 1, review: true, operation: { type: "sms_latest_sender" } }
+  try Effect.try(() => assert.deepStrictEqual(observed, {
+    noForcedLookups: true, refused: [0, 0, 0, 0, 0], prior: 1, missing: 0, limited: [one, one, one],
+  }))
+}, 120_000)
 
 it.live(`A direct recent-call read hands off after one plan and waits for its own phone receipt (spec/agent/deviceActions/telephony.md, "A read of the phone's recent calls runs as asked unless the owner asked to review it")`, effect () => {
   const result = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", proposeTool] }, "pending call read", pendingCallRead)

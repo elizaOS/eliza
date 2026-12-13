@@ -14,7 +14,7 @@ module node {
   import type { DeviceProposalFamily, DeviceTurn, NegotiatedDevice, ProposalForm, ProposalText } from "./family.vibe"
   import { carriesMessage, offerProposal, proposalId } from "./offer.vibe"
   import { outcomesGuidance, proposalEffectReceipts, textSendCheck } from "./receipts.vibe"
-  import { readsFirst } from "./reads-first.vibe"
+  import { excludesPhoneRead, latestSenderOnly, phoneRecordRead, readsFirst } from "./reads-first.vibe"
   import { pressOwed } from "./families/screen.vibe"
   import { availableNow, familyOf, messageNote, negotiatedPart, offeredForms, registeredFamilies } from "./registry.vibe"
   import { deviceTurnFor } from "./turn.vibe"
@@ -238,10 +238,13 @@ module node {
         const askBeforeActing = Object.getOwnPropertyDescriptor(message.content.metadata ?? {}, "askBeforeActing")?.value === true
         const told = family?.proposedText(operation, { direct, timeZone, ownerText, ...(askBeforeActing ? { askBeforeActing } : {}) })
         // The phone supplies the answer after this handoff. A second model turn here can block the read itself.
-        const pendingCallRead = handoff && !replayed && earlier.length === 0 && operation.type === "calls_read_recent"
-          && turn.completesReads && showsReadReplyOrigin(state) && state.origin.inReplyTo === message.id
-          && state.origin.conversationId === turn.conversationId && state.origin.requestId === turn.requestId
+        const thisRead = !replayed && earlier.length === 0 && turn.completesReads && showsReadReplyOrigin(state)
+          && state.origin.inReplyTo === message.id && state.origin.conversationId === turn.conversationId
+          && state.origin.requestId === turn.requestId
+        const pendingCallRead = thisRead && handoff && operation.type === "calls_read_recent"
           && plannerProfileOf(turn.runtime).directDeviceOps?.includes(operation.type) === true
+        const pendingSenderReview = thisRead && !handoff && record.terms.reviewed === true && operation.type === "sms_latest_sender"
+          && !("includeAddress" in operation) && latestSenderOnly(ownerText)
         return {
           success: true, effectReceipts,
           ...(handoff ? {
@@ -252,6 +255,7 @@ module node {
           } : {
             text: told?.forModel ?? "Durable device proposal state: pending. This tool performed no device operation; the owner reviews it on the phone. Do not report it as done.",
             userFacingText: told?.forOwner ?? reviewText, verifiedUserFacing: true,
+            ...(pendingSenderReview ? { turnComplete: true } : {}),
           }),
           data: {
             proposalId, state: "pending", executed: false,
@@ -270,10 +274,18 @@ module node {
     const proposed = readOperation(prepared)
     const family = proposed === undefined ? undefined : familyOf(runtime, proposed.operation.type)
     if (proposed === undefined || family === undefined) return coached(familyFor(runtime, prepared)?.unformed?.(prepared, turn) ?? notOffered)
+    const phoneRead = phoneRecordRead(proposed.operation.type)
+    if (phoneRead && excludesPhoneRead(turn.ownerText)) {
+      return refused({ code: "DEVICE_READ_NOT_REQUESTED", forModel: "No new phone read was requested. Do not try another read.", forOwner: "I didn't read anything new from your phone." })
+    }
     const withheld = withheldFor(runtime, turn, prepared).refusal
     if (withheld !== undefined) return withheld === notOffered ? coached(withheld) : refused(withheld)
     const grounded = await Effect.runPromise(family.ground(proposed, turn, input))
     const admitted = grounded.kind === "Grounded" && family.types.includes(grounded.operation.type) ? turn.admit(grounded.operation) : undefined
+    // Never fall back to an older broad request when the narrow read is unavailable.
+    if (phoneRead && latestSenderOnly(turn.ownerText) && admitted === undefined) {
+      return refused(grounded.kind === "Refused" ? grounded : unavailable)
+    }
     const reply = proposalReply(true, "FormAvailable", grounded.kind === "Grounded" ? "FamilyGrounded" : "FamilyRefused", admitted !== undefined)
     const sought = admitted?.operation ?? proposed.operation
     const grounding: ProposalGrounding | undefined = grounded.kind === "Grounded" ? grounded.grounding ?? "GroundedAsAsked" : undefined

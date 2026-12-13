@@ -485,6 +485,10 @@ limits any proposed text read to the reviewed last-four read. It does
 not share the conversation, body, history or whole number. If this read
 is unavailable, nothing broader can substitute for it. An explicit request
 for the whole number, the message contents, or a time window is distinct.
+A denial or a question about a previous request is not permission for a
+fresh read. An unrelated call-log lookup cannot substitute for the latest
+text sender. Only the current turn's own pending sender review may end
+planning immediately. The review cannot disclose anything before approval.
 
 ```quint
 type SenderScope = WholeSenderAsked | LastFourAsked | SenderScopeUnclear
