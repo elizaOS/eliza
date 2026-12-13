@@ -102,17 +102,18 @@ export function getBooleanSetting(
   return normalized === "true" || normalized === "1" || normalized === "yes"
 }
 
-// A setting of only blank-rendering characters (zero-width, Braille
-// blank, NEL, control or format controls) names no model or endpoint:
-// trim() alone lets it through, so it reads as unset like an empty
-// setting and the caller falls back to its default. Visible values,
-// including script shaping inside a name, are returned trimmed as before.
+// Blank-rendering characters (zero-width, Braille blank, NEL, control
+// or format controls) name no model or endpoint: trim() alone lets a
+// setting made only of them through, so it reads as unset like an empty
+// setting and the caller falls back to its default. The same characters
+// mixed into a visible value are stripped too, so a control embedded in
+// a model name or endpoint is never sent as part of it.
 const BLANK_RENDERING =
   /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
 
 function nonEmptySetting(runtime: IAgentRuntime, key: string): string | undefined {
-  const value = getSetting(runtime, key)?.trim()
-  return value && value.replace(BLANK_RENDERING, "").trim().length > 0 ? value : undefined
+  const value = getSetting(runtime, key)?.replace(BLANK_RENDERING, "")
+  return value && value.length > 0 ? value : undefined
 }
 
 export function getEmbeddingBaseURL(runtime: IAgentRuntime): string | undefined {
@@ -187,3 +188,4 @@ export function logResolvedConfig(runtime: IAgentRuntime): void {
     `[Embeddings] model=${model} dimensions=${dimensions} endpoint=${baseURL ?? "(unset)"} fallback=${fallbackBaseURL ?? "(unset)"}`,
   )
 }
+
