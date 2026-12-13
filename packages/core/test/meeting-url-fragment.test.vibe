@@ -6,4 +6,5 @@ it.effect("a Meet link with a fragment parses and a blank Zoom password is dropp
   effect {
     assert.strictEqual(parseMeetingUrlOrThrow("https://meet.google.com/abc-defg-hij#notes")?.nativeMeetingId, "abc-defg-hij")
     assert.strictEqual(parseMeetingUrlOrThrow("https://zoom.us/j/123456789?pwd=%20")?.meetingUrl, "https://app.zoom.us/wc/123456789/join")
+    assert.strictEqual(parseMeetingUrlOrThrow("https://zoom.us/j/123456789#notes")?.nativeMeetingId, "123456789")
   })
