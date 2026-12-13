@@ -73,10 +73,18 @@ export effect function markJournalEntryApplying(attemptId: string, client?: Acti
 }
 
 export effect function finishJournalEntry(
-  receipt: Receipt,
+  rawReceipt: Receipt,
   client?: ActionJournalClient,
   result?: Readonly<Record<string, unknown>>,
 ) {
+  const receipt: Receipt = {
+    ...rawReceipt,
+    summaryDigest: rawReceipt.summaryDigest.trim(),
+    resultDigest: rawReceipt.resultDigest.trim(),
+  }
+  if (receipt.summaryDigest === "" || receipt.resultDigest === "") {
+    throw new ActionJournalRefused({ reason: "Cannot finish with a receipt that names no digest." })
+  }
   const journal = try Machine
   const next = journal.send({ type: "finish", receipt }) catch effect (error) => {
     throw new ActionJournalRefused({
