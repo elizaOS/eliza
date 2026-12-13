@@ -45,8 +45,9 @@ export function openChoice(runtime: IAgentRuntime, message: Memory, choice: Plac
 }
 
 export function placeKey(value: string): string {
-  return value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/&/g, " and ").replace(/['’`]/g, "")
+  return value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/ß/gu, "ss").replace(/æ/gu, "ae").replace(/ø/gu, "o").replace(/ł/gu, "l").replace(/&/g, " and ").replace(/['’`]/g, "")
     .replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/^the\s+/u, "")
+    .replace(/\bave\b/gu, "avenue").replace(/\brd\b/gu, "road").replace(/\bblvd\b/gu, "boulevard").replace(/\bst\b/gu, "street")
 }
 
 function turnOf(question: OpenQuestion, message: Memory): ChoiceTurn {
