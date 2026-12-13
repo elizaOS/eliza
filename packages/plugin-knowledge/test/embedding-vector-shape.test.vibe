@@ -1,9 +1,14 @@
 // spec/knowledge/index.md, "Story: Track each document through ingestion, indexing, pinning, sharing, and removal"
 import { assert, it } from "@effect/vitest"
-import { KnowledgeService } from "../src/service.vibe"
+import { usableEmbedding } from "../src/service.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof KnowledgeService, "function")
+    assert.strictEqual(usableEmbedding([1, 2], undefined), true)
+    assert.strictEqual(usableEmbedding([1, Number.NaN], undefined), false)
+    assert.strictEqual(usableEmbedding([1, Number.POSITIVE_INFINITY], undefined), false)
+    assert.strictEqual(usableEmbedding([1, 2, 3], 2), false)
+    assert.strictEqual(usableEmbedding([], undefined), false)
+    assert.strictEqual(usableEmbedding(undefined, undefined), false)
   })
 })

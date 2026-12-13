@@ -160,6 +160,10 @@ function normalizeAudience(scope: DocumentScope, audience: readonly string[] | u
   return [...new Set((audience ?? []).map((member) => member.trim()).filter((member) => member !== ""))]
 }
 
+export function usableEmbedding(vector: readonly number[] | undefined, vectorLength: number | undefined): boolean {
+  return vector !== undefined && vector.length > 0 && vector.every((value) => Number.isFinite(value)) && (vectorLength === undefined || vector.length === vectorLength)
+}
+
 export class KnowledgeService extends Service {
   static override readonly serviceType = knowledgeDocumentService.instance.key
   static override readonly allowsMultiple = knowledgeDocumentService.instance.allowsMultiple
@@ -307,8 +311,8 @@ export class KnowledgeService extends Service {
       for (const chunk of rawChunks) {
         if (params.embed !== undefined) {
           const vector = tryPromise(() => params.embed!(chunk.text)) catch () => undefined
-          const usable = vector !== undefined && vector.length > 0 && vector.every((value) => Number.isFinite(value)) && (vectorLength === undefined || vector.length === vectorLength)
-          if (usable && vectorLength === undefined) vectorLength = vector.length
+          const usable = usableEmbedding(vector, vectorLength)
+          if (usable && vectorLength === undefined) vectorLength = vector?.length
           embeddedChunks.push(usable ? { ...chunk, embedding: vector } : chunk)
         } else {
           embeddedChunks.push(chunk)
