@@ -63,7 +63,7 @@ export function consumerContracts(core = import.meta.dirname) {
       required.set(name, { name, typeOnly: typeOnly && (required.get(name)?.typeOnly ?? true) });
     }
   }
-  const known: RuleRef[] = readSpecs(resolve(import.meta.dirname, "../..")).flatMap(({ file, rules }) =>
+  const known: RuleRef[] = readSpecs(resolve(core, "../..")).flatMap(({ file, rules }) =>
     rules.map(rule => ({ ownerSpec: file, ownerHeading: rule.key.slice(rule.story.length + 3) })));
   const owners = new Map(contracts.sources.map(entry => [entry.source, entry]));
   if (owners.size !== contracts.sources.length) problems.push("A declaring source has more than one source contract");
