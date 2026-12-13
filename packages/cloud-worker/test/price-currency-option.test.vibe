@@ -1,0 +1,9 @@
+// spec/cloud/billing/plans.md, "Story: Offer the paid plans as the provider sells them"
+import { assert, it } from "@effect/vitest"
+import { priceCurrencyProblem } from "../src/billing/plans.vibe"
+
+it("a USD option naming another amount is refused and the named price is offered (spec/cloud/billing/plans.md, 'Story: Offer the paid plans as the provider sells them')", () => {
+    assert.strictEqual(priceCurrencyProblem({ currency: "usd", unit_amount: 2000, currency_options: { usd: { unit_amount: 2000 } } }), undefined)
+    assert.isTrue(priceCurrencyProblem({ currency: "usd", unit_amount: 2000, currency_options: { usd: { unit_amount: 9999 } } }) !== undefined)
+    assert.isTrue(priceCurrencyProblem({ currency: "usd", unit_amount: 2000, currency_options: { eur: { unit_amount: 2000 } } }) !== undefined)
+})

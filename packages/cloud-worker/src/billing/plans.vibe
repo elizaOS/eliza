@@ -96,12 +96,26 @@ effect function providerRead<A>(path: string, schema: Schema.Codec<A>, plan: str
   }
 }
 
+export function priceCurrencyProblem(price: {
+  readonly currency: string
+  readonly unit_amount: number | null
+  readonly currency_options?: Readonly<Record<string, unknown>> | null
+}): string | undefined {
+  if (price.currency !== "usd") return "the price is not in USD"
+  for (const [currency, option] of Object.entries(price.currency_options ?? {})) {
+    if (currency !== "usd") return "the price names another currency"
+    const named = typeof option === "object" && option !== null ? (option as { readonly unit_amount?: unknown }).unit_amount : undefined
+    if (named !== undefined && named !== price.unit_amount) return "the USD currency option names another amount"
+  }
+  return undefined
+}
+
 effect function observePrice(wire: PaidPlanKey, binding: PlanBinding): ObservedPrice!(CatalogMismatch | SecretMissing)!(Deployment | HttpClient.HttpClient) {
   const price = try providerRead(`/v1/prices/${encodeURIComponent(binding.priceId)}`, ProviderPrice, wire)
   const product = try providerRead(`/v1/products/${encodeURIComponent(binding.productId)}`, ProviderProduct, wire)
   return {
     active: price.active,
-    currency: price.currency === "usd" && !Object.keys(price.currency_options ?? {}).some((currency) => currency !== "usd") ? "Usd" : "OtherCurrency",
+    currency: priceCurrencyProblem(price) === undefined ? "Usd" : "OtherCurrency",
     amountCents: price.unit_amount ?? -1,
     perUnit: price.billing_scheme === "per_unit" && price.transform_quantity === null,
     interval: price.type === "recurring" && price.recurring?.interval === "month" && price.recurring.interval_count === 1 ? "OneMonth" : "OtherInterval",
