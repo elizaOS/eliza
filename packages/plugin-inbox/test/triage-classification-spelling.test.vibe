@@ -3,7 +3,10 @@ import { assert, it } from "@effect/vitest"
 import { parseTriageResults } from "../src/inbox/triage-classifier.vibe"
 
 it.effect("regression", effect () => {
-  try Effect.try(() => {
-    assert.strictEqual(typeof parseTriageResults, "function")
-  })
+  const raw = JSON.stringify([
+    { classification: "needs-reply", urgency: "low", confidence: 0.5, reasoning: "r" },
+    { classification: "Needs Reply", urgency: "high", confidence: 0.9, reasoning: "r" },
+  ])
+  const results = try parseTriageResults(raw, 2)
+  assert.deepStrictEqual(results.map((one) => one.classification), ["needs_reply", "needs_reply"])
 })
