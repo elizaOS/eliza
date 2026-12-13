@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { PhotoGraphRefused, scanDeviceScreenshots } from "../src/index.vibe"
+
+it.effect("a scan reply counting impossible assets is refused, a nested count returns", effect () => {
+  let reply = { totalAssets: 2, scannedAssets: 5, newlyIndexed: 9.5, statusText: "done" }
+  const port = { scanScreenshots: async () => reply }
+  const refused = scanDeviceScreenshots(50, port as never, "PhotosAuthorized") catch (error) =>
+    error instanceof PhotoGraphRefused ? "refused" : "unexpected"
+  reply = { totalAssets: 10, scannedAssets: 5, newlyIndexed: 2, statusText: "done" }
+  const scanned = try scanDeviceScreenshots(50, port as never, "PhotosAuthorized")
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(scanned.newlyIndexed, 2)
+  })
+})

@@ -168,10 +168,16 @@ export effect function scanDeviceScreenshots(
         : "Screenshot scan limit must be a positive integer.",
     })
   }
-  return try nativeReply("ElizaPhotoGraph", "scanScreenshots", PhotoGraphScanResultSchema, () => port.scanScreenshots({
+  const reply = try nativeReply("ElizaPhotoGraph", "scanScreenshots", PhotoGraphScanResultSchema, () => port.scanScreenshots({
     screenshotsOnly: true,
     limit,
   }))
+  const counts = [reply.totalAssets, reply.scannedAssets, reply.newlyIndexed]
+  if (!counts.every((count) => Number.isSafeInteger(count) && count >= 0) ||
+      reply.scannedAssets > reply.totalAssets || reply.newlyIndexed > reply.scannedAssets) {
+    throw new PhotoGraphRefused({ reason: "Screenshot scan reply counts assets that cannot have been scanned." })
+  }
+  return reply
 }
 
 export effect function runPhotoGraphDemoOCR(port: PhotoGraphPlugin = PhotoGraph) {
