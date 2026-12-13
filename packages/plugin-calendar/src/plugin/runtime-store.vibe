@@ -24,6 +24,12 @@ export effect function cacheKeyValueStore(cache: CalendarCache) {
     if (!(try call(method, key, run))) throw new KeyValueStore.KeyValueStoreError({ message: `The calendar cache did not keep ${method}`, method, key })
   }
 
+  effect function dropped(method: string, key: string) {
+    if (try call(method, key, () => cache.deleteCache(prefix + key))) return
+    const remaining = try call(method, key, () => cache.getCache<unknown>(prefix + key))
+    if (typeof remaining === "string") throw new KeyValueStore.KeyValueStoreError({ message: `The calendar cache did not drop ${method}`, method, key })
+  }
+
   effect function index() {
     const raw = try call("keys", indexKey, () => cache.getCache<unknown>(indexKey))
     return Array.isArray(raw) ? raw.filter((key): key is string => typeof key === "string") : []
@@ -48,13 +54,13 @@ export effect function cacheKeyValueStore(cache: CalendarCache) {
 
   effect function remove(key: string) {
     try serialize(effect {
-      try call("remove", key, () => cache.deleteCache(prefix + key))
+      try dropped("remove", key)
       try setIndex((try index()).filter((other) => other !== key))
     })
   }
 
   const clear = serialize(effect {
-    for (const key of try index()) try call("clear", key, () => cache.deleteCache(prefix + key))
+    for (const key of try index()) try dropped("clear", key)
     try setIndex([])
   })
 
