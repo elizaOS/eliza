@@ -418,4 +418,47 @@ describe("trajectory-semantic-stage hardening", () => {
       "stageId.duplicate",
     )
   })
+
+  it("rejects non-plain payload objects such as Date, Map, Set, RegExp, and class instances while accepting null-prototype records", () => {
+    class CustomPayload {
+      readonly label = "custom"
+    }
+
+    const nonPlainValues: unknown[] = [
+      new Date(1_700_000_000_000),
+      new Map([["k", "v"]]),
+      new Set(["x"]),
+      /abc/u,
+      new CustomPayload(),
+    ]
+
+    for (const badValue of nonPlainValues) {
+      expectInvalidSemanticStage(
+        () => parseTrajectorySemanticStageOrThrow(
+          validSemanticStage({ payload: { model: badValue } }),
+        ),
+        "payload",
+      )
+      expectInvalidSemanticStage(
+        () => parseTrajectorySemanticStageOrThrow(
+          validSemanticStage({ payload: { model: { nested: badValue } } }),
+        ),
+        "payload",
+      )
+      expectInvalidSemanticStage(
+        () => parseTrajectorySemanticStageOrThrow(
+          validSemanticStage({ payload: badValue }),
+        ),
+        "payload",
+      )
+    }
+
+    const nullProtoModel = Object.create(null) as Record<string, unknown>
+    nullProtoModel.ok = true
+    nullProtoModel.count = 3
+    const parsedNullProto = parseTrajectorySemanticStageOrThrow(
+      validSemanticStage({ payload: { model: nullProtoModel } }),
+    )
+    assert.deepStrictEqual(parsedNullProto.payload, { model: { ok: true, count: 3 } })
+  })
 })
