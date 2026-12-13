@@ -56,6 +56,18 @@ module node {
     readonly takeStep: () => FeedStep | undefined
   }
 
+  export function eventPayloadProblem(payload: unknown): string | undefined {
+    try {
+      JSON.stringify({ payload }, (_key, value: unknown) => {
+        if (typeof value === "bigint" || typeof value === "function" || typeof value === "symbol") throw new Error("unwritable")
+        return value
+      })
+      return undefined
+    } catch {
+      return "the event payload cannot be written"
+    }
+  }
+
   export function createEventHub(): AgentEventHub {
     const holder = Effect.runSync(Effect.provide(Machine, machine()))
     const read = () => Effect.runSync(holder.get())
@@ -129,6 +141,7 @@ module node {
     }
 
     function publish(source: Source, news: FeedEvent, stream: string, payload: unknown): boolean {
+      if (eventPayloadProblem(payload) !== undefined) return false
       const admitted = apply({ type: "publish", source, news })
       if (admitted === undefined) return false
       for (const frame of admitted.out) {
@@ -267,4 +280,4 @@ module node {
   }
 }
 
-export { createEventHub, publishEventServiceKey, publishEventServiceType, type PublishEventService } from node
+export { createEventHub, eventPayloadProblem, publishEventServiceKey, publishEventServiceType, type PublishEventService } from node

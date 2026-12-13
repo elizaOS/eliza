@@ -1,0 +1,12 @@
+// spec/agent/conversation/events.md, "Story: Hear about my conversations while my screen is open"
+import { assert, it } from "@effect/vitest"
+import { eventPayloadProblem } from "../src/conversation/events.vibe"
+
+it("a BigInt, circular or function payload is refused and a plain payload is published (spec/agent/conversation/events.md, 'Story: Hear about my conversations while my screen is open')", () => {
+    assert.strictEqual(eventPayloadProblem({ text: "hi", count: 1 }), undefined)
+    assert.isTrue(eventPayloadProblem({ count: 1n }) !== undefined)
+    const loop: Record<string, unknown> = {}
+    loop.self = loop
+    assert.isTrue(eventPayloadProblem(loop) !== undefined)
+    assert.isTrue(eventPayloadProblem({ run: () => 1 }) !== undefined)
+})
