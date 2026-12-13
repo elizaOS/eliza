@@ -1,0 +1,12 @@
+// spec/cloud/billing/subscriptions.md, "Story: Read my invoices and open the billing portal"
+import { assert, it } from "@effect/vitest"
+import { portalConfigurationChoice } from "../src/billing/invoices.vibe"
+
+it("a locked owned configuration is chosen over an earlier unlocked one (spec/cloud/billing/subscriptions.md, 'Story: Read my invoices and open the billing portal')", () => {
+    const features = { customer_update: { enabled: false }, invoice_history: { enabled: true }, payment_method_update: { enabled: true }, subscription_cancel: { enabled: true, mode: "at_period_end", proration_behavior: "none" }, subscription_update: { enabled: false } }
+    const base = { active: true, livemode: false, metadata: { cloud_portal_configuration: "subscription-v1" }, features }
+    const unlocked = { ...base, id: "bpc_unlocked", features: { ...features, customer_update: { enabled: true } } }
+    const locked = { ...base, id: "bpc_locked" }
+    assert.strictEqual(portalConfigurationChoice([unlocked, locked], false)?.id, "bpc_locked")
+    assert.strictEqual(portalConfigurationChoice([unlocked], false)?.id, "bpc_unlocked")
+})

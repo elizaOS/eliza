@@ -258,28 +258,35 @@ function portalLocked(configuration: PortalConfigurationRead, livemode: boolean)
     !features.subscription_update.enabled && features.subscription_pause?.enabled !== true
 }
 
-effect function ownedConfiguration(): (PortalConfigurationRead | undefined)!(ProviderMissing | ProviderFailed)!(Deployment | HttpClient.HttpClient) {
+export function portalConfigurationChoice(configurations: readonly PortalConfigurationRead[], livemode: boolean): PortalConfigurationRead | undefined {
+  const owned = configurations.filter((configuration) => configuration.metadata?.[portalConfigurationKey] === portalConfigurationVersion)
+  return owned.find((configuration) => portalLocked(configuration, livemode)) ?? owned[0]
+}
+
+effect function ownedConfiguration(livemode: boolean): (PortalConfigurationRead | undefined)!(ProviderMissing | ProviderFailed)!(Deployment | HttpClient.HttpClient) {
   let cursor: string | undefined = undefined
   let more = true
+  let fallback: PortalConfigurationRead | undefined = undefined
   while (more) {
     const page: typeof PortalConfigurations.Type = try provider({
       method: "GET",
       path: "/v1/billing_portal/configurations",
       params: [["active", "true"], ["limit", "100"], ...(cursor === undefined ? [] : [["starting_after", cursor] as const])]
     }, PortalConfigurations)
-    const owned = page.data.find((configuration: PortalConfigurationRead) => configuration.metadata?.[portalConfigurationKey] === portalConfigurationVersion)
-    if (owned !== undefined) return owned
+    const owned = portalConfigurationChoice(page.data, livemode)
+    if (owned !== undefined && portalLocked(owned, livemode)) return owned
+    fallback ??= owned
     const last = page.data.at(-1)
     more = page.has_more && last !== undefined
     cursor = last?.id
   }
-  return undefined
+  return fallback
 }
 
 effect function lockedConfiguration(): string!(ProviderMissing | ProviderFailed)!(Deployment | HttpClient.HttpClient) {
   const deployment = try Deployment
   const livemode = deployment.environment === "production"
-  const found = try ownedConfiguration()
+  const found = try ownedConfiguration(livemode)
   const configuration = found === undefined
     ? try provider({ method: "POST", path: "/v1/billing_portal/configurations", params: lockedPortal, idempotencyKey: `portal-configuration-${portalConfigurationVersion}-${deployment.environment}` }, PortalConfiguration)
     : portalLocked(found, livemode) ? found
