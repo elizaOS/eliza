@@ -1,0 +1,19 @@
+// spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself"
+import { assert, it } from "@effect/vitest"
+import { recognizedMapsCards, serializeMapsCard, withoutMapsCards } from "../src/cards.vibe"
+
+it.effect("a maps card marked in any case is recognized", effect () => {
+  const card = {
+    kind: "place",
+    place: {
+      name: "Monas", latitude: -6.1754, longitude: 106.8272,
+      provider: "test", providerPlaceId: "monas", categories: [],
+    },
+    attribution: null,
+  } as never
+  const text = serializeMapsCard(card).replaceAll("MAPSCARD", "mapscard")
+  try Effect.try(() => {
+    assert.strictEqual(recognizedMapsCards(text).length, 1)
+    assert.strictEqual(withoutMapsCards(`Here it is.\n\n${text}`), "Here it is.")
+  })
+})

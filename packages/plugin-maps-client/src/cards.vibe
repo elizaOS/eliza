@@ -58,8 +58,8 @@ export type MapsCard = typeof MapsCard.Type
 
 const decodeCard = Schema.decodeUnknownOption(Schema.fromJsonString(MapsCard))
 
-const opening = /^\s*\[[ \t]*MAPSCARD[ \t]*\][ \t]*$/
-const closing = /^\s*\[[ \t]*\/[ \t]*MAPSCARD[ \t]*\][ \t]*$/
+const opening = /^\s*\[[ \t]*MAPSCARD[ \t]*\][ \t]*$/iu
+const closing = /^\s*\[[ \t]*\/[ \t]*MAPSCARD[ \t]*\][ \t]*$/iu
 const fenceLine = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/
 
 interface Fence {
