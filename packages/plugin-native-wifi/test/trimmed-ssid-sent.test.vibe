@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { joinNativeWifi } from "../src/index.vibe"
+
+it.effect("the device is asked to join the trimmed network name", effect () => {
+  const asked: string[] = []
+  const device = {
+    getCapabilities: async () => ({ sdk: 34, approvedJoin: true, internetPanel: true }),
+    addNetworkWithApproval: async (options: { ssid: string }) => { asked.push(options.ssid); return { status: "connected" } },
+    openInternetPanel: async () => "Opened",
+    getConnectivity: async () => ({ online: true, validated: true, captivePortal: false, ssid: "HomeWifi" }),
+  }
+  const joined = try joinNativeWifi({ ssid: " HomeWifi " }, device as never)
+  try Effect.try(() => {
+    assert.deepStrictEqual(asked, ["HomeWifi"])
+    assert.strictEqual(joined.report, "WifiJoined")
+  })
+})
