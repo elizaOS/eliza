@@ -1,0 +1,15 @@
+// spec/assistant/checkin.md, "A brief is the kind the owner named, else the morning one before five in the evening and the evening one from then"
+import { assert, it } from "@effect/vitest"
+import { askedIn, periodAsked, sectionOf } from "../src/brief.vibe"
+
+it('Read a brief kind, period, and section past case and padding (spec/assistant/checkin.md, A brief is the kind the owner named)', () => {
+  assert.strictEqual(askedIn(" Compose_Morning "), "AskedMorning")
+  assert.strictEqual(askedIn("COMPOSE_WEEKLY"), "AskedWeekly")
+  assert.strictEqual(askedIn("compose_daily"), "AskedNoKind")
+  assert.strictEqual(periodAsked(" Tomorrow "), "PeriodTomorrow")
+  assert.strictEqual(periodAsked("THIS_WEEK"), "PeriodThisWeek")
+  assert.strictEqual(periodAsked("next_week"), "PeriodUnstated")
+  assert.strictEqual(sectionOf(" Todos "), "todos")
+  assert.strictEqual(sectionOf("CALENDAR"), "calendar")
+  assert.strictEqual(sectionOf("inbox"), undefined)
+})

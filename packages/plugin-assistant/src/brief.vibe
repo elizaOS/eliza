@@ -20,13 +20,21 @@ const periodWords: Readonly<Record<BriefPeriod, string>> = { PeriodToday: "today
 const standingWords: Readonly<Record<string, string>> = { GroupOnTrack: "on track", GroupAtRisk: "at risk", GroupNeedsAttention: "needs attention", GroupUnanswered: "no check-in answered yet" }
 const sectionNames = ["calendar", "todos", "goals", "routines", "reminders"] as const
 type Section = typeof sectionNames[number]
-const isSection = (name: unknown): name is Section => typeof name === "string" && (sectionNames as readonly string[]).includes(name)
+export function sectionOf(name: unknown): Section | undefined {
+  if (typeof name !== "string") return undefined
+  const plain = name.trim().toLowerCase()
+  return (sectionNames as readonly string[]).includes(plain) ? plain as Section : undefined
+}
 
-const askedIn = (action: unknown): BriefAsked =>
-  typeof action === "string" && Object.hasOwn(asks, action) ? asks[action as keyof typeof asks] : "AskedNoKind"
+export const askedIn = (action: unknown): BriefAsked => {
+  const plain = typeof action === "string" ? action.trim().toLowerCase() : ""
+  return Object.hasOwn(asks, plain) ? asks[plain as keyof typeof asks] : "AskedNoKind"
+}
 
-const periodAsked = (period: unknown): BriefPeriod =>
-  typeof period === "string" && Object.hasOwn(periods, period) ? periods[period as keyof typeof periods] : "PeriodUnstated"
+export const periodAsked = (period: unknown): BriefPeriod => {
+  const plain = typeof period === "string" ? period.trim().toLowerCase() : ""
+  return Object.hasOwn(periods, plain) ? periods[plain as keyof typeof periods] : "PeriodUnstated"
+}
 
 error BriefDayHasNoStart { date: string; zone: string }
 
@@ -125,13 +133,14 @@ export effect function recalibrateBrief(op: "recalibrate" | "reset_recalibration
     try writeRecord(hiddenKey, { sections: [] })
     return { success: true, text: previous?.size === 0 ? "Your briefs already include everything." : "Your briefs include every section again.", data: { hidden: [] } } satisfies ActionResult
   }
-  if (!isSection(section)) {
+  const named = sectionOf(section)
+  if (named === undefined) {
     return { success: false, text: `Say which part to leave out of your briefs: ${sectionNames.join(", ")}.`, data: { outcome: "BRIEF_SECTION_INVALID" } } satisfies ActionResult
   }
   const hidden = try hiddenSections()
-  const sections = [...new Set([...hidden, section])]
+  const sections = [...new Set([...hidden, named])]
   try writeRecord(hiddenKey, { sections })
-  return { success: true, text: `Your briefs leave out ${section} until you ask for it back.`, data: { hidden: sections } } satisfies ActionResult
+  return { success: true, text: `Your briefs leave out ${named} until you ask for it back.`, data: { hidden: sections } } satisfies ActionResult
 }
 
 const failedWith = (text: string) => (failed: { readonly _tag: string }) => Effect.succeed({ success: false, text, ...forTheOwner(text), data: { outcome: failed._tag } } satisfies ActionResult)
