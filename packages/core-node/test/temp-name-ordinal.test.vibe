@@ -9,4 +9,7 @@ it.effect("an impossible process or clock does not enter the temporary name (spe
     assert.notInclude(name, "NaN")
     assert.isTrue(/^state\.json\.tmp-\d+-\d+-1$/.test(name))
     assert.isTrue(allocator.allocate("state.json", 42, 1000).endsWith(".tmp-42-1000-2"))
+    const absurd = allocator.allocate("state.json", 9007199254740991, 9007199254740991)
+    assert.notInclude(absurd, "9007199254740991")
+    assert.isTrue(/^state\.json\.tmp-\d+-\d+-3$/.test(absurd))
   })

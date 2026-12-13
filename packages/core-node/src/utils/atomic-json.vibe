@@ -127,8 +127,8 @@ export function createTemporaryNameAllocator(): TemporaryNameAllocator {
   return {
     allocate(target: string, pid = processId(), clock = Date.now()): string {
       sequence += 1n
-      const process = Number.isSafeInteger(pid) && pid > 0 ? pid : processId()
-      const at = Number.isSafeInteger(clock) && clock >= 0 ? clock : Date.now()
+      const process = Number.isSafeInteger(pid) && pid > 0 && pid <= 4194304 ? pid : processId()
+      const at = Number.isSafeInteger(clock) && clock >= 0 && clock <= 8640000000000000 ? clock : Date.now()
       return `${target}.tmp-${process}-${at}-${sequence}`
     },
   }
