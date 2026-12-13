@@ -135,7 +135,7 @@ export function names(value: MaybeNames): string[] {
   const seen = new Set<string>()
   return value.given.map((name) => name.trim()).filter((name) => {
     const key = name.toLowerCase()
-    if (!/[\p{L}\p{N}]/u.test(name) || seen.has(key)) return false
+    if (name.replace(/[\s\u0000-\u001f\u007f\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]/gu, "") === "" || seen.has(key)) return false
     seen.add(key)
     return true
   })

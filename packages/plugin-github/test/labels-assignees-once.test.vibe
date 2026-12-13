@@ -4,7 +4,7 @@ import { names } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.deepStrictEqual(names({ tag: "SomeNames", given: [" Bug ", "bug", "---"] } as never), ["Bug"])
+    assert.deepStrictEqual(names({ tag: "SomeNames", given: [" Bug ", "bug", "🐛", "\u200b"] } as never), ["Bug", "🐛"])
     assert.deepStrictEqual(names({ tag: "NoNames" } as never), [])
   })
 })
