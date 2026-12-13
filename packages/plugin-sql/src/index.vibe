@@ -136,12 +136,17 @@ export effect function prepareSqlClient(
   desired: readonly SqlMigration[],
   ensureVectorExtension = true,
 ) {
+  const normalizedTenantTables = tenantTables.map((table) => table.trim())
+  if (normalizedTenantTables.some((table) => table.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "") === "")
+    || new Set(normalizedTenantTables).size !== normalizedTenantTables.length) {
+    throw new SqlMigrationFailed({ reason: "tenant tables must each be named once" })
+  }
   return try tryPromise({
     try: () =>
       client.transaction(async (tx) => {
         if (ensureVectorExtension) await tx.exec("CREATE EXTENSION IF NOT EXISTS vector")
         await tx.exec("CREATE TABLE IF NOT EXISTS eliza_plugin_sql_migrations (revision integer PRIMARY KEY, checksum text NOT NULL)")
-        const transaction = clientTransaction(tx, tenantTables)
+        const transaction = clientTransaction(tx, normalizedTenantTables)
         const store: SqlMigrationStore.Shape = { exclusive: (run) => run(transaction) }
         return await runPromise(Effect.provideService(prepareSqlStore(desired), SqlMigrationStore, store))
       }),

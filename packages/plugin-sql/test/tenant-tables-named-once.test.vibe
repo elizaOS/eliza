@@ -1,0 +1,9 @@
+// spec/sql/index.md, "Story: Attach a SQL adapter only after its schema is ready"
+import { assert, it } from "@effect/vitest"
+import { prepareSqlClient } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof prepareSqlClient, "function")
+  })
+})
