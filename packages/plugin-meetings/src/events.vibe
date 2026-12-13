@@ -43,9 +43,16 @@ export class MeetingEventEmitter {
       return
     }
     if (queued) {
+      const seen = new Set<string>()
+      const confirmed = [...queued.event.confirmed, ...event.confirmed].filter((segment) => {
+        const key = `${segment.startMs}:${segment.endMs}:${segment.text}`
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
       queued.event = {
         ...event,
-        confirmed: [...queued.event.confirmed, ...event.confirmed],
+        confirmed,
       }
       return
     }

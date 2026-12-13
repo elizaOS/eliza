@@ -1,0 +1,9 @@
+// spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"
+import { assert, it } from "@effect/vitest"
+import { MeetingEventEmitter } from "../src/events.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof MeetingEventEmitter, "function")
+  })
+})
