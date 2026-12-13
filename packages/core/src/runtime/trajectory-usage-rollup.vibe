@@ -33,7 +33,11 @@ function emptyTotals(): TrajectoryUsageTotals {
 }
 
 function finiteOrZero(value: number | undefined): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : 0
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0
+}
+
+function costOrZero(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0
 }
 
 function addMetrics(
@@ -47,7 +51,7 @@ function addMetrics(
   into.cacheReadTokens += finiteOrZero(metrics.totalCacheReadTokens)
   into.cacheCreationTokens += finiteOrZero(metrics.totalCacheCreationTokens)
   into.reasoningTokens += finiteOrZero(metrics.totalReasoningTokens)
-  into.costUsd += finiteOrZero(metrics.totalCostUsd)
+  into.costUsd += costOrZero(metrics.totalCostUsd)
   into.totalTokens += promptTokens + completionTokens
   into.trajectoryCount += 1
 }
@@ -60,7 +64,7 @@ export function rollUpTrajectoryUsage(
   for (const trajectory of trajectories) {
     const metrics = trajectory.metrics
     if (!metrics) continue
-    const key = trajectory.traceId ?? ""
+    const key = trajectory.traceId?.trim() ?? ""
     let bucket = buckets.get(key)
     if (!bucket) {
       bucket = emptyTotals()
