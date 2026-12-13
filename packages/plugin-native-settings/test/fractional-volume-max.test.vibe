@@ -1,0 +1,26 @@
+import { assert, it } from "@effect/vitest"
+import { DeviceSettingRefused, applyVolume } from "../src/index.vibe"
+
+it.effect("a fractional volume maximum refuses the write before the device", effect () => {
+  let max = 15.5
+  const written: number[] = []
+  const device = {
+    getDeviceSettings: async () => ({
+      brightness: 0.5, brightnessMode: "manual", canWriteSettings: true,
+      volumes: [{ stream: "music", current: 7, max }],
+    }),
+    setVolume: async ({ volume }: { volume: number }) => {
+      written.push(volume)
+      return { reading: { kind: "reported", level: volume }, muted: "off" }
+    },
+  }
+  const refused = applyVolume("music", 10, device as never) catch (error) =>
+    error instanceof DeviceSettingRefused ? "refused" : "unexpected"
+  max = 15
+  const applied = try applyVolume("music", 10, device as never)
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(applied, "SettingApplied")
+    assert.deepStrictEqual(written, [10])
+  })
+})
