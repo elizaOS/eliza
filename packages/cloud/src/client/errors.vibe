@@ -111,7 +111,7 @@ function retryAfterOf(header: string | null, now: Millis): Millis {
   if (/^\d+$/.test(value)) {
     const seconds = Number(value)
     const at = now + seconds * millisPerSecond
-    return Number.isSafeInteger(seconds) && Number.isSafeInteger(at) && at > 0 ? at : 0
+    return Number.isSafeInteger(seconds) && Number.isSafeInteger(at) && at > 0 && at <= 8_640_000_000_000_000 ? at : 0
   }
   return parseHttpDate(value, now)
 }

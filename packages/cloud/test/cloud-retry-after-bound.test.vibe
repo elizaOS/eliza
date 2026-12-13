@@ -1,0 +1,12 @@
+// spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"
+import { assert, it } from "@effect/vitest"
+import { readCloudError } from "../src/client/errors.vibe"
+
+it.effect("a Retry-After past the last representable date is no retry advice (spec/cloud/client.md, 'Story: Tell an account that needs attention from a failing service')", () =>
+  effect {
+    const answer = (header: string) => ({ status: 429, headers: { get: () => header }, text: async () => JSON.stringify({ error: "rate_limited" }) })
+    const absurd = try promise(() => readCloudError(answer("9000000000000") as never, 1000))
+    assert.deepStrictEqual(absurd.failure, { tag: "CloudRateLimited", retryAt: 0 })
+    const real = try promise(() => readCloudError(answer("60") as never, 1000))
+    assert.deepStrictEqual(real.failure, { tag: "CloudRateLimited", retryAt: 61000 })
+  })
