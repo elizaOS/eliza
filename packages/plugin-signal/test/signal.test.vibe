@@ -600,6 +600,8 @@ it.live("P1 routes cover profile, privacy, PIN, forward, pin-message, block, cle
   const linkRes = try tryPromise(() => call("POST", "/api/signal/account/groups/{id}/invite-link", { parameters: [["id", gCreated.chat]], body: { enabled: true, requiresApproval: true } }))
   const joinedRes = try tryPromise(() => call("POST", "/api/signal/account/groups/join", { body: { inviteLink: "https://signal.group/#abc12345" } }))
 
+  const casedFilter = try tryPromise(() => call("GET", "/api/signal/account/chats", { query: [["filter", " ALL "]] }))
+  const badFilter = try tryPromise(() => call("GET", "/api/signal/account/chats", { query: [["filter", "bogus"]] }))
   const page1 = try tryPromise(() => call("GET", "/api/signal/account/chats", { query: [["limit", "2"]] }))
   const cursor1 = (page1.body as { cursor: string }).cursor
   const page2 = try tryPromise(() => call("GET", "/api/signal/account/chats", { query: [["limit", "2"], ["cursor", cursor1]] }))
@@ -628,6 +630,9 @@ it.live("P1 routes cover profile, privacy, PIN, forward, pin-message, block, cle
     assert.strictEqual(joinedRes.status, 200)
     assert.ok(cursor1.startsWith("p:"))
     assert.ok(((page2.body as { chats: unknown[] }).chats).length > 0)
+    assert.strictEqual(casedFilter.status, 200)
+    assert.ok(((casedFilter.body as { chats: unknown[] }).chats).length > 0)
+    assert.strictEqual(badFilter.status, 400)
   })
   try Effect.try(() => tmp.cleanup())
 })

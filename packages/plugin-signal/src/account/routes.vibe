@@ -219,7 +219,7 @@ function messagingRoutes(account: SignalAccount): LocalRoute[] {
       query: [{ key: "filter", accepts: { kind: "any" } }, { key: "query", accepts: { kind: "any" } }, { key: "cursor", accepts: { kind: "any" } }, { key: "limit", accepts: { kind: "any" } }],
       handler: (input) => answer(effect {
         const filterText = queryText(input, "filter")
-        const filter = filterText === "" ? "all" : (Schema.decodeUnknownEffect(SignalFilterWire)(filterText) catch effect () => { throw invalid("filter") })
+        const filter = filterText === "" ? "all" : (Schema.decodeUnknownEffect(SignalFilterWire)(filterText.toLowerCase()) catch effect () => { throw invalid("filter") })
         return try account.chats({ filter, query: queryText(input, "query").slice(0, 128), cursor: queryText(input, "cursor").slice(0, 256), limit: try limitQuery(input) })
       }),
     },
