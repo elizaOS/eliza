@@ -3,7 +3,19 @@ import { assert, it } from "@effect/vitest"
 import { mapsNavigationRelay } from "../src/relay.vibe"
 
 it.effect("regression", effect () => {
+  const relay = try mapsNavigationRelay({ leaseMs: 2_500, commandMs: 30_000, liveMs: 60_000, idleMs: 30_000, pollMs: 10 })
+  const upper = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"
+  const lower = upper.toLowerCase()
+  const offer = "BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB"
+  try relay.handle("device", { phase: "open", conversationId: upper, offerId: offer })
   try Effect.try(() => {
-    assert.strictEqual(typeof mapsNavigationRelay, "function")
+    assert.strictEqual(relay.scopeFor(lower), "device")
+  })
+  assert.strictEqual(try relay.navigation("device", lower, () => true).available(), true)
+  const reopened = try relay.handle("device", { phase: "open", conversationId: lower, offerId: offer.toLowerCase() })
+  const polled = try relay.handle("device", { phase: "poll", conversationId: lower, offerId: offer.toLowerCase() })
+  try Effect.try(() => {
+    assert.deepStrictEqual(reopened, { protocol: 1, request: null })
+    assert.deepStrictEqual(polled, { protocol: 1, request: null })
   })
 })
