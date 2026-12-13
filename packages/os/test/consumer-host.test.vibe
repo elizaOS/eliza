@@ -351,8 +351,8 @@ effect function instrument(name: string, namespace: string, tests: readonly stri
     if (nativeTools.kind === "present") {
       const project = path.join(consumer, "android")
       const report = try Effect.try(() => runInstrumented(project, nativeTools.sdk, name, namespace, tests))
-      for (const test of tests) {
-        const [suite, method] = test.split("#")
+      for (const journey of tests) {
+        const [suite, method] = journey.split("#")
         assert.isTrue(report.split("INSTRUMENTATION_STATUS_CODE: ").some((block, index, blocks) =>
           block.includes("INSTRUMENTATION_STATUS: class=" + namespace + "." + suite + "\n") &&
           block.includes("INSTRUMENTATION_STATUS: test=" + method + "\n") && blocks[index + 1]?.startsWith("0\n")
