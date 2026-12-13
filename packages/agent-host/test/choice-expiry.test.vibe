@@ -5,5 +5,5 @@ import { choiceExpiryProblem } from "../src/tasks/chat-task.vibe"
 it("an unreadable or past choice expiry is refused and a future one stands (spec/agent/tasks/wire.md, 'A choice batch is shown only when every choice is valid for the task and epoch')", () => {
     assert.strictEqual(choiceExpiryProblem("2999-01-01T00:00:00Z", 0), undefined)
     assert.isTrue(choiceExpiryProblem("not-a-date", 0) !== undefined)
-    assert.isTrue(choiceExpiryProblem("2000-01-01T00:00:00Z", 0) !== undefined)
+    assert.isTrue(choiceExpiryProblem("2000-01-01T00:00:00Z", Date.parse("2001-01-01T00:00:00Z")) !== undefined)
 })
