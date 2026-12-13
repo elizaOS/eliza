@@ -66,12 +66,17 @@ const BLANK_RENDERING =
 // of them failed the digit check and refused every spend cap instead of
 // reading as unset and taking its fallback like an empty one, and a
 // blank service cap blocked the generic service cap behind it. Only an
-// all-blank value reads as unset; a visible value is returned unmutated
-// apart from trimming the ends.
+// all-blank value reads as unset; blank-rendering padding at the ends
+// of a visible cap is stripped so it reads as the number it renders
+// as, while blank-rendering characters inside the digits stay and
+// still fail the digit check.
+const BLANK_RENDERING_ENDS =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}\s]+$/gu
+
 function visibleText(value: string | undefined): string | undefined {
   if (value === undefined) return undefined
-  const trimmed = value.trim()
-  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+  const stripped = value.trim().replace(BLANK_RENDERING_ENDS, "")
+  return stripped.replace(BLANK_RENDERING, "").trim() ? stripped : undefined
 }
 
 function validCap(raw: string, fallback: string): string | undefined {
