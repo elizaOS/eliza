@@ -78,15 +78,36 @@ schema PhotoGraphDemoReplySchema {
   readonly indexed: number
 }
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+// An identifier is the value looked up, so blank-rendering characters
+// inside it are stripped, not just checked.
+export function visibleId(value: string | undefined): string | undefined {
+  const cleaned = visibleText(value)?.replace(BLANK_RENDERING, "").trim()
+  return cleaned ? cleaned : undefined
+}
+
 export function filterUnindexedAssetIds(
   candidateIds: readonly string[],
   indexedIds: readonly string[],
 ): readonly string[] {
-  const seen = [...new Set(indexedIds.map((id) => id.trim()).filter((id) => id !== ""))]
+  const seen = [...new Set(indexedIds.map((id) => visibleId(id) ?? "").filter((id) => id !== ""))]
   const pending: string[] = []
   for (const rawId of candidateIds) {
-    const id = rawId.trim()
-    if (needsAssetOCR(id, seen)) {
+    const id = visibleId(rawId) ?? ""
+    if (id !== "" && needsAssetOCR(id, seen)) {
       seen.push(id)
       pending.push(id)
     }
@@ -100,7 +121,7 @@ export function selectGeofenceCandidates<
   const uniqueIds = new Set<string>()
   const eligible: T[] = []
   for (const place of places) {
-    const id = place.id.trim()
+    const id = visibleId(place.id) ?? ""
     if (id === "" || place.latitude === null || place.longitude === null || uniqueIds.has(id)) continue
     uniqueIds.add(id)
     eligible.push(place)
@@ -229,7 +250,7 @@ export effect function armManagedPhotoGraphGeofences(port: PhotoGraphPlugin = Ph
 }
 
 export effect function askPhotoGraph(question: string, port: PhotoGraphPlugin = PhotoGraph) {
-  const trimmed = question.trim()
+  const trimmed = visibleText(question) ?? ""
   if (trimmed === "") {
     throw new PhotoGraphRefused({ reason: "Provide a non-empty question for the Photo Graph." })
   }
