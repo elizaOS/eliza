@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { CanvasLayerUnavailable, drawCanvasLayer, type CanvasFrame } from "../src/index.vibe"
+
+it.effect("an empty draw batch is refused before the device is asked", effect () => {
+  const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+  const sent: string[] = []
+  const port = {
+    getLayers: async () => { sent.push("layers"); return { layers: [{ id: "fg", visible: true, opacity: 1, zIndex: 0 }] } },
+    drawBatch: async () => { sent.push("draw") },
+  }
+  const refused = drawCanvasLayer({ frame, canvasId: "drawing", layerId: "fg", commands: [] }, port as never) catch (error) =>
+    error instanceof CanvasLayerUnavailable ? "refused" : "unexpected"
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.deepStrictEqual(sent, [])
+  })
+})

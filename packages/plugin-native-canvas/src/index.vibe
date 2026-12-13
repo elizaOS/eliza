@@ -71,6 +71,9 @@ function targetsLayer(command: CanvasDrawBatchCommand, layerId: string): boolean
 
 export effect function drawCanvasLayer(input: { frame: CanvasFrame; canvasId: string; layerId: string; commands: readonly CanvasDrawBatchCommand[] }, port: CanvasPlugin = Canvas) {
   const { canvasId, layerId, commands } = input
+  if (commands.length === 0) {
+    throw new CanvasLayerUnavailable({ canvasId, layerId })
+  }
   if (!hasValidFrameDimensions(input.frame)) {
     throw new CanvasLayerUnavailable({ canvasId, layerId })
   }
