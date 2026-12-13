@@ -287,10 +287,11 @@ export class ScreenStateStore {
   private windowState: ObservationWindow
 
   constructor(options: ScreenStateStoreOptions = {}) {
-    this.threshold = options.hammingThreshold ?? SCREEN_STATE_HAMMING_THRESHOLD
-    this.freshnessMs = options.freshnessMs ?? SCREEN_STATE_DEFAULT_FRESHNESS_MS
-    const maxEntries = Math.max(1, options.maxEntries ?? initialObservationWindow.maxEntries)
-    const maxImages = Math.max(0, Math.min(maxEntries, options.maxImages ?? initialObservationWindow.maxImages))
+    const bounded = (value: number | undefined, fallback: number) => value !== undefined && Number.isFinite(value) && value > 0 ? value : fallback
+    this.threshold = bounded(options.hammingThreshold, SCREEN_STATE_HAMMING_THRESHOLD)
+    this.freshnessMs = bounded(options.freshnessMs, SCREEN_STATE_DEFAULT_FRESHNESS_MS)
+    const maxEntries = Math.max(1, Math.floor(bounded(options.maxEntries, initialObservationWindow.maxEntries)))
+    const maxImages = Math.max(0, Math.min(maxEntries, Math.floor(bounded(options.maxImages, initialObservationWindow.maxImages))))
     this.windowState = { ...initialObservationWindow, maxEntries, maxImages }
   }
 

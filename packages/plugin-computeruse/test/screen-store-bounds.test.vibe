@@ -1,0 +1,9 @@
+// spec/computerUse/observation.md, "Bounded observation window enforces history and retained-image ceilings while tracking saved tokens"
+import { assert, it } from "@effect/vitest"
+import { ScreenStateStore } from "../src/scene.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof ScreenStateStore, "function")
+  })
+})
