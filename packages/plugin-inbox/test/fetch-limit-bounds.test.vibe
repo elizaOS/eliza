@@ -9,5 +9,7 @@ it.effect("regression", effect () => {
     assert.strictEqual(inboxLimit(1.9), 1)
     assert.strictEqual(inboxLimit(Number.NaN), 0)
     assert.strictEqual(inboxLimit(-3), 0)
+    assert.strictEqual(inboxLimit(Number.POSITIVE_INFINITY), 1000)
+    assert.strictEqual(inboxLimit(5000), 1000)
   })
 })
