@@ -1,0 +1,12 @@
+// spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name"
+import { assert, it } from "@effect/vitest"
+import { nameMatchTier } from "../src/request.vibe"
+
+it.effect("a workflow named in the plural matches its singular name", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(nameMatchTier("report", "reports"), "partial")
+    assert.strictEqual(nameMatchTier("weekly report", "reports"), "partial")
+    assert.strictEqual(nameMatchTier("reports", "report"), "partial")
+    assert.strictEqual(nameMatchTier("reporter", "reports"), undefined)
+  })
+})

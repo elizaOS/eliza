@@ -51,8 +51,13 @@ export function nameMatchTier(stored: string, reference: string, folded = false)
   if (withoutFiller(name) === query) return "bare"
   const plural = /\p{L}{4,}$/u.test(query) ? "(?:e?s)?" : ""
   const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const singular = query.replace(/(\p{L}{3,})e?s$/u, "$1")
+  const singularEscaped = singular.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
   try {
-    return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}${plural}(?![\\p{L}\\p{N}])`, "u").test(name) ? "partial" : undefined
+    const named = new RegExp(`(?<![\\p{L}\\p{N}])${escaped}${plural}(?![\\p{L}\\p{N}])`, "u").test(name)
+    const namedSingular = singular !== query &&
+      new RegExp(`(?<![\\p{L}\\p{N}])${singularEscaped}(?![\\p{L}\\p{N}])`, "u").test(name)
+    return named || namedSingular ? "partial" : undefined
   } catch {
     return undefined
   }
