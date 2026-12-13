@@ -87,35 +87,85 @@ describe('PII scrub seam validation (spec/core/privacy.md, "Story: Publish scrub
     );
   });
 
-  it("still accepts a two-letter span inside a bracketed placeholder", () => {
+  it("still accepts a bracketed placeholder carrying a recognized label", () => {
     assert.doesNotThrow(() =>
       assertValidScrubResultOrThrow(
         {
           modelId: "test-scrub-model",
           rulesetVersion,
-          verdicts: [{ kind: "pii", span: "id", replacement: "[id]" }],
+          verdicts: [{ kind: "pii", span: "Al", replacement: "[redacted]" }],
         },
-        { rulesetVersion, text: "Ward 1 (id A)", requiredSpans: ["id"] },
+        { rulesetVersion, text: "Meet Al tomorrow", requiredSpans: ["Al"] },
       ),
     );
   });
 
-  it("accepts adjacent verdicts that together cover a multi-word candidate", () => {
+  it("rejects a bracketed copy of the span itself", () => {
+    assertFabricationErrorWith(
+      thrownBy(() =>
+        assertValidScrubResultOrThrow(
+          {
+            modelId: "test-scrub-model",
+            rulesetVersion,
+            verdicts: [{ kind: "pii", span: "Alice", replacement: "[Alice]" }],
+          },
+          { rulesetVersion, text: "Alice is here", requiredSpans: ["Alice"] },
+        ),
+      ),
+      "echoes the raw span",
+    );
+  });
+
+  it("rejects an unrecognized bracketed label that equals the span", () => {
+    assertFabricationErrorWith(
+      thrownBy(() =>
+        assertValidScrubResultOrThrow(
+          {
+            modelId: "test-scrub-model",
+            rulesetVersion,
+            verdicts: [{ kind: "pii", span: "id", replacement: "[id]" }],
+          },
+          { rulesetVersion, text: "Ward 1 (id A)", requiredSpans: ["id"] },
+        ),
+      ),
+      "echoes the raw span",
+    );
+  });
+
+  it("rejects a bracketed span echo with surrounding punctuation inside the brackets", () => {
+    assertFabricationErrorWith(
+      thrownBy(() =>
+        assertValidScrubResultOrThrow(
+          {
+            modelId: "test-scrub-model",
+            rulesetVersion,
+            verdicts: [
+              { kind: "pii", span: "john@example.com", replacement: "[ john@example.com ]" },
+            ],
+          },
+          {
+            rulesetVersion,
+            text: "mail john@example.com now",
+            requiredSpans: ["john@example.com"],
+          },
+        ),
+      ),
+      "echoes the raw span",
+    );
+  });
+
+  it("accepts adjacent verdicts covering a candidate that includes a two-letter span", () => {
     assert.doesNotThrow(() =>
       assertValidScrubResultOrThrow(
         {
           modelId: "test-scrub-model",
           rulesetVersion,
           verdicts: [
-            { kind: "pii", span: "Alice", replacement: "Priya Okafor" },
-            { kind: "pii", span: " Smith", replacement: "Okafor" },
+            { kind: "pii", span: "Al", replacement: "Alan Turing" },
+            { kind: "pii", span: " Ward", replacement: " Pradesh" },
           ],
         },
-        {
-          rulesetVersion,
-          text: "Alice Smith is here",
-          requiredSpans: ["Alice Smith"],
-        },
+        { rulesetVersion, text: "Al Ward is here", requiredSpans: ["Al Ward"] },
       ),
     );
   });

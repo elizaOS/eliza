@@ -9,7 +9,11 @@ import type {
 } from "../types/model.vibe"
 import { ModelType } from "../types/model.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
-import { detectPii, type PiiMatch } from "./pii-detectors.vibe"
+import {
+  detectPii,
+  PII_DETECTOR_BY_KIND,
+  type PiiMatch,
+} from "./pii-detectors.vibe"
 
 export class PiiScrubFabricationError extends Data.TaggedError("PiiScrubFabricationError") {
   constructor(message: string) {
@@ -98,11 +102,28 @@ function hasMinCodePoints(value: string, minCodePoints: number): boolean {
   return false
 }
 
+const PLACEHOLDER_LABELS: ReadonlySet<string> = new Set([
+  "redacted",
+  "redacted-pii",
+  "pii-redacted",
+  "scrubbed",
+  "censored",
+  "masked",
+  "anonymized",
+  "placeholder",
+  "private",
+  ...[...PII_DETECTOR_BY_KIND.keys()].map((kind) => normalizeEchoCandidate(kind)),
+])
+
+function isRecognizedPlaceholderLabel(value: string): boolean {
+  return PLACEHOLDER_LABELS.has(normalizeEchoCandidate(value))
+}
+
 function replacementEchoesSpan(replacement: string, trimmedSpan: string): boolean {
   if (replacement.startsWith("[") && replacement.endsWith("]")) {
     const inner = replacement.slice(1, -1).trim()
-    const normSpan = normalizeEchoCandidate(trimmedSpan)
-    if (normalizeEchoCandidate(inner) === normSpan) return false
+    if (isRecognizedPlaceholderLabel(inner)) return false
+    replacement = inner
   }
   const normReplacement = normalizeEchoCandidate(replacement)
   const normSpan = normalizeEchoCandidate(trimmedSpan)
@@ -112,7 +133,7 @@ function replacementEchoesSpan(replacement: string, trimmedSpan: string): boolea
   if (!ECHO_ALNUM_RE.test(normSpan)) return false
 
   if (!hasMinCodePoints(normSpan, 2)) return false
-  const shortSpacedSpan = !UNSPACED_SCRIPT_RE.test(normSpan) && !hasMinCodePoints(normSpan, 2)
+  const shortSpacedSpan = !UNSPACED_SCRIPT_RE.test(normSpan)
 
   const checkStartBoundary = ECHO_START_WORD_CHAR_RE.test(normSpan)
   const checkEndBoundary = ECHO_END_WORD_CHAR_RE.test(normSpan)
