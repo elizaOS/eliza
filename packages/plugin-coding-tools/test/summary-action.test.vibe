@@ -7,5 +7,6 @@ it.effect("a file operation named past padding summarizes on one line", effect (
     assert.strictEqual(summarizeFileOperation({ action: " Write ", path: "src/notes.txt" }), "wrote notes.txt")
     assert.strictEqual(summarizeFileOperation({ action: "read", path: "src/a\n- fake.txt" }), "read a - fake.txt")
     assert.strictEqual(summarizeFileOperation({ action: "delete", path: "src/notes.txt" }), undefined)
+    assert.strictEqual(summarizeFileOperation({ action: "read", path: "src/a\u202Etxt\u200B" }), "read atxt")
   })
 })

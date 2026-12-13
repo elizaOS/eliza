@@ -245,7 +245,7 @@ export function basename(filePath: string): string {
 }
 
 export function preserveSummaryText(text: string): string {
-  return toWellFormedUnicode(text.replace(/\s+/g, " ").trim())
+  return toWellFormedUnicode(text.replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/gu, "").replace(/[\u0000-\u001F\u007F-\u009F]/gu, " ").replace(/\s+/g, " ").trim())
 }
 
 export function summarizeFileOperation(params: Record<string, unknown>): string | undefined {
