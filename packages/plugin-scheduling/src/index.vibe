@@ -338,9 +338,9 @@ export class SchedulingService extends Service {
   }
 
   async resolveAnchorTimeMs(providerId: string, taskId: string, nowMs: number): Promise<number | null> {
-    const provider = this.anchorProviders.get(providerId)
-    if (!provider) return null
-    return provider.resolveAnchorTimeMs(taskId, nowMs)
+    const provider = this.anchorProviders.get(providerId.trim())
+    if (!provider || taskId.trim() === "") return null
+    return provider.resolveAnchorTimeMs(taskId.trim(), nowMs)
   }
 
   consolidateTaskIds(policyId: string, taskIds: readonly string[]): readonly string[] {
