@@ -1,0 +1,10 @@
+// spec/assistant/replies.md, "Story: Hear what this turn proves about my request"
+import { assert, it } from "@effect/vitest"
+import { forTheOwner } from "../src/replies.vibe"
+
+it.effect("no owner text that renders as nothing is verified", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(forTheOwner("\u200B\u202E"), {})
+    assert.deepStrictEqual(forTheOwner("Done."), { userFacingText: "Done.", verifiedUserFacing: true })
+  })
+})

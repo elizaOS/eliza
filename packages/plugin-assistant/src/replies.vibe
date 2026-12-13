@@ -52,7 +52,8 @@ export interface Telling {
 }
 
 export function forTheOwner(text: string): Pick<ActionResult, "userFacingText" | "verifiedUserFacing"> {
-  return text.trim() === "" ? {} : { userFacingText: text, verifiedUserFacing: true }
+  const visible = text.replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/gu, "").trim()
+  return visible === "" ? {} : { userFacingText: text, verifiedUserFacing: true }
 }
 
 export function attributed(attempts: readonly Attempt[], target: string, telling: Telling, data: ProviderDataRecord = {}): ActionResult {
