@@ -1,6 +1,7 @@
 // spec/calendar/actions.md, "A repeating create carries its reviewed recurrence and reads back with it"
 import { assert, it } from "@effect/vitest"
 import { RecurrenceRecord } from "../src/index.vibe"
+import { reviewedGoogleRecurrenceLines } from "../src/series/recurrence-rule.vibe"
 
 it.effect('A repeating create carries its reviewed recurrence and reads back with it (spec/calendar/actions.md, "A repeating create carries its reviewed recurrence and reads back with it")', () => effect {
   const decode = Schema.decodeUnknownOption(RecurrenceRecord)
@@ -9,5 +10,9 @@ it.effect('A repeating create carries its reviewed recurrence and reads back wit
     assert.isTrue(Option.isNone(decode({ rule: "weekly", excluded: ["2026-02-29T00:00:00Z"] })))
     assert.isTrue(Option.isSome(decode({ rule: "daily", until: "2024-02-29T00:00:00Z" })))
     assert.isTrue(Option.isSome(decode({ rule: "daily", until: "2026-03-02T00:00:00.123Z", excluded: ["2026-03-01T00:00:00Z"] })))
+    assert.isUndefined(reviewedGoogleRecurrenceLines({ rule: "daily", until: "not-a-date" }))
+    assert.isUndefined(reviewedGoogleRecurrenceLines({ rule: "daily", until: "2026-02-31T10:00:00Z" }))
+    assert.isUndefined(reviewedGoogleRecurrenceLines({ rule: "weekly", excluded: ["2026-02-29T10:00:00Z"] }))
+    assert.deepStrictEqual(reviewedGoogleRecurrenceLines({ rule: "daily", until: "2024-02-29T10:00:00Z" }), ["RRULE:FREQ=DAILY;UNTIL=20240229T100000Z"])
   })
 })
