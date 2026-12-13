@@ -1,0 +1,29 @@
+import { assert, it } from "@effect/vitest"
+import { finishJournalEntry, nativeActionJournalMachine, reserveJournalEntry, type Receipt, type Reservation } from "../src/index.vibe"
+
+it.effect("a finish receipt named past padding finishes its reservation", effect () => {
+  const reservation: Reservation = {
+    ownerScope: "owner-1", proposalId: "prop-42", operationId: "op-42",
+    operationHash: "sha256:op42", recordDigest: "sha256:rec42",
+  }
+  const finishedScopes: string[] = []
+  const client = {
+    reserve: async () => ({ created: true, entry: {} }),
+    finish: async ({ scope, proposalId }: { scope: string; proposalId: string }) => {
+      finishedScopes.push(`${scope}:${proposalId}`)
+      return {}
+    },
+  }
+  provide nativeActionJournalMachine() {
+    try reserveJournalEntry(reservation, client as never)
+    const receipt: Receipt = {
+      reserved: { ...reservation, ownerScope: " owner-1 ", proposalId: " prop-42 " },
+      terminal: "JournalCancelled", summaryDigest: "cancelled-by-owner", resultDigest: "none",
+    }
+    const finished = try finishJournalEntry(receipt, client as never)
+    try Effect.try(() => {
+      assert.strictEqual(finished.tag, "Terminal")
+      assert.deepStrictEqual(finishedScopes, ["owner-1:prop-42"])
+    })
+  }
+})
