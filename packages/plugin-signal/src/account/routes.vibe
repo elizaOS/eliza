@@ -303,7 +303,7 @@ function messagingRoutes(account: SignalAccount): LocalRoute[] {
 
 function groupAndAgentRoutes(account: SignalAccount, agent: SignalAgent): LocalRoute[] {
   return [
-    { method: "POST", path: `${signalAccountRoot}/groups`, maxBodyBytes: 16384, handler: (input) => answer(effect { const b = try bodyOf(CreateGroupBody, input, "create group"); return try account.createGroup(b.title, b.members, b.disappearingSeconds ?? 0, b.adminOnly === true) }) },
+    { method: "POST", path: `${signalAccountRoot}/groups`, maxBodyBytes: 16384, handler: (input) => answer(effect { const b = try bodyOf(CreateGroupBody, input, "create group"); if (b.title.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() === "") throw invalid("create group"); return try account.createGroup(b.title.trim(), [...new Set(b.members.map((member) => member.trim()))].filter((member) => member !== ""), b.disappearingSeconds ?? 0, b.adminOnly === true) }) },
     { method: "POST", path: `${signalAccountRoot}/groups/join`, maxBodyBytes: 1024, handler: (input) => answer(effect { const b = try bodyOf(JoinGroupBody, input, "join group"); return try account.joinGroupByLink(b.inviteLink) }) },
     { method: "PATCH", path: `${signalAccountRoot}/groups/{id}`, maxBodyBytes: 4096, handler: (input) => answer(effect { const b = try bodyOf(UpdateGroupBody, input, "update group"); return try account.updateGroup(try chatParamOf(input, "id"), b) }) },
     { method: "POST", path: `${signalAccountRoot}/groups/{id}/members`, maxBodyBytes: 4096, handler: (input) => answer(effect { const b = try bodyOf(AddMembersBody, input, "add members"); return try account.addGroupMembers(try chatParamOf(input, "id"), b.members) }) },
