@@ -1,11 +1,15 @@
 // spec/pdf/index.md, "Story: Read text and metadata from a PDF"
 import { assert, it } from "@effect/vitest"
-import { visibleText } from "../src/index.vibe"
+import { isBlankPageText, visibleText } from "../src/index.vibe"
 
 it.effect('blank-rendering OCR or vision text reads as no text (spec/pdf/index.md, "Story: Read text and metadata from a PDF")', effect () => {
   try Effect.try(() => {
     assert.strictEqual(visibleText("\u200b"), undefined)
     assert.strictEqual(visibleText("\u1160"), undefined)
+    assert.strictEqual(visibleText("\u0600"), undefined)
     assert.strictEqual(visibleText(" visible "), "visible")
+    assert.strictEqual(isBlankPageText("\u200b[BLANK PAGE]"), true)
+    assert.strictEqual(isBlankPageText("[BLANK PAGE]\u1160"), true)
+    assert.strictEqual(isBlankPageText("text [BLANK PAGE]"), false)
   })
 })

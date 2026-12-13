@@ -63,7 +63,7 @@ export interface PdfDocumentExtraction {
 }
 
 const BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
 
 // Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
 // control or format controls) name nothing here: trim() alone let a value
@@ -74,6 +74,12 @@ export function visibleText(value: string | undefined): string | undefined {
   if (value === undefined) return undefined
   const trimmed = value.trim()
   return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+// The vision sentinel still names a blank page when blank-rendering
+// characters pad it: compare against the blank-stripped form.
+export function isBlankPageText(value: string): boolean {
+  return value.replace(BLANK_RENDERING, "").trim() === "[BLANK PAGE]"
 }
 
 function readInfoText(info: Record<string, unknown>, key: string): string | undefined {
@@ -209,14 +215,14 @@ effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, o
           })
           try ensureCurrent(options)
           visionText = visibleText(observation.description) ?? ""
-          if (visionText === "" || (visionText === "[BLANK PAGE]" && (visibleText(nativeText) !== undefined || ocrText !== null || (operations.fnArray.length > 0 && ocrPage === undefined)))) {
+          if (visionText === "" || (isBlankPageText(visionText) && (visibleText(nativeText) !== undefined || ocrText !== null || (operations.fnArray.length > 0 && ocrPage === undefined)))) {
             throw new PdfExtractionFailed({ reason: "PDF page visual transcription lacked matching evidence." })
           }
-          method = visionText === "[BLANK PAGE]" ? "blank" : visibleText(nativeText) === undefined ? "vision" : "native+vision"
+          method = isBlankPageText(visionText) ? "blank" : visibleText(nativeText) === undefined ? "vision" : "native+vision"
         }
         const result: PdfReadPage = {
           pageNumber, width: viewport.width, height: viewport.height, nativeText, visionText, ocrText, hasVisualContent, method,
-          text: [nativeText, ocrText ?? "", visionText === "[BLANK PAGE]" ? "" : visionText].filter((part) => visibleText(part) !== undefined).join("\n\n"),
+          text: [nativeText, ocrText ?? "", isBlankPageText(visionText) ? "" : visionText].filter((part) => visibleText(part) !== undefined).join("\n\n"),
         }
         try read.send({ type: "recordPdfPage", document: documentRef, pageNumber, visualSucceeded: !complete || visionText !== "", authorized: true })
         pages.push(result)
