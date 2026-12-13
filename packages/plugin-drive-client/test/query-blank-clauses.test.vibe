@@ -1,0 +1,10 @@
+// spec/cloud/services/google/drive.md, "Identifiers are strictly validated, Drive queries use one audited escaper, and listing stays bounded without looping"
+import { assert, it } from "@effect/vitest"
+import { buildDriveQuery } from "../src/drive/validation.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(buildDriveQuery({ parentId: "", nameContains: "\u200b", ownerEmail: " " }), "trashed = false")
+    assert.strictEqual(buildDriveQuery({ parentId: "folder-1", nameContains: "report" }), "trashed = false and 'folder-1' in parents and name contains 'report'")
+  })
+})
