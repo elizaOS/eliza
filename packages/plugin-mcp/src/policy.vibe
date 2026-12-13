@@ -75,7 +75,7 @@ export function normalizeMcpCommand(command: string): string {
   const trimmed = command.trim()
   if (trimmed === "" || /[\0\r\n;|&$`<>]/.test(trimmed)) return ""
   const baseName = trimmed.replace(/\\/g, "/").split("/").pop() ?? ""
-  return baseName.replace(/\.(exe|cmd|bat)$/i, "").toLowerCase()
+  return baseName.replace(/\.(exe|cmd|bat)$/i, "").replace(/\.+$/u, "").toLowerCase().replace(/^python3\.\d+$/u, "python3")
 }
 
 export function isAllowedStdioCommand(command: string, allowedCommands: readonly string[] = DEFAULT_ALLOWED_STDIO_COMMANDS): boolean {
