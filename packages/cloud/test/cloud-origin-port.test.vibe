@@ -1,0 +1,9 @@
+// spec/cloud/client.md, "Story: Use the cloud from the device as configured"
+import { assert, it } from "@effect/vitest"
+import { createCloudClient } from "../src/client/client.vibe"
+
+it.effect("a cloud origin at port zero is refused (spec/cloud/client.md, 'Story: Use the cloud from the device as configured')", () =>
+  effect {
+    const outcome = (baseUrl: string) => { try { createCloudClient({ baseUrl, credential: () => undefined }); return "kept" } catch { return "refused" } }
+    assert.deepStrictEqual([outcome("https://api.example.com:0"), outcome("https://api.example.com:8443"), outcome("https://api.example.com")], ["refused", "kept", "kept"])
+  })
