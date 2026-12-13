@@ -1015,6 +1015,34 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
     const promoted = pool.listSessions().filter(({ id }) => id !== worker.sessionId && id !== another.sessionId)
     assert.deepStrictEqual(promoted.map(({ label, workdir }) => [label, workdir]), [["following", root]])
   }, Effect.promise(() => pool.stop()))
+  for (const turns of [2, 3, 1]) {
+    const waiting = new AcpService(launched)
+    services[ACP_SUBPROCESS_SERVICE_TYPE] = waiting
+    try Effect.ensuring(effect {
+      const root = realPath(dir)
+      const workdir = initTempGitRepo(makeTempDir("delayed-", root))
+      const first = try waiting.spawnSessionEffect({ workdir: root })
+      const second = try waiting.spawnSessionEffect({ workdir: root })
+      const agents = turns === 3 ? `${goal} | lane-reopen` : goal
+      const queued = try tryPromise(() => createTaskAction.handler(launched, makeMessage(agents), undefined, { parameters: { agents, workdir } }))
+      const taskId = String(queued.promptData?.taskId)
+      assert.deepStrictEqual([queued.success, waiting.getCapacity().queuedCount, durable.getTask(taskId)?.task.status], [true, Math.max(2, turns), "open"])
+      if (turns === 1) assert.strictEqual(try waiting.cancelQueued(waiting.admissionQueue[1]!.id), true)
+      const finished = try Deferred.make<void>()
+      const seen = new Set<string>()
+      const unsubscribe = waiting.onSessionEvent((id, event) => {
+        if (event !== "task_complete" || waiting.getSession(id)?.taskId !== taskId) return
+        seen.add(id)
+        if (seen.size === turns) runSync(Deferred.succeed(finished, undefined))
+      })
+      try tryPromise(() => Promise.all([waiting.stopSession(first.sessionId), waiting.stopSession(second.sessionId)]))
+      try Deferred.await(finished)
+      unsubscribe()
+      const after = durable.getTask(taskId)!
+      assert.deepStrictEqual([after.task.status, after.sessions.length, after.decisions.length, waiting.getCapacity().activeWorkers, waiting.getCapacity().queuedCount],
+        turns === 1 ? ["active", 1, 0, 1, 0] : ["done", turns, 1, 0, 0])
+    }, Effect.promise(() => waiting.stop()))
+  }
   const storage = makeTempDir("store-", outside)
   const disk = new OrchestratorTaskService(launched, try Effect.try(() => new FileTaskStore(`${storage}/tasks.json`)))
   const rejectedTask = disk.createTask({ title: "Save a coding worker" })?.task

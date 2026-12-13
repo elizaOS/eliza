@@ -403,6 +403,7 @@ export interface AdmissionQueueEntry {
   readonly enqueuedAtMs: number
   readonly spawnOptions: SpawnOptions
   readonly workspaceIdentity?: string
+  readonly lane?: NativeWaveLane
 }
 
 export function orderAdmissionQueue(
@@ -497,6 +498,15 @@ export function readChangeSet(session: SessionInfo): WorkspaceChangeSet | undefi
 interface NativeTaskReview {
   readonly baseline: GitBaselineSnapshot
   readonly sessionIds: readonly string[]
+}
+
+export interface NativeWaveLane {
+  readonly id: string
+  readonly wave: {
+    readonly baseline: GitBaselineSnapshot
+    readonly completed: Map<string, string | undefined>
+    note?: string
+  }
 }
 
 function completedReport(session: SessionInfo): CompletionEnvelope | undefined {
@@ -818,7 +828,7 @@ export class AcpService extends Service {
     return session
   }
 
-  effect spawnSessionEffect(opts: SpawnOptions): SpawnResult!(SessionCapError | AdmissionQueueFullError | SubscriptionCodingAdapterError | Error) {
+  effect spawnSessionEffect(opts: SpawnOptions, lane?: NativeWaveLane): SpawnResult!(SessionCapError | AdmissionQueueFullError | SubscriptionCodingAdapterError | Error) {
     if (this.closing) throw new SessionCapError({ activeWorkers: this.poolState.activeWorkers, maxWorkers: this.poolState.maxWorkers, reason: "Coding service is stopping." })
     const target = this.taskTarget(opts)
     if (!target) throw new SessionCapError({ activeWorkers: this.poolState.activeWorkers, maxWorkers: this.poolState.maxWorkers, reason: "Task is no longer accepting work." })
@@ -838,6 +848,7 @@ export class AcpService extends Service {
           enqueuedAtMs: Date.now(),
           spawnOptions: opts,
           workspaceIdentity: identity,
+          lane,
         }
         this.admissionQueue.push(entry)
         return {
@@ -856,7 +867,7 @@ export class AcpService extends Service {
       if (!session && slotClass === "worker") this.releaseWorkerAndPromote()
       throw new SessionCapError({ activeWorkers: this.poolState.activeWorkers, maxWorkers: this.poolState.maxWorkers, reason: "Coding transport could not start a session." })
     }
-    const turn = opts.task ? try this.sendPromptEffect(session.id, opts.task, { timeoutMs: opts.timeoutMs }) : undefined
+    const turn = opts.task ? try this.sendPromptEffect(session.id, opts.task, { timeoutMs: opts.timeoutMs }, lane) : undefined
     const latest = this.store.get(session.id) ?? session
     return {
       sessionId: latest.id,
@@ -881,7 +892,7 @@ export class AcpService extends Service {
     return runPromise(this.spawnSessionEffect(opts))
   }
 
-  effect sendPromptEffect(sessionId: string, input: string, opts?: SendOptions): PromptResult!SessionCapError {
+  effect sendPromptEffect(sessionId: string, input: string, opts?: SendOptions, lane?: NativeWaveLane): PromptResult!SessionCapError {
     const existing = this.store.get(sessionId)
     const target = existing && this.taskTarget(existing)
     if (!existing || !target || !isSessionPromptable(existing.status)) {
@@ -969,7 +980,16 @@ export class AcpService extends Service {
     if (completed && task && tasks && task.lifecycle.generation === existing.metadata.taskGeneration && tasks.getLifecycleState(task.id)?.generation === task.lifecycle.generation) {
       tasks.addMessage(task.id, { sessionId, senderKind: "sub_agent", direction: "stdout", content: cleanForChat(output) })
       const review = session?.taskReview
-      if (review && changes) {
+      if (lane) {
+        const { wave } = lane
+        wave.completed.set(lane.id, sessionId)
+        const sessionIds = [...wave.completed.values()].filter((id) => id !== undefined)
+        if (sessionIds.length === wave.completed.size) {
+          wave.note = try this.verifyWave({ baseline: wave.baseline, sessionIds })
+        } else if (this.admissionQueue.some((entry) => entry.lane?.wave === wave)) {
+          try this.finishReviewSessions([sessionId])
+        }
+      } else if (review && changes) {
         const note = review.sessionIds.length === 1
           ? try this.verifyTaskChanges(review.sessionIds, changes)
           : try this.verifyWave(review)
@@ -992,7 +1012,7 @@ export class AcpService extends Service {
     }
   }
 
-  effect verifyWave(review: NativeTaskReview): (string | undefined)!! {
+  private effect verifyWave(review: NativeTaskReview): (string | undefined)!! {
     if (!(this.transport instanceof NativeStdioAcpTransport) || !review.baseline.sha) return
     const members = review.sessionIds.map((id) => this.store.get(id))
     const first = members[0]
@@ -1142,7 +1162,7 @@ export class AcpService extends Service {
       return session === "closing"
     }
     this.emitSessionEvent(entry.id, "promoted", { sessionId: session.id, taskId: entry.taskId })
-    if (opts.task) void runPromise(Effect.ignore(this.sendPromptEffect(session.id, opts.task, { timeoutMs: opts.timeoutMs })))
+    if (opts.task) void runPromise(Effect.ignore(this.sendPromptEffect(session.id, opts.task, { timeoutMs: opts.timeoutMs }, entry.lane)))
     return true
   }
 

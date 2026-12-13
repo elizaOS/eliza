@@ -22,6 +22,7 @@ import {
   AcpService,
   type ChildDirectiveOutcome,
   NativeStdioAcpTransport,
+  type NativeWaveLane,
   acpChildAgentSessions,
   deliverChildPrompt,
   endChildSession,
@@ -354,8 +355,8 @@ type LaneAttempt = { readonly laneId: string } & (
   | (SpawnFailure & { readonly ok: false; readonly label: string; readonly agentType: AgentType; readonly workdir: string; readonly status: "errored" | "refused" })
 )
 
-effect function spawnForTask(acp: AcpService, tasks: OrchestratorTaskService | undefined, opts: SpawnOptions): (SpawnResult | { failure: SpawnFailure })!! {
-  const result = acp.spawnSessionEffect(opts) catch (cause) => {
+effect function spawnForTask(acp: AcpService, tasks: OrchestratorTaskService | undefined, opts: SpawnOptions, lane?: NativeWaveLane): (SpawnResult | { failure: SpawnFailure })!! {
+  const result = acp.spawnSessionEffect(opts, lane) catch (cause) => {
     const session = cause instanceof SessionCapError && cause.sessionId ? cause : undefined
     const acceptance = session ? session.acceptance ?? "unknown" : "rejected"
     const { code, reason } = failureOf(cause, "SPAWN_FAILED")
@@ -456,6 +457,9 @@ async function runCreateLanes(
   const { acp, tasks, bag, message, plan, doc, agentType, workdir } = ctx
   const baseline = doc && plan.lanes.length > 1 && acp.transport instanceof NativeStdioAcpTransport
     ? await runPromise(captureGitBaseline(workdir)) : undefined
+  const review: NativeWaveLane["wave"] | undefined = baseline?.sha
+    ? { baseline, completed: new Map(plan.lanes.map((lane) => [lane.id, undefined])) }
+    : undefined
   const completedLaneIds = new Set<string>()
   const capHeld = new Map<string, string>()
   const remaining = [...plan.lanes]
@@ -519,7 +523,7 @@ async function runCreateLanes(
         task: lane.task,
         label,
         taskId: doc?.task.id,
-      }, doc, plan.lanes.length === 1))
+      }, doc, plan.lanes.length === 1), review && { id: lane.id, wave: review })
       if ("failure" in res) {
         return { laneId: lane.id, agentType, workdir, status: res.failure.sessionId ? "errored" : "refused", label, ok: false, ...res.failure }
       }
@@ -560,9 +564,8 @@ async function runCreateLanes(
   const failed = spawned.find((s) => !s.ok)
   const admitted = spawned.filter((s) => s.sessionId).length
   if (doc && !admitted) tasks?.deleteTask(doc.task.id)
-  let verificationNote: string | undefined
-  if (baseline?.sha && completedLaneIds.size === plan.lanes.length) {
-    verificationNote = await runPromise(acp.verifyWave({ baseline, sessionIds: succeeded.map((session) => session.sessionId) }))
+  const verificationNote = review?.note
+  if (review && completedLaneIds.size === plan.lanes.length) {
     for (const session of succeeded) {
       const finalStatus = acp.getSession(session.sessionId)?.status
       if (finalStatus && finalStatus !== session.status) spawned[spawned.indexOf(session)] = { ...session, status: finalStatus }
