@@ -4,7 +4,9 @@ import { quoteTweetText } from "../src/limits-and-text.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(quoteTweetText("hi", "123?x=1"), "hi")
+    let refused = false
+    try { quoteTweetText("hi", "123?x=1") } catch { refused = true }
+    assert.isTrue(refused)
     assert.strictEqual(quoteTweetText("hi", "123"), "hi https://twitter.com/i/status/123")
   })
 })

@@ -70,7 +70,8 @@ export function countTwitterWeightedLength(text: string): number {
 }
 
 export function quoteTweetText(text: string, quotedTweetId: string): string {
-  return /^\d+$/u.test(quotedTweetId) ? `${text} https://twitter.com/i/status/${quotedTweetId}` : text
+  if (!/^\d+$/u.test(quotedTweetId)) throw new Error("A quoted tweet id must be numeric")
+  return `${text} https://twitter.com/i/status/${quotedTweetId}`
 }
 
 export function quoteThreadFirstChunkMaxLength(
