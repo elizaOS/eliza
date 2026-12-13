@@ -71,9 +71,9 @@ function textDataKey(note: StickyNote): string {
 }
 
 export function plainNoteContentKey(title: string, body: string, color: string): string {
-  return ["", title, body, color, ""].join("\u0000")
+  return JSON.stringify(["", title, body, color, ""])
 }
 
 export function noteContentKey(note: StickyNote): string {
-  return [(note.format === undefined || note.format.kind === "text") ? "" : note.id, note.title, note.body, note.color, textDataKey(note)].join("\u0000")
+  return JSON.stringify([(note.format === undefined || note.format.kind === "text") ? "" : note.id, note.title, note.body, note.color, textDataKey(note)])
 }
