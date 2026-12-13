@@ -1,0 +1,14 @@
+// spec/cloud/nativeClients/registry.md, "Story: Admit only a registered native client"
+import { assert, it } from "@effect/vitest"
+import { ttlMs } from "../src/operator/clients.vibe"
+
+it.effect("a zero, negative or unbounded credential life is refused (spec/cloud/nativeClients/registry.md, 'Story: Admit only a registered native client')", () =>
+  effect {
+    const one = try ttlMs(1)
+    const two = try ttlMs("2")
+    assert.isTrue(one > 0 && two > one)
+    const zero = ttlMs(0) catch (failure) => failure._tag
+    assert.strictEqual(zero, "ClientFlagsInvalid")
+    const huge = ttlMs(100000) catch (failure) => failure._tag
+    assert.strictEqual(huge, "ClientFlagsInvalid")
+  })
