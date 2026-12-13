@@ -1,0 +1,12 @@
+// spec/os/browser/surface/dock.md, "Each helper event fires once for the change it reports"
+import { assert, it } from "@effect/vitest"
+import { dockState } from "../src/bridges/surface.vibe"
+
+it.effect("an unsupported embedded dock or negative bounds are refused (spec/os/browser/surface/dock.md, 'Each helper event fires once for the change it reports')", () =>
+  effect {
+    const failureOf = (work: Promise<unknown>) => work.then(() => "none", () => "refused")
+    const plugin = (dock: unknown) => ({ getBrowserDockState: async () => dock }) as never
+    assert.strictEqual(try promise(() => failureOf(dockState(plugin({ supported: false, embedded: true, bounds: { x: 0, y: 0, width: 10, height: 10 } })))), "refused")
+    assert.strictEqual(try promise(() => failureOf(dockState(plugin({ supported: true, embedded: true, bounds: { x: 0, y: 0, width: -1, height: 10 } })))), "refused")
+    assert.deepStrictEqual(try promise(() => dockState(plugin({ supported: true, embedded: false, bounds: { x: 0, y: 0, width: 0, height: 0 } }))), { supported: true, embedded: false, bounds: { x: 0, y: 0, width: 0, height: 0 } })
+  })

@@ -129,8 +129,9 @@ schema Navigation {
 schema Crashed { id: string; owner: string; session: string; epoch: number; didCrash: boolean; url: string | null }
 schema Closed { id: string; owner: string; session: string; epoch: number; reason: "profile-purged" }
 schema Keyboard { visible: boolean; height: number }
-schema Bounds { x: number; y: number; width: number; height: number }
-schema Dock { supported: boolean; embedded: boolean; bounds: Bounds }
+const DockBound = Schema.Finite.check(Schema.makeFilter((value: number) => value >= 0))
+schema Bounds { x: DockBound; y: DockBound; width: DockBound; height: DockBound }
+const Dock = Schema.Struct({ supported: Schema.Boolean, embedded: Schema.Boolean, bounds: Bounds }).check(Schema.makeFilter((dock) => dock.supported || !dock.embedded))
 schema HelperEntry { permissionGranted: boolean; visible: boolean; fullScreen: boolean }
 schema HelperReturned { presentation: "full-screen" }
 schema HelperReturnFailed { code: string }
