@@ -314,6 +314,10 @@ export effect function verifyGoogleChatWebhook(
     spaceId: body.spaceId,
     eventId: body.eventId,
   }
+  const renders = (value: string | undefined) => value === undefined || /[\p{L}\p{N}]/u.test(value)
+  if (!renders(body.appId) || !renders(body.spaceId) || !renders(body.eventId) || !renders(body.text) || !renders(body.sender)) {
+    throw new ChatDeliveryRefused({ reason: "Google Chat webhook payload names nothing readable." })
+  }
   if (!chatDeliveryAllowed(binding, delivery, verified)) {
     throw new ChatDeliveryRefused({ reason: "Google Chat webhook delivery was not verified for an enabled installation and space." })
   }
