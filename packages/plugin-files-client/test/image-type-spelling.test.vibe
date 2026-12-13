@@ -1,0 +1,11 @@
+// spec/files/images.md, "An image is admitted only within its byte, pixel and page bounds"
+import { assert, it } from "@effect/vitest"
+import { imageAdmitted } from "../src/documents/images.vibe"
+
+it.effect("a scan image named past mime case and parameters is admitted", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(imageAdmitted({ type: "IMAGE/PNG", size: 1024 }), true)
+    assert.strictEqual(imageAdmitted({ type: " image/jpeg;charset=binary ", size: 1024 }), true)
+    assert.strictEqual(imageAdmitted({ type: "image/gif", size: 1024 }), false)
+  })
+})
