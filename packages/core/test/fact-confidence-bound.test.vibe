@@ -7,4 +7,6 @@ it.effect("a confidence past one does not become the merged confidence (spec/cor
     const existing = { metadata: { confidence: 0.5 } } as never
     assert.strictEqual(mergeStrongerFactMetadata(existing, { metadata: { confidence: 2 } } as never), null)
     assert.strictEqual(mergeStrongerFactMetadata(existing, { metadata: { confidence: 0.9 } } as never)?.confidence, 0.9)
+    assert.strictEqual(mergeStrongerFactMetadata({ metadata: { confidence: 2 } } as never, { metadata: { confidence: 0 } } as never)?.confidence, 0)
+    assert.strictEqual(mergeStrongerFactMetadata({ metadata: {} } as never, { metadata: { confidence: 0 } } as never)?.confidence, 0)
   })
