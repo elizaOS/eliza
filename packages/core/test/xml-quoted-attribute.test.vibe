@@ -1,0 +1,22 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseKeyValueXml } from "../src/utils.vibe"
+
+it("XML start tags end after quoted attribute values, not at a quoted > (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><name title=\"a > b\">Alice</name></response>"),
+    { name: "Alice" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><name title='a > b'>Bob</name></response>"),
+    { name: "Bob" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><name title=\"x/>\">Alice</name></response>"),
+    { name: "Alice" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><empty/><name title=\"plain\">Alice</name><city>Jakarta</city></response>"),
+    { name: "Alice", city: "Jakarta" },
+  )
+})
