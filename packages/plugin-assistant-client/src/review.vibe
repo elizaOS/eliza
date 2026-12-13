@@ -11,8 +11,13 @@ export function isForegroundReviewType(type: unknown): boolean {
 }
 
 export function readForegroundReviewOperation(value: unknown): ForegroundReviewOperation | undefined {
-  const operation = readOperation(value)?.operation
-  return operation !== undefined && isForegroundReviewType(operation.type) ? operation as ForegroundReviewOperation : undefined
+  const named = typeof value === "object" && value !== null && "type" in value && typeof value.type === "string"
+    ? { ...value, type: value.type.trim().toLowerCase() }
+    : value
+  const operation = readOperation(named)?.operation
+  return operation !== undefined && isForegroundReviewType(operation.type)
+    ? { ...operation, type: operation.type.trim().toLowerCase() } as ForegroundReviewOperation
+    : undefined
 }
 
 export function isForegroundReviewOperation(value: unknown): value is ForegroundReviewOperation {
