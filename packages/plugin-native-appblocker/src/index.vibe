@@ -91,7 +91,7 @@ schema SelectAppsReply {
 export error AppBlockSelectionRefused
 
 const BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
 
 // Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
 // control or format controls) name nothing here: trim() alone let a value
@@ -102,6 +102,14 @@ export function visibleText(value: string | undefined): string | undefined {
   if (value === undefined) return undefined
   const trimmed = value.trim()
   return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+// An identifier is the value the engine looks up, so blank-rendering
+// characters inside it are stripped, not just checked: "com.example\u200b"
+// selects the same app as "com.example", and an all-blank id selects none.
+export function visibleId(value: string | undefined): string | undefined {
+  const cleaned = visibleText(value)?.replace(BLANK_RENDERING, "").trim()
+  return cleaned ? cleaned : undefined
 }
 
 function toAppBlockEngine(engine: BlockStatus["engine"]): AppBlockEngine {
@@ -132,8 +140,8 @@ export effect function applyAppBlock(options: Parameters<AppBlockerPlugin["block
   const status = try getStatus(port)
   const engine = toAppBlockEngine(status.engine)
   const grant = toBlockGrant(status)
-  const installedIds = [...new Set(options.packageNames ?? [])].filter((value) => visibleText(value) !== undefined)
-  const pickedTokens = [...new Set(options.appTokens ?? [])].filter((value) => visibleText(value) !== undefined)
+  const installedIds = [...new Set((options.packageNames ?? []).map((value) => visibleId(value) ?? "").filter((value) => value !== ""))]
+  const pickedTokens = [...new Set((options.appTokens ?? []).map((value) => visibleId(value) ?? "").filter((value) => value !== ""))]
   const nowMs = try Clock.currentTimeMillis
   const delta = (options.durationMinutes ?? 0) * 60000
   if (options.durationMinutes != null && (!Number.isSafeInteger(delta) || delta <= 0 || !Number.isSafeInteger(nowMs + delta))) {
@@ -166,10 +174,10 @@ export effect function selectApps(port: AppBlockerPlugin = AppBlocker) {
   const result = try nativeReply("ElizaAppBlocker", "selectApps", SelectAppsReply, () => port.selectApps())
   if (result.cancelled) return result
   const installedIds = engine === "UsageOverlay"
-    ? [...new Set(result.apps.map((app) => app.packageName.trim()).filter((id) => visibleText(id) !== undefined))]
+    ? [...new Set(result.apps.map((app) => visibleId(app.packageName) ?? "").filter((id) => id !== ""))]
     : []
   const pickedTokens = engine === "FamilyControls"
-    ? [...new Set(result.apps.map((app) => (app.tokenData ?? "").trim()).filter((token) => visibleText(token) !== undefined))]
+    ? [...new Set(result.apps.map((app) => visibleId(app.tokenData) ?? "").filter((token) => token !== ""))]
     : []
   if (!validAppSelection(engine, { installedIds, pickedTokens })) throw new AppBlockSelectionRefused()
   return result
@@ -183,5 +191,5 @@ export effect function getInstalledApps(port: AppBlockerPlugin = AppBlocker) {
     throw new AppBlockSelectionRefused()
   }
   const reply = try nativeReply("ElizaAppBlocker", "getInstalledApps", InstalledAppsReply, () => port.getInstalledApps())
-  return { apps: reply.apps.filter((app) => visibleText(app.packageName) !== undefined) }
+  return { apps: reply.apps.map((app) => ({ ...app, packageName: visibleId(app.packageName) ?? "" })).filter((app) => app.packageName !== "") }
 }
