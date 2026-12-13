@@ -121,16 +121,22 @@ export function scoreChunksBm25AndCosine(
   chunks: readonly KnowledgeChunk[],
   options?: RetrievalScoringOptions,
 ): ScoredChunk[] {
-  if (chunks.length === 0) return []
+  const seenChunkIds = new Set<string>()
+  const uniqueChunks = chunks.filter((chunk) => {
+    if (seenChunkIds.has(chunk.chunkId)) return false
+    seenChunkIds.add(chunk.chunkId)
+    return true
+  })
+  if (uniqueChunks.length === 0) return []
   const queryTokens = tokenizeText(query)
   const uniqueQueryTerms = [...new Set(queryTokens)]
   const k1 = options?.k1 ?? 1.5
   const b = options?.b ?? 0.75
-  const totalDocs = chunks.length
-  const totalLength = chunks.reduce((sum, chunk) => sum + chunk.tokens.length, 0)
+  const totalDocs = uniqueChunks.length
+  const totalLength = uniqueChunks.reduce((sum, chunk) => sum + chunk.tokens.length, 0)
   const avgDocLength = totalLength === 0 ? 1 : totalLength / totalDocs
   const docFreq = new Map<string, number>()
-  for (const chunk of chunks) {
+  for (const chunk of uniqueChunks) {
     const seen = new Set(chunk.tokens)
     for (const term of seen) {
       docFreq.set(term, (docFreq.get(term) ?? 0) + 1)
@@ -141,7 +147,7 @@ export function scoreChunksBm25AndCosine(
   const lexicalWeight = options?.lexicalWeight ?? (hasEmbedding ? 0.65 : 1.0)
   const semanticWeight = options?.semanticWeight ?? (hasEmbedding ? 0.35 : 0.0)
   const scored: ScoredChunk[] = []
-  for (const chunk of chunks) {
+  for (const chunk of uniqueChunks) {
     const termCounts = new Map<string, number>()
     for (const token of chunk.tokens) {
       termCounts.set(token, (termCounts.get(token) ?? 0) + 1)
