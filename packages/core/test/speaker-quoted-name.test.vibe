@@ -7,4 +7,8 @@ it.effect("quoted and unquoted evidence names one speaker (spec/core/protocols.m
     const found = inferSpeakerNameOrThrow({ speakerId: "s1", evidence: [{ source: "self_introduction", confidence: 0.95, name: "\"Ana\"" }, { source: "platform_roster", confidence: 0.9, name: "Ana" }] } as never)
     assert.strictEqual(found.candidateNames.length, 1)
     assert.strictEqual(found.displayName, "Ana")
+    const mismatched = inferSpeakerNameOrThrow({ speakerId: "s1", evidence: [{ source: "self_introduction", confidence: 0.95, name: "'Ana\"" }, { source: "platform_roster", confidence: 0.9, name: "Ana" }] } as never)
+    assert.strictEqual(mismatched.candidateNames.length, 2)
+    const quotedEmpty = inferSpeakerNameOrThrow({ speakerId: "s1", evidence: [{ source: "self_introduction", confidence: 0.95, name: "\" \"" }] } as never)
+    assert.strictEqual(quotedEmpty.candidateNames[0]?.name, "\" \"")
   })

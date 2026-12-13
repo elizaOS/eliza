@@ -173,8 +173,10 @@ function normalizeName(name: string): string {
 
 function displayName(name: string): string {
   const trimmed = trimEndCharacters(name.trim().replace(/\s+/g, " "), ".,;:!?")
-  const quoted = /^["'“”‘’](.+)["'“”‘’]$/.exec(trimmed)
-  return quoted ? trimEndCharacters(quoted[1].trim(), ".,;:!?") : trimmed
+  const pairs: Record<string, string> = { '"': '"', "'": "'", "“": "”", "‘": "’" }
+  const inner = trimmed.length >= 2 && pairs[trimmed[0]] === trimmed[trimmed.length - 1]
+    ? trimEndCharacters(trimmed.slice(1, -1).trim(), ".,;:!?") : ""
+  return inner === "" ? trimmed : inner
 }
 
 function firstName(name: string): string {
