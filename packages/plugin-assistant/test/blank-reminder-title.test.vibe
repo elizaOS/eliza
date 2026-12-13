@@ -1,0 +1,12 @@
+// spec/assistant/reminders.md, "Story: Create the reminder I asked for, and only that"
+import { assert, it } from "@effect/vitest"
+import { visibleText } from "../src/reminders.vibe"
+
+it.effect('blank-rendering text reads as unset (spec/assistant/reminders.md, "Story: Create the reminder I asked for, and only that")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(visibleText("\u200b"), undefined)
+    assert.strictEqual(visibleText("\u1160"), undefined)
+    assert.strictEqual(visibleText("\u0600"), undefined)
+    assert.strictEqual(visibleText(" visible "), "visible")
+  })
+})

@@ -133,8 +133,23 @@ const checkSystem = [
   'Reply with one JSON object and nothing else: {"requested": boolean, "clock": "utc" | "owner_local", "destination": "chat" | "device" | null, "alert": "alert" | "silent" | null, "important": boolean}.',
 ].join("\n")
 
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 export effect function checkOriginalMessage(text: string) {
-  if (text.trim() === "") return undefined
+  if (visibleText(text) === undefined) return undefined
   const model = try Model
   const said = model.complete(checkSystem, text, "low") catch () => ""
   const check = decodeCheck(said.trim().replace(/^```(?:json)?\s*|\s*```$/gu, ""))
@@ -235,7 +250,7 @@ export effect function createReminder(request: ReminderRequest) {
     if (checked.reminderPhase !== "IntentReady") {
       return { kind: verified ? "notRequested" : "unverified", intent: checked } satisfies ReminderOutcome
     }
-    if (plan.title.trim() === "") return { kind: "blankTitle", intent: try send({ type: "cancelReminder" }) } satisfies ReminderOutcome
+    if (visibleText(plan.title) === undefined) return { kind: "blankTitle", intent: try send({ type: "cancelReminder" }) } satisfies ReminderOutcome
     const alert = alertWhenUnstated(recoveredChoice(checked.plannedAlert, checked.extractedAlert))
     const statedDestination = recoveredChoice(checked.plannedDestination, checked.extractedDestination)
     const due = plan.due
@@ -309,7 +324,7 @@ function metadataText(task: TaskRow, name: string): string {
 }
 
 export effect function deliverReminder(task: TaskRow) {
-  const body = metadataText(task, "body").trim() || task.promptInstructions.trim() || metadataText(task, "title").trim()
+  const body = visibleText(metadataText(task, "body")) ?? visibleText(task.promptInstructions) ?? visibleText(metadataText(task, "title")) ?? ""
   const presentation = try issueReminderPresentation(body, body, "Reminder")
   if (presentation === undefined) return { kind: "undeliverable", error: "The reminder has no text to present" } satisfies DeliveryAnswer
   const room = task.metadata.roomId
@@ -438,7 +453,7 @@ export effect function escalateReminder(input: unknown, messageId: string) {
     return { success: false, text: "Say which reminder should escalate and how, such as: nudge me again if I don't respond in 30 minutes.", data: { outcome: "REMINDER_ESCALATION_INVALID" } } satisfies ActionResult
   }
   const request = decoded.value
-  const target = request.target?.trim() ?? ""
+  const target = visibleText(request.target) ?? ""
   if (target === "") {
     return { success: false, text: "Global escalation rules are not supported yet. Name a reminder and I'll set its escalation.", data: { outcome: "GLOBAL_ESCALATION_UNSUPPORTED" } } satisfies ActionResult
   }
@@ -448,7 +463,7 @@ export effect function escalateReminder(input: unknown, messageId: string) {
 }
 
 const deictic = /^(?:(?:that|this)(?:\s+one)?|it|the last one)$/iu
-const namedTarget = (target: unknown) => typeof target === "string" && target.trim() !== "" && !deictic.test(target.trim()) ? target : undefined
+const namedTarget = (target: unknown) => typeof target === "string" && visibleText(target) !== undefined && !deictic.test(target.trim()) ? target : undefined
 
 function nothingToRetract(request: Pick<ReminderRequest, "messageId">, at: number): ActionResult {
   const receipt = unchangedReceipt({ operation: "reminder.retract", kind: "reminder", id: "recent", key: `reminder:retract:${request.messageId}`, at }, "no_match")
@@ -561,7 +576,7 @@ export effect function moveReminder(move: MoveRequest, request: OwnerRequest) {
 
 export effect function renameReminder(target: unknown, title: unknown, messageId: string) {
   const named = typeof target === "string" ? target.trim() : ""
-  const renamed = typeof title === "string" ? title.trim() : ""
+  const renamed = typeof title === "string" ? visibleText(title) ?? "" : ""
   const matches = named === "" ? [] : try namedReminders(named)
   const at = try (try Facts).now()
   const key = `reminder:rename:${messageId}`
