@@ -1,0 +1,13 @@
+// spec/agent/voice/session.md, "Filler, sound annotations and the assistant's own echo are never a turn"
+import { assert, it } from "@effect/vitest"
+import { SegmentedSpeechPlayback } from "../src/voice/playback.vibe"
+
+it.effect("a padded segment is spoken and captioned as its words (spec/agent/voice/session.md, 'Filler, sound annotations and the assistant's own echo are never a turn')", () =>
+  effect {
+    const attached: string[] = []
+    const player = { preservesPitch: false, defaultPlaybackRate: 1, playbackRate: 1, src: "", addEventListener: () => {}, removeEventListener: () => {}, play: async () => {}, pause: () => {}, removeAttribute: () => {}, load: () => {} }
+    const playback = new SegmentedSpeechPlayback({ player: () => player as never, changed: () => {}, attach: (_player: unknown, text: string) => { attached.push(text); return { loaded: new Promise(() => {}), dispose: () => {} } } as never)
+    void playback.speakSegments(["  hello there  ", "   "])
+    assert.deepStrictEqual(attached, ["hello there"])
+    playback.stop()
+  })
