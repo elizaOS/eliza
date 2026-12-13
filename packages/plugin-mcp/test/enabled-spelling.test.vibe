@@ -4,7 +4,17 @@ import { parseMcpServersSetting } from "../src/service.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(parseMcpServersSetting({ a: { type: "stdio", command: "node", enabled: "false" } }).a?.enabled, false)
-    assert.strictEqual(parseMcpServersSetting({ a: { type: "stdio", command: "node", enabled: 0 } }).a?.enabled, false)
+    const enabled = (value: unknown) => parseMcpServersSetting({ a: { type: "stdio", command: "node", enabled: value } }).a?.enabled
+    assert.strictEqual(enabled("false"), false)
+    assert.strictEqual(enabled("disabled"), false)
+    assert.strictEqual(enabled("disable"), false)
+    assert.strictEqual(enabled("inactive"), false)
+    assert.strictEqual(enabled("0.0"), false)
+    assert.strictEqual(enabled("00"), false)
+    assert.strictEqual(enabled(0), false)
+    assert.strictEqual(enabled(Number.NaN), false)
+    assert.strictEqual(enabled("yes"), true)
+    assert.strictEqual(enabled("true"), true)
+    assert.strictEqual(enabled(1), true)
   })
 })

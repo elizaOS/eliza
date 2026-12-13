@@ -37,9 +37,19 @@ interface ManagedServerEntry {
   lastError?: string
 }
 
+function enabledOf(raw: unknown): boolean {
+  if (typeof raw === "boolean") return raw
+  if (typeof raw === "number") return Number.isFinite(raw) && raw !== 0
+  if (typeof raw !== "string") return true
+  const word = raw.normalize("NFKC").trim().toLowerCase()
+  if (["true", "yes", "on", "enable", "enabled", "active"].includes(word)) return true
+  if (/^[+-]?(\d+\.?\d*|\.\d+)$/u.test(word)) return Number(word) !== 0
+  return false
+}
+
 function parseServerConfig(raw: unknown): McpServerConfig | undefined {
   if (!isSchemaNode(raw)) return undefined
-  const enabled = typeof raw.enabled === "boolean" ? raw.enabled : typeof raw.enabled === "number" ? raw.enabled !== 0 : typeof raw.enabled === "string" ? !["false", "0", "no", "off", ""].includes(raw.enabled.trim().toLowerCase()) : true
+  const enabled = enabledOf(raw.enabled)
   const serverEpoch = typeof raw.serverEpoch === "number" && Number.isSafeInteger(raw.serverEpoch) && raw.serverEpoch > 0 ? raw.serverEpoch : 1
   if (raw.transport === "StdioTransport" || raw.type === "stdio") {
     if (typeof raw.command !== "string" || raw.command.trim() === "") return undefined
