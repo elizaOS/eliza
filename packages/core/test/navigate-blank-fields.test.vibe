@@ -9,4 +9,7 @@ it.effect("blank navigate fields are absent and padded ones read plainly (spec/c
     assert.strictEqual(payload.viewPath, "/home")
     assert.isUndefined(payload.viewLabel)
     assert.strictEqual(payload.action, "open")
+    const invisible = normalizeShellNavigateViewPayload({ viewId: "\u200B", viewLabel: "\uFE0F" })
+    assert.isUndefined(invisible.viewId)
+    assert.isUndefined(invisible.viewLabel)
   })

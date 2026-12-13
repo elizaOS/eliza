@@ -178,19 +178,20 @@ export function normalizeShellNavigateViewPayload(
     )
     : undefined
 
+  const readableField = (value: unknown): string | undefined => typeof value === "string" && value.replace(/[\u200b-\u200d\u2060\ufe0f\u00ad]/g, "").trim() !== "" ? value.trim() : undefined
   const completedActionHandoffId = normalizeCompletedActionHandoffId(
     data.completedActionHandoffId,
   )
 
   return {
-    viewId: readNonEmptyString(typeof data.viewId === "string" ? data.viewId.trim() : data.viewId),
-    viewPath: readNonEmptyString(typeof data.viewPath === "string" ? data.viewPath.trim() : data.viewPath),
-    viewLabel: readNonEmptyString(typeof data.viewLabel === "string" ? data.viewLabel.trim() : data.viewLabel),
+    viewId: readableField(data.viewId),
+    viewPath: readableField(data.viewPath),
+    viewLabel: readableField(data.viewLabel),
     viewType: readViewType(data.viewType),
     source: data.source === "agent" || data.source === "user"
       ? data.source
       : undefined,
-    action: readNonEmptyString(typeof data.action === "string" ? data.action.trim() : data.action),
+    action: readableField(data.action),
     subview: readNonEmptyString(data.subview),
     views: views && views.length > 0 ? views : undefined,
     layout: readNonEmptyString(data.layout),
