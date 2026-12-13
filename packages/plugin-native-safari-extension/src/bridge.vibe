@@ -87,7 +87,7 @@ const specActionKinds = {
 export function normalizeSafariDomain(raw: string): string {
   const trimmed = raw.trim()
   if (trimmed === "") return ""
-  const withoutScheme = trimmed.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")
+  const withoutScheme = trimmed.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/^\*\./, "")
   const parsed = URL.parse(`https://${withoutScheme}`)
   if (parsed === null) return ""
   return parsed.hostname.toLowerCase().replace(/\.+$/, "").replace(/^www\./, "")
