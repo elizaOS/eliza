@@ -98,7 +98,7 @@ export effect function finishJournalEntry(
 export effect function readJournalEntry(ownerScope: string, proposalId: string) {
   const journal = try Machine
   const entry = try journal.get()
-  return mayRead(entry, ownerScope, proposalId) ? Option.some(entry) : Option.none<Entry>()
+  return mayRead(entry, ownerScope.trim(), proposalId.trim()) ? Option.some(entry) : Option.none<Entry>()
 }
 
 export effect function receiveJournalEvent(input: unknown) {
