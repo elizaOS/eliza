@@ -110,6 +110,13 @@ function normalizeToken(value: string | undefined | null): string {
   return trimOptionalString(value).toLowerCase()
 }
 
+// A channel or peer segment must occupy exactly one colon-delimited field:
+// encode the separator (and the escape itself) so shifted segment pairs
+// cannot land on the same key. Plain segments are unchanged.
+function encodeKeySegment(value: string): string {
+  return value.replace(/%/g, "%25").replace(/:/g, "%3a")
+}
+
 export function normalizeMainKey(value: string | undefined | null): string {
   return normalizeToken(value) || DEFAULT_MAIN_KEY
 }
@@ -192,7 +199,7 @@ export function buildAgentPeerSessionKey(params: {
 }): string {
   const peerKind = params.peerKind ?? "dm"
   const agent = `agent:${normalizeAgentId(params.agentId)}`
-  const channel = () => params.channel.trim().toLowerCase() || "unknown"
+  const channel = () => encodeKeySegment(params.channel.trim().toLowerCase() || "unknown")
   if (peerKind === "dm") {
     const dmScope = params.dmScope ?? "main"
     let peerId = trimOptionalString(params.peerId)
@@ -208,17 +215,17 @@ export function buildAgentPeerSessionKey(params: {
     }
     peerId = peerId.toLowerCase()
     if (dmScope === "per-account-channel-peer" && peerId) {
-      return `${agent}:${channel()}:${normalizeAccountId(params.accountId)}:dm:${peerId}`
+      return `${agent}:${channel()}:${normalizeAccountId(params.accountId)}:dm:${encodeKeySegment(peerId)}`
     }
-    if (dmScope === "per-channel-peer" && peerId) return `${agent}:${channel()}:dm:${peerId}`
-    if (dmScope === "per-peer" && peerId) return `${agent}:dm:${peerId}`
+    if (dmScope === "per-channel-peer" && peerId) return `${agent}:${channel()}:dm:${encodeKeySegment(peerId)}`
+    if (dmScope === "per-peer" && peerId) return `${agent}:dm:${encodeKeySegment(peerId)}`
     return buildAgentMainSessionKey({
       agentId: params.agentId,
       mainKey: params.mainKey,
     })
   }
   const peerId = (trimOptionalString(params.peerId) || "unknown").toLowerCase()
-  return `${agent}:${channel()}:${peerKind}:${peerId}`
+  return `${agent}:${channel()}:${peerKind}:${encodeKeySegment(peerId)}`
 }
 
 function resolveLinkedPeerId(params: {
@@ -309,9 +316,9 @@ export function buildGroupHistoryKey(params: {
   peerKind: "group" | "channel"
   peerId: string
 }): string {
-  const channel = normalizeToken(params.channel) || "unknown"
+  const channel = encodeKeySegment(normalizeToken(params.channel) || "unknown")
   const accountId = normalizeAccountId(params.accountId)
-  const peerId = params.peerId.trim().toLowerCase() || "unknown"
+  const peerId = encodeKeySegment(params.peerId.trim().toLowerCase() || "unknown")
   return `${channel}:${accountId}:${params.peerKind}:${peerId}`
 }
 

@@ -1,0 +1,20 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { buildAgentPeerSessionKey, buildGroupHistoryKey } from "../src/utils/session-key.vibe"
+
+it.effect("a colon in a channel or peer id does not merge two peer sessions (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    const a = buildAgentPeerSessionKey({ agentId: "main", channel: "x", peerId: "y:dm:z", dmScope: "per-channel-peer" })
+    const b = buildAgentPeerSessionKey({ agentId: "main", channel: "x:dm:y", peerId: "z", dmScope: "per-channel-peer" })
+    assert.notStrictEqual(a, b)
+    assert.strictEqual(buildAgentPeerSessionKey({ agentId: "main", channel: "telegram", peerId: "42", dmScope: "per-channel-peer" }), "agent:main:telegram:dm:42")
+    assert.notStrictEqual(
+      buildAgentPeerSessionKey({ agentId: "main", channel: "x", peerId: "a:b", dmScope: "per-peer" }),
+      buildAgentPeerSessionKey({ agentId: "main", channel: "x", peerId: "a%3ab", dmScope: "per-peer" }),
+    )
+    assert.notStrictEqual(
+      buildGroupHistoryKey({ channel: "x", peerKind: "group", peerId: "y:default:group:z" }),
+      buildGroupHistoryKey({ channel: "x:default:group:y", peerKind: "group", peerId: "z" }),
+    )
+    assert.strictEqual(buildGroupHistoryKey({ channel: "telegram", peerKind: "group", peerId: "42" }), "telegram:default:group:42")
+  })
