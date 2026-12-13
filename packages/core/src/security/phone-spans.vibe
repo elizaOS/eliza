@@ -42,7 +42,13 @@ function coordinateDecimal(text: string, start: number, end: number): boolean {
 export function findPhoneSpans(text: string): Array<{ value: string; start: number; end: number }> {
   const cards = mapsCards(text)
   return [...text.matchAll(PHONE_PATTERN)]
-    .map((phone) => ({ value: phone[0], start: phone.index, end: phone.index + phone[0].length }))
+    .map((phone) => {
+      const start = phone.index
+      const baseEnd = start + phone[0].length
+      const extension = /^\s*(?:ext\.?|extension|x)\s*\d{1,6}(?!\d)/i.exec(text.slice(baseEnd))?.[0] ?? ""
+      const end = baseEnd + extension.length
+      return { value: text.slice(start, end), start, end }
+    })
     .filter(({ value, start, end }) =>
       e164Length(value)
       && !cards.some(([from, to]) => start >= from && end <= to)
