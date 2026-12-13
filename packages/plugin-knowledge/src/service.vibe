@@ -25,6 +25,13 @@ import {
 
 export error DocumentStoreUnavailable { reason: string; cause?: unknown }
 export error DocumentMissingOrDenied { docId: string }
+export error DocumentIngestRefused { reason: string }
+
+export function ingestIdentityProblem(ownerId: string, title: string): string | undefined {
+  if (!/[\p{L}\p{N}]/u.test(ownerId)) return "An owner that renders as text is required to ingest a document."
+  if (!/[\p{L}\p{N}]/u.test(title)) return "A title that renders as text is required to ingest a document."
+  return undefined
+}
 
 export service KnowledgeStore {
   list(viewerId: string): KnowledgeDocument[]!DocumentStoreUnavailable
@@ -261,6 +268,8 @@ export class KnowledgeService extends Service {
 
   effect ingestDocumentEffect(params: IngestDocumentParams) {
     return try this.serial(effect {
+      const identityProblem = ingestIdentityProblem(params.ownerId, params.title)
+      if (identityProblem !== undefined) throw new DocumentIngestRefused({ reason: identityProblem })
       let assignedId = params.docId !== undefined && /[\p{L}\p{N}]/u.test(params.docId) ? params.docId.trim() : ""
       if (assignedId === "") {
         const known = new Set(try this.readIndex())
@@ -275,10 +284,10 @@ export class KnowledgeService extends Service {
       const ingested = try machine.send({
         type: "ingest",
         docId: assignedId,
-        ownerId: /[\p{L}\p{N}]/u.test(params.ownerId) ? params.ownerId.trim() : "",
+        ownerId: params.ownerId.trim(),
         scope,
         audience,
-        title: /[\p{L}\p{N}]/u.test(params.title) ? params.title.trim() : "",
+        title: params.title.trim(),
       })
       try this.writePayload(assignedId, params.content, [])
       if (params.autoIndex === false) {
