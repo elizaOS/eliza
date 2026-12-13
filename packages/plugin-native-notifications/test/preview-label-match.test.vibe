@@ -1,0 +1,22 @@
+import { assert, it } from "@effect/vitest"
+import { listMirroredNotifications } from "../src/index.vibe"
+
+it.effect("a preview is shown when the app label matches past padding and case", effect () => {
+  const row = {
+    id: "notice-1", revision: "rev-1", source: "external", appLabel: " chatapp ",
+    title: "Message", text: "Hi there", at: 1700000000000, clearable: true, canOpen: true,
+  }
+  const device = {
+    mirrorStatus: async () => ({
+      revision: "mirror-rev-1", enabled: true, accessGranted: true, connected: true, paused: false,
+      history: true, historyUnavailable: false,
+      apps: [{ packageName: "com.chat", label: "ChatApp", preview: true, available: true }],
+    }),
+    list: async () => ({ items: [row], scope: "owner" }),
+  }
+  const listed = try listMirroredNotifications({ unlocked: true, foreground: true }, device as never)
+  try Effect.try(() => {
+    assert.strictEqual(listed.items[0]?.title, "Message")
+    assert.strictEqual(listed.items[0]?.text, "Hi there")
+  })
+})
