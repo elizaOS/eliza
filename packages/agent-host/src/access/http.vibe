@@ -64,7 +64,7 @@ module node {
       id: "events", method: "events_subscribe",
       payload: {
         ...Object.fromEntries(params),
-        streams: params.get("streams")?.split(",") ?? [],
+        streams: params.get("streams")?.split(",").map((stream) => stream.trim()).filter(Boolean) ?? [],
         ...(authorization === undefined ? {} : { headers: { authorization } }),
       },
     })))

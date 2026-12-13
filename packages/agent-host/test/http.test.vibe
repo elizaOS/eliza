@@ -131,7 +131,11 @@ module node {
     const anonymous = await fetch(`${bench.origin}/api/events?streams=conversation`).then(answer)
     const unnamed = await fetch(`${bench.origin}/api/events`, { headers: { authorization } }).then(answer)
     const doubled = await fetch(`${bench.origin}/api/events?streams=a&streams=b`, { headers: { authorization } }).then(answer)
-    return { subscribed, third, heard, openAfterClose, anonymous: anonymous.status, unnamed: unnamed.status, doubled: doubled.status }
+    const trailing = await subscribe(bench, "streams=conversation,%20run,")
+    const trailingSeen = [trailing.status, await trailing.next()]
+    trailing.close()
+    await settle(() => bench.open() === 0)
+    return { subscribed, third, heard, openAfterClose, anonymous: anonymous.status, unnamed: unnamed.status, doubled: doubled.status, trailing: trailingSeen }
   }
 
   export async function stopping(bench: Bench) {
@@ -205,6 +209,7 @@ it.effect('Server-sent events: two Root feeds are confirmed and carry an event, 
     anonymous: 401,
     unnamed: 400,
     doubled: 400,
+    trailing: [200, { type: "subscribed" }],
   }))
 }, 30_000)
 
