@@ -1,0 +1,9 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { getProvidedApiToken } from "../src/security/request-token.vibe"
+
+it("a later safe header entry is read and entries that cannot be tokens yield none (spec/core/privacy.md, 'Story: Publish scrub completion only after durable privacy work')", () => {
+    assert.strictEqual(getProvidedApiToken({ headers: { "x-api-key": ["bad token", "good-token"] } } as never), "good-token")
+    assert.strictEqual(getProvidedApiToken({ headers: { "x-api-key": "good-token" } } as never), "good-token")
+    assert.strictEqual(getProvidedApiToken({ headers: { "x-api-key": ["bad token", "also bad"] } } as never), null)
+})
