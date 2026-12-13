@@ -1,0 +1,13 @@
+// spec/core/concurrentConnectors.md, "Story: Retain captured transports during registry replacement"
+import { assert, it } from "@effect/vitest"
+import { getMessageConnectors, registerMessageConnector } from "../src/runtime/connector-registry.vibe"
+
+it.effect("replacing a connector without a handler retires the old handler (spec/core/concurrentConnectors.md, 'Story: Retain captured transports during registry replacement')", () =>
+  effect {
+    const tables = { runtime: { agentId: "a", logger: { warn: () => undefined, debug: () => undefined } }, sendHandlers: new Map(), messageConnectors: new Map(), postConnectors: new Map() } as never
+    try registerMessageConnector(tables, { source: "chat", sendHandler: async () => undefined } as never)
+    assert.strictEqual(tables.sendHandlers.size, 1)
+    try registerMessageConnector(tables, { source: "chat" } as never)
+    assert.strictEqual(tables.sendHandlers.size, 0)
+    assert.strictEqual(getMessageConnectors(tables).length, 1)
+  })
