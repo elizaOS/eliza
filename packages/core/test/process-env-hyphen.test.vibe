@@ -1,0 +1,10 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { isProcessOnlyEnvKey } from "../src/security/process-env-policy.vibe"
+
+it.effect("a hyphen-joined process-only key is still process-only (spec/core/privacy.md, 'Story: Publish scrub completion only after durable privacy work')", () =>
+  effect {
+    assert.isTrue(isProcessOnlyEnvKey("ELIZA-TEE-SECRET"))
+    assert.isTrue(isProcessOnlyEnvKey("ELIZA_TEE_SECRET"))
+    assert.isFalse(isProcessOnlyEnvKey("MY_SETTING"))
+  })

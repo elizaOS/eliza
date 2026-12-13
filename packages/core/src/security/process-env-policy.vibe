@@ -10,6 +10,6 @@ export const PROCESS_ONLY_ENV_KEY_PREFIXES: readonly string[] = [
 ]
 
 export function isProcessOnlyEnvKey(key: string): boolean {
-  const upper = key.trim().toUpperCase()
+  const upper = key.trim().toUpperCase().replace(/-/g, "_")
   return PROCESS_ONLY_ENV_KEY_PREFIXES.some((prefix) => upper.startsWith(prefix))
 }
