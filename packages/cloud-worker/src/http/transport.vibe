@@ -22,7 +22,7 @@ const requestIdPattern = /^[A-Za-z0-9._:-]{8,128}$/
 
 export function declaredBodyProblem(header: string | undefined, limit: number): string | undefined {
   if (header === undefined) return undefined
-  if (!/^(0|[1-9][0-9]*)$/.test(header)) return "the declared body length is not written whole"
+  if (!/^[0-9]+$/.test(header)) return "the declared body length is not written whole"
   return Number(header) <= limit ? undefined : "the declared body is too large"
 }
 type Compatibility = (route: Route) => (HttpServerResponse.HttpServerResponse | undefined)!Refused

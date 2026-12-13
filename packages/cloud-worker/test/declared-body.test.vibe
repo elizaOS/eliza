@@ -5,6 +5,8 @@ import { declaredBodyProblem } from "../src/http/transport.vibe"
 it("a negative, exponent or over-limit declared length is refused and a plain length is read (spec/cloud/deployment.md, 'Story: Answer only the deployment's own callers')", () => {
     assert.strictEqual(declaredBodyProblem(undefined, 100), undefined)
     assert.strictEqual(declaredBodyProblem("100", 100), undefined)
+    assert.strictEqual(declaredBodyProblem("0100", 100), undefined)
+    assert.strictEqual(declaredBodyProblem("000", 100), undefined)
     assert.isTrue(declaredBodyProblem("-5", 100) !== undefined)
     assert.isTrue(declaredBodyProblem("1e3", 100) !== undefined)
     assert.isTrue(declaredBodyProblem("101", 100) !== undefined)
