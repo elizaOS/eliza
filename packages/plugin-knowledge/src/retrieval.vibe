@@ -31,7 +31,10 @@ export interface RetrievalScoringOptions {
 const tokenPattern = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu
 
 export function tokenizeText(text: string): string[] {
-  const matches = text.normalize("NFC").toLowerCase().match(tokenPattern)
+  const spaced = text.normalize("NFC")
+    .replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, "$1 $2")
+    .replace(/(\p{Lu}+)(\p{Lu}\p{Ll})/gu, "$1 $2")
+  const matches = spaced.toLowerCase().match(tokenPattern)
   return matches === null ? [] : [...matches]
 }
 
