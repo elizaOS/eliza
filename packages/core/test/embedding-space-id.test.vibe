@@ -1,0 +1,9 @@
+// spec/core/embeddingSpace.md, "Story: Keep stored vectors in their verified representation"
+import { assert, it } from "@effect/vitest"
+import { identifyEmbeddingVectorOrThrow } from "../src/embedding-vector-space.vibe"
+
+it.effect("a space id with inner whitespace is not a canonical identifier (spec/core/embeddingSpace.md, 'Story: Keep stored vectors in their verified representation')", () =>
+  effect {
+    assert.throws(() => identifyEmbeddingVectorOrThrow([1], "space id"))
+    assert.deepStrictEqual(identifyEmbeddingVectorOrThrow([1], "space-id"), [1])
+  })
