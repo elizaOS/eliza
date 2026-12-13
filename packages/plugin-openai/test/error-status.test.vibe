@@ -1,0 +1,11 @@
+// spec/openai/index.md, "A cooling route does not resend before the provider's reset"
+import { assert, it } from "@effect/vitest"
+import { readErrorStatus } from "../src/errors.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(readErrorStatus({ statusCode: 429.5, status: 429 }), 429)
+    assert.strictEqual(readErrorStatus({ statusCode: -1 }), undefined)
+    assert.strictEqual(readErrorStatus({ status: 503 }), 503)
+  })
+})

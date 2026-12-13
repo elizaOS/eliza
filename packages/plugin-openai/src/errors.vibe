@@ -84,10 +84,9 @@ export function extractErrorBodyMessage(responseBody: string | undefined): strin
 export function readErrorStatus(error: unknown): number | undefined {
   if (!error || typeof error !== "object") return undefined
   const record = error as { statusCode?: unknown; status?: unknown }
-  if (typeof record.statusCode === "number" && Number.isFinite(record.statusCode)) {
-    return record.statusCode
-  }
-  return typeof record.status === "number" && Number.isFinite(record.status) ? record.status : undefined
+  const holds = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 100 && value <= 599
+  if (holds(record.statusCode)) return record.statusCode
+  return holds(record.status) ? record.status : undefined
 }
 
 function readRetryAfterMs(error: unknown): number | undefined {
