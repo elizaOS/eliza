@@ -1,0 +1,16 @@
+// spec/agent/conversation/events.md, "Story: Hear about my conversations while my screen is open"
+import { assert, it } from "@effect/vitest"
+import { createEventHub } from "../src/conversation/events.vibe"
+
+it.effect("an inbox change naming no notice is not announced (spec/agent/conversation/events.md, 'Story: Hear about my conversations while my screen is open')", () =>
+  effect {
+    const delivered: unknown[] = []
+    const hub = createEventHub()
+    const feed = hub.hub.subscribe({ streams: ["notification"], clientId: undefined }, { deliver: (event) => { delivered.push(event) }, end: () => {} })
+    assert.strictEqual(feed.kind, "live")
+    hub.inboxChanged({ id: " ", runId: "run-1", seq: 1 } as never)
+    hub.inboxChanged({ id: "n1", runId: "run-1", seq: -1 } as never)
+    hub.inboxChanged({ id: "n1", runId: "run-1", seq: 2 } as never)
+    assert.strictEqual(delivered.length, 1)
+    try promise(() => hub.stop())
+  })

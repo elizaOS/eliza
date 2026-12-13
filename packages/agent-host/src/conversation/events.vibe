@@ -193,6 +193,7 @@ module node {
     }
 
     function inboxChanged({ id, runId, seq }: Parameters<ObserveInbox>[0]): void {
+      if (typeof id !== "string" || id.trim() === "" || typeof runId !== "string" || runId.trim() === "" || !Number.isSafeInteger(seq) || seq < 0) return
       const published = apply({ type: "publish", source: "AgentSource", news: { tag: "InboxChanged" } })
       if (published === undefined) return
       for (const frame of published.out) {
