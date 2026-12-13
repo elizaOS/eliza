@@ -1,0 +1,25 @@
+// spec/anthropic/index.md, "Transport must support the request and keeps the requested output budget"
+import { assert, describe, it } from "@effect/vitest"
+import { anthropicFetch } from "../src/request.egress.vibe"
+
+describe("anthropicFetch timeout ceiling", () => {
+  it("bounds an overflowing or infinite timeout instead of aborting at once", async () => {
+    const signals: AbortSignal[] = []
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = (async (_input, init) => {
+      signals.push(init?.signal as AbortSignal)
+      return new Response("{}")
+    }) as typeof fetch
+    try {
+      await anthropicFetch("https://example.invalid", {}, 2147483648)
+      await anthropicFetch("https://example.invalid", {}, Infinity)
+      await anthropicFetch("https://example.invalid", {}, 1)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      assert.isFalse(signals[0]?.aborted)
+      assert.isFalse(signals[1]?.aborted)
+      assert.isTrue(signals[2]?.aborted)
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+})
