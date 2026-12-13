@@ -6,4 +6,7 @@ it.effect("a user row cased or padded still is the stopped turn (spec/agent/clie
   effect {
     const rows = [{ role: " User ", clientMessageId: " m1 " }, { role: "assistant", clientMessageId: "m2" }]
     assert.strictEqual(findStoppedUserTurn(rows, "m1" as never), rows[0])
+    assert.strictEqual(findStoppedUserTurn([{ role: "user", clientMessageId: " " }], " " as never), undefined)
+    const malformed = [{ clientMessageId: "m1" }, { role: "user", clientMessageId: "m1" }] as never[]
+    assert.strictEqual(findStoppedUserTurn(malformed, "m1" as never), malformed[1])
   })
