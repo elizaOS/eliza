@@ -1,0 +1,11 @@
+// spec/agent/views.md, "Views are declared once at boot with distinct ids, paths and names, and never change after"
+import { assert, it } from "@effect/vitest"
+import { declareViews } from "../src/views/declarations.vibe"
+
+it.effect("dot segments, doubled slashes and a query name the same path once (spec/agent/views.md, 'Views are declared once at boot with distinct ids, paths and names, and never change after')", () =>
+  effect {
+    const declared = try declareViews([], [{ id: "home", label: "Home", path: "/a//./home?x=1" }] as never)
+    assert.strictEqual(declared.views[0]?.path, "/a/home")
+    const clash = try Effect.flip(declareViews([], [{ id: "home", label: "Home", path: "/home" }, { id: "house", label: "House", path: "/a/../home" }] as never))
+    assert.isDefined(clash)
+  })

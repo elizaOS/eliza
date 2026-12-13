@@ -22,8 +22,20 @@ export function foldName(name: string): string {
   return name.trim().toLocaleLowerCase("en-US")
 }
 
+function foldedPath(path: string): string {
+  const clean = path.trim().split(/[?#]/)[0] ?? ""
+  if (clean === "") return ""
+  const parts: string[] = []
+  for (const segment of clean.split("/")) {
+    if (segment === "" || segment === ".") continue
+    if (segment === "..") parts.pop()
+    else parts.push(segment)
+  }
+  return `/${parts.join("/")}`
+}
+
 function folded(view: DeclaredView): DeclaredView {
-  return { ...view, viewId: foldName(view.viewId), label: foldName(view.label), aliases: view.aliases.map(foldName) }
+  return { ...view, viewId: foldName(view.viewId), label: foldName(view.label), path: foldedPath(view.path), aliases: view.aliases.map(foldName) }
 }
 
 function replaces(launched: ViewDeclaration, builtin: PluginView): boolean {
