@@ -67,13 +67,13 @@ export interface DriveApprovalBinding {
 export function canonicalDriveApprovalDigest(binding: DriveApprovalBinding): string {
   return sha256Hex(JSON.stringify({
     operation: binding.operation,
-    fileId: binding.fileId ?? "",
-    targetLabel: binding.targetLabel ?? "",
-    role: binding.role ?? "",
+    fileId: binding.fileId ?? null,
+    targetLabel: binding.targetLabel ?? null,
+    role: binding.role ?? null,
     publicBadge: binding.publicBadge === true,
     externalRecipient: binding.externalRecipient === true,
-    driveId: binding.driveId ?? "",
-    range: binding.range ?? "",
+    driveId: binding.driveId ?? null,
+    range: binding.range ?? null,
   }))
 }
 

@@ -1,0 +1,10 @@
+// spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action"
+import { assert, it } from "@effect/vitest"
+import { canonicalDriveApprovalDigest } from "../src/agent/safety.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.notStrictEqual(canonicalDriveApprovalDigest({ operation: "share" }), canonicalDriveApprovalDigest({ operation: "share", fileId: "" }))
+    assert.strictEqual(canonicalDriveApprovalDigest({ operation: "share", fileId: "file-1" }), canonicalDriveApprovalDigest({ operation: "share", fileId: "file-1" }))
+  })
+})
