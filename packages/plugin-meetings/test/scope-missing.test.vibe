@@ -1,0 +1,12 @@
+// spec/meetings/disclosure.md, "Story: Enforce fail-closed transcript disclosure on session reads"
+import { assert, it } from "@effect/vitest"
+import { transcriptScopeFromRow } from "../src/disclosure.vibe"
+
+it.effect("a transcript row naming no scope is invalid", effect () => {
+  try Effect.try(() => {
+    const row = (transcript: string) => ({ content: { transcript } }) as never
+    assert.deepStrictEqual(transcriptScopeFromRow(row("{}")), { scope: "owner-private", valid: false })
+    assert.strictEqual(transcriptScopeFromRow(row('{"scope":42}')).valid, false)
+    assert.strictEqual(transcriptScopeFromRow(row('{"scope":"global"}')).valid, true)
+  })
+})
