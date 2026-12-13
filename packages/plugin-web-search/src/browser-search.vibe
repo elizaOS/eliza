@@ -190,7 +190,7 @@ function parseFrames(value: unknown): PageFrame[] | "empty" | "incomplete" | "in
   return out
 }
 
-function isGoogleHost(hostname: string): boolean {
+export function isGoogleHost(hostname: string): boolean {
   return hostname === "google.com" || hostname.endsWith(".google.com")
 }
 

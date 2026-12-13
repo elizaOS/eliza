@@ -1,9 +1,12 @@
 // spec/webSearch/index.md, "A citation needs a usable web destination and a heading"
 import { assert, it } from "@effect/vitest"
-import { canSearchInBrowser } from "../src/browser-search.vibe"
+import { isGoogleHost } from "../src/browser-search.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof canSearchInBrowser, "function")
+    assert.isTrue(isGoogleHost("mail.google.com"))
+    assert.isTrue(isGoogleHost("google.com"))
+    assert.isFalse(isGoogleHost("evilgoogle.com"))
+    assert.isFalse(isGoogleHost("google.com.evil.com"))
   })
 })
