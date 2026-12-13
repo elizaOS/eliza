@@ -159,9 +159,9 @@ export function handleTextEmbedding(
         ModelType.TEXT_EMBEDDING,
         trimmed,
         {
-          promptTokens: parsed.usage.prompt_tokens,
+          promptTokens: Math.max(0, parsed.usage.prompt_tokens),
           completionTokens: 0,
-          totalTokens: parsed.usage.total_tokens,
+          totalTokens: Math.max(0, parsed.usage.prompt_tokens, parsed.usage.total_tokens),
         },
         model,
       )
