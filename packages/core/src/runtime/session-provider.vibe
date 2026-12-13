@@ -13,7 +13,11 @@ interface SessionContext {
 }
 
 export function extractSessionContext(memory: Memory): SessionContext | null {
-  const clean = (value: unknown): string | undefined => typeof value === "string" && value.trim() !== "" ? value.trim() : undefined
+  const clean = (value: unknown): string | undefined => {
+    if (typeof value !== "string") return undefined
+    const cleaned = value.replace(/[\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu, "").trim()
+    return cleaned !== "" ? cleaned : undefined
+  }
   const directSessionId = clean(memory.sessionId)
   const directSessionKey = clean(memory.sessionKey)
 

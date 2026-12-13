@@ -6,4 +6,6 @@ it.effect("a blank session id falls through and a padded one reads trimmed (spec
   effect {
     assert.strictEqual(extractSessionContext({ sessionId: "  ", metadata: { sessionId: " s1 " } } as never)?.sessionId, "s1")
     assert.strictEqual(extractSessionContext({ sessionId: "  ", metadata: { sessionId: 7 } } as never), null)
+    assert.strictEqual(extractSessionContext({ sessionId: "\u200b", metadata: { sessionId: "s1" } } as never)?.sessionId, "s1")
+    assert.strictEqual(extractSessionContext({ sessionId: "\u200bs1" } as never)?.sessionId, "s1")
   })
