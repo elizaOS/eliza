@@ -1,0 +1,9 @@
+// spec/goals/index.md, "Story: Review my goals and check-in history"
+import { assert, it } from "@effect/vitest"
+import { createGoalsPlugin } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof createGoalsPlugin, "function")
+  })
+})

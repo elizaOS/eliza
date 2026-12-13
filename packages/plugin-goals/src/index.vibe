@@ -78,7 +78,8 @@ function formatGoalLine(row: GoalViewRow): string {
 }
 
 function formatHistoryLine(entry: GoalReviewEntry): string {
-  return `- [${entry.recordedAt}] ${entry.reviewText}`
+  const oneLine = (value: string) => value.replace(/[\r\n\u2028\u2029]+/gu, " ").replace(/\s+/gu, " ").trim()
+  return `- [${oneLine(entry.recordedAt)}] ${oneLine(entry.reviewText)}`
 }
 
 const ownerRefused: Refused = { refused: "Only the configured owner may view or import goals." }
