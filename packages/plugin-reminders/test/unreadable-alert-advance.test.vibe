@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { completeItem, createItem, emptyReminders } from "../src/document.vibe"
+
+it.effect("a repeating reminder with an unreadable alert lead advances to its next day", effect () => {
+  const now = Date.UTC(2026, 11, 13, 12, 0)
+  const made = createItem(emptyReminders(now), now, {
+    id: "rem-pills", title: "Pills", dueDate: "2026-12-13", dueMinute: 600, alertMinutes: 30, recurrence: "daily",
+  })
+  const document = made.next!
+  const stored = {
+    ...document,
+    items: document.items.map((item) => ({ ...item, alertMinutes: Number.NaN })),
+  }
+  const completed = completeItem(stored as never, now, "rem-pills", "UTC")
+  try Effect.try(() => {
+    assert.strictEqual(completed.value?.nextItem?.dueDate, "2026-12-14")
+    assert.strictEqual(completed.value?.item.completed, false)
+  })
+})

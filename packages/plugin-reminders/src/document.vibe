@@ -154,7 +154,8 @@ function advanceDueDate(dueDate: string, recurrence: ReminderRecurrence): string
 
 function nextFutureOccurrence(item: ReminderItem, now: number, timeZone: string): { readonly dueDate: string; readonly skippedDates: number } | undefined {
   if (item.dueDate === null) return undefined
-  const elapsedAt = now + (item.alertMinutes ?? 0) * 60_000
+  const alertLead = item.alertMinutes !== null && Number.isFinite(item.alertMinutes) ? item.alertMinutes : 0
+  const elapsedAt = now + alertLead * 60_000
   const elapsedDay = civilDateIn(elapsedAt, timeZone)
   let date = item.dueDate
   for (let skippedDates = 0; skippedDates < 40_000; skippedDates++) {
