@@ -58,8 +58,10 @@ export function readOutputArtifactSlice(
   const artifact = artifactStore.get(ref)
   if (!artifact) return { found: false, text: "", totalLines: 0, nextOffset: 0 }
   const lines = artifact.content.split("\n")
-  const start = Math.max(0, Math.min(offsetLine, lines.length))
-  const end = Math.min(lines.length, start + Math.max(1, limitLines))
+  const offset = Number.isFinite(offsetLine) ? Math.floor(offsetLine) : 0
+  const limit = Number.isFinite(limitLines) ? Math.floor(limitLines) : DEFAULT_MAX_OUTPUT_LINES
+  const start = Math.max(0, Math.min(offset, lines.length))
+  const end = Math.min(lines.length, start + Math.max(1, limit))
   return {
     found: true,
     text: lines.slice(start, end).join("\n"),

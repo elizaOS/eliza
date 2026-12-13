@@ -1,0 +1,13 @@
+// spec/agentOrchestrator/lanesAndRouting.md, "Output truncation and shift-handoff compaction keep context within token budgets"
+import { assert, it } from "@effect/vitest"
+import { readOutputArtifactSlice, storeOutputArtifact } from "../src/optimization.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const artifact = storeOutputArtifact("a\nb\nc")
+    const slice = readOutputArtifactSlice(artifact.ref, Number.NaN, Number.NaN)
+    assert.strictEqual(slice.found, true)
+    assert.strictEqual(slice.text, "a\nb\nc")
+    assert.strictEqual(slice.nextOffset, 3)
+  })
+})
