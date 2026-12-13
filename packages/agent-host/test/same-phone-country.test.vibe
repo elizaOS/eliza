@@ -1,0 +1,10 @@
+// spec/agent/deviceActions/telephony.md, "A proposed number is the owner's own, written or spoken in this message and not only inside the text to send"
+import { assert, it } from "@effect/vitest"
+import { samePhoneNumber } from "../src/device-actions/proposal/telephony/dial-number.vibe"
+
+it("a UK and US number sharing ten digits differ and NANP forms still match (spec/agent/deviceActions/telephony.md, 'A proposed number is the owner's own, written or spoken in this message and not only inside the text to send')", () => {
+    assert.isTrue(samePhoneNumber("+12025550123", "2025550123"))
+    assert.isTrue(samePhoneNumber("12025550123", "2025550123"))
+    assert.isFalse(samePhoneNumber("+442071234567", "+12071234567"))
+    assert.isFalse(samePhoneNumber("+442071234567", "2071234567"))
+})

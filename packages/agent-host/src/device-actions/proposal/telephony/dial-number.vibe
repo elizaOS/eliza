@@ -45,7 +45,10 @@ export function writtenPhoneNumbers(text: string): string[] {
 
 export function samePhoneNumber(a: string, b: string): boolean {
   const x = a.replace("+", ""), y = b.replace("+", "")
-  return x === y || (x.length >= 10 && y.length >= 10 && x.slice(-10) === y.slice(-10))
+  if (x === y) return true
+  const national = (value: string) => value.length === 10 ? value : value.length === 11 && value.startsWith("1") ? value.slice(1) : undefined
+  const left = national(x), right = national(y)
+  return left !== undefined && right !== undefined && left === right
 }
 
 export function writesUnreadableNumber(text: string, number: string): boolean {
