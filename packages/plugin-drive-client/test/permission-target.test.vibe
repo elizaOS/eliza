@@ -1,0 +1,12 @@
+// spec/cloud/services/google/drive.md, "Sharing validates permission targets by type and requires explicit owner confirmation for public or external shares"
+import { assert, it } from "@effect/vitest"
+import { isPermissionTargetValid } from "../src/drive/validation.vibe"
+
+it.effect("regression", effect () => {
+  const blank = isPermissionTargetValid({ type: "user", role: "reader", emailAddress: "\u200b" })
+  const spaced = isPermissionTargetValid({ type: "domain", role: "reader", domain: "not a domain" })
+  const named = isPermissionTargetValid({ type: "user", role: "reader", emailAddress: "owner@example.com" })
+  try Effect.try(() => {
+    assert.deepStrictEqual([blank, spaced, named], [false, false, true])
+  })
+})

@@ -273,6 +273,25 @@ const permRoleMap: Readonly<Record<DrivePermissionRole, PermissionRole>> = {
   owner: "PermOwner",
 }
 
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+function visibleText(value: string): string {
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : ""
+}
+
+function validEmailTarget(value: string | undefined): boolean {
+  if (value === undefined) return false
+  const email = visibleText(value)
+  const at = email.lastIndexOf("@")
+  return at > 0 && at === email.indexOf("@") && !/\s/.test(email) && validDomainTarget(email.slice(at + 1))
+}
+
+function validDomainTarget(value: string | undefined): boolean {
+  if (value === undefined) return false
+  const domain = visibleText(value).toLowerCase().replace(/\.$/, "")
+  return domain.includes(".") && domain.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label))
+}
+
 export function isPermissionTargetValid(input: {
   readonly type: DrivePermissionType
   readonly role: DrivePermissionRole
@@ -282,8 +301,8 @@ export function isPermissionTargetValid(input: {
   return permissionShapeValid({
     permType: permTypeMap[input.type],
     permRole: permRoleMap[input.role],
-    hasEmail: (input.emailAddress?.trim() ?? "") !== "",
-    hasDomain: (input.domain?.trim() ?? "") !== "",
+    hasEmail: validEmailTarget(input.emailAddress),
+    hasDomain: validDomainTarget(input.domain),
     externalRecipient: false,
     ownerConfirmed: true,
   })
