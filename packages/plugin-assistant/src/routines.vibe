@@ -68,8 +68,11 @@ function wireRoutine(record: RoutineRecord, state: Routines) {
 export type WireRoutine = ReturnType<typeof wireRoutine>
 
 export function routineTimes(routine: Pick<WireRoutine, "windows" | "times" | "days">): string {
-  const at = [...routine.windows.map((window) => `${window} (${hhmm(windowHours[window] * 60)})`), ...routine.times].join(", ")
-  return `${at}${routine.days.length === 0 ? " every day" : ` on ${routine.days.map((day) => weekdayWords[day]).join(", ")}`}`
+  const windows = [...new Set(routine.windows)]
+  const times = [...new Set(routine.times.map((time) => time.trim()).filter((time) => time !== ""))]
+  const days = [...new Set(routine.days)]
+  const at = [...windows.map((window) => `${window} (${hhmm(windowHours[window] * 60)})`), ...times].join(", ")
+  return `${at}${days.length === 0 ? " every day" : ` on ${days.map((day) => weekdayWords[day]).join(", ")}`}`
 }
 
 const taskIdsOf = (record: RoutineRecord) => [record.taskId, ...(record.moreTaskIds ?? [])]
