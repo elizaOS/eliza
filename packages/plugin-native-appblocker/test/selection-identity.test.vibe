@@ -1,0 +1,17 @@
+// spec/nativeAppBlocker/index.md, "Story: Block distracting apps for a chosen interval"
+import { assert, it } from "@effect/vitest"
+import { applyAppBlock } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  let sent: unknown
+  const port = {
+    getStatus: async () => ({ active: false, status: "inactive", engine: "usage-stats-overlay", permissionStatus: "granted", capabilities: { canBlockApps: true, canUnblockEarly: true, canSelectApps: true }, endsAt: null, blockedPackageNames: [] }),
+    blockApps: async (options: unknown) => { sent = options; return { success: true } },
+  } as never
+  try applyAppBlock({ packageNames: [" com.example.app ", "com.example.app"], durationMinutes: 30 }, port)
+  const fractional = applyAppBlock({ packageNames: ["com.example.app"], durationMinutes: 0.5 }, port) catch (error) => error._tag
+  try Effect.try(() => {
+    assert.deepStrictEqual((sent as { packageNames: string[] }).packageNames, ["com.example.app"])
+    assert.strictEqual(fractional, "AppBlockSelectionRefused")
+  })
+})
