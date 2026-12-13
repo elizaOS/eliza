@@ -1,3 +1,4 @@
+// spec/core/receipts.md, "Story: Confirm only a committed requested effect"; spec/core/receipts.md, "ReceiptOutcome evidence determines which receipts prove a committed result"; spec/core/receipts.md, "Automatic retries require an idempotency contract for mutating actions"
 import { assert, it } from "@effect/vitest"
 import { isElizaError } from "../src/errors.vibe"
 import {
@@ -41,7 +42,7 @@ function assertInvalidEffectReceipt(fn: () => unknown): void {
   }
 }
 
-it("mapChecked rejects sparse arrays in userFacingEffectReceiptIds, artifacts, and rollback.revertedReceiptIds", () => {
+it('mapChecked rejects sparse arrays in userFacingEffectReceiptIds, artifacts, and rollback.revertedReceiptIds (spec/core/receipts.md, "ReceiptOutcome evidence determines which receipts prove a committed result")', () => {
   const sparseIds = new Array<string>(3)
   sparseIds[0] = "r-1"
   sparseIds[2] = "r-2"
@@ -79,7 +80,7 @@ it("mapChecked rejects sparse arrays in userFacingEffectReceiptIds, artifacts, a
   )
 })
 
-it("parseIsoInstant rejects timezone offsets that shift UTC year outside four-digit ISO bounds", () => {
+it('parseIsoInstant rejects timezone offsets that shift UTC year outside four-digit ISO bounds (spec/core/receipts.md, "Story: Confirm only a committed requested effect")', () => {
   assert.strictEqual(parseIsoInstant("9999-12-31T23:59:59.999-23:59"), "out-of-range")
   assert.strictEqual(parseIsoInstant("0000-01-01T00:00:00.000+01:00"), "out-of-range")
   assertInvalidEffectReceipt(() =>
@@ -104,7 +105,7 @@ it("parseIsoInstant rejects timezone offsets that shift UTC year outside four-di
   )
 })
 
-it("tag helpers ignore non-string entries and non-array inputs without throwing TypeError", () => {
+it('tag helpers ignore non-string entries and non-array inputs without throwing TypeError (spec/core/receipts.md, "Automatic retries require an idempotency contract for mutating actions")', () => {
   const mixedMutating = [null, undefined, 42, " CAPABILITY:WRITE "] as unknown as readonly string[]
   assert.isTrue(tagsMayProduceEffects(mixedMutating))
   assert.isFalse(tagsPermitAutomaticRetry(mixedMutating))
@@ -121,7 +122,7 @@ it("tag helpers ignore non-string entries and non-array inputs without throwing 
   assert.isFalse(tagsRequireEffectReceipts(nonArray))
 })
 
-it("mergeEffectReceipts rejects non-array list arguments instead of wrapping objects or coalescing null", () => {
+it('mergeEffectReceipts rejects non-array list arguments instead of wrapping objects or coalescing null (spec/core/receipts.md, "ReceiptOutcome evidence determines which receipts prove a committed result")', () => {
   const single = normalizeEffectReceiptOrThrow(validAppliedReceipt("r-single"))
   assertInvalidEffectReceipt(() =>
     mergeEffectReceiptsOrThrow(single as unknown as readonly EffectReceipt[]),
@@ -139,7 +140,7 @@ it("mergeEffectReceipts rejects non-array list arguments instead of wrapping obj
   )
 })
 
-it("mergeEffectReceipts rejects sparse receipt arrays consistently with normalizeEffectReceipts", () => {
+it('mergeEffectReceipts rejects sparse receipt arrays consistently with normalizeEffectReceipts (spec/core/receipts.md, "ReceiptOutcome evidence determines which receipts prove a committed result")', () => {
   const single = normalizeEffectReceiptOrThrow(validAppliedReceipt("r-sparse-merge"))
   const sparse = new Array<EffectReceipt>(2)
   sparse[0] = single
