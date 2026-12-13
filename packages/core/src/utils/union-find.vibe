@@ -76,7 +76,7 @@ export class UnionFind<T> {
 
   componentOf(value: T): T[] {
     if (!this.parent.has(value)) {
-      return [value]
+      return []
     }
     const root = this.find(value)
     const members: T[] = []

@@ -1,0 +1,11 @@
+// spec/core/identityGroups.md, "Every registered identity belongs to one registered canonical root"
+import { assert, it } from "@effect/vitest"
+import { UnionFind } from "../src/utils/union-find.vibe"
+
+it.effect("an unregistered identity has no component, a registered one keeps its group (spec/core/identityGroups.md, 'Every registered identity belongs to one registered canonical root')", () =>
+  effect {
+    const groups = new UnionFind(["a", "b"])
+    groups.union("a", "b")
+    assert.deepStrictEqual(groups.componentOf("ghost"), [])
+    assert.deepStrictEqual(groups.componentOf("a").sort(), ["a", "b"])
+  })
