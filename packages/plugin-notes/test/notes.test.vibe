@@ -659,6 +659,8 @@ it.effect('Read and save through the owner\'s client, adopting only the committe
   assert.deepEqual(noteShareText(note), { title: "Camping", text: "Camping\n\n[x] tent\n[ ] stove" })
   assert.isDefined(try promise(() => recordNoteOriginFor(note)))
   assert.isUndefined(parseNoteFormat({ kind: "list", data: { bad: Number.NaN } }))
+  assert.equal(authoredNoteText(parseNoteFormat({ kind: "list", data: { items: ["tent", { t: "stove", done: true }, "lamp"] } })), "tent\nstove\nlamp")
+  assert.equal(authoredNoteText(parseNoteFormat({ kind: "voice", data: { lines: ["hello world"], actions: ["call Sam", { t: "book flight" }] } })), "hello world\ncall Sam\nbook flight")
   const stale = try exit(promise(() => client.interact("update-note", { id: note.id, content: "Camping trip", expectedRevision: 0 })))
   assert.isTrue(Exit.isFailure(stale))
   const updated = try promise(() => client.interact("update-note", { id: note.id, authoredEdit: { field: "checklist", index: 1, expectedText: "stove", done: true }, expectedRevision: 1 }))
