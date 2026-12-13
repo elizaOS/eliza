@@ -167,6 +167,10 @@ function summaryOf(invoice: ProviderInvoiceRead, status: InvoiceStatus): Invoice
   }
 }
 
+export function invoiceIdentityProblem(requestedId: string, returnedId: string): string | undefined {
+  return returnedId === requestedId ? undefined : "the provider returned another invoice"
+}
+
 function issued(invoice: ProviderInvoiceRead): InvoiceStatus | undefined {
   return invoice.status === null || invoice.status === "draft" ? undefined : invoice.status
 }
@@ -223,7 +227,7 @@ effect function readInvoice(organizationId: string, invoiceId: string): InvoiceD
     default: throw failure;
   }
   const status = issued(invoice)
-  if (status === undefined || invoice.customer === null || !invoiceVisible(subscription, invoice.customer)) throw refused("NotFound")
+  if (status === undefined || invoiceIdentityProblem(invoiceId, invoice.id) !== undefined || invoice.customer === null || !invoiceVisible(subscription, invoice.customer)) throw refused("NotFound")
   const embedded = invoice.lines.data
   const last = embedded.at(-1)
   const rest = invoice.lines.has_more && last !== undefined

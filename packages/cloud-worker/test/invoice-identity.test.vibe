@@ -1,0 +1,8 @@
+// spec/cloud/billing/subscriptions.md, "Story: Read my invoices and open the billing portal"
+import { assert, it } from "@effect/vitest"
+import { invoiceIdentityProblem } from "../src/billing/invoices.vibe"
+
+it("a returned invoice under another id is refused and the requested one is read (spec/cloud/billing/subscriptions.md, 'Story: Read my invoices and open the billing portal')", () => {
+    assert.strictEqual(invoiceIdentityProblem("in_1", "in_1"), undefined)
+    assert.isTrue(invoiceIdentityProblem("in_1", "in_2") !== undefined)
+})
