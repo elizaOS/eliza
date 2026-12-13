@@ -1,0 +1,16 @@
+// spec/os/agentService/channel.md, "Story: Stream a reply and stop it"
+import { assert, it } from "@effect/vitest"
+import { agentClient } from "../src/bridges/agent.vibe"
+
+it.effect("a chunk that is not base64 is not delivered (spec/os/agentService/channel.md, 'Story: Stream a reply and stop it')", () =>
+  effect {
+    let listener: ((event: unknown) => void) | undefined
+    const plugin = { addListener: async (_name: string, callback: never) => { listener = callback; return { remove: async () => {} } } }
+    const seen: unknown[] = []
+    try promise(() => agentClient(plugin as never).addListener("streamData", (event: unknown) => { seen.push(event) }))
+    listener?.({ id: "call-1", index: 0, kind: "chunk", dataBase64: "not base64!!" })
+    listener?.({ id: "call-1", index: 1, kind: "chunk", dataBase64: "aGk" })
+    listener?.({ id: "call-1", index: 2, kind: "chunk", dataBase64: "aGk=" })
+    try sleep("10 millis")
+    assert.strictEqual(seen.length, 1)
+  })
