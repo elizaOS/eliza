@@ -47,7 +47,7 @@ function dayOf(reading: Reading, today: number): number {
 }
 
 export function statedNetworkWindow(text: string, today: number): AvailabilityWindow {
-  const words = text.toLowerCase().replace(/’/gu, "'")
+  const words = text.normalize("NFKC").toLowerCase().replace(/’/gu, "'")
   let starts: Reading | undefined
   let ends: Reading | undefined
   for (const found of words.matchAll(/\b(from|until|through)\s+/gu)) {
