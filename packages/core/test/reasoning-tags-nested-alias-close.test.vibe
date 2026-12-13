@@ -1,0 +1,92 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { sanitizeOutboundText, sanitizeSpeechText, stripReasoningBlocks } from "../src/index.vibe"
+import { REASONING_TAG_ALTERNATION, stripPairedTagBlocks } from "../src/utils/reasoning-tags.vibe"
+
+it('stripPairedTagBlocks, stripReasoningBlocks, sanitizeOutboundText, and sanitizeSpeechText close an outer reasoning block via cross-alias tag after nested blocks close (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  const nestedDifferentTag = "before <thinking>step 1 <analysis>inner check</analysis> step 2</think> after"
+  const nestedSameTag = "before <thinking>outer <thinking>inner</thinking> tail</think> after"
+  const nestedMultipleSiblings =
+    "before <thinking>a <analysis>one</analysis> b <thought>two</thought> c</reasoning> after"
+  const nestedThreeLevels =
+    "<thinking>L1 <analysis>L2 <thought>L3</thought> L2b</analysis> L1b</think>Final answer."
+  const nestedDoubleCrossAlias =
+    "before <thinking>outer <analysis>inner</thought> tail</think> after"
+  const nestedOverlappedExactInner =
+    "before <reasoning>outer <think>mid <analysis>inner</think> tail</thought> after"
+  const nestedExactAfterAliasInner =
+    "before <thinking>outer <think>one</analysis> two</think> tail</thought> after"
+  const nestedToolCallInSpeech =
+    '<thinking>Plan: <tool_call>{"cmd":"lookup"}</tool_call> ready.</think> Hello world.'
+
+  assert.deepStrictEqual(
+    {
+      pairedDifferent: stripPairedTagBlocks(nestedDifferentTag, REASONING_TAG_ALTERNATION),
+      pairedSame: stripPairedTagBlocks(nestedSameTag, REASONING_TAG_ALTERNATION),
+      blocksDifferent: stripReasoningBlocks(nestedDifferentTag),
+      blocksSame: stripReasoningBlocks(nestedSameTag),
+      blocksSiblings: stripReasoningBlocks(nestedMultipleSiblings),
+      blocksThreeLevels: stripReasoningBlocks(nestedThreeLevels),
+      blocksDoubleCrossAlias: stripReasoningBlocks(nestedDoubleCrossAlias),
+      blocksOverlappedExactInner: stripReasoningBlocks(nestedOverlappedExactInner),
+      blocksExactAfterAliasInner: stripReasoningBlocks(nestedExactAfterAliasInner),
+      outboundDifferent: sanitizeOutboundText(nestedDifferentTag),
+      outboundThreeLevels: sanitizeOutboundText(nestedThreeLevels),
+      speechNestedToolCall: sanitizeSpeechText(nestedToolCallInSpeech),
+    },
+    {
+      pairedDifferent: "before  after",
+      pairedSame: "before  after",
+      blocksDifferent: "before  after",
+      blocksSame: "before  after",
+      blocksSiblings: "before  after",
+      blocksThreeLevels: "Final answer.",
+      blocksDoubleCrossAlias: "before  after",
+      blocksOverlappedExactInner: "before  after",
+      blocksExactAfterAliasInner: "before  after",
+      outboundDifferent: "before  after",
+      outboundThreeLevels: "Final answer.",
+      speechNestedToolCall: "Hello world.",
+    },
+  )
+})
+
+it('stripReasoningBlocks preserves fail-closed unclosed-outer, exact-override, and stray-close semantics alongside linear-time scaling (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  assert.deepStrictEqual(
+    {
+      unclosedOuterWithInnerAliasClose: stripReasoningBlocks(
+        "before <think>one <analysis>two</thinking> unclosed draft",
+      ),
+      unclosedOuterWithInnerExactClose: stripReasoningBlocks(
+        "before <think>one <analysis>two</analysis> unclosed draft",
+      ),
+      exactOverridesEarlierAliasAfterNested: stripReasoningBlocks(
+        "before <think>one <analysis>two</analysis> three</reasoning> four</think> after",
+      ),
+      strayAliasCloseAfterExactCloseNotGreedy: stripPairedTagBlocks(
+        "before <think>one</think> visible</analysis> after",
+        REASONING_TAG_ALTERNATION,
+      ),
+      secondAliasCloseNotGreedy: stripPairedTagBlocks(
+        "before <think>one</analysis> visible</reasoning> after",
+        REASONING_TAG_ALTERNATION,
+      ),
+      crossExactOverlap: stripReasoningBlocks(
+        "before <think>one <analysis>two</think> three</analysis> after",
+      ),
+    },
+    {
+      unclosedOuterWithInnerAliasClose: "before",
+      unclosedOuterWithInnerExactClose: "before",
+      exactOverridesEarlierAliasAfterNested: "before  after",
+      strayAliasCloseAfterExactCloseNotGreedy: "before  visible</analysis> after",
+      secondAliasCloseNotGreedy: "before  visible</reasoning> after",
+      crossExactOverlap: "before  after",
+    },
+  )
+
+  const deepNested = `<thinking>${"<analysis>x</analysis>".repeat(4_000)}</think>done`
+  const startMs = Date.now()
+  assert.strictEqual(stripReasoningBlocks(deepNested), "done")
+  assert.isBelow(Date.now() - startMs, 500)
+})

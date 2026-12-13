@@ -182,14 +182,14 @@ interface TagBlock {
 function tagBlocks(text: string, tagAlternation: string): readonly TagBlock[] {
   const blocks: TagBlock[] = []
   const pending = new Map<string, TagBlock[]>()
-  let previousOpen: TagBlock | undefined
+  const activeOpens: TagBlock[] = []
   let open = findNextOpenTagNamed(text, 0, tagAlternation)
   let close = findNextCloseTagNamed(text, 0, tagAlternation)
   while (close !== null) {
     if (open !== null && open.start < close.start) {
       const block: TagBlock = { start: open.start }
       blocks.push(block)
-      previousOpen = block
+      activeOpens.push(block)
       const stack = pending.get(open.name) ?? []
       stack.push(block)
       pending.set(open.name, stack)
@@ -199,9 +199,18 @@ function tagBlocks(text: string, tagAlternation: string): readonly TagBlock[] {
       continue
     }
     const exact = pending.get(close.name)?.pop()
-    if (exact !== undefined) exact.exactEnd = close.end
-    else if (previousOpen !== undefined) previousOpen.aliasEnd = close.end
-    previousOpen = undefined
+    if (exact !== undefined) {
+      exact.exactEnd = close.end
+      while (
+        activeOpens.length > 0
+        && (activeOpens[activeOpens.length - 1] as TagBlock).start >= exact.start
+      ) {
+        activeOpens.pop()
+      }
+    } else {
+      const fallback = activeOpens.pop()
+      if (fallback !== undefined) fallback.aliasEnd = close.end
+    }
     close = findNextCloseTagNamed(text, close.end, tagAlternation)
   }
   return blocks
