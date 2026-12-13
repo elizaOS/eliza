@@ -1,0 +1,12 @@
+// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+import { assert, it } from "@effect/vitest"
+import { extractAsciiEmailAddress, extractLooseEmailAddress, isSafeHeaderEmailAddress } from "../src/inbox/email-address.vibe"
+
+it.effect("an email address ending a sentence is extracted without its full stop", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(extractAsciiEmailAddress("Write to Ana@Example.com."), "ana@example.com")
+    assert.strictEqual(extractLooseEmailAddress("Write to ana@example.com..."), "ana@example.com")
+    assert.strictEqual(isSafeHeaderEmailAddress("ana@example.com."), false)
+    assert.strictEqual(extractAsciiEmailAddress("Write to ana@example"), null)
+  })
+})
