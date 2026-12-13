@@ -1,0 +1,25 @@
+// spec/nativeMedia/index.md, "Media bytes and mutations need the same selection fence as the review"
+import { assert, it } from "@effect/vitest"
+import { MediaSelectionRefused, readReviewedMedia, type MediaFence, type MediaId } from "../src/index.vibe"
+
+it.effect('Refuse a media read whose edge is not a whole positive size (spec/nativeMedia/index.md, Media bytes need the same selection fence)', effect () => {
+  let reads = 0
+  const device = {
+    libraryAccess: async () => ({ scope: "full", images: "full", videos: "full" }),
+    readPermitted: async (options: { id: string }) => {
+      reads += 1
+      return { id: options.id, kind: "image", width: 1200, height: 800, date: 1700000000000, size: 123456, revision: "rev-3" }
+    },
+  }
+  const reviewed: MediaFence = { itemId: "photo42", userScope: "owner", volumeId: "primary", providerRevision: 3, accessEpoch: 7 }
+  const id = "photo42" as MediaId
+  const nan = readReviewedMedia({ id, reviewed, observed: { ...reviewed }, edge: Number.NaN }, device as never) catch (error) => error instanceof MediaSelectionRefused ? "refused" : "other"
+  const negative = readReviewedMedia({ id, reviewed, observed: { ...reviewed }, edge: -5 }, device as never) catch (error) => error instanceof MediaSelectionRefused ? "refused" : "other"
+  const fractional = readReviewedMedia({ id, reviewed, observed: { ...reviewed }, edge: 1.5 }, device as never) catch (error) => error instanceof MediaSelectionRefused ? "refused" : "other"
+  const kept = try readReviewedMedia({ id, reviewed, observed: { ...reviewed }, edge: 512 }, device as never)
+  try Effect.try(() => {
+    assert.deepStrictEqual([nan, negative, fractional], ["refused", "refused", "refused"])
+    assert.strictEqual(kept.id, id)
+    assert.strictEqual(reads, 1)
+  })
+})
