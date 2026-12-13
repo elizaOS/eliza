@@ -67,6 +67,7 @@ function isOggBytes(bytes: Uint8Array): boolean {
   for (let at = 0; at < segmentCount; at += 1) payloadLength += bytes[27 + at]
   return payloadLength > 0 && bytes.length >= 27 + segmentCount + payloadLength
 }
+
 export function detectImageMediaMime(bytes: Uint8Array): TelegramMediaMime | undefined {
   if (bytes.length === 0 || bytes.length > telegramMediaMaxBytes) return undefined
   if (isJpegBytes(bytes)) return "image/jpeg"
