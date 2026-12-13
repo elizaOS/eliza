@@ -23,7 +23,6 @@ effect function tempDbPath(fileName: string) {
   return path.join(folder, fileName)
 }
 
-
 it.effect(`Reopen my agent's SQLite database in the owning runtime (spec/sqlite/index.md, "Story: Reopen my agent's SQLite database in the owning runtime")`, effect () => {
   provide NodeServices.layer {
     try scoped(effect {
