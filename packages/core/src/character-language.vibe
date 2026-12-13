@@ -33,13 +33,22 @@ export function addLanguageRule(
 
 const LANGUAGE_BY_PRIMARY_SUBTAG: ReadonlyMap<string, CharacterLanguage> = new Map([
   ["zh", "zh-CN"],
+  ["zho", "zh-CN"],
+  ["chi", "zh-CN"],
+  ["cmn", "zh-CN"],
   ["ko", "ko"],
+  ["kor", "ko"],
   ["es", "es"],
+  ["spa", "es"],
   ["pt", "pt"],
+  ["por", "pt"],
   ["vi", "vi"],
+  ["vie", "vi"],
   ["tl", "tl"],
   ["fil", "tl"],
+  ["tgl", "tl"],
   ["ja", "ja"],
+  ["jpn", "ja"],
 ])
 
 export function normalizeCharacterLanguage(input: unknown): CharacterLanguage {

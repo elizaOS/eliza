@@ -1,0 +1,10 @@
+// spec/core/runtime.md, "Story: Initialize an explicit host composition"
+import { assert, it } from "@effect/vitest"
+import { normalizeCharacterLanguage } from "../src/character-language.vibe"
+
+it.effect("three-letter language codes name their language (spec/core/runtime.md, 'Story: Initialize an explicit host composition')", () =>
+  effect {
+    assert.deepStrictEqual(["tgl", "spa-MX", "por-BR", "jpn", "kor", "vie", "zho"].map((code) => normalizeCharacterLanguage(code)), ["tl", "es", "pt", "ja", "ko", "vi", "zh-CN"])
+    assert.strictEqual(normalizeCharacterLanguage("tl-PH"), "tl")
+    assert.strictEqual(normalizeCharacterLanguage("xx"), "en")
+  })
