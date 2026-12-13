@@ -1,0 +1,11 @@
+// spec/core/valueGuards.md, "Plain records require the intrinsic object prototype or a null prototype"
+import { assert, it } from "@effect/vitest"
+import { isNonEmptyString, readNonEmptyString } from "../src/utils/type-guards.vibe"
+
+it.effect("readNonEmptyString agrees with isNonEmptyString (spec/core/valueGuards.md, 'Plain records require the intrinsic object prototype or a null prototype')", () =>
+  effect {
+    assert.isUndefined(readNonEmptyString("   "))
+    assert.isUndefined(readNonEmptyString(""))
+    assert.strictEqual(readNonEmptyString("  x  "), "  x  ")
+    assert.strictEqual(isNonEmptyString("   "), false)
+  })
