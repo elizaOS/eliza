@@ -6,21 +6,21 @@ export class ChatPreHandlerRegistry {
   private readonly byId = new Map<string, ChatPreHandler>()
 
   register(handler: ChatPreHandler): void {
-    this.byId.set(handler.id, handler)
+    const id = handler.id.trim()
+    if (id !== "") this.byId.set(id, handler)
   }
 
   has(id: string): boolean {
-    return this.byId.has(id)
+    return this.byId.has(id.trim())
   }
 
   unregister(id: string): void {
-    this.byId.delete(id)
+    this.byId.delete(id.trim())
   }
 
   list(): ChatPreHandler[] {
-    return [...this.byId.values()].sort(
-      (a, b) => (b.priority ?? 0) - (a.priority ?? 0),
-    )
+    const rank = (handler: ChatPreHandler) => typeof handler.priority === "number" && Number.isFinite(handler.priority) ? handler.priority : 0
+    return [...this.byId.values()].sort((a, b) => rank(b) - rank(a))
   }
 
   drain(ctx: ChatPreHandlerContext): Promise<ChatPreHandlerResult | null> {
