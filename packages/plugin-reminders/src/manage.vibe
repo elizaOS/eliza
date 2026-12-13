@@ -31,7 +31,10 @@ export function rawText(params: Params, key: string): string | undefined {
 export function count(params: Params, key: string): number | undefined {
   const value = params[key]
   if (typeof value === "number" && Number.isFinite(value)) return value
-  if (typeof value === "string" && /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/u.test(value.trim())) return Number(value.trim())
+  if (typeof value === "string" && /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/u.test(value.trim())) {
+    const parsed = Number(value.trim())
+    return Number.isFinite(parsed) ? parsed : undefined
+  }
   return undefined
 }
 

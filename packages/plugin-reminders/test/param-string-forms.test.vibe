@@ -6,6 +6,7 @@ it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(count({ n: "5" }, "n"), 5)
     assert.strictEqual(count({ n: "1e3" }, "n"), undefined)
+    assert.strictEqual(count({ n: "9".repeat(400) }, "n"), undefined)
     assert.strictEqual(flag({ f: "true" }, "f"), true)
     assert.strictEqual(flag({ f: "off" }, "f"), false)
   })
