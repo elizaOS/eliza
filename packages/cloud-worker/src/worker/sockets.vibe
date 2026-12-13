@@ -6,8 +6,20 @@ module edge {
 
   declare const WebSocketPair: new () => { 0: CloudSocket; 1: CloudSocket }
 
+  export function socketDialRequest(url: string, headers: Readonly<Record<string, string>>): { readonly url: string; readonly headers: Readonly<Record<string, string>> } {
+    const parsed = URL.parse(url)
+    if (parsed === null || (parsed.protocol !== "ws:" && parsed.protocol !== "wss:") ||
+        parsed.username !== "" || parsed.password !== "" || parsed.hash !== "") {
+      throw new Error("the socket address is not a websocket address")
+    }
+    parsed.protocol = parsed.protocol === "wss:" ? "https:" : "http:"
+    const kept = Object.fromEntries(Object.entries(headers).filter(([name]) => name.toLowerCase() !== "upgrade"))
+    return { url: parsed.toString(), headers: { ...kept, Upgrade: "websocket" } }
+  }
+
   export async function dialSocket(url: string, headers: Readonly<Record<string, string>>, signal: AbortSignal): Promise<WebSocket> {
-    const upgraded: Upgraded = await fetch(url.replace(/^ws(s?):/, "http$1:"), { headers: { ...headers, Upgrade: "websocket" }, redirect: "manual", signal })
+    const request = socketDialRequest(url, headers)
+    const upgraded: Upgraded = await fetch(request.url, { headers: request.headers, redirect: "manual", signal })
     const socket = upgraded.webSocket
     if (upgraded.status !== 101 || !socket) throw new Error(`the socket upgrade answered ${upgraded.status}`)
     socket.accept()
@@ -28,6 +40,6 @@ module edge {
   }
 }
 
-import { dialSocket, socketPair } from edge
+import { dialSocket, socketDialRequest, socketPair } from edge
 
-export { dialSocket, socketPair }
+export { dialSocket, socketDialRequest, socketPair }
