@@ -10,5 +10,7 @@ it.effect("regression", effect () => {
     assert.strictEqual(phoneAuthorityFromStatus({ ...base, defaultDialer: "\u3164" } as never).dialerAvailable, false)
     assert.strictEqual(phoneAuthorityFromStatus({ ...base, defaultDialer: "\u2800" } as never).dialerAvailable, false)
     assert.strictEqual(phoneAuthorityFromStatus({ ...base, defaultDialer: "\u206a" } as never).dialerAvailable, false)
+    assert.strictEqual(phoneAuthorityFromStatus({ ...base, defaultDialer: "\u{E0041}" } as never).dialerAvailable, false)
+    assert.strictEqual(phoneAuthorityFromStatus({ ...base, defaultDialer: "\uFFF9" } as never).dialerAvailable, false)
   })
 })
