@@ -44,7 +44,7 @@ function occupied(event: CalendarEvent, timeZone: string): TimeWindow | undefine
   const start = Date.parse(event.startAt)
   const end = Date.parse(event.endAt)
   if (!Number.isFinite(start) || !Number.isFinite(end)) return undefined
-  if (!event.isAllDay) return { begin: start, finish: end }
+  if (!event.isAllDay) return end > start ? { begin: start, finish: end } : undefined
   const dates = allDayDates(event, start, end)
   if (dates === undefined) return undefined
   const begin = startOfCivilDay(dates.first, timeZone)
