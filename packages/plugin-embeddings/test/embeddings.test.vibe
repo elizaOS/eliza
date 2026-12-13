@@ -322,19 +322,19 @@ describe('Plugin metadata, auto-enable, strict config, and dimension probe (spec
       assert.strictEqual(getEmbeddingFallbackModel(blankModel), "text-embedding-3-small")
     }
 
-    // Blank-rendering characters mixed into a visible value are stripped,
-    // not sent as part of the model name; a blank-rendering base URL reads
-    // as no endpoint configured, like an empty one.
+    // A visible value is not rewritten: blank-rendering characters mixed
+    // into it stay. A blank-rendering base URL reads as no endpoint
+    // configured, like an empty one.
     const { runtime: mixedModel } = makeRuntime({
       EMBEDDING_MODEL: "model\u0007x\u200b",
       EMBEDDING_FALLBACK_MODEL: "\u2800fallback\uFFF9-model",
     })
-    assert.strictEqual(getEmbeddingModel(mixedModel), "modelx")
+    assert.strictEqual(getEmbeddingModel(mixedModel), "model\u0007x\u200b")
     // Internal whitespace in a visible value is preserved; only the ends
     // are trimmed, so a spaced model name is not silently rewritten.
     const { runtime: spacedModel } = makeRuntime({ EMBEDDING_MODEL: " my model " })
     assert.strictEqual(getEmbeddingModel(spacedModel), "my model")
-    assert.strictEqual(getEmbeddingFallbackModel(mixedModel), "fallback-model")
+    assert.strictEqual(getEmbeddingFallbackModel(mixedModel), "\u2800fallback\uFFF9-model")
     const { runtime: blankUrl } = makeRuntime({ EMBEDDING_BASE_URL: "\u200b\u2800" })
     const blankUrlError = await expectRejects(() => handleTextEmbedding(blankUrl, null))
     assert.ok(blankUrlError instanceof Error && blankUrlError.message.includes("No embedding endpoint configured. Set EMBEDDING_BASE_URL."))
