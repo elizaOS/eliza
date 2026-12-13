@@ -66,8 +66,9 @@ function tripMarksWith(events: readonly CalendarEvent[], place: string, norm: (s
 export function tripEvents(events: readonly CalendarEvent[], place: string): CalendarEvent[] {
   const exact = tripMarksWith(events, place, folded)
   const marks = exact.length > 0 ? exact : tripMarksWith(events, place, latinFolded)
-  if (marks.length === 0) return []
-  const first = Math.min(...marks.map((event) => Date.parse(event.startAt)))
-  const last = Math.max(...marks.map((event) => Date.parse(event.endAt)))
+  const dated = marks.filter((event) => Number.isFinite(Date.parse(event.startAt)) && Number.isFinite(Date.parse(event.endAt)))
+  if (dated.length === 0) return []
+  const first = Math.min(...dated.map((event) => Date.parse(event.startAt)))
+  const last = Math.max(...dated.map((event) => Date.parse(event.endAt)))
   return events.filter((event) => tripHolds(Date.parse(event.startAt), Date.parse(event.endAt), first, last))
 }

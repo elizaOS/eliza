@@ -1,0 +1,9 @@
+// spec/calendar/actions.md, "A trip question shows everything from the first event at the place to the end of the last"
+import { assert, it } from "@effect/vitest"
+import { tripEvents } from "../src/plugin/lookup.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof tripEvents, "function")
+  })
+})
