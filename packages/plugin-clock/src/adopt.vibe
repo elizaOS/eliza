@@ -22,7 +22,7 @@ const EarlierAlarm = Schema.Struct({
   phase: Schema.optionalKey(Schema.String), fireAtMs: Instant, snoozeUntilMs: Instant, missed: Schema.optionalKey(Schema.Boolean), revision: Schema.optionalKey(Count),
 })
 const EarlierTimer = Schema.Struct({
-  durationMs: Count, remainingMs: Schema.optionalKey(Count), label: Schema.optionalKey(Schema.String), status: Schema.optionalKey(Schema.String),
+  durationMs: Schema.Union([Count, Schema.String]), remainingMs: Schema.optionalKey(Schema.Union([Count, Schema.String])), label: Schema.optionalKey(Schema.String), status: Schema.optionalKey(Schema.String),
   startedAtMs: Instant, endAtMs: Instant, ringStartedAtMs: Instant, revision: Schema.optionalKey(Count),
 })
 schema EarlierCity {
@@ -68,8 +68,10 @@ function adoptAlarm(row: EarlierAlarm, id: number, at: Moment): Alarm {
 }
 
 function adoptTimer(row: EarlierTimer, id: number, at: Moment): Timer {
-  const durationMs = whole(row.durationMs, 1000, maxDurationMs, 60_000)
-  const remainingMs = whole(row.remainingMs, 0, maxDurationMs, durationMs)
+  const named = (value: number | string | null | undefined) =>
+    typeof value === "string" ? (value.trim() === "" ? undefined : Number(value.trim())) : value
+  const durationMs = whole(named(row.durationMs), 1000, maxDurationMs, 60_000)
+  const remainingMs = whole(named(row.remainingMs), 0, maxDurationMs, durationMs)
   const startedAt = whole(row.startedAtMs, 0, Number.MAX_SAFE_INTEGER, 0)
   const endAt = whole(row.endAtMs, 0, Number.MAX_SAFE_INTEGER, 0)
   const kept = { id, durationMs, revision: whole(row.revision, 0, Number.MAX_SAFE_INTEGER, 1), label: labelOf(row.label) }
