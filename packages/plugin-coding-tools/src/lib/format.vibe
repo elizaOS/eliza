@@ -48,8 +48,10 @@ function truncateWindow(
   maxLines: number,
   maxBytes: number,
 ): TruncationResult {
-  const effectiveMaxLines = Math.min(Math.max(1, maxLines), HARD_OUTPUT_MAX_LINES)
-  const effectiveMaxBytes = Math.min(Math.max(64, maxBytes), HARD_OUTPUT_MAX_BYTES)
+  const cleanLines = Number.isFinite(maxLines) && maxLines > 0 ? Math.floor(maxLines) : DEFAULT_OUTPUT_MAX_LINES
+  const cleanBytes = Number.isFinite(maxBytes) && maxBytes > 0 ? Math.floor(maxBytes) : DEFAULT_OUTPUT_MAX_BYTES
+  const effectiveMaxLines = Math.min(Math.max(1, cleanLines), HARD_OUTPUT_MAX_LINES)
+  const effectiveMaxBytes = Math.min(Math.max(64, cleanBytes), HARD_OUTPUT_MAX_BYTES)
   const lines = input.length === 0 ? [] : input.split("\n")
   const totalBytes = utf8ByteLength(input)
   const terminalNewline = direction === "tail" && input.endsWith("\n") ? 1 : 0

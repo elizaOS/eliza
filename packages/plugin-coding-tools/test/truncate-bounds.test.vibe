@@ -1,0 +1,11 @@
+// spec/codingTools/index.md, "Bounded output projection never exceeds line or byte ceilings and spills to an artifact when truncated"
+import { assert, it } from "@effect/vitest"
+import { truncateHead } from "../src/lib/format.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const result = truncateHead("a\nb\nc", Number.NaN, Number.NaN)
+    assert.strictEqual(result.text, "a\nb\nc")
+    assert.strictEqual(result.truncated, false)
+  })
+})
