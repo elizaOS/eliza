@@ -6,7 +6,7 @@ import type { LocalRoute } from "@elizaos/agent-host"
 import {
   AgentRuntime, assertValidScrubResult, BGE_SMALL_VECTOR_SPACE, getEmbeddingVectorSpace, ModelType,
   PII_ENTITY_RECOGNIZER_SERVICE, privacyPlugin, withOwnerReplyScope,
-  type CachingEntityRecognizer, type PiiEntityRecognizerService, type PiiScrubResult,
+  type CachingEntityRecognizer, type IAgentRuntime, type PiiEntityRecognizerService, type PiiScrubResult,
 } from "@elizaos/core"
 import { HttpClient } from "effect/http"
 import { instances, modelOf } from "../gen/localInference__models.effect.vibe"
@@ -15,7 +15,7 @@ import { embedText } from "../src/embeddings.vibe"
 import { EngineFailed, InferenceEngine, type InstalledModel, type PiiDetectedSpan, type PiiScanRequest } from "../src/engine.vibe"
 import { openLocalModels, type LocalModelsApi } from "../src/models.vibe"
 import { createLocalPiiRecognizer, isLocalPiiEnabled, LOCAL_PII_REDACTION_ENABLED_SETTING, PII_ROUTER_ENABLED_SETTING, setLocalPiiEnabled } from "../src/pii.vibe"
-import { localInferencePlugin, localInferenceProvider } from "../src/plugin.vibe"
+import { localInferencePlugin, localInferenceProvider, settingText } from "../src/plugin.vibe"
 import { endOfTurnPath, localInferenceRoutes } from "../src/routes.vibe"
 import { defaultTranscriptRedactor, openTranscriptPrivacy } from "../src/transcript-privacy.vibe"
 import {
@@ -303,6 +303,16 @@ it.effect(`Embed with the assigned model in its vector space and serve speech on
     assert.strictEqual(heard, "heard 8 samples at 16000")
     assert.includeMembers(calls, ["warm bge-small-en-v1.5", "speak Your keys are on the hook."])
     try promise(() => Promise.resolve(plugin.dispose?.()))
+
+    // A blank-rendering embedding endpoint or provider setting names no
+    // operator endpoint: it reads as unset, so it cannot keep the local
+    // embedder from registering. Internal spacing is preserved.
+    for (const blank of ["\u200b", "\u2800", "\u0085", "\u0007", "\uFFF9", "\u{13430}", "\u115F"]) {
+      const blankRuntime = { getSetting: () => blank } as unknown as IAgentRuntime
+      assert.strictEqual(settingText(blankRuntime, "EMBEDDING_BASE_URL"), "")
+    }
+    const spacedRuntime = { getSetting: () => " https://embedding.test/my path " } as unknown as IAgentRuntime
+    assert.strictEqual(settingText(spacedRuntime, "EMBEDDING_BASE_URL"), "https://embedding.test/my path")
 
     const withoutEmbeddings = try localInferencePlugin(engine, { launch: { ...launch, embeddings: "none" }, stateDirectory: state }, testCatalog)
     const plain = try Effect.try(() => new AgentRuntime({ character: { name: "Eliza", bio: [] } }))

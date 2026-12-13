@@ -22,9 +22,18 @@ function settingOn(runtime: IAgentRuntime, key: string): boolean {
   return typeof value === "string" ? ["1", "true", "yes"].includes(value.trim().toLowerCase()) : value === true
 }
 
-function settingText(runtime: IAgentRuntime, key: string): string {
+// Blank-rendering characters (zero-width, Braille blank, NEL, control
+// or format controls) name no endpoint or provider: trim() alone lets a
+// setting made only of them through, so a blank EMBEDDING_BASE_URL would
+// count as an operator endpoint and keep the local embedder from
+// registering. It reads as unset instead; whitespace is only trimmed at
+// the ends, so a visible value keeps any meaningful internal spacing.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+export function settingText(runtime: IAgentRuntime, key: string): string {
   const value = runtime.getSetting(key)
-  return typeof value === "string" ? value.trim() : ""
+  return typeof value === "string" ? value.replace(BLANK_RENDERING, "").trim() : ""
 }
 
 function signalOf(params: unknown): AbortSignal | undefined {
