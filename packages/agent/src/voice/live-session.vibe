@@ -122,7 +122,7 @@ export function createLiveVoiceSession(options: LiveVoiceSessionOptions): LiveVo
       }
       case "partial": {
         const turn = ongoing(event.turnId)
-        if (turn === undefined || event.seq <= turn.lastSeq) return
+        if (turn === undefined || turn.ended || event.seq <= turn.lastSeq) return
         turn.lastSeq = event.seq
         turn.annotation = mayBecomeNonSpeechVoiceTranscript(event.text)
         recognizer.onPartial(event.text)
