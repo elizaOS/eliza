@@ -371,18 +371,28 @@ effect function orderedSourceSegments(args: DocumentSourceProjectionArgs): Memor
   }
   let previousEnd: number | undefined
   let previousPosition: number | undefined
+  const seenIds = new Set<string>()
   for (const segment of ordered) {
     const metadata = (segment.metadata ?? {}) as Record<string, unknown>
     const start = nonnegativeSafeInteger(metadata.sourceByteStart)
     const end = nonnegativeSafeInteger(metadata.sourceByteEnd)
     const position = nonnegativeSafeInteger(metadata.position)
     const text = segment.content.text
+    const lineStart = coordinate(metadata, "line", "Start")
+    const lineEnd = coordinate(metadata, "line", "End")
+    const fragmentStart = coordinate(metadata, "fragment", "Start")
+    const fragmentEnd = coordinate(metadata, "fragment", "End")
     if (
       metadata.fragmentRole !== "source-segment"
       || metadata.sourceSegmentVersion !== DOCUMENT_SOURCE_SEGMENT_VERSION
+      || metadata.documentId !== args.documentId
+      || typeof segment.id !== "string" || segment.id === "" || seenIds.has(segment.id)
       || start === null
       || end === null
       || end <= start
+      || end > args.parent.sourceByteLength
+      || lineStart === null || lineEnd === null || lineEnd < lineStart || lineEnd > args.parent.sourceLineCount
+      || fragmentStart === null || fragmentEnd === null || fragmentEnd < fragmentStart || fragmentEnd > args.parent.sourceFragmentCount
       || position === null
       || typeof text !== "string"
       || utf8ByteLength(text) !== end - start
@@ -396,6 +406,7 @@ effect function orderedSourceSegments(args: DocumentSourceProjectionArgs): Memor
         context: { documentId: args.documentId, position },
       })
     }
+    seenIds.add(segment.id)
     previousEnd = end
     previousPosition = position
   }

@@ -1,0 +1,12 @@
+// spec/core/storage.md, "A stale or malformed revision, or invalid pagination, exposes no page"
+import { assert, it } from "@effect/vitest"
+import { readDocumentSourceProjectionOrThrow } from "../src/database/document-source-segments.vibe"
+
+it.effect("a segment of another document or past its source exposes no page (spec/core/storage.md, 'A stale or malformed revision, or invalid pagination, exposes no page')", () =>
+  effect {
+    const sha = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+    const parent = { documentRevision: 1, sourceByteLength: 5, sourceLineCount: 1, sourceFragmentCount: 1, sourceFingerprint: `sha256:${"a".repeat(64)}` }
+    const segment = (patch: Record<string, unknown>) => ({ id: "seg-1", content: { text: "hello" }, metadata: { fragmentRole: "source-segment", sourceSegmentVersion: 1, documentId: "doc-1", position: 0, sourceByteStart: 0, sourceByteEnd: 5, sourceSegmentSha256: sha, sourceLineStart: 0, sourceLineEnd: 1, sourceFragmentStart: 0, sourceFragmentEnd: 1, ...patch } })
+    const read = (segments: unknown[]) => { try { return readDocumentSourceProjectionOrThrow({ segments, params: { unit: "byte", offset: 0, limit: 5 }, parent, documentId: "doc-1", sourceQueryCount: 1 } as never).text } catch { return "refused" } }
+    assert.deepStrictEqual([read([segment({})]), read([segment({ documentId: "doc-2" })]), read([segment({ sourceLineEnd: 9 })])], ["hello", "refused", "refused"])
+  })
