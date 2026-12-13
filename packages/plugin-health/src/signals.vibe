@@ -135,8 +135,7 @@ export function screenSignalIsActive(signal: ScreenSignal): boolean {
 
 const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
 function visibleText(value: string): string {
-  const trimmed = value.trim()
-  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : ""
+  return value.replace(BLANK_RENDERING, "").trim()
 }
 
 export function screenEventToObservation(event: RecordedScreenEvent): HealthObservation | undefined {
@@ -165,13 +164,14 @@ export function screenBreakdown(
     InactivityPlaceholder: 0,
     UnconfirmedUse: 0,
   }
-  if (visibleText(ownerId) === "" || !validHealthWindow(window)) {
-    return { ownerId, window, activeMs: 0, activeObservations: [], signalCounts: counts, excludedCount: 0, sources: [] }
+  const owner = visibleText(ownerId)
+  if (owner === "" || !validHealthWindow(window)) {
+    return { ownerId: owner, window, activeMs: 0, activeObservations: [], signalCounts: counts, excludedCount: 0, sources: [] }
   }
   const activeCandidates: HealthObservation[] = []
   let excludedCount = 0
   for (const event of events) {
-    if (event.subjectId !== ownerId) continue
+    if (visibleText(event.subjectId) !== owner) continue
     if (!Number.isSafeInteger(event.fromMs) || !Number.isSafeInteger(event.untilMs)) continue
     const span: HealthWindow = { fromMs: event.fromMs, untilMs: event.untilMs }
     if (!validHealthWindow(span) || span.fromMs >= window.untilMs || span.untilMs <= window.fromMs) continue
@@ -179,15 +179,15 @@ export function screenBreakdown(
     counts[signal] += 1
     if (countsAsScreenUse(signal)) {
       if (visibleText(event.sourceId) !== "") {
-        activeCandidates.push({ subjectId: event.subjectId, sourceId: visibleText(event.sourceId), kind: "ScreenInterval", span })
+        activeCandidates.push({ subjectId: visibleText(event.subjectId), sourceId: visibleText(event.sourceId), kind: "ScreenInterval", span })
       }
     } else {
       excludedCount += 1
     }
   }
-  const activeObservations = observationsFor(activeCandidates, ownerId, window, "ScreenInterval")
+  const activeObservations = observationsFor(activeCandidates, owner, window, "ScreenInterval")
   const orderedSpans = activeObservations.map(({ span }) => span).sort((left, right) => left.fromMs - right.fromMs)
   const activeMs = intervalCoverage(orderedSpans, window)
   const sources = [...new Set(activeObservations.map((item) => item.sourceId))].sort()
-  return { ownerId, window, activeMs, activeObservations, signalCounts: counts, excludedCount, sources }
+  return { ownerId: owner, window, activeMs, activeObservations, signalCounts: counts, excludedCount, sources }
 }
