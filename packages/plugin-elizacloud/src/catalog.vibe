@@ -27,7 +27,7 @@ export function readCloudTextSetting(runtime: IAgentRuntime, key: string): strin
 }
 
 export function normalizeCloudModelIdentifier(raw: string): string {
-  const trimmed = raw.trim()
+  const trimmed = raw.normalize("NFKC").trim()
   if (trimmed === "") return ""
   const colonAt = trimmed.indexOf("::")
   const withoutProviderColon = colonAt > 0 ? trimmed.slice(colonAt + 2).trim() : trimmed
