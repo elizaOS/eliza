@@ -1,0 +1,9 @@
+// spec/core/preparedRequests.md, "Rejection authority uses explicit limits and reservation uses the original output argument"
+import { assert, it } from "@effect/vitest"
+import { createPreparedModelRequestGuardOrThrow } from "../src/runtime/prepared-model-request.vibe"
+
+it.effect("a sub-token budget is refused instead of flooring to zero (spec/core/preparedRequests.md, 'Rejection authority uses explicit limits and reservation uses the original output argument')", () =>
+  effect {
+    assert.throws(() => createPreparedModelRequestGuardOrThrow({ provider: "p", model: "m", contextWindowTokens: 0.5, projectRequest: () => ({}) } as never))
+    assert.throws(() => createPreparedModelRequestGuardOrThrow({ provider: "p", model: "m", outputReserveTokens: 0.25, projectRequest: () => ({}) } as never))
+  })
