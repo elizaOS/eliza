@@ -1,0 +1,12 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { fromBytes, slice } from "../src/utils/buffer.vibe"
+
+it.effect("mutating a slice does not mutate its source (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    const source = fromBytes([1, 2, 3])
+    const part = slice(source, 0, 2)
+    part[0] = 9
+    assert.deepStrictEqual([...source], [1, 2, 3])
+    assert.deepStrictEqual([...part], [9, 2])
+  })
