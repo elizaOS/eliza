@@ -103,6 +103,26 @@ export interface PdfDocument {
 }
 
 const methods: Readonly<Record<Exclude<PageMethod, "InvalidPage">, PdfPage["method"]>> = { BlankPage: "blank", NativeVisionPage: "native+vision", VisionPage: "vision" }
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+// The vision sentinel still names a blank page when blank-rendering
+// characters pad it: compare against the blank-stripped form.
+export function isBlankPageText(value: string): boolean {
+  return value.replace(BLANK_RENDERING, "").trim() === "[BLANK PAGE]"
+}
+
 const clean = (text: string) => text.replace(/\r\n?/g, "\n").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim()
 
 function header(bytes: Uint8Array): boolean {
@@ -184,22 +204,22 @@ export effect function interpretPdf<A>(mimeType: string, input: Uint8Array, port
   for (pageNumber = 1; pageNumber <= pageCount; pageNumber++) {
     try current()
     const page = parser.page(pageNumber) catch effect () => try fail("page-failed")
-    const nativeText = clean(page.nativeText)
+    const nativeText = visibleText(clean(page.nativeText)) ?? ""
     const url = page.render() catch effect () => try fail("page-failed")
     const png = decodeDataUrl(url)
     try send({ type: "renderPdfPage", pageNumber, imageDecoded: png !== undefined, scope: try current() }, "page-failed")
     const ocr = ports.ocr
     const recognized = ocr === undefined || png === undefined ? undefined : (ocr(pageNumber, png) catch effect () => try fail("page-failed"))
-    const ocrText = recognized === undefined || clean(recognized) === "" ? null : clean(recognized)
+    const ocrText = recognized === undefined ? null : visibleText(clean(recognized)) ?? null
     try send({ type: "requestVision", scope: try current() }, "page-failed")
     const described = ports.describe(url, prompt(pageNumber, page, ocrText)) catch effect () => {
       failure.visionRejected = true
       return try fail("transcription-unavailable")
     }
-    const visionText = typeof described === "string" ? described.trim() : ""
+    const visionText = typeof described === "string" ? visibleText(described) ?? "" : ""
     const pageText: PageText = {
       nativeNonempty: nativeText !== "", noOperators: page.operatorCount === 0, ocrRan: ocr !== undefined, ocrNonempty: ocrText !== null,
-      visionNonempty: visionText !== "", visionBlank: visionText === "[BLANK PAGE]",
+      visionNonempty: visionText !== "", visionBlank: isBlankPageText(visionText),
     }
     const method = pageMethod(pageText)
     try send({ type: "keepPdfPage", pageNumber, pageText, scope: try current() }, "page-failed")
@@ -215,7 +235,7 @@ export effect function interpretPdf<A>(mimeType: string, input: Uint8Array, port
   const envelope: DocumentEnvelope = {
     completeFlag: document.complete, pageCount: document.pageCount, pagesArray: Array.isArray(document.pages),
     pages: document.pages.map((page) => ({ number: page.pageNumber, method: page.method === "blank" ? "BlankPage" : page.method === "vision" ? "VisionPage" : "NativeVisionPage",
-      nativeString: typeof page.nativeText === "string", visionNonblankString: typeof page.visionText === "string" && page.visionText.trim() !== "" })),
+      nativeString: typeof page.nativeText === "string", visionNonblankString: typeof page.visionText === "string" && visibleText(page.visionText) !== undefined })),
   }
   if (!documentAccepted(envelope)) return try fail("malformed-document")
   try send({ type: "startInterpretation", envelope, checkedDocumentRef: documentRef, scope: try current() }, "malformed-document")

@@ -1,0 +1,14 @@
+// spec/files/pdfInterpretation.md, "The PDF service reads a copied byte array and checks every rendered page"
+import { assert, it } from "@effect/vitest"
+import { isBlankPageText, visibleText } from "../src/documents/pdf-interpretation.vibe"
+
+it.effect('blank-rendering PDF page text reads as no text (spec/files/pdfInterpretation.md, "The PDF service reads a copied byte array and checks every rendered page")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(visibleText("\u200b"), undefined)
+    assert.strictEqual(visibleText("\u1160"), undefined)
+    assert.strictEqual(visibleText("\u0600"), undefined)
+    assert.strictEqual(visibleText(" visible "), "visible")
+    assert.strictEqual(isBlankPageText("\u200b[BLANK PAGE]"), true)
+    assert.strictEqual(isBlankPageText("text [BLANK PAGE]"), false)
+  })
+})
