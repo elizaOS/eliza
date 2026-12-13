@@ -1320,7 +1320,7 @@ export function parsePlannerAction(raw) {
     case "dismiss_blocker":
       return ok({
         kind,
-        ...(Number.isInteger(obj.blockerIndex)
+        ...(Number.isInteger(obj.blockerIndex) && obj.blockerIndex >= 0
           ? { blockerIndex: obj.blockerIndex }
           : {}),
         reason,
