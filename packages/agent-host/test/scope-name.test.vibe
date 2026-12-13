@@ -1,0 +1,9 @@
+// spec/agent/conversation/planning.md, "A turn offers the model only registered actions the launch allows, and plans at most eight steps"
+import { assert, it } from "@effect/vitest"
+import { liveContextScopeKey } from "../src/conversation/planner-profile.vibe"
+
+it("a blank or unreadable scope name is refused and a plain name is keyed as written (spec/agent/conversation/planning.md, 'A turn offers the model only registered actions the launch allows, and plans at most eight steps')", () => {
+    assert.strictEqual(liveContextScopeKey(" Screen "), "screen")
+    assert.strictEqual(liveContextScopeKey(" "), undefined)
+    assert.strictEqual(liveContextScopeKey("two words"), undefined)
+})

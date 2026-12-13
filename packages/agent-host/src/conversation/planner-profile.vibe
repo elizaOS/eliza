@@ -58,6 +58,11 @@ function csvSetting(runtime: IAgentRuntime, key: string): readonly string[] | un
   return parsed.length > 0 ? parsed : undefined
 }
 
+export function liveContextScopeKey(name: string): string | undefined {
+  const key = name.trim().toLowerCase()
+  return /^[a-z0-9][a-z0-9._-]*$/.test(key) ? key : undefined
+}
+
 export function configurePlannerProfile(runtime: IAgentRuntime, profile: PlannerProfile): void {
   const current = ensureProfile(runtime)
   if (profile.coreTools !== undefined) current.coreTools = [...new Set(profile.coreTools.map((name) => name.trim()).filter(Boolean))]
@@ -67,7 +72,8 @@ export function configurePlannerProfile(runtime: IAgentRuntime, profile: Planner
   }
   if (profile.liveContextScopes !== undefined) {
     for (const scope of profile.liveContextScopes) {
-      current.liveContextScopes.set(scope.name.trim().toLowerCase(), scope)
+      const key = liveContextScopeKey(scope.name)
+      if (key !== undefined) current.liveContextScopes.set(key, scope)
     }
   }
 }
@@ -80,7 +86,8 @@ export function registerAppGuideSections(runtime: IAgentRuntime, sections: reado
 }
 
 export function registerLiveContextScope(runtime: IAgentRuntime, scope: LiveContextScope): void {
-  ensureProfile(runtime).liveContextScopes.set(scope.name.trim().toLowerCase(), scope)
+  const key = liveContextScopeKey(scope.name)
+  if (key !== undefined) ensureProfile(runtime).liveContextScopes.set(key, scope)
 }
 
 export function plannerProfileOf(runtime: IAgentRuntime): PlannerProfile {
