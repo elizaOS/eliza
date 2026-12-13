@@ -228,6 +228,7 @@ export function resolvePipelineHookSpec(
   spec: PipelineHookSpec,
 ): ResolvedPipelineHook {
   const phase = spec.phase
+  if (spec.id.trim() === "") throw new TypeError("a pipeline hook spec needs an id that reads")
   return {
     id: spec.id.trim(),
     phase,
