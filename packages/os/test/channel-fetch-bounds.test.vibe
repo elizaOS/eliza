@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest"
 import { fetchConstrained } from "../src/release/channel.vibe"
 
 it("a NaN size bound, a zero timeout and a malformed range are refused before any request (spec/os/image/product.md, 'Story: Enroll my product's update channel')", async () => {
-    for (const options of [{ maxBytes: Number.NaN, collectBody: false }, { maxBytes: 10, collectBody: false, timeoutMs: 0 }, { maxBytes: 10, collectBody: false, range: "items=0-1" }]) {
+    for (const options of [{ maxBytes: Number.NaN, collectBody: false }, { maxBytes: 10, collectBody: false, timeoutMs: 0 }, { maxBytes: 10, collectBody: false, range: "items=0-1" }, { maxBytes: 10, collectBody: false, range: "bytes=5-3" }, { maxBytes: 10, collectBody: false, timeoutMs: 2_147_483_648 }]) {
       let failed = false
       try { await fetchConstrained("https://example.com/manifest.json", () => [], options) } catch { failed = true }
       assert.isTrue(failed)

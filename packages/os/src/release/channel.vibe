@@ -62,8 +62,9 @@ module node {
   ): Promise<FetchResult> {
     const timeoutMs = options.timeoutMs ?? 15_000
     if (!Number.isSafeInteger(options.maxBytes) || options.maxBytes < 0) throw new Error("OTA fetch maxBytes cannot bound a response")
-    if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw new Error("OTA fetch timeout cannot elapse")
-    if (options.range !== undefined && !/^bytes=\d+-\d*$/.test(options.range)) throw new Error("OTA fetch range does not read as a byte range")
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2_147_483_647) throw new Error("OTA fetch timeout cannot elapse")
+    const range = options.range === undefined ? undefined : /^bytes=(\d+)-(\d*)$/.exec(options.range)
+    if (options.range !== undefined && (range === null || (range[2] !== "" && Number(range[1]) > Number(range[2])))) throw new Error("OTA fetch range does not read as a byte range")
     let currentUrl = initialUrl
     for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects += 1) {
       const urlProblems = checkUrl(currentUrl)
