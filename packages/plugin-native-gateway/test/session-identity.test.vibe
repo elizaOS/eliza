@@ -8,7 +8,7 @@ it.effect("regression", effect () => {
   const port = {
     connect: async (options: { url: string }) => {
       connectedUrls.push(options.url)
-      return { connected: true, sessionId: "sess-1" }
+      return { connected: true, sessionId: "\u200bsess-1" }
     },
     disconnect: async () => { disconnects += 1 },
     getConnectionInfo: async () => ({ url: connectedUrls[connectedUrls.length - 1] ?? null, sessionId: "sess-1", protocol: 1, role: "owner" }),
@@ -19,7 +19,7 @@ it.effect("regression", effect () => {
   provide gatewayMachine() {
     const blank = Effect.scoped(openManagedGatewaySession({ url: "\u200b" }, port)) catch (error) => error instanceof GatewaySessionRefused ? "blank-refused" : "other"
     try Effect.scoped(effect {
-      const session = try openManagedGatewaySession({ url: " wss://gw-a.local " }, port)
+      const session = try openManagedGatewaySession({ url: "\u200bwss://gw-a.local\u200b" }, port)
       try Effect.try(() => assert.strictEqual(session.sessionId, "sess-1"))
     })
     try Effect.try(() => {
