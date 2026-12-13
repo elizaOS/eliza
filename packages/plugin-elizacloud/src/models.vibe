@@ -138,6 +138,10 @@ function buildChatMessages(params: GenerateTextParams): CloudChatMessage[] {
   return messages
 }
 
+export function stopSequencesOf(stops: readonly string[] | undefined): string[] {
+  return [...new Set((stops ?? []).filter((stop) => stop !== ""))]
+}
+
 effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, params: GenerateTextParams): string!CloudModelFailed {
   const access = try requireCloudAccess(runtime)
   const [firstMessage, ...restMessages] = buildChatMessages(params)
@@ -145,7 +149,7 @@ effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, param
     throw new CloudModelFailed({ stage: "request", status: 400, detail: "Chat request requires a prompt or messages." })
   }
   const client = createElizaCloudClient(access.origin, access.key, access.fetchFn)
-  const [firstStop, ...restStop] = params.stopSequences ?? []
+  const stops = stopSequencesOf(params.stopSequences)
   const format = typeof params.responseFormat === "string" ? params.responseFormat : params.responseFormat?.type
   const request: ChatRequest = {
     model: params.model !== undefined && params.model.trim() !== "" ? params.model.trim() : modelId,
@@ -153,7 +157,7 @@ effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, param
     ...(params.maxTokens === undefined || !Number.isSafeInteger(params.maxTokens) || params.maxTokens <= 0 ? {} : { max_tokens: params.maxTokens }),
     ...(params.temperature === undefined || !Number.isFinite(params.temperature) || params.temperature < 0 || params.temperature > 2 ? {} : { temperature: params.temperature }),
     ...(params.topP === undefined || !Number.isFinite(params.topP) || params.topP <= 0 || params.topP > 1 ? {} : { top_p: params.topP }),
-    ...(firstStop === undefined ? {} : { stop: [...new Set([firstStop, ...restStop].map((stop) => stop.trim()).filter((stop) => /[\p{L}\p{N}]/u.test(stop)))] }),
+    ...(stops.length === 0 ? {} : { stop: stops }),
     ...(format === "json_object" || format === "text" ? { response_format: { type: format } } : {}),
   }
   const stream = try tryPromise({
