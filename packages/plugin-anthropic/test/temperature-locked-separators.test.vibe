@@ -4,6 +4,10 @@ import { isTemperatureLockedModel } from "../src/config.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof isTemperatureLockedModel, "function")
+    const runtime = { getSetting: () => "model-a; model-b\nmodel-c, model-d" } as never
+    assert.isTrue(isTemperatureLockedModel(runtime, "model-b"))
+    assert.isTrue(isTemperatureLockedModel(runtime, "model-c"))
+    assert.isTrue(isTemperatureLockedModel(runtime, "model-d"))
+    assert.isFalse(isTemperatureLockedModel(runtime, "model-e"))
   })
 })
