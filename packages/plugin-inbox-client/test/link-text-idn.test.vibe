@@ -1,0 +1,11 @@
+// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+import { assert, it } from "@effect/vitest"
+import { linkTextMismatch } from "../src/mailbox/links.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(linkTextMismatch({ href: "https://xn--mnchen-3ya.example/login", text: "m\u00fcnchen.example/login" } as never), false)
+    assert.strictEqual(linkTextMismatch({ href: "https://evil.example/login", text: "m\u00fcnchen.example/login" } as never), true)
+    assert.strictEqual(linkTextMismatch({ href: "https://example.com/login", text: "example.com/login" } as never), false)
+  })
+})
