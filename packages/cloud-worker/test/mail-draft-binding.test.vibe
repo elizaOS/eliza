@@ -1,0 +1,11 @@
+// spec/cloud/services/google/mailOperations.md, "Story: Change or send from my mailbox once, as I reviewed it"
+import { assert, it } from "@effect/vitest"
+import { mailDraftProblem } from "../src/services/google/mail-compose.vibe"
+
+it("a replacement without its draft and a send naming one are refused and written bindings stand (spec/cloud/services/google/mailOperations.md, 'Story: Change or send from my mailbox once, as I reviewed it')", () => {
+    assert.strictEqual(mailDraftProblem("draft-replace", "draft-1", "abc123"), undefined)
+    assert.strictEqual(mailDraftProblem("send", undefined, "abc123"), undefined)
+    assert.isTrue(mailDraftProblem("draft-replace", undefined, undefined) !== undefined)
+    assert.isTrue(mailDraftProblem("send", "draft-1", undefined) !== undefined)
+    assert.isTrue(mailDraftProblem("draft-create", " draft-1 ", undefined) !== undefined)
+})

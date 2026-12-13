@@ -307,12 +307,21 @@ function attachmentReview(file: File): AttachmentReview {
   return { name: file.name, mimeType: file.mimeType, size: file.size, sha256: file.sha256 }
 }
 
+export function mailDraftProblem(kind: string, draftId: string | undefined, expectedDigest: string | undefined): string | undefined {
+  const named = (value: string | undefined): boolean =>
+    value !== undefined && value.trim() === value && value.length > 0 && value.length <= 256 && !/[\s\p{Cc}\p{Cf}]/u.test(value)
+  if (expectedDigest !== undefined && !named(expectedDigest)) return "the expected digest is not written as a name"
+  if (kind === "draft-replace") return named(draftId) ? undefined : "a draft replacement names no draft"
+  return draftId === undefined ? undefined : "only a draft replacement names a draft"
+}
+
 export effect function composeMessage(raw: unknown, context: ComposeContext) {
   const decoded = Schema.decodeUnknownOption(Proposal, { onExcessProperty: "error" })(raw)
   if (Option.isNone(decoded)) throw refused("InvalidRequest")
   const proposal = decoded.value
   const replying = proposal.mode === "reply" || proposal.mode === "reply-all"
   if (headerUnsafe.test(proposal.subject) || replying !== (proposal.replyMessageId !== undefined)) throw refused("InvalidRequest")
+  if (mailDraftProblem(proposal.kind, proposal.draftId, proposal.expectedDigest) !== undefined) throw refused("InvalidRequest")
   const source = proposal.forwardAttachments
   const held = context.forwarded
   if ((source === undefined) !== (held === undefined) || (source !== undefined && proposal.mode !== "forward")) throw refused("InvalidRequest")
