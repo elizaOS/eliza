@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { createNativeFocusBackend } from "../src/focus.vibe"
+
+it.effect("a blocked target matches past its letter case", effect () => {
+  const app = {
+    getStatus: async () => ({ active: true, blockedPackageNames: ["Com.Slack"] }),
+    unblockApps: async () => ({ success: true }),
+  }
+  const backend = createNativeFocusBackend(app as never, {} as never)
+  const block = { blockKind: "ApplicationBlock", targets: ["com.slack"], expiry: Date.now() + 60_000 }
+  const read = try backend.read(block as never)
+  const other = try backend.read({ ...block, targets: ["com.whatsapp"] } as never)
+  try Effect.try(() => {
+    assert.strictEqual(read, true)
+    assert.strictEqual(other, false)
+  })
+})
