@@ -22,8 +22,11 @@ function unionBranches(node: SchemaNode): readonly SchemaNode[] | undefined {
 }
 
 function directTypeNames(node: SchemaNode): string[] | undefined {
-  if (typeof node.type === "string") return [node.type]
-  if (Array.isArray(node.type) && node.type.length > 0 && node.type.every((name): name is string => typeof name === "string")) return node.type
+  const plain = (name: string) => name.trim().toLowerCase()
+  if (typeof node.type === "string") return [plain(node.type)]
+  if (Array.isArray(node.type) && node.type.length > 0 && node.type.every((name): name is string => typeof name === "string")) {
+    return [...new Set(node.type.map(plain))]
+  }
   return undefined
 }
 

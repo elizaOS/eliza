@@ -1,0 +1,14 @@
+// spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"
+import { assert, it } from "@effect/vitest"
+import { mcpToolParameters } from "../src/schema.vibe"
+
+it.effect("a parameter type named past case and padding keeps its shape", effect () => {
+  const params = mcpToolParameters({ type: "object", properties: {
+    flag: { type: " Boolean " },
+    label: { type: ["STRING", " string ", "null"] },
+  }, required: ["flag"] })
+  try Effect.try(() => {
+    assert.deepStrictEqual(params[0]?.schema, { type: "boolean" })
+    assert.deepStrictEqual(params[1]?.schema, { anyOf: [{ type: "string" }, { type: "null" }] })
+  })
+})
