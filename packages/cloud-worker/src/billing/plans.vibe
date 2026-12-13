@@ -96,21 +96,27 @@ effect function providerRead<A>(path: string, schema: Schema.Codec<A>, plan: str
   }
 }
 
-effect function observePrice(wire: PaidPlanKey, binding: PlanBinding): ObservedPrice!(CatalogMismatch | SecretMissing)!(Deployment | HttpClient.HttpClient) {
-  const price = try providerRead(`/v1/prices/${encodeURIComponent(binding.priceId)}`, ProviderPrice, wire)
-  const product = try providerRead(`/v1/products/${encodeURIComponent(binding.productId)}`, ProviderProduct, wire)
+export function providerPriceOf(price: typeof ProviderPrice.Type, product: typeof ProviderProduct.Type, binding: PlanBinding): ObservedPrice {
+  const currency = price.currency.trim().toLowerCase()
+  const amount = price.unit_amount ?? -1
   return {
     active: price.active,
-    currency: price.currency === "usd" && !Object.keys(price.currency_options ?? {}).some((currency) => currency !== "usd") ? "Usd" : "OtherCurrency",
-    amountCents: price.unit_amount ?? -1,
-    perUnit: price.billing_scheme === "per_unit" && price.transform_quantity === null,
-    interval: price.type === "recurring" && price.recurring?.interval === "month" && price.recurring.interval_count === 1 ? "OneMonth" : "OtherInterval",
-    usage: price.recurring?.usage_type === "licensed" ? "Licensed" : "Metered",
-    trial: (price.recurring?.trial_period_days ?? null) !== null,
+    currency: currency === "usd" && !Object.keys(price.currency_options ?? {}).some((option) => option.trim().toLowerCase() !== "usd") ? "Usd" : "OtherCurrency",
+    amountCents: Number.isSafeInteger(amount) && amount >= 0 ? amount : -1,
+    perUnit: price.billing_scheme.trim().toLowerCase() === "per_unit" && price.transform_quantity === null,
+    interval: price.type.trim().toLowerCase() === "recurring" && price.recurring?.interval.trim().toLowerCase() === "month" && price.recurring.interval_count === 1 ? "OneMonth" : "OtherInterval",
+    usage: price.recurring?.usage_type.trim().toLowerCase() === "licensed" ? "Licensed" : "Metered",
+    trial: (price.recurring?.trial_period_days ?? null) !== null && (price.recurring?.trial_period_days ?? 0) > 0,
     sameProduct: price.product === binding.productId && product.id === binding.productId && product.livemode === price.livemode,
     productActive: product.active && product.deleted !== true,
     mode: price.livemode ? "LivePrice" : "TestPrice"
   }
+}
+
+effect function observePrice(wire: PaidPlanKey, binding: PlanBinding): ObservedPrice!(CatalogMismatch | SecretMissing)!(Deployment | HttpClient.HttpClient) {
+  const price = try providerRead(`/v1/prices/${encodeURIComponent(binding.priceId)}`, ProviderPrice, wire)
+  const product = try providerRead(`/v1/products/${encodeURIComponent(binding.productId)}`, ProviderProduct, wire)
+  return providerPriceOf(price, product, binding)
 }
 
 export effect function observeCatalog(): CatalogObservation!(CatalogMismatch | SecretMissing)!(Deployment | HttpClient.HttpClient) {

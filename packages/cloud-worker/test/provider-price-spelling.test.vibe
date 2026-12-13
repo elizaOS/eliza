@@ -1,0 +1,12 @@
+// spec/cloud/billing/plans.md, "Story: Offer the paid plans as the provider sells them"
+import { assert, it } from "@effect/vitest"
+import { providerPriceOf } from "../src/billing/plans.vibe"
+
+it("a cased currency and interval are read, and a negative amount is no amount (spec/cloud/billing/plans.md, 'Story: Offer the paid plans as the provider sells them')", () => {
+    const price = { active: true, currency: "USD", unit_amount: 2000, type: "Recurring", billing_scheme: "Per_Unit", transform_quantity: null, livemode: true, product: "prod_1", recurring: { interval: "Month", interval_count: 1, trial_period_days: null, usage_type: "Licensed" } }
+    const product = { id: "prod_1", active: true, livemode: true }
+    const observed = providerPriceOf(price as never, product as never, { priceId: "price_1", productId: "prod_1" })
+    assert.strictEqual(observed.currency, "Usd")
+    assert.strictEqual(observed.interval, "OneMonth")
+    assert.strictEqual(providerPriceOf({ ...price, unit_amount: -5 } as never, product as never, { priceId: "price_1", productId: "prod_1" }).amountCents, -1)
+})
