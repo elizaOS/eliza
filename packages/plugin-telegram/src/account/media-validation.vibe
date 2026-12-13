@@ -34,11 +34,10 @@ export function isAllowedMediaMime(mime: string): mime is TelegramMediaMime {
 
 export function isJpegBytes(bytes: Uint8Array): boolean {
   if (bytes.length < 5 || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) return false
-  for (let at = bytes.length - 2; at >= 3; at -= 1) {
-    if (bytes[at] === 0xff && bytes[at + 1] === 0xd9) return true
+  return bytes[bytes.length - 2] === 0xff && bytes[bytes.length - 1] === 0xd9
+    // EOI must close the file: trailing bytes after it are not a JPEG.
   }
-  return false
-}
+
 
 function isPngBytes(bytes: Uint8Array): boolean {
   return bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a
