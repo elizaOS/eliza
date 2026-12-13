@@ -6,4 +6,5 @@ it("accented and CJK query words stay whole tokens and camel case still splits (
     assert.deepStrictEqual(tokenize("café 文件管理"), ["café", "文件管理"])
     assert.deepStrictEqual(tokenize("openFile manager"), ["open", "file", "manager"])
     assert.deepStrictEqual(tokenize("a bb"), ["bb"])
+    assert.deepStrictEqual(tokenize("नमस्ते दुनिया"), ["नमस्ते", "दुनिया"])
 })

@@ -158,7 +158,7 @@ export const tokenize = (text: string): string[] =>
     .normalize("NFKC")
     .replace(/([\p{Ll}\p{Nd}])([\p{Lu}])/gu, "$1 $2")
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
     .split(/\s+/u)
     .filter((token) => [...token].length >= 2)
 
