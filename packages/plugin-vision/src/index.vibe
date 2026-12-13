@@ -246,7 +246,7 @@ function readSetting(runtime: IAgentRuntime, key: string): string {
   return typeof value === "string" ? value.trim() : ""
 }
 
-function visionMode(runtime: IAgentRuntime): VisionMode {
+export function visionMode(runtime: IAgentRuntime): VisionMode {
   const mode = readSetting(runtime, "VISION_MODE").normalize("NFKC").toLowerCase()
   if (mode === "camera") return "CameraOnly"
   if (mode === "screen") return "ScreenOnly"

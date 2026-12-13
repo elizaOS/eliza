@@ -1,9 +1,12 @@
 // spec/vision/index.md, "Story: Control which of my visual sources the assistant can use"
 import { assert, it } from "@effect/vitest"
-import { VisionService } from "../src/index.vibe"
+import { visionMode } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof VisionService, "function")
+    const runtime = (value: string) => ({ getSetting: () => value }) as never
+    assert.strictEqual(visionMode(runtime("ｃａｍｅｒａ")), "CameraOnly")
+    assert.strictEqual(visionMode(runtime("camera")), "CameraOnly")
+    assert.strictEqual(visionMode(runtime("nonsense")), "VisionOff")
   })
 })
