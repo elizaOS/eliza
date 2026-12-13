@@ -1,0 +1,12 @@
+// spec/assistant/routines.md, "Story: Keep my habits on their cadence"
+import { assert, it } from "@effect/vitest"
+import { visibleText } from "../src/routines.vibe"
+
+it.effect('a blank-rendering routine title reads as unset (spec/assistant/routines.md, "Story: Keep my habits on their cadence")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(visibleText("\u200b"), undefined)
+    assert.strictEqual(visibleText("\u1160"), undefined)
+    assert.strictEqual(visibleText("\u0600"), undefined)
+    assert.strictEqual(visibleText(" visible "), "visible")
+  })
+})

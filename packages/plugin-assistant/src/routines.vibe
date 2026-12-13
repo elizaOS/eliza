@@ -220,6 +220,20 @@ export effect function followRoutineClock(zone: string, key: string) {
   }
 }
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 export effect function deliverRoutine(task: TaskRow) {
   const routineId = task.metadata.routineId
   if (typeof routineId !== "string") return { kind: "undeliverable", error: "The occurrence names no routine" } satisfies DeliveryAnswer
@@ -227,7 +241,7 @@ export effect function deliverRoutine(task: TaskRow) {
   if (record === undefined || !taskIdsOf(record).includes(task.taskId)) {
     return { kind: "undeliverable", error: "The task is not scheduled for this routine" } satisfies DeliveryAnswer
   }
-  const title = typeof task.metadata.title === "string" && task.metadata.title.trim() !== "" ? task.metadata.title : task.promptInstructions
+  const title = typeof task.metadata.title === "string" ? visibleText(task.metadata.title) ?? task.promptInstructions : task.promptInstructions
   const presentation = try issueReminderPresentation(title, title, "Routine")
   if (presentation === undefined) return { kind: "undeliverable", error: "The routine has no text to present" } satisfies DeliveryAnswer
   let state = try routineState(routineId)
@@ -389,7 +403,7 @@ export effect function changeRoutine(input: unknown, messageId: string) {
     return { success: true, text: routines.length === 0 ? "You have no routines." : routines.map((routine) => `- "${routine.title}" (${routine.status}, ${routineTimes(routine)})`).join("\n"), data: { routines } } satisfies ActionResult
   }
   if (request.op === "create") {
-    if (request.title.trim() === "") {
+    if (visibleText(request.title) === undefined) {
       return { success: false, text: "What should the routine be called?", data: { outcome: "ROUTINE_TITLE_MISSING" } } satisfies ActionResult
     }
     if (routineCrons(request) === undefined) {
