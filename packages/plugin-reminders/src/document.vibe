@@ -212,8 +212,9 @@ export function createList(document: RemindersSnapshot, now: number, input: NewL
 
 export type ListPatch = Partial<Pick<ReminderList, "name" | "color" | "icon">>
 
-export function updateList(document: RemindersSnapshot, now: number, id: string, patch: ListPatch): Changed<ReminderList | undefined> {
-  const existing = document.lists.find((entry) => entry.id === id)
+export function updateList(document: RemindersSnapshot, now: number, rawId: string, patch: ListPatch): Changed<ReminderList | undefined> {
+  const id = rawId.trim()
+  const existing = document.lists.find((entry) => entry.id.trim() === id)
   if (existing === undefined) return unchanged(undefined)
   const updated: ReminderList = {
     ...existing,
@@ -222,7 +223,7 @@ export function updateList(document: RemindersSnapshot, now: number, id: string,
     icon: patch.icon ?? existing.icon,
     updatedAtMs: now,
   }
-  return { next: saved(document, now, { lists: document.lists.map((entry) => entry.id === id ? updated : entry) }), value: updated }
+  return { next: saved(document, now, { lists: document.lists.map((entry) => entry.id.trim() === id ? updated : entry) }), value: updated }
 }
 
 export function deleteList(document: RemindersSnapshot, now: number, id: string, removal: ListRemoval): Changed<ReminderList | undefined> {

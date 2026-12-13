@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { createList, emptyReminders, updateList } from "../src/document.vibe"
+
+it.effect("updating a list named past padding renames the named list", effect () => {
+  const now = Date.UTC(2026, 11, 13, 12, 0)
+  const made = createList(emptyReminders(now), now, { id: "list-work", name: "Work" })
+  const updated = updateList(made.next!, now, " list-work ", { name: "Job" })
+  try Effect.try(() => {
+    assert.strictEqual(updated.value?.name, "Job")
+    assert.strictEqual(updated.next?.lists.find((entry) => entry.id === "list-work")?.name, "Job")
+  })
+})
