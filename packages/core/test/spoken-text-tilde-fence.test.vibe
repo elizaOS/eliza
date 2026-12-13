@@ -1,0 +1,31 @@
+// spec/core/packageExports.md, "Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions"
+import { assert, describe, it } from "@effect/vitest"
+import { sanitizeSpeechText } from "../src/spoken-text.vibe"
+
+describe("spoken text tilde fences", () => {
+  it("drops a tilde-fenced code block instead of speaking it", () => {
+    assert.strictEqual(
+      sanitizeSpeechText("Here is the code.\n~~~python\nprint('secret')\n~~~\nDone."),
+      "Here is the code. Done.",
+    )
+    assert.strictEqual(
+      sanitizeSpeechText("Before.\n~~~python\nprint('secret')"),
+      "Before.",
+    )
+  })
+
+  it("closes a fence only with its own marker", () => {
+    assert.strictEqual(
+      sanitizeSpeechText("Before.\n~~~markdown\n```\nsecret\n```\n~~~\nAfter."),
+      "Before. After.",
+    )
+    assert.strictEqual(
+      sanitizeSpeechText("Before.\n```python\nprint('secret')\n```\nAfter."),
+      "Before. After.",
+    )
+  })
+
+  it("keeps the words of a double-tilde strikethrough", () => {
+    assert.strictEqual(sanitizeSpeechText("This is ~~old~~ new."), "This is old new.")
+  })
+})
