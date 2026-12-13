@@ -1,0 +1,256 @@
+// spec/core/modelAttemptLeases.md, "Only host-issued leases bind an existing allowance to a turn"; spec/core/modelAttemptLeases.md, "Each qualified attempt consumes the tariff reservation atomically"
+import { assert, describe, it } from "@effect/vitest"
+import { ElizaError } from "../src/errors.vibe"
+import {
+  createModelAttemptAllowanceOrThrow,
+  emitStreamingHookPromise,
+  getTurnActionConstraint,
+  type ModelAttemptTariff,
+  setTurnActionConstraintOrThrow,
+  type StreamingContext,
+  type TurnActionConstraint,
+} from "../src/streaming-context.vibe"
+
+module testHost {
+  import { getEventListeners } from "node:events"
+  import {
+    runWithStreamingContextOrThrow,
+    type StreamingContext,
+  } from "../src/streaming-context.vibe"
+
+  /** @throws {never} */
+  export function abortListenerCount(signal: AbortSignal): number {
+    return getEventListeners(signal, "abort").length
+  }
+
+  /** @throws {never} */
+  export function makeThrowingCallback(message: string, onCall?: () => void): () => void {
+    return () => {
+      onCall?.()
+      throw new Error(message)
+    }
+  }
+
+  /** @throws {never} */
+  export function runScoped<T>(
+    context: StreamingContext | undefined,
+    fn: () => T,
+  ): { ok: true; value: T } | { ok: false; error: unknown } {
+    try {
+      return { ok: true, value: runWithStreamingContextOrThrow(context, fn) }
+    } catch (error) {
+      return { ok: false, error }
+    }
+  }
+}
+import { abortListenerCount, makeThrowingCallback, runScoped } from testHost
+
+const TARIFF: ModelAttemptTariff = {
+  provider: "openai",
+  model: "gpt-test",
+  route: "responses",
+  inputNanoUsdPerToken: 1_000,
+  outputNanoUsdPerToken: 1_000,
+  inputTokenUpperBound: 100,
+}
+
+function captureElizaError(run: () => unknown): ElizaError {
+  try {
+    run()
+  } catch (error) {
+    assert.instanceOf(error, ElizaError)
+    return error as ElizaError
+  }
+  assert.fail("Expected ElizaError to be thrown")
+}
+
+describe("streaming-context lease lifecycle, hook error containment, and turn constraints", () => {
+  it("does not leak an abort listener when createModelAttemptAllowance receives an already-aborted signal", () => {
+    const controller = new AbortController()
+    controller.abort()
+
+    const allowance = createModelAttemptAllowanceOrThrow({
+      signal: controller.signal,
+      budgetMicroUsd: 1_000,
+      maxAttempts: 2,
+      maxOutputTokens: 64,
+      expiresAt: Date.now() + 60_000,
+      tariffs: [TARIFF],
+    })
+
+    assert.strictEqual(abortListenerCount(controller.signal), 0)
+
+    const turnController = new AbortController()
+    const err = captureElizaError(() => allowance.openTurn("turn-1", turnController.signal))
+    assert.strictEqual(err.code, "MODEL_ATTEMPT_POLICY_CLOSED")
+  })
+
+  it("re-checks lease, allowance, and signal state after assertCurrent runs in reserve", () => {
+    const allowanceController = new AbortController()
+    const turnController1 = new AbortController()
+    const allowance1 = createModelAttemptAllowanceOrThrow({
+      signal: allowanceController.signal,
+      budgetMicroUsd: 1_000,
+      maxAttempts: 2,
+      maxOutputTokens: 64,
+      expiresAt: Date.now() + 60_000,
+      tariffs: [TARIFF],
+    })
+    let leaseRef: ReturnType<typeof allowance1.openTurn> | undefined
+    const lease1 = allowance1.openTurn("turn-close-lease", turnController1.signal, () => {
+      leaseRef?.close()
+    })
+    leaseRef = lease1
+    const err1 = captureElizaError(() => lease1.reserve("openai", "gpt-test", "responses", "hello", 10))
+    assert.strictEqual(err1.code, "MODEL_ATTEMPT_POLICY_CLOSED")
+    assert.strictEqual(allowance1.remainingMicroUsd, 1_000)
+
+    const turnController2 = new AbortController()
+    const lease2 = allowance1.openTurn("turn-abort-signal", turnController2.signal, () => {
+      turnController2.abort()
+    })
+    const err2 = captureElizaError(() => lease2.reserve("openai", "gpt-test", "responses", "hello", 10))
+    assert.strictEqual(err2.code, "MODEL_ATTEMPT_POLICY_CLOSED")
+    assert.strictEqual(allowance1.remainingMicroUsd, 1_000)
+
+    const turnController3 = new AbortController()
+    const lease3 = allowance1.openTurn("turn-close-allowance", turnController3.signal, () => {
+      allowance1.close()
+    })
+    const err3 = captureElizaError(() => lease3.reserve("openai", "gpt-test", "responses", "hello", 10))
+    assert.strictEqual(err3.code, "MODEL_ATTEMPT_POLICY_CLOSED")
+    assert.strictEqual(allowance1.remainingMicroUsd, 1_000)
+  })
+
+  it("resolves emitStreamingHookPromise when both the hook callback and reportError throw", async () => {
+    let reportedCount = 0
+    const syncCtx: StreamingContext = {
+      onToolResult: makeThrowingCallback("hook failed synchronously"),
+      reportError: makeThrowingCallback("reportError failed", () => {
+        reportedCount += 1
+      }),
+    }
+    await emitStreamingHookPromise(syncCtx, "onToolResult", {
+      toolCallId: "tc-sync",
+      status: "completed",
+    })
+    assert.strictEqual(reportedCount, 1)
+
+    const asyncCtx: StreamingContext = {
+      onToolResult: () => Promise.reject(new Error("hook rejected asynchronously")),
+      reportError: makeThrowingCallback("reportError failed on async", () => {
+        reportedCount += 1
+      }),
+    }
+    await emitStreamingHookPromise(asyncCtx, "onToolResult", {
+      toolCallId: "tc-async",
+      status: "completed",
+    })
+    assert.strictEqual(reportedCount, 2)
+  })
+
+  it("rejects nested runWithStreamingContext attempts to change messageId inside a bounded model turn", () => {
+    const allowanceController = new AbortController()
+    const turnController = new AbortController()
+    const allowance = createModelAttemptAllowanceOrThrow({
+      signal: allowanceController.signal,
+      budgetMicroUsd: 1_000,
+      maxAttempts: 2,
+      maxOutputTokens: 64,
+      expiresAt: Date.now() + 60_000,
+      tariffs: [TARIFF],
+    })
+    const lease = allowance.openTurn("turn-a", turnController.signal)
+
+    const outer = runScoped(
+      {
+        messageId: "turn-a",
+        modelAttemptTurnId: "turn-a",
+        modelAttemptLease: lease,
+        abortSignal: turnController.signal,
+      },
+      () => {
+        const sameResult = runScoped({ messageId: "turn-a" }, () => "ok-same")
+        assert.isTrue(sameResult.ok)
+        if (sameResult.ok) assert.strictEqual(sameResult.value, "ok-same")
+
+        const inheritedResult = runScoped({}, () => "ok-inherited")
+        assert.isTrue(inheritedResult.ok)
+        if (inheritedResult.ok) assert.strictEqual(inheritedResult.value, "ok-inherited")
+
+        const switched = runScoped(
+          { messageId: "turn-b", modelAttemptTurnId: "turn-a" },
+          () => "should-not-run",
+        )
+        assert.isFalse(switched.ok)
+        if (!switched.ok) {
+          assert.instanceOf(switched.error, ElizaError)
+          assert.strictEqual((switched.error as ElizaError).code, "MODEL_ATTEMPT_POLICY_INVALID")
+        }
+      },
+    )
+    assert.isTrue(outer.ok)
+    lease.close()
+    allowance.close()
+  })
+
+  it("rejects whitespace-only identity fields and invalid dispositions in setTurnActionConstraint", () => {
+    const scoped = runScoped({ messageId: "turn-ws" }, () => {
+      const base: TurnActionConstraint = {
+        messageId: "turn-ws",
+        roomId: "room-1",
+        actorId: "actor-1",
+        action: "SEND_MESSAGE",
+        operations: ["send"],
+        disposition: "allow",
+        reason: "ok",
+      }
+      for (const field of ["messageId", "roomId", "actorId", "action"] as const) {
+        const err = captureElizaError(() =>
+          setTurnActionConstraintOrThrow({ ...base, [field]: "   " }),
+        )
+        assert.strictEqual(err.code, "TURN_ACTION_CONSTRAINT_INVALID")
+      }
+      const badDispErr = captureElizaError(() =>
+        setTurnActionConstraintOrThrow({
+          ...base,
+          disposition: "block" as unknown as "allow",
+        }),
+      )
+      assert.strictEqual(badDispErr.code, "TURN_ACTION_CONSTRAINT_INVALID")
+    })
+    assert.isTrue(scoped.ok)
+  })
+
+  it("stores and inherits turn action constraints on frozen StreamingContext objects", () => {
+    const frozenCtx: StreamingContext = Object.freeze({ messageId: "turn-frozen" })
+    const constraint: TurnActionConstraint = {
+      messageId: "turn-frozen",
+      roomId: "room-1",
+      actorId: "actor-1",
+      action: "SEND_MESSAGE",
+      operations: ["send"],
+      disposition: "deny",
+      reason: "blocked by policy",
+    }
+
+    const scoped = runScoped(frozenCtx, () => {
+      setTurnActionConstraintOrThrow(constraint)
+      const direct = getTurnActionConstraint(
+        { messageId: "turn-frozen", roomId: "room-1", actorId: "actor-1", action: "SEND_MESSAGE" },
+        "send",
+      )
+      assert.strictEqual(direct?.disposition, "deny")
+
+      const inherited = runScoped({}, () =>
+        getTurnActionConstraint(
+          { messageId: "turn-frozen", roomId: "room-1", actorId: "actor-1", action: "SEND_MESSAGE" },
+          "send",
+        ),
+      )
+      assert.isTrue(inherited.ok)
+      if (inherited.ok) assert.strictEqual(inherited.value?.disposition, "deny")
+    })
+    assert.isTrue(scoped.ok)
+  })
+})

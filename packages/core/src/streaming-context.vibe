@@ -60,6 +60,35 @@ const modelAttemptLeases = getAmbientSingleton(
   () => new WeakSet<ModelAttemptLease>(),
 )
 
+const frozenActionConstraints = getAmbientSingleton(
+  Symbol.for("elizaos.frozenActionConstraints"),
+  () => new WeakMap<StreamingContext, Map<string, TurnActionConstraint>>(),
+)
+
+function getActionConstraintsMap(
+  context: StreamingContext | undefined,
+): Map<string, TurnActionConstraint> | undefined {
+  if (!context) return undefined
+  return context.actionConstraints ?? frozenActionConstraints.get(context)
+}
+
+function ensureActionConstraintsMap(
+  context: StreamingContext,
+): Map<string, TurnActionConstraint> {
+  if (context.actionConstraints) return context.actionConstraints
+  if (Object.isExtensible(context)) {
+    const constraints = new Map<string, TurnActionConstraint>()
+    context.actionConstraints = constraints
+    return constraints
+  }
+  let constraints = frozenActionConstraints.get(context)
+  if (!constraints) {
+    constraints = new Map<string, TurnActionConstraint>()
+    frozenActionConstraints.set(context, constraints)
+  }
+  return constraints
+}
+
 const positive = (n: number) => Number.isSafeInteger(n) && n > 0
 
 const allowanceEnded = () => new ElizaError("Model allowance ended", { code: "MODEL_ATTEMPT_POLICY_CLOSED" })
@@ -101,11 +130,16 @@ effect function createModelAttemptAllowance(options: {
     closed = true
     options.signal.removeEventListener("abort", close)
   }
-  options.signal.addEventListener("abort", close, { once: true })
-  if (options.signal.aborted) closed = true
+  if (options.signal.aborted) {
+    closed = true
+  } else {
+    options.signal.addEventListener("abort", close, { once: true })
+  }
 
   const openTurn = effect (messageId: string, signal: AbortSignal, assertCurrent?: () => void) => {
-    if (!messageId || closed || Date.now() >= expiresAt || signal.aborted) throw allowanceEnded()
+    if (!messageId || closed || options.signal.aborted || Date.now() >= expiresAt || signal.aborted) {
+      throw allowanceEnded()
+    }
     let ended = false
     const closeTurn = () => {
       ended = true
@@ -119,8 +153,13 @@ effect function createModelAttemptAllowance(options: {
       serialized: string,
       outputTokens: number | undefined,
     ) => {
-      if (ended || closed || signal.aborted || Date.now() >= expiresAt) throw allowanceEnded()
+      if (ended || closed || signal.aborted || options.signal.aborted || Date.now() >= expiresAt) {
+        throw allowanceEnded()
+      }
       try foreignSync(() => assertCurrent?.())
+      if (ended || closed || signal.aborted || options.signal.aborted || Date.now() >= expiresAt) {
+        throw allowanceEnded()
+      }
       const tariff = tariffs.find(
         (t) => t.provider === provider && t.model === model && t.route === route,
       )
@@ -230,7 +269,7 @@ export effect function emitStreamingHook<K extends keyof StreamingHookPayloads>(
     return
   }
   foreign(() => callback(payload)) catch effect (error) => {
-    try foreignSync(() => context?.reportError?.("StreamingContext.emitHook", error.cause, { hook }))
+    foreignSync(() => context?.reportError?.("StreamingContext.emitHook", error.cause, { hook })) catch effect () => {}
   }
 }
 
@@ -274,6 +313,7 @@ export effect function runWithStreamingContext<T>(
       originalTurn !== parent.modelAttemptLease.messageId
       || (context?.modelAttemptTurnId !== undefined
         && context.modelAttemptTurnId !== originalTurn)
+      || (Boolean(context?.messageId) && context?.messageId !== originalTurn)
       || (!sameTurn && context?.modelAttemptTurnId !== originalTurn)
     ) {
       throw new ElizaError("Bounded model turn cannot change identity", {
@@ -288,19 +328,20 @@ export effect function runWithStreamingContext<T>(
       abortSignal: inheritedAbortSignal(context, parent.abortSignal),
     }
   }
-  if (parent?.actionConstraints && sameTurn) {
-    const base = context ?? { messageId: parent.messageId }
+  const parentConstraints = getActionConstraintsMap(parent)
+  if (parentConstraints && sameTurn) {
+    const base = context ?? { messageId: parent?.messageId }
     context = {
       ...base,
-      actionConstraints: parent.actionConstraints,
+      actionConstraints: parentConstraints,
 
-      abortSignal: parent.modelAttemptLease
+      abortSignal: parent?.modelAttemptLease
         ? base.abortSignal
-        : inheritedAbortSignal(base, parent.abortSignal),
+        : inheritedAbortSignal(base, parent?.abortSignal),
     }
   } else if (
-    parent?.actionConstraints
-    && context?.actionConstraints === parent.actionConstraints
+    parentConstraints
+    && context?.actionConstraints === parentConstraints
   ) {
     context = { ...context, actionConstraints: new Map() }
   } else if (
@@ -333,12 +374,18 @@ effect function setTurnActionConstraint(
   const context = getStreamingContext()
   if (
     !context
-    || !constraint.messageId
-    || !constraint.roomId
-    || !constraint.actorId
-    || !constraint.action
+    || typeof constraint.messageId !== "string"
+    || !constraint.messageId.trim()
+    || typeof constraint.roomId !== "string"
+    || !constraint.roomId.trim()
+    || typeof constraint.actorId !== "string"
+    || !constraint.actorId.trim()
+    || typeof constraint.action !== "string"
+    || !constraint.action.trim()
+    || (constraint.disposition !== "allow" && constraint.disposition !== "deny")
+    || !Array.isArray(constraint.operations)
     || constraint.operations.length === 0
-    || constraint.operations.some((operation) => !operation.trim())
+    || constraint.operations.some((operation) => typeof operation !== "string" || !operation.trim())
   ) {
     throw new ElizaError(
       "Turn action constraint requires an active context and complete identity",
@@ -346,8 +393,7 @@ effect function setTurnActionConstraint(
     )
   }
   try foreignSync(() => context.abortSignal?.throwIfAborted())
-  context.actionConstraints ??= new Map()
-  context.actionConstraints.set(
+  ensureActionConstraintsMap(context).set(
     JSON.stringify([
       constraint.messageId,
       constraint.roomId,
@@ -370,7 +416,7 @@ export function getTurnActionConstraint(
   >,
   operation: string,
 ): TurnActionConstraint | undefined {
-  const constraint = getStreamingContext()?.actionConstraints?.get(
+  const constraint = getActionConstraintsMap(getStreamingContext())?.get(
     JSON.stringify([
       identity.messageId,
       identity.roomId,
