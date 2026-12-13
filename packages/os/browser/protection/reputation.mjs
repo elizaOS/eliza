@@ -47,6 +47,9 @@ const HOUR = 3600000,
   MAX_BYTES = 24 * 1024 * 1024;
 const unavailable = (reason) => ({ status: "unavailable", reason });
 const digest = (body) => createHash("sha256").update(body).digest("hex");
+export function reputationHost(hostname) {
+  return hostname.toLowerCase().replace(/\.+$/, "");
+}
 /** Only fixed public feeds are downloaded. Never fetch, persist or transmit visited URLs. */
 export function createWebsiteReputation({
   fetchImpl = fetch,
@@ -183,7 +186,7 @@ export function createWebsiteReputation({
     }
     if (url.protocol !== "https:" || url.username || url.password)
       return unavailable("invalid-address");
-    const host = url.hostname.toLowerCase().replace(/\.$/, "");
+    const host = reputationHost(url.hostname);
     if (!host.includes(".") || /^[\d.]+$/.test(host) || host.startsWith("["))
       return unavailable("local-address");
     await loaded;
