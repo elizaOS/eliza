@@ -1,0 +1,9 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { tokenizeNameOccurrences } from "../src/name-tokens.vibe"
+
+it.effect("a name stored with double spacing still tokenizes its single-spaced occurrence (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(tokenizeNameOccurrences("Ana Maria arrived", "Ana  Maria"), "{{name}} arrived")
+    assert.strictEqual(tokenizeNameOccurrences("Ana  Maria arrived", "Ana Maria"), "{{name}} arrived")
+  })
