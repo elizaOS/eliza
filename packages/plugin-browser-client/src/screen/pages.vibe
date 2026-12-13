@@ -18,6 +18,10 @@ interface PageAim {
 
 export type HistoryRow = { readonly url: string; readonly stamp: number; readonly title?: string; readonly at?: number }
 export type HistoryEdit = { readonly ticket: number; readonly stamps: ReadonlySet<number> }
+export function historyRemaining(ok: boolean, count: number, keptLength: number): number {
+  return ok ? keptLength : count
+}
+
 export type HistoryChange =
   | { readonly kind: "visited"; readonly count: number }
   | { readonly kind: "edited"; readonly ticket: number; readonly ok: boolean; readonly count: number; readonly remaining: number }
@@ -144,7 +148,7 @@ export effect function browserPages(making: PageMaking): BrowserPages.Shape!!Sco
         history = kept
         notifyListeners()
       }
-      Queue.offerUnsafe(historyQueue, { kind: "edited", ticket: edit.ticket, ok, count, remaining: ok ? kept.length : count })
+      Queue.offerUnsafe(historyQueue, { kind: "edited", ticket: edit.ticket, ok, count, remaining: historyRemaining(ok, count, kept.length) })
     }),
     wipeHistory: () => sync(() => {
       history = []
