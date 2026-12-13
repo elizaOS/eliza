@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { launchNativeApp, type SystemAuthority } from "../src/index.vibe"
+
+it.effect("launching past padding launches the named activity and user", effect () => {
+  const authority: SystemAuthority = { registered: true, foregroundOwner: true, capabilityAllowed: true, confirmedReset: true }
+  const launched: Array<Record<string, unknown>> = []
+  const device = { launchApp: async (target: Record<string, unknown>) => { launched.push(target) } }
+  const result = try launchNativeApp({ packageName: "com.example.app", activityName: " .MainActivity ", user: " 0 " }, authority, device as never)
+  try Effect.try(() => {
+    assert.strictEqual(launched[0]?.activityName, ".MainActivity")
+    assert.strictEqual(launched[0]?.user, "0")
+    assert.strictEqual(result.target.activityName, ".MainActivity")
+  })
+})

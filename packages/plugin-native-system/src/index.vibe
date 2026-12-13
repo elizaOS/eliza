@@ -84,8 +84,15 @@ export effect function launchNativeApp(
   device: SystemClient = System,
 ) {
   try requireSystemSurface(authority, "LaunchNativeApp")
-  try tryPromise(() => device.launchApp(target))
-  return { target, handoff: isSystemHandoff("LaunchNativeApp") }
+  const activityName = target.activityName?.trim()
+  const user = target.user?.trim()
+  const named = {
+    ...target,
+    ...(activityName === undefined || activityName === "" ? { activityName: undefined } : { activityName }),
+    ...(user === undefined || user === "" ? { user: undefined } : { user }),
+  }
+  try tryPromise(() => device.launchApp(named))
+  return { target: named, handoff: isSystemHandoff("LaunchNativeApp") }
 }
 
 export effect function readNativeDeviceFacts(
