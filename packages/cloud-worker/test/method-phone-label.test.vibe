@@ -1,0 +1,10 @@
+// spec/cloud/identity/signInMethods.md, "Story: Review, link and remove my sign-in methods"
+import { assert, it } from "@effect/vitest"
+import { labelOf } from "../src/identity/methods.vibe"
+
+it("a short phone subject is masked whole and a long one shows only its last four (spec/cloud/identity/signInMethods.md, 'Story: Review, link and remove my sign-in methods')", () => {
+    assert.strictEqual(labelOf({ kind: "phone", subject: "123" }), "•••")
+    assert.strictEqual(labelOf({ kind: "phone", subject: "1234" }), "•••")
+    assert.strictEqual(labelOf({ kind: "phone", subject: "+628123456789" }), "•••6789")
+    assert.strictEqual(labelOf({ kind: "google", subject: "sub" }), "Google")
+})
