@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { inferSpeakerNameOrThrow } from "../src/speaker-name-inference.vibe"
+
+it.effect("quoted and unquoted evidence names one speaker (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    const found = inferSpeakerNameOrThrow({ speakerId: "s1", evidence: [{ source: "self_introduction", confidence: 0.95, name: "\"Ana\"" }, { source: "platform_roster", confidence: 0.9, name: "Ana" }] } as never)
+    assert.strictEqual(found.candidateNames.length, 1)
+    assert.strictEqual(found.displayName, "Ana")
+  })
