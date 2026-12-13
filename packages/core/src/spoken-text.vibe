@@ -274,9 +274,29 @@ function normalizeCompatibilityPreservingNumero(input: string): string {
     .join("")
 }
 
+const NAMED_ENTITIES: Readonly<Record<string, string>> = {
+  amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " ",
+}
+
+function decodeEntities(input: string): string {
+  return input.replace(
+    /&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g,
+    (match: string, body: string) => {
+      if (!body.startsWith("#")) return NAMED_ENTITIES[body.toLowerCase()] ?? match
+      const code = body[1] === "x" || body[1] === "X"
+        ? Number.parseInt(body.slice(2), 16)
+        : Number.parseInt(body.slice(1), 10)
+      return Number.isSafeInteger(code) && code > 0 && code <= 0x10ffff
+          && !(code >= 0xd800 && code <= 0xdfff)
+        ? String.fromCodePoint(code)
+        : " "
+    },
+  )
+}
+
 export function sanitizeSpeechText(input: string): string {
   const normalized = normalizeCompatibilityPreservingNumero(input)
-  const stripped = stripThinkingAndMarkup(normalized)
+  const stripped = decodeEntities(stripThinkingAndMarkup(normalized))
   const withoutDirections = stripNonSpeechDirections(stripped)
   return collapseWhitespace(sanitizeSpeechPunctuation(withoutDirections))
 }
