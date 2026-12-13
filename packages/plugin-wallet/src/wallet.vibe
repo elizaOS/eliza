@@ -128,6 +128,11 @@ const closedReview = "This decision no longer matches an open review for the aut
 const walletOff = "The wallet is off."
 const defaultService = "default"
 
+function canonicalService(service: string | undefined): string {
+  const trimmed = (service ?? "").trim()
+  return trimmed === "" ? defaultService : trimmed.toLowerCase()
+}
+
 function startOfUtcDay(now: number): number {
   return Math.floor(now / dayMs) * dayMs
 }
@@ -219,7 +224,14 @@ const readableDesk = Layer.effect(KeyValueStore.KeyValueStore, effect {
   effect function get(key: string) {
     const raw = try store.get(key)
     if (key !== requestsKey || raw === undefined) return raw
-    if (raw.startsWith(requestsVersion)) return raw.slice(requestsVersion.length)
+    if (raw.startsWith(requestsVersion)) {
+      const body = raw.slice(requestsVersion.length)
+      const parsed = Effect.try((): unknown => JSON.parse(body)) catch () => undefined
+      const envelope = Option.getOrUndefined(decodeRequestEnvelope(parsed))
+      if (envelope === undefined) return body
+      const waiting = envelope.waiting.map((row) => ({ ...row, service: canonicalService(typeof row.service === "string" ? row.service : undefined) }))
+      return JSON.stringify({ ...envelope, waiting })
+    }
     const keptServices = raw.startsWith(servicesVersion)
     const keptSenders = raw.startsWith(sendersVersion)
     const parsed = Effect.try((): unknown => JSON.parse(keptServices ? raw.slice(servicesVersion.length) : keptSenders ? raw.slice(sendersVersion.length) : raw)) catch () => undefined
@@ -836,7 +848,7 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
     const { address } = try heldAccount(state, net.family, input.account)
     const chain = try reader(net, address)
     const terms = try ensuring(termsOf(net, chain, input.token, input.recipient, input.amount), sync(() => chain.close()))
-    const service = input.service === undefined || input.service.trim() === "" ? defaultService : input.service.trim()
+    const service = canonicalService(input.service)
     const after = try allowed(desk.send({
       type: "ask", family: net.family, chainId: net.chainId, assetId: assetId(terms.facts.asset), symbol: terms.facts.symbol,
       sender: { tag: "ExactAccount", address }, recipient: terms.transfer.recipient, amount: terms.amount, service, asker,

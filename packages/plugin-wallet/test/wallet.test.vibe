@@ -1253,3 +1253,47 @@ it.live('A transfer request keeps its service across a restart, and is reviewed 
     }))
   }
 }, 60_000)
+
+it.live('A cased service name is stored under its canonical case, and the spend is counted against that service\'s daily budget (spec/wallet/requests.md, "A request waits with the exact terms it was asked with"; spec/wallet/index.md, "Story: Enforce exact spend limits when making a payment")', () => effect {
+  provide NodeServices.layer {
+    const settings = {
+      WALLET_EVM_MAX_REQUEST_ATOMIC: "10000000000000000000",
+      WALLET_EVM_MAX_DAILY_ATOMIC: "10000000000000000000",
+      WALLET_EVM_SERVICE_MAX_REQUEST_ATOMIC: "2000000000000000000",
+      WALLET_EVM_SERVICE_MAX_DAILY_ATOMIC: "10000000000000000000",
+      WALLET_EVM_SERVICE_PAIDAPI_MAX_REQUEST_ATOMIC: "5000000000000000000",
+      WALLET_EVM_SERVICE_PAIDAPI_MAX_DAILY_ATOMIC: "10000000000000000000",
+    }
+    const { chain, files, wallet } = try world(settings)
+    const asked = try wallet.ask({ family: "EvmWallet" as const, token: "", recipient: chain.recipient, amount: "4", service: "PaidApi" }, "OwnerAsks")
+    const listed = try wallet.requests()
+    const reopened = try openWallet(hostOver(files, chain, settings))
+    const kept = (try reopened.requests()).find((row) => row.id === asked.request.id)
+    const review = try reopened.review(asked.request.id)
+    const decided = try reopened.decide(asked.request.id, { decision: "approve", intentId: review.intentId, commitment: review.commitment })
+    const room = try reopened.spendRoom({ family: "EvmWallet", asset: "native", service: "paidapi" })
+    const second = try reopened.ask({ family: "EvmWallet" as const, token: "", recipient: chain.recipient, amount: "1", service: "PaidApi" }, "OwnerAsks")
+    const prefix = "wallet-requests-v4\n"
+    const payload = try Effect.try(() => JSON.parse(files.deskText().slice(prefix.length)))
+    try sync(() => files.writeDesk(`${prefix}${JSON.stringify({ ...payload, waiting: payload.waiting.map((row: object) => ({ ...row, service: "PaidApi" })) })}`))
+    const reread = try openWallet(hostOver(files, chain, settings))
+    const recased = (try reread.requests()).find((row) => row.id === second.request.id)
+    try Effect.try(() => assert.deepStrictEqual({
+      asked: asked.request.service,
+      listed: listed.map((row) => row.service),
+      kept: kept?.service,
+      review: review.requestId,
+      decided: decided.status,
+      remainingServiceDay: room.remaining.serviceDay,
+      recased: recased?.service,
+    }, {
+      asked: "paidapi",
+      listed: ["paidapi"],
+      kept: "paidapi",
+      review: asked.request.id,
+      decided: "submitted",
+      remainingServiceDay: "6000000000000000000",
+      recased: "paidapi",
+    }))
+  }
+}, 60_000)
