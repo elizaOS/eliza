@@ -1,0 +1,22 @@
+// spec/nativeFilesystem/index.md, "A native request stays within the selected root and its operation grant"
+import { assert, it } from "@effect/vitest"
+import { deleteDeviceFiles } from "../src/index.vibe"
+
+it.effect('Send each device file once in a move or delete batch (spec/nativeFilesystem/index.md, A native request stays within the selected root)', effect () => {
+  const trashed: string[][] = []
+  const device = {
+    storageState: async () => ({ status: "ready", access: "granted", volumes: [] }),
+    storageTrash: async (input: { paths: readonly string[] }) => {
+      trashed.push([...input.paths])
+      return { status: "ready", outcomes: input.paths.map((path) => ({ path, status: "trashed", to: "trash:1" })) }
+    },
+  }
+  const deleted = try deleteDeviceFiles(
+    { rootPath: "/Documents", paths: ["/Documents/a.txt", "/Documents/a.txt", "/Documents/b.txt"] },
+    device as never,
+  )
+  try Effect.try(() => {
+    assert.deepStrictEqual(trashed, [["/Documents/a.txt", "/Documents/b.txt"]])
+    assert.strictEqual(deleted.rows.length, 2)
+  })
+})
