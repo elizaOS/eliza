@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { addGraphEntity, addGraphRelationship, makeMemoryGraphStoreLayer, mergeEntities, readRelationships } from "../src/index.vibe"
+
+it.effect("merging past padding merges the distinct sources besides the target", effect () => {
+  provide makeMemoryGraphStoreLayer() {
+    try addGraphEntity("owner", "ada", "Ada Lovelace")
+    try addGraphEntity("owner", "ada-dup", "Ada L.")
+    try addGraphEntity("owner", "grace", "Grace Hopper")
+    try addGraphRelationship({ edgeSpace: "owner", fromId: "ada-dup", toId: "grace", relation: "knows" })
+    const merged = try mergeEntities(" owner ", " ada ", [" ada-dup ", "ada-dup", " ada ", "   "])
+    const edges = try readRelationships("owner")
+    try Effect.try(() => {
+      assert.isTrue(merged)
+      assert.deepStrictEqual(edges, [{ edgeSpace: "owner", fromId: "ada", toId: "grace", relation: "knows" }])
+    })
+  }
+})
