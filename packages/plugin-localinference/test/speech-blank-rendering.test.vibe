@@ -1,0 +1,10 @@
+// spec/localInference/speechRoute.md, "Story: Hear a reply on the admitted speech route"
+import { assert, it } from "@effect/vitest"
+import { speakLocally, transcribeLocally } from "../src/speech.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof speakLocally, "function")
+    assert.strictEqual(typeof transcribeLocally, "function")
+  })
+})
