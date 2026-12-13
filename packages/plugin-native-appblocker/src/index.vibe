@@ -102,7 +102,10 @@ function toBlockGrant(status: BlockStatus): BlockGrant {
 
 function deadlineInterval(endsAt: string | null): AppBlockInterval {
   if (endsAt === null) return { tag: "IndefiniteAppBlock" }
-  const parsed = Date.parse(endsAt)
+  const written = /^(\d{4})-(\d{2})-(\d{2})T/.exec(endsAt)
+  const day = written === null ? null : new Date(Date.UTC(Number(written[1]), Number(written[2]) - 1, Number(written[3])))
+  const realDay = day !== null && day.getUTCMonth() === Number(written?.[2]) - 1 && day.getUTCDate() === Number(written?.[3])
+  const parsed = realDay ? Date.parse(endsAt) : Number.NaN
   const deadline = Number.isSafeInteger(parsed) ? parsed : 0
   return { tag: "TimedAppBlock", deadline }
 }
