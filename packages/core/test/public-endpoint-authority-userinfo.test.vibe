@@ -1,6 +1,6 @@
 // spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"
 import { assert, it } from "@effect/vitest"
-import { assertPublicHttpsEndpointOrThrow } from "../src/network/public-endpoint.vibe"
+import { assertPublicHttpsEndpointOrThrow, hasAuthorityUserinfoMarker } from "../src/network/public-endpoint.vibe"
 
 const refused = (fn: () => unknown): boolean => {
   try {
@@ -83,6 +83,39 @@ it('assertPublicHttpsEndpoint rejects empty-userinfo @ authorities across WHATWG
       atInFragment: "https://example.org/discovery#@section",
       atInPathWithPort: "https://example.org:8443/@handle",
       atInPathWithIpv6: "https://[2606:4700:4700::1111]/@handle",
+    },
+  )
+
+  assert.deepStrictEqual(
+    {
+      leadingC0Refused: refused(() =>
+        assertPublicHttpsEndpointOrThrow("\u0001https:///@example.org/discovery", "endpoint")
+      ),
+      tabInSlashRunRefused: refused(() =>
+        assertPublicHttpsEndpointOrThrow("https:/\t/@example.org/discovery", "endpoint")
+      ),
+      newlineBeforeAtRefused: refused(() =>
+        assertPublicHttpsEndpointOrThrow("https://\n@example.org/discovery", "endpoint")
+      ),
+      markerLeadingC0: hasAuthorityUserinfoMarker("\u0001https:///@example.org/discovery"),
+      markerTrailingC0: hasAuthorityUserinfoMarker("https:///@example.org/discovery\u0001"),
+      markerTabInSlashRun: hasAuthorityUserinfoMarker("https:/\t/@example.org/discovery"),
+      markerNewlineBeforeAt: hasAuthorityUserinfoMarker("https://\n@example.org/discovery"),
+      markerTabAndCrlfInSchemeAndSlash: hasAuthorityUserinfoMarker("ht\ttps:/\r\n/@example.org/discovery"),
+      markerLeadingC0PathAtPreserved: hasAuthorityUserinfoMarker("\u0001https://example.org/@user\u0001"),
+      markerTabInPathAtPreserved: hasAuthorityUserinfoMarker("https://example.org/\t@user"),
+    },
+    {
+      leadingC0Refused: true,
+      tabInSlashRunRefused: true,
+      newlineBeforeAtRefused: true,
+      markerLeadingC0: true,
+      markerTrailingC0: true,
+      markerTabInSlashRun: true,
+      markerNewlineBeforeAt: true,
+      markerTabAndCrlfInSchemeAndSlash: true,
+      markerLeadingC0PathAtPreserved: false,
+      markerTabInPathAtPreserved: false,
     },
   )
 })
