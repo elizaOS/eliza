@@ -1,0 +1,13 @@
+// spec/webSearch/edge.md, "Public article fetch validates canonical public URLs and batch bounds before dispatch"
+import { assert, it } from "@effect/vitest"
+import { searchKeylessWeb, visibleText } from "../src/keyless-web-search.vibe"
+
+it.effect('blank-rendering text reads as unset', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(visibleText("\u200b"), undefined)
+    assert.strictEqual(visibleText("\u1160"), undefined)
+    assert.strictEqual(visibleText("\u0600"), undefined)
+    assert.strictEqual(visibleText(" visible "), "visible")
+    assert.strictEqual(typeof searchKeylessWeb, "function")
+  })
+})

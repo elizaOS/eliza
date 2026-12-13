@@ -49,6 +49,20 @@ module node {
     KeylessWebSearchResult,
   } from "./keyless-web-search.vibe"
 
+  const BLANK_RENDERING =
+    /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+  // Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+  // control or format controls) name nothing here: trim() alone let a value
+  // made only of them count as given instead of reading as unset like an
+  // empty one. Only an all-blank value reads as unset; a visible value is
+  // returned unmutated apart from trimming the ends.
+  export function visibleText(value: string | undefined): string | undefined {
+    if (value === undefined) return undefined
+    const trimmed = value.trim()
+    return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+  }
+
   const PARALLEL_MCP_URL = "https://mcp.parallel.ai/mcp"
   const DEFAULT_TIMEOUT_MS = 15_000
   const DEFAULT_FETCH_TIMEOUT_MS = 5_000
@@ -180,7 +194,7 @@ module node {
   }
 
   function isEmptyParallelResult(text: string): boolean {
-    if (text.trim() === "") return true
+    if (visibleText(text) === undefined) return true
     try {
       const result: unknown = JSON.parse(text)
       return (
@@ -323,7 +337,7 @@ module node {
     query: string,
     options: KeylessWebSearchOptions = {},
   ): Promise<KeylessWebSearchResult | undefined> {
-    const normalizedQuery = query.trim()
+    const normalizedQuery = visibleText(query)
     if (!normalizedQuery) throw new Error("Web search query is required")
     const transport = {
       fetchImpl:
@@ -361,7 +375,7 @@ module node {
     }
     if (
       options.objective !== undefined &&
-      (typeof options.objective !== "string" || !options.objective.trim() || options.objective.length > 1000)
+      (typeof options.objective !== "string" || visibleText(options.objective) === undefined || options.objective.length > 1000)
     ) {
       throw new Error("Bounded web fetch objective required")
     }
@@ -415,6 +429,7 @@ module node {
 
 import {
   fetchKeylessWebTransport,
+  visibleText,
   isKeylessWebSearchUnavailableError,
   KeylessWebSearchUnavailableError,
   searchKeylessWeb,
@@ -422,6 +437,7 @@ import {
 
 export {
   fetchKeylessWebTransport,
+  visibleText,
   isKeylessWebSearchUnavailableError,
   KeylessWebSearchUnavailableError,
   searchKeylessWeb,
