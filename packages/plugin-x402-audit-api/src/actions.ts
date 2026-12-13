@@ -310,3 +310,5 @@ export const x402AuditApiActions = [
   solanaTokenAuditAction,
   securityScanAction,
 ];
+
+export { validateAndEnforcePayment };
