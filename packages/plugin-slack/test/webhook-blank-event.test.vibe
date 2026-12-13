@@ -1,9 +1,11 @@
 // spec/slack/security.md, "Webhook signature verification enforces timestamp freshness and bounded replay protection"
 import { assert, it } from "@effect/vitest"
-import { verifySlackWebhookRequest } from "../src/security.vibe"
+import { replayKeyOf } from "../src/security.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof verifySlackWebhookRequest, "function")
+    assert.strictEqual(replayKeyOf("\u200b", "123", "v0=abc"), "123:v0=abc")
+    assert.strictEqual(replayKeyOf("a\u200bb", "123", "v0=abc"), "a\u200bb")
+    assert.notStrictEqual(replayKeyOf("a\u200bb", "123", "v0=abc"), replayKeyOf("ab", "123", "v0=abc"))
   })
 })

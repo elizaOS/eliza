@@ -42,6 +42,10 @@ export interface SlackWebhookVerificationResult {
   readonly replayKey?: string
 }
 
+export function replayKeyOf(eventId: string | undefined, rawTs: string, rawSig: string): string {
+  return eventId !== undefined && eventId.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]/gu, "").trim() !== "" ? eventId.trim() : `${rawTs}:${rawSig}`
+}
+
 export class SlackWebhookReplayGuard {
   private guardState: SlackReplayGuard
 
@@ -81,7 +85,7 @@ export class SlackWebhookReplayGuard {
     }
     const headerSec = Number.parseInt(rawTs, 10)
     const nowSec = input.nowSec ?? Math.floor(Date.now() / 1000)
-    const namedEvent = input.eventId?.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim()
+    const namedEvent = input.eventId !== undefined && input.eventId.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]/gu, "").trim() !== "" ? input.eventId.trim() : undefined
     const replayKey = namedEvent || `${rawTs}:${rawSig}`
     const expected = computeSlackV0Signature(input.signingSecret, rawTs, input.rawBody)
     const sigValid = rawSig.startsWith("v0=") && timingSafeSignatureEqual(expected, rawSig)
