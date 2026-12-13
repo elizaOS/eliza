@@ -1,0 +1,10 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import { normalizeAudioMimeType } from "../src/audio.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(normalizeAudioMimeType(" AUDIO/WAV; codecs=1"), "audio/wav")
+    assert.strictEqual(normalizeAudioMimeType("audio/evil"), "application/octet-stream")
+  })
+})
