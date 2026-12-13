@@ -58,8 +58,25 @@ export function allowedRecipients(setting: Setting): readonly string[] {
   return listed(setting("WALLET_TRANSFER_RECIPIENTS"))
 }
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name no spend cap: a cap setting made only
+// of them failed the digit check and refused every spend cap instead of
+// reading as unset and taking its fallback like an empty one, and a
+// blank service cap blocked the generic service cap behind it. Only an
+// all-blank value reads as unset; a visible value is returned unmutated
+// apart from trimming the ends.
+function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 function validCap(raw: string, fallback: string): string | undefined {
-  const value = raw === "" ? fallback : raw
+  const spelled = visibleText(raw)
+  const value = spelled === undefined ? fallback : spelled
   if (!/^[0-9]+$/.test(value)) return undefined
   const digitList = [...value].map((digit) => digit.charCodeAt(0) - 48)
   return validAtomicAmount(digitList) ? value : undefined
@@ -76,8 +93,8 @@ export function spendCaps(setting: Setting, family: WalletFamily, service = "def
   const globalDay = validCap(setting(`${prefix}_MAX_DAILY_ATOMIC`), fallback)
   if (globalRequest === undefined || globalDay === undefined) return undefined
   const tag = serviceSettingKey(service)
-  const serviceRequestRaw = (tag === "" ? "" : setting(`${prefix}_SERVICE_${tag}_MAX_REQUEST_ATOMIC`)) || setting(`${prefix}_SERVICE_MAX_REQUEST_ATOMIC`)
-  const serviceDayRaw = (tag === "" ? "" : setting(`${prefix}_SERVICE_${tag}_MAX_DAILY_ATOMIC`)) || setting(`${prefix}_SERVICE_MAX_DAILY_ATOMIC`)
+  const serviceRequestRaw = (tag === "" ? undefined : visibleText(setting(`${prefix}_SERVICE_${tag}_MAX_REQUEST_ATOMIC`))) ?? setting(`${prefix}_SERVICE_MAX_REQUEST_ATOMIC`)
+  const serviceDayRaw = (tag === "" ? undefined : visibleText(setting(`${prefix}_SERVICE_${tag}_MAX_DAILY_ATOMIC`))) ?? setting(`${prefix}_SERVICE_MAX_DAILY_ATOMIC`)
   const serviceRequest = validCap(serviceRequestRaw, globalRequest)
   const serviceDay = validCap(serviceDayRaw, globalDay)
   if (serviceRequest === undefined || serviceDay === undefined) return undefined

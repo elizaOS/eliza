@@ -1,0 +1,12 @@
+// spec/wallet/index.md, "The payment must fit each budget before it spends"
+import { assert, it } from "@effect/vitest"
+import { spendCaps } from "../src/networks.vibe"
+
+it.effect('a blank-rendering spend cap setting reads as unset (spec/wallet/index.md, "The payment must fit each budget before it spends")', effect () => {
+  const caps = spendCaps((key) => key.endsWith("MAX_REQUEST_ATOMIC") && !key.includes("SERVICE") ? "\u200b" : key.includes("SERVICE_SHOP") ? "\u1160" : key.endsWith("SERVICE_MAX_REQUEST_ATOMIC") ? "500" : key.endsWith("MAX_DAILY_ATOMIC") && !key.includes("SERVICE") ? " 9000 " : "", "EvmWallet", "shop")
+  try Effect.try(() => {
+    assert.notStrictEqual(caps, undefined)
+    assert.strictEqual(caps?.globalDay, "9000")
+    assert.strictEqual(caps?.serviceRequest, "500")
+  })
+})
