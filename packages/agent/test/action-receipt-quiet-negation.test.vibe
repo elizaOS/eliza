@@ -1,0 +1,11 @@
+// spec/agent/conversation/planning.md, "A direct request to open an app gets one receipt before planning"
+import { assert, it } from "@effect/vitest"
+import { appOpenAcknowledgment, asksForQuietActions } from "../src/conversation/action-receipt.vibe"
+
+it.effect("not quietly is not a quiet request (spec/agent/conversation/planning.md, 'A direct request to open an app gets one receipt before planning')", () =>
+  effect {
+    assert.strictEqual(asksForQuietActions("open Settings, not quietly"), false)
+    assert.strictEqual(asksForQuietActions("open Settings quietly"), true)
+    assert.strictEqual(appOpenAcknowledgment("open Settings, not quietly", ["settings"]), "Sure.")
+    assert.strictEqual(appOpenAcknowledgment("open Settings quietly", ["settings"]), undefined)
+  })

@@ -7,7 +7,8 @@ const appName = /^[\p{L}\p{N}][\p{L}\p{N}'’&+-]*(?: [\p{L}\p{N}][\p{L}\p{N}'�
 const anotherInstruction = /\b(?:and|or|then|in|with|from|through|using|before|after|without|but)\b/iu
 
 export function asksForQuietActions(text: string): boolean {
-  return quietActions.test(text)
+  const affirmed = text.replace(/\b(?:not|never|no longer|do not|don['’]t)\s+(?:do it\s+)?(?:quietly|silently|in silence)\b/giu, " ")
+  return quietActions.test(affirmed)
 }
 
 export function appOpenAcknowledgment(text: string, viewNames: Iterable<string>): string | undefined {
