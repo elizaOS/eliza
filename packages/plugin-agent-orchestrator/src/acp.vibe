@@ -217,7 +217,7 @@ module node {
 }
 import { AcpStdioClient, makeId, openAcpSession, promptAcpSession, workspaceIdentity } from node
 import { Duration, Option, Schema } from "effect"
-import { Service, normalizeKeywordMatchText, textIncludesKeywordTerm, type IAgentRuntime } from "@elizaos/core"
+import { Service, failWhenAborted, normalizeKeywordMatchText, textIncludesKeywordTerm, type IAgentRuntime } from "@elizaos/core"
 import {
   evaluateTask,
   implicitTargetReachable,
@@ -345,8 +345,8 @@ export interface AcceptanceEvidenceSource {
   acceptanceEvidence(taskId: string, generation: number): Evidence | undefined
 }
 
-export effect function deliverChildPrompt(acp: AcpService, sessionId: string, text: string): PromptResult!ChildSessionFailure {
-  return acp.sendPromptEffect(sessionId, text) catch effect (failure) => {
+export effect function deliverChildPrompt(acp: AcpService, sessionId: string, text: string, signal?: AbortSignal): PromptResult!ChildSessionFailure {
+  return acp.sendPromptEffect(sessionId, text, { signal }) catch effect (failure) => {
     const acceptance = failure.acceptance ?? "unknown"
     throw new ChildSessionFailure({ childId: sessionId, acceptance, reason: acceptance === "rejected" ? "Session is not promptable." : "Message delivery could not be confirmed." })
   }
@@ -360,7 +360,7 @@ export effect function endChildSession(acp: AcpService, sessionId: string, op: "
   if (!ended) throw new ChildSessionFailure({ childId: sessionId, acceptance: "rejected", reason: "Session is no longer active." })
 }
 
-export function acpChildAgentSessions(acp: AcpService, evidence?: AcceptanceEvidenceSource) {
+export function acpChildAgentSessions(acp: AcpService, evidence?: AcceptanceEvidenceSource, signal?: AbortSignal) {
   return Layer.succeed(ChildAgentSessions, {
     effect list(roomId: string) {
       return acp.listSessions()
@@ -368,7 +368,7 @@ export function acpChildAgentSessions(acp: AcpService, evidence?: AcceptanceEvid
         .map((s) => ({ childId: s.id, sessionId: s.id, label: s.label, running: s.status === "busy" }))
     },
     effect send(sessionId: string, text: string) {
-      const sent = try deliverChildPrompt(acp, sessionId, text)
+      const sent = try deliverChildPrompt(acp, sessionId, text, signal)
       return sent.output
     },
     effect cancel(sessionId: string) {
@@ -393,6 +393,11 @@ export function isSessionPromptable(status: SessionStatus): boolean {
 
 export function isSessionTerminal(status: SessionStatus): boolean {
   return isTerminalSessionSlot(toSpecSessionSlotStatus(status))
+}
+
+export interface SpawnContext {
+  readonly lane?: NativeWaveLane
+  readonly signal?: AbortSignal
 }
 
 export interface AdmissionQueueEntry {
@@ -828,11 +833,12 @@ export class AcpService extends Service {
     return session
   }
 
-  effect spawnSessionEffect(opts: SpawnOptions, lane?: NativeWaveLane): SpawnResult!(SessionCapError | AdmissionQueueFullError | SubscriptionCodingAdapterError | Error) {
+  effect spawnSessionEffect(opts: SpawnOptions, { signal, lane }: SpawnContext = {}): SpawnResult!(SessionCapError | AdmissionQueueFullError | SubscriptionCodingAdapterError | Error) {
     if (this.closing) throw new SessionCapError({ activeWorkers: this.poolState.activeWorkers, maxWorkers: this.poolState.maxWorkers, reason: "Coding service is stopping." })
     const target = this.taskTarget(opts)
     if (!target) throw new SessionCapError({ activeWorkers: this.poolState.activeWorkers, maxWorkers: this.poolState.maxWorkers, reason: "Task is no longer accepting work." })
     const agentType = try this.admitAgentType(opts)
+    if (signal?.aborted) return try Effect.interrupt
     const slotClass = opts.slotClass ?? "worker"
     if (slotClass === "worker") {
       if (this.poolState.activeWorkers >= this.poolState.maxWorkers) {
@@ -867,7 +873,11 @@ export class AcpService extends Service {
       if (!session && slotClass === "worker") this.releaseWorkerAndPromote()
       throw new SessionCapError({ activeWorkers: this.poolState.activeWorkers, maxWorkers: this.poolState.maxWorkers, reason: "Coding transport could not start a session." })
     }
-    const turn = opts.task ? try this.sendPromptEffect(session.id, opts.task, { timeoutMs: opts.timeoutMs }, lane) : undefined
+    if (signal?.aborted) {
+      try Effect.ignore(tryPromise(() => this.cancelSession(session.id)))
+      return try Effect.interrupt
+    }
+    const turn = opts.task ? try this.sendPromptEffect(session.id, opts.task, { timeoutMs: opts.timeoutMs, signal }, lane) : undefined
     const latest = this.store.get(session.id) ?? session
     return {
       sessionId: latest.id,
@@ -893,6 +903,8 @@ export class AcpService extends Service {
   }
 
   effect sendPromptEffect(sessionId: string, input: string, opts?: SendOptions, lane?: NativeWaveLane): PromptResult!SessionCapError {
+    const signal = opts?.signal
+    if (signal?.aborted) return try Effect.interrupt
     const existing = this.store.get(sessionId)
     const target = existing && this.taskTarget(existing)
     if (!existing || !target || !isSessionPromptable(existing.status)) {
@@ -945,7 +957,8 @@ export class AcpService extends Service {
         })
       }
       : rawPrompt
-    const result = Effect.onInterrupt(boundedPrompt, () => Effect.ignore(tryPromise(() => this.cancelSession(sessionId)))) catch effect (failure) => {
+    const promptTurn = signal ? raceFirst(boundedPrompt, Effect.catch(failWhenAborted(signal), () => Effect.interrupt)) : boundedPrompt
+    const result = Effect.onInterrupt(promptTurn, () => Effect.ignore(tryPromise(() => this.cancelSession(sessionId)))) catch effect (failure) => {
       const current = this.store.get(sessionId)
       if (current && !isSessionTerminal(current.status)) {
         this.store.update(sessionId, { status: "errored", lastActivityAt: Date.now() })

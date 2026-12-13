@@ -21,6 +21,7 @@ import {
   ACP_SUBPROCESS_SERVICE_TYPE,
   AcpService,
   type ChildDirectiveOutcome,
+  type SpawnContext,
   NativeStdioAcpTransport,
   type NativeWaveLane,
   acpChildAgentSessions,
@@ -355,8 +356,8 @@ type LaneAttempt = { readonly laneId: string } & (
   | (SpawnFailure & { readonly ok: false; readonly label: string; readonly agentType: AgentType; readonly workdir: string; readonly status: "errored" | "refused" })
 )
 
-effect function spawnForTask(acp: AcpService, tasks: OrchestratorTaskService | undefined, opts: SpawnOptions, lane?: NativeWaveLane): (SpawnResult | { failure: SpawnFailure })!! {
-  const result = acp.spawnSessionEffect(opts, lane) catch (cause) => {
+effect function spawnForTask(acp: AcpService, tasks: OrchestratorTaskService | undefined, opts: SpawnOptions, context: SpawnContext): (SpawnResult | { failure: SpawnFailure })!! {
+  const result = acp.spawnSessionEffect(opts, context) catch (cause) => {
     const session = cause instanceof SessionCapError && cause.sessionId ? cause : undefined
     const acceptance = session ? session.acceptance ?? "unknown" : "rejected"
     const { code, reason } = failureOf(cause, "SPAWN_FAILED")
@@ -380,6 +381,7 @@ async function handleCreate(
   bag: Bag,
   message: Memory,
   requestText: string,
+  signal?: AbortSignal,
 ): Promise<ActionResult> {
   if (strParam(bag, "repo")) {
     return failResult("create", "REPO_NOT_SUPPORTED", "Use provision_workspace before creating a task for a remote repository.")
@@ -407,6 +409,7 @@ async function handleCreate(
     return failResult("create", "LANE_DEPENDENCY_INVALID", dagCheck.error ?? "Invalid lane dependency graph.")
   }
   const agentType = await selectAdapter(runtime, acp, bag)
+  signal?.throwIfAborted()
   if (typeof agentType !== "string") return failResult("create", agentType.code, agentType.reason)
   const waves = serviceOf(runtime, waveSupervisorServiceKey)
   if (!waves) return failResult("create", "WAVE_SUPERVISOR_UNAVAILABLE", "The wave supervisor service is not running.")
@@ -417,6 +420,7 @@ async function handleCreate(
   const title = strParam(bag, "title") ?? rawTask.slice(0, 80)
   const workdir = await resolveActionWorkdir(runtime, bag, title)
   if (!workdir) return failResult("create", "WORKDIR_FORBIDDEN", "Requested workdir is outside allowed workspace roots.")
+  signal?.throwIfAborted()
   const doc = tasks?.createTask({
     title,
     goal: rawTask,
@@ -433,7 +437,7 @@ async function handleCreate(
     totalLanes: plan.lanes.length,
     budgetCapCents: requestedBudget ?? plannedCost,
   })
-  return runCreateLanes(waves, waveId, { runtime, acp, tasks, bag, message, plan, doc, agentType, workdir })
+  return runCreateLanes(waves, waveId, { runtime, acp, tasks, bag, message, plan, doc, agentType, workdir, signal })
     .finally(() => {
       waves.closeWave(waveId)
     })
@@ -444,6 +448,7 @@ async function runCreateLanes(
   waveId: string,
   ctx: {
     readonly runtime: IAgentRuntime
+    readonly signal: AbortSignal | undefined
     readonly acp: AcpService
     readonly tasks: OrchestratorTaskService | undefined
     readonly bag: Bag
@@ -454,7 +459,7 @@ async function runCreateLanes(
     readonly workdir: string
   },
 ): Promise<ActionResult> {
-  const { acp, tasks, bag, message, plan, doc, agentType, workdir } = ctx
+  const { acp, tasks, bag, message, plan, doc, agentType, workdir, signal } = ctx
   const baseline = doc && plan.lanes.length > 1 && acp.transport instanceof NativeStdioAcpTransport
     ? await runPromise(captureGitBaseline(workdir)) : undefined
   const review: NativeWaveLane["wave"] | undefined = baseline?.sha
@@ -467,6 +472,7 @@ async function runCreateLanes(
   const unfinishedLanes: LaneSpec[] = []
   let waveIndex = 0
   while (remaining.length > 0 && waveIndex < plan.lanes.length + 1) {
+    signal?.throwIfAborted()
     waveIndex += 1
     const waveLanes: LaneSpec[] = []
     const overBudget: LaneSpec[] = []
@@ -523,7 +529,7 @@ async function runCreateLanes(
         task: lane.task,
         label,
         taskId: doc?.task.id,
-      }, doc, plan.lanes.length === 1), review && { id: lane.id, wave: review })
+      }, doc, plan.lanes.length === 1), { signal, lane: review && { id: lane.id, wave: review } })
       if ("failure" in res) {
         return { laneId: lane.id, agentType, workdir, status: res.failure.sessionId ? "errored" : "refused", label, ok: false, ...res.failure }
       }
@@ -622,10 +628,12 @@ async function handleSpawnAgent(
   tasks: OrchestratorTaskService | undefined,
   bag: Bag,
   message: Memory,
+  signal?: AbortSignal,
 ): Promise<ActionResult> {
   const taskText = strParam(bag, "task")
   if (!taskText) return failResult("spawn_agent", "CHILD_TASK_REQUIRED", "Parameter 'task' is required for spawn_agent.")
   const agentType = await selectAdapter(runtime, acp, bag)
+  signal?.throwIfAborted()
   if (typeof agentType !== "string") return failResult("spawn_agent", agentType.code, agentType.reason)
   const existingTaskId = strParam(bag, "taskId") ?? strParam(bag, "threadId")
   const existing = existingTaskId && tasks ? tasks.getTask(existingTaskId) : undefined
@@ -638,6 +646,7 @@ async function handleSpawnAgent(
   const workdir = await resolveActionWorkdir(runtime, bag, taskText.slice(0, 40), boundWorkdir)
   if (!workdir) return failResult("spawn_agent", "WORKDIR_FORBIDDEN", "Requested workdir is outside allowed workspace roots.")
   if (boundWorkdir !== undefined && workdir !== boundWorkdir) return failResult("spawn_agent", "TASK_WORKDIR_MISMATCH", "Use the task's original workspace or start a new task.")
+  signal?.throwIfAborted()
   const label = strParam(bag, "label") ?? pickSubAgentName(acp.listSessions().map((s) => s.label))
   const doc = existing ?? tasks?.createTask({ title: taskText.slice(0, 80), goal: taskText, workdir, roomId: message.roomId, ownerUserId: message.entityId })
   if (tasks && !doc) return failResult("spawn_agent", "TASK_STORE_FAILED", "Could not save the task. No session started.")
@@ -647,7 +656,7 @@ async function handleSpawnAgent(
     task: taskText,
     label,
     taskId: doc?.task.id,
-  }, doc, !doc?.task.completionCoordinatorSessionId)))
+  }, doc, !doc?.task.completionCoordinatorSessionId), { signal }))
   if ("failure" in spawned) {
     const { code, reason, sessionId, acceptance } = spawned.failure
     if (!sessionId && doc && !existing) tasks?.deleteTask(doc.task.id)
@@ -695,10 +704,11 @@ async function handleChildDirective(
   text: string,
   request: { op: "send"; input: string } | { op: "stop_agent" | "cancel" },
   tasks: OrchestratorTaskService | undefined,
+  signal?: AbortSignal,
 ): Promise<ActionResult> {
   const { op } = request
   const routed = await runPromise(effect {
-    provide acpChildAgentSessions(acp) {
+    provide acpChildAgentSessions(acp, undefined, signal) {
       return sendChildDirective(message.roomId, request.op === "send"
         ? { directive: "DirectMessage", text: text || request.input, payload: request.input }
         : { directive: "StopTurn", text: text || "stop" }) catch (failure) => ({ failure })
@@ -766,7 +776,7 @@ function directiveResult(
   }
 }
 
-async function handleSend(runtime: IAgentRuntime, acp: AcpService, tasks: OrchestratorTaskService | undefined, bag: Bag, message: Memory, requestText: string): Promise<ActionResult> {
+async function handleSend(runtime: IAgentRuntime, acp: AcpService, tasks: OrchestratorTaskService | undefined, bag: Bag, message: Memory, requestText: string, signal?: AbortSignal): Promise<ActionResult> {
   if ((strParam(bag, "taskId") || strParam(bag, "threadId")) && !strParam(bag, "sessionId")) {
     return failResult("send", "SESSION_ID_REQUIRED", "Provide sessionId explicitly when targeting a session.")
   }
@@ -774,11 +784,11 @@ async function handleSend(runtime: IAgentRuntime, acp: AcpService, tasks: Orches
   const input = strParam(bag, "input") ?? strParam(bag, "task")
   if (!input) return failResult("send", "INPUT_REQUIRED", "Provide input to send.")
   const sessionId = strParam(bag, "sessionId")
-  if (!sessionId) return handleChildDirective(runtime, acp, message, requestText, { op: "send", input }, tasks)
+  if (!sessionId) return handleChildDirective(runtime, acp, message, requestText, { op: "send", input }, tasks, signal)
   const target = acp.getSession(sessionId)
   if (!target) return failResult("send", "SESSION_NOT_FOUND", `Session ${sessionId} not found.`)
   const sent = await runPromise(effect {
-    return deliverChildPrompt(acp, target.id, input) catch (failure) => ({ failure })
+    return deliverChildPrompt(acp, target.id, input, signal) catch (failure) => ({ failure })
   })
   if ("failure" in sent) return failResult("send", "SEND_FAILED", `Session ${target.id}: ${sent.failure.reason}`, sent.failure)
   const output = sentOutput(tasks, target, message, sent.output)
@@ -964,6 +974,7 @@ async function handleControl(
   bag: Bag,
   message: Memory,
   requestText: string,
+  signal?: AbortSignal,
 ): Promise<ActionResult> {
   const controlAction = op === "archive" ? "archive" : op === "reopen" ? "reopen" : (strParam(bag, "controlAction")?.toLowerCase() ?? "")
   const taskId = strParam(bag, "taskId") ?? strParam(bag, "threadId")
@@ -1007,7 +1018,8 @@ async function handleControl(
   }
   let current: OrchestratorTaskDocument | undefined = updated
   if ((controlAction === "resume" || controlAction === "continue") && instruction && resumeSessionId) {
-    const resumed = await runPromise(effect { return deliverChildPrompt(acp, resumeSessionId, instruction) catch (failure) => ({ failure }) })
+    signal?.throwIfAborted()
+    const resumed = await runPromise(effect { return deliverChildPrompt(acp, resumeSessionId, instruction, signal) catch (failure) => ({ failure }) })
     const live = acp.getSession(resumeSessionId)
     if (live) tasks.syncSessionStatus(resumeSessionId, live.status)
     if ("failure" in resumed) {
@@ -1395,19 +1407,22 @@ export const tasksAction: Action = {
     const acp = getAcpService(runtime)
     const tasks = getTaskService(runtime)
     const requestText = typeof message.content?.text === "string" ? message.content.text : ""
+    const signal = options && typeof options === "object" && "abortSignal" in options && options.abortSignal instanceof AbortSignal
+      ? options.abortSignal : undefined
+    signal?.throwIfAborted()
     const dispatch = async (): Promise<ActionResult> => {
       if (op === "history" && (acp || tasks)) return handleHistory(acp, tasks, bag)
       if (!acp || op === "history") return failResult(op, "ACP_SERVICE_UNAVAILABLE", "ACP coding service is not available.")
       switch (op) {
-        case "create": return handleCreate(runtime, acp, tasks, bag, message, requestText)
-        case "spawn_agent": return handleSpawnAgent(runtime, acp, tasks, bag, message)
-        case "send": return handleSend(runtime, acp, tasks, bag, message, requestText)
+        case "create": return handleCreate(runtime, acp, tasks, bag, message, requestText, signal)
+        case "spawn_agent": return handleSpawnAgent(runtime, acp, tasks, bag, message, signal)
+        case "send": return handleSend(runtime, acp, tasks, bag, message, requestText, signal)
         case "stop_agent":
         case "cancel": return handleStopOrCancel(runtime, acp, tasks, op, bag, message, requestText)
         case "list_agents": return handleListAgents(acp)
         case "control":
         case "archive":
-        case "reopen": return handleControl(runtime, acp, tasks, op, bag, message, requestText)
+        case "reopen": return handleControl(runtime, acp, tasks, op, bag, message, requestText, signal)
         case "share": return handleShare(acp, tasks, bag, message.roomId)
         case "provision_workspace":
         case "submit_workspace":

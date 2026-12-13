@@ -207,6 +207,7 @@ module node {
 }
 import { createDeferredPrompt, initTempGitRepo, joinPath, makeBaseRuntime, makeJudgeBaseRuntime, makeTempDir, realPath, removeTempDir, replaceDirectoryWithLink, startFakeCerebras, workspaceGit, writeFakeAcpAgent, writeTempFile } from node
 import { assert, it } from "@effect/vitest"
+import { vi } from "vitest"
 import { MESSAGE_SOURCE_SUB_AGENT, readSecretSetting, withActionGatePolicy, type IAgentRuntime, type Memory, type SecretSettingInput, type Service, type SettingInstance, type State, type UUID } from "@elizaos/core"
 import type { PeerDirective } from "../gen/agentOrchestrator.effect.vibe"
 import {
@@ -771,6 +772,16 @@ it.effect('A spawn held by the worker cap reports that it queued instead of clai
   const invalid = try tryPromise(() => tasksAction.handler(runtime, makeMessage("spawn"), undefined, { parameters: { ...spawnParams("build").parameters, providerRoute: "constructor" } }))
   assert.strictEqual(invalid.error, "INVALID_PROVIDER_ROUTE")
   assert.strictEqual(tasks.listTasks().length, 0)
+  const withdrawn = new AbortController()
+  withdrawn.abort()
+  const preCancelled = try tryPromise(() => tasksAction.handler(runtime, makeMessage("spawn"), undefined, { ...spawnParams("do not launch"), abortSignal: withdrawn.signal }).then((r) => r.success, () => false))
+  assert.deepStrictEqual([preCancelled, tasks.listTasks().length, acp.listSessions().length], [false, 0, 0])
+  const launching = new AbortController()
+  const unsubscribe = acp.onSessionEvent((_, event) => { if (event === "ready") launching.abort() })
+  const cancelled = try tryPromise(() => tasksAction.handler(runtime, makeMessage("spawn"), undefined, {
+    ...spawnParams("withdraw before delivery"), abortSignal: launching.signal,
+  }).then((r) => r.success, () => false).finally(unsubscribe))
+  assert.deepStrictEqual([cancelled, acp.getCapacity().activeWorkers, acp.listSessions().map((s) => s.status)], [false, 0, ["cancelled"]])
   const firstRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("spawn one"), undefined, spawnParams("Build packages/a/src/one.ts")))
   const firstSession = String(firstRes.promptData?.sessionId)
   const beforeKeys = acp.lastTurnOutput(firstSession)
@@ -778,7 +789,10 @@ it.effect('A spawn held by the worker cap reports that it queued instead of clai
   assert.strictEqual(keystroke.error, "UNSUPPORTED_INPUT")
   assert.strictEqual(acp.lastTurnOutput(firstSession), beforeKeys)
   const secondRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("spawn two"), undefined, spawnParams("Build packages/b/src/two.ts")))
-  const queuedRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("spawn three"), undefined, spawnParams("Build packages/c/src/three.ts")))
+  const handoff = new AbortController()
+  const queuedRes = try tryPromise(() => tasksAction.handler(runtime, makeMessage("spawn three"), undefined, { ...spawnParams("Build packages/c/src/three.ts"), abortSignal: handoff.signal }))
+  handoff.abort()
+  assert.strictEqual(acp.getCapacity().queuedCount, 1)
   try Effect.try(() => {
     assert.strictEqual(firstRes.success, true)
     assert.ok((firstRes.text ?? "").startsWith("Spawned "))
@@ -910,8 +924,13 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
     try tryPromise(() => pending)
     assert.deepStrictEqual(durable.getTask(draftId), newer)
     try durable.validateTaskEffect(draftId, { passed: false, summary: "Run the final review" })
-    judge = async () => validVerdict
+    const submitted = new AbortController()
+    judge = async () => {
+      submitted.abort()
+      return validVerdict
+    }
     const corrected = try tryPromise(() => tasksAction.handler(launched, makeMessage("correct"), undefined, {
+      abortSignal: submitted.signal,
       parameters: { action: "send", sessionId: String(draft.promptData?.sessionId), input: "lane-one" },
     }))
     assert.deepStrictEqual([corrected.success, durable.getTask(draftId)?.task.status, resumed.getCapacity().activeWorkers], [true, "done", 0])
@@ -1622,6 +1641,20 @@ it.live('Live stdio ACP subprocess timeout, non-zero exit with stderr, and malfo
 
   try Effect.ensuring(
     effect {
+      try spawnReal("sess-abort")
+      const runtime = makeMockRuntime({ [ACP_SUBPROCESS_SERVICE_TYPE]: acp })
+      const owner = new AbortController()
+      try acp.sendPromptEffect("sess-abort", "resist")
+      const inFlight = try Effect.try(() => tasksAction.handler(runtime, makeMessage("send"), undefined, {
+        abortSignal: owner.signal,
+        parameters: { action: "send", sessionId: "sess-abort", input: "hang" },
+      }).then((result) => result.success, () => false))
+      try tryPromise(() => vi.waitFor(() => assert.strictEqual(acp.getSession("sess-abort")?.status, "busy")))
+      owner.abort()
+      try tryPromise(() => vi.waitFor(() => assert.strictEqual(acp.getCapacity().activeWorkers, 0)))
+      assert.strictEqual(try tryPromise(() => inFlight), false)
+      assert.strictEqual(acp.getSession("sess-abort")?.status, "cancelled")
+
       try spawnReal("sess-timeout")
       const timeoutErr = try Effect.flip(acp.sendPromptEffect("sess-timeout", "hang", { timeoutMs: 150 }))
       const afterTimeout = acp.getSession("sess-timeout")
@@ -1700,6 +1733,7 @@ it.live('Live stdio ACP subprocess timeout, non-zero exit with stderr, and malfo
       })
     },
     Effect.ignore(effect {
+      try tryPromise(() => transport.close(makeReadySessionInfo("sess-abort", "sess-abort", dir)))
       try tryPromise(() => transport.close(makeReadySessionInfo("sess-timeout", "sess-timeout", dir)))
       try tryPromise(() => transport.close(makeReadySessionInfo("sess-exit42", "sess-exit42", dir)))
       try tryPromise(() => transport.close(makeReadySessionInfo("sess-garbage", "sess-garbage", dir)))
