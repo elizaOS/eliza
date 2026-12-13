@@ -273,6 +273,22 @@ effect function readLocalVideo(source: string, allowedLocalRoot?: string) {
   return loaded
 }
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) speak no caption: trim() alone let a
+// caption line made only of them count as spoken text, so an
+// invisible caption replaced the audio transcription fallback
+// instead of reading as no caption like an empty line. Only an
+// all-blank line is dropped; a visible line is kept unmutated apart
+// from trimming the ends.
+function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 export function normalizeCaptionText(text: string): string {
   const blocks: string[][] = []
   let block: string[] = []
@@ -306,7 +322,8 @@ export function normalizeCaptionText(text: string): string {
         .replace(/&(?:apos|#39);/g, "'")
         .replace(/&amp;/g, "&")
         .trim()
-      if (clean !== "") spoken.push(clean)
+      const visible = visibleText(clean)
+      if (visible !== undefined) spoken.push(visible)
     }
   }
   return spoken.join(" ")

@@ -1,0 +1,11 @@
+// spec/video/index.md, "Manual English captions outrank automatic English captions and audio"
+import { assert, it } from "@effect/vitest"
+import { normalizeCaptionText } from "../src/index.vibe"
+
+it.effect('a blank-rendering caption line speaks nothing (spec/video/index.md, "Manual English captions outrank automatic English captions and audio")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(normalizeCaptionText("\u200b"), "")
+    assert.strictEqual(normalizeCaptionText("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n\u1160\n\n00:00:03.000 --> 00:00:04.000\nHello there"), "Hello there")
+    assert.strictEqual(normalizeCaptionText(" Hello there "), "Hello there")
+  })
+})
