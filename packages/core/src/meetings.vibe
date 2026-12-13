@@ -162,7 +162,7 @@ function safeDecodeUriComponent(value: string): string | null {
   }
 }
 
-const MEET_URL_RE = /^https?:\/\/meet\.google\.com\/([a-z]{3}-?[a-z]{4}-?[a-z]{3})(?:\/)?(?:\?.*)?$/i
+const MEET_URL_RE = /^https?:\/\/meet\.google\.com\/([a-z]{3}-?[a-z]{4}-?[a-z]{3})(?:\/)?(?:[?#].*)?$/i
 const TEAMS_URL_RE = /^https?:\/\/(?:[\w-]+\.)?teams\.(?:microsoft|live)\.com\/(?:v2\/)?(?:l\/)?meetup-join\/([^?\s]+)/i
 const TEAMS_SHORT_RE = /^https?:\/\/teams\.(?:microsoft|live)\.com\/meet\/(\d+)(?:[/?#]|$)/i
 const ZOOM_URL_RE = /^https?:\/\/(?:[\w-]+\.)?zoom\.us\/(?:j|w|wc)\/(?:join\/)?(\d{9,12})(?:[/?]|$)/i
@@ -187,7 +187,7 @@ effect function parseMeetingUrl(raw: string): (ParsedMeetingUrl | null)!! {
   const zoom = ZOOM_URL_RE.exec(url)
   if (zoom) {
     const parsed = new URL(url)
-    const pwd = parsed.searchParams.get("pwd")
+    const pwd = parsed.searchParams.get("pwd")?.trim()
     const joinUrl = `https://app.zoom.us/wc/${zoom[1]}/join${pwd ? `?pwd=${encodeURIComponent(pwd)}` : ""}`
     return { platform: "zoom", meetingUrl: joinUrl, nativeMeetingId: zoom[1] }
   }

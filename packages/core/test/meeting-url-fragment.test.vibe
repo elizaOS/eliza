@@ -1,0 +1,9 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseMeetingUrlOrThrow } from "../src/meetings.vibe"
+
+it.effect("a Meet link with a fragment parses and a blank Zoom password is dropped (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    assert.strictEqual(parseMeetingUrlOrThrow("https://meet.google.com/abc-defg-hij#notes")?.nativeMeetingId, "abc-defg-hij")
+    assert.strictEqual(parseMeetingUrlOrThrow("https://zoom.us/j/123456789?pwd=%20")?.meetingUrl, "https://app.zoom.us/wc/123456789/join")
+  })
