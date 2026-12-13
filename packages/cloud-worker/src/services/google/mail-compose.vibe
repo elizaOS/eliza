@@ -229,7 +229,7 @@ effect function replyBinding(context: ComposeContext, messageId: string, subject
 }
 
 effect function localFile(file: { readonly name: string; readonly mimeType: string; readonly dataBase64: string }) {
-  if (!fileName.test(file.name) || file.name.trim() === "" || !(Object.hasOwn(sendable, file.mimeType) && sendable[file.mimeType].test(file.name))) throw refused("InvalidRequest")
+  if (!file.name.isWellFormed() || !fileName.test(file.name) || file.name.trim() === "" || !(Object.hasOwn(sendable, file.mimeType) && sendable[file.mimeType].test(file.name))) throw refused("InvalidRequest")
   const facts = inspectBase64(file.dataBase64)
   if (!facts.canonical || facts.size === 0 || facts.content !== file.mimeType) throw refused("InvalidRequest")
   return { name: file.name, mimeType: file.mimeType, size: facts.size, sha256: facts.sha256, dataBase64: file.dataBase64 } satisfies File
@@ -238,7 +238,7 @@ effect function localFile(file: { readonly name: string; readonly mimeType: stri
 effect function forwardedFile(part: ForwardedPart) {
   const facts = inspectBase64(part.dataBase64)
   if (!facts.canonical || facts.sha256 !== part.sha256) throw refused("ProviderInvalidResponse")
-  const name = fileName.test(part.name) && part.name.trim() !== "" && part.name !== "." && part.name !== ".." ? part.name : "attachment"
+  const name = part.name.isWellFormed() && fileName.test(part.name) && part.name.trim() !== "" && part.name !== "." && part.name !== ".." ? part.name : "attachment"
   const mimeType = mimeToken.test(part.mimeType) ? part.mimeType.toLowerCase() : "application/octet-stream"
   return { partId: part.partId, name, mimeType, size: facts.size, sha256: facts.sha256, dataBase64: part.dataBase64 } satisfies File & ForwardedReview
 }
@@ -312,7 +312,7 @@ export effect function composeMessage(raw: unknown, context: ComposeContext) {
   if (Option.isNone(decoded)) throw refused("InvalidRequest")
   const proposal = decoded.value
   const replying = proposal.mode === "reply" || proposal.mode === "reply-all"
-  if (headerUnsafe.test(proposal.subject) || replying !== (proposal.replyMessageId !== undefined)) throw refused("InvalidRequest")
+  if (!proposal.subject.isWellFormed() || !proposal.bodyText.isWellFormed() || headerUnsafe.test(proposal.subject) || replying !== (proposal.replyMessageId !== undefined)) throw refused("InvalidRequest")
   const source = proposal.forwardAttachments
   const held = context.forwarded
   if ((source === undefined) !== (held === undefined) || (source !== undefined && proposal.mode !== "forward")) throw refused("InvalidRequest")
