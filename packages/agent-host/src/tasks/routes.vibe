@@ -58,6 +58,10 @@ const listedCodes: ReadonlyMap<string, TaskError> = new Map(Object.entries(taskC
 const wireStorage = { StorageOk: "ok", StorageUnavailable: "unavailable", StorageDeferred: "deferred" } as const satisfies Record<TaskStorage, TaskStorageStatus>
 const modelStorage = { ok: "StorageOk", unavailable: "StorageUnavailable", deferred: "StorageDeferred" } as const satisfies Record<TaskStorageStatus, TaskStorage>
 const goalRefPattern = /^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,255}$/
+export function goalRefAdmitted(value: unknown): boolean {
+  return typeof value === "string" && goalRefPattern.test(value)
+    && value.split("/").every((segment) => segment !== "" && segment !== "." && segment !== ".." && !segment.endsWith("."))
+}
 const cursorPattern = /^(?:-1|0|[1-9][0-9]*)$/
 const jsonType = /^application\/json(?:\s*;|$)/i
 const bodyFields = new Set(["goalRef", "reason", "expectedRevision"])
@@ -138,7 +142,7 @@ function bodyOf(input: RouteInput): Body {
   const record = sent as Readonly<Record<string, unknown>>
   return {
     tag: "ObjectBody",
-    goalRef: field(record, "goalRef", (value) => typeof value === "string" && goalRefPattern.test(value)),
+    goalRef: field(record, "goalRef", goalRefAdmitted),
     reason: field(record, "reason", (value) => value === "close"),
     expectedRevision: field(record, "expectedRevision", (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0),
     otherKeys: Object.keys(record).some((key) => !bodyFields.has(key)),

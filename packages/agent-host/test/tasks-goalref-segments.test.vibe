@@ -1,0 +1,8 @@
+// spec/agent/tasks/wire.md, "Story: Admit only the documented task commands"
+import { assert, it } from "@effect/vitest"
+import { goalRefAdmitted } from "../src/tasks/routes.vibe"
+
+it.effect("a goal reference with dot or empty segments is not admitted (spec/agent/tasks/wire.md, 'Story: Admit only the documented task commands')", () =>
+  effect {
+    assert.deepStrictEqual([goalRefAdmitted("goal-1"), goalRefAdmitted("team/goal-1"), goalRefAdmitted("a/../b"), goalRefAdmitted("a//b"), goalRefAdmitted("a/./b"), goalRefAdmitted("a/b.")], [true, true, false, false, false, false])
+  })
