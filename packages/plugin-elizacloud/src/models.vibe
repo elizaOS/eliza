@@ -284,18 +284,29 @@ export function handleCloudTextEmbedding(runtime: IAgentRuntime, params: TextEmb
   })
 }
 
+export function cloudImageProblem(params: { readonly prompt: string; readonly size?: string; readonly count?: number }): string | undefined {
+  if (params.prompt.replace(/[\s\p{Default_Ignorable_Code_Point}\u115F\u2800\p{Cc}]/gu, "") === "") return "Cloud image generation requires a prompt that renders."
+  if (params.size !== undefined) {
+    const match = /^(\d{1,5})x(\d{1,5})$/.exec(params.size.trim())
+    if (match === null || Number(match[1]) < 16 || Number(match[1]) > 4096 || Number(match[2]) < 16 || Number(match[2]) > 4096) return "Cloud image generation size must name a width and height between 16 and 4096."
+  }
+  if (params.count !== undefined && (!Number.isSafeInteger(params.count) || params.count < 1 || params.count > 10)) return "Cloud image generation count must be a whole number between 1 and 10."
+  return undefined
+}
+
 export function handleCloudImageGeneration(runtime: IAgentRuntime, params: ImageGenerationParams): Promise<ImageGenerationResult[]> {
   return runPromise(effect {
-    if (!/[\p{L}\p{N}]/u.test(params.prompt)) {
-      throw new CloudModelFailed({ stage: "image", status: 400, detail: "Cloud image generation requires a prompt that renders." })
+    const problem = cloudImageProblem(params)
+    if (problem !== undefined) {
+      throw new CloudModelFailed({ stage: "image", status: 400, detail: problem })
     }
     const access = try requireCloudAccess(runtime)
     const models = resolveEffectiveCloudModels(runtime)
     const payload = {
       model: models.image.modelId,
       prompt: params.prompt,
-      ...(params.size !== undefined && /^\d+x\d+$/u.test(params.size.trim()) ? { size: params.size.trim() } : {}),
-      ...(params.count !== undefined && Number.isSafeInteger(params.count) && params.count > 0 ? { n: params.count } : {}),
+      ...(params.size === undefined ? {} : { size: params.size.trim() }),
+      ...(params.count === undefined ? {} : { n: params.count }),
     }
     const raw = try executeAuthorizedJson(`${access.origin}/api/v1/images/generations`, access.key, payload, false, "image", access.fetchFn)
     const decoded = Schema.decodeUnknownEffect(ImageResponse)(raw) catch effect () => {

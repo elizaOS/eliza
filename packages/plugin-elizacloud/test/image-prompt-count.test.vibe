@@ -1,9 +1,15 @@
 // spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request"
 import { assert, it } from "@effect/vitest"
-import { handleCloudImageGeneration } from "../src/models.vibe"
+import { cloudImageProblem } from "../src/models.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof handleCloudImageGeneration, "function")
+    assert.strictEqual(cloudImageProblem({ prompt: "🎉", size: "1024x1024", count: 2 }), undefined)
+    assert.isTrue(cloudImageProblem({ prompt: "\u200b" }) !== undefined)
+    assert.isTrue(cloudImageProblem({ prompt: "cat", count: 1.5 }) !== undefined)
+    assert.isTrue(cloudImageProblem({ prompt: "cat", count: 0 }) !== undefined)
+    assert.isTrue(cloudImageProblem({ prompt: "cat", count: 99 }) !== undefined)
+    assert.isTrue(cloudImageProblem({ prompt: "cat", size: "0x0" }) !== undefined)
+    assert.isTrue(cloudImageProblem({ prompt: "cat", size: "99999x99999" }) !== undefined)
   })
 })
