@@ -199,8 +199,9 @@ export effect function listUpcomingDeadlines(withinDays = 45, port: PhotoGraphPl
 
 export effect function armManagedPhotoGraphGeofences(port: PhotoGraphPlugin = PhotoGraph, configuredCap = 18) {
   const saved = try listSavedPlaces(port)
-  const selected = selectGeofenceCandidates(saved.places, configuredCap)
-  const effectiveCap = Math.min(Math.max(0, configuredCap), maxGeofenceRegions)
+  const wholeCap = Number.isFinite(configuredCap) ? Math.floor(configuredCap) : 18
+  const selected = selectGeofenceCandidates(saved.places, wholeCap)
+  const effectiveCap = Math.min(Math.max(0, wholeCap), maxGeofenceRegions)
   const targetIds = new Set(selected.map((place) => place.id))
   const current = try currentPhotoGraphIndex()
   for (const existingId of current.monitoredRegions) {

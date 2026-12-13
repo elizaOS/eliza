@@ -1,0 +1,26 @@
+import { assert, it } from "@effect/vitest"
+import { armManagedPhotoGraphGeofences, photoGraphMachine } from "../src/bridge.vibe"
+
+it.effect("a fractional geofence cap arms only whole regions", effect () => {
+  const places = [1, 2, 3, 4].map((index) => ({
+    id: `spot-${index}`, source: "photo", kind: "place", title: `Spot ${index}`, summary: "",
+    url: null, placeName: `Spot ${index}`, merchant: null, amountText: null,
+    latitude: 37 + index / 100, longitude: -122, deadlineAt: null, capturedAt: "2026-12-01T00:00:00Z",
+  }))
+  const armedCaps: number[] = []
+  const port = {
+    getSavedPlaces: async () => ({ places }),
+    armGeofences: async ({ maxRegions, regionIds }: { maxRegions: number; regionIds: string[] }) => {
+      armedCaps.push(maxRegions)
+      return { ok: true, maxRegions, regionIds }
+    },
+  }
+  provide photoGraphMachine() {
+    const armed = try armManagedPhotoGraphGeofences(port as never, 2.5)
+    try Effect.try(() => {
+      assert.deepStrictEqual(armedCaps, [2])
+      assert.strictEqual(armed.monitoredCount, 2)
+      assert.deepStrictEqual(armed.regionIds, ["spot-1", "spot-2"])
+    })
+  }
+})
