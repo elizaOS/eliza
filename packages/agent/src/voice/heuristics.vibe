@@ -193,7 +193,7 @@ const decodeScore = Schema.decodeUnknownOption(Schema.Union([
 ]))
 
 export function decodeEndOfTurnReply(status: number, body: unknown): EndOfTurnReply {
-  if (status < 200 || status > 299) return "ScoringFailed"
+  if (!Number.isInteger(status) || status < 200 || status > 299) return "ScoringFailed"
   const score = Option.getOrUndefined(decodeScore(body))
   if (score === undefined) return "ReplyMalformed"
   if (!score.available) return "ScorerUnavailable"

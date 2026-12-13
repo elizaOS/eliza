@@ -1,0 +1,10 @@
+// spec/agent/voice/session.md, "A report is posted at most twice, the second 1,500 ms after a lost or missing answer, and its outcomes stay distinct"
+import { assert, it } from "@effect/vitest"
+import { decodeEndOfTurnReply } from "../src/voice/heuristics.vibe"
+
+it.effect("a fractional or unreadable status is no score (spec/agent/voice/session.md, 'A report is posted at most twice, the second 1,500 ms after a lost or missing answer, and its outcomes stay distinct')", () =>
+  effect {
+    assert.strictEqual(decodeEndOfTurnReply(Number.NaN, { available: true, complete: true }), "ScoringFailed")
+    assert.strictEqual(decodeEndOfTurnReply(200.5, { available: true, complete: true }), "ScoringFailed")
+    assert.strictEqual(decodeEndOfTurnReply(200, { available: true, complete: true }), "ScoredComplete")
+  })
