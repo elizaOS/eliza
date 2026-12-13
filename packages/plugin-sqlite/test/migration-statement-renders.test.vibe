@@ -4,7 +4,7 @@ import { migrationStatementBlank } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    for (const blank of ["\u200b", ";", "-- placeholder", "/* TODO */", " ; -- x"]) assert.isTrue(migrationStatementBlank(blank), blank)
+    for (const blank of ["\u200b", ";", "-- placeholder", "/* TODO */", " ; -- x", "/* unterminated", "/*a*/ /*b"]) assert.isTrue(migrationStatementBlank(blank), blank)
     assert.isFalse(migrationStatementBlank("CREATE TABLE t (id integer); -- ok"))
   })
 })

@@ -145,7 +145,7 @@ export effect function fenceSqliteLease(path: string, nextLease: SqliteLease) {
 }
 
 export function migrationStatementBlank(sql: string): boolean {
-  return sql.replace(/--.*$/gmu, "").replace(/\/\*[\s\S]*?\*\//gu, "")
+  return sql.replace(/--.*$/gmu, "").replace(/\/\*[\s\S]*?\*\//gu, "").replace(/\/\*[\s\S]*$/u, "")
     .replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]/gu, "")
     .replace(/;/gu, "").trim() === ""
 }
