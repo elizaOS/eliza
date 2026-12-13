@@ -117,7 +117,7 @@ export function extractScopePaths(text: string): readonly string[] {
 }
 
 export function scopeSetsOverlap(left: readonly string[], right: readonly string[]): boolean {
-  const plain = (path: string) => path.replace(/\\/gu, "/").replace(/\/+$/u, "")
+  const plain = (path: string) => path.replace(/\\/gu, "/").split("/").filter((segment) => segment !== "" && segment !== ".").join("/")
   for (const rawA of left) {
     const a = plain(rawA)
     for (const rawB of right) {
