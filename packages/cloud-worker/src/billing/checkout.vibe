@@ -271,15 +271,41 @@ effect function readSession(sessionId: string) {
   return try providerReply(retrieveCheckoutSession(sessionId, { timeout: providerTimeout }))
 }
 
+export function checkoutSessionProblem(
+  session: { readonly url: string | null; readonly client_secret?: string | null; readonly amount_total: number | null; readonly currency: string | null },
+  embedded: boolean,
+  publishableKey?: string,
+): string | undefined {
+  if (session.currency !== null && session.currency !== "usd") return "the checkout session is not in USD"
+  if (!embedded) {
+    if (session.url === null || /[\s\\\u0000-\u001f\u007f]/.test(session.url)) return "the checkout session names no hosted page"
+    try {
+      const url = new URL(session.url)
+      return url.protocol === "https:" && url.hostname !== "" && url.username === "" && url.password === ""
+        ? undefined : "the checkout session names no hosted page"
+    } catch {
+      return "the checkout session names no hosted page"
+    }
+  }
+  if (session.client_secret === null || session.client_secret === undefined || session.client_secret.trim() === "" ||
+      /[\s\u0000-\u001f\u007f]/.test(session.client_secret)) return "the checkout session names no client secret"
+  if (publishableKey === undefined || publishableKey.trim() === "" || /[\s\u0000-\u001f\u007f]/.test(publishableKey)) {
+    return "the checkout session names no publishable key"
+  }
+  return session.amount_total !== null && Number.isSafeInteger(session.amount_total) && session.amount_total > 0
+    ? undefined : "the checkout session names no amount due"
+}
+
 effect function openAnswer(stored: StoredCheckout, session: StripeCheckoutSession): CheckoutAnswer!Refused!Deployment {
   const state = stored.state
   if (state.presentation !== "Embedded") {
-    if (session.url === null) throw refused("ProviderInvalidResponse")
+    if (checkoutSessionProblem(session, false) !== undefined || session.url === null) throw refused("ProviderInvalidResponse")
     return { status: "open", commandId: stored.commandId, checkoutUrl: session.url, sessionId: session.id, expiresAt: state.sessionExpiresAt }
   }
   const billing = (try Deployment).settings.billing
   const clientSecret = session.client_secret ?? null
-  if (billing === undefined || clientSecret === null || session.amount_total === null) throw refused("ProviderInvalidResponse")
+  if (billing === undefined || clientSecret === null || session.amount_total === null ||
+      checkoutSessionProblem(session, true, billing.publishableKey) !== undefined) throw refused("ProviderInvalidResponse")
   return {
     status: "open", commandId: stored.commandId, uiMode: "embedded", sessionId: session.id, clientSecret, publishableKey: billing.publishableKey,
     amountDueCents: session.amount_total, currency: "usd", interval: "month", expiresAt: state.sessionExpiresAt

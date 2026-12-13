@@ -1,0 +1,11 @@
+// spec/cloud/billing/checkout.md, "Story: Subscribe once, whichever screen or payer finishes it"
+import { assert, it } from "@effect/vitest"
+import { checkoutSessionProblem } from "../src/billing/checkout.vibe"
+
+it("a non-HTTPS hosted page, blank secret or non-positive embedded amount is refused (spec/cloud/billing/checkout.md, 'Story: Subscribe once, whichever screen or payer finishes it')", () => {
+    assert.strictEqual(checkoutSessionProblem({ url: "https://checkout.example.com/pay", amount_total: 1000, currency: "usd" }, false), undefined)
+    assert.isTrue(checkoutSessionProblem({ url: "javascript:alert(1)", amount_total: 1000, currency: "usd" }, false) !== undefined)
+    assert.isTrue(checkoutSessionProblem({ url: "https://user:pass@checkout.example.com/pay", amount_total: 1000, currency: "usd" }, false) !== undefined)
+    assert.strictEqual(checkoutSessionProblem({ url: null, client_secret: "cs_secret", amount_total: 1000, currency: "usd" }, true, "pk_live"), undefined)
+    assert.isTrue(checkoutSessionProblem({ url: null, client_secret: " ", amount_total: -5, currency: "usd" }, true, "") !== undefined)
+})
