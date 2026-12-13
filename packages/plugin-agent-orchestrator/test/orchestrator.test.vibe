@@ -805,11 +805,44 @@ it.effect('A spawn held by the worker cap reports that it queued instead of clai
   })
 })
 
-it.effect('A real ACP agent process completes a turn only on its own end_turn, and a vanished agent errors its session and frees its slot (spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"; spec/agentOrchestrator/sessionAdmission.md, "A turn completes only when the agent itself ends it"; spec/agentOrchestrator/taskLifecycle.md, "Verification and crash retries are strictly bounded and archive or reopen preserve generation monotonicity"; spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result")', effect () => {
+effect function nativeTaskJourney() {
   const dir = initTempGitRepo(makeTempDir("orch-acp-agent-"))
+  try addFinalizer(() => Effect.sync(() => removeTempDir(dir)))
+  const outside = makeTempDir("orch-outside-root-")
+  try addFinalizer(() => Effect.sync(() => removeTempDir(outside)))
   const command = writeFakeAcpAgent(dir)
+  const goal = "lane-one | lane-two"
+  const criteria = generateDefaultAcceptanceCriteria(goal)
+  const validVerdict = JSON.stringify({ passed: true, summary: "Both checked", satisfied: criteria, missing: [] })
+  const judge = { evaluate: async () => validVerdict }
+  const launched = makeJudgeBaseRuntime(() => judge.evaluate(), {
+    ELIZA_ADMIN_ENTITY_ID: OWNER_ENTITY_ID,
+    ELIZA_BACKEND_ROUTING: JSON.stringify({ allow: ["elizaos"] }),
+    ELIZA_ELIZAOS_ACP_COMMAND: command,
+    ELIZA_ALLOWED_WORKDIR_ROOTS: dir,
+    CODING_TOOLS_WORKSPACE_ROOTS: dir,
+  })
+  const live = new AcpService(launched)
+  const durable = new OrchestratorTaskService(launched)
+  const provisioner = try tryPromise(() => CodingWorkspaceService.start(launched))
+  try addFinalizer(() => Effect.promise(() => durable.stop()))
+  try addFinalizer(() => Effect.promise(() => provisioner.stop()))
+  const services: Record<string, unknown> = {
+    [ACP_SUBPROCESS_SERVICE_TYPE]: live,
+    [ORCHESTRATOR_TASK_SERVICE_TYPE]: durable,
+    [WAVE_SUPERVISOR_SERVICE_TYPE]: new WaveSupervisor(),
+    [CODING_WORKSPACE_SERVICE_TYPE]: provisioner,
+  }
+  launched.getService = <T extends Service = Service>(type: string): T | null => (services[type] as T | undefined) ?? null
+  launched.getRoom = async () => null
+  return { dir, outside, command, goal, validVerdict, judge, launched, live, durable, provisioner, services }
+}
+
+it.effect('A real ACP agent process completes a turn only on its own end_turn, and a vanished agent errors its session and frees its slot (spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"; spec/agentOrchestrator/sessionAdmission.md, "A turn completes only when the agent itself ends it"; spec/agentOrchestrator/taskLifecycle.md, "Verification and crash retries are strictly bounded and archive or reopen preserve generation monotonicity"; spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result")', effect () => {
+  const { dir, outside, command, goal, validVerdict, judge, launched, live, durable, provisioner, services } = try nativeTaskJourney()
   const transport = new NativeStdioAcpTransport()
   const acp = new AcpService(undefined, { transport })
+  try addFinalizer(() => Effect.promise(() => acp.stop()))
   const events: string[] = []
   acp.onSessionEvent((sessionId, event) => { events.push(`${sessionId}:${event}`) })
   const session = { ...makeReadySessionInfo("sess-real", "Ada", dir), model: "review", roomId: makeMessage("code").roomId }
@@ -821,31 +854,8 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
   const cutOff = try acp.sendPromptEffect("sess-real", "long")
   const crashed = try Effect.flip(acp.sendPromptEffect("sess-real", "crash"))
   const afterCrash = acp.getSession("sess-real")
-  const goal = "lane-one | lane-two"
-  const criteria = generateDefaultAcceptanceCriteria(goal)
-  const validVerdict = JSON.stringify({ passed: true, summary: "Both checked", satisfied: criteria, missing: [] })
-  let judge = async () => validVerdict
-  const launched = makeJudgeBaseRuntime(() => judge(), {
-    ELIZA_ADMIN_ENTITY_ID: OWNER_ENTITY_ID,
-    ELIZA_BACKEND_ROUTING: JSON.stringify({ allow: ["elizaos"] }),
-    ELIZA_ELIZAOS_ACP_COMMAND: command,
-    ELIZA_ALLOWED_WORKDIR_ROOTS: dir,
-    CODING_TOOLS_WORKSPACE_ROOTS: dir,
-  })
-  const live = new AcpService(launched)
-  const durable = new OrchestratorTaskService(launched)
-  const provisioner = try tryPromise(() => CodingWorkspaceService.start(launched))
-  const services: Record<string, unknown> = {
-    [ACP_SUBPROCESS_SERVICE_TYPE]: live,
-    [ORCHESTRATOR_TASK_SERVICE_TYPE]: durable,
-    [WAVE_SUPERVISOR_SERVICE_TYPE]: new WaveSupervisor(),
-    [CODING_WORKSPACE_SERVICE_TYPE]: provisioner,
-  }
-  launched.getService = <T extends Service = Service>(type: string): T | null => (services[type] as T | undefined) ?? null
-  launched.getRoom = async () => null
   const refused = try tryPromise(() => createTaskAction.handler(launched, makeMessage("code"), undefined, { parameters: { task: goal, requestedBackend: "codex", workdir: dir } }))
   assert.strictEqual(refused.error, "BACKEND_NOT_ALLOWED")
-  const outside = makeTempDir("orch-outside-root-")
   const forbidden = try tryPromise(() => createTaskAction.handler(launched, makeMessage("code"), undefined, { parameters: { task: goal, workdir: outside } }))
   assert.strictEqual(forbidden.error, "WORKDIR_FORBIDDEN")
   assert.strictEqual(durable.listTasks().length, 0)
@@ -905,7 +915,7 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
     assert.deepStrictEqual([explicit.success, explicit.promptData?.status, explicit.promptData?.taskId, explicit.promptData?.taskStatus], [true, "ready", undefined, undefined])
     const draftId = String(draft.promptData?.taskId)
     const beforeReview = durable.getTask(draftId)!
-    judge = async () => "invalid-verdict-fixture"
+    judge.evaluate = async () => "invalid-verdict-fixture"
     const unavailable = try tryPromise(() => tasksAction.handler(launched, makeMessage("correct"), undefined, {
       parameters: { action: "send", sessionId: String(draft.promptData?.sessionId), input: "lane-one" },
     }))
@@ -915,7 +925,7 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
       [true, "active", "active", 1, undefined, beforeReview.decisions, 0])
     assert.ok(!JSON.stringify([unavailable, unverified]).includes("invalid-verdict-fixture"))
     const late = createDeferredPrompt()
-    judge = async () => (await late.wait()).output
+    judge.evaluate = async () => (await late.wait()).output
     const pending = try Effect.try(() => resumed.sendPrompt(String(draft.promptData?.sessionId), "lane-one"))
     try tryPromise(() => late.started)
     try durable.validateTaskEffect(draftId, { passed: false, summary: "Additional evidence needed" })
@@ -925,7 +935,7 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
     assert.deepStrictEqual(durable.getTask(draftId), newer)
     try durable.validateTaskEffect(draftId, { passed: false, summary: "Run the final review" })
     const submitted = new AbortController()
-    judge = async () => {
+    judge.evaluate = async () => {
       submitted.abort()
       return validVerdict
     }
@@ -942,7 +952,7 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
       const held = createDeferredPrompt()
       const completedIds: string[] = []
       const unsubscribe = resumed.onSessionEvent((id, event) => { if (event === "task_complete") completedIds.push(id) })
-      judge = async () => (await held.wait()).output
+      judge.evaluate = async () => (await held.wait()).output
       const running = try Effect.try(() => tasksAction.handler(launched, makeMessage("finish"), undefined, {
         parameters: { action: "spawn_agent", task: "lane-one", workdir },
       }))
@@ -963,14 +973,66 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
         ["active", "active", 0, undefined, change === "cancel" ? "cancelled" : "ready"], change)
       assert.deepStrictEqual([result.promptData?.stopReason, completedIds], change === "cancel" ? ["cancelled", []] : ["end_turn", [result.promptData?.sessionId]])
       if (change === "edit") {
-        judge = async () => validVerdict
+        judge.evaluate = async () => validVerdict
         const retried = try tryPromise(() => tasksAction.handler(launched, makeMessage("verify again"), undefined, {
           parameters: { action: "send", sessionId: String(result.promptData?.sessionId), input: "lane-one" },
         }))
         assert.strictEqual(retried.promptData?.taskStatus, "done")
       }
     }
-    judge = async () => validVerdict
+    judge.evaluate = async () => validVerdict
+    const nextDir = initTempGitRepo(makeTempDir("resume-", realPath(dir)))
+    const started = try tryPromise(() => tasksAction.handler(launched, makeMessage("draft"), undefined, {
+      parameters: { action: "spawn_agent", task: "lane-one draft", workdir: nextDir },
+    }))
+    const resumeId = String(started.promptData?.taskId)
+    const paused = try tryPromise(() => tasksAction.handler(launched, makeMessage("pause"), undefined, {
+      parameters: { action: "control", controlAction: "pause", taskId: resumeId },
+    }))
+    assert.strictEqual(paused.success, true)
+    const continued = try tryPromise(() => tasksAction.handler(launched, makeMessage("continue"), undefined, {
+      parameters: { action: "control", controlAction: "resume", taskId: resumeId, instruction: "lane-one" },
+    }))
+    const [member] = (addressed.promptData?.outputs ?? []) as { taskId?: string; taskStatus?: string }[]
+    assert.deepStrictEqual({
+      addressed: [addressed.success, member?.taskId, member?.taskStatus],
+      direct: [corrected.promptData?.taskId, corrected.promptData?.taskStatus, corrected.promptData?.status],
+      resumed: [continued.success, continued.promptData?.status, (continued.data?.task as { status?: string })?.status, durable.getTask(resumeId)?.task.status],
+    }, {
+      addressed: [true, draft.promptData?.taskId, "active"],
+      direct: [draft.promptData?.taskId, "done", "completed"],
+      resumed: [true, "done", "done", "done"],
+    })
+  }, Effect.promise(() => resumed.stop()))
+  const absent = { ...session, id: "sess-missing" }
+  acp.store.create(absent)
+  try acp.admissionStep({ type: "spawnWorker" })
+  const missing = transport.spawn(absent, { PATH: "/usr/bin:/bin" }, `${dir}/no-such-agent`)
+  const missingFailure = try Effect.flip(tryPromise({
+    try: () => transport.prompt(absent, "hello"),
+    catch: (cause) => new ChildSessionFailure({ childId: "sess-missing", reason: cause instanceof Error ? cause.message : String(cause) }),
+  }))
+  try tryPromise(() => transport.close(absent))
+  assert.strictEqual(acp.getSession(absent.id)?.status, "errored")
+  try Effect.try(() => {
+    assert.strictEqual(done.output, "did: fix the bug")
+    assert.ok(captured.text?.includes("+fixed"))
+    assert.ok(captured.text?.includes("+export const added = true"))
+    assert.ok(!captured.text?.includes("fake-acp-agent.mjs"))
+    assert.strictEqual(done.stopReason, "end_turn")
+    assert.strictEqual(cutOff.stopReason, "max_tokens")
+    assert.deepStrictEqual(events.filter((e) => e.endsWith(":task_complete")), ["sess-real:task_complete"])
+    assert.match(crashed.reason, /exited/u)
+    assert.strictEqual(afterCrash?.status, "errored")
+    assert.strictEqual(acp.getCapacity().activeWorkers, 0)
+    assert.strictEqual(missing.ok, true)
+    assert.ok(missingFailure.reason.includes("no-such-agent"))
+  })
+})
+
+it.effect('Queued ACP workers preserve wave membership, verify independent file evidence and free admission slots on failure (spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"; spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"; spec/agentOrchestrator/taskLifecycle.md, "Verification and crash retries are strictly bounded and archive or reopen preserve generation monotonicity")', effect () => {
+  const { dir, outside, goal, validVerdict, judge, launched, live: resumed, durable, services } = try nativeTaskJourney()
+  try Effect.ensuring(effect {
     const shared = initTempGitRepo(makeTempDir("waves-", realPath(dir)))
     workspaceGit(shared, "config", "diff.noprefix", "true")
     writeTempFile(shared, "README.md", "owner change")
@@ -981,7 +1043,7 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
     const waveId = String(wave.promptData?.taskId)
     const [coordinator, contributor] = durable.getTask(waveId)!.sessions
     assert.deepStrictEqual([wave.promptData?.taskStatus, coordinator?.status, contributor?.status], ["active", "completed", "ready"])
-    judge = async () => "invalid-verdict-fixture"
+    judge.evaluate = async () => "invalid-verdict-fixture"
     const correction = { action: "send", sessionId: contributor!.sessionId, input: "lane-one" }
     const overlap = try tryPromise(() => tasksAction.handler(launched, makeMessage("overlap"), undefined, {
       parameters: { ...correction, input: "lane-two" },
@@ -995,7 +1057,7 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
     const attempted = durable.getTask(waveId)!.task
     assert.deepStrictEqual([deferred.success, deferred.promptData?.taskStatus, attempted.lifecycle.autoVerifyAttempts, attempted.metadata.acceptanceEvidence],
       [true, "active", 1, undefined])
-    judge = async () => validVerdict
+    judge.evaluate = async () => validVerdict
     const delivered = try tryPromise(() => tasksAction.handler(launched, makeMessage("check both"), undefined, { parameters: correction }))
     const finished = durable.getTask(waveId)!
     assert.deepStrictEqual([delivered.success, delivered.promptData?.taskStatus, finished.task.status, finished.sessions.length, resumed.getCapacity().activeWorkers],
@@ -1029,28 +1091,6 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
     const replacement = durable.getTask(retiredId)!.task
     assert.deepStrictEqual([replaced.promptData?.taskStatus, replacement.lifecycle.generation, replacement.completionCoordinatorSessionId],
       ["done", retired.task.lifecycle.generation + 1, replaced.promptData?.sessionId])
-    const nextDir = initTempGitRepo(makeTempDir("resume-", realPath(dir)))
-    const started = try tryPromise(() => tasksAction.handler(launched, makeMessage("draft"), undefined, {
-      parameters: { action: "spawn_agent", task: "lane-one draft", workdir: nextDir },
-    }))
-    const resumeId = String(started.promptData?.taskId)
-    const paused = try tryPromise(() => tasksAction.handler(launched, makeMessage("pause"), undefined, {
-      parameters: { action: "control", controlAction: "pause", taskId: resumeId },
-    }))
-    assert.strictEqual(paused.success, true)
-    const continued = try tryPromise(() => tasksAction.handler(launched, makeMessage("continue"), undefined, {
-      parameters: { action: "control", controlAction: "resume", taskId: resumeId, instruction: "lane-one" },
-    }))
-    const [member] = (addressed.promptData?.outputs ?? []) as { taskId?: string; taskStatus?: string }[]
-    assert.deepStrictEqual({
-      addressed: [addressed.success, member?.taskId, member?.taskStatus],
-      direct: [corrected.promptData?.taskId, corrected.promptData?.taskStatus, corrected.promptData?.status],
-      resumed: [continued.success, continued.promptData?.status, (continued.data?.task as { status?: string })?.status, durable.getTask(resumeId)?.task.status],
-    }, {
-      addressed: [true, draft.promptData?.taskId, "active"],
-      direct: [draft.promptData?.taskId, "done", "completed"],
-      resumed: [true, "done", "done", "done"],
-    })
   }, Effect.promise(() => resumed.stop()))
   const pool = new AcpService(launched)
   try Effect.ensuring(effect {
@@ -1113,6 +1153,7 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
   }
   const storage = makeTempDir("store-", outside)
   const disk = new OrchestratorTaskService(launched, try Effect.try(() => new FileTaskStore(`${storage}/tasks.json`)))
+  try addFinalizer(() => Effect.promise(() => disk.stop()))
   const rejectedTask = disk.createTask({ title: "Save a coding worker" })?.task
   assert.ok(rejectedTask)
   services[ORCHESTRATOR_TASK_SERVICE_TYPE] = disk
@@ -1128,32 +1169,6 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
     assert.deepStrictEqual(disk.getTask(rejectedTask.id)?.sessions, [])
   }, Effect.promise(() => rejectedPool.stop()))
   assert.strictEqual(rejectedPool.getCapacity().activeWorkers, 0)
-  removeTempDir(outside)
-  const absent = { ...session, id: "sess-missing" }
-  acp.store.create(absent)
-  try acp.admissionStep({ type: "spawnWorker" })
-  const missing = transport.spawn(absent, { PATH: "/usr/bin:/bin" }, `${dir}/no-such-agent`)
-  const missingFailure = try Effect.flip(tryPromise({
-    try: () => transport.prompt(absent, "hello"),
-    catch: (cause) => new ChildSessionFailure({ childId: "sess-missing", reason: cause instanceof Error ? cause.message : String(cause) }),
-  }))
-  try tryPromise(() => transport.close(absent))
-  assert.strictEqual(acp.getSession(absent.id)?.status, "errored")
-  removeTempDir(dir)
-  try Effect.try(() => {
-    assert.strictEqual(done.output, "did: fix the bug")
-    assert.ok(captured.text?.includes("+fixed"))
-    assert.ok(captured.text?.includes("+export const added = true"))
-    assert.ok(!captured.text?.includes("fake-acp-agent.mjs"))
-    assert.strictEqual(done.stopReason, "end_turn")
-    assert.strictEqual(cutOff.stopReason, "max_tokens")
-    assert.deepStrictEqual(events.filter((e) => e.endsWith(":task_complete")), ["sess-real:task_complete"])
-    assert.match(crashed.reason, /exited/u)
-    assert.strictEqual(afterCrash?.status, "errored")
-    assert.strictEqual(acp.getCapacity().activeWorkers, 0)
-    assert.strictEqual(missing.ok, true)
-    assert.ok(missingFailure.reason.includes("no-such-agent"))
-  })
 })
 
 it.effect('Verification pipeline enforces sentence-end path mining, the commit diff gate, Cerebras fast-eval routing, and memory redaction (spec/agentOrchestrator/verification.md, "Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly"; spec/agentOrchestrator/verification.md, "Sentence-end punctuation keeps named files while longer names are never truncated"; spec/agentOrchestrator/verification.md, "Diff secrets, critical findings and oversized diffs block a commit, and refined criteria keep a floor"; spec/agentOrchestrator/verification.md, "Bounded verification and classification tasks route to fast low-latency evaluators")', effect () => {
