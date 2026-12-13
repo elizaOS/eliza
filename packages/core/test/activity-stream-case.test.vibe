@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { activityEventToPlaintext } from "../src/activity-plaintext.vibe"
+
+it.effect("a capitalized stream and source still summarize (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () =>
+  effect {
+    const summary = activityEventToPlaintext({ type: "agent_event", stream: "Assistant", payload: { source: "Reminder", text: "stretch" } })
+    assert.strictEqual(summary?.eventType, "reminder")
+    assert.strictEqual(summary?.plaintext, "stretch")
+  })

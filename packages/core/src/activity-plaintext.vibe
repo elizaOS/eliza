@@ -207,7 +207,7 @@ function summarizeAssistantStream(params: {
   options: ActivityPlaintextOptions
 }): ActivityPlaintextSummary | null {
   const { payload, maxLength, stream, sessionId, options } = params
-  const source = readString(payload?.source)
+  const source = readString(payload?.source)?.toLowerCase()
   const text = firstString(payload, ["text", "summary", "message", "content"])
   const eventType = source === undefined
     ? null
@@ -516,7 +516,7 @@ function summarizeAgentEvent(
   maxLength: number,
   options: ActivityPlaintextOptions,
 ): ActivityPlaintextSummary | null {
-  const stream = readString(event.stream)
+  const stream = readString(event.stream)?.toLowerCase()
   const payload = nestedRecord(event, "payload") ?? nestedRecord(event, "data")
   const sessionId = agentEventSessionId(event, payload)
   if (!stream) return null
