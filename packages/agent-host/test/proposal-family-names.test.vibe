@@ -1,0 +1,10 @@
+// spec/agent/deviceActions/index.md, "Each wire type belongs to at most one proposal family, and a family offers forms only of its own types"
+import { assert, it } from "@effect/vitest"
+import { familyRegistrationProblem } from "../src/device-actions/proposal/registry.vibe"
+
+it("a family naming a type twice or not at all is refused and a named family stands (spec/agent/deviceActions/index.md, 'Each wire type belongs to at most one proposal family, and a family offers forms only of its own types')", () => {
+    assert.strictEqual(familyRegistrationProblem({ name: "browser", types: ["open_view"], forms: [] } as never), undefined)
+    assert.isTrue(familyRegistrationProblem({ name: "browser", types: ["open_view", "open_view"], forms: [] } as never) !== undefined)
+    assert.isTrue(familyRegistrationProblem({ name: "browser", types: [], forms: [] } as never) !== undefined)
+    assert.isTrue(familyRegistrationProblem({ name: "browser", types: ["open_view"], forms: [{ types: ["open_view", "open_view"] }] } as never) !== undefined)
+})

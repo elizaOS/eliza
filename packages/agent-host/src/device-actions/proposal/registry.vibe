@@ -22,7 +22,16 @@ function registryOf(runtime: IAgentRuntime): Map<DeviceOperationType, DeviceProp
   return created
 }
 
+export function familyRegistrationProblem(family: DeviceProposalFamily): string | undefined {
+  if (family.types.length === 0) return "the family names no operation type"
+  if (new Set(family.types).size !== family.types.length) return "the family names an operation type twice"
+  if (family.forms.some((form) => new Set(form.types).size !== form.types.length)) return "a form names an operation type twice"
+  return undefined
+}
+
 export effect function registerDeviceProposalFamily(runtime: IAgentRuntime, family: DeviceProposalFamily): void!FamilyConflict {
+  const problem = familyRegistrationProblem(family)
+  if (problem !== undefined) throw new FamilyConflict({ family: family.name, type: family.types[0] ?? "" })
   const registry = registryOf(runtime)
   const claimed = family.types.find((type) => { const owner = registry.get(type); return owner !== undefined && owner !== family })
   const foreign = family.forms.flatMap(({ types }) => types).find((type) => !family.types.includes(type))
