@@ -1,0 +1,9 @@
+// spec/cloud/client.md, "Story: Use the cloud from the device as configured"
+import { assert, it } from "@effect/vitest"
+import { admitsHeader, idempotencyKey, routesByName } from "../src/client/routes.vibe"
+
+it.effect("a padded header name is admitted like the header it names (spec/cloud/client.md, 'Story: Use the cloud from the device as configured')", () =>
+  effect {
+    assert.strictEqual(admitsHeader(routesByName.chatCompletions, ` ${idempotencyKey} `), true)
+    assert.strictEqual(admitsHeader(routesByName.chatCompletions, "x-not-a-header"), false)
+  })
