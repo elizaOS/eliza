@@ -5,5 +5,6 @@ import { driveAccountIsReadable } from "../src/drive/grants.vibe"
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(driveAccountIsReadable({ connected: true, connectionId: "   ", grantedCapabilities: ["google.drive.read"] } as never), false)
+    assert.strictEqual(driveAccountIsReadable({ connected: true, connectionId: "\u200b\ufeff", grantedCapabilities: ["google.drive.read"] } as never), false)
   })
 })
