@@ -7,4 +7,6 @@ it.effect("an empty contexts list or unknown decision does not mark a reply payl
     assert.strictEqual(extractAssistantReplyText(JSON.stringify({ contexts: [], replyText: "hi" })), null)
     assert.strictEqual(extractAssistantReplyText(JSON.stringify({ shouldRespond: "MAYBE", contexts: ["chat"], replyText: "hi" })), null)
     assert.strictEqual(extractAssistantReplyText(JSON.stringify({ contexts: ["chat"], replyText: "hi" })), "hi")
+    assert.strictEqual(extractAssistantReplyText(JSON.stringify({ shouldRespond: "IGNORE", replyText: "hi" })), "hi")
+    assert.strictEqual(extractAssistantReplyText(JSON.stringify({ shouldRespond: "STOP", replyText: "hi" })), "hi")
   })
