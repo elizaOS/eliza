@@ -288,7 +288,8 @@ export effect function decodeAppleHealthPayload(ownerId: string, payload: unknow
     const sourceId = appleSourceId(sample)
     const lowerType = sample.type.toLowerCase()
     if (lowerType.includes("sleep")) {
-      const valueText = sample.value === undefined ? "asleep" : String(sample.value).trim().toLowerCase()
+      const rawValue = sample.value === undefined ? "asleep" : String(sample.value).trim().toLowerCase()
+      const valueText = /^\d+\.0+$/u.test(rawValue) ? rawValue.split(".")[0] ?? rawValue : rawValue.replace(/[\s_-]+/gu, "")
       if (appleExcludedSleepValues.has(valueText) && !appleSleepValues.has(valueText)) continue
       observations.push({ subjectId, sourceId, kind: "SleepInterval", span })
     } else if (lowerType.includes("screen")) {
