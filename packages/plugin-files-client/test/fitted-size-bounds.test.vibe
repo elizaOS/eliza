@@ -1,0 +1,11 @@
+// spec/files/images.md, "A decoded image is scaled down to its longer-side bound, never up"
+import { assert, it } from "@effect/vitest"
+import { fittedSize } from "../src/documents/images.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const fitted = fittedSize(800, 600, Number.NaN, Number.NaN)
+    assert.strictEqual(Number.isFinite(fitted.width), true)
+    assert.strictEqual(Number.isFinite(fitted.height), true)
+  })
+})

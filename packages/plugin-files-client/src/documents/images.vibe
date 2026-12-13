@@ -102,10 +102,15 @@ export effect function decodedImage(image: Blob) {
 }
 
 export function fittedSize(width: number, height: number, bound: number = maxLongSide, minimum = 1) {
+  const cleanBound = Number.isFinite(bound) && bound > 0 ? bound : maxLongSide
+  const cleanMinimum = Number.isFinite(minimum) && minimum > 0 ? Math.floor(minimum) : 1
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    return { width: cleanMinimum, height: cleanMinimum }
+  }
   const long = longSide(width, height)
-  const target = bound === maxLongSide ? scaledLongSide(width, height) : Math.min(long, bound)
+  const target = cleanBound === maxLongSide ? scaledLongSide(width, height) : Math.min(long, cleanBound)
   const scale = target / long
-  return { width: Math.max(minimum, Math.round(width * scale)), height: Math.max(minimum, Math.round(height * scale)) }
+  return { width: Math.max(cleanMinimum, Math.round(width * scale)), height: Math.max(cleanMinimum, Math.round(height * scale)) }
 }
 
 export effect function rasterOf(bitmap: Bitmap | undefined, width: number, height: number): Raster!ImageRefused {
