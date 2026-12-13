@@ -3,8 +3,8 @@ import type { Memory } from "../types/memory.vibe"
 
 const DOCUMENT_AUGMENTATION_PREFIX = "Answer the user request using the contextual documents"
 
-const USER_REQUEST_OPEN_TAG_RE = /<user_request>/gi
-const USER_REQUEST_CLOSE_TAG_RE = /<\/user_request>/gi
+const USER_REQUEST_OPEN_TAG_RE = /<user_request(?:\s[^>]*)?>/gi
+const USER_REQUEST_CLOSE_TAG_RE = /<\/user_request\s*>/gi
 const LANGUAGE_INSTRUCTION_SUFFIX = /\[language instruction:[^\]]*\]\s*$/i
 
 type UserRequestBounds = {
@@ -50,10 +50,11 @@ export function getUserMessageText(
   const contentObject = content && typeof content === "object"
     ? (content as { currentMessageText?: unknown; text?: unknown })
     : null
+  const current = contentObject?.currentMessageText
   const raw = typeof content === "string"
     ? content
-    : typeof contentObject?.currentMessageText === "string"
-    ? contentObject.currentMessageText
+    : typeof current === "string" && current.trim() !== ""
+    ? current
     : typeof contentObject?.text === "string"
     ? contentObject.text
     : ""
