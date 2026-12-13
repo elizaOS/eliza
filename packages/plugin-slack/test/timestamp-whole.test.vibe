@@ -1,0 +1,12 @@
+// spec/slack/index.md, "A Slack post is sent again only after a rate limit, never after a lost answer"
+import { assert, it } from "@effect/vitest"
+import { slackTsMicros, slackTsOf } from "../src/user/web.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(slackTsOf(-1_500_000), "0.000000")
+    assert.strictEqual(slackTsMicros("1e3"), 0)
+    assert.strictEqual(slackTsMicros("1."), 0)
+    assert.strictEqual(slackTsMicros("1.000001"), 1_000_001)
+  })
+})
