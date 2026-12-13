@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { requestNativeSystemRole, SystemSurfaceRefused, type SystemAuthority } from "../src/index.vibe"
+
+it.effect("a role report naming another role is refused, a padded same role returns trimmed", effect () => {
+  const authority: SystemAuthority = { registered: true, foregroundOwner: true, capabilityAllowed: true, confirmedReset: true }
+  const deviceFor = (reported: string) => ({ requestRole: async () => ({ role: reported, held: true, answer: "held" }) })
+  const refused = requestNativeSystemRole("dialer", authority, deviceFor(" sms ") as never) catch (error) =>
+    error instanceof SystemSurfaceRefused ? "refused" : "unexpected"
+  const accepted = try requestNativeSystemRole("dialer", authority, deviceFor(" dialer ") as never)
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(accepted.report.role, "dialer")
+  })
+})
