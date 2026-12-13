@@ -1,0 +1,20 @@
+import { assert, it } from "@effect/vitest"
+import { activityCollectorMachine, parseCollectorLine, startActivityCollector } from "../src/index.vibe"
+
+it.effect("a window title carrying control characters is published cleaned", effect () => {
+  provide activityCollectorMachine() {
+    const gen = try startActivityCollector("MacCollector", true)
+    const parsed = try parseCollectorLine(
+      '{"ts":1714000000000,"event":"activate","bundleId":"com.apple.TextEdit","appName":"TextEdit","windowTitle":"  Notes\\u0000 draft  "}',
+      gen.generation,
+    )
+    const blank = try parseCollectorLine(
+      '{"ts":1714000001000,"event":"activate","bundleId":"com.apple.TextEdit","appName":"TextEdit","windowTitle":"\\u0007"}',
+      gen.generation,
+    )
+    try Effect.try(() => {
+      assert.strictEqual(Option.getOrUndefined(parsed)?.event === "activate" ? Option.getOrUndefined(parsed)?.windowTitle : undefined, "Notes draft")
+      assert.strictEqual(Option.getOrUndefined(blank)?.event === "activate" ? Option.getOrUndefined(blank)?.windowTitle : "kept", undefined)
+    })
+  }
+})
