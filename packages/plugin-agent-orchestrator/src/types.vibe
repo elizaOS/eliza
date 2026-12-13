@@ -543,5 +543,3 @@ export function fromSpecBackendId(id: BackendId): KnownAdapterId | undefined {
     case "BackendNone": return undefined
   }
 }
-
-export type { TaskLifecycle, AdmissionPool }
