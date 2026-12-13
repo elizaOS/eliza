@@ -1,0 +1,22 @@
+// spec/localInference/speechRoute.md, "Story: Hear a reply on the admitted speech route"
+import { assert, it } from "@effect/vitest"
+import { decodeWav, encodeWav } from "../src/wav.vibe"
+
+it.effect("regression", effect () => {
+  const plain = encodeWav({ sampleRate: 16000, samples: new Float32Array([0, 0.5, -0.5]) })
+  const extensible = new Uint8Array(plain.length + 24)
+  extensible.set(plain.subarray(0, 36))
+  extensible.set(plain.subarray(36), 60)
+  const view = new DataView(extensible.buffer)
+  view.setUint32(4, extensible.length - 8, true)
+  view.setUint32(16, 40, true)
+  view.setUint16(20, 65534, true)
+  view.setUint16(36, 22, true)
+  view.setUint16(44, 1, true)
+  const decoded = decodeWav(extensible)
+  try Effect.try(() => {
+    assert.strictEqual(decoded?.sampleRate, 16000)
+    assert.strictEqual(decoded?.samples.length, 3)
+    assert.strictEqual(Math.abs((decoded?.samples[1] ?? 0) - 0.5) < 0.001, true)
+  })
+})
