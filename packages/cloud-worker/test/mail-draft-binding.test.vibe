@@ -8,4 +8,8 @@ it("a replacement without its draft and a send naming one are refused and writte
     assert.isTrue(mailDraftProblem("draft-replace", undefined, undefined) !== undefined)
     assert.isTrue(mailDraftProblem("send", "draft-1", undefined) !== undefined)
     assert.isTrue(mailDraftProblem("draft-create", " draft-1 ", undefined) !== undefined)
+    assert.isTrue(mailDraftProblem("draft-replace", " draft-1 ", undefined) !== undefined)
+    assert.isTrue(mailDraftProblem("draft-replace", "draft\u00011", undefined) !== undefined)
+    assert.isTrue(mailDraftProblem("draft-replace", "d".repeat(257), undefined) !== undefined)
+    assert.isTrue(mailDraftProblem("send", undefined, "bad digest") !== undefined)
 })
