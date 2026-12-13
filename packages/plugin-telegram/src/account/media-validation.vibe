@@ -101,8 +101,8 @@ const unsafeUploadFileNameChars = /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-
 export function sanitizeUploadFileName(fileName: string | undefined): string | undefined {
   if (fileName === undefined) return undefined
   const trimmed = fileName.trim()
-  const stem = (trimmed.split(".")[0] ?? "").toUpperCase()
-  const reserved = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/u.test(stem)
+  const stem = (trimmed.split(".")[0] ?? "").replace(/[\s.]+$/u, "").toUpperCase()
+  const reserved = /^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$/u.test(stem)
   const blankRendering = trimmed.replace(/[\s\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u2800]/gu, "") === ""
   if (trimmed === "" || trimmed.length > 255 || trimmed.includes("/") || trimmed.includes("\\") || unsafeUploadFileNameChars.test(trimmed) || trimmed === "." || trimmed === ".." || trimmed.endsWith(".") || reserved || blankRendering) return undefined
   return trimmed
