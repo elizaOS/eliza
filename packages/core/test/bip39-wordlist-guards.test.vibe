@@ -28,6 +28,8 @@ it.effect('enforces whole-word boundaries in findAllMnemonicPhrases without slic
   assert.deepStrictEqual(findAllMnemonicPhrasesOrThrow(`${M12_ABANDON}_key`), [])
   assert.deepStrictEqual(findAllMnemonicPhrasesOrThrow(`café${M12_ABANDON}`), [])
   assert.deepStrictEqual(findAllMnemonicPhrasesOrThrow(`${M12_ABANDON}é`), [])
+  assert.deepStrictEqual(findAllMnemonicPhrasesOrThrow(`cafe\u0301${M12_ABANDON}`), [])
+  assert.deepStrictEqual(findAllMnemonicPhrasesOrThrow(`${M12_ABANDON}\u0301`), [])
 
   const envWrapped = `SEED=${M12_ABANDON}.`
   assert.deepStrictEqual(findAllMnemonicPhrasesOrThrow(envWrapped), [
