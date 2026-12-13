@@ -30,8 +30,8 @@ function crc32(bytes: Uint8Array): number {
 
 function safePath(path: string): boolean {
   return path !== "" && !/[\\\0]/.test(path) && !/^[a-z]:/i.test(path) && path.split("/").every((part) => {
-    const stem = part.split(".")[0]?.toUpperCase() ?? ""
-    return part.trim() !== "" && ![".", ".."].includes(part.trim()) && !/[. ]$/u.test(part) && !["CON", "PRN", "AUX", "NUL"].includes(stem) && !/^(?:COM|LPT)[1-9]$/u.test(stem)
+    const stem = (part.split(".")[0] ?? "").trim().toUpperCase().replace(/[¹²³]/gu, (digit) => String("¹²³".indexOf(digit) + 1))
+    return part.trim() !== "" && ![".", ".."].includes(part.trim()) && !/[. ]$/u.test(part) && !["CON", "PRN", "AUX", "NUL"].includes(stem) && !/^(?:COM|LPT)[0-9]$/u.test(stem)
   })
 }
 
@@ -41,7 +41,7 @@ export effect function fileArchive(files: readonly ArchiveFile[]): Blob!ArchiveR
   let offset = 0, centralSize = 0
   for (const file of files) {
     const path = file.path.endsWith("/") ? file.path.slice(0, -1) : file.path
-    const twin = path.normalize("NFC").toLowerCase()
+    const twin = path.normalize("NFC").toLowerCase().replace(/ß/gu, "ss")
     if (!safePath(path) || paths.has(twin)) throw refused("unsafe-path")
     paths.add(twin)
     const name = new TextEncoder().encode(file.path)

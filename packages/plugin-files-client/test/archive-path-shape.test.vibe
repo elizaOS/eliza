@@ -4,6 +4,16 @@ import { fileArchive } from "../src/documents/archive.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof fileArchive, "function")
+    const file = (path: string) => ({ path, bytes: new TextEncoder().encode("x") })
+    const refused = (path: string) => Effect.as(fileArchive([file(path)]), "ok") catch () => "refused"
+    assert.strictEqual(try refused("CON.txt"), "refused")
+    assert.strictEqual(try refused("CON .txt"), "refused")
+    assert.strictEqual(try refused("COM0.txt"), "refused")
+    assert.strictEqual(try refused("a./b.txt"), "refused")
+    assert.strictEqual(try refused("a /b.txt"), "refused")
+    assert.strictEqual(try (Effect.as(fileArchive([file("café.txt"), file("cafe\u0301.txt")]), "ok") catch () => "refused"), "refused")
+    assert.strictEqual(try (Effect.as(fileArchive([file("straße.txt"), file("strasse.txt")]), "ok") catch () => "refused"), "refused")
+    const blob = try fileArchive([file("a.txt"), file("dir/b.txt")])
+    assert.isTrue(blob.size > 0)
   })
 })
