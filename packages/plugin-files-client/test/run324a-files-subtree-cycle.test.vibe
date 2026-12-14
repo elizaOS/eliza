@@ -1,0 +1,10 @@
+// run324a-files-subtree-cycle
+import { assert, it } from "@effect/vitest"
+import { subtreeOf } from "../src/storage/library.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const rows = [{ id: "a", parentId: "b" }, { id: "b", parentId: "a" }]
+    assert.deepEqual(subtreeOf(rows as never, "a"), ["a", "b"])
+  })
+})
