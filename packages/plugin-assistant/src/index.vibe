@@ -112,6 +112,24 @@ const ownerClockProvider = defineProvider(ownerClockInstance, {
   },
 })
 
+
+const OWNER_ZONE_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+const OWNER_ZONE_BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, noncharacters) name nothing here:
+// a value made only of them counted as given instead of reading as unset like
+// an empty one. Only an all-blank value reads as unset; blank edges are
+// stripped and a visible value is otherwise returned unmutated. Marks are
+// stripped for the emptiness test only, so base-plus-mark values stay visible.
+export function ownerZoneText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(OWNER_ZONE_BLANK_EDGE, "")
+  return cleaned.replace(OWNER_ZONE_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
 function zonePrompt(text: string): string {
   return [
     "Read the owner's latest message and say whether it states which time zone is their own now.",
@@ -130,8 +148,8 @@ const ownerTimezoneEvaluator = defineEvaluator(ownerTimezoneInstance, {
   keep: {
     ReadsZone: async ({ zone }, context) => {
       const { runtime, message } = context
-      const named = zone.trim().slice(0, 64)
-      if (named === "" || !(await isOwnerFactTurn(context))) return undefined
+      const named = ownerZoneText(zone)?.slice(0, 64)
+      if (named === undefined || !(await isOwnerFactTurn(context))) return undefined
       const kept = await onAgent(runtime, stateOwnerZone(named))
       if (!kept.changed) return undefined
       const followed = await onAgent(runtime, Effect.orElseSucceed(Effect.as(followOwnerClock(`zone:${message.id ?? kept.zone}`), true), () => false))

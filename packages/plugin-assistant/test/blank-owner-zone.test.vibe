@@ -1,0 +1,12 @@
+// spec/assistant/timezone.md, "Story: Run my day on my own clock"
+import { assert, it } from "@effect/vitest"
+import { ownerZoneText } from "../src/index.vibe"
+
+it("no owner zone is read from blank-rendering text", () => {
+  assert.strictEqual(ownerZoneText("\u200b"), undefined)
+  assert.strictEqual(ownerZoneText("\u0301"), undefined)
+  assert.strictEqual(ownerZoneText("\uFFFF"), undefined)
+  assert.strictEqual(ownerZoneText("\uFFFE"), undefined)
+  assert.strictEqual(ownerZoneText(" \u200bAsia/Jakarta\uFFFC "), "Asia/Jakarta")
+  assert.strictEqual(ownerZoneText("e\u0301"), "e\u0301")
+})
