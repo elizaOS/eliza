@@ -7,5 +7,8 @@ describe("buildSwiftTestFilter regex characters", () => {
     expect(new RegExp(filter).test("Foo/test+case")).toBe(true);
     expect(new RegExp(filter).test("Foo/testcase")).toBe(false);
     expect(new RegExp(filter).test("Bar")).toBe(true);
+    const single = buildSwiftTestFilter(["Foo.test+case"])!;
+    expect(new RegExp(single).test("Foo/test+case")).toBe(true);
+    expect(new RegExp(single).test("FooXtestcase")).toBe(false);
   });
 });
