@@ -72,6 +72,31 @@ import { cameraPlugin, cameraRegistered, captureOperationId } from capacitor
 export { cameraPlugin, cameraRegistered, captureOperationId }
 
 const PLUGIN = "ElizaCamera"
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: a value made only of them
+// counted as given instead of reading as unset like an empty one. Only an
+// all-blank value reads as unset; a visible value is returned unmutated
+// apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. Only a clean, visible id is returned,
+// trimmed of surrounding whitespace.
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = visibleText(value)
+  if (trimmed === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
 export const CAMERA_PERMISSION_DENIED = "CAMERA_PERMISSION_DENIED"
 export const MICROPHONE_DENIED = "MICROPHONE_DENIED"
 export const PREVIEW_STOPPED = "PREVIEW_STOPPED"
@@ -203,7 +228,7 @@ function positive(value: unknown): boolean {
 
 function receiptFacts(video: unknown) {
   const seen: Partial<Record<keyof CameraRecordingReceipt, unknown>> = typeof video === "object" && video !== null ? video : {}
-  return { pathPresent: typeof seen.path === "string" && seen.path !== "", durationPositive: positive(seen.duration), sizePositive: positive(seen.fileSize) }
+  return { pathPresent: typeof seen.path === "string" && visibleText(seen.path) !== undefined, durationPositive: positive(seen.duration), sizePositive: positive(seen.fileSize) }
 }
 
 export function completeRecording(video: unknown): video is CameraRecordingReceipt {
@@ -465,12 +490,15 @@ effect function kept<Item>(port: CameraKeepPort<Item>, item: Item, operationId: 
   const lost: CameraKeepOutcome = { status: "unknown", message: `Keeping this ${noun} could not be confirmed. Check the library before trying again.` }
   return effect {
     const answer = try Schema.decodeUnknownEffect(KeepAnswer)(try tryPromise(() => port.run(item, operationId)))
-    if (answer.status === "saved") return answer
-    return { status: answer.status, message: answer.message || `The ${noun} was not kept.` }
+    if (answer.status === "saved") return { ...answer, message: visibleText(answer.message) }
+    return { status: answer.status, message: visibleText(answer.message) ?? `The ${noun} was not kept.` }
   } catch () => lost
 }
 
 export function keepCapture<Item>(port: CameraKeepPort<Item>, item: Item, operationId: string, noun: "photo" | "video" = "photo"): Promise<CameraKeepOutcome> {
+  if (visibleId(operationId) === undefined) {
+    return Promise.resolve({ status: "unknown", message: `Keeping this ${noun} could not be confirmed. Check the library before trying again.` })
+  }
   return runPromise(kept(port, item, operationId, noun))
 }
 
