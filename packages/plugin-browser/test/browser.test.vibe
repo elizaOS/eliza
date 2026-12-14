@@ -1006,6 +1006,23 @@ it.effect(`Classify payment controls, report ticked or unclear opt-in boxes, gat
     optInAnswered: true,
     moneyAnswerCurrent: false,
   })
+  const savedCardSubmit: RenderedControlElement = { ref: "btn-continue", tag: "button", type: "submit", label: "Continue", formIndex: 4 }
+  const savedCardRadio: RenderedControlElement = { ref: "card-saved", tag: "input", type: "radio", label: "Visa ending in 4242", formIndex: 4, checked: true }
+  const savedCardElements: RenderedControlElement[] = [savedCardSubmit, savedCardRadio]
+  const evaluateSavedCard = (pageText: string) => evaluatePaymentControl({
+    control: savedCardSubmit,
+    pageElements: savedCardElements,
+    pageText,
+    guidance: baseGuidance,
+    currentObservation: true,
+    optInAnswered: true,
+    moneyAnswerCurrent: false,
+  })
+  const checkoutWithAmountDue = evaluateSavedCard("Checkout — Order total: $249.99. Amount due today: $249.99.")
+  const checkoutWithReview = evaluateSavedCard("Checkout — Order total: $249.99. Customer review: 'Outstanding delivery speed!'")
+  const checkoutWithOwedElsewhere = evaluateSavedCard("Checkout — Order total: $249.99. No additional fees owed after delivery.")
+  const statementStillDue = evaluateSavedCard("Order total: $249.99 (still due)")
+  const statementOutstanding = evaluateSavedCard("Outstanding order total: $249.99")
   try Effect.try(() => {
     assert.strictEqual(askOptIn.consequence, "GuideMoney")
     assert.strictEqual(askOptIn.handoff, "AskAboutOptIns")
@@ -1019,6 +1036,14 @@ it.effect(`Classify payment controls, report ticked or unclear opt-in boxes, gat
     assert.strictEqual(freshMultilingual.consequence, "GuideMoney")
     assert.strictEqual(freshMultilingual.handoff, "AskMoney")
     assert.isFalse(freshMultilingual.agentMayPress)
+    assert.deepStrictEqual(
+      [checkoutWithAmountDue, checkoutWithReview, checkoutWithOwedElsewhere].map((d) => [d.consequence, d.handoff, d.agentMayPress]),
+      [["GuideMoney", "AskMoney", false], ["GuideMoney", "AskMoney", false], ["GuideMoney", "AskMoney", false]],
+    )
+    assert.deepStrictEqual(
+      [statementStillDue, statementOutstanding].map((d) => [d.consequence, d.handoff, d.agentMayPress]),
+      [["GuideNone", "PointForPerson", true], ["GuideNone", "PointForPerson", true]],
+    )
   })
 })
 

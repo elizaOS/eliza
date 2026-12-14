@@ -45,8 +45,9 @@ const SECTION_WORDS_PATTERN = /\b(?:payment\s+(?:settings|methods?|options?|hist
 const NON_COMMIT_PATTERN = /\b(?:sign\s*in|log\s*in|lookup|look\s+up|search|verify|verification|help|support|cancel|back|close|dismiss|reset|clear)\b/iu
 const ADD_TO_CART_PATTERN = /\b(?:add\s+to\s+(?:cart|bag|basket))\b/iu
 const FUNDING_CLASSIFICATION_PATTERN = /\b(?:card|credit|debit|bank|account|routing|iban|cvv|cvc|iban|ach)\b/iu
-const QUALIFYING_TOTAL_PATTERN = /\b(?:order\s+total|grand\s+total|total\s+price|total\s+to\s+pay|total\s+today|subtotal)\s*:?\s*(?:[$€£¥₹₩]|USD|EUR|GBP)?\s*\d/iu
-const EXCLUDED_TOTAL_PATTERN = /\b(?:total\s+(?:still\s+)?due|amount\s+(?:due|owed|outstanding)|balance\s+(?:due|owed|outstanding)|still\s+due|owed|outstanding)\b/iu
+const QUALIFYING_TOTAL_PATTERN = /\b(?:order\s+total|grand\s+total|total\s+price|total\s+to\s+pay|total\s+today|subtotal)\s*:?\s*(?:[$€£¥₹₩]|USD|EUR|GBP)?\s*\d[\d,]*(?:\.\d{1,2})?/giu
+const EXCLUDED_TOTAL_MODIFIER_PATTERN = /\b(?:still\s+due|owed|outstanding)\b/iu
+const TOTAL_CLAUSE_BOUNDARY_PATTERN = /[\r\n;!?|•—–]/u
 const OPT_IN_WORDS_PATTERN = /\b(?:subscribe|auto[-\s]?renew|recurring|save\s+card|marketing|newsletter|protect|insurance|warranty|add[-\s]?on|tip|donation|membership|terms|charge)\b/iu
 
 export function rawElementName(element: RenderedControlElement): string {
@@ -84,6 +85,38 @@ function sendsFormControl(element: RenderedControlElement): boolean {
   return element.tag.toLowerCase() === "button" && type === "" && typeof element.formIndex === "number" && Number.isInteger(element.formIndex)
 }
 
+function isSentencePeriod(text: string, index: number): boolean {
+  if (text[index] !== ".") return false
+  const prev = text[index - 1] ?? ""
+  const next = text[index + 1] ?? ""
+  return !(/\d/.test(prev) && /\d/.test(next))
+}
+
+function localTotalClause(text: string, start: number, end: number): string {
+  let left = start
+  while (left > 0) {
+    const idx = left - 1
+    if (TOTAL_CLAUSE_BOUNDARY_PATTERN.test(text[idx]) || isSentencePeriod(text, idx)) break
+    left = idx
+  }
+  let right = end
+  while (right < text.length) {
+    if (TOTAL_CLAUSE_BOUNDARY_PATTERN.test(text[right]) || isSentencePeriod(text, right)) break
+    right += 1
+  }
+  return text.slice(left, right)
+}
+
+function hasQualifyingPageTotal(pageText: string): boolean {
+  for (const match of pageText.matchAll(QUALIFYING_TOTAL_PATTERN)) {
+    const start = match.index
+    if (start === undefined) continue
+    const clause = localTotalClause(pageText, start, start + match[0].length)
+    if (!EXCLUDED_TOTAL_MODIFIER_PATTERN.test(clause)) return true
+  }
+  return false
+}
+
 export function extractPaymentEvidence(
   control: RenderedControlElement | undefined,
   pageElements: readonly RenderedControlElement[],
@@ -105,7 +138,7 @@ export function extractPaymentEvidence(
   const formMoney = (typeof control.nearbyText === "string" && AMOUNT_PATTERN.test(control.nearbyText))
     || sameForm.some((el) => AMOUNT_PATTERN.test(rawElementName(el)) || (typeof el.nearbyText === "string" && AMOUNT_PATTERN.test(el.nearbyText)))
   const editableAmount = formFields.some((el) => /\b(?:amount|donation|tip|price|pay)\b/iu.test(rawElementName(el)))
-  const pageTotal = QUALIFYING_TOTAL_PATTERN.test(pageText) && !EXCLUDED_TOTAL_PATTERN.test(pageText)
+  const pageTotal = hasQualifyingPageTotal(pageText)
   return {
     elementPresent: true,
     disabled: control.disabled === true,
