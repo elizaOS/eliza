@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { resolveTrajectoryGate } from "../src/runtime/trajectory-gate.vibe"
+
+it("ELIZA_DISABLE_TRAJECTORY_LOGGING=true hard-disables trajectory logging", () => {
+  for (const value of ["1", "true", "TRUE", " yes ", "on"]) {
+    const decision = resolveTrajectoryGate({ ELIZA_DISABLE_TRAJECTORY_LOGGING: value, ELIZA_TRAJECTORY_LOGGING: "true" })
+    assert.deepStrictEqual([decision.enabled, decision.reason], [false, "disable-flag"], value)
+  }
+  const enabled = resolveTrajectoryGate({ ELIZA_DISABLE_TRAJECTORY_LOGGING: "false", ELIZA_TRAJECTORY_LOGGING: "true" })
+  assert.strictEqual(enabled.enabled, true)
+})
