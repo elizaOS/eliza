@@ -33,10 +33,10 @@ function imessageDirectAddress(value: unknown): string | null {
   return isImessageEmail(candidate) || isImessagePhone(candidate) ? candidate : null
 }
 
-function dottedSlackTs(messageId: string): string {
-  if (!messageId.startsWith("p")) return messageId
-  const digits = messageId.slice(1)
-  if (digits.length <= 6) return digits
+function dottedSlackTs(messageId: string): string | null {
+  if (/^\d+\.\d+$/.test(messageId)) return messageId
+  const digits = messageId.startsWith("p") ? messageId.slice(1) : ""
+  if (!/^\d{7,}$/.test(digits)) return null
   return `${digits.slice(0, -6)}.${digits.slice(-6)}`
 }
 
@@ -99,8 +99,8 @@ export function buildDeepLink(args: {
     const teamId = str(world.teamId) ?? str(room.teamId) ?? str(room.serverId)
     const channelId = str(room.channelId)
     if (!teamId || !channelId) return null
-    if (args.messageId) {
-      const ts = dottedSlackTs(args.messageId)
+    const ts = args.messageId ? dottedSlackTs(args.messageId) : null
+    if (ts !== null) {
       return `https://app.slack.com/client/${encodeURIComponent(teamId)}/${encodeURIComponent(channelId)}/thread/${encodeURIComponent(channelId)}-${encodeURIComponent(ts)}`
     }
     return `slack://channel?team=${encodeURIComponent(teamId)}&id=${encodeURIComponent(channelId)}`
