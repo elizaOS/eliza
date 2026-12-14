@@ -1,0 +1,17 @@
+// spec/browser/arbitration.md, "Story: Keep task binding authority on its original browser"
+import { assert, it } from "@effect/vitest"
+import { arbitrationKeysOf, visibleText } from "../src/arbitration.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it("no browser task is bound under a blank-rendering task or binding key", () => {
+  assert.strictEqual(arbitrationKeysOf("\u200b", "binding-1"), undefined)
+  assert.strictEqual(arbitrationKeysOf("task-1", "\uFFFC"), undefined)
+  assert.strictEqual(arbitrationKeysOf("task\u200b-1", "binding-1"), undefined)
+  assert.strictEqual(arbitrationKeysOf("task-1", "\u0301binding-1"), undefined)
+  assert.deepStrictEqual(arbitrationKeysOf(" task-1 ", " binding-1 "), { taskKey: "task-1", bindingKey: "binding-1" })
+})
