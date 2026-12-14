@@ -1,0 +1,19 @@
+// spec/agent/conversation/conversations.md, "Creating a conversation gives it a fresh id and room, and a default title when blank"
+import { assert, it } from "@effect/vitest"
+import { conversationRecordRoutes, recordOf, visibleText } from "../src/conversation/conversations.vibe"
+
+it.live("a blank-rendering conversation title reads as blank", () => effect {
+  const room = { id: "room-1", name: "\u200b", metadata: { deviceConversation: { id: "c1", createdAt: 1, updatedAt: 2 } } }
+  const named = { ...room, name: "Trip plans" }
+  let createdWith = "unset"
+  const store = {
+    create: async (title: string) => { createdWith = title; return { id: "c1", roomId: "room-1", title, createdAt: 0, updatedAt: 0, seq: 1, publication: "Published" } },
+    list: async () => [],
+  }
+  const routes = conversationRecordRoutes(store as never)
+  try promise(() => routes[0]!.handler({ body: { title: "\uFFFC" } } as never))
+  assert.notStrictEqual(recordOf(room as never)?.title, "\u200b")
+  assert.strictEqual(recordOf(named as never)?.title, "Trip plans")
+  assert.strictEqual(createdWith, "")
+  assert.strictEqual(visibleText("\u{16FE4}"), undefined)
+})
