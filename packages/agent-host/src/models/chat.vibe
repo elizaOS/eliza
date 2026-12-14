@@ -593,7 +593,7 @@ effect function collectStream(result: HttpClientResponse.HttpClientResponse, sin
 }
 
 export function withoutCodingTokens(text: string): string {
-  return text.replace(/ct_confirm_[A-Za-z0-9_-]{24}/g, "[confirmation withheld]")
+  return text.replace(/ct_confirm_[A-Za-z0-9_-]{24,}/g, "[confirmation withheld]")
 }
 
 effect function send(endpoint: Endpoint, credential: Redacted.Redacted<string>, callKey: CallKey, body: object | undefined, sink: Sink, ask: ChatAsk, usageAttempt?: ModelProviderAttempt) {

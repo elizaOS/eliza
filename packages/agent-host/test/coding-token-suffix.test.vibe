@@ -1,0 +1,9 @@
+// spec/agent/models/binding.md, "A tool call, a structured answer and the token use reach the caller as one result"
+import { assert, it } from "@effect/vitest"
+import { withoutCodingTokens } from "../src/models/chat.vibe"
+
+it("a coding confirmation token is withheld to its last character (spec/agent/models/binding.md)", () => {
+  assert.strictEqual(withoutCodingTokens(`send ct_confirm_${"A".repeat(30)} now`), "send [confirmation withheld] now")
+  assert.strictEqual(withoutCodingTokens(`send ct_confirm_${"A".repeat(24)} now`), "send [confirmation withheld] now")
+  assert.strictEqual(withoutCodingTokens("send ct_confirm_short now"), "send ct_confirm_short now")
+})
