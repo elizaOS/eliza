@@ -7,6 +7,29 @@ import { noticesClient } from "@elizaos/os-bridges"
 import type { MirrorStatus, NoticeRow, NoticesClient } from "@elizaos/os-bridges"
 import { mayExposeNoticePreview, mirrorListOutcome, type MirrorListResult, type NativeNoticeFence, type NoticeRowAccess } from "../gen/nativeNotifications.effect.vibe"
 
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+// An identifier is the value looked up, so blank-rendering characters
+// inside it are stripped, not just checked: "id\u200b1" names the same
+// identifier as "id1", and an all-blank id names none.
+export function visibleId(value: string | undefined): string | undefined {
+  const cleaned = visibleText(value)?.replace(BLANK_RENDERING, "").trim()
+  return cleaned ? cleaned : undefined
+}
+
 export error MirrorActionRefused { action: "open" | "dismiss"; rowId: string }
 
 export interface MirrorDisplayContext {
@@ -34,9 +57,9 @@ function noticeFenceFromStatus(status: MirrorStatus, context: MirrorDisplayConte
   }
 }
 
-function defaultRowAccess(row: NoticeRow): NoticeRowAccess {
+export function defaultRowAccess(row: NoticeRow): NoticeRowAccess {
   return {
-    liveHandle: row.id.length > 0 && row.revision.length > 0,
+    liveHandle: visibleId(row.id) !== undefined && visibleId(row.revision) !== undefined,
     sameUser: true,
     signerMatches: true,
     ownPostingUid: true,
@@ -47,6 +70,7 @@ function defaultRowAccess(row: NoticeRow): NoticeRowAccess {
 function appAllowsPreview(status: MirrorStatus, row: NoticeRow, previewsEnabled: boolean): boolean {
   if (!previewsEnabled) return false
   if (row.source === "own") return true
+  if (visibleText(row.appLabel) === undefined) return false
   const matched = status.apps.filter((app) => app.label === row.appLabel)
   return matched.length > 0 && matched.every((app) => app.available && app.preview)
 }
@@ -87,7 +111,12 @@ export effect function actOnMirroredNotification(
   if (mirrorListOutcome(fence, 1) !== "MirrorRows") {
     throw new MirrorActionRefused({ action: input.action, rowId: input.row.id })
   }
-  const ref = { id: input.row.id, revision: input.row.revision, source: input.row.source }
+  const rowId = visibleId(input.row.id)
+  const rowRevision = visibleId(input.row.revision)
+  if (rowId === undefined || rowRevision === undefined) {
+    throw new MirrorActionRefused({ action: input.action, rowId: input.row.id })
+  }
+  const ref = { id: rowId, revision: rowRevision, source: input.row.source }
   if (input.action === "open") {
     try tryPromise(() => device.open(ref))
     return { action: "open" as const, row: ref }
