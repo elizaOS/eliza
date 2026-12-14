@@ -56,11 +56,21 @@ function sanitizeTrajectoryJsonValueInternal(
   if (value instanceof Map) {
     if (state.seen.has(value)) return "[Circular]"
     state.seen.add(value)
-    const output: Record<string, JsonValue> = {}
-    for (const [keyValue, entry] of value.entries()) {
-      const key = String(keyValue)
+    const entries = [...value.entries()]
+    if (entries.every(([keyValue]) => typeof keyValue === "string")) {
+      const output: Record<string, JsonValue> = {}
+      for (const [keyValue, entry] of entries) {
+        const sanitized = sanitizeTrajectoryJsonValueInternal(entry, state)
+        if (sanitized !== undefined) defineOwnValue(output, String(keyValue), sanitized)
+      }
+      state.seen.delete(value)
+      return output
+    }
+    const output: JsonValue[] = []
+    for (const [keyValue, entry] of entries) {
+      const sanitizedKey = sanitizeTrajectoryJsonValueInternal(keyValue, state)
       const sanitized = sanitizeTrajectoryJsonValueInternal(entry, state)
-      if (sanitized !== undefined) defineOwnValue(output, key, sanitized)
+      output.push([sanitizedKey ?? null, sanitized ?? null])
     }
     state.seen.delete(value)
     return output
