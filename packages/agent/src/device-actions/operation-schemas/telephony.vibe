@@ -281,7 +281,18 @@ const ContactShared = Schema.Union([
   }),
   Schema.Struct({ kind: Schema.Literal("contact-read"), status: NoSelection })
 ])
-const LocalTime = Schema.String.check(Schema.isPattern(/^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$/))
+const realLocalMinute = (value: string) => {
+  const [date, time] = value.split(" ")
+  const [year, month, day] = date.split("-").map(Number)
+  const [hour, minute] = time.split(":").map(Number)
+  const civil = new Date(Date.UTC(year, month - 1, day))
+  return year >= 1970 && hour <= 23 && minute <= 59
+    && civil.getUTCFullYear() === year && civil.getUTCMonth() === month - 1 && civil.getUTCDate() === day
+}
+const LocalTime = Schema.String.check(
+  Schema.isPattern(/^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$/),
+  Schema.makeFilter(realLocalMinute),
+)
 const MessagesRecent = Schema.Struct({
   type: Schema.Literal("messages_read_recent"), window: Schema.Literals(["today", "week", "all"]),
   unreadOnly: Schema.optionalKey(Schema.Boolean), person: Schema.optionalKey(Query),
@@ -333,7 +344,7 @@ const CallsReadRecent = Schema.Struct({
   missedOnly: Schema.optionalKey(Schema.Boolean),
   window: Schema.optionalKey(Schema.Literals(["today", "yesterday", "week"])),
 })
-const LocalMinute = Schema.String.check(Schema.isPattern(/^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$/))
+const LocalMinute = LocalTime
 const unansweredDirections: ReadonlySet<string> = new Set(["missed", "rejected", "blocked"])
 const RecentCall = Schema.Struct({
   direction: Schema.Literals(["incoming", "outgoing", "missed", "rejected", "blocked", "voicemail", "other"]),

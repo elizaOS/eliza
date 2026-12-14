@@ -1,0 +1,15 @@
+// spec/agent/deviceActions/operations.md, "A receipt is admitted only when its evidence agrees with what it reports"
+import { assert, it } from "@effect/vitest"
+import { Option, Schema } from "effect"
+import { telephonyOperations } from "../src/device-actions/operation-schemas/telephony.vibe"
+
+const decode = Schema.decodeUnknownOption(telephonyOperations.messages_read_recent.result)
+const result = (now: string) => ({
+  kind: "messages-recent", status: "read", now, since: null, conversations: [], more: false,
+})
+
+it("a telephony receipt names a real local minute (spec/agent/deviceActions/operations.md)", () => {
+  assert.isTrue(Option.isSome(decode(result("2026-12-14 09:30"))))
+  assert.isTrue(Option.isNone(decode(result("2026-02-30 09:30"))))
+  assert.isTrue(Option.isNone(decode(result("2026-12-14 25:99"))))
+})
