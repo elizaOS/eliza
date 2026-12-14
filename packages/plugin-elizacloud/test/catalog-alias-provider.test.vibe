@@ -1,0 +1,10 @@
+// spec/elizacloud/catalog.md, "A catalog alias expands only for a qualified provider prefix"
+import { assert, it } from "@effect/vitest"
+import { expandCatalogAliases } from "../src/catalog.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(expandCatalogAliases(["evil/gpt-4.1"]), ["evil/gpt-4.1"])
+    assert.ok(expandCatalogAliases(["openai/gpt-4.1"]).includes("gpt-4.1"))
+  })
+})
