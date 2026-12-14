@@ -4304,6 +4304,20 @@ ${route("flipRoute", "Post", at, "flip", "senderName(Owner)")}`, "A desk");
         [1, said.map((entry) => `${file}:${line(text, `pure val ${named}`)}${entry}`).sort(), false], refused.said);
     }
     const same = till([reading, reading.replace("readRoute", "otherReadRoute")]);
+    const rateKind = ruleSpec(`type Fare = Flexible | Fixed(int)
+type Rate = { fare: Fare, stops: List[str], zones: Set[int], fares: str -> int, note: { tag: str, value: str } }
+pure def wfAllUnique(rs: List[Rate]): bool =
+  rs.indices().forall(i => rs.indices().forall(j => i == j or rs.nth(i) != rs.nth(j)))`, "No repeated rate");
+    const rates = (declarations: string[]) => till([]).replace('import endpoint.* from "./kinds/endpoint"', [
+      'import rate as R from "./kinds/rate"', ...declarations,
+    ].join("\n"));
+    const fixed = 'pure val fare: R::Rate = { fare: R::Fixed(-3), stops: List("east", "east"), zones: Set(1, 2), fares: Map("west" -> -3), note: { tag: "Fixed", value: "local" } }';
+    const flexible = 'pure val flex: R::Rate = { fare: R::Flexible, stops: List(), zones: Set(), fares: Map(), note: { tag: "Flexible", value: "local" } }';
+    const alpha = rates([flexible, fixed]);
+    const checked = await generating({ "spec/kinds/rate.md": rateKind, "spec/alpha.md": alpha });
+    assert.equal(checked.status, 0, checked.said);
+    const duplicate = await generating({ "spec/kinds/rate.md": rateKind, "spec/alpha.md": alpha, "spec/beta.md": rates([fixed]) });
+    assert.deepEqual([duplicate.status, duplicate.said], [1, `spec/alpha.md:${line(alpha, "pure val fare")}: fare breaks wfAllUnique beside the project's other Rates, "No repeated rate" (spec/kinds/rate.md:${line(rateKind, "### No repeated rate")}): it does not hold`]);
     const refused = await generating({ "spec/till.md": same });
     assert.equal(refused.status, 1, refused.said);
     assert.deepEqual(refused.said.split("\n").sort(), ["readRoute", "otherReadRoute"].map((name) =>

@@ -127,11 +127,12 @@ async function evaluate(input: string, main: string, out: string) {
   quint.writeOutputToJson(out, typed.isRight() ? typed.value : typed.value.stage);
   if (typed.isLeft()) return 1;
   const names = typed.value.modules.find((m) => m.name === main)?.declarations.flatMap((d) => (d.kind === "def" && d.qualifier === "pureval" && d.name.startsWith("eval_") ? [d.name] : [])) ?? [];
-  const [{ Evaluator }, { newTraceRecorder }, { newRng }, { toItf }] = await Promise.all([
+  const [{ Evaluator }, { newTraceRecorder }, { newRng }, { toItf }, { expressionToString }] = await Promise.all([
     import("@informalsystems/quint/dist/src/runtime/impl/evaluator.js"),
     import("@informalsystems/quint/dist/src/runtime/trace.js"),
     import("@informalsystems/quint/dist/src/rng.js"),
     import("@informalsystems/quint/dist/src/itf.js"),
+    import("@informalsystems/quint/dist/src/ir/IRprinting.js"),
   ]);
   const rng = newRng(1n);
   const evaluator = new Evaluator(typed.value.resolver.table, newTraceRecorder(0, rng, 1), rng);
@@ -150,7 +151,15 @@ async function evaluate(input: string, main: string, out: string) {
     console.error(`error: ${trace.value}`);
     return 2;
   }
-  fs.writeFileSync(VALUES, quint.json.stringify(trace.value, quint.bigintCheckerReplacer));
+  const record = state.value;
+  if (record.kind !== "app" || record.opcode !== "Rec") throw new Error("Quint did not return the requested record");
+  const literals: Record<string, string> = {};
+  for (let i = 0; i < record.args.length; i += 2) {
+    const field = record.args[i];
+    if (field.kind !== "str") throw new Error("Quint returned an unnamed result");
+    literals[field.value] = expressionToString(record.args[i + 1]);
+  }
+  fs.writeFileSync(VALUES, quint.json.stringify({ ...trace.value, literals }, quint.bigintCheckerReplacer));
   return 0;
 }
 

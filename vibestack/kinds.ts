@@ -13,7 +13,7 @@ import { VALUES } from "./simulator.ts";
 import type { Input } from "./action.ts";
 
 /** An instance as Quint evaluated it. */
-interface Evaluated { spec: Spec; instance: Instance; kind: Kind; value: Json }
+interface Evaluated { spec: Spec; instance: Instance; kind: Kind; value: Json; literal: string }
 /** What a spec's instances come to: the module that was checked, the constants gen/<name>.ts gains, and each value. */
 export interface Held { spec: Spec; reflect: string; ts: string[]; evaluated: Evaluated[] }
 
@@ -43,7 +43,7 @@ function carryingIn(ir: Json): (tag: string) => boolean {
  * One run of Quint on `text`, a module beside `inputs`: the values of what it asks, or why there are none, with each
  * error at its spec's line and each value Quint could not compute named by what it asked (`named`).
  */
-async function evaluated(memory: Memory, file: string, main: string, text: string, inputs: Record<string, Input>, where: (source: string, line: number) => string, named: (asked: string) => string): Promise<{ values: Json; carrying: (tag: string) => boolean }> {
+async function evaluated(memory: Memory, file: string, main: string, text: string, inputs: Record<string, Input>, where: (source: string, line: number) => string, named: (asked: string) => string): Promise<{ values: Json; literals: Record<string, string>; carrying: (tag: string) => boolean }> {
   const ran = await act(memory, "simulator", ["evaluate", file, "--main", main, "--out", IR], { tempPrefix: "vibestack-kinds-" }, { ...inputs, [file]: { text, key: codeOf(text) } });
   const ir = ran.files[IR] ? JSON.parse(ran.files[IR]) : undefined;
   const errors: string[] = (ir?.errors ?? []).map((e: Json) => {
@@ -53,7 +53,8 @@ async function evaluated(memory: Memory, file: string, main: string, text: strin
   // The evaluator says which asked value it could not compute, one line each (simulator.ts, `evaluate`).
   const failed = [...ran.stderr.matchAll(/^error: (eval_\d+): (.*)$/gm)].map(([, asked, why]) => `${named(asked)}: ${why}`);
   if (errors.length || failed.length || !ran.files[VALUES]) throw new Error([...errors, ...failed].join("\n") || (ran.stderr + ran.out).trim() || "Quint could not evaluate the instances");
-  return { values: JSON.parse(ran.files[VALUES]).states[0], carrying: carryingIn(ir) };
+  const { states, literals } = JSON.parse(ran.files[VALUES]);
+  return { values: states[0], literals, carrying: carryingIn(ir) };
 }
 
 const strings = (v: Json): string[] => (typeof v === "string" ? [v] : v !== null && typeof v === "object" ? Object.values(v).flatMap(strings) : []);
@@ -71,19 +72,19 @@ export async function holding(memory: Memory, spec: Spec, specs: Spec[], model: 
   const { text, asked } = reflecting(spec, { sender: model.sender, steps: model.transitions.map((t) => t.name), admits: model.admits }, mine, withMachine);
   const inputs = [spec, ...mine.map((kind) => kind.spec), ...specs.filter((s) => withMachine && s.name === "machine")].reduce((into, s) => modules(s, specs, into), {} as Record<string, Input>);
   const lines = spec.held.split("\n").length;
-  const { values, carrying } = await evaluated(memory, reflectFile(spec.name), reflectModule(spec.name), text, inputs, (source, line) => {
+  const { values, literals, carrying } = await evaluated(memory, reflectFile(spec.name), reflectModule(spec.name), text, inputs, (source, line) => {
     const owner = source === reflectFile(spec.name) ? spec : specs.find((s) => `${s.name}.qnt` === source);
     return owner === spec && (line === 0 || line >= lines) ? `${spec.file}: in what gen asks of its instances:` : `${owner?.file ?? source}:${line + 1}`;
   }, (name) => {
     const { instance, kind, rule } = asked[Number(name.slice(askedAs(0).length - 1))];
     return `${spec.file}:${instance.line}: ${instance.name}${rule ? `, asked ${rule.name} (${kind.spec.file}:${rule.line}),` : ""} could not be evaluated`;
   });
-  const answers = asked.map((a, at) => ({ ...a, answer: plain(values[askedAs(at)], carrying) }));
+  const answers = asked.map((a, at) => ({ ...a, answer: plain(values[askedAs(at)], carrying), literal: literals[askedAs(at)] }));
   const found: string[] = [];
   const evaluatedAll: Evaluated[] = [];
   const ts: string[] = [];
   const typed = new Set([...model.exports.types, ...model.exports.values]);
-  for (const { instance, kind, answer } of answers.filter((a) => !a.rule)) {
+  for (const { instance, kind, answer, literal } of answers.filter((a) => !a.rule)) {
     const of = answers.filter((a) => a.instance === instance && a.rule);
     for (const { rule, answer: said } of of) if (rule!.role === "wf") for (const problem of problems(said)) found.push(broken({ spec, instance, kind }, rule!, problem));
     const derived = Object.fromEntries(of.filter((a) => a.rule!.role === "derived").map((a) => [derivedField(a.rule!.name), a.answer]));
@@ -99,7 +100,7 @@ export async function holding(memory: Memory, spec: Spec, specs: Spec[], model: 
     typed.add(instanceType(instance.name));
     const origin = spec.rules.find((r) => r.defs.includes(instance.name));
     ts.push(...instanceTs(instance.name, value, origin ? `/** ${heading(origin).replace(/\*\//g, "* /")} (${spec.file}) */\n` : ""));
-    evaluatedAll.push({ spec, instance, kind, value: answer });
+    evaluatedAll.push({ spec, instance, kind, value: answer, literal });
   }
   if (found.length) throw new Error(found.join("\n"));
   // Every instance of each type together, for a program that serves them all: a list it need not write, and cannot shorten.
@@ -121,18 +122,17 @@ export async function holdingAll(memory: Memory, specs: Spec[], held: Held[]): P
     .filter(({ of }) => of.length);
   const found = new Map<string, string[]>();
   if (!rules.length) return found;
-  const holders = [...new Set(rules.flatMap(({ of }) => of.map((e) => e.spec)))];
   const kindsUsed = [...new Set(rules.map(({ kind }) => kind))];
-  const inputs = [...holders, ...kindsUsed.map((kind) => kind.spec), ...holders.flatMap((spec) => spec.kinds.map((use) => specs.find((s) => s.name === use.module)!)),
-    ...specs.filter((s) => s.name === "machine" && s.file.startsWith("std/"))].reduce((into, s) => modules(s, specs, into), {} as Record<string, Input>);
-  for (const h of held) inputs[reflectFile(h.spec.name)] = { text: h.reflect, key: codeOf(h.reflect) };
+  const inputs = kindsUsed.reduce((into, kind) => modules(kind.spec, specs, into), {} as Record<string, Input>);
+  const instances = [...new Set(rules.flatMap(({ of }) => of))];
+  const names = new Map(instances.map((e, i) => [e, `item_${i}`]));
   /** Each rule asked of every declaration in `asks`, including instances with the same value. */
   const ask = async (asks: { kind: Kind; rule: KindRule; of: Evaluated[] }[]) => {
     const text = [
       `module ${ACROSS} {`,
-      ...holders.map((spec, at) => `import ${reflectModule(spec.name)} as I${at} from "./${reflectFile(spec.name).replace(/\.qnt$/, "")}"`),
       ...kindsUsed.map((kind, at) => `import ${kind.spec.name} as K${at} from "./${kind.spec.name}"`),
-      ...asks.map(({ kind, rule, of }, at) => `pure val ${askedAs(at)} = K${kindsUsed.indexOf(kind)}::${rule.name}(List(${of.map((e) => `I${holders.indexOf(e.spec)}::${e.instance.name}`).join(", ")}))`),
+      ...instances.map((e) => `pure val ${names.get(e)}: K${kindsUsed.indexOf(e.kind)}::${e.instance.type.split("::").pop()} = ${e.literal}`),
+      ...asks.map(({ kind, rule, of }, at) => `pure val ${askedAs(at)} = K${kindsUsed.indexOf(kind)}::${rule.name}(List(${of.map((e) => names.get(e)).join(", ")}))`),
       `}`,
       ``,
     ].join("\n");
