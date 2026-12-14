@@ -160,13 +160,17 @@ export effect function refreshWith(refreshToken: string, clientId: string, clien
   return reply
 }
 
+export function keptRefreshToken(replacement: string | undefined, held: string): string {
+  return replacement !== undefined && replacement.trim() !== "" ? replacement : held
+}
+
 export effect function refreshAccess(sealedTokens: string): Refreshed!(GoogleFailure | SealingFailed)!GoogleContext {
   const google = try googleProfile()
   const held = try openTokens(sealedTokens)
   const secret = try orDie((try Deployment).secret(google.clientSecretEnv))
   const reply = try refreshWith(held.refreshToken, google.clientId, secret)
   const now = try Clock.currentTimeMillis
-  const tokens: GoogleTokens = { refreshToken: reply.refresh_token ?? held.refreshToken, accessToken: reply.access_token, expiresAt: now + reply.expires_in * millisPerSecond }
+  const tokens: GoogleTokens = { refreshToken: keptRefreshToken(reply.refresh_token, held.refreshToken), accessToken: reply.access_token, expiresAt: now + reply.expires_in * millisPerSecond }
   return { tokens, sealed: try sealTokens(tokens), scopes: reply.scope?.split(/\s+/).filter((scope) => scope !== "") }
 }
 

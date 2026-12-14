@@ -1,0 +1,10 @@
+// spec/cloud/index.md, "Story: Sign in to the Cloud"
+import { assert, it } from "@effect/vitest"
+import { keptRefreshToken } from "../src/providers/google.vibe"
+
+it("the held Google refresh token is kept past an empty replacement (spec/cloud/index.md, 'Story: Sign in to the Cloud')", () => {
+    assert.strictEqual(keptRefreshToken(undefined, "held"), "held")
+    assert.strictEqual(keptRefreshToken("", "held"), "held")
+    assert.strictEqual(keptRefreshToken("  ", "held"), "held")
+    assert.strictEqual(keptRefreshToken("fresh", "held"), "fresh")
+})
