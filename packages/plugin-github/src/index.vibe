@@ -178,7 +178,13 @@ function omissions(missing: Omissions) {
 
 function missingCaseInsensitive(requested: readonly string[], observed: readonly string[]): string[] {
   const missingLower = new Set(githubMissingNames(requested.map(name => name.toLowerCase()), observed.map(name => name.toLowerCase())))
-  return requested.filter(name => missingLower.has(name.toLowerCase()))
+  const seen = new Set<string>()
+  return requested.filter(name => {
+    const folded = name.toLowerCase()
+    if (!missingLower.has(folded) || seen.has(folded)) return false
+    seen.add(folded)
+    return true
+  })
 }
 
 function tokenOf(runtime: IAgentRuntime, account: "user" | "agent") {
