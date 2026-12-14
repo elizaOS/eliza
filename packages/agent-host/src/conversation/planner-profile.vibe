@@ -11,6 +11,7 @@ import { availableNow, negotiatedPart, offeredForms, registeredFamilies } from "
 import { deviceTurnFor } from "../device-actions/proposal/turn.vibe"
 
 export const TOOL_SEARCH_NAME = "tool_search"
+export const maxSearchPayloadChars = 2_800
 export const RUN_ACTION_NAME = "run_action"
 export const GET_LIVE_CONTEXT_NAME = "get_live_context"
 
@@ -384,7 +385,7 @@ function toolSearchResult(
   ranked: readonly Record<string, unknown>[],
   fallback?: "lexical",
 ): ActionResult {
-  const limit = 2_800
+  const limit = maxSearchPayloadChars
   const results = [...ranked]
   let echo = withoutCodingTokens(query)
   const payload = () => ({
