@@ -31,6 +31,7 @@ export effect function reminderPresentationAuthority(): ReminderPresentationAuth
   const machine = try machineOver(() => Ref.get(held), (next) => Ref.set(held, next))
 
   effect function step(event: ReminderPresentationEvent): (ReminderAuthority | undefined)!! {
+    if (event.type === "issue" && event.identity.trim() === "") return undefined
     const next = machine.send(event) catch () => undefined
     return next
   }

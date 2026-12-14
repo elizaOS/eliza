@@ -5,9 +5,13 @@ describe("reminder presentation blank identity", () => {
   it.effect("issues no reminder presentation under a blank identity", effect () => {
     const authority = try reminderPresentationAuthority()
     const blank = try Effect.flip(authority.issue("   ", "Take vitamins", "Take vitamins now", "Reminder"))
+    const stepped = try authority.step({ type: "issue", identity: "   ", body: "Take vitamins", chatText: "Take vitamins now", title: "Reminder", bodyPresent: true, titlePresent: true, startsWithBody: true })
+    const trusted = try authority.isTrusted("   ")
     const issued = try authority.issue("rem-1", "Take vitamins", "Take vitamins now", "Reminder")
     try Effect.try(() => {
       assert.instanceOf(blank, ReminderPresentationInvalid)
+      assert.strictEqual(stepped, undefined)
+      assert.isFalse(trusted)
       assert.strictEqual(issued.identity, "rem-1")
     })
   })
