@@ -93,7 +93,8 @@ effect function hydrateRoom(runtime: IAgentRuntime, rooms: TopicRooms, roomId: U
   const room = foreign(() => runtime.getRoom(roomId)) catch effect ({ cause }) => {
     throw reportDatabaseFailure(runtime, "hydrate", roomId, cause)
   }
-  const persisted = coerceTopicList(room?.metadata?.[CHANNEL_TOPICS_METADATA_KEY])
+  if (!room) return
+  const persisted = coerceTopicList(room.metadata?.[CHANNEL_TOPICS_METADATA_KEY])
   if (persisted.length > 0) rooms.topicsByRoom.set(roomId, persisted)
   rooms.hydrated.add(roomId)
 }

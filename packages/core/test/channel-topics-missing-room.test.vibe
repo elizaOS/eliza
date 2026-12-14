@@ -1,0 +1,20 @@
+// spec/core/channelTopics.md, "Retirement rejects new work and joins admitted operations before clearing local state"
+import { assert, it } from "@effect/vitest"
+import { ChannelTopicsService } from "../src/services/channel-topics.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+it.effect("channel topics hydrate after a room appears (spec/core/channelTopics.md, \"Retirement rejects new work and joins admitted operations before clearing local state\")", effect () => {
+  const roomId = "00000000-0000-4000-8000-000000000001" as UUID
+  let room: unknown = null
+  const runtime = {
+    getRoom: async () => room,
+    updateRoom: async () => undefined,
+    reportError: () => undefined,
+  } as unknown as IAgentRuntime
+  const service = new ChannelTopicsService(runtime)
+  const before = try Effect.promise(() => service.ensureHydrated(roomId))
+  room = { id: roomId, metadata: { currentTopics: ["launch"] } }
+  const after = try Effect.promise(() => service.ensureHydrated(roomId))
+  assert.deepStrictEqual([before, after], [[], ["launch"]])
+})
