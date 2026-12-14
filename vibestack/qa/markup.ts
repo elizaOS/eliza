@@ -152,7 +152,7 @@ function jsxBindings(file: string, text: string, result: StoryMarkup) {
 export function readStoryMarkup(root: string, dirs: readonly string[]): StoryMarkup {
   const result: StoryMarkup = { bindings: [], errors: [] };
   const seen = new Set<string>();
-  for (const dir of new Set(["", ...dirs])) {
+  for (const dir of new Set(["", ...dirs.map((d) => d === "" ? d : d.replace(/\\+$/, "/").replace(/\/?$/, "/"))])) {
     const base = path.join(root, dir);
     if (!fs.existsSync(base)) continue;
     const files = packageFiles(base, (f) => /\.(?:html?|[cm]?[jt]sx|vibex)$/i.test(f) && !isTestFile(f)
