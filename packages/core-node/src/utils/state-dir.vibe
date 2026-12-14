@@ -27,7 +27,7 @@ module node {
 }
 import { homedir, isAbsolute, join, resolve } from node
 
-const WINDOWS_RESERVED_NAMESPACE = /^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9]|lpt[0-9])$/iu
+const WINDOWS_RESERVED_NAMESPACE = /^(?:con|prn|aux|nul|conin\$|conout\$|com(?:[0-9]|[¹²³])|lpt(?:[0-9]|[¹²³]))$/iu
 
 function isSafeNamespace(value: string): boolean {
   const stem = (value.split(".")[0] ?? "").replace(/ +$/, "")
