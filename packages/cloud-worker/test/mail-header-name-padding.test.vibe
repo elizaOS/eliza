@@ -7,4 +7,6 @@ it("a mail header is read past its padding (spec/cloud/services/google/mailRead.
   assert.strictEqual(headers.get("from"), "a@example.com")
   assert.strictEqual(headers.get("subject"), "hi")
   assert.isFalse(headers.has(""))
+  const duplicated = headerMap({ headers: [{ name: "From", value: "real@example.com" }, { name: " From ", value: "spoof@example.com" }] })
+  assert.strictEqual(duplicated.get("from"), "real@example.com")
 })
