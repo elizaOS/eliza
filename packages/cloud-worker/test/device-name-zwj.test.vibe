@@ -6,4 +6,6 @@ it("a ZWJ emoji device name is accepted, a bidi control is not", () => {
   assert.strictEqual(deviceName(family), family)
   assert.isNull(deviceName("Ada\u202e phone"))
   assert.strictEqual(deviceName("Ada phone"), "Ada phone")
+  assert.isNull(deviceName("\u200d"))
+  assert.isNull(deviceName("\u200c\u200d"))
 })
