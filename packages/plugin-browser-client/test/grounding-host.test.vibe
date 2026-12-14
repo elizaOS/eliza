@@ -1,0 +1,11 @@
+// spec/browser/requestGrounding.md, "Story: Open a destination stated in this message"
+import { assert, it } from "@effect/vitest"
+import { groundedHost } from "../src/grounding.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(groundedHost("example.com."), "example.com")
+    assert.strictEqual(groundedHost("www.example.com"), "example.com")
+    assert.strictEqual(groundedHost("WWW.Example.COM."), "example.com")
+  })
+})

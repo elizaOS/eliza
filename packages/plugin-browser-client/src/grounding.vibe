@@ -437,10 +437,14 @@ function authoredPath(url: URL): string {
   return url.pathname.replace(/\/$/, "") + url.search
 }
 
+export function groundedHost(hostname: string): string {
+  return hostname.toLowerCase().replace(/\.$/, "").replace(/^www\./, "")
+}
+
 function rankOf(url: URL, proposed: URL): number {
   if (url.href === proposed.href) return 1
   if (typedPath(url)) return authoredPath(url) === authoredPath(proposed) ? 2 : 0
-  return url.hostname === proposed.hostname ? 3 : 4
+  return groundedHost(url.hostname) === groundedHost(proposed.hostname) ? 3 : 4
 }
 
 interface Evidence {
@@ -449,10 +453,10 @@ interface Evidence {
 }
 
 function groundingEvidence(userText: string, proposed: URL, assistantName: string): Evidence {
-  const host = proposed.hostname.replace(/^www\./, "")
-  const typed = typedAddresses(userText, assistantName).filter(({ url }) => url.hostname.replace(/^www\./, "") === host)
+  const host = groundedHost(proposed.hostname)
+  const typed = typedAddresses(userText, assistantName).filter(({ url }) => groundedHost(url.hostname) === host)
   const splitAddresses = splitTldAddresses(userText)
-  const hostReferences = [...hostWords(userText, host), ...splitAddresses.filter(({ hostname }) => hostname.replace(/^www\./, "") === host)]
+  const hostReferences = [...hostWords(userText, host), ...splitAddresses.filter(({ hostname }) => groundedHost(hostname) === host)]
   const vetoed = typed.some(({ negated }) => negated) || hostReferences.some((word) => refused(userText, word, assistantName))
   const split = splitTldBrowserOpen(userText, assistantName, splitAddresses[0])
   const literal = typed.filter(({ piece }) => !piece)
@@ -473,12 +477,12 @@ function groundingEvidence(userText: string, proposed: URL, assistantName: strin
 }
 
 function namesHost(userText: string, proposed: URL, assistantName: string): boolean {
-  const host = proposed.hostname.replace(/^www\./, "")
+  const host = groundedHost(proposed.hostname)
   const spoken = spokenBrowserDestination(userText, assistantName)
-  return typedAddresses(userText, assistantName).some(({ url }) => url.hostname.replace(/^www\./, "") === host)
+  return typedAddresses(userText, assistantName).some(({ url }) => groundedHost(url.hostname) === host)
     || hostWords(userText, host).length > 0
-    || splitTldAddresses(userText).some(({ hostname }) => hostname.replace(/^www\./, "") === host)
-    || (spoken !== undefined && URL.parse(spoken)?.hostname.replace(/^www\./, "") === host)
+    || splitTldAddresses(userText).some(({ hostname }) => groundedHost(hostname) === host)
+    || (spoken !== undefined && groundedHost(URL.parse(spoken)?.hostname ?? "") === host)
 }
 
 function pageLinkOf(proposedUrl: string): string {
