@@ -215,7 +215,11 @@ export effect function proposeManagedSafariAction(action: SafariActionPayload, p
     targetDomain: access.domain,
     reason,
     approvedByOwner: false,
-  }))
+  })) catch effect (error) => {
+    gate.send({ type: "dismissAction", actionId }) catch () => undefined
+    gate.send({ type: "resetSlot" }) catch () => undefined
+    throw error
+  }
   return {
     ok: queued.ok,
     id: queued.id,
