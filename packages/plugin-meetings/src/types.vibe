@@ -82,11 +82,8 @@ export interface MeetingPipelineInstance extends MeetingTranscriptionPipeline {
 export function isMeetingInsufficientCreditsError(
   error: unknown,
 ): error is Error & { code: "insufficient_credits" } {
-  return (
-    error instanceof Error &&
-    "code" in error &&
-    (error as { code?: unknown }).code === "insufficient_credits"
-  )
+  const code = error instanceof Error && "code" in error ? (error as { code?: unknown }).code : undefined
+  return typeof code === "string" && code.trim().toLowerCase().replace(/[-\s]+/gu, "_") === "insufficient_credits"
 }
 
 export interface MeetingBillingSessionInput {
