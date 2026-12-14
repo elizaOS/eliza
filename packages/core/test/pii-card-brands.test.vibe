@@ -1,0 +1,13 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { detectPii } from "../src/index.vibe"
+
+it.effect("detectPii spans a Luhn-valid UnionPay, Maestro or Mir card number (spec/core/privacy.md)", effect () => {
+  const values = (text: string) => detectPii(text).filter((match) => match.kind === "credit-card").map((match) => match.value)
+  assert.deepStrictEqual(values("card 6222021234567890128 end"), ["6222021234567890128"])
+  assert.deepStrictEqual(values("card 6222 0212 3456 7890 128 end"), ["6222 0212 3456 7890 128"])
+  assert.deepStrictEqual(values("card 6759649826438453 end"), ["6759649826438453"])
+  assert.deepStrictEqual(values("card 2200000000000004 end"), ["2200000000000004"])
+  assert.deepStrictEqual(values("card 4111111111111111 end"), ["4111111111111111"])
+  assert.deepStrictEqual(values("card 6222021234567890129 end"), [])
+})
