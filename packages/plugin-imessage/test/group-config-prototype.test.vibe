@@ -1,0 +1,12 @@
+// spec/imessage/accounts.md, "A group config is read only under its own key"
+import { assert, it } from "@effect/vitest"
+import { resolveIMessageGroupConfig } from "../src/accounts.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const runtime = { character: { settings: { imessage: { accounts: {}, groups: { real: { requireMention: true } } } } } } as unknown as Parameters<typeof resolveIMessageGroupConfig>[0]
+    assert.strictEqual(resolveIMessageGroupConfig(runtime, "default", "toString"), undefined)
+    assert.strictEqual(resolveIMessageGroupConfig(runtime, "default", "constructor"), undefined)
+    assert.deepStrictEqual(resolveIMessageGroupConfig(runtime, "default", "real"), { requireMention: true })
+  })
+})
