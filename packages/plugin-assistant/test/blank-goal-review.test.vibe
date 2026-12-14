@@ -11,3 +11,9 @@ it("no goal is named or noted by blank-rendering text in a review", () => {
   assert.strictEqual(goalReviewTitle(" \u200bRun weekly\uFFFC "), "Run weekly")
   assert.strictEqual(goalReviewTitle("e\u0301"), "e\u0301")
 })
+
+it("private-use, unassigned and lone-surrogate text reads as unset", () => {
+  assert.strictEqual(goalReviewText("\uE000"), undefined)
+  assert.strictEqual(goalReviewText("\u0378"), undefined)
+  assert.strictEqual(goalReviewText("\uD800"), undefined)
+})
