@@ -430,6 +430,7 @@ it.live("Arm one alarm per dated reminder and change none that is being deleted 
     ["deleting", reminderRecord("deleting", { pendingDeletion: "token-1" })],
     ["posted", reminderRecord("posted", { status: "posted", postedAt: T0 })],
     ["todo", reminderRecord("todo", { undated: true, status: "todo", mode: "none", history: [] } as never)],
+    ["todo-deleting", reminderRecord("todo-deleting", { undated: true, status: "todo", mode: "none", history: [], pendingDeletion: "token-3" } as never)],
   ])
   const writes: string[] = []
   const reminders = remindersClient({ plugin: androidReminders(records, writes) })
@@ -442,11 +443,13 @@ it.live("Arm one alarm per dated reminder and change none that is being deleted 
   const todoSchedule = try refusal(() => reminders.schedule({ id: "todo", title: "Dated now", at: T0 + DAY }))
   const todoCancel = try promise(() => reminders.cancel(target("todo")))
   const absentCancel = try refusal(() => reminders.cancel(target("missing")))
+  const todoDeletingCancel = try refusal(() => reminders.cancel(target("todo-deleting")))
+  const todoDeletingStanding = reminderStanding(records.get("todo-deleting"))
   const standings = ["fresh", "deleting", "todo", "missing"].map((id) => reminderStanding(records.get(id)))
   const closed = reminderStanding(reminderRecord("done", { status: "completed", completedAt: T0 }))
 
   try Effect.try(() => assert.deepStrictEqual(
-    { created: created.status, rescheduled: rescheduled.status, deletingSchedule, deletingCancel, todoSchedule, todoCancel: todoCancel.status, absentCancel, standings, closed, writes },
+    { created: created.status, rescheduled: rescheduled.status, deletingSchedule, deletingCancel, todoSchedule, todoCancel: todoCancel.status, absentCancel, todoDeletingCancel, todoDeletingStanding, standings, closed, writes },
     {
       created: "scheduled",
       rescheduled: "scheduled",
@@ -455,10 +458,12 @@ it.live("Arm one alarm per dated reminder and change none that is being deleted 
       todoSchedule: "not allowed schedule todo",
       todoCancel: "cancelled",
       absentCancel: "not allowed cancel missing",
+      todoDeletingCancel: "not allowed cancel todo-deleting",
+      todoDeletingStanding: { kind: "Untimed", deletion: "DeletionPending" },
       standings: [
         { kind: "Stored", status: "StoredScheduled", deletion: "NotDeleting" },
         { kind: "Stored", status: "StoredScheduled", deletion: "DeletionPending" },
-        { kind: "Untimed" },
+        { kind: "Untimed", deletion: "NotDeleting" },
         { kind: "Absent" },
       ],
       closed: { kind: "Stored", status: "StoredClosed", deletion: "NotDeleting" },
