@@ -63,7 +63,7 @@ export function htmlBindings(file: string, text: string, result: StoryMarkup) {
   visit(doc);
 }
 
-function jsxBindings(file: string, text: string, result: StoryMarkup) {
+export function jsxBindings(file: string, text: string, result: StoryMarkup) {
   const ts = tsApi();
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false, ts.ScriptKind.TSX);
   const unwrap = (node: TS.Node | undefined) => {
@@ -105,7 +105,8 @@ function jsxBindings(file: string, text: string, result: StoryMarkup) {
     const attrs = new Map<string, TS.Node>();
     props(tag.attributes, attrs);
     const flag = attrs.get("hidden");
-    if (flag && (ts.isJsxAttribute(flag) || literal(flag))) return true;
+    const flagValue = literal(flag);
+    if (flag && (ts.isJsxAttribute(flag) || flagValue === true || typeof flagValue === "string")) return true;
     const type = literal(attrs.get("type"));
     if (name === "input" && typeof type === "string" && type.toLowerCase() === "hidden") return true;
     const style = new Map<string, TS.Node>();
