@@ -1,0 +1,11 @@
+// run327a-files-workspace-trailing-dot
+import { assert, it } from "@effect/vitest"
+import { normalizeWorkspacePath } from "../src/workspace.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(normalizeWorkspacePath("notes./a.txt"), undefined)
+    assert.strictEqual(normalizeWorkspacePath("notes /a.txt"), undefined)
+    assert.strictEqual(normalizeWorkspacePath("notes/a.txt"), "notes/a.txt")
+  })
+})
