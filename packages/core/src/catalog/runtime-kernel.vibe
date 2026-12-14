@@ -4,6 +4,7 @@ import { Foreign, thrown } from "../edge.vibe"
 import { type RegistryKind, registryEntrySchema } from "./schema.vibe"
 
 const PACKAGE_NAME_RE = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/
+const GIT_REPO_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\/(?![.][.]?$)[A-Za-z0-9._-]+$/
 
 export function isValidRegistryPackageName(value: unknown): value is string {
   return (
@@ -27,14 +28,14 @@ const registryKindSchema = z.union(registryEntrySchema.options.map((entry) => en
 export const runtimeRegistryEntrySchema = z
   .object({
     git: z.object({
-      repo: z.string().min(1),
+      repo: z.string().regex(GIT_REPO_RE),
       v0: versionTargetSchema,
       v1: versionTargetSchema,
       v2: versionTargetSchema,
     }),
     npm: z
       .object({
-        repo: z.string().min(1),
+        repo: z.string().refine(isValidRegistryPackageName),
         v0: nullableString,
         v1: nullableString,
         v2: nullableString,
