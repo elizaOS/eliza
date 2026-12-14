@@ -1366,6 +1366,12 @@ export interface CommandHistoryEntry {
   readonly stdoutPreview: string
 }
 
+export function limitShellHistory<T>(list: readonly T[], limit?: number): T[] {
+  if (limit === undefined) return list.slice()
+  if (!Number.isFinite(limit) || limit <= 0) return []
+  return list.slice(-Math.floor(limit))
+}
+
 export class ShellService extends Service {
   static override serviceType = SHELL_SERVICE
   override capabilityDescription = "Executes shell commands and records per-conversation redacted command history."
@@ -1395,9 +1401,7 @@ export class ShellService extends Service {
   }
 
   getHistory(conversationId: string, limit?: number): readonly CommandHistoryEntry[] {
-    const list = this.history?.get(conversationId) ?? []
-    if (limit !== undefined && limit > 0) return list.slice(-limit)
-    return list.slice()
+    return limitShellHistory(this.history?.get(conversationId) ?? [], limit)
   }
 
   clearHistory(conversationId: string): void {

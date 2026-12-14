@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { limitShellHistory } from "../src/services/services.vibe"
+
+describe("limitShellHistory", () => {
+  it("refuses a non-finite or non-positive history limit", () => {
+    const list = ["a", "b", "c"]
+    assert.deepStrictEqual(limitShellHistory(list), ["a", "b", "c"])
+    assert.deepStrictEqual(limitShellHistory(list, 2), ["b", "c"])
+    assert.deepStrictEqual(limitShellHistory(list, 2.9), ["b", "c"])
+    assert.deepStrictEqual(limitShellHistory(list, 0), [])
+    assert.deepStrictEqual(limitShellHistory(list, -1), [])
+    assert.deepStrictEqual(limitShellHistory(list, Number.NaN), [])
+    assert.deepStrictEqual(limitShellHistory(list, Number.POSITIVE_INFINITY), [])
+    assert.deepStrictEqual(limitShellHistory(list, Number.NEGATIVE_INFINITY), [])
+  })
+})
