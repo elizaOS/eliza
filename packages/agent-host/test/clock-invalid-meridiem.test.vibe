@@ -1,0 +1,13 @@
+// spec/agent/conversation/planning.md, "A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort"
+import { assert, it } from "@effect/vitest"
+import { ungroundedTimeReply, type TurnClock } from "../src/conversation/clock.vibe"
+
+const clock: TurnClock = { instant: Date.UTC(2026, 0, 1, 13, 0), zone: "UTC", reading: "Thursday, January 1, 2026 at 1:00 PM UTC", line: "" }
+
+it("a stated clock time that cannot exist is asked for again (spec/agent/conversation/planning.md)", () => {
+  assert.isDefined(ungroundedTimeReply("It's 13:00 PM.", "What time is it?", clock))
+  assert.isDefined(ungroundedTimeReply("It's 1:60 PM.", "What time is it?", clock))
+  assert.isDefined(ungroundedTimeReply("It's 1:00:99 PM.", "What time is it?", clock))
+  assert.isUndefined(ungroundedTimeReply("It's 1:00 PM.", "What time is it?", clock))
+  assert.isUndefined(ungroundedTimeReply("It's 13:00.", "What time is it?", clock))
+})
