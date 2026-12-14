@@ -522,6 +522,16 @@ effect function perform(
   const at = new Date(nowMs).toISOString()
   const request = typeof message.content.text === "string" ? message.content.text : ""
   const zone = ownerZone(runtime, message)
+  const schedule = requestedSchedule(message)
+  if (schedule !== undefined) {
+    if (op !== "list") return notApplied("WORKFLOW_LIST_REQUIRED", "Only list the requested schedule. Nothing was changed or run.")
+    const today = askedDay(undefined, nowMs, zone)
+    const date = schedule === "today" ? today : schedule === "tomorrow"
+      ? new Date(Date.parse(today + "T00:00:00Z") + 86_400_000).toISOString().slice(0, 10)
+      : schedule
+    if (askedDay(date, nowMs, zone) !== date) return notApplied("WORKFLOW_DATE_INVALID", "Ask for a valid schedule date.", "Which date do you mean?")
+    return try listWorkflows(runtime, service, op, { ...params, date }, zone, nowMs)
+  }
   const reading = { timeZone: zone }
   const ask = try asking(runtime, message, try ownerWords(message), nowMs)
   if (ask.answer === "declined" && ask.pending !== undefined && op !== "remove" && op !== "rename" && op !== "activate" && op !== "modify") {
@@ -841,20 +851,25 @@ export const workflowAction: Action = {
 
 showsApp(workflowAction, workflowsContext.id)
 
-function asksForWorkflowSchedule(request: string): boolean {
-  const words = request.trim().toLowerCase().replace(/\s+/gu, " ").replace(/[.!?]+$/, "")
+function requestedSchedule(message: Memory): string | undefined {
+  if (message.content.source !== "device" || message.content.task !== undefined) return undefined
+  const words = unwrapUserMessageText(message).trim().toLowerCase().replace(/\s+/gu, " ").replace(/[.!?]+$/, "")
     .replace(/^(?:(?:can|could|would) you )?(?:please )?/, "")
-  const scope = /^(?:which|what|show(?: me)?|list|check|do i have any|are there any|are any) (?:of )?(?:all )?(?:(?:my|our|the) )?(scheduled |today['’]s )?(?:workflows|automations)\b(.*)$/.exec(words)
-  if (scope === null) return false
-  if (scope[2] === "") return scope[1] !== undefined
-  return /^ (?:(?:are )?(?:scheduled|due|set)(?: to run)?|(?:will )?run|(?:are )?running)(?: (?:for |on )?(?:today|tonight|tomorrow|\d{4}-\d{2}-\d{2}))?$/.test(scope[2])
-    || /^ (?:for )?(?:today|tonight|tomorrow)$/.test(scope[2])
+  const scope = /^(?:which|what|show(?: me)?|list|check|do i have any|are there any|are any) (?:of )?(?:all )?(?:(?:my|our|the) )?(scheduled |today['’]s |tomorrow['’]s )?(?:workflows|automations)\b(.*)$/.exec(words)
+  if (scope === null) return undefined
+  const suffix = scope[2]
+  const day = / (?:for |on )?(today|tonight|tomorrow|\d{4}-\d{2}-\d{2})$/.exec(suffix)
+  const question = day === null ? suffix : suffix.slice(0, day.index)
+  if (question === "" && scope[1] === undefined && day === null) return undefined
+  if (question !== "" && !/^ (?:(?:are )?(?:scheduled|due|set)(?: to run)?|(?:will )?run|(?:are )?running)$/.test(question)) return undefined
+  if (day?.[1] === "tomorrow" || scope[1]?.startsWith("tomorrow")) return "tomorrow"
+  return day === null || day[1] === "tonight" ? "today" : day[1]
 }
 
 turnReadsFirst.set(workflowAction, (runtime, message) => {
-  if (!workflowInstances.has(runtime) || message.content.source !== "device" || message.content.task !== undefined ||
-    !asksForWorkflowSchedule(unwrapUserMessageText(message))) return []
+  if (!workflowInstances.has(runtime) || requestedSchedule(message) === undefined) return []
   return [{
+    requiresSuccess: true,
     reads: (params) => params.action === "list",
     note: "The owner asked for the current workflow schedule. Call WORKFLOW with action=list for the requested day (omit date for today). Use this turn's scheduled items and unread sources. Do not create, change or run anything.",
     notRead: "I couldn't verify your workflow schedule.",
