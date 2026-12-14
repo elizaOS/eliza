@@ -1,0 +1,24 @@
+// spec/calendar/availability.md, "Story: Read the reviewed local source with its actual calendar rules"; spec/calendar/availability.md, "Enforce source identity and local freshness before reading instances"
+import { assert, it } from "@effect/vitest"
+import { deviceCalendarId, deviceCalendarSources, deviceCalendarText } from "../src/availability/device-reader.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(deviceCalendarText("\u200b"), undefined)
+  assert.strictEqual(deviceCalendarText("\u0301"), undefined)
+  assert.strictEqual(deviceCalendarText("\uFFFF"), undefined)
+  assert.strictEqual(deviceCalendarText("\uD800"), undefined)
+  assert.strictEqual(deviceCalendarText("\uE000"), undefined)
+  assert.strictEqual(deviceCalendarText("\u0378"), undefined)
+  assert.strictEqual(deviceCalendarText("e\u0301"), "e\u0301")
+})
+
+it("no device calendar source is listed under a blank-rendering identity or name", () => {
+  const row = { id: "cal-1", sourceRevision: "rev-1", name: "Work", account: "owner@example.com", local: true, freeBusyOrAbove: true }
+  assert.deepStrictEqual(deviceCalendarSources([row]), [{ id: "cal-1", name: "Work", account: "owner@example.com", sourceRevision: "rev-1" }])
+  assert.deepStrictEqual(deviceCalendarSources([{ ...row, id: "\u200b" }]), [])
+  assert.deepStrictEqual(deviceCalendarSources([{ ...row, sourceRevision: "rev\u200b-1" }]), [])
+  assert.deepStrictEqual(deviceCalendarSources([{ ...row, name: "\u2800" }]), [])
+  assert.deepStrictEqual(deviceCalendarSources([{ ...row, account: "\u200b" }]),
+    [{ id: "cal-1", name: "Work", account: "Unnamed account", sourceRevision: "rev-1" }])
+  assert.strictEqual(deviceCalendarId("\u0301cal-1"), undefined)
+})

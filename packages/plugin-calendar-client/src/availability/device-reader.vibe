@@ -57,6 +57,55 @@ export interface AvailabilityReadRequest {
   readonly timeZone: string
 }
 
+
+const DEVICE_CALENDAR_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+const DEVICE_CALENDAR_BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, lone surrogates, private-use or
+// unassigned code points, noncharacters) name nothing here: a value made only
+// of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; blank edges are stripped and a
+// visible value is otherwise returned unmutated. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible.
+export function deviceCalendarText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(DEVICE_CALENDAR_BLANK_EDGE, "")
+  return cleaned.replace(DEVICE_CALENDAR_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. A combining mark at the start has no base
+// character, so a mark-prefixed id is refused too; marks after a base stay
+// accepted. Only a clean, visible id is returned, trimmed of whitespace.
+export function deviceCalendarId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (deviceCalendarText(trimmed) === undefined) return undefined
+  return trimmed.replace(DEVICE_CALENDAR_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
+// A device calendar is listed for selection only under a clean id and source
+// revision and a visible name: a blank-rendering id/revision could be
+// selected and read back as a different source than the one reviewed, and a
+// blank name/account presents a source naming nothing. A blank account is
+// labelled rather than hiding an otherwise readable calendar.
+export function deviceCalendarSources(rows: readonly DeviceCalendarRow[]): Array<{ id: string; name: string; account: string; sourceRevision: string }> {
+  return rows.flatMap((row) => {
+    if (!row.freeBusyOrAbove) return []
+    const id = deviceCalendarId(row.id)
+    const sourceRevision = deviceCalendarId(row.sourceRevision)
+    const name = deviceCalendarText(row.name)
+    if (id === undefined || sourceRevision === undefined || name === undefined) return []
+    return [{ id, name, account: deviceCalendarText(row.account) ?? "Unnamed account", sourceRevision }]
+  })
+}
+
 const day = 86_400_000
 const androidFree = 1
 const androidTentative = 2
@@ -96,7 +145,7 @@ export effect function deviceAvailabilitySources(port: DeviceCalendarPort, input
   const refusal = contextRefusal(port.context(), input.timeZone)
   if (refusal !== undefined) return { status: refusal }
   const rows = try port.calendars()
-  const calendars = rows.filter((row) => row.freeBusyOrAbove).map(({ id, name, account, sourceRevision }) => ({ id, name, account, sourceRevision }))
+  const calendars = deviceCalendarSources(rows)
   return { status: "ready", timeZone: input.timeZone, calendars }
 }
 
@@ -106,6 +155,7 @@ export effect function readDeviceAvailability(port: DeviceCalendarPort, request:
   const window = { begin: Date.parse(request.start), finish: Date.parse(request.end) }
   const civil = civilWindow(window, request.timeZone)
   if (civil === undefined || !(window.finish > window.begin)) return { status: "unavailable" }
+  if (request.calendars.some((calendar) => deviceCalendarId(calendar.id) === undefined || deviceCalendarId(calendar.revision) === undefined)) return { status: "changed" }
   const selected = new Set(request.calendars.map((calendar) => calendar.id))
 
   effect function admission() {
