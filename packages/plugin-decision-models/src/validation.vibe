@@ -92,6 +92,15 @@ export effect function validateOriginUrl(rawUrl: string, provider: string) {
     })
   }
   const host = parsed.hostname.toLowerCase()
+  if (host.includes("_")) {
+    throw new DecisionModelFailed({
+      provider,
+      stage: "origin",
+      status: 0,
+      detail: "Decision model base URL host must be a valid DNS name.",
+      retryable: false,
+    })
+  }
   const isLoopback = host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]"
   if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLoopback)) {
     throw new DecisionModelFailed({

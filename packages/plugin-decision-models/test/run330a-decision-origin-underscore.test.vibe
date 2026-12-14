@@ -1,0 +1,10 @@
+// run330a-decision-origin-underscore
+import { assert, it } from "@effect/vitest"
+import { validateOriginUrl } from "../src/validation.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(Effect.runSyncExit(validateOriginUrl("https://foo_bar.example.com", "test"))._tag, "Failure")
+    assert.strictEqual(Effect.runSyncExit(validateOriginUrl("https://example.com", "test"))._tag, "Success")
+  })
+})
