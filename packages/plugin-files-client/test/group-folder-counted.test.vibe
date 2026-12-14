@@ -1,0 +1,16 @@
+// spec/files/requests.md, "An empty or complete claim needs a full, known listing"
+import { assert, it } from "@effect/vitest"
+import { groupByFolder } from "../src/storage/model.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const entry = (path, modified) => ({ path, name: path, directory: false, mimeType: "text/plain", size: 1, modified })
+    const grouped = groupByFolder([], [
+      { folder: "Docs", count: 2, latest: entry("Docs/a", 10) },
+      { folder: "Docs", count: 3, latest: entry("Docs/b", 20) },
+    ])
+    assert.strictEqual(grouped.length, 1)
+    assert.strictEqual(grouped[0]?.count, 5)
+    assert.strictEqual(grouped[0]?.latest.path, "Docs/b")
+  })
+})

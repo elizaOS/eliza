@@ -93,17 +93,23 @@ export function inCategory(category: FilesCategory, entry: Pick<StorageEntry, "p
 
 export function groupByFolder(entries: readonly StorageEntry[], counted?: readonly CategoryFolder[]) {
   const groups = new Map<string, { count: number; latest: StorageEntry }>()
-  for (const group of counted ?? []) groups.set(group.folder, { count: group.count, latest: group.latest })
+  const modifiedOf = (entry: StorageEntry): number => Number.isFinite(entry.modified) ? entry.modified : Number.NEGATIVE_INFINITY
+  for (const group of counted ?? []) {
+    if (!Number.isSafeInteger(group.count) || group.count < 0) continue
+    const existing = groups.get(group.folder)
+    if (existing === undefined) groups.set(group.folder, { count: group.count, latest: group.latest })
+    else groups.set(group.folder, { count: existing.count + group.count, latest: modifiedOf(group.latest) > modifiedOf(existing.latest) ? group.latest : existing.latest })
+  }
   if (counted === undefined) {
     for (const entry of entries) {
       const key = parentOf(entry.path)
       const group = groups.get(key)
       if (group === undefined) groups.set(key, { count: 1, latest: entry })
-      else groups.set(key, { count: group.count + 1, latest: entry.modified > group.latest.modified ? entry : group.latest })
+      else groups.set(key, { count: group.count + 1, latest: modifiedOf(entry) > modifiedOf(group.latest) ? entry : group.latest })
     }
   }
   return [...groups].map(([folder, { count, latest }]) => ({ folder, name: folder === "" ? "Internal storage" : baseName(folder), count, latest }))
-    .sort((a, b) => b.latest.modified - a.latest.modified || a.folder.localeCompare(b.folder))
+    .sort((a, b) => modifiedOf(b.latest) - modifiedOf(a.latest) || a.folder.localeCompare(b.folder))
 }
 
 // eslint-disable-next-line no-control-regex -- File names reject path separators, C0 controls, and DEL.
