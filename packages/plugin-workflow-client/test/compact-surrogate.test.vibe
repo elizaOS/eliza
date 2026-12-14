@@ -1,0 +1,13 @@
+// spec/workflow/budget.md, "Step context compaction bounds every prompt input to the configured window"
+import { assert, it } from "@effect/vitest"
+import { compactStepOutput } from "../src/contract/optimization.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const head = compactStepOutput("a".repeat(59) + "\u{1F600}" + "b".repeat(300), 100)
+    assert.isTrue(head.text.isWellFormed())
+    const tail = compactStepOutput("a".repeat(300) + "\u{1F600}" + "b".repeat(10), 100)
+    assert.isTrue(tail.text.isWellFormed())
+    assert.isTrue(compactStepOutput("hello world", 500).text === "hello world")
+  })
+})
