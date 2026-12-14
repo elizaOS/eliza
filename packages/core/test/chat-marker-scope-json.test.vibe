@@ -1,0 +1,15 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, it } from "@effect/vitest"
+import { readDurableConversationChatMarker } from "../src/conversation-chat-marker.vibe"
+
+const marker = {
+  version: 1, scope: "room", clientMessageId: "m1", fingerprint: "a".repeat(64),
+}
+
+it("a marker reads only at the scope and outcome it names (spec/core/protocols.md)", () => {
+  assert.isNotNull(readDurableConversationChatMarker({ ...marker, outcomeJson: "{}" }))
+  assert.isNull(readDurableConversationChatMarker({ ...marker, scope: " room " }))
+  assert.isNull(readDurableConversationChatMarker({ ...marker, scope: "  " }))
+  assert.isNull(readDurableConversationChatMarker({ ...marker, outcomeJson: "not json{" }))
+  assert.isNull(readDurableConversationChatMarker({ ...marker, replyRecoveryJson: "" }))
+})
