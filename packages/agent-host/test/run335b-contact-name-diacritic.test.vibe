@@ -5,4 +5,7 @@ it("An unaccented spelling writes the accented contact name", () => {
   assert.strictEqual(writesContactName("call Jose please", "José"), true)
   assert.strictEqual(writesContactName("call Zoe please", "Zoë"), true)
   assert.strictEqual(writesContactName("call Joseph please", "José"), false)
+  assert.strictEqual(writesContactName("call Soren please", "Søren"), true)
+  assert.strictEqual(writesContactName("call Lukasz please", "Łukasz"), true)
+  assert.strictEqual(writesContactName("call Strasse please", "Straße"), true)
 })
