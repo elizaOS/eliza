@@ -1,0 +1,19 @@
+// spec/assistant/replies.md, "A claim that something was done needs a result that applied it to that record"
+import { assert, it } from "@effect/vitest"
+import { appliedReceipt, failedReceipt, unchangedReceipt } from "../src/replies.vibe"
+
+it("no assistant receipt is cited by a blank-rendering operation, record or key", () => {
+  const blank = { operation: "\uFFFF", kind: "\u200b", id: "goal\uFFFE-1", key: "\u2800", at: 7 }
+  const applied = appliedReceipt(blank)
+  assert.strictEqual(applied.operation, "unknown")
+  assert.deepStrictEqual(applied.resource, { kind: "unknown", id: "unknown" })
+  assert.strictEqual(applied.idempotency.key, null)
+  assert.strictEqual(applied.outcome === "applied" ? applied.commit.id : "", "unknown:unknown")
+  const failed = failedReceipt({ operation: " goal.create ", kind: "goal", id: " goal-1 ", key: " key-1 ", at: 7 }, "\u0301NOPE", "rejected")
+  assert.strictEqual(failed.operation, "goal.create")
+  assert.deepStrictEqual(failed.resource, { kind: "goal", id: "goal-1" })
+  assert.strictEqual(failed.idempotency.key, "key-1")
+  assert.strictEqual(failed.outcome === "failed" ? failed.failure.code : "", "unknown")
+  const unchanged = unchangedReceipt(blank, "\uFFFF")
+  assert.strictEqual(unchanged.outcome === "noop" ? unchanged.reason : "", "No change was recorded")
+})
