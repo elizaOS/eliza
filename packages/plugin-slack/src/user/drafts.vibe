@@ -15,7 +15,7 @@ import { freshDraftId } from node
 const slackMaxMessageChars = 40_000
 
 export function slackMessageTooLong(text: string): boolean {
-  return text.length > slackMaxMessageChars
+  return [...text].length > slackMaxMessageChars
 }
 
 export error SlackDraftRefused { code: string; message: string }
