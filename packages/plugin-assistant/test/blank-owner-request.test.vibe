@@ -1,0 +1,17 @@
+// spec/assistant/reminders.md, "A reminder is written at most once, and a refusal writes nothing"
+import { assert, it } from "@effect/vitest"
+import { requestOf, visibleText } from "../src/host.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("\uFFFF"), undefined)
+  assert.strictEqual(visibleText("\uFFFE"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it("no owner request is read under a blank-rendering message, room or text", () => {
+  assert.deepStrictEqual(requestOf({ id: "\uFFFF", roomId: "\u200b", content: { text: "\u2800" }, createdAt: 7 } as never), { messageId: "", text: "", roomId: undefined, askedAt: 7 })
+  assert.deepStrictEqual(requestOf({ id: "msg\uFFFE-1", roomId: "\u0301room-1", content: { text: " \u200bremind me\uFFFC " }, createdAt: 7 } as never), { messageId: "", text: "remind me", roomId: undefined, askedAt: 7 })
+  assert.deepStrictEqual(requestOf({ id: " msg-1 ", roomId: " room-1 ", content: { text: "remind me" }, createdAt: 7 } as never), { messageId: "msg-1", text: "remind me", roomId: "room-1", askedAt: 7 })
+})
