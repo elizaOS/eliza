@@ -1,0 +1,11 @@
+// run326a-inbox-mail-links-limit
+import { assert, it } from "@effect/vitest"
+import { extractMailLinks } from "../src/mailbox/links.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const out = extractMailLinks("https://a.example/ https://b.example/", 1.5)
+    assert.strictEqual(out.links.length, 1)
+    assert.strictEqual(out.omitted, 1)
+  })
+})

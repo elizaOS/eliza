@@ -58,6 +58,7 @@ function trimmed(raw: string): string {
 }
 
 export function extractMailLinks(text: string, maxLinks = 50): { readonly links: GmailLink[]; readonly omitted: number } {
+  maxLinks = Number.isFinite(maxLinks) ? Math.max(0, Math.floor(maxLinks)) : 50
   const links: GmailLink[] = []
   const seen = new Set<string>()
   let omitted = 0
