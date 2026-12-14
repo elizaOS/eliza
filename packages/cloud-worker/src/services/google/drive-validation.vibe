@@ -263,11 +263,11 @@ export effect function assertCorpora(raw: string | null, driveId: string | undef
 }
 
 function workspaceMimeOf(mime: string): WorkspaceMime {
-  return workspaceMimeMap[mime] ?? "MimeBinaryFile"
+  return Object.hasOwn(workspaceMimeMap, mime) ? workspaceMimeMap[mime]! : "MimeBinaryFile"
 }
 
 export effect function assertExportPair(sourceMime: string, targetMime: string, outputBytes = 0): void!Refused {
-  const target = exportMimeMap[targetMime]
+  const target = Object.hasOwn(exportMimeMap, targetMime) ? exportMimeMap[targetMime] : undefined
   if (target === undefined) throw refused("InvalidRequest")
   const outcome = exportOutcome(workspaceMimeOf(sourceMime), target, outputBytes)
   if (outcome.tag === "ExportRefused") throw new Refused({ refusal: outcome.refusal })
@@ -294,14 +294,14 @@ export effect function parseByteRange(rangeHeader: string | undefined, startPara
 
 export effect function previewLimitFor(rawKind: string | null): (number | undefined)!Refused {
   if (rawKind === null) return undefined
-  const kind = previewKindMap[rawKind]
+  const kind = Object.hasOwn(previewKindMap, rawKind) ? previewKindMap[rawKind] : undefined
   if (kind === undefined) throw refused("InvalidRequest")
   return previewCapBytes(kind)
 }
 
 export effect function assertPreviewBytes(rawKind: string | null, byteLength: number): void!Refused {
   if (rawKind === null) return
-  const kind = previewKindMap[rawKind]
+  const kind = Object.hasOwn(previewKindMap, rawKind) ? previewKindMap[rawKind] : undefined
   if (kind === undefined) throw refused("InvalidRequest")
   if (!previewFits(kind, byteLength)) throw refused("ContentTooLarge")
 }
@@ -414,8 +414,8 @@ export effect function assertPermissionAsk(input: {
   readonly externalRecipient?: boolean
   readonly ownerConfirmed?: boolean
 }): void!Refused {
-  const permType = permTypeMap[input.type]
-  const permRole = permRoleMap[input.role]
+  const permType = Object.hasOwn(permTypeMap, input.type) ? permTypeMap[input.type] : undefined
+  const permRole = Object.hasOwn(permRoleMap, input.role) ? permRoleMap[input.role] : undefined
   if (permType === undefined || permRole === undefined) throw refused("InvalidRequest")
   const email = input.emailAddress?.trim()
   const domain = input.domain?.trim()
