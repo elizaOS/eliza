@@ -62,11 +62,13 @@ export {
 
 export type GoalsPlugin = Plugin & { readonly routes: readonly GoalRoute[] }
 
-const ownerIdOf = (runtime: IAgentRuntime): string | undefined => validateUuid(resolveCanonicalOwnerId(runtime)) ?? undefined
+const canonicalUuid = (value: unknown): string | undefined => validateUuid(value)?.toLowerCase()
+
+const ownerIdOf = (runtime: IAgentRuntime): string | undefined => canonicalUuid(resolveCanonicalOwnerId(runtime))
 
 const isOwnerMessage = (runtime: IAgentRuntime, message: Memory): string | undefined => {
   const configured = ownerIdOf(runtime)
-  return configured === message.entityId ? configured : undefined
+  return configured !== undefined && configured === canonicalUuid(message.entityId) ? configured : undefined
 }
 
 function formatStatus(status: GoalViewRow["goalStatus"]): string {
