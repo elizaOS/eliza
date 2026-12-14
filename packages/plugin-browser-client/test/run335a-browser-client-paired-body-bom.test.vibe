@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parsePairedResultBody } from "../src/remote-control.vibe"
+
+describe("parsePairedResultBody BOM", () => {
+  it.effect("reads a paired result body past its byte-order mark", effect () => {
+    try Effect.try(() => {
+      assert.deepStrictEqual(parsePairedResultBody("\uFEFF{\"ok\":true}"), { ok: true, body: { ok: true } })
+      assert.deepStrictEqual(parsePairedResultBody("[1]"), { ok: false })
+    })
+  })
+})
