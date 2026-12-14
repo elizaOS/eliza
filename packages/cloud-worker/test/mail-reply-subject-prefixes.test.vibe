@@ -1,0 +1,12 @@
+// spec/cloud/services/google/mailOperations.md, "Story: Change or send from my mailbox once, as I reviewed it"
+import { assert, it } from "@effect/vitest"
+import { replySubject } from "../src/services/google/mail-compose.vibe"
+
+it("a reply keeps a subject that already carries a reply prefix (spec/cloud/services/google/mailOperations.md)", () => {
+  assert.deepStrictEqual(replySubject("Re: Plan"), ["Re: Plan"])
+  assert.deepStrictEqual(replySubject("Aw: Plan"), ["Aw: Plan"])
+  assert.deepStrictEqual(replySubject("Sv: Plan"), ["Sv: Plan"])
+  assert.deepStrictEqual(replySubject("Re[2]: Plan"), ["Re[2]: Plan"])
+  assert.deepStrictEqual(replySubject("Plan"), ["Re: Plan"])
+  assert.deepStrictEqual(replySubject("Fwd: Plan"), ["Re: Fwd: Plan"])
+})
