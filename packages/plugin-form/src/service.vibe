@@ -16,6 +16,7 @@ import {
 } from "../gen/form.effect.vibe"
 import {
   evaluateFormVisibility,
+  InvalidFormDefinition,
   resolveFormDefinition,
   type FormDefinitionInput,
   type ResolvedFormDefinition,
@@ -248,6 +249,14 @@ export class FormService extends Service {
 
   effect registerDefinitionEffect(input: FormDefinitionInput) {
     const resolved = try resolveFormDefinition(input)
+    const fingerprint = (definition: ResolvedFormDefinition) => JSON.stringify({
+      title: definition.title, description: definition.description, ttlMs: definition.ttlMs,
+      fields: definition.fields, order: definition.order, edges: definition.edges, ranks: definition.ranks,
+    })
+    const existing = this.definitions.get(resolved.formId)
+    if (existing !== undefined && fingerprint(existing) !== fingerprint(resolved)) {
+      throw new InvalidFormDefinition({ reason: `Form ${resolved.formId} is already registered with a different definition.` })
+    }
     this.definitions.set(resolved.formId, resolved)
     return resolved
   }

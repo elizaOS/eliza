@@ -1,0 +1,14 @@
+// spec/form/definition.md, "A form that sessions already use is not redefined under them"
+import { assert, it } from "@effect/vitest"
+import { FormService } from "../src/service.vibe"
+
+it.effect("regression", effect () => {
+  const service = new FormService()
+  const input = { formId: "intake", controls: [{ name: "name", required: true }] }
+  try service.registerDefinitionEffect(input)
+  try service.registerDefinitionEffect(input)
+  const changed = try exit(service.registerDefinitionEffect({
+    formId: "intake", ttlMs: 1000, controls: [{ name: "ssn", required: true }],
+  }))
+  try Effect.try(() => assert.ok(Exit.isFailure(changed)))
+})
