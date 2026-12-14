@@ -9,12 +9,19 @@ const EXT_BY_MIME: ReadonlyMap<string, string> = new Map([
   ["image/png", ".png"],
   ["image/webp", ".webp"],
   ["image/gif", ".gif"],
+  ["image/svg+xml", ".svg"],
+  ["image/bmp", ".bmp"],
+  ["image/tiff", ".tiff"],
+  ["image/x-icon", ".ico"],
   ["audio/ogg", ".ogg"],
   ["audio/mpeg", ".mp3"],
   ["audio/x-m4a", ".m4a"],
   ["audio/mp4", ".m4a"],
   ["video/mp4", ".mp4"],
   ["video/quicktime", ".mov"],
+  ["video/x-matroska", ".mkv"],
+  ["video/x-msvideo", ".avi"],
+  ["video/mpeg", ".mpg"],
   ["application/pdf", ".pdf"],
   ["application/json", ".json"],
   ["application/zip", ".zip"],
@@ -36,6 +43,8 @@ const EXT_BY_MIME: ReadonlyMap<string, string> = new Map([
 const MIME_BY_EXT: ReadonlyMap<string, string> = new Map([
   ...Array.from(EXT_BY_MIME.entries(), ([mime, ext]): [string, string] => [ext, mime]),
   [".jpeg", "image/jpeg"],
+  [".tif", "image/tiff"],
+  [".mpeg", "video/mpeg"],
 ])
 
 function normalizeHeaderMime(mime?: string | null): string | undefined {
