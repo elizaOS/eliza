@@ -4,6 +4,20 @@ import { connectivityReport, disconnectReply, internetPanel, offeredRows, type S
 import { nativeCall, nativeReply, rejectionCode, settled, type BridgeFailure } from "./bridge.vibe"
 import type { ConnectResult, ConnectivityResult, ListNetworksOptions, ListNetworksResult, WiFiNetwork, WiFiPlugin, WiFiSecurity } from "./definitions/wifi.ts"
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 module capacitor {
   import { registerPlugin } from "@capacitor/core"
   import type { WiFiPlugin } from "./definitions/wifi.ts"
@@ -56,13 +70,16 @@ schema Connectivity { online: boolean; validated: boolean; captivePortal: boolea
 schema Join { status: "connected" | "captivePortal" | "declined" | "unverified" | "notConnected" | "wrongPassword" | "savedNetwork" }
 
 function offers(found: readonly (WiFiNetwork & { security: WiFiSecurity })[], options: ListNetworksOptions | undefined): ListNetworksResult {
-  const byRow = new Map(found.map((network): [ScanRow, WiFiNetwork] => [{ network: network.ssid, strength: network.rssi, security: SECURITY[network.security] }, network]))
+  // A scan row whose ssid renders as nothing names no network to offer.
+  const named = found.filter((network) => visibleText(network.ssid) !== undefined)
+  const byRow = new Map(named.map((network): [ScanRow, WiFiNetwork] => [{ network: network.ssid, strength: network.rssi, security: SECURITY[network.security] }, network]))
   const strongest = offeredRows([...byRow.keys()], options?.joinable === true).flatMap((row) => byRow.get(row) ?? []).sort((a, b) => b.rssi - a.rssi)
   const limit = options?.limit
   return { networks: limit !== undefined && limit > 0 ? strongest.slice(0, limit) : strongest }
 }
 
 function reported(read: ConnectivityResult): ConnectivityResult {
+  if (read.ssid !== null && visibleText(read.ssid) === undefined) return { ...read, ssid: null }
   const report = connectivityReport({ answered: true, offersInternet: read.online, androidValidated: read.validated, androidCaptive: read.captivePortal, onWifi: read.ssid !== null, nameDisclosed: read.ssid !== null, activeName: read.ssid ?? "" })
   return report.tag === "ConnectivityKnown" ? { online: report.online, validated: report.validated, captivePortal: report.captivePortal, ssid: report.wifiName === "" ? null : report.wifiName } : read
 }
@@ -89,11 +106,18 @@ export function wifiClient(plugin: WiFiPlugin = wifiPlugin(), name = "ElizaWiFi"
     getCapabilities: () => settled(nativeReply(name, "getCapabilities", Capabilities, () => plugin.getCapabilities())),
     openInternetPanel: () => settled(panelHandoff(name, () => plugin.openInternetPanel())),
     getWifiState: () => settled(nativeReply(name, "getWifiState", Radio, () => plugin.getWifiState())),
-    getConnectedNetwork: () => settled(nativeReply(name, "getConnectedNetwork", Connected, () => plugin.getConnectedNetwork())),
+    getConnectedNetwork: async () => {
+      const connected = await settled(nativeReply(name, "getConnectedNetwork", Connected, () => plugin.getConnectedNetwork()))
+      return connected.network !== null && visibleText(connected.network.ssid) === undefined ? { network: null } : connected
+    },
     listAvailableNetworks: async (options) => offers((await settled(nativeReply(name, "listAvailableNetworks", Scan, () => plugin.listAvailableNetworks(options)))).networks, options),
-    connectToNetwork: (options) => settled(nativeReply(name, "connectToNetwork", Change, () => plugin.connectToNetwork(options))),
+    connectToNetwork: (options) => visibleText(options.ssid) === undefined
+      ? Promise.resolve({ success: false, message: "The network name renders as nothing" })
+      : settled(nativeReply(name, "connectToNetwork", Change, () => plugin.connectToNetwork(options))),
     disconnectFromNetwork: async () => disconnected(await settled(nativeReply(name, "disconnectFromNetwork", Change, () => plugin.disconnectFromNetwork()))),
     getConnectivity: async () => reported(await settled(nativeReply(name, "getConnectivity", Connectivity, () => plugin.getConnectivity()))),
-    addNetworkWithApproval: (options) => settled(nativeReply(name, "addNetworkWithApproval", Join, () => plugin.addNetworkWithApproval(options))),
+    addNetworkWithApproval: (options) => visibleText(options.ssid) === undefined
+      ? Promise.resolve({ status: "notConnected" as const })
+      : settled(nativeReply(name, "addNetworkWithApproval", Join, () => plugin.addNetworkWithApproval(options))),
   }
 }
