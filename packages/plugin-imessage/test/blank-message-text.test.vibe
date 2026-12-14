@@ -16,4 +16,17 @@ it("no iMessage is sent by blank-rendering text or target", async () => {
   assert.strictEqual(blankText.success, false)
   assert.strictEqual(blankTarget.success, false)
   assert.strictEqual(paddedBlankTarget.success, false)
+  const sent: string[] = []
+  let planned = -1
+  const tailCtx = {
+    transport: "native",
+    tracker: { dispatch: (_jobId: string, event: { plannedChunks?: number }) => { planned = event.plannedChunks ?? planned; return { accepted: true } } },
+    nativeExecutor: { sendText: async (_target: string, chunk: string) => { sent.push(chunk); return "effect-1" } },
+    runtime: {},
+  } as never
+  const tailed = await executeOutboundDelivery(tailCtx, "+15550001", "hi" + "\u200b".repeat(4500))
+  assert.strictEqual(tailed.success, true)
+  assert.strictEqual(planned, 1)
+  assert.strictEqual(sent.length, 1)
+  assert.ok(sent[0]!.startsWith("hi"))
 })

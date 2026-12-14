@@ -637,7 +637,7 @@ export async function executeOutboundDelivery(
     ...(options?.mediaUrl ? [options.mediaUrl] : []),
     ...(options?.mediaUrls ?? []),
   ].map((u) => u.trim()).filter(Boolean)
-  const chunks = visibleText(text) === undefined ? [] : splitMessageForIMessage(text)
+  const chunks = visibleText(text) === undefined ? [] : splitMessageForIMessage(text).filter((chunk) => visibleText(chunk) !== undefined)
   if (chunks.length === 0 && mediaUrls.length === 0) {
     return { success: false, error: "iMessage send requires non-empty text or attachment within size limits" }
   }
