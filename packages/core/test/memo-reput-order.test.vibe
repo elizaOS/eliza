@@ -1,0 +1,14 @@
+// spec/core/memo.md, "Entries retain insertion order and each put installs its own rejection observer"
+import { assert, it } from "@effect/vitest"
+import { SingleFlightMemo } from "../src/runtime/single-flight-memo.vibe"
+
+it("a re-put memo entry is the newest, not the next evicted (spec/core/memo.md)", () => {
+  const memo = new SingleFlightMemo<number>(60_000, 2)
+  memo.put("a", undefined, Promise.resolve(1))
+  memo.put("b", undefined, Promise.resolve(2))
+  memo.put("a", undefined, Promise.resolve(3))
+  memo.put("c", undefined, Promise.resolve(4))
+  assert.isNotNull(memo.peek("a"))
+  assert.isNull(memo.peek("b"))
+  assert.isNotNull(memo.peek("c"))
+})
