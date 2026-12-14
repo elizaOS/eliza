@@ -22,12 +22,15 @@ export function visibleText(value: string | undefined): string | undefined {
   return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
 }
 
-// An identifier is the value looked up, so blank-rendering characters
-// inside it are stripped, not just checked: "id\u200b1" names the same
-// identifier as "id1", and an all-blank id names none.
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. Only a clean, visible id is returned,
+// trimmed of surrounding whitespace.
 export function visibleId(value: string | undefined): string | undefined {
-  const cleaned = visibleText(value)?.replace(BLANK_RENDERING, "").trim()
-  return cleaned ? cleaned : undefined
+  const trimmed = visibleText(value)
+  if (trimmed === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
 }
 
 export error WalletClientRefused { status: number; code: "refused" | "unreachable" | "invalid_request"; reason: string }
@@ -72,7 +75,9 @@ function endpointUrl(baseUrl: string, path: string): string {
 }
 
 export function spendRoomPath(query: WalletSpendRoomQuery): string {
-  const params = [`family=${encodeURIComponent(query.family)}`]
+  const params: string[] = []
+  const family = visibleId(query.family)
+  if (family !== undefined) params.push(`family=${encodeURIComponent(family)}`)
   const asset = visibleId(query.asset)
   if (asset !== undefined) params.push(`asset=${encodeURIComponent(asset)}`)
   const service = visibleText(query.service)
@@ -116,11 +121,12 @@ export function createWalletClient(options: WalletClientOptions = {}): WalletCli
     switchTo: (on) => request("POST", walletPaths.switch, WalletStatus, { on }),
     holdings: (selected) => {
       const address = visibleId(selected?.address)
+      const family = visibleId(selected?.family)
       return request(
         "GET",
-        selected === undefined || address === undefined
+        selected === undefined || address === undefined || family === undefined
           ? walletPaths.holdings
-          : `${walletPaths.holdings}?family=${encodeURIComponent(selected.family)}&account=${encodeURIComponent(address)}`,
+          : `${walletPaths.holdings}?family=${encodeURIComponent(family)}&account=${encodeURIComponent(address)}`,
         WalletHoldings,
       )
     },
