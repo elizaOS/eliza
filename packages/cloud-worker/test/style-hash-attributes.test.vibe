@@ -1,0 +1,9 @@
+// spec/cloud/returnPages.md, "Story: Bring me back to the app when its link did not open"
+import { assert, it } from "@effect/vitest"
+import { styleHashes } from "../src/pages/forward-script.vibe"
+
+it("a style element is hashed however its tag is written (spec/cloud/returnPages.md)", () => {
+  const hashes = styleHashes('<style type="text/css">a{}</style><STYLE>b{}</STYLE><style>c{}</style >')
+  assert.strictEqual(hashes.length, 3)
+  assert.isTrue(hashes.every((hash) => hash.startsWith("'sha256-")))
+})
