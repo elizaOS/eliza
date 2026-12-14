@@ -1,0 +1,11 @@
+// spec/signal/index.md, "The loopback Signal bridge admits only authenticated local requests"
+import { assert, it } from "@effect/vitest"
+import { parseSignalLinkUri } from "../src/account/wire.ts"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(parseSignalLinkUri("SGNL://LINKDEVICE?UUID=abc&PUB_KEY=xyz"), { uuid: "abc", pubKey: "xyz" })
+    assert.deepStrictEqual(parseSignalLinkUri(" sgnl://linkdevice?uuid=abc&pub_key=xyz "), { uuid: "abc", pubKey: "xyz" })
+    assert.strictEqual(parseSignalLinkUri("sgnl://other?uuid=abc&pub_key=xyz"), undefined)
+  })
+})

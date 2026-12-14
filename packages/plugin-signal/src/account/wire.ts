@@ -585,16 +585,20 @@ export function decodeSignalContent(paddedBytes: Uint8Array): DecodedSignalConte
 
 export function parseSignalLinkUri(raw: string): ParsedLinkDeviceUri | undefined {
   const trimmed = raw.trim()
-  if (!trimmed.startsWith("sgnl://linkdevice?")) return undefined
   let parsed: URL
   try {
     parsed = new URL(trimmed)
   } catch {
     return undefined
   }
-  if (parsed.protocol !== "sgnl:" || parsed.hostname !== "linkdevice") return undefined
-  const uuid = parsed.searchParams.get("uuid")?.trim() ?? ""
-  const pubKey = parsed.searchParams.get("pub_key")?.trim() ?? ""
+  if (parsed.protocol.toLowerCase() !== "sgnl:" || parsed.hostname.toLowerCase() !== "linkdevice") return undefined
+  let uuid = ""
+  let pubKey = ""
+  for (const [name, value] of parsed.searchParams) {
+    const key = name.toLowerCase()
+    if (key === "uuid" && uuid === "") uuid = value.trim()
+    if (key === "pub_key" && pubKey === "") pubKey = value.trim()
+  }
   if (uuid === "" || pubKey === "" || uuid.length > 128 || pubKey.length > 256) return undefined
   return { uuid, pubKey }
 }
