@@ -1,0 +1,11 @@
+// spec/computeruse/scene.md, "Hamming distance terminates for a negative hash value"
+import { assert, it } from "@effect/vitest"
+import { hamming } from "../src/scene.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(hamming(-1n, 0n), 1)
+    assert.strictEqual(hamming(-8n, 0n), 1)
+    assert.strictEqual(hamming(5n, 3n), 2)
+  })
+})
