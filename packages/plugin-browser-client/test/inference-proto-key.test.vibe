@@ -1,0 +1,13 @@
+// spec/browser/inference.md, "Each call binds one route and credential from the current account, and redacts non-system text, before sending"
+import { assert, it } from "@effect/vitest"
+import { prepareInferenceContent } from "../src/inference.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const prepared = prepareInferenceContent("user", JSON.parse("{\"__proto__\":{\"note\":\"kept\"},\"plain\":1}"))
+    assert.isTrue(prepared.ok)
+    if (prepared.ok) {
+      assert.deepStrictEqual(JSON.parse(JSON.stringify(prepared.value)), JSON.parse("{\"__proto__\":{\"note\":\"kept\"},\"plain\":1}"))
+    }
+  })
+})

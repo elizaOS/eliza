@@ -82,7 +82,7 @@ function walkStructured(value: unknown, context: RedactionContext, seen: Set<obj
       seen.delete(value)
       return next
     }
-    recordOut[key] = next.value
+    Object.defineProperty(recordOut, key, { value: next.value, enumerable: true, writable: true, configurable: true })
   }
   seen.delete(value)
   return { ok: true, value: recordOut }
