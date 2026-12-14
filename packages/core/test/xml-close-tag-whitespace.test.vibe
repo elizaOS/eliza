@@ -1,0 +1,53 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseKeyValueXml } from "../src/utils.vibe"
+
+it("XML end tags may carry whitespace before > and still close their element (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<response><thought>hi</thought ><name>Alice</name></response>",
+    ),
+    { thought: "hi", name: "Alice" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><thought>hi</thought\t></response>"),
+    { thought: "hi" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><thought>hi</thought\n></response>"),
+    { thought: "hi" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><thought>hi</thought></response >"),
+    { thought: "hi" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<root><thought>a<thought>b</thought ></thought><name>Alice</name></root>",
+    ),
+    { thought: "a<thought>b</thought >", name: "Alice" },
+  )
+  // A longer name or junk after the name is not this tag's close.
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<response><thought>hi</thoughtx> bye</thought></response>",
+    ),
+    { thought: "hi</thoughtx> bye" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<response><thought>hi</thought x> bye</thought></response>",
+    ),
+    { thought: "hi</thought x> bye" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><name>&lt;/thought &gt;</name></response>"),
+    { name: "</thought >" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<response><thought>hi</thought><name>Alice</name></response>",
+    ),
+    { thought: "hi", name: "Alice" },
+  )
+})
