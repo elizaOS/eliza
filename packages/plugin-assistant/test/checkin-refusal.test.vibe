@@ -1,0 +1,12 @@
+// spec/assistant/checkin.md, "A summary is stored only after the model returns text for the reported day"
+import { assert, it } from "@effect/vitest"
+import { judgeSummary } from "../src/checkin.vibe"
+
+it.effect('a refusal with a curly apostrophe is not stored as the day summary (spec/assistant/checkin.md, "A summary is stored only after the model returns text for the reported day")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(judgeSummary("I can’t summarize your day.", "2026-12-14"), "GenerationRefused")
+    assert.strictEqual(judgeSummary("I won’t write that summary.", "2026-12-14"), "GenerationRefused")
+    assert.strictEqual(judgeSummary("I can't summarize your day.", "2026-12-14"), "GenerationRefused")
+    assert.strictEqual(judgeSummary("You shipped the release and took a long walk.", "2026-12-14"), "ValidSummary")
+  })
+})
