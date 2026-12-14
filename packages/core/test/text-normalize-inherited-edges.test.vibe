@@ -1,0 +1,12 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { toMultilineTextOrThrow } from "../src/utils/text-normalize.vibe"
+
+it("inherited enumerable keys do not spend the text-normalize edge budget (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  const proto: Record<string, string> = {}
+  for (let index = 0; index < 3000; index += 1) {
+    proto[`inherited${index}`] = "x"
+  }
+  const value = Object.assign(Object.create(proto), { own: "kept" })
+  assert.deepStrictEqual(toMultilineTextOrThrow(value), "own: kept")
+})
