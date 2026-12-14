@@ -1,0 +1,10 @@
+// run325a-anthropic-status-whole
+import { assert, it } from "@effect/vitest"
+import { classifyAnthropicErrorKind } from "../src/errors.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.notEqual(classifyAnthropicErrorKind({ status: 429.5 }), "ClientInvalidError")
+    assert.equal(classifyAnthropicErrorKind({ status: 429 }), "RateLimitError")
+  })
+})
