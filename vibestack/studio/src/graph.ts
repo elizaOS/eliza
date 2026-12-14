@@ -280,12 +280,18 @@ function parseEnumVariants(body: string): string[] | undefined {
   return parts.every((p) => /^[A-Z][A-Za-z0-9_]*$/.test(p)) ? parts : undefined;
 }
 
-function parseQuintValue(raw: string): unknown {
+export function parseQuintValue(raw: string): unknown {
   const text = raw.trim();
   if (text === "true") return true;
   if (text === "false") return false;
   if (/^-?\d+$/.test(text)) return Number(text);
-  if (text.startsWith('"') && text.endsWith('"')) return text.slice(1, -1);
+  if (text.startsWith('"') && text.endsWith('"')) {
+    try {
+      const decoded: unknown = JSON.parse(text);
+      if (typeof decoded === "string") return decoded;
+    } catch { /* keep the raw text below */ }
+    return text.slice(1, -1);
+  }
   if (/^[A-Z][A-Za-z0-9_]*$/.test(text)) return text;
   if (text.startsWith("List(") && text.endsWith(")")) {
     const inner = text.slice(5, -1).trim();
