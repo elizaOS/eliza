@@ -148,25 +148,27 @@ export effect function indexPhotoGraphAsset(access: PhotoAccess, assetId: string
 }
 
 export effect function armPhotoGraphRegion(regionId: string) {
-  if (visibleId(regionId) === undefined) {
+  const cleanId = visibleId(regionId)
+  if (cleanId === undefined) {
     throw new PhotoGraphRefused({ reason: "Provide a region id that renders." })
   }
   const index = try Machine
-  return index.send({ type: "armGeofence", regionId }) catch effect () => {
+  return index.send({ type: "armGeofence", regionId: cleanId }) catch effect () => {
     throw new PhotoGraphRefused({
-      reason: `Cannot arm geofence region "${regionId}".`,
+      reason: `Cannot arm geofence region "${cleanId}".`,
     })
   }
 }
 
 export effect function disarmPhotoGraphRegion(regionId: string) {
-  if (visibleId(regionId) === undefined) {
+  const cleanId = visibleId(regionId)
+  if (cleanId === undefined) {
     throw new PhotoGraphRefused({ reason: "Provide a region id that renders." })
   }
   const index = try Machine
-  return index.send({ type: "disarmGeofence", regionId }) catch effect () => {
+  return index.send({ type: "disarmGeofence", regionId: cleanId }) catch effect () => {
     throw new PhotoGraphRefused({
-      reason: `Cannot disarm geofence region "${regionId}".`,
+      reason: `Cannot disarm geofence region "${cleanId}".`,
     })
   }
 }
