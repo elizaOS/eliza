@@ -13206,15 +13206,20 @@
       "## Story: Keep substitutions reversible across repeated model calls": [
         "fd833c188cb0"
       ],
+      "Story: Keep substitutions reversible across repeated model calls / A surrogate never reveals the real value it replaces": [
+        "6213dd78e30f",
+        "5124c5400ccc",
+        "f18c156c91f0"
+      ],
       "Story: Keep substitutions reversible across repeated model calls / Learning real values precedes publishing collision-free mappings": [
         "e3b0c44298fc",
-        "5651b24a28b7",
-        "7aa266c225e8"
+        "5c71bf4fb1c0",
+        "91b78bcbd489"
       ],
       "Story: Keep substitutions reversible across repeated model calls / Replacement and restoration share the exact current mapping": [
         "b41016b2e18b",
         "a018f296b7b2",
-        "01b125d28c4f"
+        "5af027127012"
       ]
     },
     "spec/core/queryDrain.md": {
@@ -18109,7 +18114,7 @@
     },
     "spec/localInference/models.md": {
       "@document": [
-        "44153e82c238"
+        "9b5572489b66"
       ],
       "## Story: Run a model of my choice on my device": [
         "c71192ba96c6"

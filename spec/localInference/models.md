@@ -8,8 +8,8 @@ and one installed model is active, loaded into the inference engine. The
 agent host's model settings read this state; a client changes it only
 through these events.
 
-Each catalog model has a role: a chat model serves the text, embedding
-and speech slots, an embedding model only the embedding slot, a PII router
+Each catalog model has a role: a chat model serves every slot but the two
+PII slots, an embedding model only the embedding slot, a PII router
 model only the PII router slot, and a PII detector model only the PII
 detector slot. The model's manifest records
 whether its evaluations passed; a model whose evaluations failed is a
