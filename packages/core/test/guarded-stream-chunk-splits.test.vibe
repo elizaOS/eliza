@@ -20,11 +20,14 @@ const slackToken = [
 ].join("")
 
 const samples: Sample[] = [
+  { label: "Cerebras key", kind: "cerebras-key", text: `csk-${"a".repeat(38)}-` },
+  { label: "coding confirmation", kind: "coding-confirmation", text: `ct_confirm_${"b".repeat(20)}_cd-` },
   { label: "openai key", kind: "openai-key", text: "sk-proj-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfGhIjKlMnOpQrStUv" },
   { label: "anthropic key", kind: "anthropic-key", text: "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-aBcDeFgHiJkLmNoPqRsTuVwXyZ" },
   { label: "github token", kind: "github-token", text: githubToken },
   { label: "stripe key", kind: "stripe-key", text: "sk_test_AbCdEfGhIjKlMnOpQrStUvWxYz0123" },
   { label: "slack token", kind: "slack-token", text: slackToken },
+  { label: "provider api token", kind: "provider-api-token", text: "hf_AbCdEfGhIjKlMnOpQrStUvWxYz012345" },
   { label: "aws access key", kind: "aws-access-key", text: "AKIAIOSFODNN7EXAMPLE" },
   { label: "google api key", kind: "google-api-key", text: "AIzaSyAbCdEfGhIjKlMnOpQrStUvWxYz0123456" },
   { label: "google refresh token", kind: "google-oauth-refresh-token", text: "1//0gAbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefghijklmnopqrstuv" },
@@ -80,6 +83,7 @@ const samples: Sample[] = [
   { label: "phone", kind: "phone", text: "+1 (415) 555-0134" },
   { label: "mac address", kind: "mac-address", text: "01:23:45:67:89:ab" },
   { label: "ipv4", kind: "ipv4", text: "192.168.1.25" },
+  { label: "ipv6", kind: "ipv6", text: "2001:db8:85a3::8a2e:370:7334" },
 ]
 
 const FRAGMENT_LENGTH = 8

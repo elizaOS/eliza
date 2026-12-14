@@ -17,6 +17,7 @@
     };
   }
 
+  // spec/nativeSafariExtension/index.md, "Blocked domains are never permitted or captured"
   async function captureSnapshot(purpose, expectedURL = location.href) {
     if (location.href !== expectedURL) return null;
     const domain = location.hostname;
@@ -202,8 +203,12 @@
           <span id="status" style="font-size:11px;color:#9ca3af;">On-Device</span>
         </div>
         <div class="row">
-          <button class="btn primary" id="bsBtn">BS & Fee Check</button>
-          <button class="btn" id="saveBtn">Save Page</button>
+          <button class="btn primary" id="bsBtn"
+            data-story='spec/nativeSafariExtension/index.md, "Story: Capture allowed Safari pages while never reading blocked domains"'
+            data-quint="mayCaptureSafariPage">BS & Fee Check</button>
+          <button class="btn" id="saveBtn"
+            data-story='spec/nativeSafariExtension/index.md, "Story: Capture allowed Safari pages while never reading blocked domains"'
+            data-quint="mayCaptureSafariPage">Save Page</button>
         </div>
         <div class="out" id="out">Tap BS & Fee Check to scan this page against your local memory graph.</div>
       </div>

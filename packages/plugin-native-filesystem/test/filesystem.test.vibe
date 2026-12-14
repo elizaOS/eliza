@@ -128,6 +128,9 @@ it.effect('Escaped paths, link traversal, read-only roots, and ungranted storage
   const readOnlyWrite = try makeDeviceDirectory({ rootPath: "/Documents", parent: "/Documents", name: "sub", writable: false }, client)
   const readOnlyDelete = try deleteDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/notes.txt"], writable: false }, client)
   const readOnlyList = try listDeviceFiles({ rootPath: "/Documents", path: "/Documents", writable: false }, client)
+  const rootDelete = try deleteDeviceFiles({ rootPath: "/Documents", paths: ["/Documents"] }, client)
+  const rootMove = try moveDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/"], dest: "/Documents/reports" }, client)
+  const rootCopy = try moveDeviceFiles({ rootPath: "/Documents", paths: ["/Documents"], dest: "/Documents/reports", copy: true }, client)
 
   const deniedStorage = createFakeFilesBridge({ access: "denied", stateStatus: "denied" })
   const ungrantedRead = try readDeviceFile({ rootPath: "/Documents", path: "/Documents/notes.txt" }, deniedStorage.client)
@@ -139,6 +142,9 @@ it.effect('Escaped paths, link traversal, read-only roots, and ungranted storage
     readOnlyWrite: readOnlyWrite.outcome,
     readOnlyDelete: readOnlyDelete.outcome,
     readOnlyList: readOnlyList.outcome,
+    rootDelete: rootDelete.outcome,
+    rootMove: rootMove.outcome,
+    rootCopy: rootCopy.outcome,
     ungrantedRead: ungrantedRead.outcome,
     calls,
     deniedCalls: deniedStorage.calls,
@@ -149,6 +155,9 @@ it.effect('Escaped paths, link traversal, read-only roots, and ungranted storage
     readOnlyWrite: "FileDenied",
     readOnlyDelete: "FileDenied",
     readOnlyList: "FileApplied",
+    rootDelete: "FileDenied",
+    rootMove: "FileDenied",
+    rootCopy: "FileDenied",
     ungrantedRead: "FileDenied",
     calls: { list: 1, select: 0, createFolder: 0, transfer: 0, trash: 0 },
     deniedCalls: { list: 0, select: 0, createFolder: 0, transfer: 0, trash: 0 },

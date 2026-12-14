@@ -32,7 +32,6 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@elizaos/cloud": "workspace:*",
     "effect": "4.1.1",
     "vibelang-runtime": "0.0.13"
   },

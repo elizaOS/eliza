@@ -4,6 +4,7 @@ import { sha256Hex } from "../runtime/trajectory-provider-attribution.vibe"
 import { fromHex, toHex } from "../utils/buffer.vibe"
 import { findBasicEmailSpans } from "./basic-email.vibe"
 import { findAllMnemonicPhrases } from "./bip39-wordlist.vibe"
+import { CEREBRAS_KEY_PATTERN, CODING_CONFIRMATION_PATTERN } from "./log-redaction.vibe"
 import { findPhoneSpans, PHONE_PATTERN } from "./phone-spans.vibe"
 
 export interface PiiDetector {
@@ -86,6 +87,31 @@ export function ipv4Valid(value: string): boolean {
   const parts = value.split(".")
   if (parts.length !== 4) return false
   return parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255)
+}
+
+export function ipv6Valid(value: string): boolean {
+  if (!value.includes(":")) return false
+  const lower = value.toLowerCase()
+  if (
+    lower === "::"
+    || lower === "::1"
+    || lower === "0:0:0:0:0:0:0:0"
+    || lower === "0:0:0:0:0:0:0:1"
+  ) {
+    return false
+  }
+  if (/^[0-9a-f]{2}(?::[0-9a-f]{2}){5}$/.test(lower)) return false
+  const halves = lower.split("::")
+  if (halves.length > 2) return false
+  const left = halves[0] ? halves[0].split(":") : []
+  const right = halves.length === 2 && halves[1] ? halves[1].split(":") : []
+  const groups = [...left, ...right]
+  if (halves.length === 1) {
+    if (groups.length !== 8) return false
+  } else {
+    if (groups.length < 2 || groups.length > 7) return false
+  }
+  return groups.every((group) => /^[0-9a-f]{1,4}$/.test(group))
 }
 
 export function ibanValid(value: string): boolean {
@@ -230,8 +256,12 @@ function countChar(text: string, end: number, target: number): number {
 }
 
 function trimUrlCredentialSpan(raw: string): string {
-  const atIndex = raw.indexOf("@")
-  if (atIndex < 0) return ""
+  const schemeEnd = raw.indexOf("://")
+  const authorityStart = schemeEnd >= 0 ? schemeEnd + 3 : 0
+  const pathStart = raw.indexOf("/", authorityStart)
+  const authorityEnd = pathStart >= 0 ? pathStart : raw.length
+  const atIndex = raw.lastIndexOf("@", authorityEnd - 1)
+  if (atIndex < authorityStart) return ""
   let end = raw.length
   while (end > atIndex) {
     const ch = raw[end - 1]
@@ -254,6 +284,69 @@ function trimUrlCredentialSpan(raw: string): string {
     break
   }
   return end > atIndex + 1 ? raw.slice(0, end) : ""
+}
+
+const SSN_UNCUED_PATTERN = /\b\d{3}[ -]\d{2}[ -]\d{4}\b/g
+const SSN_CUED_PATTERN =
+  /\b(?:ssn|s\.s\.n\.|social\s+security(?:\s+(?:number|no\.?|#))?|itin|tax(?:payer)?\s*(?:id|identification)(?:\s+(?:number|no\.?|#))?)\s*(?:is\s+|[:=#-]\s*)(\d{3}[-. ]\d{2}[-. ]\d{4}|\d{9})\b/gi
+
+function findSsnSpans(text: string): Array<{ value: string; start: number; end: number }> {
+  const spans: Array<{ value: string; start: number; end: number }> = []
+  SSN_UNCUED_PATTERN.lastIndex = 0
+  for (const match of text.matchAll(SSN_UNCUED_PATTERN)) {
+    const value = match[0]
+    if (!ssnValid(value)) continue
+    const start = match.index
+    spans.push({ value, start, end: start + value.length })
+  }
+  SSN_CUED_PATTERN.lastIndex = 0
+  for (const match of text.matchAll(SSN_CUED_PATTERN)) {
+    const value = match[1]
+    if (!value) continue
+    const digits = value.replace(/\D/g, "")
+    if (digits.length !== 9 || digits === "000000000") continue
+    const start = match.index + match[0].lastIndexOf(value)
+    const end = start + value.length
+    if (!spans.some((s) => start < s.end && s.start < end)) {
+      spans.push({ value, start, end })
+    }
+  }
+  return spans
+}
+
+const IPV4_PATTERN = /(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])/g
+
+function findIpv4Spans(text: string): Array<{ value: string; start: number; end: number }> {
+  const spans: Array<{ value: string; start: number; end: number }> = []
+  IPV4_PATTERN.lastIndex = 0
+  for (const match of text.matchAll(IPV4_PATTERN)) {
+    const value = match[0]
+    if (!ipv4Valid(value)) continue
+    if (value === "0.0.0.0" || value.startsWith("127.")) continue
+    const start = match.index
+    const end = start + value.length
+    if (/^\/\d{1,2}\b/.test(text.slice(end, end + 4))) continue
+    spans.push({ value, start, end })
+  }
+  return spans
+}
+
+const IPV6_CANDIDATE_PATTERN =
+  /(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{1,4}:){2,7}[0-9A-Fa-f]{1,4}(?![0-9A-Fa-f:])|(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{1,4}:){1,6}:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,5}(?![0-9A-Fa-f:])/g
+
+function findIpv6Spans(text: string): Array<{ value: string; start: number; end: number }> {
+  if (!text.includes(":")) return []
+  const spans: Array<{ value: string; start: number; end: number }> = []
+  IPV6_CANDIDATE_PATTERN.lastIndex = 0
+  for (const match of text.matchAll(IPV6_CANDIDATE_PATTERN)) {
+    const value = match[0]
+    if (!ipv6Valid(value)) continue
+    const start = match.index
+    const end = start + value.length
+    if (/^\/\d{1,3}\b/.test(text.slice(end, end + 5))) continue
+    spans.push({ value, start, end })
+  }
+  return spans
 }
 
 function basicAuthValid(b64: string): boolean {
@@ -281,8 +374,9 @@ export const PII_DETECTORS: readonly PiiDetector[] = [
 
   {
     kind: "ssn",
-    pattern: /\b\d{3}[ -]\d{2}[ -]\d{4}\b/g,
+    pattern: SSN_UNCUED_PATTERN,
     validate: (match) => ssnValid(match),
+    findSpans: findSsnSpans,
   },
 
   {
@@ -316,7 +410,7 @@ export const PII_DETECTORS: readonly PiiDetector[] = [
 
   {
     kind: "url-credentials",
-    pattern: /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/?#\\@"'<>`]*:[^\s/?#\\@"'<>`]+@[^\s"'<>`]+/gi,
+    pattern: /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/?#\\@"'<>`]*:[^\s/?#\\"'<>`]+@[^\s"'<>`]+/gi,
     extract: (match) => trimUrlCredentialSpan(match[0]),
   },
 
@@ -371,9 +465,17 @@ export const PII_DETECTORS: readonly PiiDetector[] = [
     pattern: /\b(?:ghp|gho|ghu|ghs|ghr)_[0-9A-Za-z]{36}\b|\bgithub_pat_[0-9A-Za-z_]{22,}\b/g,
   },
 
+  { kind: "cerebras-key", pattern: CEREBRAS_KEY_PATTERN },
+  { kind: "coding-confirmation", pattern: CODING_CONFIRMATION_PATTERN },
   { kind: "openai-key", pattern: /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])/g },
 
   { kind: "slack-token", pattern: /\bxox[baprsoe]-[0-9A-Za-z-]{10,}(?![0-9A-Za-z_-])/g },
+
+  {
+    kind: "provider-api-token",
+    pattern:
+      /\b(?:hf_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{20,}|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{20,}|gsk_[A-Za-z0-9]{20,}|pplx-[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{20,}|ya29\.[0-9A-Za-z_-]{30,}|xapp-\d-[A-Za-z0-9-]+-[A-Za-z0-9]+|r8_[A-Za-z0-9]{20,})(?![A-Za-z0-9_-])/g,
+  },
 
   {
     kind: "private-key",
@@ -390,8 +492,16 @@ export const PII_DETECTORS: readonly PiiDetector[] = [
 
   {
     kind: "ipv4",
-    pattern: /\b(?:\d{1,3}\.){3}\d{1,3}\b/g,
+    pattern: IPV4_PATTERN,
     validate: (match) => ipv4Valid(match),
+    findSpans: findIpv4Spans,
+  },
+
+  {
+    kind: "ipv6",
+    pattern: IPV6_CANDIDATE_PATTERN,
+    validate: (match) => ipv6Valid(match),
+    findSpans: findIpv6Spans,
   },
 
   {

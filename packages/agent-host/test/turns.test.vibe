@@ -501,9 +501,13 @@ module node {
     const fromMemory = await turn("Summarize the messages I received today", said("All three came from the shuttle."), said("They were all about the shuttle."))
     const notAboutTexts = await turn("What's a good message for a birthday card?", said("Happy birthday, and many more!"))
     const sentByMe = await turn("Who did I send messages to yesterday?", said("You texted Shaw and Maya."), said("Shaw and Maya."))
+    const slackbot = await turn("Summarize the latest message from Slackbot in one sentence without quoting it", said("Slack is unavailable."))
+    const byId = await turn("Read the latest message from <@USLACKBOT>", said("No Slackbot conversation was found."))
     const owedRead = "no read of them ran in this turn"
     const told = (seen: { readonly notes: readonly string[] }) => seen.notes.some((note) => note.includes(owedRead))
     return {
+      slackbot: { reply: slackbot.reply, operations: slackbot.operations, calls: slackbot.calls, told: told(slackbot) },
+      byId: { reply: byId.reply, operations: byId.operations, calls: byId.calls, told: told(byId) },
       missed: { reply: missed.reply, operations: missed.operations, told: told(missed) },
       summarized: { reply: summarized.reply, operations: summarized.operations, calls: summarized.calls, told: told(summarized) },
       fromMemory: { reply: fromMemory.reply, operations: fromMemory.operations, calls: fromMemory.calls },
@@ -892,7 +896,7 @@ it.live(`Two brief changes in one response run one after the other and each repo
     changed: "Your briefs leave out goals and routines.",
     changes: { hidden: ["goals", "routines"], said: ["Your briefs leave out goals.", "Your briefs leave out goals and routines."], together: 1 },
     read: "Here is your brief.", readsTogether: 2,
-    mixed: "Briefed and hid reminders.", mixedTogether: 2, mixedHidden: ["goals", "routines", "reminders"], mixedCount: 3,
+    mixed: "Briefed and hid reminders.", mixedTogether: 1, mixedHidden: ["goals", "routines", "reminders"], mixedCount: 3,
   }))
 })
 
@@ -1395,7 +1399,7 @@ it.live(`A failure on one recipient or event stays reported beside a success on 
   const toolSeen = cloud.calls.flatMap(({ body }) => (body as { readonly messages?: ReadonlyArray<{ readonly role: string; readonly content?: unknown }> }).messages ?? [])
     .filter(({ role }) => role === "tool").map(({ content }) => String(content))
   const unshownNoted = toolSeen.some((content) => content.includes("Done for Bob.") && content.includes("The owner sees none of this tool text"))
-  const toldToLookElsewhere = (said: string) => toolSeen.filter((content) => content.includes(said)).map((content) => content.includes("This place could not be looked in"))
+  const toldToLookElsewhere = (said: string) => toolSeen.filter((content) => content.includes(said)).map((content) => content.includes("This place could not be looked in") && content.includes("Stay within the sources the person asked for"))
   const lookedElsewhere = [toldToLookElsewhere(unconnectedChats), toldToLookElsewhere(unrealTime), toldToLookElsewhere("Done for Bob.")].map((told) => told.length > 0 && told.every((one) => one === told[0]) ? told[0] : undefined)
   try Effect.sync(() => cloud.script(text('Sure, one sec. [send_text to="Sam"]'), toolCalls("", textTo("Sam")), text('Sure, one sec. [send_text to="Sam"]'), text("Sam has your text.")))
   const sentThenCue = try turn("Text Sam that I'm running late.")
@@ -2530,6 +2534,8 @@ const sentClaimRule = `${planning}, "A reply that says a text was sent or delive
 it.live(`A question about today's texts after an earlier read of unread ones is asked to read them again, a second answer from memory gives way to the sentence that they were not read, and a message about no texts is answered as written (${readsFirstRule})`, effect () => {
   const observed = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", "PROPOSE_DEVICE_ACTION"], persistMemory: true }, "texts read fresh", textsReadFresh)
   try Effect.try(() => assert.deepStrictEqual(observed, {
+    slackbot: { reply: "Slack is unavailable.", operations: [], calls: 1, told: false },
+    byId: { reply: "No Slackbot conversation was found.", operations: [], calls: 1, told: false },
     missed: { reply: "Checking your unread texts.", operations: [{ type: "messages_read_recent", window: "all", unreadOnly: true }], told: false },
     summarized: { reply: "Checking today's texts.", operations: [{ type: "messages_read_recent", window: "today" }], calls: 3, told: true },
     fromMemory: { reply: "I haven't read your texts for this yet. Ask me again and I'll check them.", operations: [], calls: 2 },

@@ -41,6 +41,7 @@ module node {
       'const tools = [',
       '  { name: "inspect_env", description: "Read requested environment variables", inputSchema: { type: "object", properties: { keys: { type: "array", items: { type: "string" } } }, required: ["keys"], additionalProperties: false } },',
       '  { name: "add_pair", description: "Add two integers", inputSchema: { type: "object", properties: { a: { type: "integer" }, b: { type: "integer" } }, required: ["a", "b"], additionalProperties: false } },',
+      '  { name: "structured_pair", description: "Add two integers, structured result only", inputSchema: { type: "object", properties: { a: { type: "integer" }, b: { type: "integer" } }, required: ["a", "b"], additionalProperties: false } },',
       ']',
       'const send = (payload) => process.stdout.write(JSON.stringify(payload) + "\\n")',
       'const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity })',
@@ -67,6 +68,10 @@ module node {
       '    }',
       '    if (msg.params?.name === "add_pair") {',
       '      send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: JSON.stringify({ sum: args.a + args.b, callCount }) }] } })',
+      '      return',
+      '    }',
+      '    if (msg.params?.name === "structured_pair") {',
+      '      send({ jsonrpc: "2.0", id: msg.id, result: { content: [], structuredContent: { sum: args.a + args.b } } })',
       '      return',
       '    }',
       '    send({ jsonrpc: "2.0", id: msg.id, result: { isError: true, content: [{ type: "text", text: "unknown tool" }] } })',
@@ -386,7 +391,7 @@ it.live('Stdio transport connects via allowlisted executable, strips dangerous e
       assert.ok(filtered.blocked.includes("NPM_CONFIG_REGISTRY"))
       assert.ok(filtered.blocked.includes("PATH"))
       assert.ok(filtered.blocked.includes("BAD_NULL"))
-      assert.deepStrictEqual(listed.tools.map((tool) => tool.name), ["inspect_env", "add_pair"])
+      assert.deepStrictEqual(listed.tools.map((tool) => tool.name), ["inspect_env", "add_pair", "structured_pair"])
       assert.deepStrictEqual(seenEnv, {
         MCP_SAFE_MODE: "readonly",
         NODE_OPTIONS: null,
@@ -517,7 +522,16 @@ it.live('An invocation repairs invalid arguments within the bounded attempts and
       return { refused: false, reason: "" }
     }) catch (error) => ({ refused: error instanceof McpRefused, reason: error instanceof McpRefused ? error.reason : "" })
 
+    const structuredActions = try mcpToolActions(mathServer)
+    const structuredAction = structuredActions.find((action) => action.name === "MCP_MATH_STRUCTURED_PAIR")
+    const structuredRuntime = try Effect.try(() => new AgentRuntime({ character: { name: "Eliza", bio: [] } }))
+    const structuredResult = structuredAction === undefined
+      ? undefined
+      : try tryPromise(() => structuredAction.handler(structuredRuntime, { entityId: stringToUuid("owner"), roomId: stringToUuid("room"), content: { text: "structured_pair" } }, undefined, { parameters: { a: 4, b: 5 } as ActionParameters }))
+
     try Effect.try(() => {
+      assert.strictEqual(structuredResult?.success, true)
+      assert.strictEqual(structuredResult?.text, JSON.stringify({ sum: 9 }))
       assert.deepStrictEqual(parsed, { sum: 9, callCount: 1 })
       assert.strictEqual(exhausted.refused, true)
       assert.strictEqual(exhausted.reason, "invalid tool arguments")

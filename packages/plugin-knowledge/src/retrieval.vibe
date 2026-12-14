@@ -94,18 +94,26 @@ export function chunkText(docId: string, text: string, options?: ChunkingOptions
 
 export function cosineSimilarity(a: readonly number[], b: readonly number[]): number {
   if (a.length === 0 || a.length !== b.length) return 0
+  let scaleA = 0
+  let scaleB = 0
+  for (let i = 0; i < a.length; i += 1) {
+    if (!Number.isFinite(a[i]) || !Number.isFinite(b[i])) return 0
+    scaleA = Math.max(scaleA, Math.abs(a[i]))
+    scaleB = Math.max(scaleB, Math.abs(b[i]))
+  }
+  if (scaleA === 0 || scaleB === 0) return 0
   let dot = 0
   let normA = 0
   let normB = 0
   for (let i = 0; i < a.length; i += 1) {
-    const av = a[i]
-    const bv = b[i]
+    const av = a[i] / scaleA
+    const bv = b[i] / scaleB
     dot += av * bv
     normA += av * av
     normB += bv * bv
   }
-  if (normA === 0 || normB === 0) return 0
-  return dot / (Math.sqrt(normA) * Math.sqrt(normB))
+  const cosine = dot / (Math.sqrt(normA) * Math.sqrt(normB))
+  return Number.isFinite(cosine) ? cosine : 0
 }
 
 export function scoreChunksBm25AndCosine(

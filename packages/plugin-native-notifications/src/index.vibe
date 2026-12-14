@@ -47,8 +47,8 @@ function defaultRowAccess(row: NoticeRow): NoticeRowAccess {
 function appAllowsPreview(status: MirrorStatus, row: NoticeRow, previewsEnabled: boolean): boolean {
   if (!previewsEnabled) return false
   if (row.source === "own") return true
-  const matched = status.apps.find((app) => app.label === row.appLabel)
-  return matched === undefined ? true : matched.available && matched.preview
+  const matched = status.apps.filter((app) => app.label === row.appLabel)
+  return matched.length > 0 && matched.every((app) => app.available && app.preview)
 }
 
 export function projectNoticePreview(row: NoticeRow, access: NoticeRowAccess, previewsEnabled: boolean): NoticeRow {

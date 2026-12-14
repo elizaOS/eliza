@@ -126,10 +126,32 @@ capabilities the enrolled device declared when it registered; the header's
 rules do not apply, so a device that declared both reminder record versions
 still meets a reminder need.
 
+An owner can review missing controls separately on an upgraded device.
+Those additions belong only to new private owner turns and never enter
+the declaration a workflow reads.
+
 ```quint
 pure def declaredNegotiation(names: List[str]): Negotiation = Negotiated({ capabilities: namedCapabilities(names) })
 pure def lawADeclaredCapabilityIsNegotiated(names: List[str], c: Capability): bool =
   negotiatedHas(declaredNegotiation(names), c) iff names.includes(capabilityName(c))
+```
+
+### Only confirmed missing controls offered now can be added while idle
+
+An upgrade can add system controls or Notes organization, once each,
+only when named on this request and missing from the owner's current
+declaration. The entire list must pass. The device still needs the usual
+operation review, admission and claim on a subsequent request.
+
+```quint
+pure def ownerControl(name: str): bool =
+  name == capabilityName(SystemControlsV1) or name == capabilityName(NotesOrganizeV1)
+pure def acceptsOwnerControls(held: List[str], added: List[str], offered: Negotiation, confirmed: bool, idle: bool): bool =
+  confirmed and idle and added.length() > 0 and added.length() <= 2 and distinctNames(added) and
+  added.every(name => ownerControl(name) and not(held.includes(name)) and
+    negotiatedHas(offered, if (name == capabilityName(SystemControlsV1)) SystemControlsV1 else NotesOrganizeV1))
+pure def lawAControlUpgradeNeedsConfirmationAndIdle(confirmed: bool, idle: bool): bool =
+  acceptsOwnerControls(List(), List(capabilityName(SystemControlsV1)), Negotiated({ capabilities: Set(SystemControlsV1) }), confirmed, idle) iff (confirmed and idle)
 ```
 
 ### An operation runs only on a request that negotiated what it needs

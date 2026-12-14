@@ -1,10 +1,10 @@
 // spec/inbox/managedRead.md, "Only a bounded read is dispatched; any other request fails without a call"; spec/inbox/managedRead.md, "A read returns mail only for the current owner while permission holds"; spec/inbox/grants.md, "An approved change is prepared only under the capability it needs, and otherwise offers the upgrade"; spec/inbox/managedRead.md, "The agent reads managed mail through the device's broker when the host names one, and otherwise through its cloud link"; spec/inbox/managedRead.md, "INBOX_READ reads my connected Gmail for me, bounded by a limit, and changes nothing"
 // spec/inbox/managedRead.md, "A day recap reads a bounded Gmail page per selected account and reports omissions"; spec/inbox/managedRead.md, "A read of today's mail covers only mail since midnight in the phone's time zone"
-import { defineAction, OWNER_EXCLUSIVE_DISCLOSURE_GATE, type ActionResult, type ContextDefinition, type Handled, type Memory, type Refused } from "@elizaos/core"
+import { defineAction, OWNER_EXCLUSIVE_DISCLOSURE_GATE, unwrapUserMessageText, type ActionResult, type ContextDefinition, type Handled, type Memory, type Refused } from "@elizaos/core"
 import { chooseManagedReadGrant, enabled, inboxRead, inRecapWindow, initial, machineOver, recapEvidenceLimit, recapPageComplete, recapSnippetLimit, recapSubjectLimit, recapWindowAdmitted, todayAdmitted, type Event, type ManagedInboxRead, type ManagedReadKind } from "../../gen/inbox__managedRead.effect.vibe"
 import { type ManagedGmailClient, classifyGmailFailure, type GmailFailureKind, type GmailSearchPage, type MailFailure, type GmailMessage } from "@elizaos/plugin-inbox-client"
 import type { MaybeText } from "../../gen/core__actionInput.effect.vibe"
-import { knownZone, readTurnContext } from "@elizaos/agent-host"
+import { knownZone, readTurnContext, turnNotes } from "@elizaos/agent-host"
 import { agentGmailClient, observeReadableGrants, type ReadableGmailAccount } from "./cloud.vibe"
 
 export const inboxReadActionName = "INBOX_READ"
@@ -22,6 +22,7 @@ export interface ManagedReadRequest {
   readonly startAt?: string
   readonly endAt?: string
   readonly todayIn?: string
+  readonly openingFrom?: string
 }
 
 interface RecapWindow {
@@ -43,6 +44,7 @@ interface RecapLetter {
 export type AttributedGmailMessage = GmailMessage & { readonly account?: string }
 
 export type ManagedReadAnswer =
+  | { readonly kind: "choose"; readonly sender: string }
   | { readonly kind: "mail"; readonly messages: readonly AttributedGmailMessage[]; readonly multiAccount?: boolean }
   | { readonly kind: "recap"; readonly messages: readonly RecapLetter[]; readonly complete: boolean }
   | { readonly kind: "refused"; readonly reason: "missing-limit" | "account-not-found" | "missed-only" | "day-window" | "not-connected" | "owner-changed"; readonly accounts?: readonly string[] }
@@ -159,6 +161,22 @@ function recapAnswer(pages: readonly { readonly account: string; readonly page: 
   return { kind: "recap", messages, complete: recapPageComplete(hasNextPage, omitted) }
 }
 
+function senderToOpen(message: Memory): string | undefined {
+  if (message.content.source !== "device" || message.content.task !== undefined || message.content.attachments?.length) return undefined
+  const words = unwrapUserMessageText(message).replace(/\s+/gu, " ").replace(/[.!?]+$/u, "").replace(/,? please$/iu, "")
+  const sender = /^(?:(?:can|could|would) you )?(?:please )?(?:open|pull up|show(?: me)?) (?:(?:the|my|an?) )?(?:e-?mail(?: message)?|mail) from (.+)$/iu.exec(words)?.[1]
+  if (!sender || !/^[\p{L}\p{N}][\p{L}\p{M}\p{N} .@_+'’-]{0,95}$/u.test(sender)) return undefined
+  return !/\b(?:and|then|about|regarding|with|today|yesterday|on|last)\b/iu.test(sender) ? sender : undefined
+}
+
+function senderMatches(message: GmailMessage, sender: string): boolean {
+  if (sender.includes("@")) return message.fromEmail === sender.toLowerCase()
+  const words = (value: string) => " " + value.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim() + " "
+  const name = words(sender)
+  const display = (message.from.split("<")[0] ?? "").split("@")[0] ?? ""
+  return words(display).includes(name) || words(message.fromEmail?.split("@")[0] ?? "").includes(name)
+}
+
 export effect function managedInboxRead(client: ManagedGmailClient, request: ManagedReadRequest): ManagedReadAnswer!! {
   const failed = (error: MailFailure): ManagedReadAnswer => ({ kind: "failed", failure: classifyGmailFailure(error, "read", true) })
 
@@ -230,6 +248,20 @@ export effect function managedInboxRead(client: ManagedGmailClient, request: Man
   if (window !== undefined) {
     return recapAnswer(searched.map(({ grant, page }) => ({ account: grant.label, page })), window, request.limit ?? 50, multiAccount)
   }
+  const sender = request.openingFrom
+  if (sender !== undefined && today === undefined) {
+    const from = /^(?:in:inbox\s+)?from:(?:"([^"]+)"|(\S+))(?:\s+in:inbox)?$/iu.exec(asked)
+    if ((from?.[1] ?? from?.[2])?.toLowerCase() === sender.toLowerCase()) {
+      const matches = new Set<string>()
+      for (const { grant, page } of searched) {
+        for (const message of page.messages) {
+          if (!senderMatches(message, sender)) continue
+          matches.add(JSON.stringify([grant.connectionId, message.id]))
+          if (matches.size > 1) return { kind: "choose", sender }
+        }
+      }
+    }
+  }
   const merged: AttributedGmailMessage[] = searched.flatMap(({ grant, page }) =>
     page.messages.filter((message) => today === undefined || inRecapWindow(Date.parse(message.receivedAt), today.first, today.until))
       .map((message) => (multiAccount && grant.label !== "" ? { ...message, account: grant.label } : message)))
@@ -292,6 +324,10 @@ function resultOf(answer: ManagedReadAnswer): Read {
       data: { scope: "headers-and-snippets", complete: answer.complete, messages: answer.messages },
       filed: [],
     }
+    case "choose": {
+      const text = `I found more than one email from ${answer.sender}. Which one should I open? You can give me the subject or date.`
+      return { text, ...toldOwner(text), turnComplete: true, filed: [] }
+    }
     case "mail": {
       const showAccount = answer.multiAccount === true
       return {
@@ -334,7 +370,9 @@ export const inboxReadAction = defineAction(inboxRead, {
       const account = givenText(asked.account)
       const startAt = givenText(asked.startAt)
       const endAt = givenText(asked.endAt)
+      const openingFrom = senderToOpen(message)
       return resultOf(await runPromise(managedInboxRead(client, {
+        ...(openingFrom === undefined ? {} : { openingFrom }),
         ...(givenText(asked.window) === "today" ? { todayIn: turnZone(message) } : {}),
         limit: asked.limit, missedOnly: asked.missedOnly.tag === "SomeFlag" && asked.missedOnly.given,
         ...(query === undefined ? {} : { query }),
@@ -345,3 +383,6 @@ export const inboxReadAction = defineAction(inboxRead, {
     },
   },
 })
+
+turnNotes.set(inboxReadAction, (_runtime, message) => senderToOpen(message) === undefined ? undefined
+  : "To open a single email by sender, call INBOX_READ alone first with limit 25 and a Gmail from: search for the sender exactly as given. Quote a multi-word name. If several match, ask which to open. VIEWS only shows the Inbox list. Do not mark or answer mail.")

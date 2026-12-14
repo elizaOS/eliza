@@ -85,6 +85,14 @@ describe("Deterministic chunking and BM25 + cosine retrieval (spec/knowledge/ind
       assert.strictEqual(lexicalOnly[0].chunk.docId, "a")
       assert.strictEqual(lexicalOnly[0].cosineScore, 0)
     })
+    const nonFinite = scoreChunksBm25AndCosine("memory ownership", hybridChunks, { queryEmbedding: [Number.POSITIVE_INFINITY, 0, 0] })
+    try Effect.try(() => {
+      assert.strictEqual(cosineSimilarity([Number.POSITIVE_INFINITY], [1]), 0)
+      assert.strictEqual(cosineSimilarity([Number.NaN], [1]), 0)
+      assert.strictEqual(nonFinite.length, 1)
+      assert.strictEqual(nonFinite[0].chunk.docId, "a")
+      assert.strictEqual(nonFinite[0].cosineScore, 0)
+    })
     const russianChunks = chunkText("doc-russian", "Распределённый консенсус координирует состояние.")
     try Effect.try(() => {
       assert.strictEqual(scoreChunksBm25AndCosine("консенсус", russianChunks).length, 1)

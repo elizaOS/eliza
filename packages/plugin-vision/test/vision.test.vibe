@@ -258,6 +258,28 @@ describe('Name and track an observed subject with current evidence (spec/vision/
     }
   })
 
+  it('refuses a tracked scene when vision is turned off while subjects are being detected (spec/vision/index.md, "Story: Control which of my visual sources the assistant can use")', async () => {
+    const runtime = new AgentRuntime({
+      enableAutonomy: false,
+      logLevel: "fatal",
+      settings: { VISION_MODE: "camera", VISION_CAMERA_INPUT: "0" },
+    })
+    const service = await VisionService.start(runtime, {
+      captureProvider: async () => ({ dataUrl: SAMPLE_DATA_URL, width: 640, height: 480, controlTable: "" }),
+      subjectDetector: async ({ frameRef, revision }) => {
+        runtime.setSetting("VISION_MODE", "off")
+        return [{ subjectId: "person-1", frameRef, revision, visible: true }]
+      },
+    })
+    try {
+      const refused = await service.trackScene("CameraSource", { includeImage: true }).catch((err: unknown) => err)
+      assert.ok(refused instanceof VisionRefused)
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+
   it('resolves macOS, Linux, and Windows screen and camera capture commands including DirectShow dshow (spec/vision/index.md, "VISION captures a still, reads the screen or describes a scene")', async () => {
     const macScreen = resolveCaptureCommand("darwin", "ScreenSource", "0", "/tmp/a.png")
     assert.strictEqual(macScreen.bin, "/usr/sbin/screencapture")

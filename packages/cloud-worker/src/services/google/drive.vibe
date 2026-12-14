@@ -5,6 +5,7 @@ import {
   resumableChunkMax,
   resumableChunkQuantum,
   sheetPayloadMaxBytes,
+  sheetRangesAllowed,
   slideThumbTtlMs,
   workspaceExportMaxBytes
 } from "../../../gen/cloud__services__google__drive.effect.vibe"
@@ -426,7 +427,10 @@ effect function exportRoute(context: RouteContext) {
   const sourceMime = typeof meta.mimeType === "string" ? meta.mimeType : ""
   try assertExportPair(sourceMime, targetMime, 0)
   const params = new URLSearchParams({ mimeType: targetMime })
-  const exported = try driveBinary(grant.accessToken, `/drive/v3/files/${fileId}/export?${params}`, { maxBytes: workspaceExportMaxBytes })
+  const exported = driveBinary(grant.accessToken, `/drive/v3/files/${fileId}/export?${params}`, { maxBytes: workspaceExportMaxBytes }) catch effect (failure) => {
+    if (failure.refusal.code === "ContentTooLarge") try assertExportPair(sourceMime, targetMime, workspaceExportMaxBytes + 1)
+    throw failure
+  }
   try assertExportPair(sourceMime, targetMime, exported.bytes.byteLength)
   try requireActiveDriveGrant(grant, "google.drive.read")
   const digest = bytesDigest(exported.bytes)
@@ -955,8 +959,7 @@ effect function getSheetRoute(context: RouteContext) {
   const fileId = try assertDriveId(context.params.fileId)
   const includeGridData = (try queryBool(context.query, "includeGridData")) ?? false
   const ranges = context.query.getAll("ranges").map((part) => part.trim()).filter((part) => part !== "")
-  if (includeGridData && ranges.length === 0) throw refused("InvalidRequest")
-  if (ranges.length > 20) throw refused("InvalidRequest")
+  if (!sheetRangesAllowed(includeGridData, ranges.length)) throw refused("InvalidRequest")
   for (const range of ranges) try assertBoundedA1Range(range, 0)
   const { grant } = try resolveGrant(context, "google.drive.read")
   const params = new URLSearchParams({ includeGridData: String(includeGridData) })
@@ -981,8 +984,8 @@ effect function getSheetValuesRoute(context: RouteContext) {
   if (majorDimension !== undefined && majorDimension !== "ROWS" && majorDimension !== "COLUMNS") {
     throw refused("InvalidRequest")
   }
-  if (singleRange === undefined && multiRanges.length === 0) throw refused("InvalidRequest")
-  if (multiRanges.length > 20) throw refused("InvalidRequest")
+  if (singleRange !== undefined && multiRanges.length > 0) throw refused("InvalidRequest")
+  if (!sheetRangesAllowed(true, singleRange === undefined ? multiRanges.length : 1)) throw refused("InvalidRequest")
   const { grant } = try resolveGrant(context, "google.drive.read")
   if (multiRanges.length > 0) {
     for (const range of multiRanges) try assertBoundedA1Range(range, 0)

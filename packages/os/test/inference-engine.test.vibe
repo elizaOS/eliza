@@ -21,9 +21,13 @@ module host {
       let pending = Buffer.alloc(0)
       socket.on("data", (chunk: Buffer) => {
         pending = Buffer.concat([pending, chunk])
-        if (pending.length < 4 || pending.length < 4 + pending.readInt32BE(0)) return
-        const request = JSON.parse(pending.subarray(4, 4 + pending.readInt32BE(0)).toString("utf8")) as Record<string, unknown>
-        socket.write(encodeFrame(reply(request)))
+        while (pending.length >= 4) {
+          const frameLength = pending.readInt32BE(0)
+          if (pending.length < 4 + frameLength) return
+          const request = JSON.parse(pending.subarray(4, 4 + frameLength).toString("utf8")) as Record<string, unknown>
+          pending = pending.subarray(4 + frameLength)
+          socket.write(encodeFrame(reply(request)))
+        }
       })
       socket.on("error", () => undefined)
     }

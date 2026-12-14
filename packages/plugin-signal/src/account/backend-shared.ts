@@ -1,4 +1,5 @@
 // spec/signal/index.md, "The loopback Signal bridge admits only authenticated local requests"; spec/signal/chats.md, "Choosing a filter, searching, refreshing or paging loads pages under ticketed reads and single-use cursors"
+import { randomBytes } from "node:crypto"
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { dirname } from "node:path"
 import type {
@@ -14,8 +15,32 @@ export const DEFAULT_TIMEOUT_MS = 15_000
 export const MEDIA_TIMEOUT_MS = 30_000
 export const MAX_RESPONSE_BYTES = 12 * 1024 * 1024
 export const MAX_ATTACHMENTS_PER_MESSAGE = 4
+export const MAX_CACHED_MESSAGES_PER_CHAT = 500
+export const MAX_CACHED_ATTACHMENTS = 32
+export const CACHED_ATTACHMENT_TTL_MS = 15 * 60_000
+export const MAX_BRIDGE_MSG_IDS = 5_000
 export const BARE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export const WIRE_CHAT_ID_RE = /^(?:aci:[A-Za-z0-9_-]{1,64}|group:[A-Za-z0-9_-]{1,64}|note:self|\+[1-9][0-9]{6,14})$/
+const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "localhost", "[::1]", "::1"])
+const fileWriteQueues = new Map<string, Promise<void>>()
+
+export function parseSignalServiceUrl(raw: string): string {
+  let parsed: URL
+  try {
+    parsed = new URL(raw.trim())
+  } catch {
+    throw new SignalWireError(500, "SIGNAL_INVALID_SERVICE_URL", "Signal service URL is not valid.")
+  }
+  if (parsed.username !== "" || parsed.password !== "") {
+    throw new SignalWireError(500, "SIGNAL_INVALID_SERVICE_URL", "Signal service URL must not embed credentials.")
+  }
+  const isHttps = parsed.protocol === "https:"
+  const isLoopbackHttp = parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())
+  if (!isHttps && !isLoopbackHttp) {
+    throw new SignalWireError(500, "SIGNAL_INVALID_SERVICE_URL", "Signal service URL must use https:// or a loopback http:// host.")
+  }
+  return parsed.toString().replace(/\/+$/, "")
+}
 
 export const ALLOWED_ATTACHMENT_MIMES: ReadonlySet<SignalAttachmentMime> = new Set([
   "image/jpeg",
@@ -180,8 +205,10 @@ export async function loadPersistedState(storage: SignalBackendStorage | undefin
   let raw: string
   try {
     raw = (await readFile(storage.stateFile, "utf8")).trim()
-  } catch {
-    return undefined
+  } catch (err) {
+    const code = typeof err === "object" && err !== null && "code" in err ? (err as { code?: unknown }).code : undefined
+    if (code === "ENOENT") return undefined
+    throw new SignalWireError(500, "STORE_CORRUPT", "Local Signal state file could not be read.")
   }
   if (raw === "") return undefined
   const plain = storage.cipher !== undefined ? storage.cipher.open(raw) : raw
@@ -192,14 +219,28 @@ export async function loadPersistedState(storage: SignalBackendStorage | undefin
   }
 }
 
-export async function savePersistedState(storage: SignalBackendStorage | undefined, payload: Record<string, unknown>): Promise<void> {
-  if (storage?.stateFile === undefined) return
-  const json = JSON.stringify(payload)
-  const encoded = storage.cipher !== undefined ? storage.cipher.seal(json) : json
-  await mkdir(dirname(storage.stateFile), { recursive: true, mode: 0o700 })
-  const tmp = `${storage.stateFile}.tmp`
-  await writeFile(tmp, encoded, { encoding: "utf8", mode: 0o600 })
-  await rename(tmp, storage.stateFile)
+export function savePersistedState(storage: SignalBackendStorage | undefined, payload: Record<string, unknown>): Promise<void> {
+  if (storage?.stateFile === undefined) return Promise.resolve()
+  const targetFile = storage.stateFile
+  const prior = fileWriteQueues.get(targetFile) ?? Promise.resolve()
+  const run = prior.catch(() => undefined).then(async () => {
+    const json = JSON.stringify(payload)
+    const encoded = storage.cipher !== undefined ? storage.cipher.seal(json) : json
+    await mkdir(dirname(targetFile), { recursive: true, mode: 0o700 })
+    const tmp = `${targetFile}.${randomBytes(6).toString("hex")}.tmp`
+    try {
+      await writeFile(tmp, encoded, { encoding: "utf8", mode: 0o600 })
+      await rename(tmp, targetFile)
+    } catch (err) {
+      await rm(tmp, { force: true }).catch(() => undefined)
+      throw err
+    }
+  })
+  const tracked = run.catch(() => undefined).finally(() => {
+    if (fileWriteQueues.get(targetFile) === tracked) fileWriteQueues.delete(targetFile)
+  })
+  fileWriteQueues.set(targetFile, tracked)
+  return run
 }
 
 export function mergePrivacySettings(raw: Record<string, unknown>, base: SignalPrivacySettings): SignalPrivacySettings {
@@ -215,8 +256,17 @@ export function mergePrivacySettings(raw: Record<string, unknown>, base: SignalP
   }
 }
 
-export async function wipePersistedState(storage: SignalBackendStorage | undefined): Promise<void> {
-  if (storage?.stateFile === undefined) return
-  await rm(storage.stateFile, { force: true }).catch(() => undefined)
-  await rm(`${storage.stateFile}.tmp`, { force: true }).catch(() => undefined)
+export function wipePersistedState(storage: SignalBackendStorage | undefined): Promise<void> {
+  if (storage?.stateFile === undefined) return Promise.resolve()
+  const targetFile = storage.stateFile
+  const prior = fileWriteQueues.get(targetFile) ?? Promise.resolve()
+  const run = prior.catch(() => undefined).then(async () => {
+    await rm(targetFile, { force: true }).catch(() => undefined)
+    await rm(`${targetFile}.tmp`, { force: true }).catch(() => undefined)
+  })
+  const tracked = run.catch(() => undefined).finally(() => {
+    if (fileWriteQueues.get(targetFile) === tracked) fileWriteQueues.delete(targetFile)
+  })
+  fileWriteQueues.set(targetFile, tracked)
+  return run
 }

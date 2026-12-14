@@ -190,7 +190,7 @@ jobs:
     name: ${{ matrix.name }}
     needs: prepare-gen
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: ${{ matrix.name == 'lint' && 45 || 25 }}
     strategy:
       fail-fast: false
       matrix:
@@ -1057,7 +1057,7 @@ jobs:
 
   verify:
     name: verify
-    if: always()
+    if: ${{ !cancelled() || github.event_name != 'push' || github.ref_name != github.event.repository.default_branch }}
     needs:
       - changes
       - prepare-gen

@@ -8,7 +8,7 @@ This specification governs ACP session concurrency caps, priority-FIFO admission
 
 ### Active workers and queued admissions stay within configured bounds
 
-Worker slots never exceed `maxWorkers` and the admission queue never exceeds `maxQueue`. When all worker slots are occupied, new requests enter the queue until capacity frees and promotes the next waiter. Releasing an active worker frees a slot immediately or promotes one queued task.
+Worker slots never exceed `maxWorkers` and the admission queue never exceeds `maxQueue`. When all worker slots are occupied, new requests enter the queue until capacity frees and promotes the next waiter. A native worker holds its slot until the adapter exits or fails to start. Closing it rejects pending requests. If the bounded wait for exit expires, the owner sees a failed stop and the worker keeps its slot until exit is confirmed. Releasing an active worker frees a slot immediately or promotes one queued task. A queued native worker can start only in the original directory admitted for it. If the canonical path or directory identity changes while it waits, the queue rejects that worker and makes the slot available to the next waiter. When disk pressure clears, waiting tasks take any free slots before new work. A session accepts one prompt at a time so its output belongs to one turn. Shutdown cancels queued work before releasing workers.
 
 ```quint
 type SessionSlotStatus = SlotRunning | SlotReady | SlotBusy | SlotBlocked | SlotAuthenticating | SlotToolRunning | SlotCompleted | SlotStopped | SlotErrored | SlotCancelled
@@ -34,7 +34,7 @@ pure val initial: AdmissionPool = {
 pure def isTerminalSessionSlot(st: SessionSlotStatus): bool =
   st == SlotCompleted or st == SlotStopped or st == SlotErrored or st == SlotCancelled
 pure def isPromptableSessionSlot(st: SessionSlotStatus): bool =
-  st == SlotRunning or st == SlotReady or st == SlotBusy or st == SlotBlocked or st == SlotToolRunning
+  st == SlotRunning or st == SlotReady or st == SlotBlocked
 pure def priorityBandValue(p: PriorityLevel): int = match p {
   | PriorityUrgent => 3
   | PriorityHigh => 2
@@ -44,8 +44,10 @@ pure def priorityBandValue(p: PriorityLevel): int = match p {
 pure def effectivePriorityBand(p: PriorityLevel, waitedSteps: int, agingInterval: int): int =
   if (agingInterval <= 0 or waitedSteps <= 0) priorityBandValue(p)
   else priorityBandValue(p) + (waitedSteps / agingInterval)
-pure def canSpawnWorker(pool: AdmissionPool): bool =
+pure def workerSlotAvailable(pool: AdmissionPool): bool =
   not(pool.diskBlocked) and pool.activeWorkers < pool.maxWorkers
+pure def canSpawnWorker(pool: AdmissionPool): bool =
+  workerSlotAvailable(pool) and pool.queuedCount == 0
 pure def spawnWorker(pool: AdmissionPool): AdmissionPool =
   { ...pool, activeWorkers: pool.activeWorkers + 1, admittedTotal: pool.admittedTotal + 1 }
 pure def canEnqueueWorker(pool: AdmissionPool): bool =
@@ -59,6 +61,11 @@ pure def releaseWorker(pool: AdmissionPool): AdmissionPool =
     { ...pool, queuedCount: pool.queuedCount - 1, admittedTotal: pool.admittedTotal + 1, releasedTotal: pool.releasedTotal + 1 }
   else
     { ...pool, activeWorkers: pool.activeWorkers - 1, releasedTotal: pool.releasedTotal + 1 }
+pure def canPromoteQueued(pool: AdmissionPool): bool =
+  pool.queuedCount > 0 and workerSlotAvailable(pool)
+pure def promoteQueued(pool: AdmissionPool): AdmissionPool =
+  { ...pool, queuedCount: pool.queuedCount - 1, activeWorkers: pool.activeWorkers + 1, admittedTotal: pool.admittedTotal + 1 }
+pure val eval_witness_canPromoteQueued = ("spawnWorker", "spawnWorker", "enqueueWorker", ("setDiskBackpressure", true), "releaseWorker", ("setDiskBackpressure", false), "promoteQueued")
 pure def canCancelQueued(pool: AdmissionPool): bool =
   pool.queuedCount > 0
 pure def cancelQueued(pool: AdmissionPool): AdmissionPool =
@@ -71,6 +78,8 @@ pure def alwaysConservationOfWorkers(pool: AdmissionPool): bool =
   pool.admittedTotal >= pool.releasedTotal and pool.activeWorkers == pool.admittedTotal - pool.releasedTotal
 pure def lawTerminalSessionNeverPromptable(st: SessionSlotStatus): bool =
   isTerminalSessionSlot(st) implies not(isPromptableSessionSlot(st))
+pure def lawNoOverlappingTurns(st: SessionSlotStatus): bool =
+  (st == SlotBusy or st == SlotToolRunning) implies not(isPromptableSessionSlot(st))
 pure def sometimesPoolFullAndQueued(pool: AdmissionPool): bool =
   pool.activeWorkers == pool.maxWorkers and pool.queuedCount > 0
 pure val eval_witness_sometimesPoolFullAndQueued = ("spawnWorker", "spawnWorker", "enqueueWorker")
@@ -82,7 +91,7 @@ pure val eval_witness_sometimesDiskBackpressure = ("spawnWorker", ("setDiskBackp
 
 ### A turn completes only when the agent itself ends it
 
-A session runs a real ACP agent process: the shell sends initialize and session/new, then one session/prompt per turn, and collects the agent's message chunks until the agent answers the prompt. Only the stop reason `end_turn` completes the turn's work; `max_tokens`, `max_turn_requests`, `refusal` and `cancelled` stop the turn without completing it. A prompt the agent never answers, because its process could not start, exited or wrote something other than JSON-RPC, errors the session and frees its worker slot. An agent's permission request is answered from the session's approval preset: `autonomous` and `permissive` allow once, every other preset rejects once.
+A session runs a real ACP agent process: the shell sends initialize and session/new, then one session/prompt per turn, and collects the agent's message chunks until the agent answers the prompt. Only the stop reason `end_turn` completes the turn's work; `max_tokens`, `max_turn_requests`, `refusal` and `cancelled` stop the turn without completing it. The shell reports `AgentGone` if the agent cannot start, exits, loses its response stream, writes malformed JSON-RPC or responds to an unknown request. The session errors and its worker slot becomes available once closure is confirmed. An owner aborting an active prompt cancels that turn. An already accepted queue ticket is independent of the call that returned it. Progress from a matching busy session refreshes activity without completing the turn. Progress subscribers receive the local session identifier and update kind only. An agent's permission request is answered from the session's approval preset: `autonomous` and `permissive` allow once, every other preset rejects once.
 
 ```quint
 type TurnEnd = EndTurn | MaxTokens | MaxTurnRequests | Refusal | CancelledTurn | AgentGone
@@ -105,7 +114,7 @@ Workspace provisioning is admitted only when projected usage stays within the di
 ```quint
 type BudgetVerdict = BudgetAllowed | BudgetDenied
 pure def evaluateDiskBudget(usedBytes: int, capBytes: int, freeBytes: int, minFreeBytes: int): BudgetVerdict =
-  if (capBytes <= 0 or minFreeBytes < 0 or usedBytes > capBytes or freeBytes < minFreeBytes) BudgetDenied
+  if (usedBytes < 0 or capBytes <= 0 or minFreeBytes < 0 or usedBytes > capBytes or freeBytes < minFreeBytes) BudgetDenied
   else BudgetAllowed
 pure def isAttendanceAuthValid(issuedAt: int, expiresAt: int, nowAt: int, expectedTtl: int): bool =
   expectedTtl > 0 and expiresAt - issuedAt == expectedTtl and nowAt >= issuedAt and nowAt < expiresAt

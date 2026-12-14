@@ -221,7 +221,7 @@ function createSession(): Session {
 
   const agent = Effect.runSync(
     Effect.provideService(
-      openSignalAgent(account, () => undefined, { show: () => Promise.resolve(), withdraw: () => Promise.resolve() }),
+      openSignalAgent(account, () => undefined, { show: () => Promise.resolve(), withdraw: () => Promise.resolve() }, undefined, { autoRelease: false }),
       Clock.Clock,
       clock,
     ),

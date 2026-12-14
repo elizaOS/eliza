@@ -408,6 +408,69 @@ effect function execute(operation: Operation) {
   if (result.code !== 0) throw new SigningRefused({ reason: `${operation.tool} exited ${result.code}: ${result.stderr.trim().slice(-2048)}` })
 }
 
+const historicalRelease = Schema.Struct({ targets: pinnedFile, record: pinnedFile, ota: pinnedFile })
+const decodeRetainedPair = Schema.decodeUnknownEffect(Schema.Struct({
+  source: historicalRelease, target: historicalRelease, unsignedTarget: pinnedFile, channel: pathText, factory: Schema.optionalKey(pathText),
+  keysDir: pathText, releasetools: pathText, out: pathText,
+}), { onExcessProperty: "error" })
+
+export effect function packageRetainedIncremental(raw: unknown) {
+  const files = try FileSystem.FileSystem
+  const path = try Path.Path
+  const pair = try mapError(decodeRetainedPair(raw), (cause) => new SigningRefused({ reason: `Invalid retained pair: ${cause.message}` }))
+  const { model: channel } = try releaseChannel((try readSigningJson(pair.channel)).value)
+  const load = (item: typeof historicalRelease.Type) => effect {
+    const original = try loadReleaseRecord(item.record.file, channel, "history")
+    if (original.sha256 !== item.record.sha256 || original.record.artifacts.ota.type !== "full" ||
+        original.record.artifacts.ota.sha256 !== item.ota.sha256 || original.record.artifacts.signedTargetFiles?.sha256 !== item.targets.sha256 ||
+        (try releaseArtifact(item.ota.file)).sha256 !== item.ota.sha256 || (try releaseArtifact(item.targets.file)).sha256 !== item.targets.sha256) {
+      throw new SigningRefused({ reason: "A retained input differs from its original full release" })
+    }
+    return original.record
+  }
+  const source = try load(pair.source)
+  const target = try load(pair.target)
+  if (!target.inputs || target.inputs.unsignedTargetFilesSha256 !== pair.unsignedTarget.sha256 ||
+      (try releaseArtifact(pair.unsignedTarget.file)).sha256 !== pair.unsignedTarget.sha256 ||
+      pair.source.targets.sha256 === pair.target.targets.sha256 || source.build.fingerprint === target.build.fingerprint ||
+      Number(target.build.dateUtc) <= Number(source.build.dateUtc)) {
+    throw new SigningRefused({ reason: "The retained pair must advance to the original reviewed target" })
+  }
+  const keys = try files.realPath(pair.keysDir)
+  if (!keyStoreAdmitted({ insideWorkTree: !(try outsideGit(keys)), existed: true, ownerOnly: try ownerDirectory(keys) }, 0)) {
+    throw new SigningRefused({ reason: "The retained OTA needs an owner-only key directory outside Git" })
+  }
+  const releaseKey = path.join(keys, "releasekey")
+  try ownerKey(releaseKey + ".pk8")
+  const pem = try files.readFile(releaseKey + ".x509.pem")
+  const cert = try Effect.try({ try: () => certificate(pem), catch: refused })
+  if (cert.testOnly || channel.otaCertificate.tag !== "Sha256" || cert.sha256 !== channel.otaCertificate.hex) throw new SigningRefused({ reason: "The OTA certificate differs from the production channel" })
+  const tools = try files.realPath(pair.releasetools)
+  const tool = path.join(tools, "ota_from_target_files")
+  const binary = try files.stat(tool)
+  if (binary.type !== "File" || (binary.mode & 0o111) === 0) throw new SigningRefused({ reason: "The enrolled ota_from_target_files is not executable" })
+  const output = path.resolve(pair.out)
+  if (try files.exists(output)) throw new SigningRefused({ reason: "Release output already exists" })
+  const inputs = target.inputs
+  const stem = `incremental-${pair.source.targets.sha256}-${pair.target.targets.sha256}`
+  return try scoped(effect {
+    const scratch = try files.makeTempDirectoryScoped({ directory: path.dirname(output), prefix: ".retained-ota-" })
+    const packed = path.join(scratch, "package")
+    try files.makeDirectory(packed, { mode: 0o700 })
+    const ota = path.join(packed, stem + ".zip")
+    try execute({ tool, args: ["-p", path.dirname(tools), "-k", releaseKey, "-i", path.resolve(pair.source.targets.file), path.resolve(pair.target.targets.file), ota], cwd: scratch })
+    const record = try compatibilityRecord({ unsignedTargetFiles: pair.unsignedTarget.file, signedTargetFiles: pair.target.targets.file, ota,
+      channel, inputs, certificates: target.certificates, incrementalFrom: pair.source.targets,
+      ...(pair.factory === undefined ? {} : { factory: pair.factory }), ...(target.build.androidRelease == null ? {} : { androidRelease: target.build.androidRelease }),
+      ...(target.macPermissions === undefined ? {} : { macPermissions: target.macPermissions }) })
+    if (record.build.fingerprint !== target.build.fingerprint || record.artifacts.signedTargetFiles.sha256 !== pair.target.targets.sha256 ||
+        record.payload.metadata["pre-build"] !== source.build.fingerprint) throw new SigningRefused({ reason: "Packaged OTA differs from the retained source or target" })
+    try files.writeFile(path.join(packed, stem + ".json"), rowText.encode(`${JSON.stringify(record, null, 2)}\n`), { mode: 0o600, flag: "wx" })
+    try files.rename(packed, output)
+    return { ota: path.join(output, stem + ".zip"), record: path.join(output, stem + ".json") }
+  })
+}
+
 export effect function signRelease(options: SignReleaseOptions) {
   const files = try FileSystem.FileSystem
   const path = try Path.Path
