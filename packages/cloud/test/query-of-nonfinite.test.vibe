@@ -1,0 +1,10 @@
+// spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"
+import { assert, it } from "@effect/vitest"
+import { queryOf } from "../src/client/answer.vibe"
+
+it("a query value is sent only when it can be read back (spec/cloud/client.md)", () => {
+  assert.deepStrictEqual(
+    queryOf({ page: Number.NaN, limit: Number.POSITIVE_INFINITY, "": 1, size: 2, q: "x" }),
+    { size: "2", q: "x" },
+  )
+})
