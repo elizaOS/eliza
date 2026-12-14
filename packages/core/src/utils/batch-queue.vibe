@@ -68,15 +68,21 @@ interface BatchSplit<T> {
 
 error BatchQueueDisposed { message: string }
 
-function splitBatchOutcomes<T>(name: string, batchOutcomes: BatchItemOutcome<T>[]): BatchSplit<T> {
+function splitBatchOutcomes<T>(name: string, batch: T[], batchOutcomes: BatchItemOutcome<T>[]): BatchSplit<T> {
   const failures: BatchFailure<T>[] = []
-  const settled = batchOutcomes.map((outcome) => outcome.success ? outcome : undefined)
-  batchOutcomes.forEach((outcome, index) => {
-    if (outcome.success) return
+  const settled: Array<BatchItemOutcome<T> | undefined> = batch.map(() => undefined)
+  batch.forEach((item, index) => {
+    const outcome = batchOutcomes[index]
+    if (outcome !== undefined && outcome.item === item && outcome.success) {
+      settled[index] = outcome
+      return
+    }
     failures.push({
       index,
-      item: outcome.item,
-      error: outcome.error ?? new Error(`BatchQueue "${name}" processBatch reported a failed item without an error`),
+      item,
+      error: outcome !== undefined && outcome.item === item
+        ? outcome.error ?? new Error(`BatchQueue "${name}" processBatch reported a failed item without an error`)
+        : new Error(`BatchQueue "${name}" processBatch returned no outcome for a batch item`),
     })
   })
   return { settled, failures }
@@ -84,7 +90,7 @@ function splitBatchOutcomes<T>(name: string, batchOutcomes: BatchItemOutcome<T>[
 
 effect function callProcessBatch<T>(state: QueueState<T>, processBatch: NonNullable<BatchQueueOptions<T>["processBatch"]>, batch: T[]) {
   const batchOutcomes = try foreign(() => processBatch(batch))
-  return try Effect.try({ try: () => splitBatchOutcomes(state.options.name, batchOutcomes), catch: (cause) => new Foreign({ cause }) })
+  return try Effect.try({ try: () => splitBatchOutcomes(state.options.name, batch, batchOutcomes), catch: (cause) => new Foreign({ cause }) })
 }
 
 effect function retryBatchFailures<T>(state: QueueState<T>, split: BatchSplit<T>) {

@@ -1,0 +1,22 @@
+import { assert, it } from "@effect/vitest"
+import { BatchQueue } from "../src/utils/batch-queue.vibe"
+
+it("A batch item processBatch reports no outcome for is retried, not dropped", async () => {
+  const processed: string[] = []
+  const reported: string[] = []
+  const queue = new BatchQueue<string>({
+    name: "short-outcomes",
+    batchSize: 2,
+    drainIntervalMs: 1000,
+    getPriority: () => "normal",
+    process: async (item) => { processed.push(item) },
+    processBatch: async (items) => [{ item: items[0], success: true }],
+    onDrainBatchOutcomes: (outcomes) => { reported.push(...outcomes.map((outcome) => `${outcome.item}:${outcome.success}`)) },
+  })
+  queue.enqueue("first")
+  queue.enqueue("second")
+  assert.strictEqual(await queue.drain(), 2)
+  assert.deepStrictEqual(processed, ["second"])
+  assert.deepStrictEqual(reported, ["first:true", "second:true"])
+  assert.strictEqual(queue.size, 0)
+})
