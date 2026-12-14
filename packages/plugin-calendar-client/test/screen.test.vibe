@@ -469,6 +469,14 @@ describe("Calendar screen navigation, presentation, isolation and refresh", () =
       const openSubject = calendarSubjectOf(opened.state, inspections, store.find)
       expect([openSubject.event?.kind, openSubject.event?.id, subjectAdmitted(openSubject.event!)]).toEqual(["canonical-calendar-event", "standup", true])
       expect(sameSubject(openSubject, openSubject)).toBe(true)
+      expect(sameSubject(
+        { day: 1, event: { kind: "calendar-event", id: "dentist", revision: "rev1", accountId: "3", sourceRevision: "src1" } },
+        { day: 1, event: { sourceRevision: "src1", accountId: "3", revision: "rev1", id: "dentist", kind: "calendar-event" } },
+      )).toBe(true)
+      expect(sameSubject(
+        { day: 1, event: { kind: "calendar-event", id: "dentist", revision: "rev1", accountId: "3", sourceRevision: "src1" } },
+        { day: 1, event: { kind: "calendar-event", id: "dentist", revision: "rev1", accountId: "3", sourceRevision: "src2" } },
+      )).toBe(false)
       try screen.send({ type: "closeEvent" })
 
       const phoneId = phoneRows[0]?.id ?? 0
