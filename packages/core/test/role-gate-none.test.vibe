@@ -1,0 +1,11 @@
+// spec/core/authorization.md, "Role gates combine exclusions, minimum rank and all required memberships"
+import { assert, it } from "@effect/vitest"
+import { satisfiesRoleGate } from "../src/access-control/role-primitives.vibe"
+
+it("no role satisfies a NONE gate (spec/core/authorization.md)", () => {
+  assert.isTrue(satisfiesRoleGate([], { allOf: ["NONE"] }))
+  assert.isTrue(satisfiesRoleGate(undefined, { anyOf: ["NONE"] }))
+  assert.isFalse(satisfiesRoleGate([], { noneOf: ["NONE"] }))
+  assert.isFalse(satisfiesRoleGate(["GUEST"], { allOf: ["NONE"] }))
+  assert.isTrue(satisfiesRoleGate(["NONE"], { allOf: ["NONE"] }))
+})

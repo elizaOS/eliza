@@ -49,7 +49,12 @@ export function satisfiesRoleGate(
     normalizedRoles.add(role)
     highestRank = Math.max(highestRank, gateRoleRank(role))
   }
-  const hasRole = (role: RoleGateRole) => normalizedRoles.has(normalizeGateRole(role))
+  const hasRole = (role: RoleGateRole) => {
+    const normalized = normalizeGateRole(role)
+    return normalized === "NONE"
+      ? normalizedRoles.size === 0 || normalizedRoles.has(normalized)
+      : normalizedRoles.has(normalized)
+  }
   if (gate.noneOf?.some(hasRole)) {
     return false
   }
