@@ -1,0 +1,15 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { serializeInteractionBlock } from "../src/messaging/interaction-serialize.vibe"
+
+it("a choice value stays on its own serialized line (spec/core/messaging.md)", () => {
+  const block = {
+    kind: "choice",
+    scope: "room",
+    id: "pick",
+    options: [{ value: "a\nb=evil", label: "Pick" }],
+  } as never
+  const serialized = serializeInteractionBlock(block)
+  assert.notInclude(serialized, "\nb=evil=")
+  assert.include(serialized, "a b=evil=Pick")
+})

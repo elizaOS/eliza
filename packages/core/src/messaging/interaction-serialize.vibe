@@ -21,9 +21,10 @@ function serializeForm(block: FormInteraction): string {
 }
 
 function serializeChoice(block: ChoiceInteraction): string {
-  const lines = block.options.map((o) => `${o.value}=${o.label}`).join("\n")
+  const oneLine = (value: string): string => value.replace(/[\r\n]+/g, " ")
+  const lines = block.options.map((o) => `${oneLine(o.value)}=${o.label}`).join("\n")
   const flags = block.allowCustom ? " allow_custom" : ""
-  return `[CHOICE:${block.scope} id=${block.id}${flags}]\n${lines}\n[/CHOICE]`
+  return `[CHOICE:${block.scope} id=${oneLine(block.id)}${flags}]\n${lines}\n[/CHOICE]`
 }
 
 function serializeFollowups(block: FollowupsInteraction): string {
