@@ -758,3 +758,48 @@ The native journey previously reported done and executionSucceeded after cancell
 The real archive action returned success while one slot remained held. The fixed path released the slot. The lifecycle journey exercises task cancellation before archive and a subsequent cancellation with no current session after reopen.
 15.13 · A long ACP journey could time out after its earlier assertions passed · c862075d91
 Before separation, the package passed 80 of 81 tests. The two separated tests ran in 24.5 and 27.9 seconds. The complete package then passed 82 of 82, and five affected stories ran again successfully. This improves diagnostic isolation. These observations are not a controlled speed comparison.
+
+December 13, 2026 · Pass 16
+The owner can cancel an active coding wave before it starts another worker. All 82 orchestrator tests and five selected stories passed. The inference suite passed 160 tests and five Drive stories passed locally. Seven browser tests passed after the rejected-mark correction. VibeStack #481 and #482 merged upstream. At 34f9d23c1a, 1,170 of 1,171 stories had test links, one was model-only and none had incomplete links. That trace measures mapping. The integrated branch at 78fc672974 has 472 reviewed entries. Its sign-off run, repository-wide verification and release checks remain open.
+
+16.1 Two different private names could share an identifying word · 3f645befea
+The two hosted failures were at local-inference.test.vibe lines 598 and 770. On 3f645befea both passed, along with the full 160-test local inference package and four entity-recognition journeys. The policy deliberately excludes common suffixes from word matching.
+
+16.2 A completed account refresh could replace a newer sign-in · e87e187a62
+Before the fix both interrupted requests returned 200 and lost the new session. Both now require reauthentication and leave the replacement usable. The two JVM-backed test files passed 16 tests, including four readers sharing one refresh. The story run executed both files and recorded a receipt.
+
+16.3 A frozen package could be validated against a different specification · b31785e744
+The candidate previously passed despite a renamed assistant heading. The corrected candidate rejects that change, a different producer and a missing second owner. The packed package and consumer journeys passed. The separate story runner timed out in a nested build at 300 seconds and did not record a pass.
+
+16.4 A test result could survive a change of target · a54c6dd146
+Before the fix, an unset-to-empty change kept both receipts valid and selected no QA work. Two synthetic regressions and all 60 tests across their files passed. On the real project, a device change affected OS and left core unchanged. No test target is built into the shared tool.
+
+16.5 A bundled Vitest configuration could lose its full-suite receipt · e8d00ffffa
+Linux failed at testing.test.ts line 491. The same fixture failed locally with a file URL in the require target. After the fix the complete suite earned a receipt and the alternate configuration and filtered runs remained ineligible. Scoped lint, typechecking and pnpm check passed.
+
+16.6 The QA runner could miss a package’s own executable · 527160ff4a
+The package-only executable failed with ENOENT in the original reproduction. The real monorepo journey and both environment regressions passed together in the Eliza port at 527160ff4a.
+
+16.7 The native grant model allowed inconsistent account generations · 34f9d23c1a
+The prior conditions accepted unequal generations in one direction. The model correction is under verification. A new law and an existing proof are separate obligations.
+
+16.8 The billing rule conflated stored funding with the device’s final view · 34f9d23c1a
+Compared the transaction snapshot, deploymentPolicyFrom, the worker’s includedPlanUsage field and the client’s SnapshotView. This is a specification clarification with no change to billing.
+
+16.9 The Google consent description contradicted the native route · 34f9d23c1a
+Checked the session rule against the Google connection model and route admission. No access permission was expanded.
+
+16.10 A task could start another worker after the owner cancelled it · 72a1d6b9ef
+On e64f70fcbf the real action returned a cancelled session and a ready session. On 72a1d6b9ef the only session was cancelled and lane two stayed unlaunched. A second native journey cancelled during Git baseline capture and started zero workers. Scoped ESLint, typechecking, the build and 82 tests passed.
+
+16.11 Drive trusted some upload locations and refused a valid media handoff · 0ef025ce46
+On 0dabd17184 two of five worker journeys failed. On 0ef025ce46 the valid file arrived and invalid responses returned 502. Both the worker and client ran under story QA, recording five passing stories. Local Google emulation is unverified against a live account.
+
+16.12 Drive export errors lost the reason the owner needed · 0ef025ce46
+The model now has separate laws for negative size and exact overage. The service and the oversized response body both reach the 413 export reason in passing worker and client QA.
+
+16.13 The browser could show an acknowledgment that the owner never saved · 02f6c67066
+The same rejected action on a9cc2309a1 returned false while both tabs showed a mark. On 02f6c67066 both stayed unmarked. Reversing the initial state also preserved the prior choice. All seven tests passed including the Chromium journey. See the paired browser captures.
+
+16.14 A failed last account erasure could run once more without approval · 78fc672974
+A disposable database reproduced an extra erasure after the final failure. The corrected worker refused it on both new and retained requests. The final permitted success and operator restart still worked. Two QA files ran, 12,000 simulation traces found no violation, and 406 Quint replays agreed with TypeScript. These are simulations, with universal proofs tracked separately.
