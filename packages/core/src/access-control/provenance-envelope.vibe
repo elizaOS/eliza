@@ -279,9 +279,11 @@ export function selectBestRankedRecallItems(
   items: readonly RecalledItem[],
   count: number,
 ): RecalledItem[] {
+  const limit = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0
+  const rankOf = (item: RecalledItem) => Number.isFinite(item.rank) ? item.rank : Number.POSITIVE_INFINITY
   return [...items]
-    .sort((a, b) => a.rank - b.rank)
-    .slice(0, count)
+    .sort((a, b) => rankOf(a) - rankOf(b))
+    .slice(0, limit)
     .sort((a, b) => a.provenance.timestampMs - b.provenance.timestampMs)
 }
 
