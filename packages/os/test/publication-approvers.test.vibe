@@ -1,0 +1,18 @@
+// spec/os/appUpdate/admission.md, "A publication is authorized only when one approved graph at the floors binds the plan and every descriptor is approved and preflighted"
+import { assert, it } from "@effect/vitest"
+import { publicationApproversStand } from "../src/app-update/publication-boundary.vibe"
+
+const key = (digit: string) => digit.repeat(64)
+const authority = (stableApprovers: string[], stableMembers = [key("a"), key("b")], rootKeys = [key("1")]) => ({
+    rootKeys,
+    stable: { threshold: 1, members: stableMembers, approvers: stableApprovers },
+    beta: { threshold: 1, members: [key("c")], approvers: [key("c")] },
+})
+
+it("publication approvers are distinct role members (spec/os/appUpdate/admission.md, 'A publication is authorized only when one approved graph at the floors binds the plan and every descriptor is approved and preflighted')", () => {
+    assert.strictEqual(publicationApproversStand(authority([key("a"), key("b")])), true)
+    assert.strictEqual(publicationApproversStand(authority([key("a"), key("a")])), false)
+    assert.strictEqual(publicationApproversStand(authority([key("a"), key("d")])), false)
+    assert.strictEqual(publicationApproversStand(authority([key("a")], [key("a"), key("a")])), false)
+    assert.strictEqual(publicationApproversStand(authority([key("a")], [key("a"), key("b")], [key("1"), key("1")])), false)
+})

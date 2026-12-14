@@ -171,6 +171,16 @@ const VerifiedReportSchema = Schema.Struct({
 })
 export type VerifiedReport = typeof VerifiedReportSchema.Type
 
+export function publicationApproversStand(authority: VerifiedReport["authority"]): boolean {
+  const roleStands = (role: VerifiedReport["authority"]["stable"]) =>
+    new Set(role.members).size === role.members.length
+    && new Set(role.approvers).size === role.approvers.length
+    && role.approvers.every((approver) => role.members.includes(approver))
+  return new Set(authority.rootKeys).size === authority.rootKeys.length
+    && roleStands(authority.stable)
+    && roleStands(authority.beta)
+}
+
 schema PolicyInput { readonly trustedUpperMs: PublisherInteger; readonly minimumVersions: RoleVersionsSchema }
 export effect function parseDescriptorJson(bytes: Uint8Array): unknown!PublicationFailed {
   return try Effect.try({ try: () => descriptorJson(bytes), catch: publicationFailure })
@@ -181,5 +191,6 @@ export effect function verifyPublicationGraph(options: VerifyPublicationOptions)
   const output = try tryPromise({ try: (signal) => runVerifier({ ...options, policy }, signal), catch: publicationFailure })
   const report = try mapError(Schema.decodeUnknownEffect(VerifiedReportSchema, { onExcessProperty: "error" })(output.report), publicationFailure)
   if (output.timestampSha256 !== report.timestampSha256) throw publicationFailure("The verifier report does not bind this timestamp")
+  if (!publicationApproversStand(report.authority)) throw publicationFailure("The verifier report approvers are not distinct role members")
   return report
 }
