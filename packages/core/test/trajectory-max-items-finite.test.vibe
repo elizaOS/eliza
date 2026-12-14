@@ -1,0 +1,14 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { limitTrajectoryItems } from "../src/activity-plaintext.vibe"
+
+it("a non-finite or non-positive trajectory maxItems refuses the section", () => {
+  const items = [1, 2, 3]
+  assert.deepStrictEqual(limitTrajectoryItems(items, 2), [1, 2])
+  assert.deepStrictEqual(limitTrajectoryItems(items, 2.5), [1, 2])
+  assert.deepStrictEqual(limitTrajectoryItems(items, 0), [])
+  assert.deepStrictEqual(limitTrajectoryItems(items, -1), [])
+  assert.deepStrictEqual(limitTrajectoryItems(items, Number.NaN), [])
+  assert.deepStrictEqual(limitTrajectoryItems(items, Number.POSITIVE_INFINITY), [])
+  assert.deepStrictEqual(limitTrajectoryItems(items, Number.NEGATIVE_INFINITY), [])
+})

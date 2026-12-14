@@ -61,6 +61,17 @@ export interface TrajectoryPlaintextInput {
 
 const DEFAULT_ACTIVITY_MAX_LENGTH = 120
 const DEFAULT_TRAJECTORY_MAX_ITEMS = 6
+
+// A given maxItems that cannot hold (non-finite or non-positive) refuses the
+// section instead of slicing by accident: Infinity printed every call,
+// provider and event, a negative cap dropped entries from the end
+// (slice(0, -1) keeps all but the last), and NaN emptied only because
+// slice(0, NaN) is []. A finite fractional cap floors.
+export function limitTrajectoryItems<T>(items: readonly T[], maxItems: number): T[] {
+  if (!Number.isFinite(maxItems) || maxItems <= 0) return []
+  return items.slice(0, Math.floor(maxItems))
+}
+
 const DEFAULT_TRAJECTORY_FIELD_LENGTH = 180
 
 function readString(value: unknown): string | undefined {
@@ -898,7 +909,7 @@ export function trajectoryToPlaintext(
   }
   lines.push(meta.join("; "))
 
-  const selectedCalls = llmCalls.slice(0, maxItems)
+  const selectedCalls = limitTrajectoryItems(llmCalls, maxItems)
   if (selectedCalls.length > 0) {
     lines.push("LLM calls:")
     for (const call of selectedCalls) {
@@ -924,7 +935,7 @@ export function trajectoryToPlaintext(
     }
   }
 
-  const selectedProviders = providerAccesses.slice(0, maxItems)
+  const selectedProviders = limitTrajectoryItems(providerAccesses, maxItems)
   if (selectedProviders.length > 0) {
     lines.push("Provider accesses:")
     for (const access of selectedProviders) {
@@ -945,7 +956,7 @@ export function trajectoryToPlaintext(
     }
   }
 
-  const selectedEvents = events.slice(0, maxItems)
+  const selectedEvents = limitTrajectoryItems(events, maxItems)
   if (selectedEvents.length > 0) {
     lines.push("Events:")
     for (const event of selectedEvents) {
