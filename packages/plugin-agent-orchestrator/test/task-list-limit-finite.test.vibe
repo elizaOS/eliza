@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { taskListLimit } from "../src/tasks-service.vibe"
+
+it("a non-finite task list limit falls back instead of emptying the list", () => {
+  assert.strictEqual(taskListLimit(undefined, 50), 50)
+  assert.strictEqual(taskListLimit(2, 50), 2)
+  assert.strictEqual(taskListLimit(2.9, 50), 2)
+  assert.strictEqual(taskListLimit(0, 50), 1)
+  assert.strictEqual(taskListLimit(500, 50), 100)
+  assert.strictEqual(taskListLimit(Number.NaN, 50), 50)
+  assert.strictEqual(taskListLimit(Number.POSITIVE_INFINITY, 20), 20)
+  assert.strictEqual(taskListLimit(Number.NEGATIVE_INFINITY, 20), 20)
+})
