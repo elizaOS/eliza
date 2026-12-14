@@ -51,13 +51,51 @@ const placeArguments: Readonly<Record<PlaceOperation, readonly PlaceArgument[]>>
 
 type PreparedPlaces = { readonly kind: "ready"; readonly params: Params } | { readonly kind: "refused"; readonly result: ActionResult }
 
+
+const MAPS_PLACE_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+const MAPS_PLACE_BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, lone surrogates, private-use or
+// unassigned code points, noncharacters) name nothing here: a value made only
+// of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; blank edges are stripped and a
+// visible value is otherwise returned unmutated. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible. A lone mark
+// dangling after whitespace at the trailing edge is stripped with it.
+export function mapsPlaceText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(MAPS_PLACE_BLANK_EDGE, "").replace(/\s[\p{M}\s]*$/u, "")
+  return cleaned.replace(MAPS_PLACE_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. A combining mark at the start has no base
+// character, so a mark-prefixed id is refused too; marks after a base stay
+// accepted. Only a clean, visible id is returned, trimmed of whitespace.
+export function mapsPlaceId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (mapsPlaceText(trimmed) === undefined) return undefined
+  return trimmed.replace(MAPS_PLACE_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 function parameters(options: unknown): Params {
   const raw = typeof options === "object" && options !== null && "parameters" in options ? options.parameters : undefined
   return typeof raw === "object" && raw !== null ? raw as Params : {}
 }
 
 function text(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined
+  return typeof value === "string" ? mapsPlaceText(value) : undefined
+}
+
+function idText(value: unknown): string | undefined {
+  return typeof value === "string" ? mapsPlaceId(value) : undefined
 }
 
 function preparePlaces(operation: PlaceOperation, params: Params): PreparedPlaces {
@@ -66,7 +104,7 @@ function preparePlaces(operation: PlaceOperation, params: Params): PreparedPlace
   for (const { name, id, required, givenBy = [], placedOtherwise } of placeArguments[operation]) {
     const named = text(params[name])
     const placed = (named !== undefined && !isMapsSelectionHandle(named)) || givenBy.some((key) => params[key] !== undefined) || placedOtherwise?.(params) === true
-    const placeId = text(params[id])
+    const placeId = idText(params[id])
     const target = mapsSelectionTarget(isMapsSelectionHandle(placeId), placed)
     if (target === "AskPlannerForPlace") {
       const action = operation === "place" ? "MAPS_PLACE" : choiceActions[operation]
@@ -175,7 +213,10 @@ function coordinatesOf(params: Params): Coordinate | undefined {
 }
 
 export function addressArea(address: string | undefined): string | undefined {
-  const parts = (address ?? "").split(",").map((part) => part.trim()).filter(Boolean)
+  const parts = (address ?? "").split(",").flatMap((part) => {
+    const visible = mapsPlaceText(part)
+    return visible === undefined ? [] : [visible]
+  })
   const street = parts.length > 1 && (parts.length >= 3 || /\d/.test(parts[0] ?? ""))
   const area = (street ? parts.slice(1) : parts).map((part) => part.split(/\s+/).filter((word) => !/\d/.test(word)).join(" ")).filter(Boolean).slice(-3)
   return area.length === 0 ? undefined : area.join(", ")
@@ -298,7 +339,9 @@ function firstMeant(query: string, first: Place, others: readonly Place[]): bool
   })
 }
 
-effect function resolvePlace(service: MapsService, query: string | undefined, placeId: string | undefined, role: "starting place" | "destination" | "place" | "place to search near", ask: Ask, field: PlaceChoice["field"], near?: Coordinate, start?: Coordinate): Resolved!Refusal {
+effect function resolvePlace(service: MapsService, givenQuery: string | undefined, givenPlaceId: string | undefined, role: "starting place" | "destination" | "place" | "place to search near", ask: Ask, field: PlaceChoice["field"], near?: Coordinate, start?: Coordinate): Resolved!Refusal {
+  const query = mapsPlaceText(givenQuery)
+  const placeId = mapsPlaceId(givenPlaceId)
   if (placeId !== undefined) {
     const known = service.detail(placeId) catch effect (failure) => {
       if (failure.code === "unsupported" && query !== undefined) return null
@@ -358,8 +401,8 @@ effect function savedPlace(saves: AgentSavedPlaceStore | undefined, message: Mem
 }
 
 effect function givenDestination(saves: AgentSavedPlaceStore | undefined, message: Memory, params: Params, keys: DestinationKeys, named: string | undefined): (Resolved | undefined)!Refusal {
-  const savedId = text(params[keys.saved])
-  const source = destinationSource(savedId !== undefined, text(params[keys.id]) !== undefined, params[keys.latitude] !== undefined || params[keys.longitude] !== undefined, named !== undefined)
+  const savedId = idText(params[keys.saved])
+  const source = destinationSource(savedId !== undefined, idText(params[keys.id]) !== undefined, params[keys.latitude] !== undefined || params[keys.longitude] !== undefined, named !== undefined)
   if (source === "FromSavedPlace" && savedId !== undefined) return try savedPlace(saves, message, savedId)
   if (source !== "FromCoordinates") return undefined
   const now = try Clock.currentTimeMillis
@@ -550,7 +593,7 @@ effect function savePlace(service: MapsService, saves: AgentSavedPlaceStore | un
   if (saves === undefined) return reply(false, "Saving places with your assistant is not available here.", { code: "storage" })
   const found = try resolvePlace(service, text(params.query), text(params.placeId), "place", ask, "placeId")
   if (found.kind === "reply") return found.result
-  const saved = try agentSaves(saves).save(message.entityId, agentPlace(found.place), text(params.label), text(params.idempotencyKey))
+  const saved = try agentSaves(saves).save(message.entityId, agentPlace(found.place), text(params.label), idText(params.idempotencyKey))
   const data = { savedPlace: saved.savedPlace, replayed: saved.replayed, commitId: saved.commitId, committedAt: saved.committedAt, currentlyApplied: saved.currentlyApplied, current: saved.current }
   if (saved.replayed && !saved.currentlyApplied) {
     return { success: false, text: `${saved.savedPlace.label} was saved previously, but a later change superseded it; the current saved label is ${saved.current?.label ?? "no longer available"}.`, data: { ...data, code: "MAPS_IDEMPOTENCY_SUPERSEDED" } }
@@ -572,7 +615,7 @@ effect function removeSaved<R>(saves: AgentSavedPlaceStore | undefined, message:
   if (saves === undefined) return { refused: "Saving places with your assistant is not available here.", data: { code: "storage" } }
   const kept = agentSaves(saves)
   const listed = try kept.list(message.entityId)
-  const savedId = input.savedPlaceId.tag === "SomeText" ? text(input.savedPlaceId.given) : undefined
+  const savedId = input.savedPlaceId.tag === "SomeText" ? idText(input.savedPlaceId.given) : undefined
   const words = placeKey(input.query.tag === "SomeText" ? input.query.given : "")
   const holding = savedId !== undefined ? listed.filter((saved) => saved.id === savedId)
     : words === "" ? [] : listed.filter((saved) => holds(placeKey(saved.label), words) || holds(placeKey(saved.place.name), words))
