@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { deviceName } from "../src/native-clients/device-keys.vibe"
+
+it("a ZWJ emoji device name is accepted, a bidi control is not", () => {
+  const family = "\u{1F468}\u200d\u{1F469}\u200d\u{1F467} phone"
+  assert.strictEqual(deviceName(family), family)
+  assert.isNull(deviceName("Ada\u202e phone"))
+  assert.strictEqual(deviceName("Ada phone"), "Ada phone")
+})
