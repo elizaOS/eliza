@@ -1,0 +1,12 @@
+// spec/meetings/index.md, "Story: Import a meeting transcript with its speakers and timing"
+import { assert, it } from "@effect/vitest"
+import { parseWebVtt } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const cues = parseWebVtt("WEBVTT\n\n75:00.000 --> 75:04.000\nAna: still here\n\n100:00:00.000 --> 100:00:04.000\nAna: much later\n")
+    assert.strictEqual(cues.length, 2)
+    assert.strictEqual(cues[0]?.startMs, 4500000)
+    assert.strictEqual(cues[1]?.startMs, 360000000)
+  })
+})
