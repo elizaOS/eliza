@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { filterLauncherApps } from "../src/bridges/system.vibe"
+
+it("A query with repeated spacing finds the app it names", () => {
+  const apps = [{ label: "My App", packageName: "com.example.my" }, { label: "Other", packageName: "com.example.other" }] as never
+  assert.deepStrictEqual(filterLauncherApps(apps, "my  app").map((app: { packageName: string }) => app.packageName), ["com.example.my"])
+})
