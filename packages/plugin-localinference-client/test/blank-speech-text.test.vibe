@@ -1,0 +1,14 @@
+// spec/localInference/screen/index.md, "The agent's reply is spoken a sentence at a time, sentences streamed before the reply is complete included, and only for the current turn"
+import { assert, it } from "@effect/vitest"
+import { speakableText, takeCompleteSentences, visibleText } from "../src/screen/speech-text.vibe"
+
+it.effect("blank-rendering speech text is no sentence to speak", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(speakableText("\u200b"), "")
+    assert.strictEqual(speakableText("\uFFFC"), "")
+    assert.strictEqual(speakableText("Hello there"), "Hello there")
+    assert.deepStrictEqual(takeCompleteSentences("\u200b. Hello.", true).ready, ["Hello."])
+    assert.deepStrictEqual(takeCompleteSentences("Hello. \u{16FE4}", true).ready, ["Hello."])
+    assert.strictEqual(visibleText("\u{16FE4}"), undefined)
+  })
+})

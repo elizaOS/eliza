@@ -2,6 +2,24 @@
 module pure {
   import { clockWords, meridiemOf, twelveHour } from "../../gen/localInference__screen.ts"
 
+  const BLANK_RENDERING =
+    /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+  // Blank-rendering characters say nothing aloud: a reply or sentence
+  // made only of them is no speech, not a sentence to speak.
+  /** @throws {never} */
+  export function visibleText(value: string | undefined): string | undefined {
+    if (value === undefined) return undefined
+    const trimmed = value.trim()
+    return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+  }
+
+  // A sentence of only blank-rendering characters and punctuation
+  // ("\u200b.") still says nothing aloud.
+  function hasSpokenContent(text: string): boolean {
+    return visibleText(text.replace(/[.!?…]+/gu, "")) !== undefined
+  }
+
   const controlTags = ["APPROVAL", "PROPOSAL", "REVIEW", "DRAFT", "CALENDAR_APPROVAL", "EMAIL_DRAFT"] as const
   const controlTagPattern = new RegExp(`\\[(${controlTags.join("|")})[^\\]]*\\]`, "gi")
 
@@ -15,6 +33,7 @@ module pure {
   /** @throws {never} */
   export function speakableText(text: string, streaming = false): string {
     const stripped = text.replace(controlTagPattern, "")
+    if (!hasSpokenContent(stripped)) return ""
     return (streaming ? holdControlTag(stripped) : stripped)
       .replace(/:[ \t]*(?=\r?\n)/g, ".")
       .replace(/\s*\n\s*/g, "\n")
@@ -96,12 +115,13 @@ module pure {
     let consumed = 0
     for (const boundary of scan.matchAll(/[.!?](?=\s|$)\s*/g)) {
       if (!final && boundary[0] === "." && boundary.index + 1 === scan.length && /\d/.test(scan.charAt(boundary.index - 1))) break
-      ready.push(buffer.slice(consumed, boundary.index + 1).trim())
+      const sentence = buffer.slice(consumed, boundary.index + 1).trim()
+      if (hasSpokenContent(sentence)) ready.push(sentence)
       consumed = boundary.index + boundary[0].length
     }
     if (final) {
       const tail = buffer.slice(consumed).trim()
-      if (tail !== "") ready.push(tail)
+      if (hasSpokenContent(tail)) ready.push(tail)
       consumed = buffer.length
     }
     return { ready, consumed }
@@ -141,5 +161,5 @@ module pure {
       .replace(/\s+/g, " ")
   }
 }
-import { failureName, speakableText, spokenForm, takeCompleteSentences } from pure
-export { failureName, speakableText, spokenForm, takeCompleteSentences }
+import { failureName, speakableText, spokenForm, takeCompleteSentences, visibleText } from pure
+export { failureName, speakableText, spokenForm, takeCompleteSentences, visibleText }
