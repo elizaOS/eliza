@@ -1,0 +1,11 @@
+// run330a-coding-positive-int
+import { assert, it } from "@effect/vitest"
+import { readPositiveIntSetting } from "../src/lib/format.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(readPositiveIntSetting({ getSetting: () => "05" } as never, "X"), 5)
+    assert.strictEqual(readPositiveIntSetting({ getSetting: () => "+5" } as never, "X"), 5)
+    assert.strictEqual(readPositiveIntSetting({ getSetting: () => "0" } as never, "X"), undefined)
+  })
+})

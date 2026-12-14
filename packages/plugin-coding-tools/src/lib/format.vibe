@@ -220,7 +220,7 @@ export function settled(result: ActionResult): Handled<readonly []> | Refused {
 export function readPositiveIntSetting(runtime: IAgentRuntime, key: string): number | undefined {
   const raw = runtime.getSetting(key)
   if (typeof raw === "number" && Number.isSafeInteger(raw) && raw > 0) return raw
-  if (typeof raw === "string" && /^[1-9]\d*$/.test(raw.trim())) {
+  if (typeof raw === "string" && /^\+?\d+$/.test(raw.trim())) {
     const parsed = Number(raw.trim())
     if (Number.isSafeInteger(parsed) && parsed > 0) return parsed
   }
