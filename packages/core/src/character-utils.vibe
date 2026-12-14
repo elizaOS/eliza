@@ -53,7 +53,12 @@ export function mergeCharacterSecrets(
   const merged: CharacterSecrets = { ...secrets }
   for (const [key, value] of Object.entries(characterSecrets(character))) {
     if (value && typeof value === "string") {
-      merged[key] = value
+      Object.defineProperty(merged, key, {
+        configurable: true,
+        enumerable: true,
+        value,
+        writable: true,
+      })
     }
   }
   return withSecrets(character, merged)
