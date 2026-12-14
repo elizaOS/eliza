@@ -1,0 +1,10 @@
+// spec/agent/plugins/bundle.md, "A bundle without the local inference plugin carries only its required files and manifest, all at its root"
+import { assert, it } from "@effect/vitest"
+import { payloadFile } from "../src/bundle/payload.vibe"
+
+it("a payload file is read at the directory it resolves to (spec/agent/plugins/bundle.md)", () => {
+  assert.deepStrictEqual(payloadFile("a/../b.txt").directories, [])
+  assert.deepStrictEqual(payloadFile("./b.txt").directories, [])
+  assert.deepStrictEqual(payloadFile("../b.txt").directories, [".."])
+  assert.deepStrictEqual(payloadFile("a/b/c.txt").directories, ["a", "b"])
+})
