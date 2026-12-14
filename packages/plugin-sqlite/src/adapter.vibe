@@ -378,7 +378,8 @@ module node {
     }
 
     async deleteEntities(entityIds: Core.UUID[]): Promise<void> {
-      this.deleteRowsByIds("eliza_entities", entityIds)
+      if (entityIds.length === 0) return
+        this.openDb().prepare(`DELETE FROM eliza_entities WHERE agent_id = ? AND id IN (${qMarks(entityIds.length)})`).run(this.agentId, ...entityIds)
     }
 
     async searchEntitiesByName(params: { query: string; agentId: Core.UUID; limit?: number }): Promise<Core.Entity[]> {
