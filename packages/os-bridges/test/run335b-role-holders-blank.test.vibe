@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { parseRoleStatuses } from "../src/bridges/system.vibe"
+
+it("Blank and duplicate role holders are listed once", () => {
+  const rows = parseRoleStatuses({ roles: [{ role: "home", held: true, available: true, holders: [" com.example.launcher ", "", "com.example.launcher", 7] }] })
+  assert.deepStrictEqual(rows[0]?.holders, ["com.example.launcher"])
+})
