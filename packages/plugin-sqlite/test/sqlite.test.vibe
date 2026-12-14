@@ -2,9 +2,20 @@
 import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { ChannelType, type UUID } from "@elizaos/core"
-import { fenceSqliteLease, openSqlite, openSqliteAdapter, sqlitePlugin } from "../src/index.vibe"
+import { fenceSqliteLease, openSqlite, openSqliteAdapter, SqliteDatabaseAdapter, sqlitePlugin } from "../src/index.vibe"
+
+module node {
+  import { DatabaseSync } from "node:sqlite"
+
+  export function openSharedMemoryDb() {
+    return new DatabaseSync(":memory:")
+  }
+}
+
+import { openSharedMemoryDb } from node
 
 const AGENT_A = "00000000-0000-0000-0000-000000000001" as UUID
+const AGENT_B = "00000000-0000-0000-0000-000000000002" as UUID
 const WORLD_1 = "00000000-0000-0000-0000-000000000010" as UUID
 const ROOM_1 = "00000000-0000-0000-0000-000000000020" as UUID
 const ENTITY_1 = "00000000-0000-0000-0000-000000000030" as UUID
@@ -163,4 +174,24 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
       }), orDie(tryPromise(() => reopened.close())))
     })
   }
+})
+
+it.effect(`Reading components for entities stays inside the owning agent (spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions")`, effect () => {
+  try tryPromise(async () => {
+    const db = openSharedMemoryDb()
+    try {
+      const adapterA = new SqliteDatabaseAdapter(db, AGENT_A)
+      const adapterB = new SqliteDatabaseAdapter(db, AGENT_B)
+      const compB = "00000000-0000-0000-0000-000000000041" as UUID
+      const base = { entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, sourceEntityId: ENTITY_1, type: "profile", createdAt: 1000, data: { visits: 1 } }
+      await adapterA.createComponents([{ ...base, id: COMP_1, agentId: AGENT_A }])
+      await adapterB.createComponents([{ ...base, id: compB, agentId: AGENT_B }])
+      const visible = await adapterA.getComponentsForEntities([ENTITY_1])
+      assert.deepStrictEqual(visible.map((comp) => comp.id), [COMP_1])
+      const filtered = await adapterA.getComponentsForEntities([ENTITY_1], WORLD_1, ENTITY_1)
+      assert.deepStrictEqual(filtered.map((comp) => comp.id), [COMP_1])
+    } finally {
+      db.close()
+    }
+  })
 })
