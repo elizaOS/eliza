@@ -1,0 +1,11 @@
+// run330a-inbox-triage-needs-reply
+import { assert, it } from "@effect/vitest"
+import { parseTriageResults } from "../src/inbox/triage-classifier.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const exit = Effect.runSyncExit(parseTriageResults(JSON.stringify([{ classification: "needs-reply", urgency: "high", confidence: 0.9, reasoning: "x" }]), 1))
+    assert.strictEqual(exit._tag, "Success")
+    assert.strictEqual(exit._tag === "Success" ? exit.value[0]?.classification : "", "needs_reply")
+  })
+})

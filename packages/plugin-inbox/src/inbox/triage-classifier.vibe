@@ -109,7 +109,7 @@ export effect function parseTriageResults(raw: string, expectedCount: number): T
       throw new InboxTriageClassificationError({ message: "Inbox classification omitted one or more messages." })
     }
     const rec = item as Record<string, unknown>
-    const cls = typeof rec.classification === "string" ? rec.classification.trim().toLowerCase() as TriageClassification : null
+    const cls = typeof rec.classification === "string" ? rec.classification.trim().toLowerCase().replace(/[\s-]+/gu, "_") as TriageClassification : null
     const urg = typeof rec.urgency === "string" ? rec.urgency.trim().toLowerCase() as TriageUrgency : null
     const numConf = typeof rec.confidence === "string" && rec.confidence.trim() !== "" ? Number(rec.confidence.trim()) : rec.confidence
     if (!cls || !VALID_CLASSIFICATIONS.has(cls) || !urg || !VALID_URGENCIES.has(urg) || typeof numConf !== "number" || !Number.isFinite(numConf) || numConf < 0 || numConf > 1) {
