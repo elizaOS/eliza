@@ -55,7 +55,9 @@ export function createManualActivity(
           (message.credential !== undefined && message.credential !== true) ||
           message.type !== "task-manual-activity" ||
           message.kind !== "form-submit" ||
-          !/^[a-f0-9-]{36}$/.test(message.eventId) ||
+          !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(
+            message.eventId,
+          ) ||
           message.bindingRevision !== binding.bindingRevision ||
           // A task the host extended (a sign-in hand-off) binds each of its
           // origins; the event records the origin the form was submitted on.
