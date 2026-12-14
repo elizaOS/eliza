@@ -155,7 +155,12 @@ function utteranceEnding(transcript: string): UtteranceEnding {
   if (/(\.{2,}|…)$/.test(text)) return "TrailsOff"
   if (/[!?]$/.test(text)) return "AsksOrExclaims"
   const lower = text.toLowerCase()
-  if (questionTags.some((tag) => lower.endsWith(tag))) return "QuestionTag"
+  const questionTag = questionTags.some((tag) => {
+    if (!lower.endsWith(tag)) return false
+    const before = lower[lower.length - tag.length - 1]
+    return before === undefined || !/\p{L}/u.test(before)
+  })
+  if (questionTag) return "QuestionTag"
   const fullStop = text.endsWith(".")
   const body = fullStop ? text.slice(0, -1).trimEnd() : text
   if (/(\d,|\$)$/.test(body)) return "OpenAmount"
