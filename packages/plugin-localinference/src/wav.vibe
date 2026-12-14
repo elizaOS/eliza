@@ -21,11 +21,33 @@ module pure {
       const body = at + 8
       if (body + size > bytes.byteLength) return undefined
       if (ascii(bytes, at, "fmt ") && size >= 16) {
-        format = { encoding: view.getUint16(body, true), channels: view.getUint16(body + 2, true), sampleRate: view.getUint32(body + 4, true), bits: view.getUint16(body + 14, true) }
+        let encoding = view.getUint16(body, true)
+        if (encoding === 0xfffe) {
+          const tail = [0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71]
+          encoding = size >= 40 && tail.every((byte, index) => bytes[body + 26 + index] === byte) ? view.getUint16(body + 24, true) : 0
+        }
+        format = { encoding, channels: view.getUint16(body + 2, true), sampleRate: view.getUint32(body + 4, true), bits: view.getUint16(body + 14, true) }
       } else if (ascii(bytes, at, "data")) {
-        if (format === undefined || format.encoding !== 1 || format.channels !== 1 || format.bits !== 16 || format.sampleRate === 0) return undefined
-        const samples = new Float32Array(Math.floor(size / 2))
-        for (let index = 0; index < samples.length; index++) samples[index] = view.getInt16(body + index * 2, true) / 32768
+        if (format === undefined || format.channels < 1 || format.channels > 32 || format.sampleRate === 0) return undefined
+        const pcm = format.encoding === 1 && [8, 16, 24, 32].includes(format.bits)
+        const ieee = format.encoding === 3 && [32, 64].includes(format.bits)
+        if (!pcm && !ieee) return undefined
+        const width = format.bits / 8
+        const frame = width * format.channels
+        const samples = new Float32Array(Math.floor(size / frame))
+        for (let index = 0; index < samples.length; index++) {
+          let total = 0
+          for (let channel = 0; channel < format.channels; channel++) {
+            const atSample = body + index * frame + channel * width
+            if (ieee) total += format.bits === 32 ? view.getFloat32(atSample, true) : view.getFloat64(atSample, true)
+            else if (format.bits === 8) total += (view.getUint8(atSample) - 128) / 128
+            else if (format.bits === 16) total += view.getInt16(atSample, true) / 32768
+            else if (format.bits === 24) total += ((view.getUint8(atSample) | (view.getUint8(atSample + 1) << 8) | (view.getInt8(atSample + 2) << 16)) / 8388608)
+            else total += view.getInt32(atSample, true) / 2147483648
+          }
+          const mixed = total / format.channels
+          samples[index] = Number.isFinite(mixed) ? Math.max(-1, Math.min(1, mixed)) : 0
+        }
         return { sampleRate: format.sampleRate, samples }
       }
       at = body + size + (size % 2)
