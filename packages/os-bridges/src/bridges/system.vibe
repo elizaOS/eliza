@@ -236,7 +236,7 @@ export function parseRoleStatuses(status: unknown): AndroidRoleStatus[] {
   const rows = typeof status === "object" && status !== null && "roles" in status && Array.isArray(status.roles) ? status.roles : []
   return rows.flatMap((row: unknown): AndroidRoleStatus[] => {
     if (!Schema.is(RoleRow)(row)) return []
-    const holders = Array.isArray(row.holders) ? row.holders.filter((holder): holder is string => typeof holder === "string" && visibleId(holder) !== undefined) : []
+    const holders = Array.isArray(row.holders) ? row.holders.filter((holder): holder is string => typeof holder === "string" && visibleId(holder) === holder) : []
     return [{ role: row.role, androidRole: typeof row.androidRole === "string" ? visibleText(row.androidRole) ?? "" : "", held: row.held, available: row.available, holders }]
   })
 }

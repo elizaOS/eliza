@@ -15,7 +15,7 @@ it("a blank-rendering launcher query filters nothing out and blank holders are d
   ]
   assert.strictEqual(filterLauncherApps(apps as never, "\u200b").length, 2)
   assert.strictEqual(filterLauncherApps(apps as never, "mail").length, 1)
-  const roles = parseRoleStatuses({ roles: [{ role: "home", androidRole: "\u200b", held: true, available: true, holders: ["com.mail", "\uFFFC"] }] })
+  const roles = parseRoleStatuses({ roles: [{ role: "home", androidRole: "\u200b", held: true, available: true, holders: ["com.mail", "\uFFFC", " com.bank "] }] })
   assert.strictEqual(roles[0]?.androidRole, "")
   assert.deepStrictEqual(roles[0]?.holders, ["com.mail"])
 })
