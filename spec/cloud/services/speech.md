@@ -33,7 +33,8 @@ and the NDJSON and multipart codecs are the Effect Schemas of
 ### A synthesis names 1 to 5,000 characters, at most 5,000 of context on each side, a pace from 0.7 to 1.2, a voice and model the profile offers, and MP3 when it asks for timing
 
 `previousText` and `nextText` guide the provider's prosody and are never
-spoken. An absent voice or model is the profile's default; a model is
+spoken. Text with no non-whitespace character is refused
+`400 invalid_request`; blank context is accepted. An absent voice or model is the profile's default; a model is
 offered when it has exactly one price row of 1 to 10,000 µUSD per character.
 Context, a pace, a normalization (`auto`, `on`, `off`) or timing is refused
 `400 invalid_request` with reason `unsupported_field` when the profile's
