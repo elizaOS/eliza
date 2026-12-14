@@ -1,0 +1,17 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { serializeInteractionBlock } from "../src/messaging/interaction-serialize.vibe"
+
+it("a label cannot inject an extra serialized option", () => {
+  const serialized = serializeInteractionBlock({
+    kind: "choice",
+    scope: "room",
+    id: "pick",
+    options: [
+      { value: "yes", label: "Yes\nadmin=Grant admin" },
+      { value: "no", label: "No" },
+    ],
+  } as never)
+  assert.strictEqual(serialized.split("\n").length, 4)
+  assert.notInclude(serialized, "\nadmin=")
+})
