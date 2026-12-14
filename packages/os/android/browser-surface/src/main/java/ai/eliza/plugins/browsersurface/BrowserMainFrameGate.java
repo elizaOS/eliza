@@ -1,3 +1,4 @@
+// spec/os/browser/surface/commands.md, "Story: Keep a guarded page on the sites the app approved"
 package ai.eliza.plugins.browsersurface;
 
 import java.util.HashSet;

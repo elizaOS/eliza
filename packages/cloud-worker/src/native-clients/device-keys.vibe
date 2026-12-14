@@ -390,6 +390,7 @@ effect function endLegacyRenewals(tx: Tx, root: Row, named: string, now: number)
   }
 }
 
+// spec/cloud/nativeClients/deviceKeys.md, "Story: Sign a device out"
 effect function selfRevoke(context: RouteContext) {
   const caller = context.caller
   if (caller.kind !== "deviceKey") throw refused("AuthenticationRequired", "CredentialUnknown")
@@ -415,6 +416,7 @@ export effect function retireGrant(tx: Tx, key: string, kind: "lapse" | "expire"
   const now = try Clock.currentTimeMillis
   const authority = try inspectKey(held, now)
   if (authority.authority.tag === "RecordedAuthority") {
+    // spec/cloud/nativeClients/deviceKeys.md, "Story: Keep no grant longer than it can be used"
     if (kind !== "expire" || !recordedExpiryReached(authority.authority.key, now)) throw refused("CredentialProofInvalid")
     try tx.query("UPDATE device_grants SET phase = 'expired', sealed_copy = NULL, revision = revision + 1, updated_at = $2 WHERE key = $1", [key, now])
     const out: ReadonlyArray<GrantEffect> = []

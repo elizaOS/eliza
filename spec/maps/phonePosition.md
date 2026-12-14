@@ -78,9 +78,13 @@ for the closest places it finds around that point (`rank: "distance"`),
 not the closest of the few it ranks most relevant. Cloud's capabilities,
 read for that search, decide: a Cloud whose capabilities do not report
 `distanceRank` is asked without the rank, because it refuses a field it
-does not know. Looking a place up by its name, such as a route's start or
-destination or the place a search is around, asks for the most relevant.
-Either way the places found are listed nearest the point first.
+does not know. Looking up a named origin, the destination of a route
+estimate or the place a search is around asks for the most relevant.
+A nearby search lists the places found nearest the point first, even
+when Cloud cannot rank them. Starting navigation to a branch near the
+phone uses that same distance order before resolving same-name results.
+A branch the owner selects by its place ID remains the destination even
+when another branch is closer.
 
 ```quint
 pure def asksForClosest(aroundPoint: bool, cloudRanksByDistance: bool): bool = aroundPoint and cloudRanksByDistance

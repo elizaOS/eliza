@@ -10,7 +10,7 @@ import { BOX, boxFor, finish, GATE, git, jobKey, onBox, owned, read, registerCle
 registerCleanup();
 
 describe("run links: limits and images", () => {
-  it("renews the box's stay-on command while a job lives, tells its client when the box cannot keep itself on and when it can again, and stops renewing once the job is over", async () => {
+  it.concurrent("renews the box's stay-on command while a job lives, tells its client when the box cannot keep itself on and when it can again, and stops renewing once the job is over", async () => {
     const { home, request, worktree } = boxFor(`echo started; ${GATE}; echo ended`);
     const ticks = path.join(home, "ticks");
     const failing = path.join(home, "failing");
@@ -37,7 +37,7 @@ describe("run links: limits and images", () => {
     expect({ renewals: count(), flags: fs.readFileSync(ticks, "utf8").replaceAll("1", "") }).toEqual({ renewals: after, flags: "" });
   }, 300_000);
 
-  it("stops a check at its own timeoutMinutes, counted from the command's start and not while the box was suspended, or once it has written nothing for its own stallMinutes, and says which key lengthens each", async () => {
+  it.concurrent("stops a check at its own timeoutMinutes, counted from the command's start and not while the box was suspended, or once it has written nothing for its own stallMinutes, and says which key lengthens each", async () => {
     const stopped = async (label: string, script: string, limits: Record<string, number>, setup: string[] = []) => {
       const { home, request, worktree } = boxFor(script);
       const project = parseRemoteProject({ setup, include: [], node: process.versions.node, timeoutMinutes: 600, commands: { check: limits } }, "vibestack.json: remote", "strict");
@@ -87,7 +87,7 @@ describe("run links: limits and images", () => {
   }, 300_000);
 
   // CPU time is read from /proc: only a Linux box has it.
-  it.runIf(process.platform === "linux")("keeps a check that computes without writing anything for longer than its stallMinutes", async () => {
+  it.runIf(process.platform === "linux").concurrent("keeps a check that computes without writing anything for longer than its stallMinutes", async () => {
     const { home, request } = boxFor("end=$(($(date +%s) + 6)); while [ $(date +%s) -lt $end ]; do :; done; echo computed");
     const project = parseRemoteProject({ setup: [], include: [], node: process.versions.node, commands: { check: { stallMinutes: 0.05 } } }, "vibestack.json: remote", "strict");
     const run = await startRun(home, "busy-1", { ...request, script: "check", needs: requirementsFor([project], "check") });
@@ -97,7 +97,7 @@ describe("run links: limits and images", () => {
     await run.closed;
   }, 300_000);
 
-  it("reports a command that cannot start as a failed run, and the box stays up", async () => {
+  it.concurrent("reports a command that cannot start as a failed run, and the box stays up", async () => {
     const { home, request } = boxFor("true");
     const first = await startRun(home, "nostart-1", { ...request, argv: ["no-such-program-vsr"] });
     const exit = await until(() => first.find("exit"), "the exit frame");
@@ -110,7 +110,7 @@ describe("run links: limits and images", () => {
     expect(JSON.parse(next.out)).toEqual(args);
   }, 300_000);
 
-  it("says after each run what the box holds, seals it only when nothing is still writing, and has a box that woke as a copy of it keep the depot, the repository and the provision record while it drops the other worktree, every run and the saved box's claims on the ledger, also when it was stopped midway", async () => {
+  it.concurrent("says after each run what the box holds, seals it only when nothing is still writing, and has a box that woke as a copy of it keep the depot, the repository and the provision record while it drops the other worktree, every run and the saved box's claims on the ledger, also when it was stopped midway", async () => {
     const entry = "simulate-0123456789abcdef01234567.json.zst";
     const { home, bare, request, worktree } = boxFor(`mkdir -p .spec-cache && echo s > .spec-cache/${entry}; ${GATE}`, ["touch setup-ran"]);
     const seal = (key: string) => onBox(home, "seal", "bx-a", "r", key, process.versions.node, home);
