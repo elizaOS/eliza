@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { sanitizeDriveLabel } from "../src/agent/safety.vibe"
+
+describe("sanitizeDriveLabel bounds", () => {
+  it("keeps a Drive label inside the bound it was clipped to", () => {
+    assert.strictEqual(sanitizeDriveLabel("abcdef", 0), "")
+    assert.strictEqual(sanitizeDriveLabel("abcdef", Number.NaN), "abcdef")
+    assert.strictEqual(sanitizeDriveLabel("abcdef", 4), "abc…")
+    assert.strictEqual(sanitizeDriveLabel("abcdef", 160), "abcdef")
+  })
+})
