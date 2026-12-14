@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { isRecord } from "./config.ts";
 import { onPath, tryLock, writeWhole } from "./run.ts";
 import { pool } from "./util.ts";
+import { notesLineAbove } from "./prototype-notes.ts";
 import { AGENT_HOSTS, IN_REPO_WORKTREES, noteCommand, REGISTRY, unlinkWorktreeHook, vibestackCommand, WORKTREE_DIR, type AgentHost } from "./skill-links.ts";
 
 /** Who can make a worktree: `gemini` stands for Antigravity and Gemini CLI, `cursor` for Cursor and Grok Build's Agents Window, `droid` for Factory. */
@@ -821,8 +822,9 @@ async function sessionStart(host: AgentHost): Promise<string | undefined> {
   const cwd = first(input.cwd, input.workspacePaths, input.workspace_roots) ?? process.cwd();
   const agent = grok ? "grok" : HOSTS[host].agent;
   const session = (grok ? environment.session : undefined) ?? first(input.session_id, input.sessionId, input.conversationId, input.conversation_id);
+  const notes = grok ? undefined : notesLineAbove(cwd);
   const linked = await linkedWorktree(cwd);
-  if (!linked) return undefined;
+  if (!linked) return notes;
   let missing: Listed | undefined;
   await reconcile(linked.place, (registry, listed) => {
     const here = linked.where(listed);
@@ -832,7 +834,8 @@ async function sessionStart(host: AgentHost): Promise<string | undefined> {
     else if (entry.createdBy.agent === agent && !entry.createdBy.session && session) entry.createdBy.session = session;
     if (!entry.purpose) missing = here;
   }, HOOK_WAITS);
-  return !grok && missing ? `This worktree, ${missing.path} on ${missing.branch ? `branch ${missing.branch}` : "a detached HEAD"}, has no purpose in ${REGISTRY}. Before anything else, record what it is for: ${noteCommand(linked.place.common, missing.path)}` : undefined;
+  const purpose = !grok && missing ? `This worktree, ${missing.path} on ${missing.branch ? `branch ${missing.branch}` : "a detached HEAD"}, has no purpose in ${REGISTRY}. Before anything else, record what it is for: ${noteCommand(linked.place.common, missing.path)}` : undefined;
+  return [purpose, notes].filter((said) => said !== undefined).join("\n\n") || undefined;
 }
 
 /** `vibestack worktrees hook <post-checkout|session-start|uninstall>`: what git's and the agents' hooks run, through the launcher `vibestack link` writes. A hook never fails its command. */

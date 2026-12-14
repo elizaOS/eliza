@@ -216,7 +216,7 @@ function orderEventsDiverse<E>(events: readonly Sent<E>[]): PreparedEvent<E>[] {
   const ordered: PreparedEvent<E>[] = [];
   const groups = [...buckets.values()];
   for (let round = 0; ordered.length < sorted.length; round++) {
-    for (const group of groups) if (round < group.length) ordered.push(group[round]);
+    for (const group of groups) if (round < group.length) ordered.push(group[round]!);
   }
   return ordered;
 }
@@ -246,9 +246,9 @@ function deduplicateSpines<S, E>(spines: readonly { targetState: string; steps: 
   for (const candidate of keyed) {
     if (prefixes.has(candidate.joined)) continue;
     kept.push(candidate);
-    let prefix = "";
-    for (let i = 0; i < candidate.keys.length; i++) {
-      prefix = i === 0 ? candidate.keys[0] : `${prefix}\0${candidate.keys[i]}`;
+    let prefix: string | undefined;
+    for (const key of candidate.keys) {
+      prefix = prefix === undefined ? key : `${prefix}\0${key}`;
       prefixes.add(prefix);
     }
     if (candidate.keys.length === 0) prefixes.add("");
@@ -278,7 +278,7 @@ function collectSimpleSpines<S, E>(
       const seenNext = new Set<string>();
       for (let idx = 0; idx < ordered.length; idx++) {
         if (!isEnabledAt(state, idx)) continue;
-        const item = ordered[idx];
+        const item = ordered[idx]!;
         const stepped = applyPrepared(oracle, state, item, outputFlag);
         const nextAbstract = abstractKeyOf(stepped.after);
         if (visited.has(nextAbstract)) continue;
@@ -320,7 +320,7 @@ function attachInlineRefusals<S, E>(
     const candidates: ModelStep<S, E>[] = [];
     for (let idx = 0; idx < ordered.length; idx++) {
       if (isEnabledAt(state, idx)) continue;
-      const item = ordered[idx];
+      const item = ordered[idx]!;
       if (seenTypesHere.has(item.type)) continue;
       const modePair = `${mode}\0${item.type}`;
       if (emittedRefusedTypes.has(item.type) && emittedModeRefusals.has(modePair)) continue;
@@ -397,8 +397,7 @@ function createPlanStateCache<S, E>(
   const probeCount = Math.min(48, ordered.length);
   const predicateEntries = Object.entries(options.predicates ?? {}).sort(([a], [b]) => compareText(a, b));
   const indicesByType = new Map<string, number[]>();
-  for (let idx = 0; idx < ordered.length; idx++) {
-    const type = ordered[idx].type;
+  for (const [idx, { type }] of ordered.entries()) {
     const list = indicesByType.get(type);
     if (list) list.push(idx);
     else indicesByType.set(type, [idx]);
@@ -419,7 +418,7 @@ function createPlanStateCache<S, E>(
   const isEnabledAt = (state: S, index: number, mask = maskFor(state)): boolean => {
     const cached = mask[index];
     if (cached !== 0) return cached === 2;
-    const item = ordered[index];
+    const item = ordered[index]!;
     const ok = oracle.enabled(state, item.raw, item.by);
     mask[index] = ok ? 2 : 1;
     return ok;
@@ -519,7 +518,7 @@ export function planModel<S, E>(
     pathKey: "",
   }];
   const nodeByPath = new Map<string, number>([["", 0]]);
-  const seenConcrete = new Set<string>([nodes[0].concreteKey]);
+  const seenConcrete = new Set<string>(nodes.map((node) => node.concreteKey));
   const abstractCount = new Map<string, number>([[initialAbstract, 1]]);
   const abstractFirst = new Map<string, number>([[initialAbstract, 0]]);
   const acceptedByType = new Map<string, { nodeIndex: number; step: ModelStep<S, E> }>();
@@ -527,10 +526,9 @@ export function planModel<S, E>(
   let truncated = false;
 
   const inspectRefusals = (nodeIndex: number) => {
-    const node = nodes[nodeIndex];
+    const node = nodes[nodeIndex]!;
     const mask = maskFor(node.state);
-    for (let idx = 0; idx < ordered.length; idx++) {
-      const item = ordered[idx];
+    for (const [idx, item] of ordered.entries()) {
       if (refusedByType.has(item.type)) continue;
       if (isEnabledAt(node.state, idx, mask)) continue;
       refusedByType.set(item.type, { nodeIndex, step: { before: node.state, event: item.sent, allowed: false, after: node.state } });
@@ -538,11 +536,10 @@ export function planModel<S, E>(
   };
 
   for (let i = 0; i < nodes.length; i++) {
-    const node = nodes[i];
+    const node = nodes[i]!;
     const mask = maskFor(node.state);
     const expanded = new Set<string>();
-    for (let idx = 0; idx < ordered.length; idx++) {
-      const item = ordered[idx];
+    for (const [idx, item] of ordered.entries()) {
       if (!isEnabledAt(node.state, idx, mask)) {
         if (!refusedByType.has(item.type)) {
           refusedByType.set(item.type, { nodeIndex: i, step: { before: node.state, event: item.sent, allowed: false, after: node.state } });
@@ -586,7 +583,7 @@ export function planModel<S, E>(
       const stepped = stepPrepared(oracle, state, item, outputFlag);
       if (!stepped.allowed) break;
       const existingAccepted = acceptedByType.get(item.type);
-      if (!existingAccepted || prefix.length < nodes[existingAccepted.nodeIndex].steps.length) {
+      if (!existingAccepted || prefix.length < nodes[existingAccepted.nodeIndex]!.steps.length) {
         let hostIndex = nodeByPath.get(prefixKey);
         if (hostIndex === undefined) {
           hostIndex = nodes.length;
@@ -629,16 +626,16 @@ export function planModel<S, E>(
   } else {
     const candidates: { targetState: string; steps: readonly ModelStep<S, E>[] }[] = [];
     for (const nodeIndex of abstractFirst.values()) {
-      const node = nodes[nodeIndex];
+      const node = nodes[nodeIndex]!;
       if (node.steps.length > 0) candidates.push({ targetState: node.abstractKey, steps: node.steps });
     }
     if (strategy === "transitions") {
       for (const { nodeIndex, step } of acceptedByType.values()) {
-        const host = nodes[nodeIndex];
+        const host = nodes[nodeIndex]!;
         candidates.push({ targetState: abstractKeyOf(step.after), steps: [...host.steps, step] });
       }
       for (const { nodeIndex } of refusedByType.values()) {
-        const host = nodes[nodeIndex];
+        const host = nodes[nodeIndex]!;
         if (host.steps.length > 0) candidates.push({ targetState: host.abstractKey, steps: host.steps });
       }
     }
@@ -649,7 +646,7 @@ export function planModel<S, E>(
   }
 
   if (rawSpines.length > maxPaths) {
-    const refusalTargets = new Set([...refusedByType.values()].map(({ nodeIndex }) => nodes[nodeIndex].abstractKey));
+    const refusalTargets = new Set([...refusedByType.values()].map(({ nodeIndex }) => nodes[nodeIndex]!.abstractKey));
     rawSpines = strategy === "transitions" ? prioritizeSpines(rawSpines, maxPaths, refusalTargets) : rawSpines.slice(0, maxPaths);
     truncated = true;
   }
@@ -657,7 +654,7 @@ export function planModel<S, E>(
   const paths = attachInlineRefusals(oracle.initial, ordered, rawSpines, isEnabledAt, modeKeyOf, includeRefusals);
   const prefixForTransition = new Map<string, { readonly prefix: readonly Sent<E>[]; readonly event: Sent<E> }>();
   for (const [type, { nodeIndex, step }] of acceptedByType) {
-    prefixForTransition.set(type, { prefix: nodes[nodeIndex].steps.map((s) => s.event), event: step.event });
+    prefixForTransition.set(type, { prefix: nodes[nodeIndex]!.steps.map((s) => s.event), event: step.event });
   }
 
   const accepted = [...new Set(paths.flatMap((p) => p.steps.filter((s) => s.allowed).map((s) => eventTypeOf(s.event))))].sort(compareText);
@@ -700,6 +697,7 @@ function validateSent<S, E>(oracle: Oracle<S, E>, found: Found<E>, sent: Sent<E>
  */
 export async function check<S, E, V>(oracle: Oracle<S, E>, found: Found<E>, driver: Driver<E, V>, options: Options<S, V, E> = {}) {
   const { differ, run, fail, seen, outcomes, acceptedTransitions, refusedTransitions, filed, filesOf, keys, walks, steps, seed } = runner(oracle, found, driver, options);
+  const firstKey = keys[0]!; // runner refuses an empty list of keys
   const ranTraces = new Set<string>();
   const validatedCache = new Map<Sent<E>, { event: E; by: unknown } | string>();
   const validatedOf = (sent: Sent<E>) => {
@@ -708,7 +706,7 @@ export async function check<S, E, V>(oracle: Oracle<S, E>, found: Found<E>, driv
     return cached;
   };
   for (const j of found.journeys) {
-    const trace: Trace<E> = j.events.map((e) => [keys[0], e]);
+    const trace: Trace<E> = j.events.map((e) => [firstKey, e]);
     ranTraces.add(canonical(j.events, "scalar"));
     const why = await differ(trace);
     if (why) await fail(`journey "${j.story}" / "${j.rule}"`, trace, why);
@@ -727,7 +725,7 @@ export async function check<S, E, V>(oracle: Oracle<S, E>, found: Found<E>, driv
     if (ranTraces.has(key)) continue;
     ranTraces.add(key);
     executedPlans++;
-    const trace: Trace<E> = modelPath.events.map((e) => [keys[0], e]);
+    const trace: Trace<E> = modelPath.events.map((e) => [firstKey, e]);
     const precomputed: (PrecomputedStep<S, E> | undefined)[] = modelPath.steps.map((step) => {
       if (!step.allowed && checkOutputs && step.out === undefined) return undefined;
       const parsed = validatedOf(step.event);
@@ -737,7 +735,7 @@ export async function check<S, E, V>(oracle: Oracle<S, E>, found: Found<E>, driv
     const why = await differ(trace, precomputed);
     if (why) await fail(`model path "${modelPath.description}"`, trace, why);
   }
-  const probes = driver.receive ? await probe(oracle, found, driver, keys[0], run, options.view, plan?.prefixForTransition, filesOf, filed) : 0;
+  const probes = driver.receive ? await probe(oracle, found, driver, firstKey, run, options.view, plan?.prefixForTransition, filesOf, filed) : 0;
   const preparedWalkEvents = found.events.map((sent) => {
     const { by, ...event } = sent as Sent<E> & Record<string, unknown>;
     return { sent, event: event as E, by, parsed: validatedOf(sent) };
@@ -762,12 +760,12 @@ export async function check<S, E, V>(oracle: Oracle<S, E>, found: Found<E>, driv
     const trace: Trace<E> = [];
     const precomputed: PrecomputedStep<S, E>[] = [];
     for (let i = 0; i < steps; i++) {
-      const key = keys[Math.floor(random() * keys.length)];
+      const key = keys[Math.floor(random() * keys.length)]!;
       const state = model.get(key) ?? oracle.initial;
       const { list: allowedList, set: allowedSet } = allowedForState(state);
       const fromAllowed = allowedList.length > 0 && random() < 0.75;
       const pool = fromAllowed ? allowedList : preparedWalkEvents;
-      const picked = pool[Math.floor(random() * pool.length)];
+      const picked = pool[Math.floor(random() * pool.length)]!;
       trace.push([key, picked.sent]);
       if (typeof picked.parsed === "string") throw new Error(picked.parsed);
       const allowed = fromAllowed || allowedSet.has(picked);
@@ -998,7 +996,7 @@ function serializeCanonical(raw: unknown, shape: ComparisonShape, seen: Set<obje
       return `Set:[${items.join(",")}]`;
     }
     const current: ComparisonShape = shape !== "scalar" && "variants" in shape
-      ? (typeof value.tag === "string" && Object.hasOwn(shape.variants, value.tag) ? shape.variants[value.tag] : "scalar")
+      ? (typeof value.tag === "string" && Object.hasOwn(shape.variants, value.tag) ? shape.variants[value.tag] ?? "scalar" : "scalar")
       : shape;
     if (Array.isArray(value)) {
       const setElement = current !== "scalar" && "set" in current ? current.set : undefined;
@@ -1019,9 +1017,8 @@ function serializeCanonical(raw: unknown, shape: ComparisonShape, seen: Set<obje
     const mapShape = fields === undefined && current !== "scalar" && "map" in current ? current.map : undefined;
     let out = "{";
     let first = true;
-    for (let i = 0; i < keys.length; i++) {
-      const key = keys[i];
-      const childShape = fields ? (Object.hasOwn(fields, key) ? fields[key] : "scalar") : (mapShape ?? "scalar");
+    for (const key of keys) {
+      const childShape = fields ? (Object.hasOwn(fields, key) ? fields[key] ?? "scalar" : "scalar") : (mapShape ?? "scalar");
       const serialized = serializeCanonical(value[key], childShape, seen);
       if (serialized === undefined) continue;
       if (!first) out += ",";

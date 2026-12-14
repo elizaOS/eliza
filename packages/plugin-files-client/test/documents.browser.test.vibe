@@ -47,6 +47,7 @@ it.effect('Assemble a document, keep its draft and restore it after reopening (s
   assert.equal(automatic?.pages.length, 2)
   assert.deepEqual(automatic?.textLayers, [[line], null])
   assert.equal((try document.snapshot()).state.draftKind, "AutomaticDraft")
+  // spec/files/scan/drafts.md, "Story: Save or delete a specific revision and know whether storage committed"
   assert.equal(try reason(store.saveScanDraft([first], undefined)), "conflict")
   assert.equal(try reason(store.deleteScanDraft("another-revision")), "changed")
   assert.equal(try document.saveDraft(), true)
@@ -54,6 +55,7 @@ it.effect('Assemble a document, keep its draft and restore it after reopening (s
   try document.move(0, 1)
   try document.settled()
   assert.deepEqual((try store.readScanDraft())?.textLayers, [null, [line]])
+  // spec/files/scan/drafts.md, "Story: Restore the same scan and edits after reopening the app"
   const reopened = try createScanDocument({ drafts: store })
   assert.equal(try reopened.loadDraft(effect () => false), "loaded")
   assert.deepEqual((try reopened.snapshot()).pages.map((item) => item.textLayer), [null, [line]])

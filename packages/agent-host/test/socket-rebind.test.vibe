@@ -1,4 +1,4 @@
-// spec/agent/host/process.md, "Story: Boot from a launch and serve only when ready"; spec/agent/host/resources.md, "Story: Release everything I acquired, once"; spec/agent/access/transport.md, "Story: Close the listeners once"
+// spec/agent/host/process.md, "Story: Boot from a launch and serve only when ready"; spec/agent/host/resources.md, "Story: Release everything I acquired, once"
 module node {
   import { spawn, type ChildProcess } from "node:child_process"
   import { existsSync } from "node:fs"
@@ -87,7 +87,7 @@ effect function inputFor(state: { readonly path: string; file(name: string): str
   return { ...parsed, stateDirectory: state.path, binding: { kind: "socket", path: state.file("agent.sock") } } satisfies StartAgentInput
 }
 
-it.effect(`A live owner's socket refuses the boot, and the same state and socket boot cleanly once it is free (spec/agent/host/resources.md, "Story: Release everything I acquired, once")`, effect () => {
+it.effect(`A live owner's socket refuses the boot, the free socket boots cleanly and a repeated stop leaves the next owner alone (spec/agent/host/resources.md, "Story: Release everything I acquired, once"; spec/agent/access/transport.md, "Story: Close the listeners once")`, effect () => {
   const state = try scratch("socket-live-owner")
   const input = try inputFor(state)
   const dummy = try host("occupy socket", () => occupy(state.file("agent.sock")))
@@ -96,7 +96,10 @@ it.effect(`A live owner's socket refuses the boot, and the same state and socket
   const agent = try startAgent(input)
   const readyNow = try Effect.try(() => healthReply(agent.phase()).tag)
   const code = try host("stop", () => agent.stop())
-  try Effect.try(() => assert.deepStrictEqual({ failed: failed._tag, readyNow, code }, { failed: "AgentBootFailed", readyNow: "HealthReady", code: 0 }))
+  try Effect.acquireRelease(host("bind the released socket", () => occupy(state.file("agent.sock"))), (next) => Effect.orDie(host("release the next owner's socket", () => release(next))))
+  const again = try host("stop again", () => agent.stop())
+  const present = try Effect.try(() => socketPresent(state.file("agent.sock")))
+  try Effect.try(() => assert.deepStrictEqual({ failed: failed._tag, readyNow, code, again, present }, { failed: "AgentBootFailed", readyNow: "HealthReady", code: 0, again: 0, present: true }))
 }, 180_000)
 
 it.effect('A socket file left by a dead owner does not wedge the state directory: the next boot clears it and serves (spec/agent/host/process.md, "Story: Boot from a launch and serve only when ready")', effect () => {

@@ -1,5 +1,5 @@
 // spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"; spec/agentOrchestrator/index.md, "An @-mention of a subagent addresses only the subagents it mentions"; spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion"
-import { serviceContractKey, serviceOf, type ContextDefinition, type IAgentRuntime, type Plugin } from "@elizaos/core"
+import { serviceContractKey, serviceOf, type ContextDefinition, type EventPayload, type IAgentRuntime, type Plugin } from "@elizaos/core"
 import {
   AcpService,
   ACP_SUBPROCESS_SERVICE_TYPE,
@@ -288,6 +288,7 @@ export function createAgentOrchestratorPlugin(opts?: {
       subAgentFailureResponseEvaluator,
     ],
     init: async (_config, runtime: IAgentRuntime) => {
+      for (const cleanup of runtimeCleanups.get(runtime) ?? []) cleanup()
       runtime.contexts.tryRegister(orchestratorContext)
       const cleanups: Array<() => void> = []
       const auditPath = typeof runtime.getSetting === "function"
@@ -300,7 +301,7 @@ export function createAgentOrchestratorPlugin(opts?: {
           }
           return undefined
         }
-        runtime.registerEvent(TASK_AUDIT_EVENT, async (payload) => {
+        const onAudit = async (payload: EventPayload) => {
           const rec: object = typeof payload === "object" && payload !== null ? payload : {}
           await runPromise(effect {
             return appendAuditLine(auditPath, {
@@ -312,7 +313,9 @@ export function createAgentOrchestratorPlugin(opts?: {
               timestamp: readStringField(rec, "timestamp") ?? new Date().toISOString(),
             }) catch (failure) => runtime.reportError("agentOrchestrator.audit", failure, { filePath: failure.filePath })
           })
-        })
+        }
+        runtime.registerEvent(TASK_AUDIT_EVENT, onAudit)
+        cleanups.push(() => runtime.unregisterEvent(TASK_AUDIT_EVENT, onAudit))
       }
       runtimeCleanups.set(runtime, cleanups)
     },
