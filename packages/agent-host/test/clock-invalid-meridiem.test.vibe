@@ -9,5 +9,6 @@ it("a stated clock time that cannot exist is asked for again (spec/agent/convers
   assert.isDefined(ungroundedTimeReply("It's 1:60 PM.", "What time is it?", clock))
   assert.isDefined(ungroundedTimeReply("It's 1:00:99 PM.", "What time is it?", clock))
   assert.isUndefined(ungroundedTimeReply("It's 1:00 PM.", "What time is it?", clock))
+  assert.isDefined(ungroundedTimeReply("It's 13:60.", "What time is it?", clock))
   assert.isUndefined(ungroundedTimeReply("It's 13:00.", "What time is it?", clock))
 })
