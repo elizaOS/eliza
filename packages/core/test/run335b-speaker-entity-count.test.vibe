@@ -6,4 +6,10 @@ const segment = (speakerEntityId: string): TranscriptSegment => ({ id: speakerEn
 it("Speakers named only by entity id are counted", () => {
   assert.strictEqual(transcriptSpeakerCount([segment("a"), segment("b"), segment("a")]), 2)
   assert.strictEqual(transcriptSpeakerCount([]), 0)
+  assert.strictEqual(transcriptSpeakerCount([
+    { id: "1", speakerLabel: "Ada", startMs: 0, endMs: 1, text: "hi", words: [] },
+    segment("ada-entity"),
+    { id: "3", speakerEntityId: "  ", speakerLabel: "Ada", startMs: 0, endMs: 1, text: "hi", words: [] },
+    { id: "4", speakerEntityId: "c", speakerLabel: "Ada", startMs: 0, endMs: 1, text: "hi", words: [] },
+  ]), 3)
 })
