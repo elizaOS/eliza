@@ -111,7 +111,7 @@ module node {
     const prior = await exercise("Read all my messages, ask first.", { ...history, reviewRequested: true })
     const missing = await exercise("Who texted me last?", history, withoutSender)
     const limited = []
-    for (const words of ["Who texted me last?", "Who texted me last? Just the last four.", "Look up the sender of my newest text."]) {
+    for (const words of ["Who texted me last?", "Who texted me last? Just the last four.", "Look up the sender of my newest text.", "Who texted me last? Ask me first."]) {
       const result = await exercise(words, history)
       limited.push(result)
       const pending = (await proposals(client)).find((entry) => entry.state === "pending" && sameOperation({ type: "sms_latest_sender" })(entry))
@@ -119,8 +119,11 @@ module node {
     }
     const full = await exercise("Show the full phone number of my latest SMS sender and ask me first",
       { type: "messages_read_recent", window: "week", reviewRequested: false })
+    const number = await exercise("What is the full number that texted me last?", history)
+    const approved = await exercise("Show the full number that just texted me, ask me first.",
+      { type: "sms_latest_sender", disclosure: "address", reviewRequested: false })
     return {
-      today, full,
+      today, full, number, approved,
       noForcedLookups: rejected.slice(0, 2).every(({ plans }) => plans === 1),
       refused: rejected.map(({ proposals }) => proposals), prior: prior.proposals, missing: missing.proposals, limited,
     }
@@ -529,10 +532,11 @@ const emergencyKeypad = "Opening the keypad. Dial your local emergency number (9
 it.live(`Only a reviewed sender ending is offered and negative requests never read phone history (spec/agent/deviceActions/telephony.md, "A latest-sender read names the whole address only when the owner asked for the whole number, on a phone that names it")`, effect () => {
   const observed = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", proposeTool] }, "scoped text requests", narrowTextRequests)
   const one = { plans: 1, proposals: 1, review: true, operation: { type: "sms_latest_sender" } }
+  const address = { ...one, operation: { type: "sms_latest_sender", includeAddress: true } }
   try Effect.try(() => assert.deepStrictEqual(observed, {
     today: { plans: 1, proposals: 1, review: false, operation: { type: "messages_read_recent", window: "today" } },
-    full: { ...one, operation: { type: "sms_latest_sender", includeAddress: true } },
-    noForcedLookups: true, refused: [0, 0, 0, 0, 0], prior: 1, missing: 0, limited: [one, one, one],
+    full: address, number: address, approved: address,
+    noForcedLookups: true, refused: [0, 0, 0, 0, 0], prior: 1, missing: 0, limited: [one, one, one, one],
   }))
 }, 120_000)
 

@@ -42,13 +42,21 @@ export function phoneReadOutOfScope(request: string): boolean {
   return !phoneTextsInScope(otherInbox.test(request), requestedBothInboxes(request))
 }
 
+const askFirst = /[,?.! ]+(?:and |but )?(?:ask me first|let me approve(?: it)? first|show me the approval|wait for my approval)$/iu
+const latestText = /^(?:(?:texted|messaged) me (?:last|most recently|just now)|(?:last|just) (?:texted|messaged) me)$/iu
+
+function senderWords(request: string): string {
+  return request.trim().replace(/\s+/gu, " ").replace(politeLead, "").replace(/[.!?]+$/u, "").replace(/,? please$/iu, "")
+}
+
 // spec/agent/deviceActions/telephony.md, "A latest-sender read names the whole address only when the owner asked for the whole number, on a phone that names it"
 export function senderAddressRequest(request: string): "review" | "explicit" | undefined {
-  const words = request.trim().replace(/\s+/gu, " ").replace(politeLead, "").replace(/[.!?]+$/u, "")
-  const ask = /(?:,? (?:and |but )?(?:ask me first|let me approve(?: it)? first|show me the approval|wait for my approval))$/iu
-  const target = words.replace(ask, "")
-  if (!/^(?:show(?: me)?|give me|tell me|read(?: me)?|what is|what['’]s|look up) (?:the )?(?:whole|full|complete) (?:phone )?number (?:of|for) (?:my |the )?(?:(?:newest|latest|last|most recent) (?:incoming )?(?:sms |text |message )?sender|sender of (?:my|the) (?:latest|last|most recent|newest) (?:text|sms|message))$/iu.test(target)) return undefined
-  return ask.test(words) ? "review" : "explicit"
+  const words = senderWords(request)
+  const target = /^(?:show(?: me)?|give me|tell me|read(?: me)?|what is|what['’]s|look up) (?:the )?(?:whole|full|complete) (?:phone )?number (.+)$/iu.exec(words.replace(askFirst, ""))?.[1]
+  if (target === undefined) return undefined
+  const sender = /^(?:of|for) (?:my |the )?(?:(?:newest|latest|last|most recent) (?:incoming )?(?:sms |text |message )?sender|sender of (?:my|the) (?:latest|last|most recent|newest) (?:text|sms|message))$/iu
+  if (!sender.test(target) && !latestText.test(target.replace(/^(?:that|which) /iu, ""))) return undefined
+  return askFirst.test(words) ? "review" : "explicit"
 }
 
 export function justPhoneTexts(request: string): boolean {
@@ -57,11 +65,10 @@ export function justPhoneTexts(request: string): boolean {
 
 export function latestSenderOnly(request: string): boolean {
   if (senderAddressRequest(request) !== undefined) return true
-  const words = request.trim().replace(/\s+/gu, " ").replace(politeLead, "").replace(/^tell me /iu, "")
-    .replace(/[.!?]+$/u, "").replace(/,? please$/iu, "")
+  const words = senderWords(request).replace(askFirst, "").replace(/^tell me /iu, "")
     .replace(/(?:[,?.! ]+)(?:(?:just|only) )?(?:the )?last (?:4|four)(?: digits)?(?: only)?$/iu, "")
   return /^(?:(?:look up|check|show|show me|find|get|identify) )?(?:the )?sender of (?:my|the) (?:newest|latest|last|most recent) (?:incoming )?(?:sms|text(?: message)?|message)$/iu.test(words) ||
-    /^who (?:(?:texted|messaged) me (?:last|most recently|just now)|(?:last|just) (?:texted|messaged) me)$/iu.test(words) ||
+    (/^who /iu.test(words) && latestText.test(words.slice(4))) ||
     /^who sent (?:me )?(?:(?:my|the) )?(?:latest|last|newest|most recent) (?:incoming )?(?:text(?: message)?|sms|message)$/iu.test(words) ||
     /^who (?:is|was) (?:my|the) (?:latest|last|newest|most recent) (?:incoming )?(?:text(?: message)?|sms|message) from$/iu.test(words)
 }

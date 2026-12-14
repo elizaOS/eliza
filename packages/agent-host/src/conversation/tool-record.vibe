@@ -1,5 +1,6 @@
 // spec/agent/conversation/planning.md, "An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended"
 import { Schema } from "effect"
+import { deviceOperationTypes } from "@elizaos/agent"
 import { asRecord, truncateWellFormed, type GenerateTextParams, type ToolCall } from "@elizaos/core"
 import { carriesARecord, maxRecordedArguments, maxRecordedValueChars, recordedOutcome, recordedSteps, type RecordedOutcome } from "../../gen/agent__conversation__planning.ts"
 import type { PlannedStep } from "./planning.vibe"
@@ -192,7 +193,7 @@ function phoneReadCall(call: RecordedToolCall): boolean {
   const args = asRecord(typeof call.arguments === "string" ? parseJsonSafe(call.arguments) : call.arguments)
   const deferred = call.name === RUN_ACTION_NAME
   const action = deferred && typeof args?.action === "string" ? args.action.trim().toLowerCase() : ""
-  if (deferred && action !== proposeDeviceAction.name.toLowerCase() && !phoneReadTypes.has(action)) return false
+  if (deferred && action !== proposeDeviceAction.name.toLowerCase() && !deviceOperationTypes.some((type) => type === action)) return false
   const input = deferred ? asRecord(args?.args) : args
   const raw = input?.operation
   const type = asRecord(typeof raw === "string" ? parseJsonSafe(raw) : raw)?.type ?? (deferred ? input?.type ?? action : undefined)
