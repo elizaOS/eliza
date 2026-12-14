@@ -1,0 +1,9 @@
+// run329a-speech-retry-overflow
+import { assert, it } from "@effect/vitest"
+import { speechFailureOf } from "../src/speech-route.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(speechFailureOf({ code: "voice-http-429", data: { retryAfterSeconds: 1e308 } }), { tag: "RateLimited", retryAfterMs: 3600000 })
+  })
+})
