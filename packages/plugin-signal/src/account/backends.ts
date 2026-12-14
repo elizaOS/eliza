@@ -158,8 +158,7 @@ interface HttpServiceCtx {
 }
 
 export function searchNeedleOf(text: string): string {
-  const trimmed = text.trim().toLowerCase()
-  return trimmed.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "") === "" ? "" : trimmed
+  return text.trim().toLowerCase().replace(/[\p{Cf}\u2800\ufffc]/gu, "")
 }
 
 function wsUrlOf(origin: string, path: string): string {

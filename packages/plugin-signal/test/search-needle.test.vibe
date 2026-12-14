@@ -7,5 +7,6 @@ it.effect("regression", effect () => {
     assert.strictEqual(searchNeedleOf(" Hello "), "hello")
     assert.strictEqual(searchNeedleOf("  "), "")
     assert.strictEqual(searchNeedleOf("\u200b"), "")
+    assert.strictEqual(searchNeedleOf("hel\u200blo"), "hello")
   })
 })
