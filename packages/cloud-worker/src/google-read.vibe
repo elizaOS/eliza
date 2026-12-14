@@ -52,7 +52,7 @@ export const hasControlCharacter = (text: string) => [...text].some((character) 
 const rfcMessageId = /^<[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9.-]+>$/
 const history = /^[0-9]+$/
 const revision = /^\d{1,20}$/
-const partIdPattern = /^[0-9.]{1,32}$/
+const partIdPattern = /^(?=.{1,32}$)\d+(?:\.\d+)*$/
 const mimeToken = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,63}$/i
 export const attachmentMaxBytes = 8 * 1024 * 1024
 export const attachmentMimeTypes: ReadonlyArray<string> = ["application/pdf", "text/plain", "image/png", "image/jpeg", "image/webp"]

@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { attachmentDescriptor, attachmentSelection } from "../src/google-read.vibe"
+
+const select = (partId: string) => attachmentSelection(new URLSearchParams({ messageId: "m1", partId, historyId: "7" }))
+
+it("Only a dotted numeric part id selects an attachment part", () => {
+  assert.deepStrictEqual(["0", "1.2.3"].map((id) => select(id)?.partId), ["0", "1.2.3"])
+  assert.deepStrictEqual(["1..2", ".1", "1.", "...."].map((id) => select(id)), [undefined, undefined, undefined, undefined])
+  const part = { partId: "1..2", filename: "a.pdf", mimeType: "application/pdf", body: { size: 3 } }
+  assert.strictEqual(attachmentDescriptor(part).supported, false)
+})
