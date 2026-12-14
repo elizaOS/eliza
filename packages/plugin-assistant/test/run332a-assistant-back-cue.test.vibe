@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { hasOwnerTravelCue } from "../src/travel.vibe"
+
+describe("hasOwnerTravelCue return statements", () => {
+  it("hears an owner who says they are back", () => {
+    assert.isTrue(hasOwnerTravelCue("I'm back"))
+    assert.isTrue(hasOwnerTravelCue("back now"))
+    assert.isTrue(hasOwnerTravelCue("back home"))
+    assert.isFalse(hasOwnerTravelCue("see you later"))
+  })
+})
