@@ -115,6 +115,17 @@ function normalizeBaseUrl(baseUrl: string): string {
   return baseUrl.replace(/\/+$/, "")
 }
 
+export function shownEndpoint(baseUrl: string): string {
+  try {
+    const url = new URL(baseUrl)
+    url.username = ""
+    url.password = ""
+    return url.toString().replace(/\/+$/, "")
+  } catch {
+    return baseUrl.replace(/\/\/[^/@\s]+@/, "//")
+  }
+}
+
 function isConfidentialDenial(code: string | undefined): boolean {
   return code !== undefined && code.startsWith("CONFIDENTIAL_INFERENCE_")
 }
@@ -160,12 +171,13 @@ effect function requestEndpoint(
   explicitWidth: boolean,
   callerSignal: AbortSignal | undefined,
 ): EndpointReply!EmbeddingProviderFailed {
-  const url = `${endpoint.baseUrl}/embeddings`
+  const requestUrl = `${endpoint.baseUrl}/embeddings`
+  const url = `${shownEndpoint(endpoint.baseUrl)}/embeddings`
   logger.debug(`[Embeddings] POST ${url} model=${endpoint.model} role=${endpoint.role}`)
   const response = try tryPromise({
     try: (signal) =>
       requestEmbedding(
-        url,
+        requestUrl,
         endpoint.model,
         endpoint.apiKey,
         wireInput,
@@ -419,7 +431,7 @@ effect function embed(
         }) catch effect () => {
           throw providerFailure({
             reason: `${endpoint.role} embedding response did not match expected vector layout.`,
-            url: `${endpoint.baseUrl}/embeddings`,
+            url: `${shownEndpoint(endpoint.baseUrl)}/embeddings`,
           })
         }
         return reply
@@ -446,10 +458,10 @@ effect function embed(
         ? squashed
         : providerFailure({
             reason: squashed instanceof Error ? squashed.message : String(squashed),
-            url: `${endpoint.baseUrl}/embeddings`,
+            url: `${shownEndpoint(endpoint.baseUrl)}/embeddings`,
             cause: squashed,
           })
-      failures.push(`${endpoint.role} ${endpoint.baseUrl}: ${failure.reason}`)
+      failures.push(`${endpoint.role} ${shownEndpoint(endpoint.baseUrl)}: ${failure.reason}`)
       const allowFallback = !isConfidentialDenial(failure.code)
       snapshot = stepEmbeddingRun(run, {
         type: "failEmbedding",

@@ -1,0 +1,10 @@
+// spec/embeddings/endpoint.md, "Endpoint credentials stay out of logs and failure text"
+import { assert, it } from "@effect/vitest"
+import { shownEndpoint } from "../src/embedding.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(shownEndpoint("https://user:secret@example.com/v1"), "https://example.com/v1")
+    assert.strictEqual(shownEndpoint("https://example.com/v1"), "https://example.com/v1")
+  })
+})
