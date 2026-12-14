@@ -101,7 +101,9 @@ export effect function clearCanvas(input: { frame: CanvasFrame; canvasId: string
 }
 
 export function canvasSnapshotReplyValid(reply: { readonly base64: string; readonly width: number; readonly height: number }): boolean {
-  return reply.base64.trim() !== "" && Number.isSafeInteger(reply.width) && Number.isSafeInteger(reply.height) && validCanvasSize(reply.width, reply.height)
+  const compact = reply.base64.replace(/\s+/gu, "")
+  const pixels = compact !== "" && /^[A-Za-z0-9+/]+={0,2}$/u.test(compact) && compact.length % 4 !== 1 && (!compact.includes("=") || compact.length % 4 === 0)
+  return pixels && Number.isSafeInteger(reply.width) && Number.isSafeInteger(reply.height) && validCanvasSize(reply.width, reply.height)
 }
 
 export effect function snapshotCanvas(input: { frame: CanvasFrame; canvasId: string; options?: SnapshotOptions }, port: CanvasPlugin = Canvas) {

@@ -7,5 +7,6 @@ it.effect("regression", effect () => {
     assert.isTrue(canvasSnapshotReplyValid({ base64: "iVBORw0KGgo=", width: 800, height: 600 }))
     assert.isFalse(canvasSnapshotReplyValid({ base64: "", width: 800, height: 600 }))
     assert.isFalse(canvasSnapshotReplyValid({ base64: "iVBORw0KGgo=", width: 0, height: -1 }))
+    assert.isFalse(canvasSnapshotReplyValid({ base64: "not-base64!!", width: 800, height: 600 }))
   })
 })
