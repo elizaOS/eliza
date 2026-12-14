@@ -164,6 +164,10 @@ export effect function observeGatewayEvents(
   )
 }
 
+export function gatewaySessionMatches(current: { readonly url: string | null; readonly sessionId: string | null }, sessionId: string, url: string): boolean {
+  return sessionId.trim() !== "" && current.sessionId === sessionId && current.url !== null && current.url.trim() === url.trim()
+}
+
 export effect function openManagedGatewaySession(options: GatewayConnectOptions, port: GatewayPlugin = Gateway) {
   const endpointId = options.url.trim()
   if (endpointId === "") throw new GatewaySessionRefused()
@@ -175,9 +179,9 @@ export effect function openManagedGatewaySession(options: GatewayConnectOptions,
     nativeReply("Gateway", "connect", ConnectedSchema, () => port.connect(options)),
     (opened) => effect {
       const sessionId = opened.sessionId
-      if (opened.connected && sessionId !== undefined && sessionId !== "") {
+      if (opened.connected && sessionId !== undefined && sessionId.trim() !== "") {
         const current = nativeReply("Gateway", "getConnectionInfo", ConnectionInfoSchema, () => port.getConnectionInfo()) catch () => undefined
-        if (current?.sessionId === sessionId && current.url === options.url) {
+        if (current !== undefined && gatewaySessionMatches(current, sessionId, options.url)) {
           nativeCall("Gateway", "disconnect", () => port.disconnect()) catch () => undefined
         }
       }
@@ -185,7 +189,7 @@ export effect function openManagedGatewaySession(options: GatewayConnectOptions,
     },
   )
   const connection = connected.sessionId
-  if (!connected.connected || connection === undefined || connection === "") throw new GatewaySessionRefused()
+  if (!connected.connected || connection === undefined || connection.trim() === "") throw new GatewaySessionRefused()
   const active: GatewayConnection = try confirmGatewayHandshake(endpointId, pending.connectionGeneration, true)
   return {
     sessionId: connection,

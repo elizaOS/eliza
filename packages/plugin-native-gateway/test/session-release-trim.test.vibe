@@ -1,0 +1,11 @@
+// spec/nativeGateway/index.md, "Story: Connect to the gateway I chose and isolate its replies"
+import { assert, it } from "@effect/vitest"
+import { gatewaySessionMatches } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.isTrue(gatewaySessionMatches({ url: "https://gw.example", sessionId: "s1" }, "s1", " https://gw.example "))
+    assert.isFalse(gatewaySessionMatches({ url: "https://gw.example", sessionId: "s1" }, "s2", "https://gw.example"))
+    assert.isFalse(gatewaySessionMatches({ url: "https://gw.example", sessionId: " " }, " ", "https://gw.example"))
+  })
+})
