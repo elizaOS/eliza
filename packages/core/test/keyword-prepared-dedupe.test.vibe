@@ -1,0 +1,14 @@
+// spec/core/protocols.md, "Story: Match catalog keywords without changing their authored identity or order"
+import { assert, it } from "@effect/vitest"
+import { collectKeywordTermMatches, prepareKeywordTerms } from "../src/i18n/keyword-matching.vibe"
+
+it("each catalog keyword is prepared once however it is spelled (spec/core/protocols.md)", () => {
+  assert.deepStrictEqual(
+    prepareKeywordTerms(["AI", "ai", " ai ", "ＡＩ", "ml"]).map((entry) => entry.term),
+    ["AI", "ml"],
+  )
+  assert.deepStrictEqual(
+    [...collectKeywordTermMatches(["we use ai daily"], ["AI", "ai", " ai "])],
+    ["AI"],
+  )
+})
