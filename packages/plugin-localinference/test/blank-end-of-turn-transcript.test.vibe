@@ -17,4 +17,6 @@ it("no blank-rendering transcript is scored for end of turn", () => {
   assert.strictEqual(endOfTurnTranscript({ transcript: "\u2800\u0301" }), undefined)
   assert.strictEqual(endOfTurnTranscript({ transcript: " \u200bsee you tomorrow\uFFFC " }), "see you tomorrow")
   assert.strictEqual(endOfTurnTranscript({}), undefined)
+  assert.strictEqual(endOfTurnTranscript({ transcript: "see you \u0301" }), "see you")
+  assert.strictEqual(endOfTurnText("cafe\u0301"), "cafe\u0301")
 })

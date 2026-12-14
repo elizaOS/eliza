@@ -26,7 +26,10 @@ const END_OF_TURN_BLANK_EDGE =
 // emptiness test only, so base-plus-mark values stay visible.
 export function endOfTurnText(value: string | undefined): string | undefined {
   if (value === undefined) return undefined
-  const cleaned = value.trim().replace(END_OF_TURN_BLANK_EDGE, "")
+  // A lone mark dangling after whitespace at the trailing edge names
+  // nothing and is stripped with that whitespace; a mark attached to a base
+  // character (no whitespace before it) stays part of the visible text.
+  const cleaned = value.trim().replace(END_OF_TURN_BLANK_EDGE, "").replace(/\s[\p{M}\s]*$/u, "")
   return cleaned.replace(END_OF_TURN_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
 }
 
