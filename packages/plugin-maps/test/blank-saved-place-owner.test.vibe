@@ -1,0 +1,37 @@
+// spec/maps/savedPlaces.md, "A save under a known key repeats its first outcome, and only a new change writes"
+import { assert, it } from "@effect/vitest"
+import { agentSaves, visibleText, type AgentSavedPlaceStore } from "../src/saves.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it.effect("no place is saved under a blank-rendering owner or key", effect () => {
+  let stored: string | undefined
+  let revision: number | undefined
+  const store: AgentSavedPlaceStore = {
+    read: () => stored === undefined ? undefined : { revision: revision ?? 0, text: stored },
+    write: (_owner, expected, text) => {
+      if (expected !== revision) return false
+      revision = (revision ?? 0) + 1
+      stored = text
+      return true
+    },
+  }
+  const saves = agentSaves(store)
+  const place = { provider: "test", providerPlaceId: "p1", name: "Cafe", coordinates: { latitude: 0, longitude: 0 } }
+  const blankOwner = try Effect.flip(saves.save("\u200b", place))
+  assert.strictEqual(blankOwner.code, "invalid-response")
+  const blankKey = try Effect.flip(saves.save("owner", place, undefined, "\uFFFC"))
+  assert.strictEqual(blankKey.code, "invalid-response")
+  const saved = try saves.save(" owner ", place, "\u2800", " key-1 ")
+  assert.strictEqual(saved.savedPlace.ownerEntityId, "owner")
+  assert.strictEqual(saved.savedPlace.label, "Cafe")
+  assert.strictEqual(saved.key, "key-1")
+  const listed = try saves.list("owner")
+  assert.strictEqual(listed.length, 1)
+  const removed = try saves.remove("owner", ` ${saved.savedPlace.id} `)
+  assert.strictEqual(removed?.removed.id, saved.savedPlace.id)
+})

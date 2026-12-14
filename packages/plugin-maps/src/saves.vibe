@@ -1,4 +1,31 @@
 // spec/maps/savedPlaces.md, "A save under a known key repeats its first outcome, and only a new change writes"
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls) name nothing here: a value made
+// only of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; a visible value is returned
+// unmutated apart from trimming the ends. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? trimmed : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. Only a clean, visible id is returned,
+// trimmed of surrounding whitespace.
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = visibleText(value)
+  if (trimmed === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 import type { AgentRuntime, AppliedEffectReceipt, EffectReceipt } from "@elizaos/core"
 import { agentChangesLimit, agentPlacesLimit, saveCommitted, saveCourse } from "../gen/maps__savedPlaces.effect.vibe"
 import { AgentPlaceRef, boundedText, MapsFailure } from "@elizaos/plugin-maps-client"
@@ -172,11 +199,13 @@ export function agentSaves(store: AgentSavedPlaceStore) {
     return { revision: stored.revision, saves }
   }
 
-  effect function save(ownerEntityId: string, place: AgentPlaceRef, label?: string, idempotencyKey?: string): SaveOutcome!MapsFailure {
-    const name = label?.trim() || place.name
+  effect function save(rawOwnerEntityId: string, place: AgentPlaceRef, label?: string, idempotencyKey?: string): SaveOutcome!MapsFailure {
+    const ownerEntityId = visibleId(rawOwnerEntityId)
+    if (ownerEntityId === undefined) throw new MapsFailure({ code: "invalid-response", message: "A saved-place owner is required." })
+    const name = visibleText(label) ?? visibleText(place.name) ?? ""
     if (!boundedText(name, 120)) throw new MapsFailure({ code: "invalid-response", message: "A saved-place name is required." })
-    const explicit = idempotencyKey?.trim()
-    if (explicit !== undefined && (explicit === "" || explicit.length > 200)) throw new MapsFailure({ code: "invalid-response", message: "The idempotency key is invalid." })
+    const explicit = idempotencyKey === undefined ? undefined : visibleId(idempotencyKey)
+    if (idempotencyKey !== undefined && (explicit === undefined || explicit.length > 200)) throw new MapsFailure({ code: "invalid-response", message: "The idempotency key is invalid." })
     const digest = try mapError(tryPromise(() => sha256(JSON.stringify({ place, label: name }))), () => storage("Saved places could not be read."))
     const key = explicit ?? `maps-save:${digest}`
     const id = `maps-place:${try mapError(tryPromise(() => sha256(JSON.stringify([ownerEntityId, place.provider, place.providerPlaceId]))), () => storage("Saved places could not be read."))}`
@@ -223,11 +252,16 @@ export function agentSaves(store: AgentSavedPlaceStore) {
     throw storage("Saved-place persistence remained contended.")
   }
 
-  effect function list(ownerEntityId: string): (readonly AgentSavedPlace[])!MapsFailure {
+  effect function list(rawOwnerEntityId: string): (readonly AgentSavedPlace[])!MapsFailure {
+    const ownerEntityId = visibleId(rawOwnerEntityId)
+    if (ownerEntityId === undefined) throw new MapsFailure({ code: "invalid-response", message: "A saved-place owner is required." })
     return (try load(ownerEntityId)).saves.savedPlaces
   }
 
-  effect function remove(ownerEntityId: string, id: string): RemoveOutcome!MapsFailure {
+  effect function remove(rawOwnerEntityId: string, rawId: string): RemoveOutcome!MapsFailure {
+    const ownerEntityId = visibleId(rawOwnerEntityId)
+    const id = visibleId(rawId)
+    if (ownerEntityId === undefined || id === undefined) return undefined
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       const { revision, saves } = try load(ownerEntityId)
       const removed = saves.savedPlaces.find((saved) => saved.id === id)
