@@ -30,7 +30,7 @@ export effect function splitterSettings(fields?: RecursiveCharacterTextSplitterP
   return {
     chunkSize,
     chunkOverlap,
-    separators: fields?.separators ?? ["\n\n", "\n", " ", ""],
+    separators: [...(fields?.separators ?? ["\n\n", "\n", " ", ""])],
     keepSeparator: fields?.keepSeparator ?? true,
     lengthFunction: fields?.lengthFunction ?? ((t: string) => t.length),
   }
