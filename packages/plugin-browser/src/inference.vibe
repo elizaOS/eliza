@@ -68,6 +68,10 @@ export function boundRouteId(routeId: number, credential: string, endpoint: stri
   return Number.isSafeInteger(routeId) && routeId > 0 && credential.trim().length > 0 && endpoint.trim().length > 0 ? routeId : 0
 }
 
+export function accountRouteOf(route: AccountRouteCredential | undefined): number {
+  return route === undefined ? 0 : boundRouteId(route.routeId, route.credential, route.endpoint)
+}
+
 export effect function makeInferenceSession(start: InferenceState = Inf.initial): InferenceSession!! {
   const { machine, step, receive } = try openScopedMachine(Inf.machine(start), Inf.Machine)
 
@@ -83,7 +87,7 @@ export effect function makeInferenceSession(start: InferenceState = Inf.initial)
     messages: readonly InferenceMessagePart[],
     redaction: RedactionContext = {},
   ): (PreparedInferencePayload | undefined)!! {
-    const accountRoute = route !== undefined && boundRouteId(route.routeId, route.credential, route.endpoint)
+    const accountRoute = accountRouteOf(route)
     const preparedMessages: Array<{ readonly role: InferenceMessagePart["role"]; readonly content: unknown }> = []
     let dominantKind: InferenceContentKind = "SystemText"
     for (const part of messages) {
