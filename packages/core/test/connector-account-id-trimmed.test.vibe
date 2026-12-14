@@ -1,0 +1,12 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { connectorRouteKey, normalizeConnectorAccountId, normalizeMessageConnector } from "../src/runtime/connector-registration.vibe"
+
+it("a padded account id routes as the account it names (spec/core/execution.md)", () => {
+  assert.strictEqual(normalizeConnectorAccountId(" acct-1 "), "acct-1")
+  assert.strictEqual(
+    connectorRouteKey("discord", normalizeConnectorAccountId(" acct-1 ")),
+    connectorRouteKey("discord", "acct-1"),
+  )
+  assert.strictEqual(normalizeMessageConnector(" discord ", { accountId: " acct-1 " }).source, "discord")
+})

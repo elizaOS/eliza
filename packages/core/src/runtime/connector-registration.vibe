@@ -16,12 +16,12 @@ function labelFromMessageConnectorSource(source: string): string {
   return label || "Message Connector"
 }
 
-const CONNECTOR_ACCOUNT_KEY_SEPARATOR = "\u0000"
+const CONNECTOR_ACCOUNT_KEY_SEPARATOR = "\^@"
 
 export function normalizeConnectorAccountId(
   accountId: unknown,
 ): string | undefined {
-  return (typeof accountId === "string" && accountId.trim()) || undefined
+  return (typeof accountId === "string" && accountId.trim()) ? accountId.trim() : undefined
 }
 
 export function connectorRouteKey(source: string, accountId?: string): string {
@@ -169,7 +169,7 @@ function normalizeConnector<K extends object, H extends object>(
   const accountId = normalizeConnectorAccountId(metadata.accountId)
     ?? normalizeConnectorAccountId(metadata.account?.accountId)
   return {
-    source,
+    source: source.trim(),
     accountId,
     account: normalizeConnectorAccountRef(source, metadata.account, accountId),
     label: metadata.label?.trim() || labelFromMessageConnectorSource(source),
