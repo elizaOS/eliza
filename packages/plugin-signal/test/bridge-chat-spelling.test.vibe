@@ -1,0 +1,14 @@
+// spec/signal/chats.md, "Choosing a filter, searching, refreshing or paging loads pages under ticketed reads and single-use cursors"
+import { assert, it } from "@effect/vitest"
+import { bridgeWordIs, decodeBridgeChat } from "../src/account/backend-loopback.ts"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(bridgeWordIs(" Admin ", "admin"), true)
+    assert.strictEqual(bridgeWordIs("member", "admin"), false)
+    const chat = decodeBridgeChat({ id: "chat-1", type: " Group-V2 ", title: "\u200b", members: [{ aci: "550e8400-e29b-41d4-a716-446655440000", name: " Ann ", role: " Admin " }] }, { bridgeChatIds: new Map(), chatOverlays: new Map(), bridgeMsgIdToNum: new Map(), numToBridgeMsgId: new Map() } as never)
+    assert.strictEqual(chat?.kind, "GroupV2")
+    assert.strictEqual(chat?.title, "chat-1")
+    assert.strictEqual(chat?.members?.[0]?.role, "admin")
+  })
+})

@@ -116,6 +116,10 @@ interface LoopbackCtx {
   readonly hydrateOverlays: () => Promise<void>
 }
 
+export function bridgeWordIs(value: string | undefined, word: string): boolean {
+  return value !== undefined && value.trim().toLowerCase() === word
+}
+
 function parseLoopbackUrl(raw: string): URL {
   let parsed: URL
   try {
@@ -359,7 +363,7 @@ function rebaseUnreadBaseline(state: LoopbackState, wireId: string, overlay: Loo
   return bridgeUnread
 }
 
-function decodeBridgeChat(raw: unknown, state: LoopbackState): SignalChat | undefined {
+export function decodeBridgeChat(raw: unknown, state: LoopbackState): SignalChat | undefined {
   const rec = asRecord(raw)
   const rawId = (readStr(rec, "id") ?? readStr(rec, "chat"))?.trim()
   if (rawId === undefined || rawId === "") return undefined
@@ -368,13 +372,14 @@ function decodeBridgeChat(raw: unknown, state: LoopbackState): SignalChat | unde
   const wireId = normalizeWireChatId(rawId)
   state.bridgeChatIds.set(wireId, rawId)
   const overlay = state.chatOverlays.get(wireId)
-  const rawType = readStr(rec, "type") ?? readStr(rec, "kind")
+  const rawType = (readStr(rec, "type") ?? readStr(rec, "kind"))?.trim().toLowerCase().replace(/[-_\s]/g, "")
   const kind: ChatKind = wireId === "note:self"
     ? "NoteToSelf"
-    : (rawType === "group" || rawType === "GroupV2" || wireId.startsWith("group:"))
+    : (rawType === "group" || rawType === "groupv2" || wireId.startsWith("group:"))
       ? "GroupV2"
       : "DirectChat"
-  const title = readStr(rec, "title")?.trim() || wireId
+  const namedTitle = readStr(rec, "title")?.trim()
+  const title = namedTitle !== undefined && namedTitle.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "") !== "" ? namedTitle : wireId
   const phone = (readStr(rec, "number") ?? readStr(rec, "phone"))?.trim()
   const rawAci = readStr(rec, "aci")?.trim()
   const aci = rawAci !== undefined && rawAci !== "" ? normalizeWireChatId(rawAci) : undefined
@@ -410,7 +415,7 @@ function decodeBridgeChat(raw: unknown, state: LoopbackState): SignalChat | unde
     if (mAci === undefined || mAci === "") return []
     const mName = readStr(m, "name")?.trim()
     const mPhone = readStr(m, "phone")?.trim()
-    const role: "admin" | "member" = readStr(m, "role") === "admin" ? "admin" : "member"
+    const role: "admin" | "member" = bridgeWordIs(readStr(m, "role"), "admin") ? "admin" : "member"
     return [{
       aci: normalizeWireChatId(mAci),
       ...(mName === undefined || mName === "" ? {} : { name: mName }),
