@@ -91,9 +91,13 @@ effect function routineState(routineId: string) {
   }
 }
 
+export function knownRoutineId(keys: Readonly<Record<string, string>>, idempotencyKey: string): string | undefined {
+  return Object.hasOwn(keys, idempotencyKey) ? keys[idempotencyKey] : undefined
+}
+
 export effect function createRoutine(input: RoutineCreate) {
   const index = try routineIndex()
-  const known = index.keys[input.idempotencyKey]
+  const known = knownRoutineId(index.keys, input.idempotencyKey)
   const routineId = known ?? `routine-${try Effect.orDie(Effect.try(() => stringToUuid(input.idempotencyKey)))}`
   if (known === undefined) {
     const crons = routineCrons(input)

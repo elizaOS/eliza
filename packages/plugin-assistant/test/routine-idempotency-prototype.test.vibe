@@ -1,0 +1,11 @@
+// spec/assistant/routines.md, "A creation with an idempotency key creates at most one definition"
+import { assert, it } from "@effect/vitest"
+import { knownRoutineId } from "../src/routines.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(knownRoutineId({}, "toString"), undefined)
+    assert.strictEqual(knownRoutineId({}, "constructor"), undefined)
+    assert.strictEqual(knownRoutineId({ toString: "routine-1" }, "toString"), "routine-1")
+  })
+})
