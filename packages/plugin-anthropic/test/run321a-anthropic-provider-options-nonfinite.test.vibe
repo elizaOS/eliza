@@ -1,0 +1,11 @@
+// run321a-anthropic-provider-options-nonfinite
+import { assert, it } from "@effect/vitest"
+import { readProviderOptions } from "../src/provider-options.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.equal(readProviderOptions({ anthropic: { temperature: Number.NaN } }), undefined)
+    assert.equal(readProviderOptions({ anthropic: { temperature: Number.POSITIVE_INFINITY } }), undefined)
+    assert.ok(readProviderOptions({ agentName: "a" }) !== undefined)
+  })
+})

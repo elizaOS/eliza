@@ -104,7 +104,7 @@ effect function readProviderOptionValue(
   if (
     value === null
     || typeof value === "string"
-    || typeof value === "number"
+    || (typeof value === "number" && Number.isFinite(value))
     || typeof value === "boolean"
   ) {
     if (!visitAlreadyReserved) try reserve(ctx, 1)
