@@ -1,0 +1,23 @@
+// spec/embeddings/index.md, "Story: Embed every input in the configured vector space"
+import { assert, describe, it } from "@effect/vitest"
+import { embeddingEndpointUrl } from "../src/embedding.vibe"
+
+describe("embedding endpoint URL", () => {
+  it("appends the embeddings path to a plain base URL", () => {
+    assert.strictEqual(embeddingEndpointUrl("https://api.openai.com/v1"), "https://api.openai.com/v1/embeddings")
+    assert.strictEqual(embeddingEndpointUrl("https://api.openai.com/v1/"), "https://api.openai.com/v1/embeddings")
+  })
+
+  it("does not double the path when the configured URL already ends in /embeddings", () => {
+    assert.strictEqual(embeddingEndpointUrl("https://api.openai.com/v1/embeddings"), "https://api.openai.com/v1/embeddings")
+    assert.strictEqual(embeddingEndpointUrl("https://api.openai.com/v1/embeddings/"), "https://api.openai.com/v1/embeddings")
+  })
+
+  it("keeps a query string after the path, as Azure-style endpoints require", () => {
+    assert.strictEqual(
+      embeddingEndpointUrl("https://example.openai.azure.com/openai/deployments/model/embeddings?api-version=2024-02-01"),
+      "https://example.openai.azure.com/openai/deployments/model/embeddings?api-version=2024-02-01",
+    )
+    assert.strictEqual(embeddingEndpointUrl("https://example.test/v1?api-version=1"), "https://example.test/v1/embeddings?api-version=1")
+  })
+})
