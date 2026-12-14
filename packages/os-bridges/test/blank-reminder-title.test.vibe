@@ -1,0 +1,26 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"
+import { assert, it } from "@effect/vitest"
+import { remindersClient, visibleText } from "../src/bridges/reminders.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\uFFFC"), undefined)
+  assert.strictEqual(visibleText("\u{16FE4}"), undefined)
+  assert.strictEqual(visibleText(" visible "), "visible")
+})
+
+it.live("no reminder is scheduled or saved under a blank-rendering title", () => effect {
+  let scheduled: { title?: string; body?: string } = {}
+  let saved: { title?: string } = {}
+  const plugin = {
+    listReminders: async () => ({ reminders: [], notificationsEnabled: true }),
+    scheduleReminder: async (input: { id: string; at: number; title: string; body?: string }) => { scheduled = input; return { id: input.id, status: "scheduled", at: input.at, mode: "inexact", message: "ok" } },
+    saveTodo: async (input: { id: string; title: string }) => { saved = input; return { id: input.id, status: "failed", mode: "none", message: "no" } },
+  }
+  const reminders = remindersClient({ plugin: plugin as never })
+  try promise(() => reminders.schedule({ id: "r1", title: "\u200b", body: "\u2800", at: 1 }))
+  assert.strictEqual(scheduled.title, "")
+  assert.strictEqual(scheduled.body, undefined)
+  try promise(() => reminders.saveTodo({ id: "t1", title: "\uFFFC" }))
+  assert.strictEqual(saved.title, "")
+})
