@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { boundedUnsubscribeScanLimit } from "../src/inbox/unsubscribe.vibe"
+
+describe("boundedUnsubscribeScanLimit", () => {
+  it("falls back on a non-finite scan limit", () => {
+    assert.strictEqual(boundedUnsubscribeScanLimit(undefined), 100)
+    assert.strictEqual(boundedUnsubscribeScanLimit(25), 25)
+    assert.strictEqual(boundedUnsubscribeScanLimit(25.9), 25)
+    assert.strictEqual(boundedUnsubscribeScanLimit(0), 1)
+    assert.strictEqual(boundedUnsubscribeScanLimit(999), 250)
+    assert.strictEqual(boundedUnsubscribeScanLimit(Number.NaN), 100)
+    assert.strictEqual(boundedUnsubscribeScanLimit(Number.POSITIVE_INFINITY), 100)
+    assert.strictEqual(boundedUnsubscribeScanLimit(Number.NEGATIVE_INFINITY), 100)
+  })
+})
