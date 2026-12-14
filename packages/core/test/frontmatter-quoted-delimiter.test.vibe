@@ -1,0 +1,24 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseFrontmatterDocument } from "../src/markdown/frontmatter.vibe"
+
+it.effect("frontmatter closes after a delimiter line inside a quoted scalar (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
+  assert.deepStrictEqual(
+    parseFrontmatterDocument("---\ndescription: \"line\n---\nmore\"\ntitle: x\n---\nBody"),
+    {
+      kind: "parsed",
+      frontmatter: { description: "line --- more", title: "x" },
+      body: "Body",
+      raw: "description: \"line\n---\nmore\"\ntitle: x",
+    },
+  )
+  const invalid = parseFrontmatterDocument("---\n: [\n---\nBody\n---\nMore")
+  assert.deepStrictEqual(
+    invalid.kind === "invalid" ? [invalid.code, invalid.raw, invalid.body] : [invalid.kind],
+    ["invalid-yaml", ": [", "Body\n---\nMore"],
+  )
+  assert.deepStrictEqual(
+    parseFrontmatterDocument("---\ntitle: x\n---\nBody\n---\nMore"),
+    { kind: "parsed", frontmatter: { title: "x" }, body: "Body\n---\nMore", raw: "title: x" },
+  )
+})
