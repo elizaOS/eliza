@@ -129,10 +129,6 @@ import {
 import { buildShiftHandoffDigest } from "./optimization.vibe"
 import type { AcpService } from "./acp.vibe"
 
-export function taskListLimit(limit: number | undefined, fallback: number): number {
-  return limit !== undefined && Number.isFinite(limit) ? Math.max(1, Math.min(Math.floor(limit), 100)) : fallback
-}
-
 export const ORCHESTRATOR_TASK_SERVICE_TYPE = "ORCHESTRATOR_TASK_SERVICE"
 
 export interface TaskStore {
@@ -246,6 +242,10 @@ export interface OrchestratorWidgetSnapshot {
   readonly tasks: readonly OrchestratorWidgetTask[]
   readonly activeCount: number
   readonly totalCount: number
+}
+
+export function taskListLimit(limit: number | undefined, fallback: number): number {
+  return limit !== undefined && Number.isFinite(limit) ? Math.max(1, Math.min(Math.floor(limit), 100)) : fallback
 }
 
 export function buildOrchestratorWidgetSnapshot(
@@ -439,7 +439,7 @@ export class OrchestratorTaskService extends Service {
       }
       return true
     })
-    const limit = taskListLimit(filter.limit, 50)
+    const limit = Math.max(1, Math.min(filter.limit ?? 50, 100))
     return filtered.slice(0, limit)
   }
 
