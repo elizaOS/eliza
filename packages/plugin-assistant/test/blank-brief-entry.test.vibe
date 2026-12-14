@@ -18,4 +18,8 @@ it("no brief entry or check-in note is named by blank-rendering text", () => {
   assert.strictEqual(briefEntryTitle(" \u200bStretch\uFFFC ", "Untitled routine"), "Stretch")
   assert.strictEqual(briefEntryText("\u{16FE4}"), undefined)
   assert.strictEqual(briefEntryText(" \u200bfelt good\uFFFC "), "felt good")
+  assert.strictEqual(briefEntryTitle("\u200B", "Untitled event"), "Untitled event")
+  assert.strictEqual(briefEntryTitle("\u2800", "Untitled to-do"), "Untitled to-do")
+  assert.strictEqual(briefEntryText("\u200B"), undefined)
+  assert.strictEqual(briefEntryText("\uD800"), undefined)
 })
