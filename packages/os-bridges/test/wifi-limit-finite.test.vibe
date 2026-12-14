@@ -1,0 +1,15 @@
+// spec/os/android/wifi.md, "Story: Find the networks around a device that manages its own Wi-Fi"
+import { assert, it } from "@effect/vitest"
+import { limitWifiNetworks } from "../src/bridges/wifi.vibe"
+
+it("a non-finite or non-positive Wi-Fi list limit refuses the list", () => {
+  const networks = ["home", "cafe", "office"]
+  assert.deepStrictEqual(limitWifiNetworks(networks, undefined), networks)
+  assert.deepStrictEqual(limitWifiNetworks(networks, 2), ["home", "cafe"])
+  assert.deepStrictEqual(limitWifiNetworks(networks, 2.5), ["home", "cafe"])
+  assert.deepStrictEqual(limitWifiNetworks(networks, 0), [])
+  assert.deepStrictEqual(limitWifiNetworks(networks, -1), [])
+  assert.deepStrictEqual(limitWifiNetworks(networks, Number.NaN), [])
+  assert.deepStrictEqual(limitWifiNetworks(networks, Number.POSITIVE_INFINITY), [])
+  assert.deepStrictEqual(limitWifiNetworks(networks, Number.NEGATIVE_INFINITY), [])
+})

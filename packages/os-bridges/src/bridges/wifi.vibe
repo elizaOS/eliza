@@ -55,11 +55,20 @@ schema Change { success: boolean; message?: string }
 schema Connectivity { online: boolean; validated: boolean; captivePortal: boolean; ssid: string | null }
 schema Join { status: "connected" | "captivePortal" | "declined" | "unverified" | "notConnected" | "wrongPassword" | "savedNetwork" }
 
+// A given limit that cannot hold (non-finite or non-positive) refuses the
+// list instead of offering every network: Infinity, NaN and a negative limit
+// all fell through to the unbounded strongest list. An omitted limit still
+// offers every network; a finite fractional cap floors.
+export function limitWifiNetworks<T>(networks: readonly T[], limit: number | undefined): T[] {
+  if (limit === undefined) return [...networks]
+  if (!Number.isFinite(limit) || limit <= 0) return []
+  return networks.slice(0, Math.floor(limit))
+}
+
 function offers(found: readonly (WiFiNetwork & { security: WiFiSecurity })[], options: ListNetworksOptions | undefined): ListNetworksResult {
   const byRow = new Map(found.map((network): [ScanRow, WiFiNetwork] => [{ network: network.ssid, strength: network.rssi, security: SECURITY[network.security] }, network]))
   const strongest = offeredRows([...byRow.keys()], options?.joinable === true).flatMap((row) => byRow.get(row) ?? []).sort((a, b) => b.rssi - a.rssi)
-  const limit = options?.limit
-  return { networks: limit !== undefined && limit > 0 ? strongest.slice(0, limit) : strongest }
+  return { networks: limitWifiNetworks(strongest, options?.limit) }
 }
 
 function reported(read: ConnectivityResult): ConnectivityResult {
