@@ -1,0 +1,25 @@
+// spec/os/signIn/cloudRequests.md, "A request is sent only to the deployment origin, admitted by the gate, with headers its route admits"
+import { assert, it } from "@effect/vitest"
+import { cloudClient, targetOf, visibleText } from "../src/bridges/cloud.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\uFFFC"), undefined)
+  assert.strictEqual(visibleText("\u{16FE4}"), undefined)
+})
+
+it("a blank-rendering query key or value adds no pair", () => {
+  assert.strictEqual(targetOf({ method: "GET", path: "/x" as never, query: { q: "\u200b", "\u2800": "v", keep: "1" } }), "/x?keep=1")
+})
+
+it.live("no cloud request or external link is sent by blank-rendering text", () => effect {
+  let calls = 0
+  const plugin = { request: async () => { calls += 1; return {} }, openExternal: async () => { calls += 1; return { opened: true } } }
+  const cloud = cloudClient(plugin as never)
+  let refused = 0
+  try { try promise(() => cloud.request({ method: "GET", path: "\u200b" as never })) } catch { refused += 1 }
+  try { try promise(() => cloud.request({ method: "GET", path: "/x" as never, expectedCredentialId: "\uFFFC" as never })) } catch { refused += 1 }
+  try { try promise(() => cloud.openExternal({ url: "\u2800" })) } catch { refused += 1 }
+  assert.strictEqual(refused, 3)
+  assert.strictEqual(calls, 0)
+})

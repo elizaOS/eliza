@@ -47,6 +47,32 @@ import { callName, decode, joined } from bytes
 export error CloudRefused { method: string; failure: CloudFailure }
 
 const PLUGIN = "ElizaCloud"
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: a value made only of them
+// counted as given instead of reading as unset like an empty one. Only an
+// all-blank value reads as unset; a visible value is returned unmutated
+// apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. Only a clean, visible id is returned,
+// trimmed of surrounding whitespace.
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = visibleText(value)
+  if (trimmed === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/
 
 const Failure = Schema.Literals([
@@ -108,8 +134,10 @@ effect function answer<A, I>(method: string, shape: Schema.Codec<A, I>, run: () 
   return try mapError(Schema.decodeUnknownEffect(shape)(raw), (issue) => new MalformedReply({ plugin: PLUGIN, method, issue: issue.message }))
 }
 
-function targetOf(request: CloudRequest): string {
-  const pairs = Object.entries(request.query ?? {}).map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`)
+export function targetOf(request: CloudRequest): string {
+  const pairs = Object.entries(request.query ?? {})
+    .filter(([key, value]) => visibleText(key) !== undefined && visibleText(value) !== undefined)
+    .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`)
   return pairs.length === 0 ? request.path : `${request.path}?${pairs.join("&")}`
 }
 
@@ -134,11 +162,17 @@ effect function granted(plugin: ElizaCloudPlugin, grant: BodyGrantId, size: numb
 }
 
 effect function requested(plugin: ElizaCloudPlugin, request: CloudRequest, id: string | undefined) {
+  if (visibleText(request.path) === undefined ||
+    (request.expectedCredentialId !== undefined && visibleId(request.expectedCredentialId) === undefined) ||
+    (request.expectedSessionCredentialId !== undefined && visibleId(request.expectedSessionCredentialId) === undefined) ||
+    Object.keys(request.headers ?? {}).some((name) => visibleText(name) === undefined)) {
+    throw new CloudRefused({ method: "request", failure: "invalid-request" })
+  }
   const { method, environment } = request
   const native = {
     method,
     target: targetOf(request),
-    headers: request.headers ?? {},
+    headers: Object.fromEntries(Object.entries(request.headers ?? {}).filter(([, value]) => visibleText(value) !== undefined)),
     ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }),
     ...(environment === undefined ? {} : { environment }),
     ...(id === undefined ? {} : { id }),
@@ -159,6 +193,7 @@ effect function requested(plugin: ElizaCloudPlugin, request: CloudRequest, id: s
 }
 
 effect function opened(plugin: ElizaCloudPlugin, options: ExternalLinkOptions) {
+  if (visibleText(options.url) === undefined) throw new CloudRefused({ method: "openExternal", failure: "link-refused" })
   try answer("openExternal", Opened, () => plugin.openExternal(options))
 }
 
