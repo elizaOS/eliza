@@ -67,10 +67,15 @@ schema RefusalReason { readonly code: string; readonly message: string }
 schema Refusal { readonly error: RefusalReason }
 const decodeRefusal = Schema.decodeUnknownOption(Refusal)
 
-function query(entries: Readonly<Record<string, string | number | undefined>>): string {
-  const pairs = Object.entries(entries).flatMap(([name, value]) => value === undefined || value === "" ? [] : [`${encodeURIComponent(name)}=${encodeURIComponent(String(value))}`])
+export function signalQuery(entries: Readonly<Record<string, string | number | undefined>>): string {
+  const pairs = Object.entries(entries).flatMap(([name, value]) => {
+    if (typeof value === "number") return Number.isFinite(value) ? [`${encodeURIComponent(name)}=${encodeURIComponent(String(value))}`] : []
+    const trimmed = value?.trim()
+    return trimmed === undefined || trimmed.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "") === "" ? [] : [`${encodeURIComponent(name)}=${encodeURIComponent(trimmed)}`]
+  })
   return pairs.length === 0 ? "" : `?${pairs.join("&")}`
 }
+const query = signalQuery
 
 export interface SignalChatQuery {
   readonly filter?: SignalFilter
