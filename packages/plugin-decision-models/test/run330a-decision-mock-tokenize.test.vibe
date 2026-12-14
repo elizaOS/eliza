@@ -1,0 +1,12 @@
+// run330a-decision-mock-tokenize
+import { assert, it } from "@effect/vitest"
+import { createCalibratedMockDecisionModel } from "../src/mock.vibe"
+
+it.effect("regression", effect () => {
+  const result = try promise(() => createCalibratedMockDecisionModel().decide({
+    state: "naïve",
+    questions: { q1: { type: "choice", instructions: "pick", criteria: { other: "unrelated", naive: "naive" } } },
+  }))
+  const answer = result.answers.q1
+  assert.strictEqual(answer?.type === "choice" ? answer.choice : "", "naive")
+})
