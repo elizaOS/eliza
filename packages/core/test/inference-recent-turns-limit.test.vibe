@@ -1,0 +1,54 @@
+import { assert, it } from "@effect/vitest"
+import {
+  buildInferenceTimingDevPayload,
+  inferenceTimingRegistry,
+  type InferenceTurnSummary,
+} from "../src/inference-timing.vibe"
+
+function turn(turnId: string): InferenceTurnSummary {
+  return {
+    turnId,
+    traceId: null,
+    label: "test",
+    roomId: null,
+    modelProvider: null,
+    t0EpochMs: 0,
+    closedAtEpochMs: null,
+    totalMs: null,
+    timeToFirstTokenMs: null,
+    timeToFirstVisibleMs: null,
+    timeToReplyMs: null,
+    timeToResponseFinalizedMs: null,
+    spans: [],
+    marks: [],
+    byName: {},
+    anomalies: [],
+  }
+}
+
+it("recentTurns and the dev payload normalize a NaN or fractional limit", () => {
+  inferenceTimingRegistry.reset()
+  try {
+    for (const id of ["a", "b", "c", "d", "e"]) {
+      inferenceTimingRegistry.record(turn(id))
+    }
+    const ids = (limit: number) =>
+      inferenceTimingRegistry.recentTurns(limit).map((item) => item.turnId)
+    assert.deepStrictEqual(ids(Number.NaN), [])
+    assert.deepStrictEqual(ids(2.5), ["d", "e"])
+    assert.deepStrictEqual(ids(0.5), [])
+    assert.deepStrictEqual(ids(-1), [])
+    assert.deepStrictEqual(ids(2), ["d", "e"])
+    assert.deepStrictEqual(ids(Number.POSITIVE_INFINITY), ["a", "b", "c", "d", "e"])
+    assert.deepStrictEqual(
+      buildInferenceTimingDevPayload(Number.NaN).turns,
+      [],
+    )
+    assert.deepStrictEqual(
+      buildInferenceTimingDevPayload(2.5).turns.map((item) => item.turnId),
+      ["d", "e"],
+    )
+  } finally {
+    inferenceTimingRegistry.reset()
+  }
+})

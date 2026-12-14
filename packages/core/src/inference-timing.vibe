@@ -565,6 +565,12 @@ class BoundedHistogram {
   }
 }
 
+// A NaN limit would make slice(length - NaN) return every turn, and a
+// fractional limit returns one extra turn; normalize before slicing.
+function normalizeTurnLimit(limit: number): number {
+  return Number.isNaN(limit) ? 0 : Math.max(0, Math.floor(limit))
+}
+
 const REGISTRY_RING_CAPACITY = 64
 const REGISTRY_HISTOGRAM_CAPACITY = 256
 
@@ -606,8 +612,9 @@ class InferenceTimingRegistry {
   }
 
   recentTurns(limit: number): InferenceTurnSummary[] {
-    if (limit >= this.ring.length) return [...this.ring]
-    return this.ring.slice(this.ring.length - limit)
+    const count = normalizeTurnLimit(limit)
+    if (count >= this.ring.length) return [...this.ring]
+    return this.ring.slice(this.ring.length - count)
   }
 
   spanSummaries(): Record<string, InferenceHistogramSummary> {
@@ -769,7 +776,8 @@ function devPayload(
   limit: number,
   registry: InferenceTimingRegistry,
 ): InferenceTimingDevPayload {
-  const latest = limit >= turns.length ? turns : turns.slice(turns.length - limit)
+  const count = normalizeTurnLimit(limit)
+  const latest = count >= turns.length ? turns : turns.slice(turns.length - count)
   return {
     generatedAtEpochMs: Date.now(),
     turns: latest,
