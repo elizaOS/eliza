@@ -1,0 +1,11 @@
+// spec/os/voice/listener.md, "The status chip and host can pause listening, and the host can turn it off, but neither can start it"
+import { assert, it } from "@effect/vitest"
+import { parseListenerStatus, visibleText } from "../src/bridges/sense.vibe"
+
+it("no listener is labelled only by blank-rendering text", () => {
+  const blank = parseListenerStatus({ available: true, state: "OFF", label: "\u200b", consented: false, listening: false, microphoneOpen: false })
+  const named = parseListenerStatus({ available: true, state: "PAUSED_SHADE", label: "Paused", consented: true, listening: false, microphoneOpen: false })
+  assert.strictEqual(blank.available && blank.label, "Listening off")
+  assert.strictEqual(named.available && named.label, "Paused")
+  assert.strictEqual(visibleText("\u{16FE4}"), undefined)
+})
