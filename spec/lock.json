@@ -1715,7 +1715,7 @@
         "3ec17d52dbb4"
       ],
       "Story: Ask the agent to do something and hear what happened / A failed lookup tells the model to look in the other places the turn offers before it answers": [
-        "7e3fc1325273",
+        "dc50072261c8",
         "28972bae466b"
       ],
       "Story: Ask the agent to do something and hear what happened / A failure with no receipt that a later step may have answered is the model's to report, and its own words follow the reply unless the model stands by a reply without them": [
@@ -1808,8 +1808,8 @@
         "6bed7e7c6ef8"
       ],
       "Story: Hear only what my phone read or did / A question about the phone's texts or calls answered without reading them in this turn is asked to read them, and a sentence that they were not read is the last resort": [
-        "2ec2e8f45172",
-        "900fd049180e"
+        "e97687eaf9c9",
+        "a64960219c8c"
       ],
       "Story: Hear only what my phone read or did / A request to press one control the screen lists, answered with no press of it, is asked for that press, and a sentence that it was not pressed is the last resort": [
         "a196d4d62aff",
@@ -1818,7 +1818,7 @@
       "Story: Hear only what my phone read or did / A reply that says it opened, started or created something while nothing ran in this turn is asked to do it, and a sentence that it was not done is the last resort": [
         "7cf11d04c6e1",
         "a52f7ff06472",
-        "4e9103f5318f"
+        "06aa465dc9e3"
       ],
       "Story: Hear only what my phone read or did / A reply that says a text was sent or delivered past the phone's newest text receipt is asked for again, and that receipt's own status is the last resort": [
         "149c34eefdc6",
