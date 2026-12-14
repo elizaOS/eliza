@@ -1,0 +1,10 @@
+// spec/slack/reviewedSend.md, "Only the revision the owner approved is posted, and only once"
+import { assert, it } from "@effect/vitest"
+import { slackMessageTooLong } from "../src/user/drafts.vibe"
+
+it('counts a Slack message in characters, not UTF-16 units (spec/slack/reviewedSend.md, "Only the revision the owner approved is posted, and only once")', () => {
+  assert.strictEqual(slackMessageTooLong("a".repeat(40_000)), false)
+  assert.strictEqual(slackMessageTooLong("a".repeat(40_001)), true)
+  assert.strictEqual(slackMessageTooLong("\u{1F600}".repeat(40_000)), false)
+  assert.strictEqual(slackMessageTooLong("\u{1F600}".repeat(40_001)), true)
+})
