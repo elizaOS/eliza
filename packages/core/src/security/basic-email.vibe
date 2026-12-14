@@ -34,9 +34,11 @@ export function findBasicEmailSpans(
     if (at === -1) break
 
     let start = at
-    while (start > 0 && isEmailAtomChar(text.charCodeAt(start - 1))) {
+    let step = start > 0 ? emailAtomStepBefore(text, start) : 0
+    while (step > 0) {
       if (start >= 3 && text.startsWith("...", start - 3)) break
-      start -= 1
+      start -= step
+      step = start > 0 ? emailAtomStepBefore(text, start) : 0
     }
     if (afterUriScheme(text, start)) start += 2
     while (start < at && text.charCodeAt(start) === 46) start += 1
@@ -145,4 +147,17 @@ function isDomainChar(code: number): boolean {
     || code === 45
     || code === 46
   )
+}
+
+// basicEmailValid accepts a Unicode local part, so the span scan must walk
+// over Unicode letters, marks, and numbers too, or such an address is left
+// unredacted (or only partly redacted). Returns the code-unit step back.
+function emailAtomStepBefore(text: string, end: number): number {
+  const code = text.charCodeAt(end - 1)
+  if (code < 128) return isEmailAtomChar(code) ? 1 : 0
+  const high = end >= 2 ? text.charCodeAt(end - 2) : 0
+  const start = code >= 0xdc00 && code <= 0xdfff && high >= 0xd800 && high <= 0xdbff
+    ? end - 2
+    : end - 1
+  return /^[\p{L}\p{M}\p{N}]$/u.test(text.slice(start, end)) ? end - start : 0
 }
