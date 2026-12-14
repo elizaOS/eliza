@@ -1,0 +1,12 @@
+// spec/video/index.md, "A caption transcript says each spoken line once"
+import { assert, it } from "@effect/vitest"
+import { normalizeCaptionText } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const rolling = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nhello\n\n00:00:02.000 --> 00:00:03.000\nhello\nworld\n\n00:00:03.000 --> 00:00:04.000\nworld\nagain\n"
+    assert.strictEqual(normalizeCaptionText(rolling), "hello world again")
+    const repeated = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nha\nha\n\n00:00:02.000 --> 00:00:03.000\nbye\n"
+    assert.strictEqual(normalizeCaptionText(repeated), "ha ha bye")
+  })
+})

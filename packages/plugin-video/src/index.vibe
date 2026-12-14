@@ -286,6 +286,7 @@ export function normalizeCaptionText(text: string): string {
   }
   if (block.length > 0) blocks.push(block)
   const spoken: string[] = []
+  let previousCue: string[] = []
   const isWebVtt = blocks.length > 0 && /^WEBVTT(?:\s|$)/.test(blocks[0]![0]!.trim())
   for (let index = 0; index < blocks.length; index += 1) {
     const entry = blocks[index]!
@@ -294,6 +295,7 @@ export function normalizeCaptionText(text: string): string {
     const timingAt = entry.findIndex((line) => /^\s*(?:\d+:)?\d{2}:\d{2}[.,]\d{3}\s+-->/.test(line))
     if (timingAt === -1 && index === 0 && /^WEBVTT(?:\s|$)/.test(first)) continue
     const payload = timingAt === -1 ? entry : entry.slice(timingAt + 1)
+    const cleanLines: string[] = []
     for (const line of payload) {
       const clean = line
         .replace(/<\/?[A-Za-z][^>]*>/g, "")
@@ -306,8 +308,19 @@ export function normalizeCaptionText(text: string): string {
         .replace(/&(?:apos|#39);/g, "'")
         .replace(/&amp;/g, "&")
         .trim()
-      if (clean !== "") spoken.push(clean)
+      if (clean !== "") cleanLines.push(clean)
     }
+    let overlap = 0
+    if (timingAt !== -1) {
+      for (let size = Math.min(previousCue.length, cleanLines.length); size > 0; size -= 1) {
+        if (previousCue.slice(previousCue.length - size).every((line, at) => line === cleanLines[at])) {
+          overlap = size
+          break
+        }
+      }
+    }
+    spoken.push(...cleanLines.slice(overlap))
+    previousCue = timingAt === -1 ? [] : cleanLines
   }
   return spoken.join(" ")
 }
