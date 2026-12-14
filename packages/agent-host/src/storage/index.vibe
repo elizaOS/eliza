@@ -39,6 +39,13 @@ module node {
     }
   }
 
+  export function pageSlice<T>(rows: readonly T[], offset: number, limit: number | undefined): T[] {
+    const from = Number.isFinite(offset) ? Math.max(0, Math.floor(offset)) : 0
+    if (limit === undefined) return rows.slice(from)
+    const count = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 0
+    return rows.slice(from, from + count)
+  }
+
   type DB = PGlite | Transaction
   type Collection = "agents" | "entities" | "worlds" | "rooms" | "participants" | "memories" | "logs" | "cache" | "relationships" | "tasks"
   type StoredParticipant = { id: UUID; entityId: UUID; roomId: UUID; userState: "FOLLOWED" | "MUTED" | null }
@@ -233,7 +240,7 @@ module node {
     async updateRooms(rooms: Room[]): Promise<void> { await this.write("rooms", rooms.map((room) => this.room(room)), "update") }
     async deleteRooms(keys: UUID[]): Promise<void> { await this.remove("rooms", keys) }
     async getRoomsByWorlds(worlds: UUID[], limit?: number, offset = 0): Promise<Room[]> {
-      return (await this.values<Room>("rooms", { worlds })).slice(offset, limit === undefined ? undefined : offset + limit)
+      return pageSlice(await this.values<Room>("rooms", { worlds }), offset, limit)
     }
 
     async createRoomParticipants(entities: UUID[], roomId: UUID): Promise<UUID[]> {
@@ -373,7 +380,7 @@ module node {
       ) : selected
       const offset = input.offset ?? 0
       const limit = input.limit ?? input.count
-      return readable.slice(offset, limit === undefined ? undefined : offset + limit)
+      return pageSlice(readable, offset, limit)
         .map((memory) => input.includeEmbedding === false ? { ...memory, embedding: undefined } : memory)
     }
 
@@ -384,7 +391,7 @@ module node {
       })
       const rooms = new Set(input.roomIds)
       const offset = input.offset ?? 0
-      return all.filter((row) => rooms.has(row.roomId)).slice(offset, input.limit === undefined ? undefined : offset + input.limit)
+      return pageSlice(all.filter((row) => rooms.has(row.roomId)), offset, input.limit)
     }
 
     async countMemories(params: Parameters<IDatabaseAdapter["countMemories"]>[0]): Promise<number> {
@@ -435,8 +442,7 @@ module node {
       const floor = input.match_threshold ?? Number.NEGATIVE_INFINITY
       const offset = input.offset ?? 0
       const limit = input.count ?? input.limit
-      return rerankMemories(input.query, readable.filter((memory) => memory.similarity >= floor)
-        .slice(offset, limit === undefined ? undefined : offset + limit))
+      return rerankMemories(input.query, pageSlice(readable.filter((memory) => memory.similarity >= floor), offset, limit))
         .map((memory) => input.includeEmbedding === false ? { ...memory, embedding: undefined } : memory)
     }
 
@@ -464,9 +470,8 @@ module node {
         rooms: input.roomId === undefined ? undefined : [input.roomId],
       })
       const offset = input.offset ?? 0
-      return rows.filter((row) => (input.entityId === undefined || row.entityId === input.entityId)
-        && (input.type === undefined || row.type === input.type)).reverse()
-        .slice(offset, input.limit === undefined ? undefined : offset + input.limit)
+      return pageSlice(rows.filter((row) => (input.entityId === undefined || row.entityId === input.entityId)
+        && (input.type === undefined || row.type === input.type)).reverse(), offset, input.limit)
         .map((row) => ({ ...row, createdAt: new Date(row.createdAt) }))
     }
 
@@ -586,9 +591,8 @@ module node {
         worlds: input.worldId === undefined ? undefined : [input.worldId],
       })
       const offset = input.offset ?? 0
-      return rows.filter((task) => (input.entityId === undefined || task.entityId === input.entityId)
-        && (input.tags ?? []).every((tag) => task.tags?.includes(tag)))
-        .slice(offset, input.limit === undefined ? undefined : offset + input.limit)
+      return pageSlice(rows.filter((task) => (input.entityId === undefined || task.entityId === input.entityId)
+        && (input.tags ?? []).every((tag) => task.tags?.includes(tag))), offset, input.limit)
     }
 
     async updateTasks(updates: Parameters<IDatabaseAdapter["updateTasks"]>[0]): Promise<void> {
@@ -610,7 +614,7 @@ module node {
         && (entities.size === 0 || entities.has(row.sourceEntityId) || entities.has(row.targetEntityId))
         && (input.tags?.every((tag) => row.tags.includes(tag)) ?? true))
       const offset = input.offset ?? 0
-      return matching.slice(offset, input.limit === undefined ? undefined : offset + input.limit)
+      return pageSlice(matching, offset, input.limit)
     }
 
     readonly readMessageContentRange = unsupported("readMessageContentRange")
@@ -699,5 +703,5 @@ module node {
     }
   }
 }
-export { createDeviceStorageSnapshot, openDeviceStorage, type DeviceStorageOptions } from node
+export { createDeviceStorageSnapshot, openDeviceStorage, pageSlice, type DeviceStorageOptions } from node
 export type { DeviceStorageSnapshot } from "./schema.vibe"

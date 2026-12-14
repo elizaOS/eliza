@@ -1,0 +1,12 @@
+// spec/agent/storage/database.md, "Story: Keep the agent's records in one store that never loses a committed write"
+import { assert, it } from "@effect/vitest"
+import { pageSlice } from "../src/storage/index.vibe"
+
+it("device storage is paged only from an offset and limit that can hold (spec/agent/storage/database.md)", () => {
+    const rows = [1, 2, 3, 4]
+    assert.deepStrictEqual(pageSlice(rows, 1, 2), [2, 3])
+    assert.deepStrictEqual(pageSlice(rows, -2, undefined), [1, 2, 3, 4])
+    assert.deepStrictEqual(pageSlice(rows, 0, -1), [])
+    assert.deepStrictEqual(pageSlice(rows, Number.NaN, 2), [1, 2])
+    assert.deepStrictEqual(pageSlice(rows, 0.9, 2.9), [1, 2])
+})
