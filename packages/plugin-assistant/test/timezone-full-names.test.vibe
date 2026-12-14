@@ -1,0 +1,22 @@
+// spec/assistant/timezone.md, "A stated zone replaces the stored zone only when the resolver knows it"
+import { assert, it } from "@effect/vitest"
+import { resolveZone } from "../src/timezone.vibe"
+
+it('resolveZone knows a zone stated by its full standard or daylight name (spec/assistant/timezone.md, "A stated zone replaces the stored zone only when the resolver knows it")', () => {
+  assert.strictEqual(resolveZone("Pacific Standard Time"), "America/Los_Angeles")
+  assert.strictEqual(resolveZone("Pacific Daylight Time"), "America/Los_Angeles")
+  assert.strictEqual(resolveZone("Mountain Standard Time"), "America/Denver")
+  assert.strictEqual(resolveZone("Central Daylight Time"), "America/Chicago")
+  assert.strictEqual(resolveZone("Eastern Standard Time"), "America/New_York")
+  assert.strictEqual(resolveZone("Atlantic Time"), "America/Halifax")
+  assert.strictEqual(resolveZone("Atlantic Daylight Time"), "America/Halifax")
+  assert.strictEqual(resolveZone("Alaska Time"), "America/Anchorage")
+  assert.strictEqual(resolveZone("Alaska Standard Time"), "America/Anchorage")
+  assert.strictEqual(resolveZone("Hawaii Time"), "Pacific/Honolulu")
+  assert.strictEqual(resolveZone("Hawaii Standard Time"), "Pacific/Honolulu")
+  assert.strictEqual(resolveZone("pacific time"), "America/Los_Angeles")
+  assert.strictEqual(resolveZone("EST"), "America/New_York")
+  assert.strictEqual(resolveZone("America/New_York"), "America/New_York")
+  assert.strictEqual(resolveZone("Standard Time"), undefined)
+  assert.strictEqual(resolveZone("whatever the laptop says"), undefined)
+})
