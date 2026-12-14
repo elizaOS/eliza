@@ -250,3 +250,20 @@ it.effect('Notes audio custody governs retention plans, operation receipts, tran
     assert.isTrue(mayPublishSilence(emptyWin.result, true, true, false))
   })
 })
+
+it.effect('A draft merge treats inherited object names as ordinary note ids (spec/notes/draftRecovery.md, "Story: Keep the unsaved text from my previous notes")', () => effect {
+  const added = { tag: "AddedDraftNote", authored: "kept" } as const
+  const next = Object.fromEntries([
+    ["toString", added],
+    ["constructor", added],
+    ["__proto__", added],
+  ]) as DraftChangeMap
+  const merged = mergeDraftChanges({}, next)
+  try Effect.try(() => {
+    assert.deepStrictEqual(Object.keys(merged).sort(), ["__proto__", "constructor", "toString"])
+    assert.deepStrictEqual(merged["toString"], added)
+    assert.deepStrictEqual(merged["constructor"], added)
+    assert.deepStrictEqual(Object.getOwnPropertyDescriptor(merged, "__proto__")?.value, added)
+    assert.strictEqual(Object.getPrototypeOf(merged), Object.prototype)
+  })
+})
