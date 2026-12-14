@@ -866,7 +866,7 @@ export function repairToolMessagePairing(messages: WireMessage[]): WireMessage[]
       const node: AssistantNode = { kind: "assistant", message, responses: [] }
       nodes.push(node)
       for (const call of message.tool_calls) {
-        if (typeof call.id === "string" && call.id.length > 0) {
+        if (typeof call.id === "string" && call.id.length > 0 && !announcerById.has(call.id)) {
           announcerById.set(call.id, node)
         }
       }

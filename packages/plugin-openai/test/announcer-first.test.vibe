@@ -1,0 +1,14 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import { repairToolMessagePairing } from "../src/schema.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const repaired = repairToolMessagePairing([
+      { role: "assistant", content: "first", tool_calls: [{ id: "call_1", type: "function", function: { name: "lookup", arguments: "{}" } }] },
+      { role: "assistant", content: "second", tool_calls: [{ id: "call_1", type: "function", function: { name: "lookup", arguments: "{}" } }] },
+      { role: "tool", tool_call_id: "call_1", content: "answer" },
+    ] as never)
+    assert.deepStrictEqual(repaired.map((message) => message.content), ["first", "answer", "second"])
+  })
+})
