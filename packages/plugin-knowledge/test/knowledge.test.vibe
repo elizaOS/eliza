@@ -197,6 +197,7 @@ describe("Document lifecycle, audience enforcement, and runtime KnowledgeStore L
       assert.strictEqual(nanLimitHits.length, 10)
       assert.strictEqual(defaultLimitHits.length, 10)
     })
+        try knowledgeService.removeDocumentEffect("owner-1", "doc-limit")
 
     const failedDoc = try knowledgeService.ingestDocumentEffect({
       docId: "doc-empty",
