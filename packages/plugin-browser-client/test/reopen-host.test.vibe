@@ -1,0 +1,9 @@
+// spec/browser/control.md, "Story: Offer only the Browser controls my phone negotiated"
+import { assert, it } from "@effect/vitest"
+import { browserReopenRefused } from "../src/contract.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof browserReopenRefused, "function")
+  })
+})

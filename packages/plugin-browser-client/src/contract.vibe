@@ -173,6 +173,8 @@ export function browserReopenRefused(page: BrowserPage | undefined, destination:
   if (current === null || proposed === null) return false
   current.hash = ""
   proposed.hash = ""
+  current.hostname = current.hostname.replace(/\.$/, "")
+  proposed.hostname = proposed.hostname.replace(/\.$/, "")
   return pageReopenRefused(carriedPage(page), current.href === proposed.href, exactOpen)
 }
 
