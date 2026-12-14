@@ -1,0 +1,14 @@
+// spec/pty/policy.md, "Interactive and vendor CLI spawning fail closed"
+import { assert, it } from "@effect/vitest"
+import { resolveClaudeCliBin, resolveCodexCliBin } from "../src/vendor-cli-spec.vibe"
+
+it("finds a vendor CLI installed as a Windows .exe or .cmd on PATH (spec/pty/policy.md)", () => {
+  const env = { PATH: "/opt/bin", PATHEXT: ".EXE;.CMD" }
+  const claude = resolveClaudeCliBin({ env, exists: (candidate) => candidate.endsWith("claude.cmd") })
+  assert.isTrue(claude.endsWith("claude.cmd"))
+  const codex = resolveCodexCliBin({ env, exists: (candidate) => candidate.endsWith("codex.exe") })
+  assert.isTrue(codex.endsWith("codex.exe"))
+  const bare = resolveClaudeCliBin({ env: { PATH: "/opt/bin" }, exists: (candidate) => candidate.endsWith("claude") })
+  assert.isTrue(bare.endsWith("claude"))
+  assert.throws(() => resolveClaudeCliBin({ env, exists: () => false }))
+})
