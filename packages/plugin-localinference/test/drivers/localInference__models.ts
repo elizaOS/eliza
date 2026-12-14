@@ -262,9 +262,9 @@ async function dispatchEvent(key: string, event: Event): Promise<"accepted" | "r
     }
     case "uninstallModel": {
       if (!isCatalogId(event.modelId)) return "refused";
-      const outcome = await runAttempt(models.uninstall(event.modelId));
-      if (outcome === "accepted") entity.loadGate = undefined;
-      return outcome;
+      return runAttempt(models.uninstall(event.modelId).pipe(Effect.tap((state) => Effect.sync(() => {
+        if (state.activeStatus !== "ActiveLoading") entity.loadGate = undefined;
+      }))));
     }
     case "modelUnreadable": {
       if (!isCatalogId(event.modelId)) return "refused";
