@@ -1,0 +1,12 @@
+// spec/agent/storage/database.md, "Story: Forget old logs on schedule"
+import { assert, it } from "@effect/vitest"
+import { logSweeps } from "../src/storage/retention.vibe"
+
+it.effect("logs are swept only on an interval that can hold (spec/agent/storage/database.md)", effect () => {
+  const zero = try logSweeps({ days: 30, maxRowsPerRoom: 100, intervalMinutes: 0 }) catch effect () => "refused"
+  assert.strictEqual(zero, "refused")
+  const negative = try logSweeps({ days: 30, maxRowsPerRoom: 100, intervalMinutes: -5 }) catch effect () => "refused"
+  assert.strictEqual(negative, "refused")
+  const hourly = try logSweeps({ days: 30, maxRowsPerRoom: 100, intervalMinutes: 60 })
+  assert.deepStrictEqual(hourly, { kind: "every", intervalMs: 3_600_000, retention: { tag: "Prune", ageMs: 2_592_000_000, maxRowsPerRoom: 100 } })
+})

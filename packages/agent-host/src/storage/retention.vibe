@@ -22,7 +22,7 @@ export effect function logSweeps(launch: LaunchDocument["retention"]): LogSweeps
   if (launch === undefined) return { kind: "never" }
   const retention: Prune = { tag: "Prune", ageMs: Math.ceil(launch.days * dayMs), maxRowsPerRoom: launch.maxRowsPerRoom }
   const intervalMs = launch.intervalMinutes * minuteMs
-  if (![retention.ageMs, retention.maxRowsPerRoom, intervalMs].every(Number.isSafeInteger) || !validRetention(retention)) {
+  if (![retention.ageMs, retention.maxRowsPerRoom, intervalMs].every(Number.isSafeInteger) || intervalMs <= 0 || !validRetention(retention)) {
     throw new RetentionRefused({ retention, intervalMs })
   }
   return { kind: "every", intervalMs, retention }
