@@ -1,0 +1,46 @@
+// spec/goals/index.md, "GOAL_VIEWS lists the owner's goals, reads check-in history, and imports eligible records"
+import { assert, it } from "@effect/vitest"
+import { createMemoryGoalCache, importLegacyGoal, listGoals, runtimeGoalDirectoryLayer } from "../src/index.vibe"
+
+it.effect('an imported goal needs a visible id and title (spec/goals/index.md, "GOAL_VIEWS lists the owner\'s goals, reads check-in history, and imports eligible records")', () => effect {
+  const ownerId = "owner-blank-import"
+  const layer = runtimeGoalDirectoryLayer(createMemoryGoalCache())
+  provide layer {
+    const blankTitle = try importLegacyGoal(ownerId, {
+      ownerId,
+      goalId: "goal-invisible-title",
+      title: "\u200b",
+      goalStatus: "GoalActive",
+      goalReview: "ReviewIdle",
+    })
+    const fillerTitle = try importLegacyGoal(ownerId, {
+      ownerId,
+      goalId: "goal-filler-title",
+      title: "\u1160\u2800",
+      goalStatus: "GoalActive",
+      goalReview: "ReviewIdle",
+    })
+    const blankId = try importLegacyGoal(ownerId, {
+      ownerId,
+      goalId: "\u200b",
+      title: "Practice piano",
+      goalStatus: "GoalActive",
+      goalReview: "ReviewIdle",
+    })
+    const visible = try importLegacyGoal(ownerId, {
+      ownerId,
+      goalId: "goal-visible",
+      title: "Run \u200b daily",
+      goalStatus: "GoalActive",
+      goalReview: "ReviewIdle",
+    })
+    const listed = try listGoals(ownerId, "ActiveGoals")
+    try Effect.try(() => {
+      assert.strictEqual(blankTitle, false)
+      assert.strictEqual(fillerTitle, false)
+      assert.strictEqual(blankId, false)
+      assert.strictEqual(visible, true)
+      assert.deepStrictEqual(listed.map((row) => row.goalId), ["goal-visible"])
+    })
+  }
+})
