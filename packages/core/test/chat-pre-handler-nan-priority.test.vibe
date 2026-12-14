@@ -1,0 +1,34 @@
+// spec/core/chatPreHandlers.md, "A drain owns its ordered snapshot and cancellation signal"
+import { assert, describe, it } from "@effect/vitest"
+import { ChatPreHandlerRegistry } from "../src/runtime/chat-pre-handler-registry.vibe"
+import type { ChatPreHandler } from "../src/types/chat-pre-handler.vibe"
+
+function handler(id: string, priority?: number): ChatPreHandler {
+  return {
+    id,
+    priority,
+    tryHandle: async () => null,
+  }
+}
+
+describe("chat pre-handler priority ordering", () => {
+  it("orders a NaN priority as the default instead of ahead of higher priorities (spec/core/chatPreHandlers.md, \"A drain owns its ordered snapshot and cancellation signal\")", () => {
+    const registry = new ChatPreHandlerRegistry()
+    registry.register(handler("nan", Number.NaN))
+    registry.register(handler("high", 10))
+    registry.register(handler("none"))
+    registry.register(handler("low", -5))
+    assert.deepStrictEqual(
+      registry.list().map((entry) => entry.id),
+      ["high", "nan", "none", "low"],
+    )
+
+    const unbounded = new ChatPreHandlerRegistry()
+    unbounded.register(handler("high", 10))
+    unbounded.register(handler("unbounded", Number.POSITIVE_INFINITY))
+    assert.deepStrictEqual(
+      unbounded.list().map((entry) => entry.id),
+      ["unbounded", "high"],
+    )
+  })
+})
