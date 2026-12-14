@@ -23,10 +23,21 @@ export function renderProviderKey(key: ProviderKey): string {
 
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`
+  if (value instanceof Date) return `#date:${value.getTime()}`
+  if (value instanceof Map) {
+    const entries = [...value.entries()].map(([name, item]) => `${canonical(name)}:${canonical(item)}`).sort()
+    return `#map:{${entries.join(",")}}`
+  }
+  if (value instanceof Set) return `#set:[${[...value.values()].map(canonical).sort().join(",")}]`
   if (value !== null && typeof value === "object") {
     const entries = Object.entries(value).filter(([, item]) => item !== undefined).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
-    return `{${entries.map(([name, item]) => `${JSON.stringify(name)}:${canonical(item)}`).join(",")}}`
+    const body = `{${entries.map(([name, item]) => `${JSON.stringify(name)}:${canonical(item)}`).join(",")}}`
+    const prototype = Object.getPrototypeOf(value)
+    return prototype === Object.prototype || prototype === null ? body : `#object:${Object.prototype.toString.call(value)}:${body}`
   }
+  if (typeof value === "number" && !Number.isFinite(value)) return `#${value}`
+  if (typeof value === "bigint") return `#bigint:${value}`
+  if (value === undefined || typeof value === "function" || typeof value === "symbol") return `#${typeof value}`
   return JSON.stringify(value) ?? "null"
 }
 
