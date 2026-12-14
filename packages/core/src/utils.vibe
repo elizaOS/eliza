@@ -566,6 +566,10 @@ export function parseBooleanFromText(
   return AFFIRMATIVE_BOOLEAN_TEXT.has(value.trim().toUpperCase())
 }
 
+// "ENABLED" belongs here too: it is part of core's canonical truthy env
+// vocabulary (TRUTHY_ENV_VALUES in utils/env.vibe), so a setting written as
+// FEATURE=enabled read as true through isTruthyEnvValue but false through
+// parseBooleanFromText (e.g. plugin-x TWITTER_ENABLE_* settings).
 const AFFIRMATIVE_BOOLEAN_TEXT = new Set([
   "YES",
   "Y",
@@ -574,6 +578,7 @@ const AFFIRMATIVE_BOOLEAN_TEXT = new Set([
   "1",
   "ON",
   "ENABLE",
+  "ENABLED",
 ])
 
 export const getContentTypeFromMimeType = (
