@@ -1,0 +1,15 @@
+// spec/os/browser/tabHost/storage.md, "Story: Keep my normal tabs and history across restarts"
+import { assert, it } from "@effect/vitest"
+import { normalizeBrowsing } from "../src/bridges/browsing-session.vibe"
+
+it("a saved tab title stays well-formed when an astral character straddles the length cap (spec/os/browser/tabHost/storage.md, \"Story: Keep my normal tabs and history across restarts\")", () => {
+  const saved = (title: string) => normalizeBrowsing({
+    history: [],
+    tabs: [{ id: "tab1", url: "https://example.test/", title }],
+    cur: "tab1",
+  }).tabs[0]?.title
+  assert.deepStrictEqual(
+    [saved(`${"a".repeat(199)}\u{1f600}tail`), saved(`${"a".repeat(198)}\u{1f600}`), saved("abc\ud83ddef")],
+    ["a".repeat(199), `${"a".repeat(198)}\u{1f600}`, "abc def"],
+  )
+})
