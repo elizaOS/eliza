@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { mailAddresses } from "../src/google-read.vibe"
+
+it("Mail addresses split past an escaped quote inside a display name", () => {
+  assert.deepStrictEqual(
+    mailAddresses('"a,b\\"c,d" <ada@example.org>, grace@example.org'),
+    ["ada@example.org", "grace@example.org"],
+  )
+})
