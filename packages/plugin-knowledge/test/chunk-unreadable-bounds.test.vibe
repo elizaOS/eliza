@@ -1,0 +1,11 @@
+// spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document's removal state"
+import { assert, it } from "@effect/vitest"
+import { chunkText } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const chunks = chunkText("doc-1", "word ".repeat(400), { maxChars: Number.NaN, overlapChars: Number.NaN })
+    assert.isTrue(chunks.length > 1)
+    assert.isTrue(chunks.every((chunk) => chunk.text.length <= 600))
+  })
+})
