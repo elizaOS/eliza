@@ -1,0 +1,13 @@
+// spec/computerUse/index.md, "A raw disk overwrite is blocked under any device name"
+import { assert, it } from "@effect/vitest"
+import { checkDangerousCommand } from "../src/security.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.isTrue(checkDangerousCommand("dd if=/tmp/image of=/dev/vda").blocked)
+    assert.isTrue(checkDangerousCommand("dd if=/tmp/image of=/dev/xvda").blocked)
+    assert.isTrue(checkDangerousCommand("dd if=/tmp/image of=/dev/mmcblk0").blocked)
+    assert.isTrue(checkDangerousCommand("dd if=/tmp/image of=/dev/loop0").blocked)
+    assert.isFalse(checkDangerousCommand("dd if=/tmp/image of=/tmp/copy").blocked)
+  })
+})
