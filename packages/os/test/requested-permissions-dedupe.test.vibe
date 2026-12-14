@@ -1,0 +1,13 @@
+// spec/os/image/provisioning.md, "Story: Check that my launcher holds everything it asks for"
+import { assert, it } from "@effect/vitest"
+import { requestedPermissions } from "../src/image/holdings.vibe"
+
+it("each requested permission is asked for once (spec/os/image/provisioning.md)", () => {
+  const badging = [
+    "uses-permission: name='android.permission.CAMERA'",
+    "uses-permission: name='android.permission.CAMERA'",
+    "uses-permission-sdk-23: name='android.permission.CAMERA'",
+    "uses-permission: name='android.permission.INTERNET'",
+  ].join("\n")
+  assert.deepStrictEqual(requestedPermissions(badging, 34), ["android.permission.CAMERA", "android.permission.INTERNET"])
+})
