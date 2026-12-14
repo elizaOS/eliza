@@ -1,10 +1,14 @@
 import { assert, describe, it } from "@effect/vitest"
-import { sameTitle, titleAppearsAsNamedPhrase } from "../src/lookup.vibe"
+import { plainNoteContentKey, sameTitle, titleAppearsAsNamedPhrase } from "../src/lookup.vibe"
 
 describe("note title lookup folding", () => {
   it("matches a note title when the lookup drops its accents", () => {
     assert.isTrue(sameTitle("Café plan", "cafe plan"))
     assert.isTrue(titleAppearsAsNamedPhrase("open the cafe plan note", "Café plan"))
     assert.isFalse(sameTitle("Café plan", "cafe plans"))
+  })
+
+  it("keeps distinct notes apart in the content key", () => {
+    assert.notStrictEqual(plainNoteContentKey("a^@b", "c", "red"), plainNoteContentKey("a", "b^@c", "red"))
   })
 })
