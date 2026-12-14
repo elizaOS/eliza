@@ -1,0 +1,15 @@
+// run321a-notifications-app-label-case
+import { assert, it } from "@effect/vitest"
+import { listMirroredNotifications } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  const row = { id: "1", revision: "r", source: "app", appLabel: "mail", title: "T", text: "X", redacted: false }
+  const device = {
+    mirrorStatus: () => Promise.resolve({ enabled: true, accessGranted: true, connected: true, paused: false, apps: [{ label: " Mail ", available: true, preview: true }] }),
+    list: () => Promise.resolve({ scope: "s", items: [row] }),
+  }
+  const result = try listMirroredNotifications({ unlocked: true, foreground: true }, device as never)
+  try Effect.try(() => {
+    assert.equal(result.items[0]?.title, "T")
+  })
+})
