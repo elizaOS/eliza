@@ -20,6 +20,8 @@ const slackToken = [
 ].join("")
 
 const samples: Sample[] = [
+  { label: "Cerebras key", kind: "cerebras-key", text: `csk-${"a".repeat(38)}-` },
+  { label: "coding confirmation", kind: "coding-confirmation", text: `ct_confirm_${"b".repeat(20)}_cd-` },
   { label: "openai key", kind: "openai-key", text: "sk-proj-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfGhIjKlMnOpQrStUv" },
   { label: "anthropic key", kind: "anthropic-key", text: "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-aBcDeFgHiJkLmNoPqRsTuVwXyZ" },
   { label: "github token", kind: "github-token", text: githubToken },

@@ -3,6 +3,7 @@ import path from "node:path";
 import { defineConfig, type ViteUserConfigFnPromise } from "vitest/config";
 import type { Reporter } from "vitest/node";
 import type { PluginOption } from "vite";
+import { SUBDIR_VITEST_CONFIG_NAMES } from "./typescript-evidence.ts";
 import { withCheckMemo } from "../installed.ts";
 import { escapeRegex } from "../run.ts";
 import { manifest, packageFiles, testInputs, testReceipt, testShardReceipt, workspacePackages, writeWhole } from "../util.ts";
@@ -16,6 +17,7 @@ export interface Project {
 const GENERATED = ".cache/generated/tests";
 const TESTS = ["test/**/*.test.{ts,tsx,vibe}", "generated/stories/stories.test.tsx"];
 const BROWSER = ["test/**/*.browser.test.{ts,tsx,vibe}", "generated/stories/stories.browser.test.tsx"];
+const CONFIG_NAMES = [...SUBDIR_VITEST_CONFIG_NAMES, ...SUBDIR_VITEST_CONFIG_NAMES.map((name) => name.replace("vitest.", "vite."))];
 
 function wantsBrowserProject(argv: readonly string[]): boolean {
   if (!argv.some((arg) => /vitest/i.test(arg))) return true;
@@ -86,7 +88,8 @@ export const project = ({ root, tests = TESTS, plugins = [] }: Project): ViteUse
       onInit(ctx) {
         const config = ctx.config as typeof ctx.config & { _cliFilters?: readonly string[]; standalone?: boolean };
         vitestCtx = ctx as typeof ctx & { filenamePattern?: readonly string[] };
-        if ((mode !== "test" && mode !== "nightly") || config.project.some((name) => name !== "node" && name !== "!browser")) return;
+        const otherProject = config.project.some((name) => name !== "node" && name !== "!browser");
+        if (!underSpecCheck && (otherProject || (mode !== "test" && mode !== "nightly"))) return;
         const shard = config.shard;
         if (shard && Number.isInteger(shard.index) && Number.isInteger(shard.count) && shard.count >= 1 && shard.index >= 1 && shard.index <= shard.count) {
           activeShard = { index: shard.index, count: shard.count };
@@ -96,9 +99,13 @@ export const project = ({ root, tests = TESTS, plugins = [] }: Project): ViteUse
           activeReceipt = defaultReceipt;
         }
         fs.rmSync(activeReceipt, { force: true });
-        if (underSpecCheck || config.allowOnly || config.watch || config.standalone || config.filters?.length || config._cliFilters?.length || vitestCtx.filenamePattern?.length
-          || config.testNamePattern || config.related?.length || config.changed || config.cliExclude?.length || config.tagsFilter?.length
-          || (shard && !activeShard)) return;
+        const cli = config.cliOptions;
+        const alternate = cli.config !== undefined && (!cli.config || path.relative(root, path.resolve(root, config.config ?? cli.config))
+          !== CONFIG_NAMES.find((name) => fs.existsSync(path.join(root, name))));
+        const filtered = alternate || cli.dir || config.allowOnly || config.watch || config.standalone || config.filters?.length || config._cliFilters?.length || vitestCtx.filenamePattern?.length
+          || config.testNamePattern || config.related?.length || config.changed || config.cliExclude?.length || config.tagsFilter?.length;
+        if (underSpecCheck && (otherProject || filtered || shard)) throw new Error("check needs the full Node suite. Remove filters and sharding from the test script and rerun check.");
+        if (underSpecCheck || filtered || (shard && !activeShard)) return;
         fingerprint = withCheckMemo(() => testInputs(root, selected));
       },
       onTestRunStart(specifications) {
@@ -108,7 +115,12 @@ export const project = ({ root, tests = TESTS, plugins = [] }: Project): ViteUse
         for (const specification of specifications) scheduled.add(specification.moduleId);
       },
       onTestRunEnd(modules, errors, reason) {
-        if (!complete || reason !== "passed" || errors.length || modules.length !== scheduled.size
+        if (reason !== "passed" || errors.length) return;
+        if (modules.length && !modules.some((module) => !module.children.allTests("passed").next().done)) {
+          if (underSpecCheck) throw new Error("Vitest ran no tests. Restore executable tests in the selected files and rerun check.");
+          return;
+        }
+        if (!complete || !modules.length || modules.length !== scheduled.size
           || modules.some((module) => !module.ok() || !scheduled.has(module.moduleId))
           || fingerprint !== withCheckMemo(() => testInputs(root, selected))) return;
         writeWhole(activeReceipt, JSON.stringify(activeShard ? { fingerprint, shard: activeShard } : { fingerprint }));
@@ -129,7 +141,7 @@ export const project = ({ root, tests = TESTS, plugins = [] }: Project): ViteUse
     return {
       root,
       plugins: [...vibePlugins, ...plugins],
-      resolve: { dedupe: ["vitest"] },
+      resolve: { dedupe: ["vitest", "effect", "@effect/vitest", "@effect/platform-node"] },
       test: {
         server: { deps: { inline: ["@effect/vitest"], external: builtDependencies(root) } },
         reporters: ["default", record],
@@ -141,7 +153,7 @@ export const project = ({ root, tests = TESTS, plugins = [] }: Project): ViteUse
         sequence: { shuffle: false, seed: 1 },
         retry: 0,
         maxConcurrency: 3,
-        testTimeout: 60_000,
+        testTimeout: selected === "nightly" ? 300_000 : 60_000,
         hookTimeout: 60_000,
         projects: [
           {

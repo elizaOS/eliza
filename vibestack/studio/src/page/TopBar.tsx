@@ -122,7 +122,7 @@ export function TopBar({ onPublish, onDiscard }: { onPublish: () => void; onDisc
         )}
         <IconButton name={dark ? "sun" : "moon"} label={dark ? "Switch to light theme" : "Switch to dark theme"} onClick={toggleTheme} />
         <Tooltip label={snap?.session.job === "Checking" ? "Checking…" : "Run check"}>
-          <Button variant="ghost" size="icon" aria-label="Run check" disabled={!can({ type: "check" })}
+          <Button data-story='spec/index.md, "Story: Check"' data-quint="check" variant="ghost" size="icon" aria-label="Run check" disabled={!can({ type: "check" })}
             className="size-7 text-muted-foreground hover:text-foreground" onClick={() => start("check")}>
             {snap?.session.job === "Checking" ? <Spinner size="sm" label="Checking" className="size-3.5 text-primary" /> : <Icon name="play" className="size-3.5" />}
           </Button>
@@ -138,7 +138,7 @@ export function TopBar({ onPublish, onDiscard }: { onPublish: () => void; onDisc
           </Button>
         </Tooltip>
         {can({ type: "discard" }) && (
-          <IconButton name="undo" label="Discard changes" danger onClick={onDiscard} />
+          <IconButton data-story='spec/index.md, "Story: Edit, then publish"' data-quint="canDiscard" name="undo" label="Discard changes" danger onClick={onDiscard} />
         )}
         {review > 0 && (
           <Button variant="outline" size="sm" className="h-7 border-warn px-2 text-xs text-warn hover:bg-warn/10 hover:text-warn" onClick={() => setReviewOpen(true)}>
@@ -147,7 +147,7 @@ export function TopBar({ onPublish, onDiscard }: { onPublish: () => void; onDisc
         )}
         {dirty.length > 0 ? (
           <Tooltip label="Publish changes" shortcut="⌘S" align="right">
-            <Button variant="primary" size="sm" className="h-7 px-2.5 text-xs" disabled={!can({ type: "publish", changes: 0 })} onClick={onPublish}>
+            <Button data-story='spec/index.md, "Story: Edit, then publish"' data-quint="canPublish" variant="primary" size="sm" className="h-7 px-2.5 text-xs" disabled={!can({ type: "publish", changes: 0 })} onClick={onPublish}>
               <Icon name="check" className="size-3.5" />Publish {dirty.length}
             </Button>
           </Tooltip>

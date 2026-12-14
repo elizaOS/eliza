@@ -7,13 +7,14 @@ import path from "node:path";
 import { act, type Input } from "./action.ts";
 import type { Memory } from "./cache.ts";
 import { compileScratchSpecs, copyLocalImports } from "./compare.ts";
+import { loadConfig } from "./config.ts";
 import { emitDafnyBundle, escapeDafny } from "./gen/dafny.ts";
 import { generated } from "./units.ts";
 import type { Json } from "./gen/types.ts";
-import { codeOf, modules, type Spec } from "./parse.ts";
+import { codeOf, isStd, modules, type Spec } from "./parse.ts";
 import { LIB_FILE, prove, type Unit } from "./prove.ts";
 import { harnessFiles, simulate } from "./simulate.ts";
-import { allDone } from "./util.ts";
+import { allDone, findCodeBraceBlockEnd } from "./util.ts";
 
 export interface MutateOptions {
   cwd?: string;
@@ -42,6 +43,37 @@ export interface MutateResult {
   readonly killed: number;
   readonly survived: number;
   readonly mutants: readonly MutantOutcome[];
+}
+
+function extractDafnyBoolFn(dfy: string, fnName: string): { source: string; paramDecl: string; paramNames: string[] } | undefined {
+  const lines = dfy.split("\n");
+  const headerRe = new RegExp(`^(?:function|predicate)\\s+${fnName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\(([^)]*)\\)(?::\\s*bool)?\\s*$`);
+  for (let i = 0; i < lines.length; i += 1) {
+    const match = headerRe.exec(lines[i]!.trim());
+    if (!match) continue;
+    const endLine = findCodeBraceBlockEnd(lines, i, ".dfy");
+    const source = lines.slice(i, endLine).join("\n");
+    const paramDecl = match[1]!.trim();
+    const paramNames = paramDecl
+      ? paramDecl.split(",").map((part) => part.split(":")[0]!.trim()).filter(Boolean)
+      : [];
+    return { source, paramDecl, paramNames };
+  }
+  return undefined;
+}
+
+function stripDafnyEnsuresLemmas(dfy: string): string {
+  const lines = dfy.split("\n");
+  const kept: string[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    if (/^\s*lemma\s+\w+_ensures\b/.test(lines[i]!)) {
+      const endLine = findCodeBraceBlockEnd(lines, i, ".dfy");
+      i = Math.max(i, endLine - 1);
+      continue;
+    }
+    kept.push(lines[i]!);
+  }
+  return kept.join("\n");
 }
 
 interface ConjunctSpan {
@@ -214,6 +246,51 @@ async function runWithConcurrency<T, R>(items: readonly T[], limit: number, work
   return results;
 }
 
+function relativeWithin(parentDir: string, childFile: string): string | undefined {
+  const rel = path.relative(parentDir, childFile);
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return undefined;
+  return rel.split(path.sep).join("/");
+}
+
+function resolveScratchRelPath(resolvedSpec: string, cwd: string, specText: string): string {
+  let configuredSpecDir = "spec";
+  try {
+    configuredSpecDir = loadConfig(cwd).spec.dir;
+  } catch { /* fallback to default "spec" */ }
+  const fromCwdSpec = relativeWithin(path.resolve(cwd, configuredSpecDir), resolvedSpec);
+  if (fromCwdSpec) return fromCwdSpec;
+
+  for (let cur = path.dirname(resolvedSpec); ; cur = path.dirname(cur)) {
+    if (path.basename(cur) === "spec") {
+      const rel = relativeWithin(cur, resolvedSpec);
+      if (rel) return rel;
+    }
+    if (fs.existsSync(path.join(cur, "vibestack.json"))) {
+      let ancestorSpecDir = "spec";
+      try {
+        ancestorSpecDir = loadConfig(cur).spec.dir;
+      } catch { /* ignore */ }
+      const rel = relativeWithin(path.resolve(cur, ancestorSpecDir), resolvedSpec);
+      if (rel) return rel;
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+  }
+
+  let maxParentDepth = 0;
+  for (const m of specText.matchAll(/\bimport\s+[\w.*]+(?:\s+as\s+\w+)?\s+from\s+"([^"]+)"/g)) {
+    const target = m[1];
+    if (isStd(target) || target.startsWith("std/")) continue;
+    let depth = 0;
+    for (const seg of target.split("/")) {
+      if (seg === "..") depth++;
+      else if (seg !== ".") break;
+    }
+    if (depth > maxParentDepth) maxParentDepth = depth;
+  }
+  return `${"sub/".repeat(maxParentDepth)}${path.basename(resolvedSpec)}`;
+}
+
 export async function mutateSpec(specPath: string, opts: MutateOptions = {}): Promise<MutateResult> {
   const cwd = opts.cwd ?? process.cwd();
   const samples = opts.samples ?? 2000;
@@ -226,15 +303,17 @@ export async function mutateSpec(specPath: string, opts: MutateOptions = {}): Pr
     throw new Error(`spec not found: ${specPath}`);
   }
   const specText = fs.readFileSync(resolved, "utf8");
-  const baseName = path.basename(resolved, ".md");
 
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "vibestack-mutate-"));
   try {
     const specDir = path.join(scratch, "spec");
     fs.mkdirSync(specDir, { recursive: true });
-    copyLocalImports(specText, path.dirname(resolved), specDir);
-    const relFile = `spec/${baseName}.md`;
-    fs.writeFileSync(path.join(scratch, relFile), specText);
+    const relInsideSpec = resolveScratchRelPath(resolved, cwd, specText);
+    const relFile = `spec/${relInsideSpec}`;
+    const destFile = path.join(scratch, relFile);
+    fs.mkdirSync(path.dirname(destFile), { recursive: true });
+    fs.writeFileSync(destFile, specText);
+    copyLocalImports(specText, path.dirname(resolved), path.dirname(destFile), new Set([resolved]), specDir);
 
     const { specs, models } = await compileScratchSpecs(scratch);
 
@@ -258,6 +337,7 @@ export async function mutateSpec(specPath: string, opts: MutateOptions = {}): Pr
     for (const g of guardNames) collectTarget(g, "guard");
     if (checkInvariants) {
       for (const a of model.always) collectTarget(a, "invariant");
+      for (const s of model.steps) collectTarget(s.name, "invariant");
     }
 
     interface MutantJob {
@@ -318,22 +398,25 @@ export async function mutateSpec(specPath: string, opts: MutateOptions = {}): Pr
       const depModels = model.imports.map((d) => models.get(d)!).filter(Boolean);
       const origBundle = emitDafnyBundle(depModels, model);
       const mutBundle = emitDafnyBundle(depModels, mutModel);
-      const mutFnMatch = mutBundle.dfy.match(new RegExp(`^function ${escapeDafny(job.def)}\\(([^)]*)\\): bool\\n\\{[\\s\\S]*?\\n\\}`, "m"));
-      if (!mutFnMatch) {
+      const escapedDef = escapeDafny(job.def);
+      const mutFnParsed = extractDafnyBoolFn(mutBundle.dfy, escapedDef);
+      if (!mutFnParsed) {
         return { def: job.def, kind: job.kind, conjunctIndex: job.conjunctIndex, expr: job.span.text, status: "killed" };
       }
-      const mutFn = mutFnMatch[0].replace(`function ${escapeDafny(job.def)}(`, `function mutate_check_${escapeDafny(job.def)}(`);
-      const paramDecl = mutFnMatch[1];
-      const paramName = paramDecl.split(":")[0].trim();
-      // Keep only declarations without original _ensures obligations so Dafny checks ONLY the redundancy lemma.
-      const strippedOrig = origBundle.dfy.replace(/^lemma \w+_ensures\([\s\S]*?\n\{\n\}\n?/gm, "");
+      const mutFn = mutFnParsed.source.replace(
+        new RegExp(`^((?:function|predicate)\\s+)${escapedDef.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\(`),
+        `$1mutate_check_${escapedDef}(`,
+      );
+      const { paramDecl, paramNames } = mutFnParsed;
+      const paramArgs = paramNames.join(", ");
+      const strippedOrig = stripDafnyEnsuresLemmas(origBundle.dfy);
       const redundancyDfy = [
         strippedOrig.trimEnd(),
         "",
         mutFn,
         "",
         `lemma mutate_redundant_ensures(${paramDecl})`,
-        `  ensures (mutate_check_${escapeDafny(job.def)}(${paramName}) ==> ${escapeDafny(job.def)}(${paramName}))`,
+        `  ensures (mutate_check_${escapedDef}(${paramArgs}) ==> ${escapedDef}(${paramArgs}))`,
         `{`,
         `}`,
         "",
@@ -379,19 +462,25 @@ export async function runMutateCommand(args: string[], cwd = process.cwd()): Pro
   const json = args.includes("--json");
   const noInvariants = args.includes("--no-invariants");
   let samples: number | undefined;
+  let steps: number | undefined;
+  let concurrency: number | undefined;
   const positional: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === "--json" || arg === "--no-invariants") continue;
     if (arg === "--samples" && i + 1 < args.length) { samples = Number(args[++i]); continue; }
     if (arg.startsWith("--samples=")) { samples = Number(arg.slice("--samples=".length)); continue; }
+    if (arg === "--steps" && i + 1 < args.length) { steps = Number(args[++i]); continue; }
+    if (arg.startsWith("--steps=")) { steps = Number(arg.slice("--steps=".length)); continue; }
+    if (arg === "--concurrency" && i + 1 < args.length) { concurrency = Number(args[++i]); continue; }
+    if (arg.startsWith("--concurrency=")) { concurrency = Number(arg.slice("--concurrency=".length)); continue; }
     if (arg.startsWith("-")) throw new Error(`unknown option for mutate: ${arg}`);
     positional.push(arg);
   }
   if (positional.length !== 1) {
-    throw new Error("usage: vibestack mutate <spec> [--samples <n>] [--no-invariants] [--json]");
+    throw new Error("usage: vibestack mutate <spec> [--samples <n>] [--steps <n>] [--concurrency <n>] [--no-invariants] [--json]");
   }
-  const res = await mutateSpec(positional[0], { cwd, samples, checkInvariants: !noInvariants });
+  const res = await mutateSpec(positional[0], { cwd, samples, steps, concurrency, checkInvariants: !noInvariants });
   if (json) {
     console.log(JSON.stringify(res, null, 2));
   } else {
