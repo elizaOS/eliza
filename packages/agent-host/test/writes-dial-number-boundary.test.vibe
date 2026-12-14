@@ -1,0 +1,9 @@
+// spec/agent/deviceActions/telephony.md, "A proposed number is the owner's own, written or spoken in this message and not only inside the text to send"
+import { assert, it } from "@effect/vitest"
+import { writesDialNumber } from "../src/device-actions/proposal/telephony/dial-number.vibe"
+
+it("a number embedded in an alphanumeric token is not owner-written (spec/agent/deviceActions/telephony.md)", () => {
+  assert.strictEqual(writesDialNumber("order ABC5551234567XYZ shipped", "5551234567"), false)
+  assert.strictEqual(writesDialNumber("call 5551234567 please", "5551234567"), true)
+  assert.strictEqual(writesDialNumber("call (555) 123-4567 please", "5551234567"), true)
+})

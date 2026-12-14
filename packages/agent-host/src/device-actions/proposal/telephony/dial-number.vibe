@@ -6,7 +6,7 @@ const internationalCallPrefix = /^(?:011|00)(?=\d)/
 const writtenDialNumber = /^(?:\+\d{1,3}[ .-]\d(?=[ .-]\d{2})|\+?(?:\(\d+\)|\d+))(?:[ .-]?(?:\(\d{2,}\)|\d{2,}))*$/
 const writtenNanpNumber = /^(?:\+?1[ .-]?)?(?:\(\d{3}\)[ .-]?|\d{3}[ .-])\d{3}[ .-]?\d{4}$/
 const writtenNumber = /(?<![\p{L}\p{N}+])\+?(?:\(\d+\)|\d)[\d ().-]*\d(?![\p{L}\p{N}])/gu
-const typedNumber = /\+?[\d(][\d ().-]*\d/g
+const typedNumber = /(?<![\p{L}\p{N}+])\+?[\d(][\d ().-]*\d(?![\p{L}\p{N}])/gu
 const numberShaped = /(?<![\p{L}\p{N}+])\+?[\d(][\d\s()./-]*\d(?![\p{L}\p{N}])/gu
 const shortestNumber = 3
 
