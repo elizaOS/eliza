@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { foldName } from "../src/views/declarations.vibe"
+
+it("Repeated spacing folds to the one name it reads as", () => {
+  assert.strictEqual(foldName("  My   View "), "my view")
+  assert.strictEqual(foldName("My\u00a0View"), foldName("my view"))
+})
