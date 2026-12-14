@@ -1,0 +1,10 @@
+// run328a-maps-point-exponent
+import { assert, it } from "@effect/vitest"
+import { pointIn } from "../src/screen/geometry.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(pointIn("1e1,2"), { lat: 10000000, lng: 2000000 })
+    assert.strictEqual(pointIn("1e3,2"), undefined)
+  })
+})
