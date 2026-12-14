@@ -63,7 +63,7 @@ export function isAllowedBlooioMediaUrl(value: string): boolean {
       url.protocol === "https:" &&
       !url.username &&
       !url.password &&
-      (url.hostname === "blooio.com" || url.hostname.endsWith(".blooio.com"))
+      ((url.hostname.replace(/\.$/, "") === "blooio.com") || url.hostname.replace(/\.$/, "").endsWith(".blooio.com"))
     )
   } catch {
     return false

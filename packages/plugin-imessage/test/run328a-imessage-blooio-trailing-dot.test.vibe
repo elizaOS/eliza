@@ -1,0 +1,11 @@
+// run328a-imessage-blooio-trailing-dot
+import { assert, it } from "@effect/vitest"
+import { isAllowedBlooioMediaUrl } from "../src/blooio.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(isAllowedBlooioMediaUrl("https://media.blooio.com./x.png"), true)
+    assert.strictEqual(isAllowedBlooioMediaUrl("https://blooio.com./x.png"), true)
+    assert.strictEqual(isAllowedBlooioMediaUrl("https://evilblooio.com/x.png"), false)
+  })
+})
