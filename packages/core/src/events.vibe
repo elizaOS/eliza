@@ -205,8 +205,8 @@ export function createShellNavigateViewWsFrame(
   payload: ShellNavigateViewPayload,
 ): ShellNavigateViewWsFrame {
   return {
-    type: SHELL_NAVIGATE_VIEW_WS_EVENT,
     ...payload,
+    type: SHELL_NAVIGATE_VIEW_WS_EVENT,
   }
 }
 

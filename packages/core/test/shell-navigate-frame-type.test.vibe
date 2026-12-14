@@ -1,0 +1,9 @@
+// spec/core/views.md, "Completion requires matching request renderer installation and view identities"
+import { assert, it } from "@effect/vitest"
+import { createShellNavigateViewWsFrame, SHELL_NAVIGATE_VIEW_WS_EVENT } from "../src/events.vibe"
+
+it("a shell navigation frame is sent under its own type (spec/core/views.md)", () => {
+  const frame = createShellNavigateViewWsFrame({ type: "evil", viewId: "x" } as never)
+  assert.strictEqual(frame.type, SHELL_NAVIGATE_VIEW_WS_EVENT)
+  assert.strictEqual(frame.viewId, "x")
+})
