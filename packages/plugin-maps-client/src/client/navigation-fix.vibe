@@ -8,7 +8,9 @@ function finiteNumber(value: unknown): value is number {
 }
 
 export function navigationFix(position: Position | undefined, now: number): Fix {
-  if (position === undefined || !finiteNumber(position.timestamp) || !finiteNumber(position.accuracyMeters)) {
+  const { latitude, longitude } = position?.coordinate ?? { latitude: Number.NaN, longitude: Number.NaN }
+  const coordinateValid = finiteNumber(latitude) && finiteNumber(longitude) && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180
+  if (position === undefined || !coordinateValid || !finiteNumber(position.timestamp) || !finiteNumber(position.accuracyMeters)) {
     return { present: false, precise: false, age: 0, accuracy: 0 }
   }
   return { present: true, precise: position.precision === "precise", age: Math.ceil(now - position.timestamp), accuracy: Math.ceil(position.accuracyMeters) }
