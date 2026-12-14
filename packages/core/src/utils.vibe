@@ -440,7 +440,17 @@ function readXmlStartTag(
   openIdx: number,
 ): { tag: string; end: number; selfClosing: boolean } | null {
   let j = openIdx + 1
-  while (j < input.length && isXmlTagNameCode(input.charCodeAt(j))) j += 1
+  while (j < input.length) {
+    const code = input.charCodeAt(j)
+    // "." and ":" are legal XML name characters after the first character
+    // (dotted names, namespace prefixes), so <user.name> and <x:thought>
+    // read as one tag name instead of truncating at the separator and
+    // then never finding their matching close tag.
+    const isNameCode = isXmlTagNameCode(code)
+      || (j > openIdx + 1 && (code === 0x2e || code === 0x3a))
+    if (!isNameCode) break
+    j += 1
+  }
   if (j === openIdx + 1) return null
   const tag = input.slice(openIdx + 1, j)
   const end = input.indexOf(">", j)
