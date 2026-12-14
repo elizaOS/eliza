@@ -213,8 +213,8 @@ export function resolveProviderModelString(
   optionsModel?: string,
   effectiveModelId?: string,
 ): string {
-  if (effectiveModelId) return effectiveModelId
-  if (optionsModel) return optionsModel
+  if (effectiveModelId?.trim()) return effectiveModelId.trim()
+  if (optionsModel?.trim()) return optionsModel.trim()
 
   for (
     const candidate of getModelFallbackChain(
@@ -225,7 +225,7 @@ export function resolveProviderModelString(
     if (!settingKey) continue
     for (const prefix of PROVIDER_MODEL_SETTING_PREFIXES) {
       const val = runtime.getSetting(`${prefix}${settingKey}`)
-      if (typeof val === "string" && val) return val
+      if (typeof val === "string" && val.trim()) return val.trim()
     }
   }
 
