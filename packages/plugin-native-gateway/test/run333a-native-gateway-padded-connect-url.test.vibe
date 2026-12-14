@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { gatewayMachine, openManagedGatewaySession } from "../src/index.vibe"
+
+describe("openManagedGatewaySession padded url", () => {
+  it.effect("connects to the gateway at the url past its padding", effect () => {
+    let connectedUrl = ""
+    const port = {
+      connect: async (options: { url: string }) => { connectedUrl = options.url; return { connected: true, sessionId: "sess-1" } },
+      getConnectionInfo: async () => ({ url: connectedUrl, sessionId: "sess-1" }),
+      disconnect: async () => undefined,
+    } as never
+    provide gatewayMachine() {
+      try Effect.scoped(openManagedGatewaySession({ url: " ws://gateway.local " }, port))
+    }
+    assert.strictEqual(connectedUrl, "ws://gateway.local")
+  })
+})
