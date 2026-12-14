@@ -218,6 +218,7 @@ export function sanitizeChildEnv(env: Record<string, string | undefined>): Recor
   const clean: Record<string, string> = {}
   for (const [key, value] of Object.entries(env)) {
     if (value === undefined) continue
+    if (key === "__proto__" || key === "constructor" || key === "prototype") continue
     if (STRIP_EXACT_ENV.has(key)) continue
     if (STRIP_PATTERN_ENV.some((pattern) => pattern.test(key))) continue
     clean[key] = value

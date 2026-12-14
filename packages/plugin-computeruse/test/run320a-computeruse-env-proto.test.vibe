@@ -1,0 +1,12 @@
+// run320a-computeruse-env-proto
+import { assert, it } from "@effect/vitest"
+import { sanitizeChildEnv } from "../src/security.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const clean = sanitizeChildEnv(JSON.parse("{\"__proto__\":{\"polluted\":true},\"SAFE\":\"1\"}"))
+    assert.equal((clean as Record<string, unknown>).polluted, undefined)
+    assert.equal(Object.hasOwn(clean, "__proto__"), false)
+    assert.equal(clean.SAFE, "1")
+  })
+})
