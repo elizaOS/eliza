@@ -54,6 +54,19 @@ function listed(text: string): string[] {
   return text.split(",").map((entry) => entry.trim()).filter((entry) => entry !== "")
 }
 
+function evmTokens(chainId: string, configured: string): string[] {
+  const seen = new Set<string>()
+  const tokens: string[] = []
+  for (const token of [...(listedTokens[chainId] ?? []), ...listed(configured)]) {
+    if (!/^0x[0-9a-fA-F]{40}$/.test(token)) continue
+    const key = token.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    tokens.push(token)
+  }
+  return tokens
+}
+
 export function allowedRecipients(setting: Setting): readonly string[] {
   return listed(setting("WALLET_TRANSFER_RECIPIENTS"))
 }
@@ -99,7 +112,7 @@ export function networkPlan(setting: Setting, family: WalletFamily): NetworkPlan
     label: (evm ? evmLabels[chainId] : solanaLabels[chainId]) ?? (evm ? `Chain ${chainId}` : "Solana cluster"),
     nativeSymbol: evm ? "ETH" : "SOL",
     nativeDecimals: evm ? 18 : 9,
-    tokens: evm ? [...(listedTokens[chainId] ?? []), ...listed(setting("WALLET_EVM_TOKENS"))] : [],
+    tokens: evm ? evmTokens(chainId, setting("WALLET_EVM_TOKENS")) : [],
     feeCap: feeCap === "" ? (evm ? "20000000000000000" : "1000000") : feeCap,
   }
 }

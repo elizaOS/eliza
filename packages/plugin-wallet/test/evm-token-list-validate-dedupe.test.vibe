@@ -1,0 +1,15 @@
+// spec/wallet/index.md, "The token plan names each contract once"
+import { assert, it } from "@effect/vitest"
+import { networkPlan } from "../src/networks.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const settings: Record<string, string> = { WALLET_EVM_RPC_URL: "https://rpc.example", WALLET_EVM_CHAIN_ID: "1", WALLET_EVM_TOKENS: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48, not-an-address, 0x1111111111111111111111111111111111111111, 0x1111111111111111111111111111111111111111" }
+    const plan = networkPlan((key) => settings[key] ?? "", "EvmWallet")
+    assert.notStrictEqual(plan, undefined)
+    const tokens = plan?.tokens ?? []
+    assert.strictEqual(tokens.length, 6)
+    assert.strictEqual(tokens.filter((t) => t.toLowerCase() === "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48").length, 1)
+    assert.isFalse(tokens.includes("not-an-address"))
+  })
+})
