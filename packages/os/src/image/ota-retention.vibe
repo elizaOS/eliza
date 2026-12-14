@@ -36,8 +36,8 @@ const retained = Schema.Struct({
 const decodeManifest = Schema.decodeUnknownEffect(retained)
 const utf8 = new TextEncoder()
 
-function placeholders(value: unknown): number {
-  if (typeof value === "string") return /^\s*(?:UNSET|TODO|TBD|PENDING|<[^>]+>)\s*$/i.test(value) || /placeholder/i.test(value) ? 1 : 0
+export function placeholders(value: unknown): number {
+  if (typeof value === "string") return /^\s*(?:(?:UNSET|TODO|TBD|PENDING)\b|<[^>]+>\s*$)/i.test(value) || /placeholder/i.test(value) ? 1 : 0
   if (value === null || typeof value !== "object") return 0
   return Object.entries(value).reduce((count: number, [key, field]: [string, unknown]) => count + (key === "description" ? 0 : placeholders(field)), 0)
 }
