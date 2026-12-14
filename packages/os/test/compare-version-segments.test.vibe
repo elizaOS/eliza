@@ -1,0 +1,10 @@
+// spec/os/image/qualification.md, "Story: Read the verdict against my requirements"
+import { assert, it } from "@effect/vitest"
+import { compareVersion } from "../src/image/device-qualification-facts.vibe"
+
+it("version segments that cannot hold read as zero (spec/os/image/qualification.md)", () => {
+  assert.strictEqual(compareVersion("1.x", "1.0"), 0)
+  assert.strictEqual(compareVersion("1.-1", "1.0"), 0)
+  assert.isAbove(compareVersion("2", "1.9"), 0)
+  assert.isBelow(compareVersion("1.9", "2"), 0)
+})

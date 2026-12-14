@@ -329,8 +329,9 @@ export function deriveFacts(raw: RawAdbCaptures) {
 }
 
 export function compareVersion(a: string, b: string) {
-  const pa = String(a).split(".").map(Number)
-  const pb = String(b).split(".").map(Number)
+  const segment = (value: string) => /^\d+$/.test(value) ? Number(value) : 0
+  const pa = String(a).split(".").map(segment)
+  const pb = String(b).split(".").map(segment)
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
     const d = (pa[i] ?? 0) - (pb[i] ?? 0)
     if (d) return d
