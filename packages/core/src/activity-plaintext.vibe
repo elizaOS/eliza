@@ -687,7 +687,7 @@ export function activityEventToPlaintext(
 
 function formatDuration(ms: unknown): string | null {
   const value = readFiniteNumber(ms)
-  if (value === undefined) return null
+  if (value === undefined || value < 0) return null
   if (value < 1000) return `${Math.round(value)}ms`
   const seconds = value / 1000
   if (seconds < 60) {
