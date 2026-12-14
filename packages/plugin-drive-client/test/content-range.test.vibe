@@ -1,0 +1,14 @@
+// spec/cloud/services/google/drive.md, "Identifiers are strictly validated, Drive queries use one audited escaper, and listing stays bounded without looping"
+import { assert, it } from "@effect/vitest"
+import { isDriveContentRangeValid } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.isTrue(isDriveContentRangeValid(undefined, undefined))
+    assert.isTrue(isDriveContentRangeValid(0, 99))
+    assert.isTrue(isDriveContentRangeValid(100, undefined))
+    assert.isFalse(isDriveContentRangeValid(-5, 2.5))
+    assert.isFalse(isDriveContentRangeValid(100, 50))
+    assert.isFalse(isDriveContentRangeValid(Number.NaN, 10))
+  })
+})

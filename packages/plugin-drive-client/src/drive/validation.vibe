@@ -165,6 +165,11 @@ export function isByteRangeValid(rangeStart: number, rangeEnd: number, totalByte
   return rangeValid({ rangeStart, rangeEnd, totalBytes })
 }
 
+export function isDriveContentRangeValid(rangeStart: number | undefined, rangeEnd: number | undefined): boolean {
+  const bound = (value: number | undefined) => value === undefined || (Number.isSafeInteger(value) && value >= 0)
+  return bound(rangeStart) && bound(rangeEnd) && (rangeStart === undefined || rangeEnd === undefined || rangeStart <= rangeEnd)
+}
+
 export function isPreviewSizeAllowed(kind: PreviewKind, bytes: number): boolean {
   return previewFits(kind, bytes)
 }
