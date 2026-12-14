@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { browserTabNumber } from "../src/bridges/browsing-session.vibe"
+
+it("Only the canonical tab id spelling reads as a number", () => {
+  assert.strictEqual(browserTabNumber("tab12"), 12)
+  assert.strictEqual(browserTabNumber("tab001"), 0)
+  assert.strictEqual(browserTabNumber("tab9007199254740993"), 0)
+})
