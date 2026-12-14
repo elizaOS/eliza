@@ -1,0 +1,16 @@
+// spec/mcp/index.md, "A stdio server runs its configured file, not the protocol channel"
+import { assert, it } from "@effect/vitest"
+import { validateStdioArgs } from "../src/policy.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.notStrictEqual(validateStdioArgs("node", ["-i", "server.js"]), undefined)
+    assert.notStrictEqual(validateStdioArgs("node", ["--interactive", "server.js"]), undefined)
+    assert.notStrictEqual(validateStdioArgs("python3", ["-i", "server.py"]), undefined)
+    assert.notStrictEqual(validateStdioArgs("node", ["-"]), undefined)
+    assert.notStrictEqual(validateStdioArgs("python", ["-u", "-"]), undefined)
+    assert.notStrictEqual(validateStdioArgs("deno", ["run", "--allow-read=/tmp", "-"]), undefined)
+    assert.strictEqual(validateStdioArgs("node", ["server.js", "-"]), undefined)
+    assert.strictEqual(validateStdioArgs("deno", ["run", "server.ts"]), undefined)
+  })
+})
