@@ -9,6 +9,32 @@ import {
   type ScreenSignal,
 } from "../gen/health.effect.vibe"
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls) name nothing here: a value made
+// only of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; a visible value is returned
+// unmutated apart from trimming the ends. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? trimmed : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. Only a clean, visible id is returned,
+// trimmed of surrounding whitespace.
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = visibleText(value)
+  if (trimmed === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 export schema ScreenEventInput {
   readonly platform?: string
   readonly appId?: string
@@ -102,12 +128,12 @@ const foregroundLabels = new Set(["foreground", "foreground_use", "active", "act
 
 function normalizedTokens(input: ScreenEventInput): readonly string[] {
   return [input.appId, input.bundleId, input.processName]
-    .filter((value): value is string => typeof value === "string" && value.trim() !== "")
+    .filter((value): value is string => typeof value === "string" && visibleText(value) !== undefined)
     .map((value) => value.trim().toLowerCase())
 }
 
 function normalizedClassification(raw: string | undefined): string {
-  return typeof raw === "string" ? raw.trim().toLowerCase().replace(/[\s-]+/g, "_") : ""
+  return typeof raw === "string" && visibleText(raw) !== undefined ? raw.trim().toLowerCase().replace(/[\s-]+/g, "_") : ""
 }
 
 export function classifyScreenSignal(input: ScreenEventInput): ScreenSignal {
@@ -138,10 +164,12 @@ export function screenEventToObservation(event: RecordedScreenEvent): HealthObse
   if (!countsAsScreenUse(signal)) return undefined
   if (!Number.isSafeInteger(event.fromMs) || !Number.isSafeInteger(event.untilMs)) return undefined
   const span: HealthWindow = { fromMs: event.fromMs, untilMs: event.untilMs }
-  if (!validHealthWindow(span) || event.subjectId.trim() === "" || event.sourceId.trim() === "") return undefined
+  const subjectId = visibleId(event.subjectId)
+  const sourceId = visibleId(event.sourceId)
+  if (!validHealthWindow(span) || subjectId === undefined || sourceId === undefined) return undefined
   return {
-    subjectId: event.subjectId.trim(),
-    sourceId: event.sourceId.trim(),
+    subjectId,
+    sourceId,
     kind: "ScreenInterval",
     span,
   }
@@ -159,7 +187,7 @@ export function screenBreakdown(
     InactivityPlaceholder: 0,
     UnconfirmedUse: 0,
   }
-  if (ownerId === "" || !validHealthWindow(window)) {
+  if (visibleId(ownerId) === undefined || !validHealthWindow(window)) {
     return { ownerId, window, activeMs: 0, activeObservations: [], signalCounts: counts, excludedCount: 0, sources: [] }
   }
   const activeCandidates: HealthObservation[] = []
@@ -172,8 +200,9 @@ export function screenBreakdown(
     const signal = classifyScreenSignal(event)
     counts[signal] += 1
     if (countsAsScreenUse(signal)) {
-      if (event.sourceId.trim() !== "") {
-        activeCandidates.push({ subjectId: event.subjectId, sourceId: event.sourceId.trim(), kind: "ScreenInterval", span })
+      const sourceId = visibleId(event.sourceId)
+      if (sourceId !== undefined) {
+        activeCandidates.push({ subjectId: event.subjectId, sourceId, kind: "ScreenInterval", span })
       }
     } else {
       excludedCount += 1

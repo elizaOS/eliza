@@ -1,0 +1,23 @@
+// spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"
+import { assert, it } from "@effect/vitest"
+import { screenBreakdown, screenEventToObservation, visibleText } from "../src/signals.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it("no screen use is recorded under a blank-rendering subject or source", () => {
+  const base = { fromMs: 1000, untilMs: 4000, appId: "com.example.notes", foreground: true }
+  assert.strictEqual(screenEventToObservation({ ...base, subjectId: "\u200b", sourceId: "ios" }), undefined)
+  assert.strictEqual(screenEventToObservation({ ...base, subjectId: "owner", sourceId: "\uFFFC" }), undefined)
+  const kept = screenEventToObservation({ ...base, subjectId: " owner ", sourceId: " ios " })
+  assert.strictEqual(kept?.subjectId, "owner")
+  assert.strictEqual(kept?.sourceId, "ios")
+  const breakdown = screenBreakdown("owner", { fromMs: 1000, untilMs: 10_000 }, [
+    { ...base, subjectId: "owner", sourceId: "\u2800" },
+  ])
+  assert.strictEqual(breakdown.activeMs, 0)
+  assert.deepStrictEqual(breakdown.sources, [])
+})
