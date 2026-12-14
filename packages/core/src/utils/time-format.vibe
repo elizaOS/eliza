@@ -1,4 +1,13 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+function dateLabel(time: number, now: number): string {
+  const sameYear = new Date(time).getFullYear() === new Date(now).getFullYear()
+  return new Date(time).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    ...(sameYear ? {} : { year: "numeric" as const }),
+  })
+}
+
 function describeRelativeTime(
   timestamp: number,
   style: "compact" | "verbose",
@@ -33,7 +42,10 @@ function describeRelativeTime(
     if (hours < 24) {
       return tense(`${hours} hour${hours !== 1 ? "s" : ""}`)
     }
-    return tense(`${days} day${days !== 1 ? "s" : ""}`)
+    if (days < 365) {
+      return tense(`${days} day${days !== 1 ? "s" : ""}`)
+    }
+    return dateLabel(time, now)
   }
   if (minutes < 60) {
     return tense(`${minutes}m`)
@@ -48,10 +60,7 @@ function describeRelativeTime(
   if (absDiff < 7 * 86400000) {
     return tense(`${days}d`)
   }
-  return new Date(time).toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-  })
+  return dateLabel(time, now)
 }
 
 export function formatTimestamp(timestamp: number): string {
