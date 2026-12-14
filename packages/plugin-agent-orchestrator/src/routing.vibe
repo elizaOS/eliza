@@ -15,12 +15,16 @@ import {
 } from "@elizaos/core"
 import {
   apply as applyWaveState,
+  canCancelWave,
+  cancelWave,
   evaluateLaneReadiness,
   initial as initialWaveState,
+  newWave,
   type Event as WaveEvent,
   type LaneReadyState,
   type WaveState,
 } from "../gen/agentOrchestrator__lanesAndRouting.effect.vibe"
+import { implicitTargetReachable } from "../gen/agentOrchestrator.effect.vibe"
 import {
   WaveBudgetBreachError,
   WaveConcurrencyCapError,
@@ -194,7 +198,7 @@ export class WaveSupervisor extends Service {
   static override serviceType = WAVE_SUPERVISOR_SERVICE_TYPE
   override capabilityDescription = "Supervises multi-lane wave concurrency, scope isolation, and budget caps."
 
-  readonly waves = new Map<string, WaveState>()
+  private readonly waves = new Map<string, { readonly owner?: string; readonly roomId?: string; state: WaveState }>()
 
   static override start(runtime: IAgentRuntime): Promise<Service> {
     return Promise.resolve(new WaveSupervisor(runtime))
@@ -203,14 +207,26 @@ export class WaveSupervisor extends Service {
   private opened = 0
 
   getWaveState(waveId: string): WaveState {
-    return this.waves.get(waveId) ?? initialWaveState
+    return this.waves.get(waveId)?.state ?? initialWaveState
   }
 
-  openWave(owner: string, limits: { readonly maxParallel: number; readonly totalLanes: number; readonly budgetCapCents: number }): string {
+  openWave(owner: string, limits: { readonly maxParallel: number; readonly totalLanes: number; readonly budgetCapCents: number; readonly roomId?: string }): string {
     this.opened += 1
     const waveId = `${owner}:wave-${this.opened}`
-    this.waves.set(waveId, { activeLanes: 0, completedLanes: 0, failedLanes: 0, spentCents: 0, ...limits })
+    this.waves.set(waveId, { owner, roomId: limits.roomId, state: newWave(limits.maxParallel, limits.totalLanes, limits.budgetCapCents) })
     return waveId
+  }
+
+  cancelLaunches(target: { readonly roomId: string; readonly taskId?: string } | { readonly taskId: string; readonly roomId?: undefined }): string[] {
+    const cancelled: string[] = []
+    for (const [waveId, wave] of this.waves) {
+      if (target.taskId !== undefined && wave.owner !== target.taskId) continue
+      if (target.roomId !== undefined && !implicitTargetReachable(wave.roomId ?? "", target.roomId)) continue
+      if (!canCancelWave(wave.state)) continue
+      wave.state = cancelWave(wave.state)
+      cancelled.push(waveId)
+    }
+    return cancelled
   }
 
   closeWave(waveId: string): boolean {
@@ -233,14 +249,16 @@ export class WaveSupervisor extends Service {
         maxParallel: rejected.state.maxParallel,
       })
     }
-    this.waves.set(waveId, next)
+    const wave = this.waves.get(waveId)
+    if (wave) wave.state = next
+    else this.waves.set(waveId, { state: next })
     return next
   }
 
-  getWaveStatuses(): readonly { readonly waveId: string; readonly state: WaveState }[] {
+  getWaveStatuses(): readonly { readonly waveId: string; readonly owner?: string; readonly state: WaveState }[] {
     return [...this.waves.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([waveId, state]) => ({ waveId, state }))
+      .map(([waveId, { owner, state }]) => ({ waveId, owner, state }))
   }
 
   override async stop(): Promise<void> {
@@ -380,6 +398,9 @@ export class SwarmCoordinatorService extends Service implements ISwarmCoordinato
   override async stop(): Promise<void> {
     this.listeners.clear()
     this.contexts.clear()
+    this.chatCallback = undefined
+    this.wsBroadcast = undefined
+    this.decisionCallback = undefined
   }
 }
 

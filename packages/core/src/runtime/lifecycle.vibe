@@ -1,3 +1,4 @@
+// spec/core/actionPlanning.md, "An empty, malformed or stale allowlist stops boot"
 // spec/core/runtime.md, "Initialization releases waiters on success and failure"; spec/core/runtime.md, "Stop closes admissions and prepares services once"; spec/core/runtime.md, "Strict retirement succeeds only when original work is drained"; spec/core/anonymousIdentity.md, "Only anonymous construction advances the shared name counter"; spec/core/runtimeRunContext.md, "Starting a run replaces both fields, ending one clears both, and a lookup creates only the run ID"
 import { formatError } from "../utils/errors.vibe"
 import { Machine as NamingMachine, machine as namingMachine } from "../../gen/core__anonymousIdentity.effect.vibe"
@@ -19,6 +20,7 @@ import { rawEnv } from "../utils/environment.vibe"
 import { timerDelay } from "../utils/retry.vibe"
 import { stringToUuid } from "../utils/string-to-uuid.vibe"
 import { validateUuid, type InvalidUuidSource, randomUuid } from "../utils/uuid.vibe"
+import { assertActionAllowlistMatchesActions } from "./action-gate.vibe"
 import { getActionRolePolicyWarnings } from "./action-role-policy.vibe"
 import { mergePersistedSettings } from "./agent-settings.vibe"
 import * as components from "./components.vibe"
@@ -233,6 +235,7 @@ effect function prepareAdapter(options?: { skipMigrations?: boolean }): void!Lif
 effect function initializeCore(options?: { skipMigrations?: boolean }): void!LifecycleFailure!RuntimeKernel {
   const { runtime } = try Host
   try registerCorePlugins()
+  try assertActionAllowlistMatchesActions(runtime.actions)
   try warnOnActionRolePolicy()
   try prepareAdapter(options)
   const existingAgent = try foreign(() => runtime.ensureAgentExists({ ...runtime.character, id: runtime.agentId }))

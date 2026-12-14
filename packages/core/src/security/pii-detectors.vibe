@@ -4,6 +4,7 @@ import { sha256Hex } from "../runtime/trajectory-provider-attribution.vibe"
 import { fromHex, toHex } from "../utils/buffer.vibe"
 import { findBasicEmailSpans } from "./basic-email.vibe"
 import { findAllMnemonicPhrases } from "./bip39-wordlist.vibe"
+import { CEREBRAS_KEY_PATTERN, CODING_CONFIRMATION_PATTERN } from "./log-redaction.vibe"
 import { findPhoneSpans, PHONE_PATTERN } from "./phone-spans.vibe"
 
 export interface PiiDetector {
@@ -371,6 +372,8 @@ export const PII_DETECTORS: readonly PiiDetector[] = [
     pattern: /\b(?:ghp|gho|ghu|ghs|ghr)_[0-9A-Za-z]{36}\b|\bgithub_pat_[0-9A-Za-z_]{22,}\b/g,
   },
 
+  { kind: "cerebras-key", pattern: CEREBRAS_KEY_PATTERN },
+  { kind: "coding-confirmation", pattern: CODING_CONFIRMATION_PATTERN },
   { kind: "openai-key", pattern: /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])/g },
 
   { kind: "slack-token", pattern: /\bxox[baprsoe]-[0-9A-Za-z-]{10,}(?![0-9A-Za-z_-])/g },

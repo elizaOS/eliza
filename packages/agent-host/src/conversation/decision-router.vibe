@@ -1,3 +1,4 @@
+// spec/agent/conversation/planning.md, "Only a private device turn of the launch owner may use coding tools"
 // spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"
 import {
   ModelType,
@@ -310,6 +311,7 @@ function hasDecisionModel(runtime: IAgentRuntime): boolean {
 }
 
 module node {
+  import { withoutCodingTokens } from "../models/chat.vibe"
   import { ModelType, type DecisionParams, type DecisionResult, type IAgentRuntime } from "@elizaos/core"
 
   /** @throws {unknown} */
@@ -321,6 +323,8 @@ module node {
   ): Promise<{ readonly result?: DecisionResult; readonly timedOut: boolean; readonly latencyMs: number }> {
     const startedAt = Date.now()
     if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError")
+    const wire = JSON.stringify(params)
+    if (withoutCodingTokens(wire) !== wire) return { timedOut: false, latencyMs: Date.now() - startedAt }
     const timeoutSignal = AbortSignal.timeout(timeoutMs)
     const combinedSignal = signal === undefined ? timeoutSignal : AbortSignal.any([signal, timeoutSignal])
     let onTimeout: (() => void) | undefined
