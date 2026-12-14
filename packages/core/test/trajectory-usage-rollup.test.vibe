@@ -1,0 +1,16 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { rollUpTrajectoryUsage } from "../src/runtime/trajectory-usage-rollup.vibe"
+
+it("trajectory usage totals cannot cancel themselves out (spec/core/execution.md, 'Story: Settle an action before publishing its callback')", () => {
+    const trajectory = (metrics: Record<string, number>) => ({ traceId: "t", metrics }) as never
+    const rollup = rollUpTrajectoryUsage([
+        trajectory({ totalPromptTokens: 100, totalCompletionTokens: 10.9, totalCostUsd: 1.5 }),
+        trajectory({ totalPromptTokens: -100, totalCompletionTokens: -5, totalCostUsd: -2 }),
+    ])
+    assert.strictEqual(rollup.promptTokens, 100)
+    assert.strictEqual(rollup.completionTokens, 10)
+    assert.strictEqual(rollup.totalTokens, 110)
+    assert.strictEqual(rollup.costUsd, 1.5)
+    assert.strictEqual(rollup.trajectoryCount, 2)
+})

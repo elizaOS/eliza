@@ -33,20 +33,24 @@ function emptyTotals(): TrajectoryUsageTotals {
 }
 
 function finiteOrZero(value: number | undefined): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : 0
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0
+}
+
+function wholeOrZero(value: number | undefined): number {
+  return Math.floor(finiteOrZero(value))
 }
 
 function addMetrics(
   into: TrajectoryUsageTotals,
   metrics: RecordedTrajectoryMetrics,
 ): void {
-  const promptTokens = finiteOrZero(metrics.totalPromptTokens)
-  const completionTokens = finiteOrZero(metrics.totalCompletionTokens)
+  const promptTokens = wholeOrZero(metrics.totalPromptTokens)
+  const completionTokens = wholeOrZero(metrics.totalCompletionTokens)
   into.promptTokens += promptTokens
   into.completionTokens += completionTokens
-  into.cacheReadTokens += finiteOrZero(metrics.totalCacheReadTokens)
-  into.cacheCreationTokens += finiteOrZero(metrics.totalCacheCreationTokens)
-  into.reasoningTokens += finiteOrZero(metrics.totalReasoningTokens)
+  into.cacheReadTokens += wholeOrZero(metrics.totalCacheReadTokens)
+  into.cacheCreationTokens += wholeOrZero(metrics.totalCacheCreationTokens)
+  into.reasoningTokens += wholeOrZero(metrics.totalReasoningTokens)
   into.costUsd += finiteOrZero(metrics.totalCostUsd)
   into.totalTokens += promptTokens + completionTokens
   into.trajectoryCount += 1
