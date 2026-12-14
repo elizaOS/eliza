@@ -1,0 +1,11 @@
+// spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"
+import { assert, it } from "@effect/vitest"
+import { slackEndpoint, slackQuery } from "../src/client.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(slackQuery({ cursor: " ", query: " hi " }), "?query=hi")
+    assert.strictEqual(slackQuery({ cursor: "\u200b" }), "")
+    assert.strictEqual(slackEndpoint("https://agent.test/", "/api/slack"), "https://agent.test/api/slack")
+  })
+})
