@@ -16,3 +16,9 @@ it("no address is opened on a blank-rendering screen client", () => {
   assert.strictEqual(screenOpenClientId("\u0301client-1"), undefined)
   assert.strictEqual(screenOpenClientId(" client-1 "), "client-1")
 })
+
+it("private-use, unassigned and lone-surrogate text reads as unset", () => {
+  assert.strictEqual(screenOpenText("\uE000"), undefined)
+  assert.strictEqual(screenOpenText("\u0378"), undefined)
+  assert.strictEqual(screenOpenText("\uD800"), undefined)
+})
