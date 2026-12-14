@@ -1,0 +1,11 @@
+// spec/nativeElizaTasks/index.md, "A platform wake consumes its slot and a remote push needs host opt-in"
+import { assert, it } from "@effect/vitest"
+import { validTaskWakeFiredAtMs } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.isTrue(validTaskWakeFiredAtMs(1714000020000))
+    assert.isFalse(validTaskWakeFiredAtMs(-1000))
+    assert.isFalse(validTaskWakeFiredAtMs(1.5))
+  })
+})

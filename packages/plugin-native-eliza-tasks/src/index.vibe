@@ -121,14 +121,18 @@ export effect function cancelTaskWakes(port: ElizaTasksPlugin = ElizaTasks) {
   return { cancelled: reply.cancelled, schedule }
 }
 
+export function validTaskWakeFiredAtMs(firedAtMs: number): boolean {
+  return Number.isSafeInteger(firedAtMs) && firedAtMs >= 0
+}
+
 export effect function recordTaskWake(
   event: Pick<ElizaTasksWakeEvent, "kind" | "firedAtMs">,
   remotePushEnabled = false,
 ) {
   const scheduler = try Machine
   const firedAtMs = event.firedAtMs
-  if (!Number.isSafeInteger(firedAtMs)) {
-    throw new TaskScheduleRefused({ reason: "Wake firedAtMs must be a safe integer." })
+  if (!validTaskWakeFiredAtMs(firedAtMs)) {
+    throw new TaskScheduleRefused({ reason: "Wake firedAtMs must be a non-negative safe integer." })
   }
   return scheduler.send({
     type: "recordWake",
@@ -171,6 +175,7 @@ export effect function observeTaskWakes(
       const decoded = Schema.decodeUnknownOption(WakeEventSchema)(raw)
       if (Option.isNone(decoded)) return
       const wake = decoded.value
+      if (!validTaskWakeFiredAtMs(wake.firedAtMs)) return
       const kind = wakeKinds[wake.kind]
       const updated = runSync(Effect.orElseSucceed(scheduler.send({
         type: "recordWake",
