@@ -73,12 +73,15 @@ export function visibleText(value: string | undefined): string | undefined {
   return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
 }
 
-// An identifier is the value looked up, so blank-rendering characters
-// inside it are stripped, not just checked: "id\u200b1" names the same
-// identifier as "id1", and an all-blank id names none.
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. Only a clean, visible id is returned,
+// trimmed of surrounding whitespace.
 export function visibleId(value: string | undefined): string | undefined {
-  const cleaned = visibleText(value)?.replace(BLANK_RENDERING, "").trim()
-  return cleaned ? cleaned : undefined
+  const trimmed = visibleText(value)
+  if (trimmed === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
 }
 
 export error CanvasLayerUnavailable { canvasId: string; layerId: string }
@@ -90,7 +93,7 @@ function hasValidFrameDimensions(frame: CanvasFrame): boolean {
 
 export function layerExistsIn(layers: readonly { readonly id: string }[], layerId: string): boolean {
   const wanted = visibleId(layerId)
-  return wanted !== undefined && layers.some((layer) => visibleId(layer.id) === wanted)
+  return wanted !== undefined && layers.some((layer) => layer.id === wanted)
 }
 
 function targetsLayer(command: CanvasDrawBatchCommand, layerId: string): boolean {
