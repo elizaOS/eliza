@@ -174,7 +174,7 @@ export function visibleText(value: string | undefined): string | undefined {
 // refused rather than stripped into a different identifier.
 export function visibleId(value: string | undefined): string | undefined {
   const trimmed = value?.trim()
-  return trimmed === undefined || trimmed.replace(BLANK_RENDERING, "") !== trimmed ? undefined : trimmed
+  return trimmed === undefined || trimmed === "" || trimmed.replace(BLANK_RENDERING, "") !== trimmed ? undefined : trimmed
 }
 
 function normalizeAudience(scope: DocumentScope, audience: readonly string[] | undefined): string[] {
