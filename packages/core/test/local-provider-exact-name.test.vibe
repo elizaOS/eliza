@@ -1,0 +1,14 @@
+// spec/core/models.md, "Story: Dispatch a complete admitted request"
+import { assert, it } from "@effect/vitest"
+import { isLocalProvider } from "../src/runtime/action-model-routing.vibe"
+
+it("a provider is local only by its exact local name (spec/core/models.md)", () => {
+  assert.isTrue(isLocalProvider("ollama"))
+  assert.isTrue(isLocalProvider(" Ollama "))
+  assert.isTrue(isLocalProvider("lm-studio"))
+  assert.isTrue(isLocalProvider("eliza-local-inference"))
+  assert.isFalse(isLocalProvider("not-ollama-cloud"))
+  assert.isFalse(isLocalProvider("ollama-cloud"))
+  assert.isFalse(isLocalProvider("xmlx-remote"))
+  assert.isFalse(isLocalProvider("openai"))
+})

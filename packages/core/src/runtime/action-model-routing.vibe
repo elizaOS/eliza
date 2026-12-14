@@ -8,25 +8,22 @@ export interface ModelCapabilityView {
   readonly metadata?: ModelRegistrationMetadata
 }
 
-export function isLocalProvider(provider: string): boolean {
-  const normalized = provider.toLowerCase()
-  if ((LOCAL_MODEL_PROVIDERS as readonly string[]).includes(normalized)) {
-    return true
-  }
+const LOCAL_PROVIDER_NAMES: ReadonlySet<string> = new Set([
+  ...(LOCAL_MODEL_PROVIDERS as readonly string[]),
+  "lm-studio",
+  "lmstudio",
+  "mlx",
+  "llama.cpp",
+  "llamacpp",
+  "eliza-local-inference",
+  "eliza-device-bridge",
+  "capacitor-llama",
+  "eliza-aosp-llama",
+  "local",
+])
 
-  return (
-    normalized.includes("ollama")
-    || normalized.includes("lm-studio")
-    || normalized.includes("lmstudio")
-    || normalized.includes("mlx")
-    || normalized.includes("llama.cpp")
-    || normalized.includes("llamacpp")
-    || normalized.includes("eliza-local-inference")
-    || normalized.includes("eliza-device-bridge")
-    || normalized.includes("capacitor-llama")
-    || normalized.includes("eliza-aosp-llama")
-    || normalized === "local"
-  )
+export function isLocalProvider(provider: string): boolean {
+  return LOCAL_PROVIDER_NAMES.has(provider.trim().toLowerCase())
 }
 
 export function isLocalHandler(candidate: ModelCapabilityView): boolean {
