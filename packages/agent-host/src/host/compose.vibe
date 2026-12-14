@@ -86,10 +86,11 @@ effect function settled(plan: Machine.Shape, plugin: string) {
   return state
 }
 
-function adapterOwned(error: unknown): boolean {
-  if (typeof error !== "object" || error === null) return false
+export function adapterOwned(error: unknown, seen: Set<object> = new Set()): boolean {
+  if (typeof error !== "object" || error === null || seen.has(error)) return false
+  seen.add(error)
   if ("_tag" in error && error._tag === "PluginAdapterRequiresReload") return true
-  return "cause" in error && adapterOwned(error.cause)
+  return "cause" in error && adapterOwned(error.cause, seen)
 }
 
 function ownedActions(runtime: AgentRuntime, name: string): string[] {

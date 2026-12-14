@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { adapterOwned } from "../src/host/compose.vibe"
+
+it("An adapter error whose cause cycles is answered, not recursed into forever", () => {
+  const cyclic: { cause?: unknown } = {}
+  cyclic.cause = cyclic
+  assert.strictEqual(adapterOwned(cyclic), false)
+  assert.strictEqual(adapterOwned({ cause: { _tag: "PluginAdapterRequiresReload" } }), true)
+})
