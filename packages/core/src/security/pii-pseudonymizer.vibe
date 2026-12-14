@@ -1,4 +1,4 @@
-// spec/core/pseudonymSession.md, "Story: Keep substitutions reversible across repeated model calls"; spec/core/pseudonymSession.md, "Learning real values precedes publishing collision-free mappings"; spec/core/pseudonymSession.md, "Replacement and restoration share the exact current mapping"
+// spec/core/pseudonymSession.md, "Story: Keep substitutions reversible across repeated model calls"; spec/core/pseudonymSession.md, "Learning real values precedes publishing collision-free mappings"; spec/core/pseudonymSession.md, "Replacement and restoration share the exact current mapping"; spec/core/pseudonymSession.md, "A surrogate never reveals the real value it replaces"
 import { foreign, thrown } from "../edge.vibe"
 import { ElizaError, elizaErrorOrForeign } from "../errors.vibe"
 import { hashStringToUint32 } from "../utils/deterministic.vibe"
@@ -259,6 +259,20 @@ const STREET_TYPES: readonly string[] = [
   "Drive",
   "Way",
 ]
+
+function wordsOf(text: string): string[] {
+  return text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? []
+}
+
+const IDENTIFYING_SURROGATE_WORDS: ReadonlySet<string> = new Set(
+  [...FIRST_NAMES, ...LAST_NAMES, ...ORG_HEADS, ...CITIES, ...STREETS].flatMap(wordsOf),
+)
+
+export function revealsValue(value: string, surrogate: string): boolean {
+  if (surrogate.toLowerCase().includes(value.toLowerCase())) return true
+  const valueWords = new Set(wordsOf(value))
+  return wordsOf(surrogate).some((word) => IDENTIFYING_SURROGATE_WORDS.has(word) && valueWords.has(word))
+}
 
 function pick<T>(pool: readonly T[], seed: number): T {
   return pool[seed % pool.length] as T
@@ -708,6 +722,7 @@ module edge {
   import { runDetached, runDetachedSync } from "../edge.vibe"
   import type { ElizaError } from "../errors.vibe"
   import { BufferUtils } from "../utils/buffer.vibe"
+  import { hashStringToUint32 } from "../utils/deterministic.vibe"
   import type { EntitySpan, PiiEntityRecognizer } from "./entity-recognizer.vibe"
   import {
     compileReplacer,
@@ -717,6 +732,7 @@ module edge {
     type PseudonymEntry,
     type PseudonymSessionOptions,
     restorePseudonymsInValue,
+    revealsValue,
     substitutePseudonymsInValue,
   } from "./pii-pseudonymizer.vibe"
 
@@ -831,7 +847,7 @@ module edge {
     }
 
     private isSwappable(value: string, kind: string): boolean {
-      if (value.length < this.minValueLength) return false
+      if (!value || value.length < this.minValueLength) return false
       if (this.disabledKinds.has(kind)) return false
       if (this.blocklist.has(value.toLowerCase())) return false
       return true
@@ -931,7 +947,7 @@ module edge {
     }
 
     private isCandidateAvailable(candidateLower: string, valueLower: string): boolean {
-      if (!candidateLower || candidateLower === valueLower) return false
+      if (!candidateLower || revealsValue(valueLower, candidateLower)) return false
       if (this.usedSurrogatesLower.has(candidateLower)) return false
       if (this.retiredSurrogatesLower.has(candidateLower)) return false
       if (this.knownValuesLower.has(candidateLower)) return false
@@ -949,13 +965,9 @@ module edge {
         }
       }
 
-      const base = mintSurrogate(this.salt, kind, value, 0)
-      for (let tag = 2; ; tag += 1) {
-        const candidate = kind === "email"
-          ? base.replace("@", `+${tag}@`)
-          : kind === "phone"
-          ? `${base} ext ${tag}`
-          : `${base} ${tag}`
+      const id = hashStringToUint32(`${this.salt}\0${kind}\0${value}`).toString(16)
+      for (let tag = 1; ; tag += 1) {
+        const candidate = `ref${id}-${tag}`.replaceAll(valueLower.charAt(0), "x")
         if (this.isCandidateAvailable(candidate.toLowerCase(), valueLower)) {
           return candidate
         }
