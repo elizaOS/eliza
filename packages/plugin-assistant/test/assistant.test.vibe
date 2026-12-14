@@ -1223,6 +1223,12 @@ it.effect('A check-in stores a summary only when the model wrote one for today (
     const commaYear = try runCheckin("night")
     const localReport = try checkinReport("2026-11-22", "night")
     try equal([localDay.date, localDay.stored, utcDay.result, commaYear.result, localReport?.summary], ["2026-11-22", true, "WrongDaySummary", "WrongDaySummary", rightLocal])
+    seen.answers.push("Summary for 2026-11-21T09:00:00Z: nothing new.", "Summary for November 22,2025: nothing new.", "Summary for 2026-11-22T09:00:00Z: nothing new.")
+    const isoDateTime = try runCheckin("night")
+    const commaNoSpaceYear = try runCheckin("night")
+    const isoStored = try runCheckin("night")
+    const isoReport = try checkinReport("2026-11-22", "night")
+    try equal([isoDateTime.result, commaNoSpaceYear.result, isoStored.stored, isoReport?.summary], ["WrongDaySummary", "WrongDaySummary", true, "Summary for 2026-11-22T09:00:00Z: nothing new."])
   }
 })
 
