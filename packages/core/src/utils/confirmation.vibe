@@ -37,7 +37,26 @@ const FILLER_WORDS = new Set(["please"])
 const FILLER_PHRASES = new Set(["por favor"])
 
 const ACKNOWLEDGING_WORDS = new Set(["ok", "okay", "sure"])
-const THANKS_WORDS = new Set(["thanks", "thank", "thx", "ty", "cheers"])
+const THANKS_WORDS = new Set([
+  "thanks",
+  "thank",
+  "thx",
+  "ty",
+  "cheers",
+  "gracias",
+  "merci",
+  "danke",
+  "obrigado",
+  "obrigada",
+  "salamat",
+  "谢谢",
+  "謝謝",
+  "ありがとう",
+  "감사합니다",
+  "고마워요",
+  "고마워",
+])
+const THANKS_PHRASES = new Set(["cảm ơn"])
 
 const NEGATIVE_WORDS = new Set([
   "no",
@@ -131,7 +150,9 @@ function classifyConfirmationReply(message: Memory): ConfirmationReply {
     || AFFIRMATIVE_WORDS.has(words[i])
   if (!opensWithYes) return "unclear"
 
-  const thanked = words.some((word) => THANKS_WORDS.has(word))
+  const thanked = words.some(
+    (word, j) => THANKS_WORDS.has(word) || THANKS_PHRASES.has(`${word} ${words[j + 1]}`),
+  )
   const firmYes = words.some(
     (word, j) =>
       (AFFIRMATIVE_WORDS.has(word) && !ACKNOWLEDGING_WORDS.has(word))
