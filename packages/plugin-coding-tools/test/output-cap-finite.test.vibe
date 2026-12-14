@@ -1,0 +1,22 @@
+import { assert, describe, it } from "@effect/vitest"
+import { boundedOutputCap, capTranscriptForChat, truncateHead } from "../src/lib/format.vibe"
+
+describe("bounded output caps", () => {
+  it("falls back on a non-finite output cap", () => {
+    assert.strictEqual(boundedOutputCap(10, 300, 1, 2000), 10)
+    assert.strictEqual(boundedOutputCap(10.9, 300, 1, 2000), 10)
+    assert.strictEqual(boundedOutputCap(0, 300, 1, 2000), 1)
+    assert.strictEqual(boundedOutputCap(99999, 300, 1, 2000), 2000)
+    assert.strictEqual(boundedOutputCap(Number.NaN, 300, 1, 2000), 300)
+    assert.strictEqual(boundedOutputCap(Number.POSITIVE_INFINITY, 300, 1, 2000), 300)
+    assert.strictEqual(boundedOutputCap(Number.NEGATIVE_INFINITY, 300, 1, 2000), 300)
+  })
+
+  it("keeps truncation bounded under a non-finite cap", () => {
+    const text = Array.from({ length: 500 }, (_, i) => `line ${i}`).join("\n")
+    const result = truncateHead(text, Number.NaN, Number.POSITIVE_INFINITY)
+    assert.strictEqual(result.shownLines <= 300, true)
+    assert.strictEqual(capTranscriptForChat("x".repeat(5000), Number.NaN).length <= 1600, true)
+    assert.strictEqual(capTranscriptForChat("x".repeat(5000), 0), "")
+  })
+})
