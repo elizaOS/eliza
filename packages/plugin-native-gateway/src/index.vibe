@@ -165,7 +165,7 @@ export effect function observeGatewayEvents(
 }
 
 export function gatewaySessionMatches(current: { readonly url: string | null; readonly sessionId: string | null }, sessionId: string, url: string): boolean {
-  return sessionId.trim() !== "" && current.sessionId === sessionId && current.url !== null && current.url.trim() === url.trim()
+  return sessionId.trim() !== "" && current.sessionId !== null && current.sessionId.trim() === sessionId.trim() && current.url !== null && current.url.trim() === url.trim()
 }
 
 export effect function openManagedGatewaySession(options: GatewayConnectOptions, port: GatewayPlugin = Gateway) {
@@ -192,17 +192,17 @@ export effect function openManagedGatewaySession(options: GatewayConnectOptions,
   if (!connected.connected || connection === undefined || connection.trim() === "") throw new GatewaySessionRefused()
   const active: GatewayConnection = try confirmGatewayHandshake(endpointId, pending.connectionGeneration, true)
   return {
-    sessionId: connection,
+    sessionId: connection.trim(),
     generation: active.connectionGeneration,
     effect send(request: GatewaySendOptions) {
       const state = try gateway.get()
       const current = try nativeReply("Gateway", "getConnectionInfo", ConnectionInfoSchema, () => port.getConnectionInfo())
-      if (current.sessionId !== connection || current.url === null ||
+      if (current.sessionId?.trim() !== connection.trim() || current.url === null ||
           !mayRouteGatewayRpc(state, current.url.trim(), active.connectionGeneration)) throw new GatewaySessionRefused()
       const reply = try nativeReply("Gateway", "send", ReplySchema, () => port.send(request))
       const after = try nativeReply("Gateway", "getConnectionInfo", ConnectionInfoSchema, () => port.getConnectionInfo())
       const afterState = try gateway.get()
-      if (after.sessionId !== connection || after.url !== current.url ||
+      if (after.sessionId?.trim() !== connection.trim() || after.url !== current.url ||
           !mayRouteGatewayRpc(afterState, current.url.trim(), active.connectionGeneration)) throw new GatewaySessionRefused()
       return reply
     },

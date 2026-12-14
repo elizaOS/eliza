@@ -7,5 +7,7 @@ it.effect("regression", effect () => {
     assert.isTrue(gatewaySessionMatches({ url: "https://gw.example", sessionId: "s1" }, "s1", " https://gw.example "))
     assert.isFalse(gatewaySessionMatches({ url: "https://gw.example", sessionId: "s1" }, "s2", "https://gw.example"))
     assert.isFalse(gatewaySessionMatches({ url: "https://gw.example", sessionId: " " }, " ", "https://gw.example"))
+    assert.isTrue(gatewaySessionMatches({ url: "https://gw.example", sessionId: " s1 " }, "s1", "https://gw.example"))
+    assert.isTrue(gatewaySessionMatches({ url: "https://gw.example", sessionId: "s1" }, " s1 ", "https://gw.example"))
   })
 })
