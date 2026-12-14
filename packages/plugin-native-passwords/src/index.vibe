@@ -11,6 +11,10 @@ export const ElizaPasswords = passwordsPlugin()
 
 export error VaultOperationRefused { operation: VaultAction; reason: "authority" | "plaintext-payload" }
 
+export function vaultRevisionOf(revision: number | undefined): number | undefined {
+  return revision !== undefined && Number.isSafeInteger(revision) && revision >= 0 ? revision : undefined
+}
+
 export function vaultAuthorityFromStatus(
   status: PasswordsStatus,
   options: { readonly appOwner: boolean; readonly nativeAffordance?: boolean; readonly expectedRevisionMatches?: boolean },
@@ -78,7 +82,7 @@ export effect function removeVaultEntry(
   const status = try tryPromise(() => device.status())
   const authority = vaultAuthorityFromStatus(status, {
     appOwner: options.appOwner,
-    expectedRevisionMatches: options.expectedRevision === options.currentRevision,
+    expectedRevisionMatches: vaultRevisionOf(options.expectedRevision) !== undefined && options.expectedRevision === options.currentRevision,
   })
   try requireVaultAuthority(authority, "RemoveVaultEntry")
   try tryPromise(() => device.remove(options.id, options.expectedRevision))
@@ -109,7 +113,7 @@ effect function runNativeAffordance<R>(
   invoke: () => Promise<R>,
 ) {
   const status = try tryPromise(() => device.status())
-  const authority = vaultAuthorityFromStatus(status, { appOwner: options.appOwner, nativeAffordance: options.nativeAffordance })
+  const authority = vaultAuthorityFromStatus(status, { appOwner: options.appOwner, nativeAffordance: options.nativeAffordance && (options.expectedRevision === undefined || vaultRevisionOf(options.expectedRevision) !== undefined) })
   try requireVaultAuthority(authority, operation)
   const receipt = try tryPromise(invoke)
   return try guardPublicVaultPayload(operation, "VaultReceipt", receipt)
