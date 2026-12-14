@@ -1,0 +1,26 @@
+// spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport"
+import { assert, it } from "@effect/vitest"
+import { validateStdioArgs } from "../src/index.vibe"
+
+it.effect(`Flags after a stdio server script are the server's own arguments (spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport")`, effect () => {
+  try Effect.try(() => {
+    // The server program's own argv may reuse spellings the runtime blocks.
+    assert.strictEqual(validateStdioArgs("node", ["server.js", "-e", "production"]), undefined)
+    assert.strictEqual(validateStdioArgs("node", ["--enable-source-maps", "server.js", "--inspect"]), undefined)
+    assert.strictEqual(validateStdioArgs("node", ["--max-old-space-size=4096", "server.js", "--eval", "x"]), undefined)
+    assert.strictEqual(validateStdioArgs("python3", ["server.py", "-c", "config.yaml"]), undefined)
+    assert.strictEqual(validateStdioArgs("python3", ["-u", "server.py", "--command", "run"]), undefined)
+    assert.strictEqual(validateStdioArgs("deno", ["run", "--allow-net", "server.ts", "--allow-all"]), undefined)
+    assert.strictEqual(validateStdioArgs("bun", ["run", "server.ts", "-e", "production"]), undefined)
+    // The same spellings in the runtime's own option region stay blocked,
+    // including after a positional that is a separate flag value.
+    assert.include(validateStdioArgs("node", ["-e", "process.exit(0)"]) ?? "", "blocked")
+    assert.include(validateStdioArgs("node", ["--env-file", ".env", "--eval", "process.exit(0)"]) ?? "", "blocked")
+    assert.include(validateStdioArgs("python3", ["-W", "ignore", "-c", "print(1)"]) ?? "", "blocked")
+    assert.include(validateStdioArgs("deno", ["run", "--allow-all", "server.ts"]) ?? "", "blocked")
+    assert.include(validateStdioArgs("bun", ["run", "-e", "process.exit(0)"]) ?? "", "blocked")
+    assert.include(validateStdioArgs("npx", ["some-server", "--shell"]) ?? "", "blocked")
+    assert.include(validateStdioArgs("node", ["--title", "--", "--eval", "process.exit(0)"]) ?? "", "blocked")
+    assert.strictEqual(validateStdioArgs("node", ["--", "server.js", "--eval", "x"]), undefined)
+  })
+})
