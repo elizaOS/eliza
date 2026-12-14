@@ -6,9 +6,8 @@ cloud with the grant of [the connection](./connection.md). Routes sit under
 `Session` for every mutation, upload, edit, share and delete). Every call
 selects one grant of the caller's organization on the owner side by
 `connection`'s selection rule, checks a usable connection holding the needed
-Drive capability before and after contacting Google, enforces
-`{ redirect: "error" }` on outbound Google API calls so bearer tokens never
-cross HTTP redirects, sets `Cache-Control: no-store` on every authenticated
+Drive capability before and after contacting Google, disables automatic redirects
+so bearer tokens never cross HTTP redirects, sets `Cache-Control: no-store` on every authenticated
 response, and never exposes raw OAuth tokens in URLs, logs, errors or replies.
 
 ## Story: Authorize Drive access through the owner's Google connection
@@ -79,9 +78,21 @@ requested capability. A grant that is not Active gets its own connection
 refusal instead.
 Outbound Google API calls reach only the deployment's
 allowlisted Google origins (`www.googleapis.com`, `docs.googleapis.com`,
-`sheets.googleapis.com`, `slides.googleapis.com`, or loopback emulator), always
-with `{ redirect: "error" }`, and re-verify the grant after Google responds
-before returning data with `Cache-Control: no-store`.
+`sheets.googleapis.com`, `slides.googleapis.com`, or the configured loopback
+emulator). The worker rechecks the grant after Google responds before
+returning data with `Cache-Control: no-store`. No call follows redirects
+automatically. A resumable upload accepts a session only on the Drive API
+origin. Its `308` progress response must have no location.
+
+A download link can receive the bearer only on the Drive API origin.
+The worker fetches signed media from `storage.googleapis.com`,
+`drive.usercontent.google.com` or a subdomain of `googleusercontent.com`
+without a bearer. Thumbnails and the one allowed download follow-up never
+carry a bearer, even at the original origin. Provider URLs require HTTPS
+on its standard port and no embedded credentials or OAuth query tokens.
+When an emulator is configured, transfers stay under the configured base path on that
+exact origin. For a download link, only a 301, 302, 303, 307 or 308 response
+with a location permits a follow-up.
 
 ```quint
 type DriveSurface =
@@ -125,9 +136,32 @@ pure def driveRouteRefusal(surface: DriveSurface, auth: DriveAuthority): Refusal
   else if (not(G::useAllowed(auth.status, auth.access, driveGrantsCapability(auth.scopes, surfaceCapability(surface)))))
     G::useRefusal(auth.status, auth.access, driveGrantsCapability(auth.scopes, surfaceCapability(surface)))
   else refuse(GoogleReauthRequired)
-type OutboundOrigin = GoogleDriveOrigin | GoogleDocsOrigin | GoogleSheetsOrigin | GoogleSlidesOrigin | LoopbackEmulatorOrigin | UntrustedOrigin
+type OutboundOrigin = GoogleDriveOrigin | GoogleDocsOrigin | GoogleSheetsOrigin | GoogleSlidesOrigin | LoopbackEmulatorOrigin | GoogleMediaOrigin | UntrustedOrigin
 pure def outboundGoogleAllowed(origin: OutboundOrigin, redirectError: bool, tokenInUrl: bool, noStoreHeader: bool): bool =
-  origin != UntrustedOrigin and redirectError and not(tokenInUrl) and noStoreHeader
+  origin != UntrustedOrigin and origin != GoogleMediaOrigin and redirectError and not(tokenInUrl) and noStoreHeader
+type DriveTransfer = UploadSession | DownloadLink | DownloadFollowUp | SlideThumbnail
+type TransferAuthorization = TransferDenied | TransferBearer | TransferNoBearer
+pure def transferAuthorization(origin: OutboundOrigin, transfer: DriveTransfer): TransferAuthorization =
+  if (origin == GoogleDriveOrigin or origin == LoopbackEmulatorOrigin) {
+    if (transfer == UploadSession or transfer == DownloadLink) TransferBearer else TransferNoBearer
+  }
+  else if (origin == GoogleMediaOrigin and transfer != UploadSession) TransferNoBearer
+  else TransferDenied
+pure def lawOnlyInitialDriveTransfersCarryTheBearer(origin: OutboundOrigin, transfer: DriveTransfer): bool =
+  (transferAuthorization(origin, transfer) == TransferBearer) iff
+    ((origin == GoogleDriveOrigin or origin == LoopbackEmulatorOrigin) and (transfer == UploadSession or transfer == DownloadLink))
+pure def lawUploadSessionCannotUseASignedMediaLink(origin: OutboundOrigin): bool =
+  transferAuthorization(origin, UploadSession) != TransferNoBearer
+pure def lawUnknownTransferOriginsAreDenied(transfer: DriveTransfer): bool =
+  transferAuthorization(UntrustedOrigin, transfer) == TransferDenied
+pure def transferRedirectAllowed(transfer: DriveTransfer, redirectStatus: int, hasLocation: bool): bool =
+  if (transfer == UploadSession) redirectStatus == 308 and not(hasLocation)
+  else transfer == DownloadLink and hasLocation and Set(301, 302, 303, 307, 308).contains(redirectStatus)
+pure val redirectStatusValues = Set(200, 300, 301, 302, 303, 304, 307, 308, 309, 404)
+pure def lawOnlyTheInitialDownloadCanFollowALocation(transfer: DriveTransfer, redirectStatus: int): bool =
+  transferRedirectAllowed(transfer, redirectStatus, true) implies transfer == DownloadLink
+pure def lawOnlyUploadProgressAcceptsARedirectWithoutLocation(transfer: DriveTransfer, redirectStatus: int): bool =
+  transferRedirectAllowed(transfer, redirectStatus, false) implies (transfer == UploadSession and redirectStatus == 308)
 pure val authValues: Set[DriveAuthority] = {
   val okRead: DriveAuthority = { status: G::Active, access: G::AccessLive, scopes: List(ScopeDriveReadonly), accountMatch: MatchSameAccount, caller: CallerDeviceLease, grantStillValidAfterFetch: true }
   val okWrite: DriveAuthority = { ...okRead, scopes: List(ScopeDrive), caller: CallerSession }
@@ -295,14 +329,15 @@ pure def lawPreviewNeverExceedsItsCap(kind: PreviewKind, contentBytes: int): boo
 `GET /drive/v3/files/{id}/export?mimeType=...` converts native Google
 Workspace documents into supported export formats: Docs to PDF, DOCX, plain
 text, Markdown, HTML or ODT; Sheets to XLSX, PDF, CSV or TSV; Slides to PPTX,
-PDF or plain text; Drawings to PNG, JPEG, SVG or PDF. Any unsupported pair is
-refused `400 invalid_request`. Google enforces a hard 10 MiB output limit on
+PDF or plain text; Drawings to PNG, JPEG, SVG or PDF. An unsupported pair or
+negative output size is refused `400 invalid_request`. Google enforces a hard 10 MiB output limit on
 `files.export` (`exportSizeLimitExceeded`, which `Range` cannot bypass); any
 `files.export` exceeding 10 MiB is refused `413 content_too_large` with reason
 `export_size_limit_exceeded` so the
 caller can fall back to Google's long-running `POST /drive/v3/files/{id}/download`
-(`files.download`, returning a 24-hour `downloadUri` fetched server-side under
-`{ redirect: "error" }`).
+(`files.download`, returning a 24-hour `downloadUri` fetched server-side).
+If that link returns a redirect, the worker validates the next URL and makes
+one fresh GET without the original headers. It refuses another redirect.
 
 ```quint
 type WorkspaceMime = MimeGoogleDoc | MimeGoogleSheet | MimeGoogleSlide | MimeGoogleDrawing | MimeBinaryFile
@@ -317,14 +352,19 @@ pure def exportMimeAllowed(src: WorkspaceMime, target: ExportMime): bool = match
   | MimeBinaryFile => false
 }
 pure def exportOutcome(src: WorkspaceMime, target: ExportMime, outputBytes: int): ExportOutcome =
-  if (not(exportMimeAllowed(src, target))) ExportRefused({ refusal: refuse(InvalidRequest) })
-  else if (outputBytes < 0 or outputBytes > workspaceExportMaxBytes) ExportRefused({ refusal: refuseFor(ContentTooLarge, ExportSizeLimitExceeded) })
+  if (outputBytes < 0 or not(exportMimeAllowed(src, target))) ExportRefused({ refusal: refuse(InvalidRequest) })
+  else if (outputBytes > workspaceExportMaxBytes) ExportRefused({ refusal: refuseFor(ContentTooLarge, ExportSizeLimitExceeded) })
   else ExportServed
 pure val outputBytesValues = Set(-1, 0, 1024, 10485760, 10485761)
 pure def lawExportTargetMustMatchWorkspaceType(src: WorkspaceMime, target: ExportMime, outputBytes: int): bool =
   exportOutcome(src, target, outputBytes) == ExportServed implies exportMimeAllowed(src, target)
 pure def lawExportOverTenMibIsRefused(src: WorkspaceMime, target: ExportMime, outputBytes: int): bool =
   outputBytes > workspaceExportMaxBytes implies exportOutcome(src, target, outputBytes) != ExportServed
+pure def lawExportOverageReasonIsExact(src: WorkspaceMime, target: ExportMime, outputBytes: int): bool =
+  (exportOutcome(src, target, outputBytes) == ExportRefused({ refusal: refuseFor(ContentTooLarge, ExportSizeLimitExceeded) })) iff
+    (exportMimeAllowed(src, target) and outputBytes > workspaceExportMaxBytes)
+pure def lawNegativeExportSizeIsInvalid(src: WorkspaceMime, target: ExportMime, outputBytes: int): bool =
+  outputBytes < 0 implies exportOutcome(src, target, outputBytes) == ExportRefused({ refusal: refuse(InvalidRequest) })
 pure def lawBinaryFileCannotUseWorkspaceExport(target: ExportMime, outputBytes: int): bool =
   exportOutcome(MimeBinaryFile, target, outputBytes) != ExportServed
 ```
@@ -343,9 +383,11 @@ above 5 MiB (up to the 512 MiB mobile/worker cap) must use
 where every non-final `PUT` chunk is a positive multiple of 256 KiB
 (`262,144` bytes) and at most 8 MiB per worker hop, while the final chunk
 lands at `uploadedBytes + chunkBytes == totalBytes`. A resumable session
-probes progress on interruption with `Content-Range: bytes */total`
-(`308 Resume Incomplete`), never overruns `totalBytes`, and completes only
-after all bytes are acknowledged by Google with a returned `fileId`.
+probes progress on interruption with `Content-Range: bytes */total`. Only a
+resumable chunk or probe `PUT` handles `308 Resume Incomplete` as progress,
+and only without a `Location` header. The worker never follows a redirect on
+a `PUT`. The session never overruns `totalBytes` and completes only after
+Google acknowledges all bytes with a returned `fileId`.
 
 ```quint
 type UploadMode = ModeMultipart | ModeResumable | ModeUploadRefused

@@ -125,10 +125,25 @@ describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
 
     const badExport = try cloud.call(`${driveBase}/files/bin_1/export?mimeType=application/pdf`, { headers })
     const goodExport = try cloud.call(`${driveBase}/files/doc_1/export?mimeType=application/pdf`, { headers })
-    drive.exportTooLarge = true
+    drive.exportTooLarge = "provider"
     const bigExport = try cloud.call(`${driveBase}/files/doc_1/export?mimeType=application/pdf`, { headers })
-    drive.exportTooLarge = false
-    const lroDownload = try cloud.call(`${driveBase}/files/doc_1/download`, { method: "POST", headers, json: { mimeType: "application/pdf" } })
+    drive.exportTooLarge = "body"
+    const oversizedBody = try cloud.call(`${driveBase}/files/doc_1/export?mimeType=application/pdf`, { headers })
+    drive.exportTooLarge = undefined
+    const download = () => cloud.call(`${driveBase}/files/doc_1/download`, { method: "POST", headers, json: { mimeType: "application/pdf" } })
+    const lroDownload = try download()
+    const authorized: boolean[] = []
+    drive.onBeforeReply = (request) => {
+      if (request.path.startsWith("/downloads/")) authorized.push(request.headers.authorization !== undefined)
+    }
+    drive.downloadLocation = "/google/api/downloads/doc_1?media=1"
+    const redirected = try download()
+    drive.downloadLocation = "/google/api/downloads/doc_1"
+    const loop = try download()
+    drive.downloadLocation = "https://www.googleapis.com:8443/drive/v3/files/doc_1"
+    const wrongOrigin = try download()
+    drive.downloadLocation = "/google/api/downloads/doc_1?media=1&access_token=invalid"
+    const tokenInQuery = try download()
 
     try check(() => {
       assert.strictEqual(rawQRefused.status, 400)
@@ -151,9 +166,13 @@ describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
       assert.strictEqual(goodExport.status, 200)
       assert.deepStrictEqual([bigExport.status, (bigExport.body as { readonly reason?: string }).reason], [413, "export_size_limit_exceeded"])
       assert.strictEqual(lroDownload.status, 200)
+      assert.deepStrictEqual([oversizedBody.status, (oversizedBody.body as { readonly reason?: string }).reason], [413, "export_size_limit_exceeded"])
       const downloadReq = drive.requests.find((r) => r.path === "/drive/v3/files/doc_1/download")
       assert.notInclude(downloadReq?.query ?? "", "supportsAllDrives")
       assert.strictEqual(fromBase64Text((lroDownload.body as { readonly dataBase64: string }).dataBase64), "%PDF-large-lro")
+      assert.deepStrictEqual([redirected.status, loop.status, wrongOrigin.status, tokenInQuery.status], [200, 502, 502, 502])
+      assert.strictEqual(fromBase64Text((redirected.body as { readonly dataBase64: string }).dataBase64), "%PDF-large-lro")
+      assert.deepStrictEqual(authorized, [true, false, true, false, true, true])
     })
   }))
 
@@ -184,6 +203,14 @@ describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
       json: { name: "video.mp4", mimeType: "video/mp4", totalBytes: totalResumable }
     })
     const sessionToken = (started.body as { readonly sessionToken: string }).sessionToken
+    const rejectedLocations: number[] = []
+    for (const location of ["https://www.googleapis.com:8443/upload", "https://storage.googleapis.com/upload", "https://www.googleapis.com/upload", `${cloud.fakes.url}/google/token`]) {
+      drive.uploadLocation = location
+      const rejected = try cloud.call(`${driveBase}/uploads/sessions`, {
+        method: "POST", headers, json: { name: "video.mp4", mimeType: "video/mp4", totalBytes: totalResumable }
+      })
+      rejectedLocations.push(rejected.status)
+    }
     const unalignedChunk = try cloud.call(`${driveBase}/uploads/chunks`, {
       method: "POST",
       headers,
@@ -194,11 +221,15 @@ describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
       headers,
       json: { sessionToken, offset: 0, dataBase64: toBase64Filled(262_144, 1) }
     })
-    const probe = try cloud.call(`${driveBase}/uploads/chunks`, {
+    const checkProgress = () => cloud.call(`${driveBase}/uploads/chunks`, {
       method: "POST",
       headers,
       json: { sessionToken, offset: 0, probe: true }
     })
+    drive.probeLocation = "/google/api/upload-sessions/redirected"
+    const redirectedProbe = try checkProgress()
+    drive.probeLocation = undefined
+    const probe = try checkProgress()
     const finalChunk = try cloud.call(`${driveBase}/uploads/chunks`, {
       method: "POST",
       headers,
@@ -253,10 +284,13 @@ describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
     try check(() => {
       assert.strictEqual(created.status, 200)
       assert.strictEqual(uploaded.status, 200)
+      assert.deepStrictEqual(rejectedLocations, [502, 502, 502, 502])
       assert.strictEqual(started.status, 200)
       assert.strictEqual(unalignedChunk.status, 400)
       assert.strictEqual(firstChunk.status, 200)
       assert.deepStrictEqual(firstChunk.body, { complete: false, uploadedBytes: 262_144 })
+      assert.strictEqual(redirectedProbe.status, 502)
+      assert.isFalse(drive.requests.some((request) => request.path === "/upload-sessions/redirected"))
       assert.strictEqual(probe.status, 200)
       assert.deepStrictEqual(probe.body, { complete: false, uploadedBytes: 262_144 })
       assert.strictEqual(finalChunk.status, 200)
