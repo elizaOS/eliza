@@ -4,9 +4,10 @@ import { channelNameOf, escalationMinutes } from "../src/escalation.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.deepStrictEqual(escalationMinutes([30, -5, Number.NaN, 30.5, 10]), [10, 30])
+    assert.deepStrictEqual(escalationMinutes([30, -5, Number.NaN, Number.POSITIVE_INFINITY, 30.5, 10]), [10, 30])
     assert.strictEqual(channelNameOf("In-App"), "in_app")
     assert.strictEqual(channelNameOf(" Push "), "push")
     assert.strictEqual(channelNameOf("email"), undefined)
+    assert.strictEqual(channelNameOf(42), undefined)
   })
 })
