@@ -1,0 +1,10 @@
+// run324a-mcp-required-duplicates
+import { assert, it } from "@effect/vitest"
+import { mcpToolParameters } from "../src/schema.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const params = mcpToolParameters({ type: "object", properties: { outer: { type: "object", properties: { a: { type: "string" } }, required: ["a", "a"] } } } as never)
+    assert.deepEqual((params[0].schema as { properties: { outer: { required: string[] } } }).properties.outer.required, ["a"])
+  })
+})
