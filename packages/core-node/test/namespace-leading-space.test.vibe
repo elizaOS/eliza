@@ -1,0 +1,8 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { getElizaNamespace } from "../src/utils/state-dir.vibe"
+
+it("a state namespace is not named with a leading space", () => {
+  assert.strictEqual(getElizaNamespace({ ELIZA_NAMESPACE: " eliza" }), "eliza")
+  assert.strictEqual(getElizaNamespace({ ELIZA_NAMESPACE: "my ns" }), "my ns")
+})
