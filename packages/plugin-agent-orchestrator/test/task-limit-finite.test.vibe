@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { boundedOrchestratorTaskLimit } from "../src/tasks-service.vibe"
+
+describe("boundedOrchestratorTaskLimit", () => {
+  it("falls back on a non-finite task limit", () => {
+    assert.strictEqual(boundedOrchestratorTaskLimit(undefined, 50), 50)
+    assert.strictEqual(boundedOrchestratorTaskLimit(5, 50), 5)
+    assert.strictEqual(boundedOrchestratorTaskLimit(5.9, 50), 5)
+    assert.strictEqual(boundedOrchestratorTaskLimit(0, 50), 1)
+    assert.strictEqual(boundedOrchestratorTaskLimit(999, 50), 100)
+    assert.strictEqual(boundedOrchestratorTaskLimit(Number.NaN, 20), 20)
+    assert.strictEqual(boundedOrchestratorTaskLimit(Number.POSITIVE_INFINITY, 20), 20)
+    assert.strictEqual(boundedOrchestratorTaskLimit(Number.NEGATIVE_INFINITY, 20), 20)
+  })
+})
