@@ -1,0 +1,11 @@
+// run321a-assistant-review-type-case
+import { assert, it } from "@effect/vitest"
+import { isForegroundReviewType } from "../src/review.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.equal(isForegroundReviewType(" Calendar_Availability "), true)
+    assert.equal(isForegroundReviewType("NOTES_SEARCH"), true)
+    assert.equal(isForegroundReviewType("calendar_delete"), false)
+  })
+})
