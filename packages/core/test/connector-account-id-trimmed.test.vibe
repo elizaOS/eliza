@@ -9,4 +9,5 @@ it("a padded account id routes as the account it names (spec/core/execution.md)"
     connectorRouteKey("discord", "acct-1"),
   )
   assert.strictEqual(normalizeMessageConnector(" discord ", { accountId: " acct-1 " }).source, "discord")
+  assert.notStrictEqual(connectorRouteKey("a^@b", "c"), connectorRouteKey("a", "b^@c"))
 })
