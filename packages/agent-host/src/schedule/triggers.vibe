@@ -118,6 +118,45 @@ function promptTriggersApi(port: TriggerPort, startRun: (id: string) => Fired!!)
   }
 }
 
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. Only a clean, visible id is returned,
+// trimmed of surrounding whitespace.
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = visibleText(value)
+  if (trimmed === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
+// A trigger draft names its work: a blank-rendering display name,
+// instructions or time zone name nothing to run, an event trigger needs
+// a visible event name, and a delivery conversation id carrying
+// blank-rendering characters could render as a different room.
+export function blankTriggerDraft(draft: TriggerDraft): boolean {
+  if (visibleText(draft.displayName) === undefined) return true
+  if (visibleText(draft.instructions) === undefined) return true
+  if (visibleText(draft.timezone) === undefined) return true
+  if (draft.timing.kind === "event" && visibleId(draft.timing.eventKind) === undefined) return true
+  if (draft.deliveryConversationId !== undefined && visibleId(draft.deliveryConversationId) === undefined) return true
+  return false
+}
+
 const triggerTask = "AGENT_PROMPT_TRIGGER"
 const triggerTag = "prompt-trigger"
 const interrupted: Delivery = { kind: "Turn", turn: "Cancelled", reason: "the agent stopped before the run finished" }
@@ -318,6 +357,7 @@ export function promptTriggers(deps: TriggerDeps): PromptTriggers {
 
   effect function create(draft: TriggerDraft): TriggerWrite!! {
     return try serial(effect {
+      if (blankTriggerDraft(draft)) return refusal("Invalid")
       if (draft.program !== undefined && !recapTriggerAdmitted(draft.timing.kind === "cron", draft.deliveryConversationId !== undefined)) return refusal("Invalid")
       const resolved = try promise(() => delivery.resolveRoom(draft.deliveryConversationId))
       const now = try Clock.currentTimeMillis
@@ -336,6 +376,7 @@ export function promptTriggers(deps: TriggerDeps): PromptTriggers {
 
   effect function edit(id: string, draft: TriggerDraft, expected: RevisionCheck): TriggerWrite!! {
     return try serial(effect {
+      if (blankTriggerDraft(draft)) return refusal("Invalid")
       const row = try orDie(getTrigger(host.adapter, id))
       if (row === undefined) return { kind: "notFound" } satisfies TriggerWrite
       const requested = draft.deliveryConversationId

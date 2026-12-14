@@ -1,0 +1,16 @@
+// spec/agent/schedule/triggers.md, "A new trigger is saved disabled, for a conversation that can take it, with a future first instant or an event name"
+import { assert, it } from "@effect/vitest"
+import { blankTriggerDraft, visibleText } from "../src/schedule/triggers.vibe"
+
+it.effect("a blank-rendering trigger draft names no work to run", effect () => {
+  try Effect.try(() => {
+    const draft = { displayName: "Morning brief", instructions: "Summarise the day", timezone: "Europe/Berlin", timing: { kind: "once", at: 1893456000000 } }
+    assert.strictEqual(blankTriggerDraft(draft as never), false)
+    assert.strictEqual(blankTriggerDraft({ ...draft, displayName: "\u200b" } as never), true)
+    assert.strictEqual(blankTriggerDraft({ ...draft, instructions: "\uFFFC" } as never), true)
+    assert.strictEqual(blankTriggerDraft({ ...draft, timezone: "\u{16FE4}" } as never), true)
+    assert.strictEqual(blankTriggerDraft({ ...draft, timing: { kind: "event", eventKind: "\u200b" } } as never), true)
+    assert.strictEqual(blankTriggerDraft({ ...draft, deliveryConversationId: "room\u200b-1" } as never), true)
+    assert.strictEqual(visibleText("\u{16FE4}"), undefined)
+  })
+})
