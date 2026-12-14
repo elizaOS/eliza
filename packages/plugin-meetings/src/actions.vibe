@@ -103,10 +103,7 @@ export function findMeetingUrlInText(text: string): ParsedMeetingUrl | null {
 
 export function resolveMeetingUrl(message: Memory, options: unknown): ParsedMeetingUrl | null {
   const explicit = optionString(options, "meetingUrl") ?? optionString(options, "url")
-  if (explicit) {
-    const parsed = parseMeetingUrl(explicit)
-    if (parsed) return parsed
-  }
+  if (explicit) return parseMeetingUrl(explicit)
   return findMeetingUrlInText(messageText(message))
 }
 
