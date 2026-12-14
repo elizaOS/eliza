@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { pinVideoCaption } from "../src/index.vibe"
+
+describe("pinVideoCaption language tags", () => {
+  it("reads English captions whose language tag is joined by an underscore", () => {
+    const url = "https://www.youtube.com/api/timedtext?lang=en_US&fmt=srt"
+    const pinned = pinVideoCaption({ id: "abc", title: "Underscore subs", subtitles: { en_US: [{ ext: "srt", url }] }, automatic_captions: {} })
+    assert.deepStrictEqual(pinned, { sourceUrl: url, formatKind: "Srt" })
+    const notEnglish = pinVideoCaption({ id: "abc", title: "Not English", subtitles: { english: [{ ext: "srt", url }] }, automatic_captions: {} })
+    assert.deepStrictEqual(notEnglish, { sourceUrl: "", formatKind: "ExtractAudio" })
+  })
+})
