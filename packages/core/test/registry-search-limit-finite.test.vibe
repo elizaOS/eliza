@@ -1,0 +1,16 @@
+// spec/core/catalog.md, "Story: Discover and register first-party capabilities"
+import { assert, it } from "@effect/vitest"
+import { searchRegistryEntries } from "../src/catalog/runtime-kernel.vibe"
+
+it("a non-finite registry search limit returns no entries instead of every match (spec/core/catalog.md)", () => {
+  const entries = [
+    { name: "alpha-chat", description: "", topics: [], stars: 0 },
+    { name: "beta-chat", description: "", topics: [], stars: 0 },
+  ]
+  assert.strictEqual(searchRegistryEntries(entries, "chat", 1).length, 1)
+  assert.strictEqual(searchRegistryEntries(entries, "chat", 2).length, 2)
+  assert.deepStrictEqual(searchRegistryEntries(entries, "chat", Number.NaN), [])
+  assert.deepStrictEqual(searchRegistryEntries(entries, "chat", Number.POSITIVE_INFINITY), [])
+  assert.deepStrictEqual(searchRegistryEntries(entries, "chat", Number.NEGATIVE_INFINITY), [])
+  assert.deepStrictEqual(searchRegistryEntries(entries, "chat", 0), [])
+})
