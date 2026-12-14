@@ -632,6 +632,24 @@ function plannerAccess(runtime: AgentRuntime, message: Memory, actionGate: (acti
   return { actions, staticProviders, codeProviders }
 }
 
+async function prepareHistory(runtime: AgentRuntime, message: Memory, recent: readonly Memory[], group: boolean) {
+  const chronological = recent.slice().reverse()
+  const memoryById = new Map(chronological.map((entry) => [String(entry.id ?? ""), entry] as const))
+  const alreadyCoalesced = new Set(chronological.flatMap((entry) => entry.id === message.id ? [] : coalescedIdsOf(entry)))
+  const records = new Map(recent.map(({ id, content }) => [String(id), recordedTurn(content.toolRecord, bodyOf(typeof content.text === "string" ? content.text : "").tag === "Redacted", String(id))] as const))
+  const sources = (await Promise.all(chronological.map(async (previous, position) => {
+    if (previous.id === message.id || (previous.id !== undefined && alreadyCoalesced.has(String(previous.id)))) return []
+    const content = withoutCodingTokens(await spoken(runtime, previous))
+    const id = previous.id ?? ""
+    if (!content) return []
+    const fromUser = previous.entityId !== runtime.agentId
+    const replay = fromUser ? userReplay(previous, content, group)
+      : { wire: undefined, extraTokens: estimateChatMessagesTokens(records.get(String(id)) ?? []) }
+    return [{ id, fromUser, text: content, position, storedAt: storedAtOf(previous), memory: previous, ...replay }]
+  }))).flat()
+  return { memoryById, records, sources }
+}
+
 async function respond(
   runtime: AgentRuntime,
   message: Memory,
@@ -678,20 +696,7 @@ async function respond(
           runtime.getCache<unknown>(checkpointKey).catch(() => undefined),
         ])
         const previousCheckpoint = parseCompactionCheckpoint(rawCheckpoint)
-        const chronological = recent.slice().reverse()
-        const memoryById = new Map(chronological.map((entry) => [String(entry.id ?? ""), entry] as const))
-        const alreadyCoalesced = new Set(chronological.flatMap((entry) => entry.id === message.id ? [] : coalescedIdsOf(entry)))
-        const records = new Map(recent.map(({ id, content }) => [String(id), recordedTurn(content.toolRecord, bodyOf(typeof content.text === "string" ? content.text : "").tag === "Redacted", String(id))] as const))
-        const sources = (await Promise.all(chronological.map(async (previous, position) => {
-          if (previous.id === message.id || (previous.id !== undefined && alreadyCoalesced.has(String(previous.id)))) return []
-          const content = withoutCodingTokens(await spoken(runtime, previous))
-          const id = previous.id ?? ""
-          if (!content) return []
-          const fromUser = previous.entityId !== runtime.agentId
-          const replay = fromUser ? userReplay(previous, content, group)
-            : { wire: undefined, extraTokens: estimateChatMessagesTokens(records.get(String(id)) ?? []) }
-          return [{ id, fromUser, text: content, position, storedAt: storedAtOf(previous), memory: previous, ...replay }]
-        }))).flat()
+        const { memoryById, records, sources } = await prepareHistory(runtime, message, recent, group)
         const phoneAnswers = recent.flatMap(({ id, entityId, content }) => id !== message.id && entityId === runtime.agentId && content.source === "device" && typeof content.text === "string" ? [content.text] : [])
         const earlier = recent.length < historyReadCount ? 0 : Math.max(0, await runtime.countMemories(message.roomId, false, "messages") - recent.length)
         const window = pathEActive
