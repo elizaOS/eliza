@@ -330,12 +330,42 @@ function pnpmScript(args: readonly string[]): { name: string | null; index: numb
 /** `env` options that take a value. */
 const ENV_VALUE_FLAGS = new Set(["-u", "--unset", "-C", "--chdir", "-P", "-a", "--argv0"]);
 
+/** The words of an `env -S` value, split as the shell splits them: quotes group, and are not part of the word. */
+function splitWords(value: string): string[] {
+  const words: string[] = [];
+  let current = "";
+  let quote: '"' | "'" | undefined;
+  let started = false;
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i]!;
+    if (quote) {
+      if (ch === quote) quote = undefined;
+      else if (ch === "\\" && quote === '"' && i + 1 < value.length) current += value[++i];
+      else current += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      started = true;
+    } else if (/\s/.test(ch)) {
+      if (started || current) {
+        words.push(current);
+        current = "";
+        started = false;
+      }
+    } else {
+      current += ch;
+      started = true;
+    }
+  }
+  if (started || current) words.push(current);
+  return words;
+}
+
 /** The command line `env [options] [NAME=value]... command...` runs; `-S "a b"` splits its value into words of it. */
 function afterEnv(args: readonly string[]): readonly string[] {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
-    if (arg === "-S" || arg === "--split-string") return afterEnv([...(args[i + 1] ?? "").split(/\s+/).filter(Boolean), ...args.slice(i + 2)]);
-    if (arg.startsWith("--split-string=")) return afterEnv([...arg.slice(15).split(/\s+/).filter(Boolean), ...args.slice(i + 1)]);
+    if (arg === "-S" || arg === "--split-string") return afterEnv([...splitWords(args[i + 1] ?? ""), ...args.slice(i + 2)]);
+    if (arg.startsWith("--split-string=")) return afterEnv([...splitWords(arg.slice(15)), ...args.slice(i + 1)]);
     if (ENV_VALUE_FLAGS.has(arg)) i++;
     else if (arg === "--") return args.slice(i + 1);
     else if (!arg.startsWith("-") && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(arg)) return args.slice(i);
