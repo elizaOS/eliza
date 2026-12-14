@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { routePrefix, routePrefixes, type AgentPlugin } from "../src/host/module.vibe"
+
+it("A route prefix claims the same prefix whatever its parameter is named", () => {
+  assert.strictEqual(routePrefix("/api/{id}/messages"), routePrefix("/api/{conversationId}/messages"))
+  const plugin = { name: "p", description: "p", routes: [
+    { method: "GET", path: "/api/{id}", handler: () => ({ status: 200, body: {} }) },
+    { method: "GET", path: "/api/{name}", handler: () => ({ status: 200, body: {} }) },
+  ] } as unknown as AgentPlugin
+  assert.deepStrictEqual(routePrefixes(plugin), ["/api/{}"])
+})

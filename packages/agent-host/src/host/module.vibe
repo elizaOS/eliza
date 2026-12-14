@@ -66,7 +66,8 @@ export interface ModuleContext {
 export type ModuleFactory<R> = (context: ModuleContext) => AgentModule!ModuleRefused!R
 
 export function routePrefix(path: string): string {
-  return `/${path.split("/").filter((segment) => segment !== "").slice(0, 2).join("/")}`
+  const segments = path.split("/").filter((segment) => segment !== "").slice(0, 2)
+  return `/${segments.map((segment) => /^\{[^}]+\}$/.test(segment) ? "{}" : segment).join("/")}`
 }
 
 export function routePrefixes(plugin: AgentPlugin): string[] {
