@@ -3,8 +3,9 @@
 // small specs in vibestack/fixtures/, breaks one thing, and asserts which stage of `check` fails.
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
+import { tracingChannel } from "node:diagnostics_channel";
 import { EventEmitter, once } from "node:events";
 import fs from "node:fs";
 import { request as httpRequest } from "node:http";
@@ -18,13 +19,13 @@ import { gzipSync, zstdDecompressSync } from "node:zlib";
 import type { ESLint } from "eslint";
 import { Miniflare } from "miniflare";
 import { act, ANSWERS, violated } from "./action.ts";
-import { answeringCode, cacheCredentials, collectGarbage, entry, isActionEntry, recall, store, USE_TOUCH_MS, withFormalCache, type installedProgram as lookupTool } from "./cache.ts";
+import { answeringCode, cacheCredentials, collectGarbage, entry, isActionEntry, recall, remembered, store, USE_TOUCH_MS, withFormalCache, type installedProgram as lookupTool } from "./cache.ts";
 import { createBatchAuditor, LIB_FILE, isolatedCopies, parseProofFile, readVerdict, splice } from "./prove.ts";
 import { heading, isStd } from "./parse.ts";
 import { precomputeSimulations, prepareProofReceipts, prepareSimulationReceipts } from "./formal.ts";
 import { exec, run as tool, toolCpuSeconds } from "./run.ts";
 import { pendingSpecs, showPending, writeLedger } from "./review.ts";
-import { codeDirs, fileCitations, filesUnder, missingCitations, packageScripts, specCompanionPaths, testInputs, testReceipt, watchStamp, writeWhole } from "./util.ts";
+import { allDone, codeDirs, fileCitations, filesUnder, missingCitations, packageScripts, specCompanionPaths, testInputs, testReceipt, watchStamp, writeWhole } from "./util.ts";
 import { profile } from "./testing/profile.ts";
 import { generateTests } from "./testing/generate.ts";
 import { depsInstaller, installChromium } from "./chromium.ts";
@@ -1227,6 +1228,25 @@ pure def alwaysValid(n: int): bool = n <= 2`);
     const missing = (reaching + tests).split("\n").flatMap((line, i) => line.includes("cites nothing") ? [`      test/more.test.vibe:${i + 1}`] : []);
     assert.equal(uncited.said("tests", /^4 tests cite no story or rule/)?.detail, missing.join("\n"), uncited.text);
     assert.deepEqual(headed.failed, [], headed.text);
+
+    const app = "vibestack-ui/test/total.test.ts";
+    const tool = "vibestack/testing/test/total.test.ts";
+    const total = 'import { expect, it } from "vitest";\nit("adds", () => expect(2 + 3).toBe(5));\n';
+    const embedded = toolchain(fixtures(["door"], (files) => Object.assign(files, {
+      "package.json": JSON.stringify({ type: "module", packageManager: JSON.parse(PACKAGE["package.json"]).packageManager, scripts: { test: "vitest run total.test.ts" } }),
+      [app]: total, [tool]: total,
+    })), "vitest", "quint");
+    fs.unlinkSync(path.join(embedded, "vibestack/package.json"));
+    const checkEmbedded = async (): Promise<Result[]> => {
+      const ran = await runCli(path.join(embedded, "vibestack/spec.ts"), embedded, "check", "--only", "tests", "--json");
+      return answer(ran.stdout).results.filter((r: Result) => r.stage === "tests");
+    };
+    const first = await checkEmbedded();
+    assert.deepEqual(first.filter((r) => !r.ok).map((r) => r.detail?.trim()), [app + ":2"]);
+    assert.ok(first.some((r) => r.ok && r.summary === "pass"), JSON.stringify(first));
+    fs.writeFileSync(path.join(embedded, tool), total.replace("toBe(5)", "toBe(4)"));
+    const changed = await checkEmbedded();
+    assert.ok(changed.some((r) => !r.ok && r.summary === "fail" && r.detail?.includes(tool)), JSON.stringify(changed));
   });
 
   test("a test pass is remembered for what the tests read and a typecheck's for what the compiler read; runner receipts allow reuse but a forged Turbo environment does not; unchecked specs are noted", async () => {
@@ -2485,6 +2505,21 @@ it.effect("a till", effect () => {
     callHook(tokenPlugin.hotUpdate, { file: tokensFile, modules: [], server });
     assert.ok(sent.some((m) => (m as { type?: string; event?: string; data?: { css?: string } }).event === "vibestack:tokens" && (m as { data?: { css?: string } }).data?.css === ""), JSON.stringify(sent));
     assert.ok(fs.readFileSync(generatedThemeFile, "utf8").includes("--color-brand"), "structural edit must regenerate theme.css");
+    const latestColor = "oklch(0.48 0.2 70)";
+    parsed.color.light.primary = latestColor;
+    fs.writeFileSync(tokensFile, JSON.stringify(parsed, null, 2));
+    callHook(tokenPlugin.hotUpdate, { file: tokensFile, modules: [], server });
+    await until(() => read("generated/tokens.css", root).includes(latestColor), () => "second tokens.css write did not finish");
+    for (const file of [generatedThemeFile, generatedTokensFile]) {
+      const update = () => callHook(tokenPlugin.hotUpdate, { file, modules: [virtualMod], server });
+      assert.deepEqual(update(), [], `late echo from ${path.basename(file)}`);
+      assert.deepEqual(update(), [], "each environment sees the same echo");
+      const saved = fs.readFileSync(file, "utf8");
+      fs.writeFileSync(file, saved + "\n");
+      assert.equal(update(), undefined, "external change reaches the module graph");
+      fs.writeFileSync(file, saved);
+      assert.equal(update(), undefined, "restoring externally changed CSS also reaches the module graph");
+    }
     callHook(tokenPlugin.closeWatcher);
 
     let hotCalls = 0;
@@ -2546,6 +2581,34 @@ function eachCheckB() {
     fs.writeFileSync(path.join(root, "driver.mjs"), 'import fs from "node:fs"; import readline from "node:readline"; let n=0; for await (const line of readline.createInterface({input:process.stdin})) { const request=JSON.parse(line), {offset,limit}=JSON.parse(fs.readFileSync("driver.json","utf8")); if (!request.event) n=0; else if (n<limit) n++; console.log(JSON.stringify({state:n+offset})); }');
     fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({type:"module",scripts:{"driver:counter":`${JSON.stringify(process.execPath)} driver.mjs`}}));
     const machines = new Map([["counter", { domain, model, found }]]);
+    const counters = new Map(["first", "second", "third"].map((name) => [name, { domain, model: { ...model, name }, found }]));
+    const scripts = Object.fromEntries([...counters.keys()].map((name) => [`driver:${name}`, `${JSON.stringify(process.execPath)} scheduled-counter.mjs`]));
+    const owners = Array.from({ length: 2 }, () => scratch({
+      "package.json": JSON.stringify({ type: "module", scripts }),
+      "scheduled-counter.mjs": read("driver.mjs", root),
+      "driver.json": read("driver.json", root),
+    }));
+    const spawns = tracingChannel<{ process: ChildProcess }>("child_process.spawn");
+    let active = 0, peak = 0, launches = 0;
+    const watch = { start({ process: child }: { process: ChildProcess }) {
+      if (!child.spawnargs.some((arg) => arg.includes("scheduled-counter.mjs"))) return;
+      launches++;
+      peak = Math.max(peak, ++active);
+      child.once("close", () => { active--; });
+    } };
+    spawns.subscribe(watch);
+    try {
+      for (const pass of ["cold", "warm"]) {
+        const rows = (await allDone(owners.map((owner) => checkTraces(owner, counters, packageScripts(owner),
+          (key, run, keep) => remembered({ root: owner, fresh: false, used: new Set() }, entry(owner, "traces", ".", { inputs: key }), run, keep), new Map())))).flat();
+        assert.deepEqual(rows.map(([ok]) => ok), Array(6).fill(true), JSON.stringify(rows));
+        assert.equal(active, 0, pass);
+        assert.equal(launches, 6, pass);
+      }
+      assert.ok(peak <= Math.min(4, os.availableParallelism()), `${peak} external drivers ran together across two owners`);
+    } finally {
+      spawns.unsubscribe(watch);
+    }
     if (process.platform !== "win32") {
       const driver = `let state = 0;
 export const options = { keys: ["counter"], walks: 1, steps: 1 };
@@ -2604,6 +2667,27 @@ export const driver = {
     fs.writeFileSync(path.join(root, "driver.json"), '{"offset":0,"limit":2}');
     fs.writeFileSync(path.join(root, "test/traces/counter.jsonl"), '{"state":0}\n{"event":{"type":"inc"},"state":2}\n');
     assert.match((await departs()).join(), /^test\/traces\/counter\.jsonl: the program departs[\s\S]*line 2/);
+
+    const cli = path.join(project, "vibestack/spec.ts");
+    fs.writeFileSync(path.join(root, "spec/other.md"), ruleSpec(COUNTER));
+    fs.writeFileSync(path.join(root, "test/traces/other.session.jsonl"), '{"state":0}\n{"event":{"type":"inc"},"state":1}\n');
+    fs.mkdirSync(path.join(root, "test/drivers"), { recursive: true });
+    fs.writeFileSync(path.join(root, "test/drivers/missing.ts"), "export {};\n");
+    const selected = await runCli(cli, root, "conformance", "other");
+    assert.equal(selected.status, 0, selected.stdout + selected.stderr);
+    assert.match(selected.stdout, /other\.session\.jsonl: 2 recorded lines agree/);
+    assert.doesNotMatch(selected.stdout, /counter|missing/);
+    const all = await runCli(cli, root, "conformance");
+    assert.equal(all.status, 1, all.stdout + all.stderr);
+    assert.match(all.stdout, /missing\.ts:.*\n\s+no state-machine spec has this name/);
+    assert.match(all.stdout, /counter\.jsonl: the program departs/);
+    assert.match(all.stdout, /script driver:counter:/);
+    const multiple = await runCli(cli, root, "conformance", "other", "counter");
+    assert.equal(multiple.status, 2, multiple.stdout + multiple.stderr);
+    assert.match(multiple.stderr, /at most one module/);
+    const unknown = await runCli(cli, root, "conformance", "missing");
+    assert.equal(unknown.status, 1, unknown.stdout + unknown.stderr);
+    assert.match(unknown.stderr, /no simulatable state machine named "missing"/);
 
     const quiet = oneRule("quiet", "Wait", "pure val initial: int = 0\npure def stay(n: int): int = n\npure def alwaysZero(n: int): bool = n == 0");
     const quietSpec = parseSpec(quiet, "spec/quiet.md"), quietModel = await gen(quiet, quietSpec);
@@ -5822,12 +5906,67 @@ pure def left(a: int, b: int): int = a % b`);
     assert.equal(corruptViews.length, 1);
     const corruptExtra = path.join(corruptPrograms, corruptViews[0], "packages/1/index.js");
     fs.writeFileSync(corruptExtra, 'module.exports = "tampered";\n');
-    const corruptSecond = await exec(process.execPath, ["--input-type=module", "--eval", corruptScript("b")], corruptProj.root, corruptEnv);
+    const corruptSecond = await exec(process.execPath, ["--input-type=module", "--eval", `
+      import assert from "node:assert/strict";
+      import { installedProgram, recoverIsolatedProgram, verifyIsolatedProgram } from "./vibestack/cache.ts";
+      const pending = installedProgram(".", "quint");
+      ${corruptScript("b")}
+      const repaired = installedProgram(".", "quint");
+      assert.ok(repaired?.id && verifyIsolatedProgram(repaired));
+      assert.equal(verifyIsolatedProgram(pending), false);
+      const recovered = recoverIsolatedProgram(".", "quint", pending);
+      assert.equal(recovered?.id, repaired.id);
+      assert.ok(verifyIsolatedProgram(repaired), "a delayed recovery must keep the repaired program usable by the first caller");
+    `], corruptProj.root, corruptEnv);
     assert.equal(corruptSecond.status, 0, corruptSecond.stderr);
     assert.equal(JSON.parse(corruptSecond.stdout), "default", "corrupt isolated view must recover cleanly on direct act()");
     const corruptThird = await exec(process.execPath, ["--input-type=module", "--eval", corruptScript("c")], corruptProj.root, corruptEnv);
     assert.equal(corruptThird.status, 0, corruptThird.stderr);
     assert.equal(JSON.parse(corruptThird.stdout), "default", "subsequent direct act() after recovery must continue succeeding");
+
+    const simulatorRoot = toolchain(scratch({}));
+    stockQuint(simulatorRoot, "");
+    const simulatorEnv = { ...process.env, XDG_CACHE_HOME: scratch({}) };
+    for (const evict of [false, true]) {
+      const checked = await exec(process.execPath, ["--input-type=module", "--eval", `
+        import assert from "node:assert/strict";
+        import fs from "node:fs";
+        import path from "node:path";
+        import { act } from "./vibestack/action.ts";
+        import { installedProgram, steady, verifyIsolatedProgram } from "./vibestack/cache.ts";
+        await steady(async () => {
+          const program = installedProgram(".", "quint");
+          const view = program?.isolated?.dir;
+          const programs = path.join(process.env.XDG_CACHE_HOME, "vibestack", "programs");
+          assert.equal(view, path.join(programs, "1", program.id));
+          assert.ok(fs.existsSync(path.join(programs, ".leases", program.id + "." + process.pid)));
+          const typecheck = (again = false) => act({ root: ".", fresh: false, used: new Set() }, "simulator", ["typecheck", "--out", "ir.json", "sample.qnt"], "run",
+            { "sample.qnt": { text: "module sample { pure val a: int = 1 }", key: "sample" } }, { again });
+          if (${evict}) {
+            fs.renameSync(view, path.join(process.env.XDG_CACHE_HOME, "evicted"));
+            fs.writeFileSync("run/marker", "kept");
+            const recalled = await typecheck();
+            assert.equal(JSON.parse(recalled.files["ir.json"]).modules[0].name, "sample");
+            assert.equal(fs.readFileSync("run/marker", "utf8"), "kept");
+          }
+          const result = await typecheck(true);
+          assert.ok(!fs.existsSync("run/marker"));
+          assert.ok(result.ok, result.out);
+          assert.equal(JSON.parse(result.files["ir.json"]).modules[0].name, "sample");
+          const current = installedProgram(".", "quint");
+          assert.equal(current.id, program.id);
+          assert.ok(verifyIsolatedProgram(current));
+        });
+        if (${evict}) await assert.rejects(steady(async () => {
+          const current = installedProgram(".", "quint");
+          assert.ok(verifyIsolatedProgram(current));
+          fs.appendFileSync(current.isolated.script, "\\nthrow new Error('changed worker');\\n");
+          assert.equal(verifyIsolatedProgram(current), false);
+        }), /tool installation changed/);
+      `], simulatorRoot, simulatorEnv);
+      assert.equal(checked.status, 0, checked.stderr);
+      assert.equal(toolRuns(path.join(simulatorRoot, ".spec-cache")).length, 1);
+    }
   });
 
   test("worktrees are registered and classed, and clean removes the merged, squashed, cherry-picked and pruned ones and agents' orphans while dirty, locked, recent, gone, fresh, long-lived, stranded, forgotten, main and current ones and those holding a nested repository's unpushed work stay and moved ones are relinked", { skip: process.platform === "win32" }, async () => {
@@ -6751,6 +6890,9 @@ pure def left(a: int, b: int): int = a % b`);
     const root = scratch({
       "vibestack.json": JSON.stringify({ signOff: false }),
       "package.json": JSON.stringify({ name: "manifest-check", private: true, type: "module" }),
+      "pnpm-workspace.yaml": "packages:\n  - 'packages/ui/*'\n",
+      "packages/ui/shared/package.json": JSON.stringify({ name: "shared" }),
+      "packages/ui/shared/src/control.tsx": "export const Control = () => <button />;",
       "tsconfig.json": PACKAGE["tsconfig.json"],
       "spec/index.md": counterSpec,
     });
@@ -6794,6 +6936,27 @@ pure def left(a: int, b: int): int = a % b`);
     const afterWorktreeEdit = await runCli(specCli, root, "check", "--timings");
     assert.equal(afterWorktreeEdit.status, 0, afterWorktreeEdit.stdout + afterWorktreeEdit.stderr);
     assert.match(afterWorktreeEdit.stdout, /\n  manifest\s+/, "an edit inside a child worktree of an agent or of vibestack keeps the main checkout's fast path");
+
+    const member = path.join(root, "packages/ui");
+    const control = path.join(member, "shared/src/control.tsx");
+    const invalid = 'export const Control = () => <button data-story="missing" />;';
+    fs.writeFileSync(control, invalid);
+    const edited = await runCli(specCli, root, "check", "--timings");
+    assert.notEqual(edited.status, 0, edited.stdout + edited.stderr);
+    assert.match(edited.stdout, /✗ prototype/);
+    fs.writeFileSync(control, "export const Control = () => <button />;");
+    assert.equal((await runCli(specCli, root, "check")).status, 0);
+    await pause();
+    const restored = await runCli(specCli, root, "check", "--timings");
+    assert.match(restored.stdout, /\n  manifest\s+/);
+    fs.mkdirSync(path.join(member, "another/src"), { recursive: true });
+    fs.writeFileSync(path.join(member, "another/package.json"), JSON.stringify({ name: "another" }));
+    fs.writeFileSync(path.join(member, "another/src/control.tsx"), invalid);
+    const added = await runCli(specCli, root, "check", "--timings");
+    assert.notEqual(added.status, 0, added.stdout + added.stderr);
+    assert.match(added.stdout, /✗ prototype/);
+    fs.writeFileSync(path.join(member, "another/src/control.tsx"), "export const Control = () => <button />;");
+    assert.equal((await runCli(specCli, root, "check")).status, 0);
 
     fs.mkdirSync(path.join(root, "src"), { recursive: true });
     fs.writeFileSync(path.join(root, "src/broken.ts"), 'export const bad: number = "nope";\n');

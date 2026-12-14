@@ -410,6 +410,21 @@ it('Extract only the current article in its isolated world, withholding sensitiv
   const active = await realm();
   const extract = program();
   expect(await evaluate(extract, active)).toEqual({ text: "Current article", truncated: false });
+  await tab.evaluate(() => {
+    const outer = document.body.appendChild(document.createElement("aside")).attachShadow({ mode: "open" });
+    const inner = outer.appendChild(document.createElement("div")).attachShadow({ mode: "open" });
+    inner.appendChild(document.createElement("input"));
+  });
+  const field = tab.locator("aside input");
+  expect(await evaluate(extract, active)).toEqual({ text: "Current article", truncated: false });
+  await field.evaluate((input) => input.setAttribute("type", "password"));
+  expect(await evaluate(extract, active)).toEqual({ blocked: true });
+  await field.evaluate((input) => {
+    input.setAttribute("type", "text");
+    input.setAttribute("autocomplete", "one-time-code");
+  });
+  expect(await evaluate(extract, active)).toEqual({ blocked: true });
+  await tab.locator("aside").evaluate((host) => host.remove());
   await tab.locator("article").evaluate((article) => { article.textContent = "x".repeat(5001); });
   expect(await evaluate(extract, active)).toEqual({ text: "x".repeat(5000), truncated: true });
   await tab.evaluate(() => { document.body.appendChild(document.createElement("input")).type = "password"; });

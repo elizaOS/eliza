@@ -5536,7 +5536,7 @@ it.effect('An expired proposal takes its preview\'s row and the legend says a ne
 })
 
 // spec/core/media.md, "Fetching requires a screened endpoint and finishing requires complete bounded bytes"; spec/core/release.md, "Story: Install the replacement through existing npm entry points"; spec/core/release.md, "Every release check names the candidate it actually examined"; spec/core/packageExports.md, "Story: Preserve the imported core surface in the consumer build and the npm package"; spec/core/packageExports.md, "An admitted pack serves exactly the declared leaves, each free of host-only code"; spec/core/index.md, "Compatibility translates asynchronous results without losing failures"; spec/core/accountBridges.md, "Each bridge slot preserves the last installed object identity"; spec/core/ambientManagers.md, "Story: Share injected managers across bundled core copies"; spec/core/accountBridges.md, "Story: Install and clear shared account-selection contracts"; spec/core/catalog.md, "A valid runtime registration overrides its id and invalidates cached indexes"; spec/core/contexts.md, "The first-party contexts are one closed list"; spec/core/roles.md, "Gate role names map USER to MEMBER and rank unknown names zero"
-it.live('the packed tarball installs, imports, compiles and shares state across copies (spec/core/release.md, "Story: Install the replacement through existing npm entry points"; spec/core/packageExports.md, "Story: Preserve the imported core surface in the consumer build and the npm package"; spec/core/valueGuards.md, "Plain records require the intrinsic object prototype or a null prototype")', () => effect {
+it.live('the packed tarball installs, imports, compiles and shares state across copies (spec/core/release.md, "Story: Install the replacement through existing npm entry points"; spec/core/packageExports.md, "Story: Preserve the imported core surface in the consumer build and the npm package"; spec/core/consumerContracts.md, "Story: Replace an imported Eliza contract from a reviewed consumer trace"; spec/core/taskEventReader.md, "Story: Observe complete task history without stale page replacement"; spec/core/valueGuards.md, "Plain records require the intrinsic object prototype or a null prototype")', () => effect {
   const movedToCoreNode = new Set([
     "CachedImageDescription", "DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES", "DEFAULT_MEDIA_FETCH_TIMEOUT_MS",
     "FetchMediaOptions", "FetchMediaResult", "GuardedFetchOptions", "GuardedFetchResult", "HookService",
@@ -5561,10 +5561,14 @@ it.live('the packed tarball installs, imports, compiles and shares state across 
     "./runtime/prepared-model-request",
   ]
   const BASELINE = `import fs from "node:fs"; import path from "node:path"; import { consumerContracts } from "./consumer-contracts.ts";
-const [core, scratch] = JSON.parse(process.argv[1]);
-const read = (name) => JSON.parse(fs.readFileSync(path.resolve(core, "../../spec/core/baseline", name), "utf8"));
+const scratch = JSON.parse(process.argv[1]);
+const spec = path.resolve("../../spec");
+const read = (name) => JSON.parse(fs.readFileSync(path.join(spec, "core/baseline", name), "utf8"));
 const surface = read("core-public-surface.json");
 const broken = path.join(scratch, "spec/core/baseline");
+fs.cpSync(spec, path.join(scratch, "spec"), { recursive: true, filter: file => file !== path.join(spec, "core/baseline") });
+const reminder = path.join(scratch, "spec/assistant/reminderPresentation.md");
+fs.writeFileSync(reminder, fs.readFileSync(reminder, "utf8").replace(/^### /gm, "### Superseded "));
 fs.mkdirSync(broken, { recursive: true });
 const write = (name, data) => fs.writeFileSync(path.join(broken, name), JSON.stringify(data));
 const contracts = read("source-contract-map.json");
@@ -5574,7 +5578,7 @@ write("core-public-surface.json", surface);
 write("core-consumers.json", { ...read("core-consumers.json"), sourceCommit: "another-producer" });
 const rejected = consumerContracts(path.join(scratch, "packages/core")).contractProblems;
 console.log(JSON.stringify({
-  ...consumerContracts(core),
+  ...consumerContracts(),
   rejected,
   entrypoints: surface.entrypoints.map(({ entry, conditions, exports }) => ({
     entry, conditions, exports: [
@@ -5591,7 +5595,7 @@ for (const entry of entries) names[entry] = Object.keys(await import("@elizaos/c
 console.log(JSON.stringify(names));`
   const VALUES = `const { FIRST_PARTY_CONTEXT_IDS, CANONICAL_ROLE_RANK } = await import("@elizaos/core");
 console.log(JSON.stringify({ contexts: FIRST_PARTY_CONTEXT_IDS, ranks: Object.entries(CANONICAL_ROLE_RANK).map(([name, rank]) => name + "=" + rank) }));`
-  // spec/core/taskEventReader.md, "Story: Observe complete task history without stale page replacement"; spec/core/taskEventReader.md, "A generation owns its pending read and every publish boundary rechecks it"
+  // spec/core/taskEventReader.md, "A generation owns its pending read and every publish boundary rechecks it"
   const READER_RECOVERY = String.raw`import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -5888,7 +5892,7 @@ console.log(JSON.stringify({
   const consumer = `${root}/consumer`
   const packed = try acquireRelease(host(() => packCandidate(coreDir)), (made) => orDie(host(() => made.remove())))
   const selection = { attemptId: packed.attemptId, revision: packed.revision }
-  const { entrypoints: baseline, files: baselineFiles, imports: consumerImports, values: baselineValues, contractProblems, rejected } = (try node(coreDir, BASELINE, [packed.sourceDir, root])) as {
+  const { entrypoints: baseline, files: baselineFiles, imports: consumerImports, values: baselineValues, contractProblems, rejected } = (try node(packed.sourceDir, BASELINE, root)) as {
     contractProblems: string[]
     rejected: string[]
     entrypoints: Array<{ entry: string; conditions: Record<string, string>; exports: Array<{ name: string; typeOnly: boolean }> }>
@@ -5993,11 +5997,11 @@ console.log(JSON.stringify({
   const tsconfig = JSON.stringify({ compilerOptions: { module: "nodenext", moduleResolution: "nodenext", target: "es2024", strict: true, noEmit: true, types: ["node"] }, files: ["imports.ts"] })
   try node(consumer, WRITE, [consumer, { "imports.ts": importsTs, "tsconfig.json": tsconfig }])
   const compiled = try host(() => runNode({ file: `${consumer}/node_modules/typescript/bin/tsc`, args: ["--noEmit", "-p", consumer], cwd: consumer, timeoutMs: 300_000 }))
-  // spec/core/consumerContracts.md, "Story: Replace an imported Eliza contract from a reviewed consumer trace"
   const consumerTypes = try record("PackedTypes", "consumer compilation", [
     ...contractProblems,
     ...(rejected.some((message) => message.includes("same producer")) ? [] : ["an inventory from another producer was admitted"]),
     ...(rejected.some((message) => message.includes("A missing second owner")) ? [] : ["a declaration with an unresolved second owner was admitted"]),
+    ...(rejected.some((message) => message.includes("spec/assistant/reminderPresentation.md")) ? [] : ["a rule present only outside the candidate was admitted"]),
     ...(required.length === 0 ? ["the consumer baseline supplied no live imports to compile"] : []),
     ...compiled.stdout.split("\n").filter((line) => line.includes("error TS")),
     ...(compiled.status === 0 ? [] : [`tsc exit ${compiled.status}`]),

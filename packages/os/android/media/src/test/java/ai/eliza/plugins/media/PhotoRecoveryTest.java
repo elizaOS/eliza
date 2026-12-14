@@ -105,22 +105,26 @@ public final class PhotoRecoveryTest {
     Context app = RuntimeEnvironment.getApplication();
     SharedPreferences journal = app.getSharedPreferences(CONFIG.preferences("photo-edit-results"), 0);
     Library provider = Robolectric.setupContentProvider(Library.class, "media");
-    String writing = UUID.randomUUID().toString();
+    String incomplete = UUID.randomUUID().toString();
     String saved = UUID.randomUUID().toString();
     String historical = UUID.randomUUID().toString();
     String failed = UUID.randomUUID().toString();
     assertTrue(journal.edit()
-        .putString(writing, new JSONObject().put("status", "writing").toString())
+        .putString(incomplete, new JSONObject().put("status", "incomplete").toString())
         .putString(saved, new JSONObject().put("status", "saved").put("id", "73").toString())
         .putString(historical, new JSONObject().put("status", "saved").toString())
         .putString(failed, new JSONObject().put("status", "failed").toString()).commit());
     OwnedPhotoEdits edits = new OwnedPhotoEdits(app, CONFIG);
     assertEquals("not-started", edits.result(UUID.randomUUID().toString()).getString("status"));
-    assertEquals("91", edits.result(writing).getString("id"));
-    assertEquals("91", new OwnedPhotoEdits(app, CONFIG).result(writing).getString("id"));
+    JSONObject recovered = edits.result(incomplete);
+    assertEquals("saved", recovered.getString("status"));
+    assertEquals("91", recovered.getString("id"));
+    assertEquals("91", new OwnedPhotoEdits(app, CONFIG).result(incomplete).getString("id"));
     assertEquals("saved", edits.result(saved).getString("status"));
     assertEquals("73", edits.result(saved).getString("id"));
-    assertFalse(edits.result(historical).has("id"));
+    JSONObject legacy = edits.result(historical);
+    assertEquals("saved", legacy.getString("status"));
+    assertFalse(legacy.has("id"));
     assertEquals("failed", edits.result(failed).getString("status"));
     assertEquals("failed", new OwnedPhotoEdits(app, CONFIG).result(failed).getString("status"));
     assertEquals(1, provider.queries);

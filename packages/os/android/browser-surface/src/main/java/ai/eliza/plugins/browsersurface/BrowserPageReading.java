@@ -94,8 +94,11 @@ public final class BrowserPageReading {
       const labels=['autocomplete','id','name','aria-label','placeholder'].map(attr=>normalize(n.getAttribute(attr)||'')).join(' ');
       if((n.getAttribute('type')||'').toLowerCase()==='password'||field.test(labels))return deny();
      }
-     if(n.childNodes.length+pending.length>12000)return deny();
-     for(let i=n.childNodes.length-1;i>=0;i--)pending.push(n.childNodes[i]);
+     for(const children of [n.childNodes,n.shadowRoot?.childNodes]){
+      if(!children)continue;
+      if(inspected+pending.length+children.length>12000)return deny();
+      for(let i=children.length-1;i>=0;i--)pending.push(children[i]);
+     }
     }
     let root=document.querySelector('article,main,[role="main"]')||document.body;
     if(!root)return null;
