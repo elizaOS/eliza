@@ -1,0 +1,10 @@
+// run317a-computeruse-windows-forward-slash
+import { assert, it } from "@effect/vitest"
+import { validateOpenTarget } from "../src/security.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(validateOpenTarget("C:/Users/name/file.txt"), undefined)
+    assert.strictEqual(validateOpenTarget("C:/Windows/System32/x.txt"), "open target path is denied")
+  })
+})

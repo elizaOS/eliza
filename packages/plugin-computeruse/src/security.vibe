@@ -236,7 +236,7 @@ export function validateOpenTarget(target: string): string | undefined {
       return "open target is not a valid URL"
     }
   }
-  if (target.startsWith("/") || /^[A-Za-z]:\\/.test(target)) return validateFilePath(target).allowed ? undefined : "open target path is denied"
+  if (target.startsWith("/") || /^[A-Za-z]:[\\/]/.test(target)) return validateFilePath(target).allowed ? undefined : "open target path is denied"
   return "open target must be an http(s) URL or an absolute path"
 }
 
