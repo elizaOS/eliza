@@ -103,6 +103,75 @@ function firstPositionalArg(args: readonly string[]): string | undefined {
   return undefined
 }
 
+const BOOLEAN_RUNTIME_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
+  node: new Set([
+    "--enable-source-maps",
+    "--trace-warnings",
+    "--no-warnings",
+    "--trace-deprecation",
+    "--throw-deprecation",
+    "--no-deprecation",
+    "--pending-deprecation",
+    "--experimental-vm-modules",
+    "--experimental-strip-types",
+    "--no-experimental-strip-types",
+  ]),
+  bun: new Set(["--smol", "--bun", "--hot", "--watch", "--no-install", "--prefer-offline", "--prefer-latest"]),
+  deno: new Set(["-q", "--quiet", "--no-remote", "--no-npm", "--cached-only", "--frozen", "--watch", "--unstable"]),
+}
+
+function isBooleanRuntimeFlag(command: string, arg: string): boolean {
+  // A flag written with "=value" carries its value, so the next positional
+  // argument is the script rather than that flag's separate value.
+  if (arg.includes("=")) return true
+  if (command === "python" || command === "python3") return /^-[uBEIsObdqvR]+$/.test(arg)
+  if (command === "deno" && (/^--allow-[a-z-]+$/.test(arg) || /^--unstable-[a-z-]+$/.test(arg))) return true
+  return BOOLEAN_RUNTIME_FLAGS[command]?.has(arg) ?? false
+}
+
+// The runtime stops reading its own options at the script file; anything
+// after it is the server program's argv (for example `python3 server.py -c
+// config.yaml` or `node server.js -e production`), not an interpreter flag.
+// Only a script preceded solely by boolean or "=value" options (plus a
+// `deno`/`bun run` subcommand) ends the option region: a positional that
+// could be a separate flag value, such as the `.env` in
+// `node --env-file .env --eval ...`, keeps the whole list under scan so a
+// blocked flag after it is still caught. Package runners keep the full
+// scan because they may parse options after the package name.
+function runtimeOptionArgs(command: string, args: readonly string[]): readonly string[] {
+  if (command === "npx" || command === "uvx") return args
+  let positionalSeen = 0
+  let firstPositional: string | undefined
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = (args[index] ?? "").trim()
+    if (arg === "--") {
+      // A "--" that a preceding flag consumes as its separate value (for
+      // example `node --title -- --eval ...`) is not the separator.
+      const preceding = args.slice(0, index).map((flag) => flag.trim()).filter((flag) => flag !== "")
+      const subcommandFirst = (command === "deno" || command === "bun") && positionalSeen === 1
+      const optionsOnly = preceding.every((flag, flagIndex) =>
+        flagIndex === 0 && subcommandFirst
+          ? !flag.startsWith("-")
+          : flag.startsWith("-") && isBooleanRuntimeFlag(command, flag),
+      )
+      return optionsOnly ? args.slice(0, index) : args
+    }
+    if (arg === "" || arg.startsWith("-")) continue
+    positionalSeen += 1
+    if (positionalSeen === 1) firstPositional = arg
+    const scriptPosition = command === "deno" || (command === "bun" && firstPositional === "run") ? 2 : 1
+    if (positionalSeen < scriptPosition) continue
+    const preceding = args.slice(0, index).map((flag) => flag.trim()).filter((flag) => flag !== "")
+    const optionsOnly = preceding.every((flag, flagIndex) =>
+      flagIndex === 0 && scriptPosition === 2
+        ? !flag.startsWith("-")
+        : flag.startsWith("-") && isBooleanRuntimeFlag(command, flag),
+    )
+    return optionsOnly ? args.slice(0, index) : args
+  }
+  return args
+}
+
 export function validateStdioArgs(command: string, args: readonly string[]): string | undefined {
   for (const arg of args) {
     if (arg.includes("\0")) return "stdio arguments must not contain null bytes"
@@ -110,7 +179,7 @@ export function validateStdioArgs(command: string, args: readonly string[]): str
   const normalized = normalizeMcpCommand(command)
   const blockedFlags = BLOCKED_FLAGS_BY_COMMAND[normalized]
   if (blockedFlags !== undefined) {
-    const matched = findBlockedFlag(args, blockedFlags)
+    const matched = findBlockedFlag(runtimeOptionArgs(normalized, args), blockedFlags)
     if (matched !== undefined) return `stdio argument flag "${matched}" is blocked for "${normalized}"`
   }
   const blockedPositional = BLOCKED_FIRST_POSITIONAL_BY_COMMAND[normalized]
