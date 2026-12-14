@@ -170,7 +170,7 @@ effect function sanitizeOutboundTextWithLiterals(
     }
     previousEnd = span.end
   }
-  for (const match of text.matchAll(CONTROL_TAG_RE)) {
+  if (literalSpans.length) for (const match of text.matchAll(CONTROL_TAG_RE)) {
     const start = match.index
     const end = start + match[0].length
     if (

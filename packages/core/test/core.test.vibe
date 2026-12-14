@@ -6506,6 +6506,11 @@ it.effect('Clean reasoning and tool markup from a model reply (spec/core/protoco
     spokenQuotedGtSelfClosing: "Hello.",
     spokenNestedElementInMalformedOpen: "Hi Answer",
   })
+  assert.deepStrictEqual([
+    stripReasoningBlocks('before <think hidden="</think>">inside<analysis>x</analysis></think> after'),
+    sanitizeOutboundText('<think note="</think>">x</thinking> hello'),
+    sanitizeOutboundText('Before <think data="</analysis>"> x </think> visible <think unfinished'),
+  ], ["before  after", "hello", "Before  visible <think unfinished"])
   const unterminatedAttributes = `<think ${'"a"'.repeat(2500)}<`
   const unterminatedFinal = `<final ${"'x'".repeat(2500)}<`
   const repeatedOpenHeads = '<think a="b" '.repeat(80_000)
