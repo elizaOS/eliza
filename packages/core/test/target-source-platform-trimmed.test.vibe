@@ -1,0 +1,14 @@
+// spec/core/connectorRegistries.md, "Target sources replace in place and profile collisions preserve the incumbent"
+import { assert, it } from "@effect/vitest"
+import { TargetSourceRegistryService } from "../src/connectors/target-sources.vibe"
+
+it("a target source registers only under the platform it names (spec/core/connectorRegistries.md)", () => {
+  const registry = new TargetSourceRegistryService()
+  const source = { platform: " discord ", enumerate: async () => [] }
+  registry.register(source)
+  registry.register({ platform: "  ", enumerate: async () => [] })
+  assert.strictEqual(registry.get("discord"), source)
+  assert.strictEqual(registry.list().length, 1)
+  registry.unregister(" discord ")
+  assert.isUndefined(registry.get("discord"))
+})
