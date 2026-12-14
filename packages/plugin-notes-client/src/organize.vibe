@@ -1,4 +1,31 @@
 // spec/notes/organize.md, "Story: Organize my notes only where I can see it"; spec/notes/organize.md, "Recording is offered with its own capability or with the full organize set"; spec/notes/organize.md, "A proposal is reviewed or run only on the unlocked phone in Home or Notes, and recording only in Notes"; spec/notes/organize.md, "Moving, creating a folder or restoring is reviewed first; filtering and recording may run directly"; spec/notes/organize.md, "A folder is named by a bounded name that is unique in the device's list"
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls) name nothing here: a value made
+// only of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; a visible value is returned
+// unmutated apart from trimming the ends. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? trimmed : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. Only a clean, visible id is returned,
+// trimmed of surrounding whitespace.
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = visibleText(value)
+  if (trimmed === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 import {
   filterTextAdmitted, folderListAdmitted, folderNameAdmitted, organizeChangesSavedNotes, organizeContextAllowed, organizeOffered,
   organizeRunsDirectly, type OrganizeKind, type OrganizeScreen,
@@ -81,8 +108,8 @@ export function notesOrganizeChangesSavedNotes(type: NotesOrganizeType): boolean
 
 export function notesFolderName(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined
-  const name = value.replace(/\s+/gu, " ").trim()
-  return folderNameAdmitted(name.length, name.includes("\0")) ? name : undefined
+  const name = visibleText(value.replace(/\s+/gu, " "))
+  return name !== undefined && folderNameAdmitted(name.length, name.includes("\0")) ? name : undefined
 }
 
 const folderKey = (name: string) => name.normalize("NFKC").toLowerCase()
@@ -109,13 +136,13 @@ export function findNoteFolder(folders: readonly NoteFolder[], name: string): No
 
 export function noteFolderId(format: NoteFormat | undefined): string | undefined {
   const id = format?.data.folderId
-  return typeof id === "string" ? id : undefined
+  return typeof id === "string" ? visibleId(id) : undefined
 }
 
 effect function filterText(value: unknown): (string | undefined)!NotesOrganizeRefused {
   if (value === undefined) return undefined
-  if (typeof value !== "string" || value.trim() === "" || !filterTextAdmitted(value.length, value.includes("\0"))) throw new NotesOrganizeRefused({ reason: "Invalid Notes text" })
-  return value.trim()
+  if (typeof value !== "string" || visibleText(value) === undefined || !filterTextAdmitted(value.length, value.includes("\0"))) throw new NotesOrganizeRefused({ reason: "Invalid Notes text" })
+  return visibleText(value)!
 }
 
 effect function folderName(value: unknown): string!NotesOrganizeRefused {
@@ -184,9 +211,9 @@ export function describeNotesOrganizeOperation(operation: NotesOrganizeOperation
           operation.text === undefined ? "" : `“${operation.text}”`,
           operation.kind === undefined ? "" : kindLabels[operation.kind],
           operation.type === "notes_filter" && operation.folder !== undefined ? `In ${operation.folder}` : "",
-        ].filter((part) => part !== "").join(" · "),
+        ].filter((part) => visibleText(part) !== undefined).join(" · "),
       }
-    case "notes_move": return { title: "Move note", description: operation.folder === null ? "To no folder" : `To ${operation.folder}` }
+    case "notes_move": return { title: "Move note", description: visibleText(operation.folder ?? undefined) === undefined ? "To no folder" : `To ${operation.folder}` }
     case "notes_folder_create": return { title: "New folder", description: operation.name }
     case "notes_restore": return { title: "Restore note", description: "From Recently deleted" }
     case "notes_record": return operation.action === "start"
