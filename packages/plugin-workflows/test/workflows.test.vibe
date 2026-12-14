@@ -1168,6 +1168,28 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
   try check(() => assert.deepStrictEqual(
     [yesMove.success, movedPrompt?.timing, yesOff.success, offPrompt?.enabled, code(yesPronounMove), timingAfterPronoun],
     [true, { kind: "cron", expression: "0 23 * * *" }, true, false, "WORKFLOW_CONFIRM_TARGET", { kind: "cron", expression: "0 23 * * *" }]))
+  const cafeDigest = try act({ action: "create", name: "Café digest", instruction: "Say hello", cron: "0 21 * * *" }, requestingRoom.id, "Create a workflow called Café digest to say hello every night")
+  const cafeDigestId = prompts.find(({ displayName }) => displayName === "Café digest")?.id
+  const unaccentedRun = try act({ action: "run", workflowName: "cafe digest" })
+  const asciiDigest = try act({ action: "create", name: "Cafe digest", instruction: "Say hello", cron: "0 21 * * *" }, requestingRoom.id, "Create a workflow called Cafe digest to say hello every night")
+  const asciiDigestId = prompts.find(({ displayName }) => displayName === "Cafe digest")?.id
+  const startedBeforeTwins = started.length
+  const foldedTwinRun = try act({ action: "run", workflowName: "Cafè digest" })
+  const asciiTwinRun = try act({ action: "run", workflowName: "Cafe digest" })
+  const accentedTwinRun = try act({ action: "run", workflowName: "Café digest" })
+  try check(() => assert.deepStrictEqual({
+    cafeDigest: [cafeDigest.success, cafeDigestId !== undefined],
+    unaccentedRun: [unaccentedRun.success, started.some(({ id }) => id === cafeDigestId)],
+    asciiDigest: [asciiDigest.success, asciiDigestId !== undefined && asciiDigestId !== cafeDigestId],
+    foldedTwinRun: [foldedTwinRun.success, code(foldedTwinRun)],
+    twinRuns: [asciiTwinRun.success, accentedTwinRun.success, started.slice(startedBeforeTwins).map(({ id }) => id)],
+  }, {
+    cafeDigest: [true, true],
+    unaccentedRun: [true, true],
+    asciiDigest: [true, true],
+    foldedTwinRun: [false, "WORKFLOW_AMBIGUOUS"],
+    twinRuns: [true, true, [asciiDigestId, cafeDigestId]],
+  }))
 }, 120_000)
 
 it.live(`Chat workflow creation surfaces clarification refusals without locking the reply to a generic error and documents schedule guidance (spec/workflow/lifecycle.md, "Only a change refused before it wrote says nothing changed, and an unread list is never an empty one"; spec/workflow/generated.md, "Story: Turn on generated code only after I review exactly what it does")`, effect () => {
