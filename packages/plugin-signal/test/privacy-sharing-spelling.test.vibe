@@ -1,0 +1,11 @@
+// spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"
+import { assert, it } from "@effect/vitest"
+import { phoneNumberSharingOf } from "../src/account/backend-shared.ts"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(phoneNumberSharingOf(" Nobody "), "nobody")
+    assert.strictEqual(phoneNumberSharingOf("EVERYBODY"), "everybody")
+    assert.strictEqual(phoneNumberSharingOf("friends"), undefined)
+  })
+})

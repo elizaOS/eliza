@@ -35,6 +35,7 @@ import {
   normalizeWireChatId,
   paginateSlice,
   parseSignalServiceUrl,
+  phoneNumberSharingOf,
   readBool,
   readNum,
   readStr,
@@ -801,14 +802,14 @@ function migrationAndAccountSettingsMethods(ctx: HttpServiceCtx): Pick<
       const res = await request("GET", "/v1/privacy", undefined, signal)
       if (res.status >= 400 && res.status !== 404) throw errorFromStatus(res.status, res.data, "UNREACHABLE", "Could not load privacy settings.")
       if (res.status === 200) {
-        const share = readStr(res.data, "phoneNumberSharing")
+        const share = phoneNumberSharingOf(readStr(res.data, "phoneNumberSharing"))
         state.privacy = {
           readReceipts: readBool(res.data, "readReceipts") ?? state.privacy.readReceipts,
           typingIndicators: readBool(res.data, "typingIndicators") ?? state.privacy.typingIndicators,
           linkPreviews: readBool(res.data, "linkPreviews") ?? state.privacy.linkPreviews,
           sealedSender: readBool(res.data, "sealedSender") ?? state.privacy.sealedSender,
           defaultDisappearingSeconds: asDisappearingTimer(readNum(res.data, "defaultDisappearingSeconds") ?? state.privacy.defaultDisappearingSeconds),
-          phoneNumberSharing: share === "everybody" || share === "contacts" || share === "nobody" ? share : state.privacy.phoneNumberSharing,
+          phoneNumberSharing: share ?? state.privacy.phoneNumberSharing,
         }
       }
       return { ...state.privacy }

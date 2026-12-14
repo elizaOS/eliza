@@ -243,16 +243,21 @@ export function savePersistedState(storage: SignalBackendStorage | undefined, pa
   return run
 }
 
+export function phoneNumberSharingOf(raw: string | undefined): SignalPrivacySettings["phoneNumberSharing"] | undefined {
+  const share = raw?.trim().toLowerCase()
+  return share === "everybody" || share === "contacts" || share === "nobody" ? share : undefined
+}
+
 export function mergePrivacySettings(raw: Record<string, unknown>, base: SignalPrivacySettings): SignalPrivacySettings {
   if (Object.keys(raw).length === 0) return base
-  const share = readStr(raw, "phoneNumberSharing")
+  const share = phoneNumberSharingOf(readStr(raw, "phoneNumberSharing"))
   return {
     readReceipts: readBool(raw, "readReceipts") ?? base.readReceipts,
     typingIndicators: readBool(raw, "typingIndicators") ?? base.typingIndicators,
     linkPreviews: readBool(raw, "linkPreviews") ?? base.linkPreviews,
     sealedSender: readBool(raw, "sealedSender") ?? base.sealedSender,
     defaultDisappearingSeconds: asDisappearingTimer(readNum(raw, "defaultDisappearingSeconds") ?? base.defaultDisappearingSeconds),
-    phoneNumberSharing: share === "everybody" || share === "contacts" || share === "nobody" ? share : base.phoneNumberSharing,
+    phoneNumberSharing: share ?? base.phoneNumberSharing,
   }
 }
 
