@@ -1,0 +1,13 @@
+// spec/assistant/checkin.md, "Story: Summarize my day only from a real answer"
+import { assert, it } from "@effect/vitest"
+import { checkinFactText, checkinFactTitle } from "../src/checkin.vibe"
+
+it("no check-in fact is named by blank-rendering text", () => {
+  assert.strictEqual(checkinFactText("\u200b"), undefined)
+  assert.strictEqual(checkinFactText("\u0301"), undefined)
+  assert.strictEqual(checkinFactText("\uFFFF"), undefined)
+  assert.strictEqual(checkinFactTitle("\u2800", "Untitled goal"), "Untitled goal")
+  assert.strictEqual(checkinFactTitle("\uFFFE", "Untitled event"), "Untitled event")
+  assert.strictEqual(checkinFactTitle(" \u200bDentist\uFFFC ", "Untitled event"), "Dentist")
+  assert.strictEqual(checkinFactTitle("e\u0301", "Untitled goal"), "e\u0301")
+})

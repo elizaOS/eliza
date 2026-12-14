@@ -102,6 +102,31 @@ function eventClocks(event: CalendarEventFacts, now: number, day: CheckinDay): E
   }
 }
 
+
+const CHECKIN_FACT_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+const CHECKIN_FACT_BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, noncharacters) name nothing here:
+// a value made only of them counted as given instead of reading as unset like
+// an empty one. Only an all-blank value reads as unset; blank edges are
+// stripped and a visible value is otherwise returned unmutated. Marks are
+// stripped for the emptiness test only, so base-plus-mark values stay visible.
+export function checkinFactText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(CHECKIN_FACT_BLANK_EDGE, "")
+  return cleaned.replace(CHECKIN_FACT_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+// A check-in fact line names its goal, reminder or calendar event by title: a
+// blank-rendering title listed an entry that names nothing, so it reads as an
+// untitled entry of its kind and a padded or blank-edged title is shown clean.
+export function checkinFactTitle(value: string, fallback: string): string {
+  return checkinFactText(value) ?? fallback
+}
+
 export effect function collectFacts(at: number, zone: string) {
   const todos = (try currentTodos()).todos
   const goals = try listGoals()
@@ -117,10 +142,10 @@ export effect function collectFacts(at: number, zone: string) {
   const partial = events === undefined || projected.some(({ change }) => change.partial)
   const facts = [
     renderTodos(todos, false) || "No open to-dos.",
-    goals.length === 0 ? "No goals." : ["# Goals", ...goals.map(({ record, goal }) => `- ${record.title}: ${goal.reviewState}`)].join("\n"),
-    reminders.length === 0 ? "No reminders waiting." : ["# Reminders", ...reminders.map((task) => `- ${task.promptInstructions}`)].join("\n"),
+    goals.length === 0 ? "No goals." : ["# Goals", ...goals.map(({ record, goal }) => `- ${checkinFactTitle(record.title, "Untitled goal")}: ${goal.reviewState}`)].join("\n"),
+    reminders.length === 0 ? "No reminders waiting." : ["# Reminders", ...reminders.map((task) => `- ${checkinFactTitle(task.promptInstructions, "Untitled reminder")}`)].join("\n"),
     events === undefined ? "# Calendar\nThe calendar could not be read; say it was not checked."
-      : kept.length === 0 ? "No calendar events today or changed recently." : ["# Calendar", ...kept.map(({ event, change }) => `- ${event.title}${change.changeClock === "ClockRecent" ? " (changed recently)" : ""}`)].join("\n"),
+      : kept.length === 0 ? "No calendar events today or changed recently." : ["# Calendar", ...kept.map(({ event, change }) => `- ${checkinFactTitle(event.title, "Untitled event")}${change.changeClock === "ClockRecent" ? " (changed recently)" : ""}`)].join("\n"),
     ...(partial ? ["Some calendar changes could not be read, so this calendar section may be incomplete."] : []),
   ].join("\n\n")
   return { facts, partial }
