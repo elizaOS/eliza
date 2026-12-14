@@ -49,6 +49,19 @@ module walk {
   }
 
   function newWalkContext(options: CanonicalJsonOptions): CanonicalWalkContext {
+    if (
+      !Number.isFinite(options.maxDepth)
+      || !Number.isFinite(options.maxNodes)
+      || (options.maxOutputChars !== undefined
+        && !Number.isFinite(options.maxOutputChars))
+    ) {
+      options.onUnbounded({
+        invalidBudget: true,
+        maxDepth: options.maxDepth,
+        maxNodes: options.maxNodes,
+        maxOutputChars: options.maxOutputChars,
+      })
+    }
     return { visits: 0, emitted: 0, visiting: new WeakSet<object>(), options }
   }
 

@@ -1,0 +1,42 @@
+// spec/core/canonicalJson.md, "Every traversal reserves its work before inspecting a new container"
+import { assert, it } from "@effect/vitest"
+import {
+  AGENT_BACKUP_CANONICAL_JSON,
+  CANONICAL_JSON_UNBOUNDED,
+  canonicalJsonString,
+} from "../src/canonical-json.vibe"
+
+it('A canonical JSON walk budget that arrives non-finite is refused instead of lifting the bound it exists to enforce (spec/core/canonicalJson.md, "Every traversal reserves its work before inspecting a new container")', () => {
+  const value = { a: [1, 2, 3], b: { c: "x".repeat(50) } }
+  const refused = (options: typeof AGENT_BACKUP_CANONICAL_JSON) => {
+    try {
+      canonicalJsonString(value, options)
+      return null
+    } catch (error) {
+      return (error as { code?: string }).code ?? "threw"
+    }
+  }
+  assert.deepStrictEqual(
+    [
+      { ...AGENT_BACKUP_CANONICAL_JSON, maxNodes: Number.NaN },
+      { ...AGENT_BACKUP_CANONICAL_JSON, maxNodes: Number.POSITIVE_INFINITY },
+      { ...AGENT_BACKUP_CANONICAL_JSON, maxDepth: Number.NaN },
+      { ...AGENT_BACKUP_CANONICAL_JSON, maxDepth: Number.POSITIVE_INFINITY },
+      { ...AGENT_BACKUP_CANONICAL_JSON, maxOutputChars: Number.NaN },
+      {
+        ...AGENT_BACKUP_CANONICAL_JSON,
+        maxOutputChars: Number.POSITIVE_INFINITY,
+      },
+    ].map(refused),
+    Array(6).fill(CANONICAL_JSON_UNBOUNDED),
+  )
+  // Finite budgets keep their meaning: generous ones pass, tight ones refuse.
+  assert.strictEqual(
+    canonicalJsonString(value, AGENT_BACKUP_CANONICAL_JSON),
+    `{"a":[1,2,3],"b":{"c":"${"x".repeat(50)}"}}`,
+  )
+  assert.strictEqual(
+    refused({ ...AGENT_BACKUP_CANONICAL_JSON, maxNodes: 2 }),
+    CANONICAL_JSON_UNBOUNDED,
+  )
+})
