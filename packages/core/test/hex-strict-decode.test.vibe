@@ -1,0 +1,13 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { fromHex, toHex } from "../src/utils/buffer.vibe"
+
+it("hex decodes only from hex (spec/core/protocols.md)", () => {
+  assert.deepStrictEqual([...fromHex("1234")], [0x12, 0x34])
+  assert.deepStrictEqual([...fromHex("0x1234")], [0x12, 0x34])
+  assert.deepStrictEqual([...fromHex("")], [])
+  assert.strictEqual(toHex(fromHex("0xdeadBEEF")), "deadbeef")
+  assert.throws(() => fromHex("zz12zz34"), RangeError)
+  assert.throws(() => fromHex("123"), RangeError)
+  assert.throws(() => fromHex("12 34"), RangeError)
+})
