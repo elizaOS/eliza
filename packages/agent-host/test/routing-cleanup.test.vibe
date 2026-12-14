@@ -10,7 +10,7 @@ import { deviceActionsModuleName } from "../src/device-actions/proposal/module.v
 import { registerDeviceProposalFamily, type DeviceProposalFamily, type Grounding } from "../src/device-actions/proposal/registry.vibe"
 import type { AgentPlugin } from "../src/host/module.vibe"
 import { builtinModuleFactories } from "../src/plugins/profile.vibe"
-import { text, toolCalls } from "./support/cloud-fake.ts"
+import { rateLimited, text, toolCalls, unavailable } from "./support/cloud-fake.ts"
 import { deviceClient, openConversation } from "./support/device.ts"
 import { answerOf, call, cloudFake, deviceKey, host, startInProcess } from "./support/kernel.vibe"
 
@@ -140,6 +140,7 @@ it.live(`executeToolSearch filters stopwords, avoids short-prefix collisions, st
 
   const tomorrowHits = try parseHits(executeToolSearch(runtime, baseMessage, actions, { query: "talk to my brother tomorrow", kind: "actions" }, ["OWNER"], false))
   const inboxHits = try parseHits(executeToolSearch(runtime, baseMessage, actions, { query: "what is in my inbox", kind: "actions" }, ["OWNER"], false))
+  const constructorHits = try parseHits(executeToolSearch(runtime, baseMessage, actions, { query: "constructor inbox", kind: "actions" }, ["OWNER"], false))
   const picsHits = try parseHits(executeToolSearch(runtime, baseMessage, actions, { query: "show me my pics", kind: "actions" }, ["OWNER"], false))
   const schemaNoiseHits = try parseHits(executeToolSearch(runtime, baseMessage, actions, { query: "type string object required additionalProperties", kind: "actions" }, ["OWNER"], false))
 
@@ -204,6 +205,7 @@ it.live(`executeToolSearch filters stopwords, avoids short-prefix collisions, st
     tomorrowHasTodos: tomorrowHits.results.some((r) => r.name === "OWNER_TODOS"),
     tomorrowFindsContacts: tomorrowHits.results.some((r) => r.name === "CONTACTS_SEARCH"),
     inboxTopHit: inboxHits.results[0]?.name,
+    constructorTopHit: constructorHits.results[0]?.name,
     inboxExcludesDrive: !inboxHits.results.some((r) => r.name === "DRIVE_LIST_FILES"),
     picsTopHit: picsHits.results[0]?.name,
     schemaNoiseCount: schemaNoiseHits.count,
@@ -215,6 +217,7 @@ it.live(`executeToolSearch filters stopwords, avoids short-prefix collisions, st
     tomorrowHasTodos: false,
     tomorrowFindsContacts: true,
     inboxTopHit: "INBOX_READ",
+    constructorTopHit: "INBOX_READ",
     inboxExcludesDrive: true,
     picsTopHit: "PHOTOS_SEARCH",
     schemaNoiseCount: 0,
@@ -396,7 +399,9 @@ it.live(`emits accurate per-turn token, round, and latency telemetry without fai
 
   const captured: TurnTelemetry[] = []
   try Effect.sync(() => cloud.script(
+    unavailable(1),
     toolCalls("", { name: "tool_search", arguments: { query: "weather forecast", kind: "actions" } }),
+    rateLimited(Date.now() + 300),
     toolCalls("", { name: "run_action", arguments: { action: "DEFERRED_FORECAST", args: { city: "Seattle" } } }),
     text("[answer] Rain in Seattle."),
   ))
@@ -456,7 +461,7 @@ it.live(`emits accurate per-turn token, round, and latency telemetry without fai
     }, {
       turn1Responded: true,
       turn2Responded: true,
-      modelCalls: 3,
+      modelCalls: 5,
       reaskCalls: 0,
       toolCalls: 2,
       toolSearchCalls: 1,

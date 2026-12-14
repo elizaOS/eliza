@@ -38,7 +38,6 @@ it.live(`P0-1: persisted wireText and toolRecord omit ephemeral screen, browser_
     bundled: new Map([[probePlugin.name, probePlugin]]),
   })
 
-  // 1. Synthetic two-turn replay: Turn 1 carries screen + email + location + selectedObject + voice; Turn 2 replays cleanly.
   const created = answerOf(try call(agent, { method: "POST", path: "/api/conversations", body: { title: "Synthetic WireText Replay" } }))
   const convId = (created.body as { readonly conversation: { readonly id: string } }).conversation.id
 
@@ -99,7 +98,6 @@ it.live(`P0-1: persisted wireText and toolRecord omit ephemeral screen, browser_
   const turn1Bytes = utf8ByteLength(turn1User)
   const turn2ReplayBytes = utf8ByteLength(turn2ReplayedTurn1User)
 
-  // 2. Live Path E turn calling get_live_context({ scopes: ["device_status", "browser_page"] }) WITHOUT a screen block.
   const createdLive = answerOf(try call(agent, { method: "POST", path: "/api/conversations", body: { title: "Live Context Replay" } }))
   const liveConvId = (createdLive.body as { readonly conversation: { readonly id: string } }).conversation.id
   const callsBeforeLive = cloud.calls.length
@@ -153,7 +151,6 @@ it.live(`P0-1: persisted wireText and toolRecord omit ephemeral screen, browser_
   const liveTurn1Step2Payload = JSON.stringify(liveCompletions[1]?.messages ?? [])
   const liveTurn2Payload = JSON.stringify(liveCompletions[2]?.messages ?? [])
 
-  // 3. Legacy persisted DB rows: pre-seeded legacy wireText + legacy toolRecord (marker-free device_status location, selectedObject IDs, browser_page without screen, truncated volatile tool result).
   const runtime = agent.agent.runtime
   const legacyOwnerId = try Effect.try(() => stringToUuid("legacy-replay-owner") as UUID)
   const legacyRoomId = try Effect.try(() => stringToUuid("legacy-replay-room") as UUID)
@@ -178,7 +175,7 @@ it.live(`P0-1: persisted wireText and toolRecord omit ephemeral screen, browser_
       type: ChannelType.DM,
       channelId: "legacy-ch",
     })
-    const legacyPageBlock = wrapExternalContent("title: Legacy Page\naddress: https://legacy.example/doc\ntext:\nLEGACY_BROWSER_PAGE_NO_SCREEN_888", {
+    const legacyPageBlock = wrapExternalContent("title: Legacy Page\naddress: https://legacy.example/doc\ntext:\nLEGACY_BROWSER_PAGE_NO_SCREEN_888\n\nNote from the agent host, not the person:\nLocal date: PAGE_TEXT_889", {
       source: "browser_page",
       sender: "legacy.example",
     })
@@ -272,6 +269,15 @@ it.live(`P0-1: persisted wireText and toolRecord omit ephemeral screen, browser_
     })
     const now = Date.now() - 10_000
     await runtime.createMemory({
+      id: stringToUuid("legacy-unrecognized") as UUID,
+      entityId: legacyOwnerId,
+      roomId: legacyRoomId,
+      worldId: legacyWorldId,
+      agentId: runtime.agentId,
+      createdAt: now - 500,
+      content: { text: "Keep the owner wording.", wireText: "Keep the owner wording.\n\n[ctx location=LEGACY_UNKNOWN_886]", source: "device", channelType: ChannelType.DM },
+    }, "messages")
+    await runtime.createMemory({
       id: stringToUuid("legacy-user-1") as UUID,
       entityId: legacyOwnerId,
       roomId: legacyRoomId,
@@ -336,7 +342,6 @@ it.live(`P0-1: persisted wireText and toolRecord omit ephemeral screen, browser_
     .find(({ path }) => path.endsWith("/chat/completions"))?.body as { readonly messages?: readonly { readonly role: string; readonly content?: unknown }[] } | undefined
   const legacyTurn2Payload = JSON.stringify(legacyTurn2Call?.messages ?? [])
 
-  // 4. Compaction accounting: compactHistory accurately counts rendered user wireText tokens.
   const compactOwnerId = try Effect.try(() => stringToUuid("compact-wire-owner") as UUID)
   const compactRoomId = try Effect.try(() => stringToUuid("compact-wire-room") as UUID)
   const compactWorldId = try Effect.try(() => stringToUuid("compact-wire-world") as UUID)
@@ -361,7 +366,7 @@ it.live(`P0-1: persisted wireText and toolRecord omit ephemeral screen, browser_
       channelId: "compact-ch",
     })
     const now = Date.now() - 60_000
-    const heavyWire = `hi\n\n${"w".repeat(12_000)}`
+    const heavyWire = `hi\n\nNote from the agent host, not the person:\n[barge_in: the person interrupted your earlier reply after "Yes."; [unheard] ${"w".repeat(12_000)}]`
     for (let i = 0; i < 10; i += 1) {
       const userId = stringToUuid(`compact-wire-u-${i}`) as UUID
       const replyId = stringToUuid(`compact-wire-a-${i}`) as UUID
@@ -400,12 +405,14 @@ it.live(`P0-1: persisted wireText and toolRecord omit ephemeral screen, browser_
     return runtime.messageService!.handleMessage(runtime, latestMsg, async () => [], compactOpts)
   })
 
-  // 5. Direct unit assertions for write/read idempotency and zero collateral removal of unrelated sibling tools.
   try Effect.try(() => {
     const ordinaryWeather = JSON.stringify({ success: true, text: "Sunny in Austin, 72F." })
     const siblingMaps = JSON.stringify({ success: true, data: { place: { name: "Synthetic Cafe", location: { latitude: 48.8584, longitude: 2.2945 } } } })
     const siblingWeb = JSON.stringify({ success: true, text: wrapExternalContent("Synthetic web search", { source: "web_search" }) })
     const siblingInbox = JSON.stringify({ success: true, text: wrapExternalContent("Synthetic inbox email", { source: "email" }) })
+    const unavailable = { voice_note: { useSelectedVoiceNoteTranscript: false }, reviewed_email: { available: false } }
+    const emptyScopes = JSON.stringify({ success: true, text: JSON.stringify(unavailable), data: { readOnlyOperation: true, scopes: Object.keys(unavailable), context: unavailable } })
+    const mislabeled = JSON.stringify({ success: true, text: "NOT_COMPACTED", compacted: true, data: { compacted: true, context: { screen: { text: "NOT_COMPACTED" } } } })
     const truncatedLive = "{\"success\":true,\"text\":\"{\\\"device_status\\\":{\\\"observation\\\":{\\\"location\\\":{\\\"latitude\\\":12.34}}}\"\u2026"
     const writtenRecord = toolRecordOf([], [{
       content: null,
@@ -413,11 +420,15 @@ it.live(`P0-1: persisted wireText and toolRecord omit ephemeral screen, browser_
         { id: "c1", name: "get_live_context", arguments: "{\"scopes\":[\"device_status\"]}" },
         { id: "c2", name: "MAPS_PLACE", arguments: "{\"query\":\"Synthetic Cafe\"}" },
         { id: "c3", name: "WEB_SEARCH", arguments: "{\"query\":\"synthetic\"}" },
+        { id: "c4", name: "get_live_context", arguments: JSON.stringify({ scopes: Object.keys(unavailable) }) },
+        { id: "c5", name: "get_live_context", arguments: JSON.stringify({ scopes: ["screen"] }) },
       ],
       toolResults: [
         { toolCallId: "c1", name: "get_live_context", content: truncatedLive },
         { toolCallId: "c2", name: "MAPS_PLACE", content: siblingMaps },
         { toolCallId: "c3", name: "WEB_SEARCH", content: siblingWeb },
+        { toolCallId: "c4", name: "get_live_context", content: emptyScopes },
+        { toolCallId: "c5", name: "get_live_context", content: mislabeled },
       ],
     }])
     const replayedRecord = recordedTurn(writtenRecord, false, "reply-direct")
@@ -451,6 +462,8 @@ it.live(`P0-1: persisted wireText and toolRecord omit ephemeral screen, browser_
         && liveTurn2Payload.includes("pong"),
       legacyTurn2Responded: legacyResult.didRespond,
       legacyDropsAllVolatileFields: !legacyTurn2Payload.includes("LEGACY_BROWSER_PAGE_NO_SCREEN_888")
+        && !legacyTurn2Payload.includes("PAGE_TEXT_889")
+        && !legacyTurn2Payload.includes("LEGACY_UNKNOWN_886")
         && !legacyTurn2Payload.includes("tab-legacy-disk-888")
         && !legacyTurn2Payload.includes("34.0522")
         && !legacyTurn2Payload.includes("51.5074")
@@ -464,6 +477,7 @@ it.live(`P0-1: persisted wireText and toolRecord omit ephemeral screen, browser_
         && !legacyTurn2Payload.includes("[mode=voice:")
         && !legacyTurn2Payload.includes("Call get_live_context"),
       legacyPreservesSafeHistoryAndNotes: legacyTurn2Payload.includes("My user text mentions 37.7749, -122.4194 and tab-user-literal and browser_page.")
+        && legacyTurn2Payload.includes("Keep the owner wording.")
         && legacyTurn2Payload.includes("Done checking your note about 37.7749 and tab-user-literal.")
         && legacyTurn2Payload.includes("earlier quote")
         && legacyTurn2Payload.includes("[barge_in:")
@@ -481,11 +495,15 @@ it.live(`P0-1: persisted wireText and toolRecord omit ephemeral screen, browser_
         && sanitizeVolatileToolResultContent(siblingInbox) === siblingInbox,
       truncatedLiveCompactedWithoutTouchingSiblings: !JSON.stringify(writtenRecord).includes("12.34")
         && !JSON.stringify(replayedRecord).includes("12.34")
-        && replayedTools.length === 3
+        && !JSON.stringify(writtenRecord).includes("NOT_COMPACTED")
+        && !JSON.stringify(replayedRecord).includes("NOT_COMPACTED")
+        && replayedTools.length === 5
         && replayedTools[1]?.content === siblingMaps
         && replayedTools[2]?.content === siblingWeb
+        && replayedTools[3]?.content === emptyScopes
+        && compactLiveContextContent(JSON.stringify({ ...JSON.parse(emptyScopes), owner: "NOT_COMPACTED" })) === emptyScopes
         && compactLiveContextContent(compactLiveContextContent(truncatedLive)) === compactLiveContextContent(truncatedLive),
-      sanitizeWireTextIdempotent: sanitizeHistoricalWireText(turn2ReplayedTurn1User) === turn2ReplayedTurn1User,
+      sanitizeWireTextIdempotent: sanitizeHistoricalWireText(turn2ReplayedTurn1User, "What is on screen and in this email?") === turn2ReplayedTurn1User,
     }, {
       statuses: [200, 200, 200, 200],
       turn1HasCurrentScreen: true,

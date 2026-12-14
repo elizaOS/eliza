@@ -23,7 +23,7 @@ import { asksWhatIs, claimsWork } from "./claims.vibe"
 import type { Ungrounded } from "./clock.vibe"
 import { executeGetLiveContext, executeToolSearch, findDeviceOpType, GET_LIVE_CONTEXT_NAME, hasDeferredToolProfile, pathEMetaTools, plannerProfileOf, RUN_ACTION_NAME, TOOL_SEARCH_NAME, validateActionArguments, validateDeviceOperation } from "./planner-profile.vibe"
 import { actionNameKey, asksSomething, composeReply, cueOf, declaredOf, draftOf, holdsHostText, hostObjects, shownUpTo, streamable, withCue, withoutOfferedCalls, withoutWrittenCalls, writtenCallFree, writtenCallOf } from "./reply-text.vibe"
-import { estimateChatMessagesTokens, type RecordedExchange, type RecordedToolResult } from "./tool-record.vibe"
+import { estimateChatMessagesTokens, type RecordedExchange, type RecordedToolResult, unshownResult } from "./tool-record.vibe"
 
 module node {
   import { randomUUID } from "node:crypto"
@@ -283,7 +283,6 @@ export interface PlannedTurn {
   readonly firstEchoes: boolean
   readonly reask: (points: readonly Point[], notes: readonly string[]) => Promise<Reasked>
   readonly compose: (prose: string | undefined) => string
-  readonly telemetry: PlanTelemetry
   readonly currentTelemetry: () => PlanTelemetry
 }
 
@@ -484,8 +483,6 @@ function errorText(error: ActionResult["error"]): string | undefined {
   return typeof error === "string" ? error : error.message
 }
 
-const unshownResult = "The owner sees none of this tool text. Your reply is the only thing you tell them, so say in it what this did or found."
-
 const lookElsewhere = "This place could not be looked in. Before your reply says nothing was found, look with the other tools of this turn that hold the same kind of thing, such as the phone's own messages, calendar or notes, and tell the person what you found there as well as that this place could not be read."
 
 const reportsAs = (step: number) => `This step did not happen as asked. If your reply tells the person so, end your reply with a line of its own, [reported ${step}: "…"], holding the one sentence of your reply that tells it, copied exactly.`
@@ -529,8 +526,8 @@ export function agentCache(runtime: IAgentRuntime, stage: "planner" | "evaluator
   return { cerebras: { promptCacheKey: `eliza-workflow-v1:${sha256Hex(`${JSON.stringify(scope)}:${stage}`)}` } }
 }
 
-export async function sentAtMostTwice<T>(send: (bind: (params: GenerateTextParams) => GenerateTextParams) => Promise<T>, signal: AbortSignal): Promise<T> {
-  const attempts = modelAttemptCapture()
+export async function sentAtMostTwice<T>(send: (bind: (params: GenerateTextParams) => GenerateTextParams) => Promise<T>, signal: AbortSignal, onProviderStart?: () => void): Promise<T> {
+  const attempts = modelAttemptCapture(onProviderStart)
   try {
     return await send(attempts.bind)
   } catch (error: unknown) {
@@ -539,7 +536,7 @@ export async function sentAtMostTwice<T>(send: (bind: (params: GenerateTextParam
     await sleepWithAbort(wait, signal)
     signal.throwIfAborted()
     try {
-      return await send((params) => params)
+      return await send(attempts.bind)
     } catch (resent: unknown) {
       throw withOriginMet(error, resent)
     }
@@ -593,7 +590,7 @@ function answerOf(value: unknown): { text: string; toolCalls: ToolCall[]; prompt
   if (typeof value === "string") return { text: value, toolCalls: [], promptTokens: 0, completionTokens: 0 }
   if (typeof value !== "object" || value === null) return { text: "", toolCalls: [], promptTokens: 0, completionTokens: 0 }
   const answer = value as Partial<GenerateTextResult>
-  const usage = typeof answer.usage === "object" && answer.usage !== null ? answer.usage as { promptTokens?: unknown; completionTokens?: unknown } : undefined
+  const usage = answer.usage
   const promptTokens = typeof usage?.promptTokens === "number" && Number.isFinite(usage.promptTokens) && usage.promptTokens > 0 ? usage.promptTokens : 0
   const completionTokens = typeof usage?.completionTokens === "number" && Number.isFinite(usage.completionTokens) && usage.completionTokens > 0 ? usage.completionTokens : 0
   return { text: typeof answer.text === "string" ? answer.text : "", toolCalls: Array.isArray(answer.toolCalls) ? answer.toolCalls : [], promptTokens, completionTokens }
@@ -743,7 +740,7 @@ function unwrapCallTarget(
 export function isSafeParallelReadCall(action: Action | undefined, params: Record<string, unknown>, callName?: string): boolean {
   if (callName === TOOL_SEARCH_NAME || callName === GET_LIVE_CONTEXT_NAME) return true
   if (action === undefined || tagsMayProduceEffects(action.tags)) return false
-  const spec = readOnlyOpsByAction[action.name]
+  const spec = Object.hasOwn(readOnlyOpsByAction, action.name) ? readOnlyOpsByAction[action.name] : undefined
   if (spec !== undefined) {
     const value = params[spec.field]
     return value === undefined ? spec.values.has(undefined) : typeof value === "string" && spec.values.has(value.trim().toLowerCase())
@@ -1095,25 +1092,49 @@ function recordedExchangeOf(content: ChatMessage["content"], work: readonly Tool
   }
 }
 
-export async function planTurn(input: PlanInput, actions: readonly Action[]): Promise<PlannedTurn> {
-  const { runtime, message, signal } = input
-  signal.throwIfAborted()
+function plannerMetrics({ runtime, signal, system }: PlanInput, tools: readonly ToolDefinition[]) {
   const planStartedAt = Date.now()
-  const tools = plannerTools(runtime, message, actions)
-  const estimatedSystemTokens = Math.ceil(input.system.length / 4)
+  const estimatedSystemTokens = Math.ceil(system.length / 4)
   const estimatedToolsTokens = tools.length === 0 ? 0 : Math.ceil(JSON.stringify(tools).length / 4)
   const stats = {
     modelCalls: 0,
     reaskCalls: 0,
-    toolCalls: 0,
-    toolSearchCalls: 0,
-    runActionCalls: 0,
-    liveContextCalls: 0,
     estimatedInputTokensTotal: 0,
     reportedPromptTokens: 0,
     reportedCompletionTokens: 0,
-    plannerDurationMs: 0,
   }
+  const ask = async (params: GenerateTextParams, purpose: "plan" | "reask") => {
+    const inputTokens = estimatedSystemTokens + estimatedToolsTokens + estimateChatMessagesTokens(params.messages ?? [])
+    const said = await sentAtMostTwice((bind) => runtime.useModel(ModelType.TEXT_LARGE, bind(params)), signal, () => {
+      stats.modelCalls += 1
+      if (purpose === "reask") stats.reaskCalls += 1
+      stats.estimatedInputTokensTotal += inputTokens
+    })
+    const answer = answerOf(said)
+    stats.reportedPromptTokens += answer.promptTokens
+    stats.reportedCompletionTokens += answer.completionTokens
+    return answer
+  }
+  const snapshot = (calls: readonly ToolCall[], cutOff: boolean): PlanTelemetry => ({
+    ...stats,
+    plannerDurationMs: Math.max(0, Date.now() - planStartedAt),
+    estimatedSystemTokens,
+    estimatedToolsTokens,
+    toolCount: tools.length,
+    toolCalls: calls.length,
+    toolSearchCalls: calls.filter((call) => call.name === TOOL_SEARCH_NAME).length,
+    runActionCalls: calls.filter((call) => call.name === RUN_ACTION_NAME).length,
+    liveContextCalls: calls.filter((call) => call.name === GET_LIVE_CONTEXT_NAME).length,
+    cutOff,
+  })
+  return { ask, snapshot }
+}
+
+export async function planTurn(input: PlanInput, actions: readonly Action[]): Promise<PlannedTurn> {
+  const { runtime, message, signal } = input
+  signal.throwIfAborted()
+  const tools = plannerTools(runtime, message, actions)
+  const { ask, snapshot } = plannerMetrics(input, tools)
   const restoreOffered = tools.some(({ name }) => name === restoreContext.name)
   const conversation: ChatMessage[] = [...input.messages]
   const steps: PlannedStep[] = []
@@ -1154,11 +1175,9 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
     let written = ""
     streamed = ""
     const onStreamChunk = input.onStreamChunk
-    let said: unknown
+    let given: ReturnType<typeof answerOf>
     try {
-      stats.modelCalls += 1
-      stats.estimatedInputTokensTotal += estimatedSystemTokens + estimatedToolsTokens + estimateChatMessagesTokens(conversation)
-      said = await sentAtMostTwice((bind) => runtime.useModel(ModelType.TEXT_LARGE, bind({
+      given = await ask({
         system: input.system, messages: conversation, reasoning: "off", temperature: plannerTemperature, signal,
         providerOptions: cacheOptions,
         ...(tools.length === 0 ? {} : { tools, toolChoice: "auto" as const }),
@@ -1179,16 +1198,13 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
             return onStreamChunk(fresh, messageId, streamed)
           },
         }),
-      })), signal)
+      }, "plan")
     } catch (error: unknown) {
       if (signal.aborted || !stoppedAtOutputLimit(error)) throw error
       prose = cutOffReply
       stoppedShort = true
       break plan
     }
-    const given = answerOf(said)
-    stats.reportedPromptTokens += given.promptTokens
-    stats.reportedCompletionTokens += given.completionTokens
     signal.throwIfAborted()
     taken += 1
     if (restartFirst && !restarted) input.onReplyRestart?.("")
@@ -1286,12 +1302,6 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
       const batch: ChatMessage = { role: "assistant", content: null, toolCalls: work }
       conversation.push(batch)
       called.push(...work)
-      stats.toolCalls += work.length
-      for (const call of work) {
-        if (call.name === TOOL_SEARCH_NAME) stats.toolSearchCalls += 1
-        else if (call.name === RUN_ACTION_NAME) stats.runActionCalls += 1
-        else if (call.name === GET_LIVE_CONTEXT_NAME) stats.liveContextCalls += 1
-      }
       const earlierSteps = steps.length
       const ran = await runTools(work, taken, (call, label) => {
         if (!canAcknowledge || earlierSteps > 0) return
@@ -1365,32 +1375,7 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
         break plan
     }
   }
-  stats.plannerDurationMs = Math.max(0, Date.now() - planStartedAt)
-  const currentTelemetry = (): PlanTelemetry => ({
-    plannerDurationMs: stats.plannerDurationMs,
-    modelCalls: stats.modelCalls,
-    reaskCalls: stats.reaskCalls,
-    toolCalls: stats.toolCalls,
-    toolSearchCalls: stats.toolSearchCalls,
-    runActionCalls: stats.runActionCalls,
-    liveContextCalls: stats.liveContextCalls,
-    estimatedSystemTokens,
-    estimatedToolsTokens,
-    estimatedInputTokensTotal: stats.estimatedInputTokensTotal,
-    reportedPromptTokens: stats.reportedPromptTokens,
-    reportedCompletionTokens: stats.reportedCompletionTokens,
-    toolCount: tools.length,
-    cutOff: stoppedShort,
-  })
-  const { reply, notices, firstReports, firstEchoes, reask, compose } = plannedReply(input, conversation, tools, offeredNames, steps, prose, (reaskInputTokens, promptTokens, completionTokens) => {
-    stats.reaskCalls += 1
-    stats.modelCalls += 1
-    stats.estimatedInputTokensTotal += estimatedSystemTokens + estimatedToolsTokens + reaskInputTokens
-    stats.reportedPromptTokens += promptTokens
-    stats.reportedCompletionTokens += completionTokens
-    stats.plannerDurationMs = Math.max(stats.plannerDurationMs, Date.now() - planStartedAt)
-  })
-  return { reply, notices, cutOff: stoppedShort, steps, transcript, streamed, firstReports, firstEchoes, reask, compose, telemetry: currentTelemetry(), currentTelemetry }
+  return { ...plannedReply(input, conversation, tools, offeredNames, steps, prose, ask), cutOff: stoppedShort, steps, transcript, streamed, currentTelemetry: () => snapshot(called, stoppedShort) }
 }
 
 function plannedReply(
@@ -1400,7 +1385,7 @@ function plannedReply(
   offeredNames: ReadonlySet<string>,
   steps: readonly PlannedStep[],
   prose: string | undefined,
-  onReaskMetrics?: (reaskInputTokens: number, promptTokens: number, completionTokens: number) => void,
+  ask: ReturnType<typeof plannerMetrics>["ask"],
 ): Pick<PlannedTurn, "reply" | "notices" | "firstReports" | "firstEchoes" | "reask" | "compose"> {
   const { runtime, signal } = input
   const cacheOptions = agentCache(runtime, "planner", input.cacheRoomId)
@@ -1420,14 +1405,11 @@ function plannedReply(
   const reask = async (points: readonly Point[], notes: readonly string[]): Promise<Reasked> => {
     try {
       const reaskMessages: ChatMessage[] = [...conversation, ...(reply.trim() ? [{ role: "assistant" as const, content: reply }] : []), { role: "user" as const, content: [answerAgain, ...points.map(({ note }, at) => `(${at + 1}) ${note}`), ...notes].join("\n") }]
-      const reaskInputTokens = estimateChatMessagesTokens(reaskMessages)
-      const said = await sentAtMostTwice((bind) => runtime.useModel(ModelType.TEXT_LARGE, bind({
+      const answered = await ask({
         system: input.system, reasoning: "off", temperature: plannerTemperature, signal, providerOptions: cacheOptions,
         messages: reaskMessages,
         ...(tools.length === 0 ? {} : { tools, toolChoice: "auto" as const }), ...(points.length === 0 ? {} : { responseSchema: settleSchema(points) }),
-      })), signal)
-      const answered = answerOf(said)
-      onReaskMetrics?.(reaskInputTokens, answered.promptTokens, answered.completionTokens)
+      }, "reask")
       const json = settledJson(answered.text)
       if (json === "Malformed") return { revised: undefined, stoodBy: false, echoes: false, reports: new Map() }
       const forced = json === undefined ? undefined : settledArguments(json)

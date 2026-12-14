@@ -211,9 +211,13 @@ async function resolveTurnRoles(
   return local ? configuredRoles : (["GUEST"] as const)
 }
 
-function wireTextOf(memory: Memory): string | undefined {
-  const wire = Reflect.get(memory.content, "wireText")
-  return typeof wire === "string" && wire !== "" ? wire : undefined
+function userReplay(memory: Memory, text: string, group: boolean) {
+  const raw = memory.content.wireText
+  if (typeof raw !== "string" || raw === "" || bodyOf(text).tag === "Redacted") {
+    return { wire: undefined, extraTokens: 0 }
+  }
+  const wire = group ? raw : sanitizeHistoricalWireText(raw, text, memory)
+  return { wire, extraTokens: Math.max(0, estimateTokens(wire) - estimateTokens(text)) }
 }
 
 function coalescedIdsOf(memory: Memory): readonly string[] {
@@ -342,20 +346,10 @@ function sanitizeCtxLine(line: string): string | undefined {
   return fields.length === 0 ? undefined : `[ctx ${fields.join(" | ")}]`
 }
 
-export function sanitizeHistoricalWireText(wireText: string, memory?: Memory): string {
-  const prefix = `${hostLabel}\n`
-  const separator = `\n\n${hostLabel}\n`
-  let userPart: string
-  let notesBlock: string
-  if (wireText.startsWith(prefix)) {
-    userPart = ""
-    notesBlock = wireText.slice(prefix.length)
-  } else {
-    const splitAt = wireText.lastIndexOf(separator)
-    if (splitAt < 0) return wireText
-    userPart = wireText.slice(0, splitAt)
-    notesBlock = wireText.slice(splitAt + separator.length)
-  }
+export function sanitizeHistoricalWireText(wireText: string, userPart: string, memory?: Memory): string {
+  const prefix = userPart === "" ? `${hostLabel}\n` : `${userPart}\n\n${hostLabel}\n`
+  if (!wireText.startsWith(prefix)) return userPart
+  const notesBlock = wireText.slice(prefix.length)
   const withoutUntrusted = notesBlock.replace(externalContentBlockPattern, "")
   const lines = withoutUntrusted.split("\n")
   const kept: string[] = []
@@ -672,7 +666,7 @@ function turnScope<T>(message: Memory, run: () => Promise<T>): Promise<T> {
 }
 
 async function buildHistoryMessages(
-  effectiveShown: readonly { readonly id: string; readonly fromUser: boolean; readonly text: string; readonly storedAt: number; readonly memory: Memory }[],
+  effectiveShown: readonly { readonly id: string; readonly fromUser: boolean; readonly text: string; readonly wire: string | undefined; readonly storedAt: number; readonly memory: Memory }[],
   compactionSummary: string | undefined,
   records: ReadonlyMap<string, ChatMessage[]>,
   unanswered: ReadonlySet<string>,
@@ -690,10 +684,8 @@ async function buildHistoryMessages(
       history.push(...records.get(item.id) ?? [], { role: "assistant", content: item.text })
       continue
     }
-    const rawWire = bodyOf(item.text).tag === "Redacted" ? undefined : wireTextOf(item.memory)
-    const storedWire = rawWire === undefined ? undefined : sanitizeHistoricalWireText(rawWire, item.memory)
-    const rendered = storedWire !== undefined
-      ? storedWire
+    const rendered = item.wire !== undefined
+      ? item.wire
       : group
         ? await renderGroupLine(item)
         : stampedForTheModel(item.fromUser, item.storedAt)
@@ -705,6 +697,38 @@ async function buildHistoryMessages(
     }
   }
   return history
+}
+
+function observeTurn(
+  observe: (telemetry: TurnTelemetry) => void,
+  planned: PlannedTurn | undefined, began: number, system: string,
+  history: readonly ChatMessage[], pathEActive: boolean, historyCompacted: boolean,
+) {
+  const planStats: PlanTelemetry = planned?.currentTelemetry() ?? {
+    plannerDurationMs: 0,
+    modelCalls: 0,
+    reaskCalls: 0,
+    toolCalls: 0,
+    toolSearchCalls: 0,
+    runActionCalls: 0,
+    liveContextCalls: 0,
+    estimatedSystemTokens: Math.ceil(system.length / 4),
+    estimatedToolsTokens: 0,
+    estimatedInputTokensTotal: 0,
+    reportedPromptTokens: 0,
+    reportedCompletionTokens: 0,
+    toolCount: 0,
+    cutOff: false,
+  }
+  try {
+    observe({
+      ...planStats,
+      durationMs: Math.max(0, Date.now() - began),
+      estimatedHistoryTokens: estimateChatMessagesTokens(history),
+      pathEActive,
+      historyCompacted,
+    })
+  } catch {}
 }
 
 async function respond(
@@ -761,17 +785,9 @@ async function respond(
           if (!content) return []
           const id = previous.id ?? ""
           const fromUser = previous.entityId !== runtime.agentId
-          let extraTokens = 0
-          if (!fromUser) {
-            extraTokens = estimateChatMessagesTokens(records.get(String(id)) ?? [])
-          } else {
-            const rawWire = bodyOf(content).tag === "Redacted" ? undefined : wireTextOf(previous)
-            const storedWire = rawWire === undefined ? undefined : sanitizeHistoricalWireText(rawWire, previous)
-            if (storedWire !== undefined) {
-              extraTokens = Math.max(0, estimateTokens(storedWire) - estimateTokens(content))
-            }
-          }
-          return [{ id, fromUser, text: content, position, storedAt: storedAtOf(previous), memory: previous, extraTokens }]
+          const replay = fromUser ? userReplay(previous, content, group)
+            : { wire: undefined, extraTokens: estimateChatMessagesTokens(records.get(String(id)) ?? []) }
+          return [{ id, fromUser, text: content, position, storedAt: storedAtOf(previous), memory: previous, ...replay }]
         }))).flat()
         const phoneAnswers = recent.flatMap(({ id, entityId, content }) => id !== message.id && entityId === runtime.agentId && content.source === "device" && typeof content.text === "string" ? [content.text] : [])
         const earlier = recent.length < historyReadCount ? 0 : Math.max(0, await runtime.countMemories(message.roomId, false, "messages") - recent.length)
@@ -815,17 +831,13 @@ async function respond(
         )
         const attachments = attachmentParts(rawAttachments)
         const ownerPrivateNotesAllowed = !group && (isLocalChannelSource(message.content.source) || callerRoles.includes("OWNER"))
-        const wirePersistedNotes = hostNotesOf([
+        const sharedNotes = [
           quote,
           options?.initialAcknowledgment === undefined ? undefined : deliveredCueNote(options.initialAcknowledgment),
           ...bargeInNotes,
-          ownerPrivateNotesAllowed ? persistedContextNote(message) : undefined,
-          clock.line,
-        ])
+        ]
         const currentTurnNotes = hostNotesOf([
-          quote,
-          options?.initialAcknowledgment === undefined ? undefined : deliveredCueNote(options.initialAcknowledgment),
-          ...bargeInNotes,
+          ...sharedNotes,
           ownerPrivateNotesAllowed ? (pathEActive ? compactContextNote(message) : contextNote(message)) : undefined,
           spokenNote(runtime, message),
           clock.line,
@@ -856,7 +868,7 @@ async function respond(
         }
         const latest = said(attachments.parts, currentBody, hostNotes)
         if ((pathEActive || group) && recap === undefined && message.id !== undefined) {
-          const persistedWireText = said([], currentBody, wirePersistedNotes).wireText
+          const persistedWireText = said([], currentBody, hostNotesOf([...sharedNotes, ownerPrivateNotesAllowed ? persistedContextNote(message) : undefined, clock.line])).wireText
           const storedMessage = memoryById.get(String(message.id)) ?? message
           const coalescedMessageIds = unreadGroupSources.map(({ id }) => id).filter(Boolean)
           await runtime.adapter.updateMemories([{
@@ -909,35 +921,7 @@ async function respond(
         written = replyText
         const ran = steps.map(({ action, result: step }, at): ActionResult => ({ ...step, data: { ...step.data, actionName: action, ...(untold.has(at) ? { untold: true } : {}) } }))
         const toolRecord = toolRecordOf(steps, pathEActive || group ? planned?.transcript : undefined)
-        if (options?.onTurnTelemetry !== undefined) {
-          const planStats: PlanTelemetry = planned?.currentTelemetry() ?? {
-            plannerDurationMs: 0,
-            modelCalls: 0,
-            reaskCalls: 0,
-            toolCalls: 0,
-            toolSearchCalls: 0,
-            runActionCalls: 0,
-            liveContextCalls: 0,
-            estimatedSystemTokens: Math.ceil(system.length / 4),
-            estimatedToolsTokens: 0,
-            estimatedInputTokensTotal: 0,
-            reportedPromptTokens: 0,
-            reportedCompletionTokens: 0,
-            toolCount: 0,
-            cutOff: false,
-          }
-          try {
-            options.onTurnTelemetry({
-              ...planStats,
-              durationMs: Math.max(0, Date.now() - began),
-              estimatedHistoryTokens: recap === undefined ? estimateChatMessagesTokens(history) : 0,
-              pathEActive,
-              historyCompacted: compaction.compacted,
-            })
-          } catch {
-            // Telemetry observer errors must not interrupt turn delivery.
-          }
-        }
+        if (options?.onTurnTelemetry) observeTurn(options.onTurnTelemetry, planned, began, system, recap === undefined ? history : [], pathEActive, compaction.compacted)
         const untoldActions = [...untold].map((at) => steps[at]?.action ?? "")
         const result = await withRoomDeliverySettlement(runtime, message.roomId, lease, async () => {
           const delivered = await executePlannedToolCall(runtime, {

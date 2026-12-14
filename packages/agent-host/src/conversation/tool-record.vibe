@@ -1,6 +1,6 @@
 // spec/agent/conversation/planning.md, "An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended"
 import { Schema } from "effect"
-import { truncateWellFormed, type GenerateTextParams, type ToolCall } from "@elizaos/core"
+import { asRecord, truncateWellFormed, utf8ByteLength, type GenerateTextParams, type ToolCall } from "@elizaos/core"
 import { carriesARecord, maxRecordedArguments, maxRecordedValueChars, recordedOutcome, recordedSteps, type RecordedOutcome } from "../../gen/agent__conversation__planning.ts"
 import type { PlannedStep } from "./planning.vibe"
 import { GET_LIVE_CONTEXT_NAME, TOOL_SEARCH_NAME } from "./planner-profile.vibe"
@@ -204,7 +204,7 @@ function compactSearchEntries(results: readonly unknown[]): Record<string, unkno
 }
 
 export function compactToolSearchContent(content: string, maxBytes = maxToolSearchRecordBytes): string {
-  if (content.length <= maxBytes) return content
+  if (utf8ByteLength(content) <= maxBytes) return content
   const parsed = parseJsonSafe(content)
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return content
   const record = parsed as Record<string, unknown>
@@ -217,7 +217,7 @@ export function compactToolSearchContent(content: string, maxBytes = maxToolSear
       compacted: true,
       results: compactResults,
     })
-    return compact.length < content.length ? compact : content
+    return utf8ByteLength(compact) < utf8ByteLength(content) ? compact : content
   }
   const data = typeof record.data === "object" && record.data !== null && !Array.isArray(record.data)
     ? record.data as Record<string, unknown>
@@ -249,14 +249,14 @@ export function compactToolSearchContent(content: string, maxBytes = maxToolSear
         },
       }),
     })
-    return compact.length < content.length ? compact : content
+    return utf8ByteLength(compact) < utf8ByteLength(content) ? compact : content
   }
   return content
 }
 
 const volatileExternalSourcePattern = /Source:\s*(?:Screen of the owner's phone|Browser page open on the owner's phone)/u
 const markerFreeDeviceStatusPattern = /\bdevice_status\b[\s\S]{0,200}\b(?:latitude|longitude|selectedObject)\b/u
-const volatileToolMarkerPattern = /Source:\s*(?:Screen of the owner's phone|Browser page open on the owner's phone)|\\?"(?:device_status|selectedObject|browserPage|browser_page|reviewedEmail|reviewed_email|device_screen|accuracyMeters|capturedAt)\\?"|\\?"observation\\?"[\s\S]{0,300}\\?"location\\?"|\bdevice_status\b[\s\S]{0,200}\b(?:latitude|longitude|selectedObject)\b/u
+const volatileToolMarkerPattern = /Source:\s*(?:Screen of the owner's phone|Browser page open on the owner's phone)|\\?"(?:device_status|selectedObject|screen|browserPage|browser_page|reviewedEmail|reviewed_email|device_screen|voiceUi|chatHeight|accuracyMeters|capturedAt)\\?"|\\?"observation\\?"[\s\S]{0,300}\\?"location\\?"|\bdevice_status\b[\s\S]{0,200}\b(?:latitude|longitude|selectedObject)\b/u
 const volatileToolKeySet = new Set(["selectedObject", "screen", "browserPage", "browser_page", "reviewedEmail", "reviewed_email", "voiceUi", "chatHeight"])
 
 function isDeviceLocationRecord(value: unknown, insideObservation: boolean): boolean {
@@ -269,73 +269,40 @@ function isDeviceLocationRecord(value: unknown, insideObservation: boolean): boo
     || typeof record.capturedAt === "number"
 }
 
-function summarizeLiveContextScope(scopeName: string, value: unknown): Record<string, unknown> {
-  const key = scopeName.trim().toLowerCase()
-  const summary: Record<string, unknown> = { omitted: true, reason: "ephemeral_live_context" }
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return summary
-  const record = value as Record<string, unknown>
-  if (key === "screen" || key === "device_status") {
-    const obs = typeof record.observation === "object" && record.observation !== null && !Array.isArray(record.observation)
-      ? record.observation as Record<string, unknown>
-      : undefined
-    if (typeof obs?.view === "string" && obs.view.trim() !== "") summary.view = obs.view
-    if (record.privateView === true || obs?.sensitive === true) summary.privateView = true
-    return summary
+export const unshownResult = "The owner sees none of this tool text. Your reply is the only thing you tell them, so say in it what this did or found."
+const omittedLiveContext = { compacted: true, omitted: true, reason: "ephemeral_live_context" }
+
+function emptyLiveScope([scope, value]: [string, unknown]): boolean {
+  const item = asRecord(value)
+  if (item === null) return false
+  const fields = Object.keys(item).length
+  switch (scope.trim().toLowerCase()) {
+    case "browser_page":
+    case "reviewed_email": return fields === 1 && item.available === false
+    case "voice_note": return fields === 1 && typeof item.useSelectedVoiceNoteTranscript === "boolean"
+    case "screen":
+    case "device_status": return fields === 2 && item.observation === null && item.voiceUi === null
+    default: return false
   }
-  if (key === "browser_page" || key === "reviewed_email") {
-    if (typeof record.available === "boolean") summary.available = record.available
-    return summary
-  }
-  if (typeof record.available === "boolean" && record.available === false) {
-    summary.available = false
-    if (typeof record.reason === "string") summary.reason = record.reason
-  }
-  return summary
 }
 
 export function compactLiveContextContent(content: string): string {
-  const parsed = parseJsonSafe(content)
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return JSON.stringify({ compacted: true, omitted: true, reason: "ephemeral_live_context" })
+  const record = asRecord(parseJsonSafe(content))
+  const context = asRecord(asRecord(record?.data)?.context)
+  if (record?.success !== true || context === null || !Object.entries(context).every(emptyLiveScope) || record.text !== JSON.stringify(context)) {
+    return JSON.stringify(omittedLiveContext)
   }
-  const record = parsed as Record<string, unknown>
-  const data = typeof record.data === "object" && record.data !== null && !Array.isArray(record.data)
-    ? record.data as Record<string, unknown>
-    : undefined
-  if (record.compacted === true && data?.compacted === true) return content
-  const textParsed = typeof record.text === "string" ? parseJsonSafe(record.text) : undefined
-  const textRecord = typeof textParsed === "object" && textParsed !== null && !Array.isArray(textParsed)
-    ? textParsed as Record<string, unknown>
-    : undefined
-  const contextRecord = typeof data?.context === "object" && data.context !== null && !Array.isArray(data.context)
-    ? data.context as Record<string, unknown>
-    : textRecord
-  if (typeof record.success === "boolean") {
-    const rawScopes = Array.isArray(data?.scopes)
-      ? data.scopes.filter((scope): scope is string => typeof scope === "string" && scope.trim() !== "")
-      : contextRecord !== undefined ? Object.keys(contextRecord) : []
-    const scopeSummaries = Object.fromEntries(rawScopes.map((scope) => [scope, summarizeLiveContextScope(scope, contextRecord?.[scope])]))
-    const compactBody = { omitted: true, reason: "ephemeral_live_context", scopes: scopeSummaries }
-    return JSON.stringify({
-      success: record.success,
-      ...(typeof record.error === "string" ? { error: record.error } : {}),
-      compacted: true,
-      text: JSON.stringify(compactBody),
-      data: {
-        ...(data?.readOnlyOperation === true ? { readOnlyOperation: true } : {}),
-        compacted: true,
-        scopes: rawScopes,
-      },
-    })
-  }
-  if (record.omitted === true && record.reason === "ephemeral_live_context") return content
-  const scopeKeys = Object.keys(record)
-  const scopeSummaries = Object.fromEntries(scopeKeys.map((scope) => [scope, summarizeLiveContextScope(scope, record[scope])]))
-  return JSON.stringify({ omitted: true, reason: "ephemeral_live_context", scopes: scopeSummaries })
+  return JSON.stringify({
+    success: true,
+    text: record.text,
+    ...(Array.isArray(record.effects) ? { effects: [] } : {}),
+    data: { readOnlyOperation: true, scopes: Object.keys(context), context },
+    ...(record.owner === unshownResult ? { owner: unshownResult } : {}),
+  })
 }
 
 function sanitizeVolatileValue(value: unknown, depth = 0, insideObservation = false): { readonly changed: boolean; readonly value: unknown } {
-  if (depth > 8) return { changed: false, value }
+  if (depth > 8) return { changed: true, value: omittedLiveContext }
   if (typeof value === "string") {
     if (volatileExternalSourcePattern.test(value)) {
       return { changed: true, value: "[omitted volatile external content]" }
@@ -367,11 +334,11 @@ function sanitizeVolatileValue(value: unknown, depth = 0, insideObservation = fa
       return { changed: true, value: { omitted: true, reason: "volatile_location" } }
     }
     let changed = false
-    const out: Record<string, unknown> = {}
+    const out: Record<string, unknown> = Object.create(null)
     for (const [key, entry] of Object.entries(record)) {
       if (key === "device_status") {
         changed = true
-        out[key] = summarizeLiveContextScope("device_status", entry)
+        out[key] = omittedLiveContext
         continue
       }
       if (key === "location" && isDeviceLocationRecord(entry, insideObservation)) {

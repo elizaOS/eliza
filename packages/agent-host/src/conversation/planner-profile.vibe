@@ -218,6 +218,7 @@ function queryTermsOf(query: string): { readonly primary: readonly string[]; rea
   const primarySet = new Set(primary)
   const expanded: string[] = []
   for (const token of primary) {
+    if (!Object.hasOwn(SEARCH_SYNONYMS, token)) continue
     for (const synonym of SEARCH_SYNONYMS[token] ?? []) {
       if (!primarySet.has(synonym) && !expanded.includes(synonym)) expanded.push(synonym)
     }
