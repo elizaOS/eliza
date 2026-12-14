@@ -142,7 +142,7 @@ export function appleDateToJsMs(appleDate: number | string | bigint): number {
     }
     return APPLE_EPOCH_MS + Number(appleDate) * 1000
   }
-  if (!appleDate || appleDate < 0) return 0
+  if (!appleDate || !Number.isFinite(appleDate) || appleDate < 0) return 0
   const deltaMs = appleDate > 1e12 ? appleDate / 1e6 : appleDate * 1000
   return APPLE_EPOCH_MS + deltaMs
 }

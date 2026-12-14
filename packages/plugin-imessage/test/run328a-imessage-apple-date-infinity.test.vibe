@@ -1,0 +1,11 @@
+// run328a-imessage-apple-date-infinity
+import { assert, it } from "@effect/vitest"
+import { appleDateToJsMs } from "../src/chatdb.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(appleDateToJsMs(Number.POSITIVE_INFINITY), 0)
+    assert.strictEqual(appleDateToJsMs(Number.NaN), 0)
+    assert.ok(appleDateToJsMs(1) > 0)
+  })
+})
