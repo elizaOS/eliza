@@ -1,0 +1,16 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"
+import { assert, it } from "@effect/vitest"
+import { encodeDecisionImages } from "../src/validation.vibe"
+
+it.live('a decision image written as unpadded base64url is admitted as the same bytes (spec/core/models.md, "Admission checks the complete request without changing its source bytes")', () => effect {
+  const unpadded = try encodeDecisionImages([{ mediaType: "image/png", data: "iVBORw0KGgo" }], "test", 4, 1024)
+  assert.strictEqual(unpadded[0]?.base64, "iVBORw0KGgo=")
+  assert.strictEqual(unpadded[0]?.decodedBytes, 8)
+  const urlSafe = try encodeDecisionImages([{ mediaType: "image/png", data: "-_8" }], "test", 4, 1024)
+  assert.strictEqual(urlSafe[0]?.base64, "+/8=")
+  assert.strictEqual(urlSafe[0]?.decodedBytes, 2)
+  const dataUrl = try encodeDecisionImages([{ mediaType: "image/png", data: "data:image/png;charset=utf-8;base64,iVBORw0KGgo=" }], "test", 4, 1024)
+  assert.strictEqual(dataUrl[0]?.base64, "iVBORw0KGgo=")
+  const invalid = try Effect.exit(encodeDecisionImages([{ mediaType: "image/png", data: "a" }], "test", 4, 1024))
+  assert.isTrue(Exit.isFailure(invalid))
+})
