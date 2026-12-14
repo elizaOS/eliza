@@ -1,0 +1,10 @@
+import { assert, describe, it } from "@effect/vitest"
+import { validateStdioArgs } from "../src/policy.vibe"
+
+describe("validateStdioArgs Deno subcommand", () => {
+  it("blocks a Deno eval subcommand after a config file argument", () => {
+    assert.isDefined(validateStdioArgs("deno", ["--config", "deno.json", "eval", "code"]))
+    assert.isDefined(validateStdioArgs("deno", ["--config", "deno.json", "repl"]))
+    assert.isUndefined(validateStdioArgs("deno", ["--config", "deno.json", "run", "server.ts"]))
+  })
+})
