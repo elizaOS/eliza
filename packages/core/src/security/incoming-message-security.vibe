@@ -137,6 +137,12 @@ function stripForgedSecurityStamps(message: Memory): void {
   if ("injectionRiskAdjudication" in record) {
     delete record.injectionRiskAdjudication
   }
+  if ("promptInjectionSuspected" in record) {
+    delete record.promptInjectionSuspected
+  }
+  if ("promptInjectionPatterns" in record) {
+    delete record.promptInjectionPatterns
+  }
 }
 
 export function hardenIncomingUserMessage(message: Memory): void {
