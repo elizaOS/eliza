@@ -1,0 +1,11 @@
+// spec/calendar/screen/index.md, "Rows shown are for the day the calendar is anchored to, from a source it may read"
+import { assert, it } from "@effect/vitest"
+import { occurrenceOf } from "../src/screen/rows.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const recurring = occurrenceOf("Phone" as never, { key: "a", recurring: true, begin: 123 })
+    const oneOff = occurrenceOf("Phone" as never, { key: "a@123", recurring: false, begin: 123 })
+    assert.notStrictEqual(recurring, oneOff)
+  })
+})

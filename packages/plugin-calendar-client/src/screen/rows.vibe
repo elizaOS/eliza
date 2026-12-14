@@ -138,7 +138,8 @@ export function numbersStartAt(read: KeptNumbers | undefined, now: number): Kept
 }
 
 export function occurrenceOf(source: Source, read: Pick<ShownRead, "key" | "recurring" | "begin">): string {
-  return source === "Phone" && read.recurring ? `${read.key}@${read.begin}` : read.key
+  if (source !== "Phone") return read.key
+  return read.recurring ? `r:${encodeURIComponent(read.key)}@${read.begin}` : `s:${encodeURIComponent(read.key)}`
 }
 
 export interface ListedCalendar {
