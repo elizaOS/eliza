@@ -1,0 +1,20 @@
+// spec/localInference/models.md, "Story: Run a model of my choice on my device"; spec/localInference/models.md, "A slot is assigned only to an installed model whose role serves it, one slot per change"; spec/localInference/models.md, "An unreadable assignment record is reported, never rewritten from empty"; spec/localInference/models.md, "Only an installed model whose evaluations passed is activated"; spec/localInference/models.md, "Each change to the local models has a route of its own that sends its step, and the models are read over one more"
+import { assert, it } from "@effect/vitest"
+import { endOfTurnText, endOfTurnTranscript } from "../src/routes.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(endOfTurnText("\u200b"), undefined)
+  assert.strictEqual(endOfTurnText("\u0301"), undefined)
+  assert.strictEqual(endOfTurnText("\uFFFF"), undefined)
+  assert.strictEqual(endOfTurnText("\uD800"), undefined)
+  assert.strictEqual(endOfTurnText("\uE000"), undefined)
+  assert.strictEqual(endOfTurnText("\u0378"), undefined)
+  assert.strictEqual(endOfTurnText("e\u0301"), "e\u0301")
+})
+
+it("no blank-rendering transcript is scored for end of turn", () => {
+  assert.strictEqual(endOfTurnTranscript({ transcript: "\u200b" }), undefined)
+  assert.strictEqual(endOfTurnTranscript({ transcript: "\u2800\u0301" }), undefined)
+  assert.strictEqual(endOfTurnTranscript({ transcript: " \u200bsee you tomorrow\uFFFC " }), "see you tomorrow")
+  assert.strictEqual(endOfTurnTranscript({}), undefined)
+})
