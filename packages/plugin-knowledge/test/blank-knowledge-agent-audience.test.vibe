@@ -1,0 +1,20 @@
+// spec/knowledge/index.md, "Knowledge documents are managed by one knowledge service, controlled by KNOWLEDGE, and summarized by KNOWLEDGE_CONTEXT"; spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
+import { assert, it } from "@effect/vitest"
+import { knowledgeAgentAudience, knowledgeAgentId, knowledgeAgentText } from "../src/agent.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(knowledgeAgentText("\u200b"), undefined)
+  assert.strictEqual(knowledgeAgentText("\u0301"), undefined)
+  assert.strictEqual(knowledgeAgentText("\uFFFF"), undefined)
+  assert.strictEqual(knowledgeAgentText("\uD800"), undefined)
+  assert.strictEqual(knowledgeAgentText("\uE000"), undefined)
+  assert.strictEqual(knowledgeAgentText("\u0378"), undefined)
+  assert.strictEqual(knowledgeAgentText("e\u0301"), "e\u0301")
+})
+
+it("no knowledge document is acted on by a blank-rendering document or audience id", () => {
+  assert.deepStrictEqual(knowledgeAgentAudience(["\u200b", " viewer-1 ", "viewer\u200b-2", "\u0301viewer-3"]), ["viewer-1"])
+  assert.strictEqual(knowledgeAgentId("\u2800"), undefined)
+  assert.strictEqual(knowledgeAgentId("doc\u200b-1"), undefined)
+  assert.strictEqual(knowledgeAgentId(" doc-1 "), "doc-1")
+})
