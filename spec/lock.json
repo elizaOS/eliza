@@ -82,7 +82,7 @@
     },
     "spec/agent/host/launch.md": {
       "@document": [
-        "dacebe82f8e5"
+        "1e901b358229"
       ],
       "## Story: Start the agent from one launch document": [
         "4721e8ecb1ac"
@@ -3075,7 +3075,7 @@
         "877911c490a3"
       ],
       "Story: Load only the plugins my product lists / Storage loads first, then the cloud link, the privacy service, the listed plugins in order and the product plugin last": [
-        "5fc1c0431f58",
+        "22b02f99d88c",
         "3286f3c5a56c",
         "6a66c84aa027"
       ],
@@ -13206,15 +13206,20 @@
       "## Story: Keep substitutions reversible across repeated model calls": [
         "fd833c188cb0"
       ],
+      "Story: Keep substitutions reversible across repeated model calls / A surrogate never reveals the real value it replaces": [
+        "6213dd78e30f",
+        "5124c5400ccc",
+        "f18c156c91f0"
+      ],
       "Story: Keep substitutions reversible across repeated model calls / Learning real values precedes publishing collision-free mappings": [
         "e3b0c44298fc",
-        "5651b24a28b7",
-        "7aa266c225e8"
+        "5c71bf4fb1c0",
+        "91b78bcbd489"
       ],
       "Story: Keep substitutions reversible across repeated model calls / Replacement and restoration share the exact current mapping": [
         "b41016b2e18b",
         "a018f296b7b2",
-        "01b125d28c4f"
+        "5af027127012"
       ]
     },
     "spec/core/queryDrain.md": {
@@ -18109,7 +18114,7 @@
     },
     "spec/localInference/models.md": {
       "@document": [
-        "44153e82c238"
+        "e18c16ebbb6a"
       ],
       "## Story: Run a model of my choice on my device": [
         "c71192ba96c6"
@@ -18134,8 +18139,8 @@
         "6f8ca183f6bf"
       ],
       "Story: Run a model of my choice on my device / Only an installed model whose evaluations passed is activated": [
-        "c74bc262c2e1",
-        "dd67b32d9017",
+        "cfb9808d2ee6",
+        "4d3de3b837b4",
         "6f8ca183f6bf"
       ],
       "Story: Run a model of my choice on my device / Removing a model first unloads it and clears every slot that named it": [
@@ -21441,7 +21446,7 @@
         "67f8265e1c3d"
       ],
       "Story: Start my agent with my character, policy and model / The character, policy and launch settings are admitted exactly as the agent admits them": [
-        "9ebe3a4efcfb",
+        "38aa49814461",
         "f0f26c9f8022",
         "56eb45ea5895"
       ],
