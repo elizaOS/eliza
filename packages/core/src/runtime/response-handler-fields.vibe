@@ -114,10 +114,10 @@ export effect function admitResponseHandlerField(
   registered: ReadonlyMap<string, ResponseHandlerFieldEvaluator>,
   evaluator: ResponseHandlerFieldEvaluator,
 ): boolean!InvalidFieldEvaluator {
-  if (!evaluator.name || typeof evaluator.name !== "string") {
+  if (!evaluator.name || typeof evaluator.name !== "string" || evaluator.name.trim() === "") {
     throw new InvalidFieldEvaluator({ message: "ResponseHandlerFieldEvaluator must have a non-empty name" })
   }
-  if (!evaluator.description || typeof evaluator.description !== "string") {
+  if (!evaluator.description || typeof evaluator.description !== "string" || evaluator.description.trim() === "") {
     throw new InvalidFieldEvaluator({
       message:
         `ResponseHandlerFieldEvaluator '${evaluator.name}' must have a non-empty description (used verbatim in the system prompt)`,

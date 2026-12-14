@@ -1,0 +1,11 @@
+// spec/core/responseFields.md, "Valid registration is first-wins and invalidates full-schema caches only when changed"
+import { assert, it } from "@effect/vitest"
+import { ResponseHandlerFieldRegistry } from "../src/runtime/response-handler-fields.vibe"
+
+it("a response-handler field registers only under a name that reads (spec/core/responseFields.md, 'Valid registration is first-wins and invalidates full-schema caches only when changed')", () => {
+    const registry = new ResponseHandlerFieldRegistry()
+    assert.throws(() => registry.register({ name: " ", description: "x", schema: { type: "string" } } as never))
+    assert.throws(() => registry.register({ name: "ok", description: "  ", schema: { type: "string" } } as never))
+    registry.register({ name: "ok", description: "reads", schema: { type: "string" } } as never)
+    assert.strictEqual(registry.size(), 1)
+})
