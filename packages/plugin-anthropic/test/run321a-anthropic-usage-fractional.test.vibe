@@ -1,0 +1,13 @@
+// run321a-anthropic-usage-fractional
+import { assert, it } from "@effect/vitest"
+import { normalizeAnthropicUsage } from "../src/events.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const usage = normalizeAnthropicUsage({ input_tokens: 10.5, output_tokens: 2, totalTokens: 12.5, cache_read_input_tokens: 1.5 })
+    assert.equal(usage?.promptTokens, 0)
+    assert.equal(usage?.completionTokens, 2)
+    assert.equal(usage?.totalTokens, 2)
+    assert.equal(usage?.cacheReadInputTokens, undefined)
+  })
+})
