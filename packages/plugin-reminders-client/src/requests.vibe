@@ -48,7 +48,7 @@ export function reminderWriteRequest(write: ReminderWrite, key: string): HttpCli
         ...(write.expectedRevision === undefined ? {} : { expectedRevision: write.expectedRevision }),
       })
     case "restoreItem":
-      return keyed(HttpClientRequest.post(itemPath(write.id, "restore")), key, write.item === undefined ? {} : { item: write.item })
+      return keyed(HttpClientRequest.post(itemPath(write.id, "restore")), key, write.item === undefined ? {} : { item: { ...write.item, id: write.id } })
     case "deleteItem":
       return keyed(HttpClientRequest.delete(itemPath(write.id)), key)
     case "createList":

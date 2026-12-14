@@ -1,0 +1,12 @@
+// run327a-reminders-restore-item-id
+import { assert, it } from "@effect/vitest"
+import { reminderWriteRequest } from "../src/requests.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const req = reminderWriteRequest({ kind: "restoreItem", id: "rem-1", item: { id: "rem-2" } as never }, "idem-1")
+    const body = req.body as { readonly _tag: string; readonly body: Uint8Array }
+    const parsed = JSON.parse(new TextDecoder().decode(body.body)) as { readonly item: { readonly id: string } }
+    assert.strictEqual(parsed.item.id, "rem-1")
+  })
+})
