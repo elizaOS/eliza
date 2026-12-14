@@ -1,0 +1,21 @@
+// spec/agent/host/launch.md, "Story: Start the agent from one launch document"
+import { assert, it } from "@effect/vitest"
+import { Option, Schema } from "effect"
+import { LaunchDocument } from "../src/host/launch.schema.vibe"
+
+const decode = Schema.decodeUnknownOption(LaunchDocument, { onExcessProperty: "error" })
+const launch = (smallModel: string) => ({
+  schema: 1,
+  character: { name: "Eliza", system: "Be helpful." },
+  policy: { actions: { allowed: ["reply"] }, plugins: { load: [] } },
+  model: { backend: "cloud", cloudBaseUrl: "https://cloud.example", smallModel, largeModel: "large", imageModel: "image" },
+  account: { userId: "user-1", organizationId: "org-1" },
+  embeddings: "none",
+  callerRole: "owner",
+})
+
+it("a cloud launch names its models (spec/agent/host/launch.md)", () => {
+  assert.isTrue(Option.isSome(decode(launch("small"))))
+  assert.isTrue(Option.isNone(decode(launch(""))))
+  assert.isTrue(Option.isNone(decode(launch("   "))))
+})

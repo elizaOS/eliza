@@ -9,7 +9,7 @@ const Origin = Schema.String.check(Schema.isPattern(/^https:\/\/([a-zA-Z0-9-]+\.
 const HttpsUrl = Schema.String.check(Schema.isPattern(/^https:\/\/[^\s?#@]+$/), Schema.makeFilter((url) => URL.canParse(url)))
 const EnvironmentName = Schema.String.check(Schema.isPattern(/^[A-Z][A-Z0-9_]*$/), Schema.makeFilter((name) =>
   !/^(?:ELIZA_AGENT_|ELIZA_CLOUD_|ELIZA_OWN_|LD_|NODE_)/.test(name) && !["PATH", "HOME", "TMPDIR"].includes(name)))
-const EnvironmentValue = Schema.String.check(Schema.isPattern(/^[^\u0000\r\n]*$/))
+const EnvironmentValue = Schema.String.check(Schema.isPattern(/^[^\^@\r\n]*$/))
 const Zone = Schema.String.check(Schema.makeFilter((name) => {
   try { new Intl.DateTimeFormat("en", { timeZone: name }); return true }
   catch { return false }
@@ -49,7 +49,7 @@ const Character = Schema.Struct({
 
 const Sampling = Schema.Literals(["takes-temperature", "default-temperature-only"])
 const Model = Schema.Union([
-  Schema.Struct({ backend: Schema.Literal("cloud"), cloudBaseUrl: Origin, smallModel: Schema.String, largeModel: Schema.String, imageModel: Schema.String }),
+  Schema.Struct({ backend: Schema.Literal("cloud"), cloudBaseUrl: Origin, smallModel: Nonblank, largeModel: Nonblank, imageModel: Nonblank }),
   Schema.Struct({
     backend: Schema.Literal("own-key"), ownKeyBaseUrl: HttpsUrl, ownKeySmall: Nonblank, ownKeyLarge: Nonblank,
     ownKeySampling: Schema.optionalKey(Schema.Struct({ small: Schema.optionalKey(Sampling), large: Schema.optionalKey(Sampling) })),
