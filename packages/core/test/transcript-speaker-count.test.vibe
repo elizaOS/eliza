@@ -1,0 +1,8 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { transcriptSpeakerCount } from "../src/transcripts.vibe"
+
+it("a transcript speaker is counted only under a label that reads (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () => {
+    const segment = (speakerLabel?: string) => ({ speakerLabel }) as never
+    assert.strictEqual(transcriptSpeakerCount([segment(" Alice"), segment("Alice"), segment(" "), segment(), segment("Bob")]), 2)
+})

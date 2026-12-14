@@ -197,7 +197,10 @@ export function transcriptSpeakerCount(
   segments: ReadonlyArray<TranscriptSegment>,
 ): number {
   const labels = new Set<string>()
-  for (const s of segments) if (s.speakerLabel) labels.add(s.speakerLabel)
+  for (const s of segments) {
+    const label = s.speakerLabel?.trim()
+    if (label) labels.add(label)
+  }
   return labels.size
 }
 
