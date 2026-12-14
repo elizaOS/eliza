@@ -27,6 +27,7 @@ import {
   createMsTeamsStrategies,
   delayMs,
   DisclosureAuditTracker,
+  findMeetingUrlInText,
   finishMeeting,
   float32ToWav,
   formatBoundedTranscriptWindow,
@@ -750,6 +751,13 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       ] as const) {
         try Effect.try(() => assert.strictEqual(redactMeetingUrl(raw), expected))
       }
+      try Effect.try(() => assert.deepStrictEqual(
+        [
+          findMeetingUrlInText("join https://meet.google.com/abc-defg-hij#authuser=0 please")?.meetingUrl,
+          findMeetingUrlInText("join https://www.zoomgov.com/j/84512339087?pwd=abc please")?.meetingUrl,
+        ],
+        ["https://meet.google.com/abc-defg-hij", "https://app.zoomgov.com/wc/84512339087/join?pwd=abc"],
+      ))
       const { runtime, registerService } = try makeRuntime()
       const service = new MeetingService(runtime, {
         adapters: new Map(),
