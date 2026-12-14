@@ -1,0 +1,12 @@
+// spec/files/images.md, "An image is fitted only within bounds that can hold"
+import { assert, it } from "@effect/vitest"
+import { fittedSize } from "../src/documents/images.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(fittedSize(4000, 2000, Number.NaN), fittedSize(4000, 2000))
+    assert.deepStrictEqual(fittedSize(4000, 2000, -5), fittedSize(4000, 2000))
+    assert.deepStrictEqual(fittedSize(0, 2000, 320), { width: 1, height: 1 })
+    assert.ok(fittedSize(10, 10, 5, 20).width <= 5)
+  })
+})
