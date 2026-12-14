@@ -15,3 +15,9 @@ it("no phone reminder update is proposed under a blank-rendering title", () => {
   assert.strictEqual(deviceProposalTitle(" \u200bWater plants\uFFFC ", "Untitled reminder"), "Water plants")
   assert.strictEqual(deviceProposalText("\u{16FE4}"), undefined)
 })
+
+it("private-use, unassigned and lone-surrogate text reads as unset", () => {
+  assert.strictEqual(deviceProposalText("\uE000"), undefined)
+  assert.strictEqual(deviceProposalText("\u0378"), undefined)
+  assert.strictEqual(deviceProposalText("\uD800"), undefined)
+})
