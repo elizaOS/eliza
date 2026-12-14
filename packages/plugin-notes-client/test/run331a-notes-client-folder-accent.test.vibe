@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { findNoteFolder } from "../src/organize.vibe"
+
+describe("findNoteFolder accent folding", () => {
+  it("finds a notes folder when the lookup drops its accents", () => {
+    const folders = [{ id: "cafe", name: "Café" }, { id: "strasse", name: "Straße" }]
+    assert.strictEqual(findNoteFolder(folders, "cafe")?.id, "cafe")
+    assert.strictEqual(findNoteFolder(folders, "strasse")?.id, "strasse")
+    assert.isUndefined(findNoteFolder(folders, "cafes"))
+  })
+})
