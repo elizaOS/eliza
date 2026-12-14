@@ -1,0 +1,10 @@
+// spec/cloud/index.md, "Story: Sign in to the Cloud"
+import { assert, it } from "@effect/vitest"
+import { parseContentRangeTotal } from "../src/services/google/drive.vibe"
+
+it("a Drive download range is reported only as bounds that can hold (spec/cloud/index.md)", () => {
+    assert.deepStrictEqual(parseContentRangeTotal("bytes 0-9/10", 99), { start: 0, end: 9, total: 10 })
+    assert.deepStrictEqual(parseContentRangeTotal("Bytes 0-9/10", 99), { start: 0, end: 9, total: 10 })
+    assert.deepStrictEqual(parseContentRangeTotal("bytes 500-100/1000", 10), { start: 0, end: 9, total: 10 })
+    assert.deepStrictEqual(parseContentRangeTotal("bytes 0-999/10", 10), { start: 0, end: 9, total: 10 })
+})
