@@ -1,9 +1,9 @@
 // spec/discord/index.md, "Story: Work with Discord through the owner's reviewed operations"
 import { assert, it } from "@effect/vitest"
-import { discordCommands } from "../src/commands.vibe"
+import { getRegisteredCommands } from "../src/commands.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof discordCommands, "function")
+    assert.strictEqual(typeof getRegisteredCommands, "function")
   })
 })
