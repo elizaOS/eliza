@@ -1,0 +1,26 @@
+// spec/browser/manualActivity.md, "Story: Ask about manual activity when the browser's record leaves it uncertain"
+import { assert, it } from "@effect/vitest"
+import { makeManualActivityGuide, visibleText } from "../src/manual-activity.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it("no manual-activity answer is kept under a blank-rendering question key", () => {
+  const guide = makeManualActivityGuide()
+  assert.strictEqual(guide.acceptPersonAnswer("\u200b", 2, 1), false)
+  assert.strictEqual(guide.hasPersonAnswer("\u200b"), false)
+  assert.strictEqual(guide.acceptPersonAnswer(" q1 ", 2, 1), true)
+  assert.strictEqual(guide.hasPersonAnswer("q1"), true)
+  assert.strictEqual(guide.hasHostAnswer("\uFFFC"), false)
+})
+
+it("no manual-activity evidence is read under a blank-rendering document or origin", () => {
+  const guide = makeManualActivityGuide()
+  const base = { rawActivity: undefined, origin: "https://site.example", taskOrigin: "https://site.example", epoch: 1, documentId: "doc-1" }
+  assert.strictEqual(guide.refresh({ ...base, documentId: "\u200b" }).decision, "invalid-evidence")
+  assert.strictEqual(guide.refresh({ ...base, origin: "\u0301" }).decision, "invalid-evidence")
+  assert.strictEqual(guide.refresh({ ...base, taskOrigin: "https://site\u200b.example" }).decision, "invalid-evidence")
+})
