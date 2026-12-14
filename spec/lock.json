@@ -1671,7 +1671,7 @@
         "af4e7472c483"
       ],
       "Story: Ask the agent to do something and hear what happened / An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended": [
-        "17cbb2620115",
+        "88f84dd84325",
         "7e3c56f98911",
         "bad42a29b7ca"
       ],
@@ -1972,8 +1972,13 @@
         "d784a1d9b35e"
       ],
       "Story: Offer the agent only what my device advertised / A workflow step negotiates what its device declared at registration": [
-        "d0c779d606d5",
+        "b7babc976144",
         "84a2bbde80af",
+        "a6d4d3f74075"
+      ],
+      "Story: Offer the agent only what my device advertised / Only confirmed missing controls offered now can be added while idle": [
+        "3e4f7506b71d",
+        "c4fe8ed2b2d8",
         "a6d4d3f74075"
       ],
       "Story: Offer the agent only what my device advertised / An operation runs only on a request that negotiated what it needs": [
@@ -2152,8 +2157,8 @@
         "6aa84ab0fdc3"
       ],
       "Story: Enroll my device and revoke it / The device context is served only for a live enrollment": [
-        "377076f4b181",
-        "759bfd943d36",
+        "053e8f0568de",
+        "d827bcb8be60",
         "828ce0db9bfe"
       ],
       "## Story: Approve a device request once and learn exactly what happened": [
@@ -2702,7 +2707,7 @@
         "73c130cbe0d8"
       ],
       "Story: Draft my text to the person I addressed, and read the sender only as I asked / A latest-sender read names the whole address only when the owner asked for the whole number, on a phone that names it": [
-        "8edd38a8a25f",
+        "bc1e32614108",
         "b1471f3d5647"
       ],
       "Story: Draft my text to the person I addressed, and read the sender only as I asked / A keypad, a Messages draft or a who-texted-me read runs without its card only as the owner asked": [
@@ -2713,7 +2718,7 @@
         "c7723e0ad8e8"
       ],
       "Story: Tell me about the texts on my phone / A read of the owner's recent texts covers only the window, the person and the unread texts the owner asked about": [
-        "cb49863dc1f1",
+        "7d804e8aae80",
         "e94b715d19b8",
         "fc7099ba1a32"
       ],

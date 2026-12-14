@@ -1,8 +1,10 @@
 // spec/agent/conversation/planning.md, "A question about the phone's texts or calls answered without reading them in this turn is asked to read them, and a sentence that they were not read is the last resort"
 import { phoneReadMatches, phoneTextsInScope } from "../../../gen/agent__conversation__planning.ts"
-import type { DeviceOperationType } from "@elizaos/agent"
+import { evaluateOwnerExclusiveDisclosure, OWNER_PRIVATE_DESTINATION_DISCLOSURE_BASIS, trustedDeliveryAudienceIsBoundToRuntime } from "@elizaos/core"
+import { readTurnContext, type DeviceOperationType } from "@elizaos/agent"
 import type { ReadFirst } from "../../conversation/planning.vibe"
-import type { DeviceTurn } from "./family.vibe"
+import { showsReviewCards, type DeviceTurn } from "./family.vibe"
+import { writesContactName } from "./telephony/names.vibe"
 import { availableNow, offeredForms } from "./registry.vibe"
 
 interface PhoneRecord {
@@ -17,10 +19,16 @@ const politeLead = /^(?:(?:hey|ok(?:ay)?|so|and|also|alpha|now)[\s,]+)*(?:(?:(?:
 const asking = /^(?:summari[sz]e|recap|read|check|list|show|tell\s+me|go\s+through|catch\s+me\s+up|who|what(?:['’]s)?|when|which|did|do|does|have|has|had|how\s+many|any|were|are|is|was)\b/i
 const owners = /\b(?:my|me|i|received|unread|new|missed|recent|latest|last|today|yesterday|tonight|this\s+(?:morning|week)|from)\b/i
 const otherInbox = /\b(?:slack(?:bot)?|telegram|e-?mails?|mail|gmail|inbox|discord|whatsapp|signal|dms?|channels?)\b/i
+const slackMember = /(?<![\p{L}\p{N}_.-])USLACK(?:BOT)?(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}])/iu
 const elsewhere = /\b(?:voicemails?|notes?)\b/i
 const sourceJoin = /\s+(?:and|plus|as well as|&)\s+/i
 const readCommand = /^(?:check|read|show|list|summari[sz]e|recap)\s+/i
 const phoneSource = /^(?:(?:sms|mms)(?: messages?)?|texts|text messages)$/i
+
+function namesOtherInbox(request: string): boolean {
+  const words = request.normalize("NFKC")
+  return otherInbox.test(words) || slackMember.test(words)
+}
 
 function requestedBothInboxes(request: string): boolean {
   const words = request.trim().replace(politeLead, "").replace(/[.!?]+$/, "")
@@ -32,14 +40,62 @@ function requestedBothInboxes(request: string): boolean {
   )
   const namedSource = (part: string) => {
     const name = part.replace(/\s+(?:messages?|dms?)$/i, "")
-    return otherInbox.exec(name)?.[0] === name
+    return otherInbox.exec(name)?.[0] === name || slackMember.exec(name)?.[0] === name
   }
   return sources.every((part) => phoneSource.test(part) || namedSource(part)) &&
     sources.some((part) => phoneSource.test(part)) && sources.some(namedSource)
 }
 
 export function phoneReadOutOfScope(request: string): boolean {
-  return !phoneTextsInScope(otherInbox.test(request), requestedBothInboxes(request))
+  return !phoneTextsInScope(namesOtherInbox(request), requestedBothInboxes(request))
+}
+
+const reviewWords = "(?:ask(?: me)? first|let me (?:approve|review|see)(?: it)? first|show (?:it to )?me first|show me the approval|(?:ask|wait) for my approval(?: first)?)"
+const askFirst = new RegExp(`^${reviewWords}[:;,?.! ]+|[:;,?.! ]+(?:and |but )?${reviewWords}$`, "iu")
+const latestText = /^(?:(?:texted|messaged) me (?:last|most recently|just now)|(?:last|just) (?:texted|messaged) me)$/iu
+
+function senderWords(request: string): string {
+  return request.trim().replace(/\s+/gu, " ").replace(politeLead, "").replace(/[.!?]+$/u, "").replace(/,? please$/iu, "")
+}
+
+// spec/agent/deviceActions/telephony.md, "A latest-sender read names the whole address only when the owner asked for the whole number, on a phone that names it"
+export function senderAddressRequest(request: string): "review" | "explicit" | undefined {
+  const words = senderWords(request)
+  const target = /^(?:show(?: me)?|give me|tell me|read(?: me)?|what is|what['’]s|look up) (?:the )?(?:whole|full|complete) (?:phone )?number (.+)$/iu.exec(words.replace(askFirst, ""))?.[1]
+  if (target === undefined) return undefined
+  const sender = /^(?:of|for) (?:my |the )?(?:(?:newest|latest|last|most recent) (?:incoming )?(?:sms |text |message )?sender|sender of (?:my|the) (?:latest|last|most recent|newest) (?:text|sms|message))$/iu
+  if (!sender.test(target) && !latestText.test(target.replace(/^(?:that|which) /iu, ""))) return undefined
+  return askFirst.test(words) ? "review" : "explicit"
+}
+
+export function singlePhoneHistory(request: string, operation: "messages_read_recent" | "calls_read_recent"): boolean {
+  if (namesOtherInbox(request) || elsewhere.test(request) ||
+    /\b(?:and|then|also|plus|or|too|calendar|meetings?)\b|[;&+\n]|[.!?]\s+\S/iu.test(request)) return false
+  return !records.some((record) => record.operation !== operation && (record.nouns.test(request) || record.verbs.test(request)))
+}
+
+export function latestSenderOnly(request: string): boolean {
+  if (senderAddressRequest(request) !== undefined) return true
+  const words = senderWords(request).replace(askFirst, "").replace(/^tell me /iu, "")
+    .replace(/(?:[,?.! ]+)(?:(?:just|only) )?(?:the )?last (?:4|four)(?: digits)?(?: only)?$/iu, "")
+  return /^(?:(?:look up|check|show|show me|find|get|identify) )?(?:the )?sender of (?:my|the) (?:newest|latest|last|most recent) (?:incoming )?(?:sms|text(?: message)?|message)$/iu.test(words) ||
+    (/^who /iu.test(words) && latestText.test(words.slice(4))) ||
+    /^who sent (?:me )?(?:(?:my|the) )?(?:latest|last|newest|most recent) (?:incoming )?(?:text(?: message)?|sms|message)$/iu.test(words) ||
+    /^who (?:is|was) (?:my|the) (?:latest|last|newest|most recent) (?:incoming )?(?:text(?: message)?|sms|message) from$/iu.test(words)
+}
+
+const deniedRead = /\b(?:do not|don['’]t|never)\s+(?:access|share|check|look (?:at|up)|open|list|read|fetch|summari[sz]e)\s+(?:(?:my|the|any|recent|phone|unread|last|latest|incoming|new)\s+)*(?:texts?|messages?|sms|calls?|call log|inbox)\b/iu
+const priorQuestion = /^(?:(?:what|when|why|how|who|which) )?(?:did|have|had)(?:n['’]t)? (?:i|we) (?:(?:just|already|previously|ever|last) )?(?:ask|asked|tell|told|say|said|request|requested)\b/iu
+
+export function excludesPhoneRead(request: string): boolean {
+  const words = request.trim().replace(/\s+/gu, " ").replace(politeLead, "")
+  return deniedRead.test(request) || (priorQuestion.test(words) &&
+    (/\binbox\b/iu.test(words) || records.some(({ nouns, verbs }) => nouns.test(words) || verbs.test(words))))
+}
+
+export function phoneRecordRead(type: string): boolean {
+  return type === "messages_read_recent" || type === "messages_read_selected" ||
+    type === "sms_latest_sender" || type === "calls_read_recent"
 }
 
 const sendStatus = /(?:^(?:(?:hey|ok(?:ay)?|so|and|also|alpha|now)[\s,]+)*(?:did|was|were|has|have|is|are)\b|\b(?:whether|if)\b).*\b(?:sent|send|deliver(?:ed|y)?|went\s+through|go(?:ne)?\s+through)\b/i
@@ -51,7 +107,7 @@ const records: readonly PhoneRecord[] = [
 ]
 
 function asksAbout(request: string, { verbs, nouns, unless }: PhoneRecord): boolean {
-  return asking.test(request.replace(politeLead, "")) && !otherInbox.test(request) && !elsewhere.test(request) && unless?.test(request) !== true && !sendStatus.test(request) && !toTheAgent.test(request) && (verbs.test(request) || (nouns.test(request) && owners.test(request)))
+  return asking.test(request.replace(politeLead, "")) && !namesOtherInbox(request) && !elsewhere.test(request) && unless?.test(request) !== true && !sendStatus.test(request) && !toTheAgent.test(request) && (verbs.test(request) || (nouns.test(request) && owners.test(request)))
 }
 
 function operationType(params: Record<string, unknown>): string {
@@ -59,9 +115,47 @@ function operationType(params: Record<string, unknown>): string {
   return typeof operation === "object" && operation !== null && "type" in operation && typeof operation.type === "string" ? operation.type : ""
 }
 
+export function requestedContactFilter(turn: DeviceTurn): string | undefined {
+  const { source, channelType, inReplyTo, attachments, task, metadata } = turn.message.content
+  if (source !== "device" || (channelType !== undefined && channelType !== "DM" && channelType !== "VOICE_DM") ||
+    inReplyTo !== undefined || task !== undefined || (attachments?.length ?? 0) > 0 || !showsReviewCards(turn) ||
+    (typeof metadata === "object" && metadata !== null && ("pendingReviews" in metadata || "quote" in metadata))) return undefined
+  const { observation, screen, reviewedEmail, browserPage, useSelectedVoiceNoteTranscript } = readTurnContext(turn.message)
+  if (observation?.view !== "contacts" || observation.sensitive || observation.selectedObject || !screen || screen.truncated ||
+    (screen.layer !== undefined && screen.layer !== "contacts-list") || reviewedEmail || browserPage || useSelectedVoiceNoteTranscript) return undefined
+  const owner = evaluateOwnerExclusiveDisclosure(turn.message)
+  if (!owner.allowed || owner.basis !== OWNER_PRIVATE_DESTINATION_DISCLOSURE_BASIS || !trustedDeliveryAudienceIsBoundToRuntime(turn.message, turn.runtime)) return undefined
+  const request = senderWords(turn.ownerText)
+  const query = /^find (\p{L}[\p{L}\p{M}’'-]*(?: \p{L}[\p{L}\p{M}’'-]*){0,3}) in (?:my )?contacts$/iu.exec(request)?.[1]
+  if (!query || /\b(?:and|or|then|also|phone|number|address|email|e-mail|company|birthday|everyone|all)\b/iu.test(query) || !writesContactName(request, query) ||
+    !turn.admit({ type: "contact_show", query })) return undefined
+  return query
+}
+
 export function readsFirst(turn: DeviceTurn, tool: string): readonly ReadFirst[] {
   const request = turn.ownerText.trim()
+  if (excludesPhoneRead(request)) return []
   const offered = offeredForms(turn.runtime, turn).filter((form) => availableNow(form, turn)).flatMap(({ types }) => types)
+  if (offered.includes("contact_show") && requestedContactFilter(turn) !== undefined) return [{
+    insteadOfView: "CONTACT_FILTER_REQUIRED",
+    requiresSuccess: true,
+    unverifiedClaim: () => true,
+    reads: (params) => operationType(params) === "contact_show",
+    note: "The owner asked to filter Contacts. Seeing a name on screen does not apply a filter. Propose contact_show with only the name from the request. If deferred, use run_action with action=contact_show and args.query. Wait for review and do not claim the filter was applied.",
+    notRead: "I couldn't prepare that Contacts filter for review.",
+  }]
+  if (latestSenderOnly(request)) {
+    const available = offered.includes("sms_latest_sender")
+    return [{
+      note: available
+        ? senderAddressRequest(request) === undefined
+          ? "The owner asked only who sent the latest text. Request sms_latest_sender with last-four disclosure. Never read messages or infer the sender from history."
+          : "Request sms_latest_sender with address disclosure for the full number the owner requested. Do not request history."
+        : "The phone does not offer a latest-sender read. Explain that limitation without looking up message history.",
+      notRead: "I couldn't check the latest sender.",
+      reads: (params) => phoneRecordRead(operationType(params)) && operationType(params) !== "calls_read_recent",
+    }]
+  }
   return records.filter((record) => offered.includes(record.operation) && asksAbout(request, record)).map(({ operation, what }) => ({
     note: `Note from the agent host, not the person: the person's latest message asks about the ${what} on their phone, and no read of them ran in this turn, so none of your last response was sent. An earlier answer or result may cover other ${what} or no longer hold: never answer this from it. Call ${tool} with ${operation} now, set for what this message asks, and reply only that you are checking.`,
     notRead: `I haven't read your ${what} for this yet. Ask me again and I'll check them.`,
