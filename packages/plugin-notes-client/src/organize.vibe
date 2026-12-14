@@ -109,7 +109,10 @@ export function notesOrganizeChangesSavedNotes(type: NotesOrganizeType): boolean
 export function notesFolderName(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined
   const name = visibleText(value.replace(/\s+/gu, " "))
-  return name !== undefined && folderNameAdmitted(name.length, name.includes("\0")) ? name : undefined
+  // Folder names are compared for uniqueness, so a name carrying
+  // blank-rendering characters anywhere ("Sh\u200bop" beside "Shop") is
+  // refused like a blank one instead of admitted as a lookalike.
+  return name !== undefined && visibleId(name) === name && folderNameAdmitted(name.length, name.includes("\0")) ? name : undefined
 }
 
 const folderKey = (name: string) => name.normalize("NFKC").toLowerCase()
