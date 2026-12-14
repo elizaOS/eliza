@@ -1,0 +1,17 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import { extractErrorBodyMessage } from "../src/errors.vibe"
+
+it("a provider error body carrying its message in detail is read as that message (spec/openai/index.md)", () => {
+  assert.strictEqual(extractErrorBodyMessage('{"detail":"Rate limit exceeded"}'), "Rate limit exceeded")
+  assert.strictEqual(
+    extractErrorBodyMessage('{"detail":[{"msg":"field required"},{"msg":"bad model"}]}'),
+    "field required; bad model",
+  )
+  assert.strictEqual(extractErrorBodyMessage('{"error":{"detail":"quota exhausted"}}'), "quota exhausted")
+  assert.strictEqual(extractErrorBodyMessage('{"message":"plain"}'), "plain")
+  assert.strictEqual(extractErrorBodyMessage('{"error":{"message":"inner"}}'), "inner")
+  assert.strictEqual(extractErrorBodyMessage("gateway timeout"), "gateway timeout")
+  assert.isUndefined(extractErrorBodyMessage(""))
+  assert.isUndefined(extractErrorBodyMessage(undefined))
+})
