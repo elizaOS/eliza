@@ -60,7 +60,7 @@ export function filterByContextGate<T extends ContextGateCandidate>(
     const gate: ContextGate = explicit
       ? {
         ...explicit,
-        contexts: explicit.contexts ?? item.contexts,
+        contexts: explicit.contexts?.length ? explicit.contexts : item.contexts,
         roleGate: explicit.roleGate ?? item.roleGate,
       }
       : { contexts: item.contexts, roleGate: item.roleGate }

@@ -1,0 +1,9 @@
+// spec/core/authorization.md, "Role gates combine exclusions, minimum rank and all required memberships"
+import { assert, it } from "@effect/vitest"
+import { filterByContextGate } from "../src/runtime/context-gates.vibe"
+
+it("an empty explicit context list does not open the gate (spec/core/authorization.md)", () => {
+  const items = [{ contexts: ["finance"], contextGate: { contexts: [] } }] as never[]
+  assert.strictEqual(filterByContextGate(items, ["crypto"] as never).length, 0)
+  assert.strictEqual(filterByContextGate(items, ["finance"] as never).length, 1)
+})
