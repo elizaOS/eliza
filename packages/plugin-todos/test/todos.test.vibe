@@ -203,5 +203,8 @@ it.effect(`Keep symbols significant in to-do text matching (spec/assistant/todos
     assert.strictEqual(normalizeTodoText("buy milk."), normalizeTodoText("Buy milk"))
     assert.strictEqual(normalizeTodoText("#1 task"), normalizeTodoText("1 task"))
     assert.strictEqual(normalizeTodoText("Upgrade to C#11"), normalizeTodoText("Upgrade to C 11"))
+    assert.strictEqual(normalizeTodoText("Buy café beans"), normalizeTodoText("buy cafe beans"))
+    assert.strictEqual(normalizeTodoText("Résumé review"), normalizeTodoText("resume review"))
+    assert.strictEqual(normalizeTodoText("Zürich trip"), normalizeTodoText("zurich trip"))
   })
 })
