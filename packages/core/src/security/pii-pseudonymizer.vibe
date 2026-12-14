@@ -755,7 +755,11 @@ module edge {
         [...(options.disabledKinds ?? [])].map((v) => v.trim()).filter(Boolean),
       )
       this.recognizer = options.recognizer
-      this.minValueLength = options.minValueLength ?? 2
+      const minValueLength = options.minValueLength
+      this.minValueLength = minValueLength !== undefined
+        && Number.isFinite(minValueLength)
+        ? Math.max(1, Math.ceil(minValueLength))
+        : 2
     }
 
     /** @throws {never} */

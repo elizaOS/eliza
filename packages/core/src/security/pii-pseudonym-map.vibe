@@ -281,7 +281,11 @@ module edge {
     constructor(options: CorpusPseudonymMapOptions = {}) {
       this.salt = options.salt ?? BufferUtils.toHex(BufferUtils.randomBytes(16))
       this.blocklistLower = pseudonymBlocklist(options)
-      this.minAliasLength = options.minAliasLength ?? 2
+      const minAliasLength = options.minAliasLength
+      this.minAliasLength = minAliasLength !== undefined
+        && Number.isFinite(minAliasLength)
+        ? Math.max(1, Math.ceil(minAliasLength))
+        : 2
       this.now = options.now ?? Date.now
     }
 

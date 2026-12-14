@@ -1,0 +1,39 @@
+// spec/core/corpusPseudonyms.md, "Story: Preserve one pseudonym per verified cluster across corpus writes"; spec/core/pseudonymSession.md, "Story: Keep substitutions reversible across repeated model calls"
+import { assert, it } from "@effect/vitest"
+import { CorpusPseudonymMap } from "../src/security/pii-pseudonym-map.vibe"
+import { PseudonymSession } from "../src/security/pii-pseudonymizer.vibe"
+
+it('Pseudonym minimum lengths that arrive non-finite fall back to the default of 2 instead of admitting one-character values or refusing every value (spec/core/corpusPseudonyms.md, "Story: Preserve one pseudonym per verified cluster across corpus writes")', () => {
+  const aliasesFor = (minAliasLength: number | undefined) =>
+    new CorpusPseudonymMap({ salt: "test-salt", minAliasLength })
+      .assign({
+        clusterId: "entity:42",
+        kind: "person",
+        aliases: ["A", "Ada"],
+        rulesetVersion: "v1",
+      }).aliases
+  assert.deepStrictEqual(
+    [undefined, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]
+      .map(aliasesFor),
+    [["Ada"], ["Ada"], ["Ada"], ["Ada"]],
+  )
+  // Finite minimums keep their meaning.
+  assert.deepStrictEqual(aliasesFor(1), ["A", "Ada"])
+  assert.deepStrictEqual(aliasesFor(4), [])
+
+  const valuesFor = (minValueLength: number | undefined) => {
+    const session = new PseudonymSession({ salt: "test-salt", minValueLength })
+    session.learnSpans("A Ada", [
+      { kind: "person", value: "A", start: 0, end: 1 },
+      { kind: "person", value: "Ada", start: 2, end: 5 },
+    ])
+    return session.entries.map((entry) => entry.value).sort()
+  }
+  assert.deepStrictEqual(
+    [undefined, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]
+      .map(valuesFor),
+    [["Ada"], ["Ada"], ["Ada"], ["Ada"]],
+  )
+  assert.deepStrictEqual(valuesFor(1), ["A", "Ada"])
+  assert.deepStrictEqual(valuesFor(4), [])
+})
