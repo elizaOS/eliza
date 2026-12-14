@@ -64,7 +64,13 @@ type Assignment =
 
 export function gmailAddress(raw: string | undefined): string | undefined {
   const email = raw?.trim().toLowerCase()
-  return email !== undefined && email.length <= 254 && /^[^\s@]+@gmail\.com$/.test(email) ? email : undefined
+  if (email === undefined || email.length > 254) return undefined
+  const match = /^([^\s@]+)@(gmail\.com|googlemail\.com)$/.exec(email)
+  if (match === null) return undefined
+  const local = (match[1] ?? "").split("+")[0] ?? ""
+  if (!local || local.startsWith(".") || local.endsWith(".") || local.includes("..")) return undefined
+  const canonical = local.replace(/\./g, "")
+  return canonical ? `${canonical}@gmail.com` : undefined
 }
 
 effect function recipientDigest(email: string) {
