@@ -1,0 +1,33 @@
+// spec/localInference/speechRoute.md, "Story: Hear a reply on the admitted speech route"
+import { assert, it } from "@effect/vitest"
+import { decodeWav } from "../src/wav.vibe"
+
+const wav = (encoding: number, channels: number, bits: number, data: Uint8Array, extensible = false) => {
+  const fmtSize = extensible ? 40 : 16
+  const bytes = new Uint8Array(20 + fmtSize + 8 + data.length)
+  const view = new DataView(bytes.buffer)
+  const text = (at: number, value: string) => { for (let i = 0; i < value.length; i++) bytes[at + i] = value.charCodeAt(i) }
+  text(0, "RIFF"); view.setUint32(4, bytes.length - 8, true); text(8, "WAVE"); text(12, "fmt ")
+  view.setUint32(16, fmtSize, true); view.setUint16(20, extensible ? 0xfffe : encoding, true)
+  view.setUint16(22, channels, true); view.setUint32(24, 16000, true)
+  view.setUint32(28, 16000 * channels * (bits / 8), true); view.setUint16(32, channels * (bits / 8), true); view.setUint16(34, bits, true)
+  if (extensible) {
+    view.setUint16(36, 22, true); view.setUint16(38, bits, true); view.setUint32(40, 0, true)
+    view.setUint16(44, encoding, true)
+    bytes.set([0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71], 46)
+  }
+  text(20 + fmtSize, "data"); view.setUint32(24 + fmtSize, data.length, true); bytes.set(data, 28 + fmtSize)
+  return bytes
+}
+const pcm16 = (...values: number[]) => { const b = new Uint8Array(values.length * 2); const v = new DataView(b.buffer); values.forEach((value, i) => v.setInt16(i * 2, value, true)); return b }
+const float32 = (...values: number[]) => { const b = new Uint8Array(values.length * 4); const v = new DataView(b.buffer); values.forEach((value, i) => v.setFloat32(i * 4, value, true)); return b }
+
+it("decodes float, stereo, 24-bit and extensible WAV audio for transcription (spec/localInference/speechRoute.md)", () => {
+  assert.deepStrictEqual([...(decodeWav(wav(3, 2, 32, float32(0.5, -0.5, 1, 1)))?.samples ?? [])], [0, 1])
+  assert.deepStrictEqual([...(decodeWav(wav(1, 1, 16, pcm16(16384, -16384)))?.samples ?? [])], [0.5, -0.5])
+  assert.deepStrictEqual([...(decodeWav(wav(1, 1, 24, new Uint8Array([0, 0, 0x40, 0, 0, 0xc0])))?.samples ?? [])], [0.5, -0.5])
+  assert.deepStrictEqual([...(decodeWav(wav(1, 2, 16, pcm16(16384, 16384), true))?.samples ?? [])], [0.5])
+  assert.deepStrictEqual([...(decodeWav(wav(1, 1, 8, new Uint8Array([192, 64])))?.samples ?? [])], [0.5, -0.5])
+  assert.strictEqual(decodeWav(wav(6, 1, 8, new Uint8Array([0, 0]))), undefined)
+  assert.strictEqual(decodeWav(wav(1, 0, 16, pcm16(0))), undefined)
+})
