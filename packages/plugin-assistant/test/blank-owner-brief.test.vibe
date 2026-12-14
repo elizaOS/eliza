@@ -1,0 +1,20 @@
+// spec/assistant/ownerBrief.md, "Story: See a private brief assembled from my connected data"
+import { assert, it } from "@effect/vitest"
+import { ownerBrief, rankOwnerEntries, visibleText } from "../src/owner-brief.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it.effect("no brief or ranking is made for a blank-rendering owner or criteria", effect () => {
+  const brief = try Effect.flip(ownerBrief({ briefOwner: "\uFFFC", startsAt: 0, endsAt: 1 } as never))
+  assert.strictEqual(brief.reason, "invalid owner or brief interval")
+  const ranked = try Effect.flip(rankOwnerEntries("\u200b", [], "urgent", 5))
+  assert.strictEqual(ranked.reason, "invalid owner or rank limit")
+  const criteria = try Effect.flip(rankOwnerEntries("owner", [], "\u2800", 5))
+  assert.strictEqual(criteria.reason, "invalid owner or rank limit")
+  const none = try rankOwnerEntries(" owner ", [], " urgent ", 5)
+  assert.deepStrictEqual(none, [])
+})

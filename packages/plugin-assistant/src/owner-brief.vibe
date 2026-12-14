@@ -1,4 +1,31 @@
 // spec/assistant/ownerBrief.md, "Story: See a private brief assembled from my connected data"
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls) name nothing here: a value made
+// only of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; a visible value is returned
+// unmutated apart from trimming the ends. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? trimmed : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. Only a clean, visible id is returned,
+// trimmed of surrounding whitespace.
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = visibleText(value)
+  if (trimmed === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 import { eligibleBriefItems, safeRanks, type BriefItem, type BriefRequest, type RankCandidate } from "../gen/assistant__ownerBrief.effect.vibe"
 
 export error BriefUnavailable { reason: string }
@@ -23,20 +50,23 @@ export service PriorityModel {
 }
 
 export effect function ownerBrief(request: BriefRequest) {
-  if (request.briefOwner === "" || !Number.isSafeInteger(request.startsAt) || !Number.isSafeInteger(request.endsAt) || request.startsAt >= request.endsAt) {
+  if (visibleId(request.briefOwner) === undefined || !Number.isSafeInteger(request.startsAt) || !Number.isSafeInteger(request.endsAt) || request.startsAt >= request.endsAt) {
     throw new BriefUnavailable({ reason: "invalid owner or brief interval" })
   }
+  const cleanRequest = { ...request, briefOwner: visibleId(request.briefOwner)! }
   const source = try BriefSources
-  const entries = try source.read(request)
-  const included = new Set(eligibleBriefItems(entries.map((entry) => entry.item), request))
+  const entries = try source.read(cleanRequest)
+  const included = new Set(eligibleBriefItems(entries.map((entry) => entry.item), cleanRequest))
   return entries.filter(({ item }) => included.has(item))
 }
 
 const proposedRanks = Schema.decodeUnknownEffect(Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(100)))
 
-export effect function rankOwnerEntries(ownerId: string, entries: readonly RankEntry[], criteria: string, limit: number) {
-  if (ownerId === "" || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new BriefUnavailable({ reason: "invalid owner or rank limit" })
-  const owned = entries.filter((entry) => entry.rankOwner === ownerId)
+export effect function rankOwnerEntries(rawOwnerId: string, entries: readonly RankEntry[], rawCriteria: string, limit: number) {
+  const ownerId = visibleId(rawOwnerId)
+  const criteria = visibleText(rawCriteria)
+  if (ownerId === undefined || criteria === undefined || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new BriefUnavailable({ reason: "invalid owner or rank limit" })
+  const owned = entries.filter((entry) => visibleId(entry.rankOwner) === ownerId)
   if (owned.length === 0) return []
   const model = try PriorityModel
   const raw = try model.rank(owned, criteria)
@@ -44,7 +74,7 @@ export effect function rankOwnerEntries(ownerId: string, entries: readonly RankE
     throw new BriefUnavailable({ reason: "ranker did not return item identifiers" })
   }
   const byId = new Map(owned.map((entry) => [entry.rankId, entry]))
-  return safeRanks(owned, ownerId, [...proposals]).slice(0, limit).flatMap((id) => {
+  return safeRanks(owned, ownerId, [...proposals].flatMap((id) => { const clean = visibleId(id); return clean === undefined ? [] : [clean] })).slice(0, limit).flatMap((id) => {
     const entry = byId.get(id)
     return entry === undefined ? [] : [entry]
   })
