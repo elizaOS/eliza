@@ -1,0 +1,12 @@
+// spec/nativeMobileSignals/index.md, "Story: Observe only the mobile signals I have authorized"
+import { assert, it } from "@effect/vitest"
+import { mobileHealthDataPresent } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const empty = { permissions: { sleep: false, biometrics: false }, sleep: { available: false, isSleeping: false, asleepAt: null, awakeAt: null, durationMinutes: null, stage: null }, biometrics: { sampleAt: null, heartRateBpm: null, restingHeartRateBpm: null, heartRateVariabilityMs: null, respiratoryRate: null, bloodOxygenPercent: null } }
+    assert.isFalse(mobileHealthDataPresent(empty))
+    assert.isTrue(mobileHealthDataPresent({ ...empty, sleep: { ...empty.sleep, durationMinutes: 420, stage: "deep", isSleeping: true } }))
+    assert.isTrue(mobileHealthDataPresent({ ...empty, biometrics: { ...empty.biometrics, sampleAt: 3900 } }))
+  })
+})

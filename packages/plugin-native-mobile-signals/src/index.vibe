@@ -111,9 +111,11 @@ export function classifyMobileSignal(signal: MobileSignalsSignal): MobileSignal 
   return "DeviceWake"
 }
 
-function healthDataPresent(health: Pick<MobileSignalsHealthSnapshot, "permissions" | "sleep" | "biometrics">): boolean {
+export function mobileHealthDataPresent(health: Pick<MobileSignalsHealthSnapshot, "permissions" | "sleep" | "biometrics">): boolean {
   return health.permissions.sleep || health.permissions.biometrics ||
-    health.sleep.available || health.sleep.asleepAt !== null || health.sleep.awakeAt !== null ||
+    health.sleep.available || health.sleep.isSleeping || health.sleep.asleepAt !== null || health.sleep.awakeAt !== null ||
+    health.sleep.durationMinutes !== null || health.sleep.stage !== null ||
+    health.biometrics.sampleAt !== null ||
     health.biometrics.heartRateBpm !== null || health.biometrics.restingHeartRateBpm !== null ||
     health.biometrics.heartRateVariabilityMs !== null || health.biometrics.respiratoryRate !== null ||
     health.biometrics.bloodOxygenPercent !== null
@@ -128,7 +130,7 @@ function screenTimeDataPresent(signal: MobileSignalsSignal): boolean {
 
 function mayPublishSignal(monitor: MobileMonitor, generation: number, grants: SignalGrants, signal: MobileSignalsSignal): boolean {
   return mayObserveSignal(monitor, generation, grants, classifyMobileSignal(signal)) &&
-    (signal.source !== "mobile_health" || !healthDataPresent(signal) || mayObserveSignal(monitor, generation, grants, "HealthSignal")) &&
+    (signal.source !== "mobile_health" || !mobileHealthDataPresent(signal) || mayObserveSignal(monitor, generation, grants, "HealthSignal")) &&
     (!screenTimeDataPresent(signal) || mayObserveSignal(monitor, generation, grants, "ScreenTimeSignal"))
 }
 
@@ -220,7 +222,7 @@ export effect function readMobileSignalSnapshot(
     if (reply.healthSnapshot === undefined || reply.healthSnapshot === null) {
       throw new MobileObservationRefused()
     }
-    if (healthDataPresent(reply.healthSnapshot) && !mayObserveSignal(after, before.generation, grants(), "HealthSignal")) {
+    if (mobileHealthDataPresent(reply.healthSnapshot) && !mayObserveSignal(after, before.generation, grants(), "HealthSignal")) {
       throw new MobileObservationRefused()
     }
     return reply.healthSnapshot
