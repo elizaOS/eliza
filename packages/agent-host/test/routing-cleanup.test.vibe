@@ -350,6 +350,13 @@ it.effect(`compacts multi-KB tool_search schema dumps in persisted toolRecord wh
     assert.isTrue(toolRecordHolds(record, "secret-token-xyz"))
     assert.isDefined(scrubbed)
     assert.isFalse(toolRecordHolds(scrubbed, "secret-token-xyz"))
+    const manyResults = JSON.stringify({ count: 80, results: Array.from({ length: 80 }, (_, index) => ({ kind: "action", name: `TOOL_${index}_${"x".repeat(40)}`, description: "y".repeat(80) })) })
+    const fitted = compactToolSearchContent(manyResults)
+    assert.isAtMost(new TextEncoder().encode(fitted).byteLength, maxToolSearchRecordBytes)
+    const fittedParsed = JSON.parse(fitted) as { readonly count: number; readonly results: readonly { readonly name: string }[] }
+    assert.strictEqual(fittedParsed.count, 80)
+    assert.isBelow(fittedParsed.results.length, 80)
+    assert.isTrue(fittedParsed.results[0]?.name.startsWith("TOOL_0_"))
   })
 })
 
