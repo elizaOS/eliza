@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { dueDateOf } from "../src/manage.vibe"
+
+describe("dueDateOf relative spellings", () => {
+  it("reads a relative due day past its spacing and closing punctuation", () => {
+    const now = Date.UTC(2026, 0, 15, 12)
+    assert.strictEqual(dueDateOf({ dueDate: "tomorrow." }, now, "UTC"), "2026-01-16")
+    assert.strictEqual(dueDateOf({ dueDate: "next  week" }, now, "UTC"), "2026-01-22")
+    assert.strictEqual(dueDateOf({ dueDate: "today!" }, now, "UTC"), "2026-01-15")
+    assert.strictEqual(dueDateOf({ dueDate: "someday" }, now, "UTC"), "invalid")
+  })
+})
