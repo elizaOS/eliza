@@ -1070,6 +1070,8 @@ function classifyGit(args: readonly string[]): string | undefined {
   if (sub === "stash" && (rest[0] === "drop" || rest[0] === "clear")) return "git stash drop/clear deletes stashed work"
   if (sub === "worktree" && rest[0] === "remove" && (rest.includes("-f") || hasLongFlag("--force"))) return "git worktree remove --force deletes uncommitted work"
   if (sub === "update-ref" && rest.includes("-d")) return "git update-ref -d deletes a ref"
+  if (sub === "reflog" && rest[0] === "expire" && /(?:^|\s)--expire(?:-unreachable)?(?:=|\s+)now(?:\s|$)/.test(rest.join(" "))) return "git reflog expire --expire=now destroys recovery history"
+  if (sub === "gc" && /(?:^|\s)--prune(?:=|\s+)(?:now|all)(?:\s|$)/.test(rest.join(" "))) return "git gc --prune=now deletes unreachable objects"
   if (sub === "filter-branch" || sub === "filter-repo") return "git history rewrite"
   return undefined
 }

@@ -1,0 +1,14 @@
+// spec/codingTools/shellSession.md, "Erasing git recovery history is destructive"
+import { assert, it } from "@effect/vitest"
+import { classifyDestructiveCommand } from "../src/lib/security.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.isTrue(classifyDestructiveCommand("git reflog expire --expire=now --all").destructive)
+    assert.isTrue(classifyDestructiveCommand("git reflog expire --expire-unreachable now --all").destructive)
+    assert.isTrue(classifyDestructiveCommand("git gc --prune=now").destructive)
+    assert.isTrue(classifyDestructiveCommand("git gc --prune all").destructive)
+    assert.isFalse(classifyDestructiveCommand("git reflog show").destructive)
+    assert.isFalse(classifyDestructiveCommand("git gc --auto").destructive)
+  })
+})
