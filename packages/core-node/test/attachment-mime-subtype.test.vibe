@@ -1,0 +1,11 @@
+// spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"
+import { assert, it } from "@effect/vitest"
+import { contentTypeForMime } from "../src/media/attachments.vibe"
+
+it("an attachment is classified only on a well-formed mime subtype (spec/core/media.md)", () => {
+  assert.strictEqual(contentTypeForMime("image/"), "document")
+  assert.strictEqual(contentTypeForMime("image/png/evil"), "document")
+  assert.strictEqual(contentTypeForMime("video/"), "document")
+  assert.strictEqual(contentTypeForMime("image/png; charset=binary"), "image")
+  assert.strictEqual(contentTypeForMime("audio/mpeg"), "audio")
+})
