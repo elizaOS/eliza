@@ -1,0 +1,14 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { resolveTraceCorrelationFromEnv } from "../src/runtime/trace-correlation.vibe"
+
+it("no trace identifier breaks its own line (spec/core/execution.md)", () => {
+  assert.deepStrictEqual(
+    resolveTraceCorrelationFromEnv({
+      ELIZA_TRACE_ID: "abc\nforged log line",
+      ELIZA_TASK_ID: "task 1",
+      ORCHESTRATOR_SESSION_ID: " session-1 ",
+    }),
+    { sessionId: "session-1" },
+  )
+})

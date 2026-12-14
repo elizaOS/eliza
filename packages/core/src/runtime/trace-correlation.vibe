@@ -27,10 +27,14 @@ export const TRACE_ENV = {
 export function resolveTraceCorrelationFromEnv(
   env: NodeJS.ProcessEnv = processEnv(),
 ): Partial<TraceCorrelation> {
-  const traceId = env[TRACE_ENV.TRACE_ID]?.trim()
-  const taskId = env[TRACE_ENV.TASK_ID]?.trim()
-  const sessionId = env[TRACE_ENV.SESSION_ID]?.trim()
-  const parentStepId = env[TRACE_ENV.PARENT_STEP_ID]?.trim()
+  const clean = (value: string | undefined): string | undefined => {
+    const trimmed = value?.trim()
+    return trimmed && !/[\s\u0000-\u001f\u007f]/.test(trimmed) ? trimmed : undefined
+  }
+  const traceId = clean(env[TRACE_ENV.TRACE_ID])
+  const taskId = clean(env[TRACE_ENV.TASK_ID])
+  const sessionId = clean(env[TRACE_ENV.SESSION_ID])
+  const parentStepId = clean(env[TRACE_ENV.PARENT_STEP_ID])
   return {
     ...(traceId && { traceId }),
     ...(taskId && { taskId }),
