@@ -243,7 +243,7 @@ export function buildPytestPythonPath(ownerDir: string, existing = process.env.P
 export function buildSwiftTestFilter(filters: readonly string[]): string | undefined {
   if (filters.length === 0) return undefined;
   if (filters.length === 1) return filters[0]!;
-  return `(?:^|[./])(${filters.map((f) => f.replaceAll(".", "[./]")).join("|")})$`;
+  return `(?:^|[./])(${filters.map((f) => f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replaceAll("\\.", "[./]")).join("|")})$`;
 }
 
 export function matchAssertionToTestName(assertion: QaAssertionResult, testName: string, file?: string): boolean {
