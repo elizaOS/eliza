@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { searchHistory } from "../src/runtime/history-window.vibe"
+
+it("A query with repeated spacing matches the message it names", () => {
+  const candidates = [{ id: "1", fromUser: true, text: "the deploy checklist is ready" }]
+  const found = searchHistory(candidates, "deploy  checklist", () => false)
+  assert.deepStrictEqual(found.matches.map(({ id }) => id), ["1"])
+  assert.strictEqual(found.byWords, false)
+})
