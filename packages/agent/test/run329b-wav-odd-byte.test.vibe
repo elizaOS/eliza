@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { encodeMonoPcm16BytesWav } from "../src/voice/capture.vibe"
+
+it.effect("no wav is written from half a pcm sample", () => effect {
+  const odd = try Effect.exit(encodeMonoPcm16BytesWav([new Uint8Array([1, 2, 3])], 16_000))
+  const even = try encodeMonoPcm16BytesWav([new Uint8Array([1, 2, 3, 4])], 16_000)
+  try Effect.try(() => {
+    assert.strictEqual(Exit.isFailure(odd), true)
+    assert.strictEqual(even.length, 48)
+  })
+})
