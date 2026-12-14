@@ -47,6 +47,21 @@ interface TitledRow {
 }
 
 const TAB_ID = /^[A-Za-z0-9_-]{1,80}$/
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 const CONTROLS = /[^\x20-\x7e\x80-\uffff]/g
 const nativeTabMembership = Schema.decodeUnknownOption(Schema.Struct({
   members: Schema.mutable(Schema.Array(Schema.Int)), chosen: Schema.Int, issued: Schema.Int,
@@ -68,7 +83,7 @@ function list(value: unknown): readonly unknown[] {
 }
 
 function savedTitle(value: unknown): string {
-  return text(value).replace(CONTROLS, " ").slice(0, DEFAULT_BROWSING_LIMITS.title).trim()
+  return visibleText(text(value).replace(CONTROLS, " ").slice(0, DEFAULT_BROWSING_LIMITS.title)) ?? ""
 }
 
 function titledRow(id: string, url: string, title: unknown, privateTab: boolean): TitledRow {
