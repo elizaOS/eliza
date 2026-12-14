@@ -89,7 +89,7 @@ export function formatGoogleScopes(scopes: readonly GoogleScope[]): string {
 
 export function parseGoogleScopes(scopeText: string): GoogleScope[] {
   const result = new Set<GoogleScope>()
-  for (const part of scopeText.split(/\s+/u)) {
+  for (const part of scopeText.split(/[\s,]+/u)) {
     const trimmed = part.trim()
     if (trimmed === "") continue
     const mapped = URI_TO_SCOPES[trimmed]

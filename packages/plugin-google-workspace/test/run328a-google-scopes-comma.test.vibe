@@ -1,0 +1,9 @@
+// run328a-google-scopes-comma
+import { assert, it } from "@effect/vitest"
+import { parseGoogleScopes } from "../src/store.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(parseGoogleScopes("https://www.googleapis.com/auth/gmail.readonly,https://www.googleapis.com/auth/drive.readonly"), ["GmailRead", "DriveRead"])
+  })
+})
