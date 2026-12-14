@@ -96,7 +96,13 @@ export function combineActionMode(floor: ActionMode, suggestion: ActionMode | nu
 
 const incomplete = /(?:^|\s)(?:and|or|but|so|um+|uh+|er+|like|because|the|a|an|to|of|my|your|for|with|then|point)$/i
 export function turnLooksComplete(transcript: string): boolean {
-  const raw = visibleText(transcript) ?? ""
+  // Suffix checks run on the visible spelling: a trailing blank-rendering
+  // character (or lone mark) must not hide an incomplete ending, while
+  // whitespace controls stay word separators.
+  const raw = (visibleText(transcript) ?? "")
+    .replace(BLANK_RENDERING, (ch) => (ch === "\t" || ch === "\n" || ch === "\r" ? " " : ""))
+    .replace(/\p{M}+$/u, "")
+    .trim()
   if (!raw || /(?:\.\.\.|…|-|–|—|\$|\d,)$/u.test(raw)) return false
   const words = raw.replace(/[\s,;:.!?]+$/u, "")
   return words.length > 0 && !incomplete.test(words)

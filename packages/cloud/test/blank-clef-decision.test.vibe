@@ -16,4 +16,8 @@ it("no Clef decision is asked by blank-rendering text and no blank turn looks co
   assert.notStrictEqual(clefDecisionRequestProblem({ kind: "choice", goal: "pick", candidates: [{ id: "a", label: "\u2800" }] }), null)
   assert.strictEqual(turnLooksComplete("\u200b"), false)
   assert.strictEqual(turnLooksComplete("that is all"), true)
+  assert.strictEqual(turnLooksComplete("and\u200b"), false)
+  assert.strictEqual(turnLooksComplete("hello...\u200b"), false)
+  assert.strictEqual(turnLooksComplete("that is all\u200b"), true)
+  assert.strictEqual(turnLooksComplete("and\u0301"), false)
 })
