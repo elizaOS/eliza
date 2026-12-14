@@ -1,0 +1,9 @@
+// spec/os/android/system.md, "A location fix needs a grant at the time of the read, and a cached fix is never older than asked"
+import { assert, it } from "@effect/vitest"
+import { locationAsk } from "../src/bridges/location.vibe"
+
+it("a location is asked for only within a time that can hold (spec/os/android/system.md)", () => {
+  assert.deepStrictEqual(locationAsk({ maxAge: -5, timeout: Number.NaN }), { maxAgeMs: 0, timeoutMs: 10000, wantsPrecise: true })
+  assert.deepStrictEqual(locationAsk({ maxAge: 1.9, timeout: 0 }), { maxAgeMs: 1, timeoutMs: 10000, wantsPrecise: true })
+  assert.deepStrictEqual(locationAsk({ maxAge: 5000, timeout: 2000, accuracy: "low" }), { maxAgeMs: 5000, timeoutMs: 2000, wantsPrecise: false })
+})
