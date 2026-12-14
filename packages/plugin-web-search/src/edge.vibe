@@ -133,7 +133,7 @@ module node {
         if (!value || typeof value !== "object") continue
         const record = value as Record<string, unknown>
         const recordUrls = new Set<string>()
-        const scalarRecord: Record<string, unknown> = {}
+        const scalarRecord: Record<string, unknown> = Object.create(null)
         let recordContainsUnsafeUrl = false
         for (const [key, item] of Object.entries(record)) {
           if (SOURCE_URL_KEYS.has(key)) {
