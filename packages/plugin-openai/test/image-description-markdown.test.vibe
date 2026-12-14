@@ -1,0 +1,26 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import { parseImageDescriptionResponse } from "../src/media.vibe"
+
+it("reads a markdown title and description in an image description (spec/openai/index.md)", () => {
+  assert.deepStrictEqual(parseImageDescriptionResponse("**Title:** Harbor at dawn\n**Description:** Boats on still water."), {
+    title: "Harbor at dawn",
+    description: "Boats on still water.",
+  })
+  assert.deepStrictEqual(parseImageDescriptionResponse("## Title: Harbor at dawn\nBoats on still water."), {
+    title: "Harbor at dawn",
+    description: "Boats on still water.",
+  })
+  assert.deepStrictEqual(parseImageDescriptionResponse("Title: **Harbor at dawn**\nDescription: Boats on still water."), {
+    title: "Harbor at dawn",
+    description: "Boats on still water.",
+  })
+  assert.deepStrictEqual(parseImageDescriptionResponse("Title: Harbor at dawn\nDescription: Boats on still water."), {
+    title: "Harbor at dawn",
+    description: "Boats on still water.",
+  })
+  assert.deepStrictEqual(parseImageDescriptionResponse("A book with title: Dune on its cover."), {
+    title: "Image Analysis",
+    description: "A book with title: Dune on its cover.",
+  })
+})
