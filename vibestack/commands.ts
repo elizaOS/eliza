@@ -132,10 +132,10 @@ export function parseUpgradeArgs(args: string[]): { version?: string; dryRun: bo
     else if (arg === "--finish") finish = true;
     else if (arg === "--from-version" || arg.startsWith("--from-version=")) {
       fromVersion = arg === "--from-version" ? args[++i] : arg.slice("--from-version=".length);
-      if (!fromVersion) throw new Error("upgrade: --from-version requires a version");
+      if (!fromVersion || (arg === "--from-version" && fromVersion.startsWith("--"))) throw new Error("upgrade: --from-version requires a version");
     } else if (arg === "--from" || arg.startsWith("--from=")) {
       from = arg === "--from" ? args[++i] : arg.slice("--from=".length);
-      if (!from) throw new Error("upgrade: --from requires a path");
+      if (!from || (arg === "--from" && from.startsWith("--"))) throw new Error("upgrade: --from requires a path");
     } else if (!arg.startsWith("-") && !version) {
       version = arg;
     } else {
