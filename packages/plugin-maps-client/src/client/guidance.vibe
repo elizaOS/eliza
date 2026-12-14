@@ -68,6 +68,7 @@ export function atStep(progress: RouteProgress, steps: readonly RouteStep[], ind
   const thenStep = steps[index + 1]
   return {
     ...rest,
+    stepIndex: index,
     ...(nextStep === undefined ? {} : { next: { index, step: nextStep, distanceMeters: Math.max(0, (progress.maneuverAlongMeters[index] ?? progress.alongMeters) - progress.alongMeters) } }),
     ...(thenStep === undefined ? {} : { then: { index: index + 1, step: thenStep } }),
   }

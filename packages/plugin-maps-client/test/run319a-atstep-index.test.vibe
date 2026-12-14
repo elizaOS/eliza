@@ -1,0 +1,12 @@
+// run319a-maps-atstep-index
+import { assert, it } from "@effect/vitest"
+import { atStep } from "../src/client/guidance.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const progress = { offRouteMeters: 0, alongMeters: 0, remainingMeters: 10, remainingSeconds: 5, stepIndex: 0, maneuverAlongMeters: [0, 10] }
+    const moved = atStep(progress as never, [{}, {}] as never, 1)
+    assert.equal(moved.stepIndex, 1)
+    assert.equal(moved.next?.index, 1)
+  })
+})
