@@ -6,6 +6,7 @@ export class ChatPreHandlerRegistry {
   private readonly byId = new Map<string, ChatPreHandler>()
 
   register(handler: ChatPreHandler): void {
+    if (!handler.id.trim()) throw new Error("Chat pre-handler requires a non-blank id")
     this.byId.set(handler.id, handler)
   }
 
@@ -18,9 +19,9 @@ export class ChatPreHandlerRegistry {
   }
 
   list(): ChatPreHandler[] {
-    return [...this.byId.values()].sort(
-      (a, b) => (b.priority ?? 0) - (a.priority ?? 0),
-    )
+    const priority = (handler: ChatPreHandler) =>
+      handler.priority !== undefined && Number.isFinite(handler.priority) ? handler.priority : 0
+    return [...this.byId.values()].sort((a, b) => priority(b) - priority(a))
   }
 
   drain(ctx: ChatPreHandlerContext): Promise<ChatPreHandlerResult | null> {

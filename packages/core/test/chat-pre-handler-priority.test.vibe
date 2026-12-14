@@ -1,0 +1,14 @@
+// spec/core/chatPreHandlers.md, "A drain owns its ordered snapshot and cancellation signal"
+import { assert, it } from "@effect/vitest"
+import { ChatPreHandlerRegistry } from "../src/runtime/chat-pre-handler-registry.vibe"
+
+const handler = (id: string, priority?: number) => ({ id, priority, tryHandle: async () => null })
+
+it("pre-handlers drain in priority order even when one priority cannot hold (spec/core/chatPreHandlers.md)", () => {
+  const registry = new ChatPreHandlerRegistry()
+  registry.register(handler("low", 1) as never)
+  registry.register(handler("broken", Number.NaN) as never)
+  registry.register(handler("high", 10) as never)
+  assert.deepStrictEqual(registry.list().map((entry) => entry.id), ["high", "low", "broken"])
+  assert.throws(() => registry.register(handler("  ") as never))
+})
