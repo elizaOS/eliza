@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { parseAgentSessionKey, resolveThreadParentSessionKey } from "../src/utils/session-key.vibe"
+
+it("A thread segment right after the agent id is read", () => {
+  assert.strictEqual(parseAgentSessionKey("agent:main:thread:123")?.threadId, "123")
+  assert.strictEqual(resolveThreadParentSessionKey("agent:main:thread:123"), "agent:main")
+  assert.strictEqual(parseAgentSessionKey("agent:main:acp:thread:9")?.threadId, "9")
+})
