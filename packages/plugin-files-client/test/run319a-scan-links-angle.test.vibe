@@ -5,5 +5,6 @@ import { scannedLinks } from "../src/documents/scan-links.vibe"
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.deepEqual(scannedLinks("<https://example.com/a>"), ["https://example.com/a"])
+    assert.deepEqual(scannedLinks("<https://Example.com/a_b>"), ["https://example.com/a_b"])
   })
 })
