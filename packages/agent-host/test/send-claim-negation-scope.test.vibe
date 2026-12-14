@@ -9,4 +9,6 @@ it("a sent-text claim is heard past the words around it", () => {
     assert.strictEqual(sendClaimOf("I have not sent it yet."), "ClaimsNoSend")
     assert.strictEqual(sendClaimOf("I didn't text her."), "ClaimsNoSend")
     assert.strictEqual(sendClaimOf("It was not delivered."), "ClaimsNoSend")
+    assert.strictEqual(sendClaimOf("No text was sent."), "ClaimsNoSend")
+    assert.strictEqual(sendClaimOf("Nothing was delivered."), "ClaimsNoSend")
 })

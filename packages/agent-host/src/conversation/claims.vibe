@@ -2,7 +2,7 @@
 import type { SendClaim } from "../../gen/agent__conversation__planning.ts"
 
 const opener = String.raw`^(?:(?:hey|ok(?:ay)?|so|and|also|alpha|now)[\s,]+)*`
-const negation = /(?:\bnot\b|\bnever\b)[^.!?]*\b(?:sent|texted|delivered|opened|started|created|composed|drafted|launched|ready|open)\b|[a-z]n['’]t\b|\byet to\b|\bstill to\b/i
+const negation = /(?:\bnot\b|\bnever\b)[^.!?]*\b(?:sent|texted|delivered|opened|started|created|composed|drafted|launched|ready|open)\b|[a-z]n['’]t\b|\byet to\b|\bstill to\b|^\s*(?:no|nothing)\b(?:\s+\w+){0,2}?\s+(?:was|were|has been|have been)\s+(?:sent|delivered|texted)\b/i
 const workClaim = new RegExp([
   String.raw`\b(?:I(?:['’]ve| have)?|we(?:['’]ve| have)?)\s+(?:(?:just|now|also|already)\s+)?(?:opened|started|created|composed|drafted|launched|set\s+up|pulled\s+up|brought\s+up)\b`,
   String.raw`^(?:opened|started|created)\b`,
