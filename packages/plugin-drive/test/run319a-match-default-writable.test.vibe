@@ -1,0 +1,12 @@
+// run319a-drive-match-default-writable
+import { assert, it } from "@effect/vitest"
+import { matchDriveAccount } from "../src/agent/cloud.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const grant = (connectionId: string, caps: readonly string[]) => ({ configured: true, connected: true, reason: "", connectionId, grantedCapabilities: caps, label: connectionId, email: null })
+    const grants = [grant("ro", ["google.drive.read"]), grant("rw", ["google.drive.read", "google.drive.write"])]
+    assert.equal(matchDriveAccount(grants as never, undefined)?.connectionId, "rw")
+    assert.equal(matchDriveAccount(grants as never, "ro")?.connectionId, "ro")
+  })
+})

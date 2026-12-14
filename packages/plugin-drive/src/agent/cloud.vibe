@@ -91,7 +91,7 @@ export effect function observeDriveGrants(client: ManagedDriveClient): DriveGran
 export function matchDriveAccount(grants: readonly ReadableDriveAccount[], requested: string | undefined): ReadableDriveAccount | undefined {
   if (grants.length === 0) return undefined
   const needle = requested?.trim() ?? ""
-  if (needle === "") return grants[0]
+  if (needle === "") return grants.find((grant) => driveAccountIsWritable(grant)) ?? grants[0]
   const lower = needle.toLowerCase()
   return grants.find(
     (grant) => grant.connectionId === needle
