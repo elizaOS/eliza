@@ -1,0 +1,11 @@
+// run322a-websiteblocker-underscore-domain
+import { assert, it } from "@effect/vitest"
+import { matchesDomain } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.equal(matchesDomain("foo_bar.example.com", "foo_bar.example.com"), false)
+    assert.equal(matchesDomain("-bad.example.com", "-bad.example.com"), false)
+    assert.equal(matchesDomain("ok.example.com", "ok.example.com"), true)
+  })
+})
