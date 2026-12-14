@@ -1,0 +1,45 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { assert, it } from "@effect/vitest"
+import { appendInboxTriageChoiceMarkers } from "../src/agent/choice-markers.vibe"
+import type { TriageEntry } from "../src/inbox/types.vibe"
+
+function entry(senderName: string): TriageEntry {
+  return {
+    id: "entry-1",
+    agentId: "agent-1",
+    source: "gmail",
+    sourceRoomId: null,
+    sourceEntityId: null,
+    sourceMessageId: null,
+    channelName: "inbox",
+    channelType: "dm",
+    deepLink: null,
+    classification: "needs_reply",
+    urgency: "medium",
+    confidence: 1,
+    snippet: "",
+    senderName,
+    threadContext: null,
+    triageReasoning: null,
+    suggestedResponse: null,
+    draftResponse: null,
+    autoReplied: false,
+    snoozedUntil: null,
+    resolved: false,
+    resolvedAt: null,
+    createdAt: "2026-12-14T00:00:00.000Z",
+    updatedAt: "2026-12-14T00:00:00.000Z",
+  }
+}
+
+it("does not split a surrogate pair at the choice label limit", () => {
+  const split = appendInboxTriageChoiceMarkers("triage", [entry(`${"a".repeat(59)}😀b`)])
+  assert.strictEqual(split.includes("\ud83d"), false)
+  assert.strictEqual(split.includes(`Reply to ${"a".repeat(59)}\n`), true)
+
+  const fits = appendInboxTriageChoiceMarkers("triage", [entry(`${"a".repeat(58)}😀b`)])
+  assert.strictEqual(fits.includes(`Reply to ${"a".repeat(58)}😀\n`), true)
+
+  const short = appendInboxTriageChoiceMarkers("triage", [entry("Ada 😀")])
+  assert.strictEqual(short.includes("Reply to Ada 😀\n"), true)
+})
