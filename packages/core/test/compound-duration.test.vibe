@@ -1,0 +1,18 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseDurationMsOrThrow } from "../src/utils/duration.vibe"
+
+it('a compound or weekly duration reads as the sum of its parts (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  assert.strictEqual(parseDurationMsOrThrow("1h30m"), 5_400_000)
+  assert.strictEqual(parseDurationMsOrThrow("2d 12h"), 216_000_000)
+  assert.strictEqual(parseDurationMsOrThrow("1w"), 604_800_000)
+  assert.strictEqual(parseDurationMsOrThrow("1w2d3h4m5s"), 788_645_000)
+  assert.strictEqual(parseDurationMsOrThrow(".5h"), 1_800_000)
+  assert.strictEqual(parseDurationMsOrThrow("90s"), 90_000)
+  assert.strictEqual(parseDurationMsOrThrow("250"), 250)
+  assert.strictEqual(parseDurationMsOrThrow("2", { defaultUnit: "h" }), 7_200_000)
+  assert.throws(() => parseDurationMsOrThrow("1h30"))
+  assert.throws(() => parseDurationMsOrThrow("1x"))
+  assert.throws(() => parseDurationMsOrThrow("-5m"))
+  assert.throws(() => parseDurationMsOrThrow(""))
+})
