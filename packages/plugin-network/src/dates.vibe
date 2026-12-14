@@ -34,7 +34,13 @@ function readExpression(words: string): Reading | undefined {
   const [, iso, weekBefore, next, named, weekAfter, the, dayOfMonth, ordinal, namedMonth] = found
   if (iso !== undefined) return { kind: "fixed", day: isoEpochDay(iso) }
   if (named !== undefined) return { kind: "weekday", weekday: weekdays.indexOf(named.slice(0, 3)), nextWeek: weekBefore !== undefined || next !== undefined || weekAfter !== undefined }
-  if (dayOfMonth !== undefined && (the !== undefined || ordinal !== undefined)) return { kind: "dayOfMonth", dayOfMonth: Number(dayOfMonth), month: monthOf(namedMonth) }
+  if (dayOfMonth !== undefined && (the !== undefined || ordinal !== undefined)) {
+    if (namedMonth === undefined) {
+      const rest = words.slice(found[0].length)
+      if (/^\s+of\s+(?!the\b)[a-z]/u.test(rest) || /^\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]/u.test(rest)) return undefined
+    }
+    return { kind: "dayOfMonth", dayOfMonth: Number(dayOfMonth), month: monthOf(namedMonth) }
+  }
   return undefined
 }
 
