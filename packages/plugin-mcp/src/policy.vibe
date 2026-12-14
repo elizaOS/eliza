@@ -150,7 +150,7 @@ export function validateMcpHttpUrl(rawUrl: string, allowLocalHttp = false): { re
   }
   if (parsed.username !== "" || parsed.password !== "") return { reason: "MCP HTTP URL must not embed credentials" }
   const host = normalizeHostLike(parsed.hostname)
-  if (host === "") return { reason: "MCP HTTP URL must specify a hostname" }
+  if (host === "" || host.includes("_")) return { reason: "MCP HTTP URL must specify a hostname" }
   const loopback = isLoopbackHost(host)
   if (parsed.protocol === "http:") {
     if (!allowLocalHttp || !loopback) return { reason: "MCP HTTP transport requires HTTPS" }

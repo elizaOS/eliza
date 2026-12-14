@@ -1,0 +1,10 @@
+// run329a-mcp-underscore-host
+import { assert, it } from "@effect/vitest"
+import { validateMcpHttpUrl } from "../src/policy.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.ok("reason" in validateMcpHttpUrl("https://foo_bar.example.com/mcp"))
+    assert.ok("url" in validateMcpHttpUrl("https://example.com/mcp"))
+  })
+})
