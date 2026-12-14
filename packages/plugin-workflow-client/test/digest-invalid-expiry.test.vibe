@@ -1,0 +1,13 @@
+// spec/workflow/hostedDigest.md, "Source freshness determines whether a renewal is offered"
+import { assert, it } from "@effect/vitest"
+import { digestRenewals } from "../src/digests/inbox.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const source = { id: "src-1", revision: "rev-1", kind: "email", label: "Mail", observedAt: "2026-12-01T00:00:00Z", expiresAt: "not-a-date", revoked: false }
+    const loop = { id: "loop-1", versionId: "v1", name: "Morning", active: true, removed: false, spec: { version: 1 as const, template: "morning" as const, sourceId: "src-1", sourceRevision: "rev-1", timeZone: "UTC", localTime: "08:00", enabled: true } }
+    const renewals = digestRenewals([source], [loop], Date.parse("2026-12-14T00:00:00Z"))
+    assert.strictEqual(renewals.length, 1)
+    assert.strictEqual(renewals[0]?.state, "expired")
+  })
+})
