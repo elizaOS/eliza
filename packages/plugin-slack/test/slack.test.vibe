@@ -1069,6 +1069,14 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
           assert.equal((await ask(read, { channel: "DBOB" }, "Read Slackbot and Bob"))?.success, true)
           assert.equal((await ask(read, { channel: "DBOB" }, "Read @bob and Slackbot"))?.success, true)
           assert.equal((await ask(read, { channel: "CGENERAL" }, "Read messages from Slackbot in #general"))?.success, true)
+          for (const prompt of [
+            "Summarize the latest message from Slackbot in #general, in one sentence without quoting it",
+            "Summarize the latest message from Slackbot in #general without quoting it, in two short lines.",
+          ]) {
+            const channel = await ask(read, { channel: "#general" }, prompt)
+            assert.deepEqual([channel?.success, channel?.data?.channel, channel?.data?.peer], [true, "CGENERAL", undefined])
+          }
+          assert.equal((await ask(read, { channel: "#general" }, request))?.data?.refusal, present ? "slackbot-scope" : "no-direct")
           assert.equal((await ask(read, { channel: "CNAME" }, "Read #slackbot"))?.success, true)
           assert.equal((await ask(read, { channel: "CGENERAL" }, "Check #general for mentions of Slackbot"))?.success, true)
           assert.equal((await ask(search, { query: "launch" }, "Summarize my workspace updates"))?.success, true)

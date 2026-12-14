@@ -76,7 +76,8 @@ effect function slackbotScope(runtime: IAgentRuntime, message: Memory, { workspa
   if (!target) return undefined
   const before = words.slice(0, target.index).trimEnd()
   const after = words.slice(target.index + target[0].length).trimStart()
-  if (/(?:^|\s)#[\p{L}\p{N}_.-]+\b.*\b(?:about|regarding|for)$/iu.test(before) || /^(?:[’']s )?(?:(?:messages?|posts?|said) )?in #[\p{L}\p{N}_.-]+[!?]*$/iu.test(after)) return undefined
+  const channelTarget = after.replace(/(?:,? (?:without (?:quoting|repeating) (?:it|the message)|in (?:one|a|two|\d+) (?:short )?(?:sentences?|lines?|words?))){1,2}[.!?]*$/iu, "")
+  if (/(?:^|\s)#[\p{L}\p{N}_.-]+\b.*\b(?:about|regarding|for)$/iu.test(before) || /^(?:[’']s )?(?:(?:messages?|posts?|said) )?in #[\p{L}\p{N}_.-]+[!?]*$/iu.test(channelTarget)) return undefined
   if (/\b(?:mentions? of|mentioning|containing|called|named|(?:messages?|threads?|posts?|chats?|dms?) (?:about|regarding))$/iu.test(before)) return undefined
   const scope = /\b(?:dms?|(?:private|direct) (?:messages?|chats?|conversations?)) (?:with|from)$/iu.test(before) ||
     /^(?:[’']s )?(?:(?:(?:messages?|posts?) )?in (?:my |our )?)?(?:(?:latest|last|recent|newest|most recent|unread|new) )?(?:dms?|(?:private|direct) (?:messages?|chats?|conversations?))\b/iu.test(after) ? "direct" : "sender"
