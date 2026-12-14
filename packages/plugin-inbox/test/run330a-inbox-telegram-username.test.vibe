@@ -7,5 +7,6 @@ it.effect("regression", effect () => {
     assert.strictEqual(buildDeepLink({ source: "telegram", room: { username: "ab", chatId: "-100123" } }), "https://t.me/c/123")
     assert.strictEqual(buildDeepLink({ source: "telegram", room: { username: "1abcde", chatId: "-100123" } }), "https://t.me/c/123")
     assert.strictEqual(buildDeepLink({ source: "telegram", room: { username: "ana_channel" } }), "https://t.me/ana_channel")
+    assert.strictEqual(buildDeepLink({ source: "telegram", room: { username: "ana__channel", chatId: "-100123" } }), "https://t.me/c/123")
   })
 })
