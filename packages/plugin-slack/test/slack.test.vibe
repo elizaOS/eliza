@@ -1072,9 +1072,22 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
           for (const prompt of [
             "Summarize the latest message from Slackbot in #general, in one sentence without quoting it",
             "Summarize the latest message from Slackbot in #general without quoting it, in two short lines.",
+            "Read Slackbot’s posts in #general, please summarize briefly.",
           ]) {
             const channel = await ask(read, { channel: "#general" }, prompt)
             assert.deepEqual([channel?.success, channel?.data?.channel, channel?.data?.peer], [true, "CGENERAL", undefined])
+            assert.include(channel?.text ?? "", "verified search")
+            assert.notInclude(JSON.stringify(channel), "unrelated content")
+            const prior = bodyReads()
+            for (const target of [{ person: "USLACKBOT" }, { channel: "DBOB" }, { channel: "CNAME" }, { channel: "#general", person: "Bob" }]) {
+              assert.equal((await ask(read, target, prompt))?.data?.refusal, "slackbot-scope")
+            }
+            assert.equal((await ask(read, { channel: "#DBOB" }, prompt.replace("#general", "#DBOB")))?.data?.refusal, "slackbot-scope")
+            assert.equal((await ask(search, { query: "from:@slackbot" }, prompt))?.data?.refusal, "slackbot-scope")
+            const listed = await ask("SLACK_LIST_CONVERSATIONS", { section: "all" }, prompt)
+            assert.include(listed?.text ?? "", "CGENERAL")
+            assert.notInclude(listed?.text ?? "", "DBOB")
+            assert.equal(bodyReads(), prior)
           }
           assert.equal((await ask(read, { channel: "#general" }, request))?.data?.refusal, present ? "slackbot-scope" : "no-direct")
           assert.equal((await ask(read, { channel: "CNAME" }, "Read #slackbot"))?.success, true)

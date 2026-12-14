@@ -234,8 +234,11 @@ Check the message's original user ID before formatting it. A bot ID or
 display label cannot replace it. An instruction after “and” does not
 name another sender. A bare second name must identify exactly one
 active member with a direct conversation in the connected workspace.
-A request naming multiple sources, a named channel or messages about
-Slackbot keeps the ordinary conversation rules.
+When the owner asks for messages from Slackbot in one named channel,
+use only that channel and verify the sender there. A formatting request
+does not change the target. Never substitute a direct conversation or a
+workspace search. Requests about Slackbot, for a channel in general or
+for multiple sources keep the ordinary conversation rules.
 
 ```quint
 import agent.* from "../kinds/agent"
