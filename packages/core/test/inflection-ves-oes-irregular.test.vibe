@@ -1,0 +1,16 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { inflectionTermKeys } from "../src/utils/inflection-term-keys.vibe"
+
+it("keeps the stem of -ves, -oes and irregular plurals (spec/core/protocols.md)", () => {
+  assert.include(inflectionTermKeys("wolves"), "wolf")
+  assert.include(inflectionTermKeys("knives"), "knife")
+  assert.include(inflectionTermKeys("lives"), "life")
+  assert.include(inflectionTermKeys("tomatoes"), "tomato")
+  assert.include(inflectionTermKeys("children"), "child")
+  assert.include(inflectionTermKeys("men"), "man")
+  assert.include(inflectionTermKeys("people"), "person")
+  assert.include(inflectionTermKeys("analyses"), "analysis")
+  assert.include(inflectionTermKeys("cats"), "cat")
+  assert.notInclude(inflectionTermKeys("gives"), "gif")
+})
