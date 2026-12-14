@@ -18,7 +18,7 @@ export type ContentPart = typeof ContentPart.Type;
 
 const content = Schema.Union([Schema.String, Schema.NonEmptyArray(ContentPart)]);
 const name = Schema.optionalKey(Schema.String);
-const functionName = Schema.String.check(Schema.isMinLength(1));
+const functionName = Schema.String.check(Schema.isMinLength(1), Schema.isPattern(/\S/));
 
 export const ToolCall = Schema.Struct({
   id: Schema.String.check(Schema.isMinLength(1)),
@@ -71,7 +71,7 @@ export const ResponseFormat = Schema.Union([
 export type ResponseFormat = typeof ResponseFormat.Type;
 
 export const ChatRequest = Schema.Struct({
-  model: Schema.String.check(Schema.isMinLength(1)),
+  model: Schema.String.check(Schema.isMinLength(1), Schema.isPattern(/\S/)),
   messages: Schema.NonEmptyArray(ChatMessage),
   stream: Schema.optionalKey(Schema.Boolean),
   stream_options: Schema.optionalKey(Schema.Struct({ include_usage: Schema.optionalKey(Schema.Boolean) })),
@@ -80,7 +80,9 @@ export const ChatRequest = Schema.Struct({
   max_completion_tokens: Schema.optionalKey(tokens),
   reasoning_effort: Schema.optionalKey(Schema.Literals(["none", "minimal", "low", "medium", "high"])),
   response_format: Schema.optionalKey(ResponseFormat),
-  tools: Schema.optionalKey(Schema.NonEmptyArray(Tool)),
+  tools: Schema.optionalKey(Schema.NonEmptyArray(Tool).check(
+    Schema.makeFilter((tools) => new Set(tools.map((tool) => tool.function.name)).size === tools.length),
+  )),
   tool_choice: Schema.optionalKey(ToolChoice),
   top_p: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
   stop: Schema.optionalKey(Schema.Union([Schema.String, Schema.NonEmptyArray(Schema.String).check(Schema.isMaxLength(4))])),

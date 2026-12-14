@@ -1,0 +1,15 @@
+// spec/cloud/index.md, "Story: Use inference on my subscription or funded pilot account"
+import { assert, it } from "@effect/vitest"
+import { Option, Schema } from "effect"
+import { ChatRequest } from "../src/services/chat-request.schema.ts"
+
+const decode = Schema.decodeUnknownOption(ChatRequest)
+const messages = [{ role: "user", content: "hi" }]
+const tool = (name: string) => ({ type: "function", function: { name } })
+
+it("a chat request names a model and each tool once (spec/cloud/index.md)", () => {
+  assert.isTrue(Option.isNone(decode({ model: " ", messages })))
+  assert.isTrue(Option.isNone(decode({ model: "m", messages, tools: [tool(" ")] })))
+  assert.isTrue(Option.isNone(decode({ model: "m", messages, tools: [tool("lookup"), tool("lookup")] })))
+  assert.isTrue(Option.isSome(decode({ model: "m", messages, tools: [tool("lookup")] })))
+})
