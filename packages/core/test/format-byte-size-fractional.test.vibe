@@ -1,0 +1,19 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { formatByteSize } from "../src/utils/format-bytes.vibe"
+
+it("rounds a fractional sub-kilobyte size to whole bytes and promotes 1024 B to KB", () => {
+  assert.strictEqual(formatByteSize(0), "0 B")
+  assert.strictEqual(formatByteSize(512), "512 B")
+  assert.strictEqual(formatByteSize(1023), "1023 B")
+  assert.strictEqual(formatByteSize(0.1 + 0.2), "0 B")
+  assert.strictEqual(formatByteSize(1.5), "2 B")
+  assert.strictEqual(formatByteSize(512.4), "512 B")
+  assert.strictEqual(formatByteSize(1023.5), "1.0 KB")
+  assert.strictEqual(formatByteSize(1023.9), "1.0 KB")
+  assert.strictEqual(formatByteSize(1023.9, { kbPrecision: 2 }), "1.00 KB")
+  assert.strictEqual(formatByteSize(1024), "1.0 KB")
+  assert.strictEqual(formatByteSize(1536), "1.5 KB")
+  assert.strictEqual(formatByteSize(null), "unknown")
+  assert.strictEqual(formatByteSize(-1), "unknown")
+})
