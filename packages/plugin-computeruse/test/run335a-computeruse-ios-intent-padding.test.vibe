@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { findIosAppIntent, findIosAppIntentsForBundle } from "../src/mobile.vibe"
+
+describe("iOS intent padding", () => {
+  it.effect("finds the iOS intent its padded id or bundle names", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(findIosAppIntent(" com.apple.reminders.create ")?.bundleId, "com.apple.reminders")
+      assert.strictEqual(findIosAppIntentsForBundle(" com.apple.reminders ").length, 1)
+      assert.strictEqual(findIosAppIntent("   "), undefined)
+    })
+  })
+})

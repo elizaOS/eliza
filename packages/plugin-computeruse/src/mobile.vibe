@@ -125,11 +125,13 @@ export function listIosAppIntents(): readonly IosIntentSpec[] {
 }
 
 export function findIosAppIntent(id: string): IosIntentSpec | undefined {
-  return IOS_APP_INTENT_REGISTRY.find((intent) => intent.id === id)
+  const wanted = id.trim()
+  return IOS_APP_INTENT_REGISTRY.find((intent) => intent.id === wanted)
 }
 
 export function findIosAppIntentsForBundle(bundleId: string): readonly IosIntentSpec[] {
-  return IOS_APP_INTENT_REGISTRY.filter((intent) => intent.bundleId === bundleId)
+  const wanted = bundleId.trim()
+  return IOS_APP_INTENT_REGISTRY.filter((intent) => intent.bundleId === wanted)
 }
 
 interface MobileScopeState {
