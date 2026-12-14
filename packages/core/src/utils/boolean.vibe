@@ -17,8 +17,8 @@ export function parseBooleanValue(
   if (typeof value !== "string") return undefined
   const result = parseNormalizedBoolean(
     normalize(value),
-    options.truthy?.map(normalize) ?? defaultTruthy,
-    options.falsy?.map(normalize) ?? defaultFalsy,
+    options.truthy?.map(normalize).filter((word) => word !== "") ?? defaultTruthy,
+    options.falsy?.map(normalize).filter((word) => word !== "") ?? defaultFalsy,
   )
   return result === "BooleanAbsent" ? undefined : result === "BooleanTrue"
 }
