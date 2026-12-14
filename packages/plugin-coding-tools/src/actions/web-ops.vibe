@@ -34,6 +34,23 @@ const SENSITIVE_QUERY_KEYS = new Set([
 
 const NAMED_ENTITIES: Readonly<Record<string, string>> = {
   amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", mdash: "\u2014", ndash: "\u2013", copy: "\u00a9",
+  hellip: "\u2026", lsquo: "\u2018", rsquo: "\u2019", sbquo: "\u201a", ldquo: "\u201c", rdquo: "\u201d",
+  bdquo: "\u201e", dagger: "\u2020", Dagger: "\u2021", permil: "\u2030", lsaquo: "\u2039", rsaquo: "\u203a",
+  laquo: "\u00ab", raquo: "\u00bb", trade: "\u2122", reg: "\u00ae", deg: "\u00b0", plusmn: "\u00b1",
+  times: "\u00d7", divide: "\u00f7", minus: "\u2212", infin: "\u221e", ne: "\u2260", le: "\u2264", ge: "\u2265",
+  cent: "\u00a2", pound: "\u00a3", yen: "\u00a5", euro: "\u20ac", sect: "\u00a7", para: "\u00b6",
+  middot: "\u00b7", bull: "\u2022", prime: "\u2032", Prime: "\u2033", larr: "\u2190", uarr: "\u2191",
+  rarr: "\u2192", darr: "\u2193", harr: "\u2194", check: "\u2713", cross: "\u2717", star: "\u2605",
+  agrave: "\u00e0", aacute: "\u00e1", acirc: "\u00e2", atilde: "\u00e3", auml: "\u00e4", aring: "\u00e5",
+  aelig: "\u00e6", ccedil: "\u00e7", egrave: "\u00e8", eacute: "\u00e9", ecirc: "\u00ea", euml: "\u00eb",
+  igrave: "\u00ec", iacute: "\u00ed", icirc: "\u00ee", iuml: "\u00ef", ntilde: "\u00f1", ograve: "\u00f2",
+  oacute: "\u00f3", ocirc: "\u00f4", otilde: "\u00f5", ouml: "\u00f6", oslash: "\u00f8", ugrave: "\u00f9",
+  uacute: "\u00fa", ucirc: "\u00fb", uuml: "\u00fc", yacute: "\u00fd", yuml: "\u00ff", szlig: "\u00df",
+  Agrave: "\u00c0", Aacute: "\u00c1", Acirc: "\u00c2", Atilde: "\u00c3", Auml: "\u00c4", Aring: "\u00c5",
+  AElig: "\u00c6", Ccedil: "\u00c7", Egrave: "\u00c8", Eacute: "\u00c9", Ecirc: "\u00ca", Euml: "\u00cb",
+  Igrave: "\u00cc", Iacute: "\u00cd", Icirc: "\u00ce", Iuml: "\u00cf", Ntilde: "\u00d1", Ograve: "\u00d2",
+  Oacute: "\u00d3", Ocirc: "\u00d4", Otilde: "\u00d5", Ouml: "\u00d6", Oslash: "\u00d8", Ugrave: "\u00d9",
+  Uacute: "\u00da", Ucirc: "\u00db", Uuml: "\u00dc", Yacute: "\u00dd",
 }
 
 const UNASSIGNED_C1_CODES = new Set([0x81, 0x8d, 0x8f, 0x90, 0x9d])
@@ -47,6 +64,7 @@ function decodeHtmlEntity(entity: string): string {
     if (!validScalar || UNASSIGNED_C1_CODES.has(code)) return `&${entity};`
     return code === 0xa0 ? " " : String.fromCodePoint(code)
   }
+  if (Object.hasOwn(NAMED_ENTITIES, entity)) return NAMED_ENTITIES[entity] as string
   const key = entity.toLowerCase()
   return Object.hasOwn(NAMED_ENTITIES, key) ? NAMED_ENTITIES[key] : `&${entity};`
 }
