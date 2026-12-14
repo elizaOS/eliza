@@ -252,8 +252,10 @@ interface ModeOutcome {
   readonly errorMsg: string | undefined
 }
 
-function compareModeActions(a: Action, b: Action): number {
-  return (a.modePriority ?? 100) - (b.modePriority ?? 100) || a.name.localeCompare(b.name)
+export function compareModeActions(a: Action, b: Action): number {
+  const pa = Number.isFinite(a.modePriority) ? a.modePriority as number : 100
+  const pb = Number.isFinite(b.modePriority) ? b.modePriority as number : 100
+  return pa - pb || a.name.localeCompare(b.name)
 }
 
 function modeGate(run: ModeRun, action: Action) {

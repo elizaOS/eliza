@@ -1,0 +1,9 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { compareModeActions } from "../src/runtime/dispatch.vibe"
+
+it("a mode action is ordered by a priority that can rank (spec/core/execution.md, 'Story: Settle an action before publishing its callback')", () => {
+    const action = (name: string, modePriority: number) => ({ name, modePriority }) as never
+    const sorted = [action("z-nan", Number.NaN), action("a-one", 1), action("m-late", 200)].sort(compareModeActions)
+    assert.deepStrictEqual(sorted.map((a: { name: string }) => a.name), ["a-one", "z-nan", "m-late"])
+})
