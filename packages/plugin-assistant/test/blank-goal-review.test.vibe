@@ -1,0 +1,13 @@
+// spec/assistant/goals.md, "Story: Review how my goals are going"
+import { assert, it } from "@effect/vitest"
+import { goalReviewText, goalReviewTitle } from "../src/goals.vibe"
+
+it("no goal is named or noted by blank-rendering text in a review", () => {
+  assert.strictEqual(goalReviewText("\u200b"), undefined)
+  assert.strictEqual(goalReviewText("\u0301"), undefined)
+  assert.strictEqual(goalReviewText("\uFFFF"), undefined)
+  assert.strictEqual(goalReviewTitle("\u2800"), "Untitled goal")
+  assert.strictEqual(goalReviewTitle("\uFFFE"), "Untitled goal")
+  assert.strictEqual(goalReviewTitle(" \u200bRun weekly\uFFFC "), "Run weekly")
+  assert.strictEqual(goalReviewTitle("e\u0301"), "e\u0301")
+})

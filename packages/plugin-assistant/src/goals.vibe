@@ -151,9 +151,35 @@ effect function named(target: string, key: string) {
   return {
     success: false, effectReceipts: [unchangedReceipt({ operation: "goal.find", kind: "goal", id: target, key, at }, matches.length === 0 ? "no_match" : "ambiguous")],
     text: matches.length === 0 ? `You have no goal called "${target}", so nothing was changed.`
-      : `${matches.length} goals match "${target}", so nothing was changed. Which one did you mean: ${matches.map(({ record, goal }) => `"${record.title}" (${statusWord(goal.status)}, ${record.goalId})`).join(", ")}?`,
+      : `${matches.length} goals match "${target}", so nothing was changed. Which one did you mean: ${matches.map(({ record, goal }) => `"${goalReviewTitle(record.title)}" (${statusWord(goal.status)}, ${record.goalId})`).join(", ")}?`,
     data: { outcome: matches.length === 0 ? "not_found" : "ambiguous", candidates: matches.map(({ record }) => record.goalId) },
   } satisfies ActionResult
+}
+
+
+const GOAL_REVIEW_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+const GOAL_REVIEW_BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, noncharacters) name nothing here:
+// a value made only of them counted as given instead of reading as unset like
+// an empty one. Only an all-blank value reads as unset; blank edges are
+// stripped and a visible value is otherwise returned unmutated. Marks are
+// stripped for the emptiness test only, so base-plus-mark values stay visible.
+export function goalReviewText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(GOAL_REVIEW_BLANK_EDGE, "")
+  return cleaned.replace(GOAL_REVIEW_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+// A goal is named by its title in reviews, lists and the provider, and its
+// latest check-in note is quoted there: a blank-rendering title named nothing
+// and a blank-rendering note was quoted as a note, so the title reads as an
+// untitled goal, the note is omitted, and padded text is shown clean.
+export function goalReviewTitle(value: string): string {
+  return goalReviewText(value) ?? "Untitled goal"
 }
 
 const standings: Readonly<Record<string, string>> = { on_track: "is on track", at_risk: "is at risk", needs_attention: "needs attention" }
@@ -172,7 +198,7 @@ effect function reviewGoals(target: string | undefined, key: string) {
   const now = try (try Facts).now()
   if (target === undefined || target.trim() === "") {
     const goals = try listGoals()
-    const titles = (group: ReviewGroup) => goals.filter(({ record, goal }) => goalStanding(record, goal, now) === group).map(({ record }) => record.title)
+    const titles = (group: ReviewGroup) => goals.filter(({ record, goal }) => goalStanding(record, goal, now) === group).map(({ record }) => goalReviewTitle(record.title))
     const [onTrack, atRisk, needsAttention, unanswered] = (["GroupOnTrack", "GroupAtRisk", "GroupNeedsAttention", "GroupUnanswered"] as const).map(titles)
     const total = onTrack.length + atRisk.length + needsAttention.length + unanswered.length
     if (total === 0) return try overview()
@@ -186,18 +212,20 @@ effect function reviewGoals(target: string | undefined, key: string) {
   const found = try named(target, key)
   if (!("record" in found)) return found
   const { record, goal } = found
+  const title = goalReviewTitle(record.title)
   const latest = record.log.at(-1)
+  const note = latest === undefined ? undefined : goalReviewText(latest.note)
   const recent = record.log.filter((entry) => answeredRecently(entry.at, now)).length
   const stale = goalStanding(record, goal, now) === "GroupNeedsAttention" && latest?.progress !== "needs_attention"
   const quiet = stale ? " It has gone quiet since then, so it needs a fresh check-in." : ""
   const zone = try ownerClockAt(now)
-  const answered = latest === undefined ? "" : ` Your last check-in, ${wallText(latest.at, zone)}, said it ${latest.progress === "needs_attention" ? "needs attention" : `was ${latest.progress.replace("_", " ")}`}${latest.note === "" ? "" : ` ("${latest.note}")`}. ${recent} ${recent === 1 ? "check-in was" : "check-ins were"} answered in the last 7 days.`
-  const text = goal.status === "GoalSatisfied" ? `"${record.title}" is marked satisfied and does not need more check-ins.${answered}`
-    : goal.status !== "GoalActive" ? `"${record.title}" is ${statusWord(goal.status)}, so it has no check-ins now.${answered}`
+  const answered = latest === undefined ? "" : ` Your last check-in, ${wallText(latest.at, zone)}, said it ${latest.progress === "needs_attention" ? "needs attention" : `was ${latest.progress.replace("_", " ")}`}${note === undefined ? "" : ` ("${note}")`}. ${recent} ${recent === 1 ? "check-in was" : "check-ins were"} answered in the last 7 days.`
+  const text = goal.status === "GoalSatisfied" ? `"${title}" is marked satisfied and does not need more check-ins.${answered}`
+    : goal.status !== "GoalActive" ? `"${title}" is ${statusWord(goal.status)}, so it has no check-ins now.${answered}`
     : latest === undefined ? (record.cadence === "none"
-      ? `"${record.title}" has no check-ins, so there is nothing to review yet. A daily or weekly cadence would check in on it.`
-      : `"${record.title}" has no check-in answered yet.`)
-    : `"${record.title}" ${stale ? "needs attention" : standings[latest.progress] ?? latest.progress}: your last check-in, ${wallText(latest.at, zone)}, ${stale ? `said it was ${latest.progress.replace("_", " ")}` : "said so"}${latest.note === "" ? "" : ` ("${latest.note}")`}. ${recent} ${recent === 1 ? "check-in was" : "check-ins were"} answered in the last 7 days.${quiet}`
+      ? `"${title}" has no check-ins, so there is nothing to review yet. A daily or weekly cadence would check in on it.`
+      : `"${title}" has no check-in answered yet.`)
+    : `"${title}" ${stale ? "needs attention" : standings[latest.progress] ?? latest.progress}: your last check-in, ${wallText(latest.at, zone)}, ${stale ? `said it was ${latest.progress.replace("_", " ")}` : "said so"}${note === undefined ? "" : ` ("${note}")`}. ${recent} ${recent === 1 ? "check-in was" : "check-ins were"} answered in the last 7 days.${quiet}`
   return { success: true, text, data: { goalId: record.goalId, status: goal.status, reviewState: goal.reviewState, recentCheckins: recent } } satisfies ActionResult
 }
 
@@ -226,10 +254,10 @@ export effect function changeGoal(input: unknown, messageId: string) {
   if (request.op === "review") return try reviewGoals(request.target, key)
   if (request.op === "list") {
     const goals = (try listGoals()).filter(({ goal }) => goalListed(goal.status))
-    const lines = goals.map(({ record, goal }) => `- "${record.title}" (${statusWord(goal.status)}${record.cadence === "none" ? "" : `, ${record.cadence} check-ins`})`)
+    const lines = goals.map(({ record, goal }) => `- "${goalReviewTitle(record.title)}" (${statusWord(goal.status)}${record.cadence === "none" ? "" : `, ${record.cadence} check-ins`})`)
     return {
       success: true, text: lines.length === 0 ? "You have no goals saved." : ["Your goals:", ...lines].join("\n"),
-      data: { goals: goals.map(({ record, goal }) => ({ goalId: record.goalId, title: record.title, status: statusWord(goal.status), cadence: record.cadence })) },
+      data: { goals: goals.map(({ record, goal }) => ({ goalId: record.goalId, title: goalReviewTitle(record.title), status: statusWord(goal.status), cadence: record.cadence })) },
     } satisfies ActionResult
   }
   const found = try named(request.target, key)
@@ -388,7 +416,7 @@ export const ownerGoalsProvider = defineProvider(ownerGoalsProviderInstance, {
   private: true,
   get: async (runtime) => {
     const goals = await onAgent(runtime, Effect.orElseSucceed(listGoals(), () => []))
-    const lines = goals.map(({ record, goal }) => `- "${record.title}" (${statusWord(goal.status)}, ${record.cadence} check-ins, ${goal.reviewState})`)
-    return { text: lines.length === 0 ? "" : ["# Owner goals", ...lines].join("\n"), data: { goals: goals.map(({ record, goal }) => ({ goalId: record.goalId, title: record.title, status: goal.status, reviewState: goal.reviewState })) } }
+    const lines = goals.map(({ record, goal }) => `- "${goalReviewTitle(record.title)}" (${statusWord(goal.status)}, ${record.cadence} check-ins, ${goal.reviewState})`)
+    return { text: lines.length === 0 ? "" : ["# Owner goals", ...lines].join("\n"), data: { goals: goals.map(({ record, goal }) => ({ goalId: record.goalId, title: goalReviewTitle(record.title), status: goal.status, reviewState: goal.reviewState })) } }
   },
 })
