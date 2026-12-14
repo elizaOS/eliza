@@ -1,0 +1,18 @@
+// spec/cloud/index.md, "Story: Use inference on my subscription or funded pilot account"
+import { assert, it } from "@effect/vitest"
+import { Schema } from "effect"
+import { ChatRequest } from "../src/services/chat-request.schema.ts"
+
+const decode = Schema.decodeUnknownOption(ChatRequest)
+const request = (message: unknown) => decode({ model: "m", messages: [message] })._tag
+
+it("an assistant message must say something or call a tool", () => {
+  assert.strictEqual(request({ role: "assistant" }), "None")
+  assert.strictEqual(request({ role: "assistant", content: null }), "None")
+  assert.strictEqual(request({ role: "assistant", content: "" }), "None")
+  assert.strictEqual(request({ role: "assistant", content: "hi" }), "Some")
+  assert.strictEqual(
+    request({ role: "assistant", content: null, tool_calls: [{ id: "1", type: "function", function: { name: "f", arguments: "{}" } }] }),
+    "Some",
+  )
+})
