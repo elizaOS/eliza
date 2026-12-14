@@ -1,0 +1,10 @@
+// spec/os/android/calendar.md, "Story: Change exactly the event I reviewed"
+import { assert, it } from "@effect/vitest"
+import { calendarFieldsProblem, visibleText } from "../src/bridges/calendar.vibe"
+
+it("no calendar event is saved under a blank-rendering title", () => {
+  assert.strictEqual(calendarFieldsProblem({ title: "\u200b", begin: 0, end: 1 } as never), "empty-title")
+  assert.strictEqual(calendarFieldsProblem({ title: "\uFFFC", begin: 0, end: 1 } as never), "empty-title")
+  assert.notStrictEqual(calendarFieldsProblem({ title: "Dentist", begin: 0, end: 1 } as never), "empty-title")
+  assert.strictEqual(visibleText("\u{16FE4}"), undefined)
+})
