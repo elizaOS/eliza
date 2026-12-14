@@ -1,0 +1,9 @@
+// run329a-video-caption-hellip
+import { assert, it } from "@effect/vitest"
+import { normalizeCaptionText } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(normalizeCaptionText("wait&hellip; go&mdash;now"), "wait… go—now")
+  })
+})
