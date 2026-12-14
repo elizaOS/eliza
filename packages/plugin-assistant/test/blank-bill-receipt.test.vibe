@@ -1,0 +1,19 @@
+// spec/assistant/billEvidence.md, "Story: Keep the evidence of an owner-submitted bill payment"
+import { assert, it } from "@effect/vitest"
+import { billReceiptMatch, billReceiptReference, billReceiptText } from "../src/bill-evidence.vibe"
+
+it("blank-rendering bill receipt text reads as unset", () => {
+  assert.strictEqual(billReceiptText("\u200b"), undefined)
+  assert.strictEqual(billReceiptText("\u0301"), undefined)
+  assert.strictEqual(billReceiptText("\uFFFF"), undefined)
+  assert.strictEqual(billReceiptText("\uD800"), undefined)
+  assert.strictEqual(billReceiptText("e\u0301"), "e\u0301")
+})
+
+it("no bill receipt is found by a blank-rendering reference or match", () => {
+  assert.strictEqual(billReceiptReference("\u2800"), undefined)
+  assert.strictEqual(billReceiptReference("ref\uFFFE-1"), undefined)
+  assert.strictEqual(billReceiptReference(" ref-1 "), "ref-1")
+  assert.strictEqual(billReceiptMatch(["\uFFFF"]), undefined)
+  assert.strictEqual(billReceiptMatch(["receipt\u200b-1", " receipt-2 "]), "receipt-2")
+})
