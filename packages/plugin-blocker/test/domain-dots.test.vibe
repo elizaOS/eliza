@@ -1,9 +1,12 @@
 // spec/blocker/index.md, "Story: Block distractions for a chosen interval"
 import { assert, it } from "@effect/vitest"
-import { createNativeFocusBackend } from "../src/focus.vibe"
+import { canonicalWebsiteDomain } from "../src/focus.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof createNativeFocusBackend, "function")
+    assert.strictEqual(canonicalWebsiteDomain(".example.com"), "example.com")
+    assert.strictEqual(canonicalWebsiteDomain("example..com"), "example.com")
+    assert.strictEqual(canonicalWebsiteDomain("..."), "")
+    assert.strictEqual(canonicalWebsiteDomain("https://.Example.COM./x"), "example.com")
   })
 })
