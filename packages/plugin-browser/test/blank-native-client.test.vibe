@@ -17,3 +17,9 @@ it("no native browser command is sent to a blank-rendering client or failed by b
   assert.strictEqual(nativeBrowserFailureMessage("\u200b", "Native browser command failed."), "Native browser command failed.")
   assert.strictEqual(nativeBrowserFailureMessage(" \u200bTab is gone\uFFFC ", "fallback"), "Tab is gone")
 })
+
+it("private-use, unassigned and lone-surrogate text reads as unset", () => {
+  assert.strictEqual(nativeBrowserText("\uE000"), undefined)
+  assert.strictEqual(nativeBrowserText("\u0378"), undefined)
+  assert.strictEqual(nativeBrowserText("\uD800"), undefined)
+})
