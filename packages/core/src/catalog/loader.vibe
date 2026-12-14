@@ -72,7 +72,7 @@ export function normalizeConnectorAuth(entry: ConnectorEntry): ConnectorEntry {
       agent: {
         supported: true,
         authKind,
-        credentialKeys: entry.auth.credentialKeys,
+        credentialKeys: [...entry.auth.credentialKeys],
       },
     },
   }
