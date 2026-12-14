@@ -733,8 +733,8 @@ export function manifestFacts(xml: string, badging = ""): ManifestFacts {
   const manifest = elements.find((node) => node.name === "manifest")
   const application = elements.find((node) => node.name === "application")
   const packageName = manifest?.attrs.package ?? /package: name='([^']+)'/.exec(badging)?.[1] ?? null
-  const named = (tags: readonly string[]) => elements.filter((node) => tags.includes(node.name)).flatMap((node) => node.attrs.name ?? [])
-  const qualify = (name: string | undefined) => name === undefined ? "" : name.startsWith(".") ? `${packageName ?? ""}${name}` : name.includes(".") ? name : `${packageName ?? ""}.${name}`
+  const named = (tags: readonly string[]) => elements.filter((node) => tags.includes(node.name)).flatMap((node) => node.attrs.name ? [node.attrs.name] : [])
+  const qualify = (name: string | undefined) => name === undefined || name === "" ? "" : name.startsWith(".") ? `${packageName ?? ""}${name}` : name.includes(".") ? name : `${packageName ?? ""}.${name}`
   const components = elements.filter((node) => COMPONENT_TAGS.has(node.name)).map((node): ManifestComponent => ({
     tag: node.name,
     name: qualify(node.attrs.name),

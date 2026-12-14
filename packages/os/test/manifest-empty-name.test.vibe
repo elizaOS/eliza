@@ -1,0 +1,23 @@
+// spec/os/image/provisioning.md, "Story: Check that my launcher holds everything it asks for"
+import { assert, it } from "@effect/vitest"
+import { manifestFacts } from "../src/image/apk.vibe"
+
+const tree = [
+  "E: manifest",
+  '  A: package="com.example.app"',
+  "  E: uses-permission",
+  '    A: name="android.permission.INTERNET"',
+  "  E: uses-permission",
+  '    A: name=""',
+  "  E: application",
+  "    E: activity",
+  '      A: name=""',
+  "    E: activity",
+  '      A: name=".Main"',
+].join("\n")
+
+it("an empty name names nothing", () => {
+  const facts = manifestFacts(tree)
+  assert.deepStrictEqual(facts.permissions, ["android.permission.INTERNET"])
+  assert.deepStrictEqual(facts.components.map((component) => component.name), ["", "com.example.app.Main"])
+})
