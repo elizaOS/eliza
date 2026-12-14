@@ -1,0 +1,18 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { hashArtworkSeed } from "../src/utils/deterministic.vibe"
+
+describe("hashArtworkSeed", () => {
+  it("keeps the seed inside the signed 32-bit range", () => {
+    assert.deepStrictEqual(
+      {
+        empty: hashArtworkSeed(""),
+        a: hashArtworkSeed("a"),
+        // The 31-multiplier hash of this string is exactly -2147483648,
+        // whose Math.abs is 2147483648, one past the signed 32-bit maximum.
+        intMin: hashArtworkSeed("xfjfxtf"),
+      },
+      { empty: 0, a: 97, intMin: 2147483647 },
+    )
+  })
+})
