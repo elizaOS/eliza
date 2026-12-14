@@ -266,8 +266,9 @@ export class TrajectoryLoggerService extends Service {
     if (!ok) return ""
     const item = this.activeMap.get(trajectoryId)
     if (item) {
-      if (options?.source) {
-        this.activeMap.set(trajectoryId, { ...item, source: options.source, metadata: { ...(options.metadata ?? {}) } })
+      const source = options?.source?.trim()
+      if (source) {
+        this.activeMap.set(trajectoryId, { ...item, source, metadata: { ...(options.metadata ?? {}) } })
       } else if (options?.metadata) {
         item.metadata = { ...options.metadata }
       }
