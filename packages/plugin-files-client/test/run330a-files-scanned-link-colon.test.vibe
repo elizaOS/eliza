@@ -1,0 +1,10 @@
+// run330a-files-scanned-link-colon
+import { assert, it } from "@effect/vitest"
+import { scannedLinks } from "../src/documents/scan-links.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(scannedLinks("see:https://example.com/a"), ["https://example.com/a"])
+    assert.deepStrictEqual(scannedLinks("link;https://example.com/b"), ["https://example.com/b"])
+  })
+})
