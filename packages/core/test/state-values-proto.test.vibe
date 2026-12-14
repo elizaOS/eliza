@@ -1,0 +1,14 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { aggregateStateValues } from "../src/runtime/state-composition.vibe"
+
+it("a provider state value named like a prototype is kept as its own entry (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () => {
+    const values = JSON.parse('{"__proto__":{"x":1},"plain":2}')
+    const aggregated = aggregateStateValues(
+        { values: {} } as never,
+        ["p"],
+        { p: { values } } as never,
+    )
+    assert.isTrue(Object.hasOwn(aggregated, "__proto__"))
+    assert.strictEqual(aggregated.plain, 2)
+})

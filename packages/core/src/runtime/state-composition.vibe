@@ -667,7 +667,7 @@ effect function assertComposable(
   try throwIfProviderCompositionAborted(providerSignal, composer.lifecycle.isStopping())
 }
 
-function aggregateStateValues(
+export function aggregateStateValues(
   cachedState: State,
   providerOrderNames: string[],
   currentProviderResults: Record<string, CachedProviderResult>,
@@ -675,19 +675,24 @@ function aggregateStateValues(
   const aggregatedStateValues: Record<string, StateValue> = {
     ...cachedState.values,
   }
-  for (const providerName of providerOrderNames) {
-    const providerResult = currentProviderResults[providerName]
-    if (providerResult?.values && typeof providerResult.values === "object") {
-      Object.assign(aggregatedStateValues, providerResult.values)
+  const absorb = (values: Record<string, StateValue> | undefined) => {
+    if (!values || typeof values !== "object") return
+    for (const [key, value] of Object.entries(values)) {
+      Object.defineProperty(aggregatedStateValues, key, {
+        value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      })
     }
+  }
+  for (const providerName of providerOrderNames) {
+    absorb(currentProviderResults[providerName]?.values)
   }
   const providersToGetNames = new Set(providerOrderNames)
   for (const providerName in currentProviderResults) {
     if (!providersToGetNames.has(providerName)) {
-      const providerResult = currentProviderResults[providerName]
-      if (providerResult?.values && typeof providerResult.values === "object") {
-        Object.assign(aggregatedStateValues, providerResult.values)
-      }
+      absorb(currentProviderResults[providerName]?.values)
     }
   }
   return aggregatedStateValues
@@ -902,7 +907,9 @@ effect function publishState(
     for (const provider of publicProviders) {
       const result = publicProviderResults[provider.name]
       if (result?.values && typeof result.values === "object") {
-        Object.assign(publicValues, result.values)
+        for (const [key, value] of Object.entries(result.values)) {
+          Object.defineProperty(publicValues, key, { value, enumerable: true, writable: true, configurable: true })
+        }
       }
       if (typeof result?.text === "string" && result.text.trim() !== "") {
         publicTexts.push(result.text)
