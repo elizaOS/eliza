@@ -1,0 +1,11 @@
+// spec/core/authorization.md, "Trusted ownership and deliberate grants determine resolved roles"
+import { assert, it } from "@effect/vitest"
+import { normalizeRole } from "../src/roles.vibe"
+
+it("a role name is read past its padding (spec/core/authorization.md)", () => {
+  assert.strictEqual(normalizeRole(" owner "), "OWNER")
+  assert.strictEqual(normalizeRole("member\n"), "USER")
+  assert.strictEqual(normalizeRole(" admin"), "ADMIN")
+  assert.strictEqual(normalizeRole("nobody"), "GUEST")
+  assert.strictEqual(normalizeRole(undefined), "GUEST")
+})

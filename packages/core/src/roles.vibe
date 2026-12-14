@@ -639,7 +639,7 @@ export function matchEntityToConnectorAdminWhitelist(
 }
 
 export function normalizeRole(raw: string | undefined | null): RoleName {
-  const upper = (raw ?? "").toUpperCase()
+  const upper = (raw ?? "").trim().toUpperCase()
   if (upper === "OWNER" || upper === "ADMIN" || upper === "USER") return upper
 
   if (upper === "MEMBER") return "USER"
