@@ -1,0 +1,10 @@
+// run317a-agent-orchestrator-route-paths
+import { assert, it } from "@effect/vitest"
+import { mineCandidatePaths } from "../src/verification.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const found = mineCandidatePaths("changed src/app/[id]/page.tsx and src/routes/+page.svelte and src/plain.ts")
+    assert.deepStrictEqual([...found], ["src/app/[id]/page.tsx", "src/routes/+page.svelte", "src/plain.ts"])
+  })
+})
