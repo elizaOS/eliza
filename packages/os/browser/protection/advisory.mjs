@@ -45,15 +45,22 @@ export function renderProtectionAdvisory(state) {
   words.append(title, detail);
   const button = document.createElement("button");
   button.type = "button";
+  for (const element of [words, button]) {
+    element.dataset.story = 'spec/os/browser/protection.md, "Story: Check a site against the lists this device has loaded"';
+    element.dataset.quint = "pageAdvice";
+  }
   let current = state;
   let advice = "";
   let failed = false;
+  let stale = false;
   let pending = false;
   const write = (node, text) => {
     // Rewriting equal text still mutates the live region, which some screen readers announce.
     if (node.textContent !== text) node.textContent = text;
   };
   const update = (next) => {
+    if (next.revision !== current.revision) failed = false;
+    if (next.nonce !== current.nonce) stale = false;
     current = next;
     const heading = next.marked ? next.copy.marked : next.title;
     const body = `${location.host} · ${next.marked ? next.copy.notScanned : next.detail}`;
@@ -65,13 +72,14 @@ export function renderProtectionAdvisory(state) {
     write(title, heading);
     write(detail, failed ? next.copy.failed : body);
     write(button, next.marked ? next.copy.undo : next.copy.mark);
-    button.disabled = pending || !next.canMark;
+    button.disabled = pending || stale || !next.canMark;
     // A page that removed the bar gets it back; one still in place is not moved.
     if (!host.isConnected) document.documentElement.prepend(host);
   };
   button.addEventListener("click", async (event) => {
     if (!event.isTrusted || button.disabled) return;
     const chosen = current;
+    const displayed = advice;
     pending = true;
     button.disabled = true;
     try {
@@ -83,11 +91,14 @@ export function renderProtectionAdvisory(state) {
       if (!result?.accepted) throw Error("Acknowledgement unavailable");
     } catch {
       // The website stays usable. A failed acknowledgement is never reported as saved.
-      failed = true;
-      write(detail, current.copy.failed);
+      if (chosen.revision === current.revision && displayed === advice) {
+        failed = true;
+        stale = chosen.nonce === current.nonce;
+        write(detail, current.copy.failed);
+      }
     } finally {
       pending = false;
-      button.disabled = !current.canMark;
+      button.disabled = stale || !current.canMark;
     }
   });
   section.append(words, button);
@@ -226,6 +237,7 @@ export function createProtectionAdvisory(
         ? null
         : {
             nonce,
+            revision,
             origin: url.origin,
             copy: labels,
             title: similar
@@ -352,7 +364,16 @@ export function createProtectionAdvisory(
     if (message.marked) acknowledgements.set(origin, shown.evidence);
     else acknowledgements.delete(origin);
     const tabId = sender.tab.id;
-    void show(tabId, sender.url).then(
+    const render = show(tabId, sender.url);
+    const ticket = tickets.get(tabId);
+    const refuse = async () => {
+      rollback();
+      if (epoch === revision && tickets.get(tabId) === ticket) {
+        await show(tabId, sender.url).catch(() => undefined);
+      }
+      respond({ accepted: false });
+    };
+    void render.then(
       (drawn) => {
         if (
           drawn === true &&
@@ -366,14 +387,9 @@ export function createProtectionAdvisory(
           respond({ accepted: true });
           return;
         }
-        rollback();
-        respond({ accepted: false });
+        return refuse();
       },
-      () => {
-        rollback();
-        displays.delete(tabId);
-        respond({ accepted: false });
-      },
+      refuse,
     );
     return true;
   });

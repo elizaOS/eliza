@@ -33,10 +33,19 @@ export function quoteCommandBin(binPath: string): string | undefined {
 declare const VIBESTACK_STUDIO_BUNDLE: boolean;
 let tsModule: typeof TS | undefined;
 /** Load TypeScript lazily so commands that never touch it skip its startup cost. */
-export const tsApi = (): typeof TS => (tsModule ??= (
-  // eslint-disable-next-line @typescript-eslint/no-require-imports -- esbuild needs a literal require to bundle TypeScript lazily for standalone Studio.
-  typeof VIBESTACK_STUDIO_BUNDLE !== "undefined" && VIBESTACK_STUDIO_BUNDLE ? require("typescript") : createRequire(import.meta.url)("typescript")
-) as typeof TS);
+export function tsApi(): typeof TS {
+  if (tsModule) return tsModule;
+  if (typeof VIBESTACK_STUDIO_BUNDLE !== "undefined" && VIBESTACK_STUDIO_BUNDLE) {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports -- esbuild needs a literal require to bundle TypeScript lazily for standalone Studio.
+      return tsModule = require("typescript") as typeof TS;
+    } catch (error) {
+      if (!isRecord(error) || error.code !== "MODULE_NOT_FOUND") throw error;
+    }
+  }
+  const fromHere = createRequire(import.meta.url);
+  return tsModule = fromHere("typescript") as typeof TS;
+}
 
 export const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 /** A hash of several texts, in which no two lists of texts give the same input. */
