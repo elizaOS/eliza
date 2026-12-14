@@ -1,6 +1,6 @@
 // spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"
 import { assert, it } from "@effect/vitest"
-import { editPrompt, normalizePromptCron, schedulePrompt, visibleText } from "../src/automations.vibe"
+import { editPrompt, effectivePromptText, normalizePromptCron, schedulePrompt, visibleText } from "../src/automations.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(visibleText("\u200b"), undefined)
@@ -8,6 +8,15 @@ it("blank-rendering text reads as unset", () => {
   assert.strictEqual(visibleText("e\u0301"), "e\u0301")
   assert.strictEqual(normalizePromptCron("\uFFFC"), undefined)
   assert.strictEqual(normalizePromptCron(" 0  9 * * * "), "0 9 * * *")
+})
+
+it("a cron-only edit re-saves no blank-rendering saved text", () => {
+  const saved = { displayName: "\u200b", instructions: "Water the plants", timezone: "UTC" }
+  assert.strictEqual(effectivePromptText({}, saved), undefined)
+  assert.strictEqual(effectivePromptText({}, { ...saved, displayName: "Plants", instructions: "\u2800" }), undefined)
+  assert.strictEqual(effectivePromptText({}, { ...saved, displayName: "Plants", timezone: "\uFFFC" }), undefined)
+  assert.deepStrictEqual(effectivePromptText({ name: "Plants" }, saved), { displayName: "Plants", instructions: "Water the plants", timezone: "UTC" })
+  assert.deepStrictEqual(effectivePromptText({}, { displayName: " Plants ", instructions: "Water the plants", timezone: "UTC" }), { displayName: "Plants", instructions: "Water the plants", timezone: "UTC" })
 })
 
 it.effect("no prompt is scheduled or edited by blank-rendering text", effect () => {

@@ -213,6 +213,21 @@ export function normalizePromptCron(cron: string | undefined): string | undefine
   return visible === undefined ? undefined : visible.replace(/\s+/g, " ")
 }
 
+// The text an edit re-saves: a supplied replacement, else the saved value —
+// but a legacy saved name/instructions/time zone that renders blank is not
+// re-saved verbatim by a cron-only edit; the edit is refused instead.
+export function effectivePromptText(
+  change: PromptEdit,
+  saved: { readonly displayName: string; readonly instructions: string; readonly timezone: string },
+): { readonly displayName: string; readonly instructions: string; readonly timezone: string } | undefined {
+  const displayName = visibleText(change.name) ?? visibleText(saved.displayName)
+  const instructions = visibleText(change.instructions) ?? visibleText(saved.instructions)
+  const timezone = visibleText(saved.timezone)
+  return displayName === undefined || instructions === undefined || timezone === undefined
+    ? undefined
+    : { displayName, instructions, timezone }
+}
+
 export effect function editPrompt(runtime: IAgentRuntime, row: AutomationRow, change: PromptEdit): AutomationChange!! {
   const refused = (code: string, text: string): AutomationChange => ({ applied: false, code, text: `${text} Nothing was changed.`, version: "" })
   if (row.kind === "task") return refused("AUTOMATION_CHANGE_IN_VIEW", `“${row.name}” is a ${row.label}, which chat cannot change here; change it in Workflows.`)
@@ -230,15 +245,17 @@ export effect function editPrompt(runtime: IAgentRuntime, row: AutomationRow, ch
   if (listed === undefined) return refused("AUTOMATION_UNAVAILABLE", "Scheduled prompts could not be read just now.")
   if (saved === undefined) return refused("AUTOMATION_NOT_FOUND", `“${row.name}” no longer exists.`)
   if (saved.revision !== row.revision) return refused("AUTOMATION_NOT_APPLIED", `“${row.name}” changed after the list was read; read it again first.`)
+  const text = effectivePromptText(change, saved)
+  if (text === undefined) return refused("AUTOMATION_NOT_APPLIED", "A scheduled prompt needs a name, instructions and a time zone that render; rename it or give it new instructions first.")
   const draft: TriggerDraft = {
-    displayName: visibleText(change.name) ?? saved.displayName, instructions: visibleText(change.instructions) ?? saved.instructions, timezone: saved.timezone,
+    displayName: text.displayName, instructions: text.instructions, timezone: text.timezone,
     timing: expression === undefined ? saved.timing : { kind: "cron", expression }, deliveryConversationId: saved.deliveryConversationId,
     ...(saved.program === undefined ? {} : { program: saved.program }),
   }
   const written = (tryPromise(() => prompts.edit(row.id, draft, { tag: "AtRevision", revision: saved.revision })) catch () => undefined)
   if (written === undefined) return { applied: false, code: "AUTOMATION_CHANGE_UNKNOWN", text: `It could not be confirmed whether “${row.name}” was changed. Check Workflows before trying again.`, version: "" }
   switch (written.kind) {
-    case "saved": return { applied: true, code: "", text: `Changed the scheduled prompt “${row.name}”${change.name === undefined || change.name === row.name ? "" : `, now named “${written.trigger.displayName}”`}${expression === undefined ? "" : `, to cron "${expression}" on ${saved.timezone} time`}${change.instructions === undefined ? "" : ", with the new instruction"}. It is ${written.trigger.enabled ? "on" : "off"}.`, version: String(written.trigger.revision) }
+    case "saved": return { applied: true, code: "", text: `Changed the scheduled prompt “${row.name}”${change.name === undefined || change.name === row.name ? "" : `, now named “${written.trigger.displayName}”`}${expression === undefined ? "" : `, to cron "${expression}" on ${text.timezone} time`}${change.instructions === undefined ? "" : ", with the new instruction"}. It is ${written.trigger.enabled ? "on" : "off"}.`, version: String(written.trigger.revision) }
     case "notFound": return refused("AUTOMATION_NOT_FOUND", `“${row.name}” no longer exists.`)
     case "refused": return refused("AUTOMATION_NOT_APPLIED", written.reason === "StaleRevision" ? `“${row.name}” changed after the list was read; read it again first.`
       : saved.program === undefined ? `The change to “${row.name}” was refused.` : `“${row.name}” is a communications recap: chat can move its time or rename it, but what it reads is changed in Workflows.`)
