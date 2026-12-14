@@ -1,0 +1,11 @@
+// spec/form/index.md, "Composite controls normalize nested field paths and require an acyclic dependency graph"
+import { assert, it } from "@effect/vitest"
+import { resolveFormDefinition } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  const resolved = try resolveFormDefinition({ formId: "intake", controls: [{ name: " person ", children: [{ name: " full . name " }] }] })
+  try Effect.try(() => {
+    assert.strictEqual(resolved.fields[0]?.path, "person.full.name")
+    assert.deepStrictEqual(resolved.fields[0]?.segments, ["person", "full", "name"])
+  })
+})
