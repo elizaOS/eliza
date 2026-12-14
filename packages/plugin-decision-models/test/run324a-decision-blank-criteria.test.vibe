@@ -1,0 +1,14 @@
+// run324a-decision-blank-criteria
+import { assert, it } from "@effect/vitest"
+import { validateDecisionParams } from "../src/validation.vibe"
+
+it.effect("regression", effect () => {
+  const blankChoice = validateDecisionParams({ state: "s", questions: { q: { type: "choice", instructions: "pick", criteria: { yes: "", no: "  " } } } } as never, "test") catch () => "refused"
+  const blankScore = validateDecisionParams({ state: "s", questions: { q: { type: "score", instructions: "rate", criteria: ["", "good"] } } } as never, "test") catch () => "refused"
+  const described = validateDecisionParams({ state: "s", questions: { q: { type: "choice", instructions: "pick", criteria: { yes: "it fits", no: "it does not" } } } } as never, "test") catch () => "refused"
+  try Effect.try(() => {
+    assert.equal(blankChoice, "refused")
+    assert.equal(blankScore, "refused")
+    assert.notEqual(described, "refused")
+  })
+})

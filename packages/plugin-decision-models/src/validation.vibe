@@ -173,6 +173,15 @@ export effect function validateDecisionParams(params: DecisionParams, provider: 
           retryable: false,
         })
       }
+      if (!Object.values(question.criteria).every((option) => hasNonEmptyInstructions(option))) {
+        throw new DecisionModelFailed({
+          provider,
+          stage: "validation",
+          status: 400,
+          detail: `Choice question "${id}" contains an option with empty instructions.`,
+          retryable: false,
+        })
+      }
       for (const optionKey of keys) {
         if (optionKey.trim().length === 0) {
           throw new DecisionModelFailed({
@@ -185,7 +194,7 @@ export effect function validateDecisionParams(params: DecisionParams, provider: 
         }
       }
     } else if (question.type === "score") {
-      if (!Array.isArray(question.criteria) || question.criteria.length < MIN_SCORE_LEVELS || question.criteria.length > MAX_SCORE_LEVELS) {
+      if (!Array.isArray(question.criteria) || question.criteria.length < MIN_SCORE_LEVELS || question.criteria.length > MAX_SCORE_LEVELS || !question.criteria.every((level) => hasNonEmptyInstructions(level))) {
         throw new DecisionModelFailed({
           provider,
           stage: "validation",
