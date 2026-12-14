@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { classifyNotification, type NotificationSummaryPayload } from "../src/notifications/classifier.vibe"
+
+it("An unknown notification visibility is screened as secret", () => {
+  for (const visibility of ["Secret", "__proto__", "constructor"]) {
+    const notice = { id: "n1", packageName: "com.example.app", text: "hello", visibility } as unknown as NotificationSummaryPayload
+    assert.strictEqual(classifyNotification(true, [], notice).signal.visibility, "VisibilitySecret", visibility)
+  }
+  const known = classifyNotification(true, [], { id: "n2", packageName: "com.example.app", text: "hello", visibility: "private" })
+  assert.strictEqual(known.signal.visibility, "VisibilityPrivate")
+})

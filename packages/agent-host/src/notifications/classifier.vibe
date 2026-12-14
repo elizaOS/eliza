@@ -294,7 +294,7 @@ export function classifyNotification(
     packageName: trimmedPackage,
     userUnlocked: notice.userUnlocked !== false,
     deviceLocked: notice.deviceLocked === true,
-    visibility: visibilitiesByName[notice.visibility ?? "public"],
+    visibility: Object.hasOwn(visibilitiesByName, notice.visibility ?? "public") ? visibilitiesByName[notice.visibility ?? "public"] : "VisibilitySecret",
     sensitiveContent: classifyContentSensitivity(trimmedPackage, fields),
     isConversation: isConversationNotice(notice),
     bundleHint: inferBundleHint(notice),
