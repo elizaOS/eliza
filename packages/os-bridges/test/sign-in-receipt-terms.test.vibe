@@ -1,0 +1,12 @@
+// spec/os/signIn/flow.md, "Story: Cancel or resend exactly the request I mean"
+import { assert, it } from "@effect/vitest"
+import { Receipt } from "../src/bridges/sign-in.schema.vibe"
+
+it("sign-in settles only on a receipt whose terms can hold (spec/os/signIn/flow.md)", () => {
+  const decode = (value: unknown) => Option.isSome(Schema.decodeUnknownOption(Receipt)(value))
+  assert.isFalse(decode({ request: 1, attempt: 1, verdict: "factor-asked", factors: [], expiresAt: 1000 }))
+  assert.isFalse(decode({ request: 1, attempt: 1, verdict: "factor-asked", factors: ["totp", "totp"], expiresAt: 1000 }))
+  assert.isTrue(decode({ request: 1, attempt: 1, verdict: "factor-asked", factors: ["totp", "sms"], expiresAt: 1000 }))
+  assert.isFalse(decode({ request: 1, attempt: 1, verdict: "code-on-its-way", expiresAt: 1000, resendAt: 2000 }))
+  assert.isTrue(decode({ request: 1, attempt: 1, verdict: "code-on-its-way", expiresAt: 1000, resendAt: 500 }))
+})
