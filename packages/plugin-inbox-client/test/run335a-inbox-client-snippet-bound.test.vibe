@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { compactMailSnippet } from "../src/mailbox/preview.vibe"
+
+describe("compactMailSnippet bound", () => {
+  it.effect("keeps a mail snippet inside the bound it was given", effect () => {
+    const text = "x".repeat(100)
+    try Effect.try(() => {
+      assert.strictEqual(compactMailSnippet(text, 5).length, 5)
+      assert.strictEqual(compactMailSnippet(text, Number.NaN).length, 100)
+      assert.strictEqual(compactMailSnippet(text, 2.9).length, 2)
+    })
+  })
+})
