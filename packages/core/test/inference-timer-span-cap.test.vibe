@@ -1,0 +1,20 @@
+// spec/core/inferenceTiming.md, "Span capacity records an anomaly and each closer appends at most once"
+import { assert, it } from "@effect/vitest"
+import { InferenceTurnTimer } from "../src/inference-timing.vibe"
+
+function keptSpans(maxSpans: number, attempts: number): { kept: number; anomalies: string[] } {
+  const timer = new InferenceTurnTimer({ turnId: "t", label: "test", maxSpans })
+  for (let index = 0; index < attempts; index += 1) {
+    timer.recordSpan(`span-${index}`, 1)
+  }
+  const summary = timer.summary()
+  return { kept: summary.spans.length, anomalies: summary.anomalies }
+}
+
+it("a non-finite or fractional span cap still bounds recorded spans (spec/core/inferenceTiming.md)", () => {
+  assert.deepStrictEqual(keptSpans(Number.NaN, 513), { kept: 512, anomalies: ["span-cap"] })
+  assert.deepStrictEqual(keptSpans(Number.POSITIVE_INFINITY, 513), { kept: 512, anomalies: ["span-cap"] })
+  assert.deepStrictEqual(keptSpans(1.5, 3), { kept: 1, anomalies: ["span-cap"] })
+  assert.deepStrictEqual(keptSpans(2, 3), { kept: 2, anomalies: ["span-cap"] })
+  assert.deepStrictEqual(keptSpans(0, 3), { kept: 1, anomalies: ["span-cap"] })
+})
