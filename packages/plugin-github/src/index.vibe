@@ -316,9 +316,11 @@ export effect function githubChange(runtime: IAgentRuntime, message: Memory, inp
   if (receipt.id <= 0) return { outcome: failed("GitHub did not return a mutation receipt.") }
   const accepted = try journal.observe(proposal, { tag: "GitHubSuccess", providerReceipt: String(receipt.id) }, by)
   const assigned = receipt.assignees?.map(user => user.login) ?? []
-  const link = receipt.html_url === undefined ? "" : ` ${receipt.html_url}`
+  const receiptNumber = receipt.number !== undefined && Number.isSafeInteger(receipt.number) && receipt.number > 0 ? receipt.number : undefined
+  const cleanLink = receipt.html_url?.replace(/[\u0000-\u001f\u007f]+/gu, "").trim()
+  const link = cleanLink ? ` ${cleanLink}` : ""
   const omitted = omissions({ labels: op.tag === "CreateIssue" ? missingCaseInsensitive(op.labels, receipt.labels?.map(label => label.name) ?? []) : [], assignees: op.tag === "CreateIssue" || op.tag === "AssignIssue" ? missingCaseInsensitive(op.assignees, assigned) : [] })
-  return { accepted, changed: { text: `GitHub confirmed the operation${receipt.number === undefined ? "" : ` for #${receipt.number}`}.${omitted.text}${link}`, data: { receiptId: receipt.id, ...omitted.data }, resourceId: receipt.number === undefined ? `${where}/${receipt.id}` : `${where}#${receipt.number}` } }
+  return { accepted, changed: { text: `GitHub confirmed the operation${receiptNumber === undefined ? "" : ` for #${receiptNumber}`}.${omitted.text}${link}`, data: { receiptId: receipt.id, ...omitted.data }, resourceId: receiptNumber === undefined ? `${where}/${receipt.id}` : `${where}#${receiptNumber}` } }
 }
 
 type AcceptedObservation = Extract<Effect.Success<ReturnType<typeof githubChange>>, { readonly accepted: unknown }>["accepted"]

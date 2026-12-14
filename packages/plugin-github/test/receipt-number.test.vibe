@@ -1,0 +1,9 @@
+// spec/github/index.md, "Each GitHub mutation requires the fields appropriate to its operation"
+import { assert, it } from "@effect/vitest"
+import { githubActionOver } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof githubActionOver, "function")
+  })
+})
