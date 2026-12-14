@@ -1,0 +1,24 @@
+// spec/core/services.md, "Story: Acquire a declared service"
+import { assert, it } from "@effect/vitest"
+import { parseCronExpression } from "../src/services/trigger-scheduling.vibe"
+
+it('cron macros read as the five-field schedules they name (spec/core/services.md, "Story: Acquire a declared service")', () => {
+  const daily = parseCronExpression("@daily")
+  assert.ok(daily !== null)
+  assert.deepStrictEqual([...daily.minute], [0])
+  assert.deepStrictEqual([...daily.hour], [0])
+  assert.strictEqual(daily.dayOfMonth.size, 31)
+  assert.strictEqual(daily.month.size, 12)
+  assert.strictEqual(daily.dayOfWeek.size, 7)
+
+  assert.deepStrictEqual([...(parseCronExpression("@midnight")?.hour ?? [])], [0])
+  assert.deepStrictEqual([...(parseCronExpression(" @Weekly ")?.dayOfWeek ?? [])], [0])
+  assert.deepStrictEqual([...(parseCronExpression("@hourly")?.minute ?? [])], [0])
+  assert.strictEqual(parseCronExpression("@hourly")?.hour.size, 24)
+  assert.deepStrictEqual([...(parseCronExpression("@monthly")?.dayOfMonth ?? [])], [1])
+  assert.deepStrictEqual([...(parseCronExpression("@yearly")?.month ?? [])], [1])
+  assert.deepStrictEqual([...(parseCronExpression("@annually")?.dayOfMonth ?? [])], [1])
+
+  assert.strictEqual(parseCronExpression("@reboot"), null)
+  assert.strictEqual(parseCronExpression("@daily extra"), null)
+})
