@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeContextId } from "../src/runtime/context-normalization.vibe"
+
+it("A camelCase context id normalizes to its snake_case form", () => {
+  assert.strictEqual(normalizeContextId("agentSurface"), "agent_surface")
+  assert.strictEqual(normalizeContextId("Agent Surface"), "agent_surface")
+  assert.strictEqual(normalizeContextId("agent-surface"), "agent_surface")
+  assert.strictEqual(normalizeContextId("wallet"), "wallet")
+})
