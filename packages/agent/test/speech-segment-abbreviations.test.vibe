@@ -1,0 +1,9 @@
+// spec/agent/voice/clientAudio.md, "Segments play in order once each, and Stop silences the reply at once"
+import { assert, it } from "@effect/vitest"
+import { speechSegmentsWithSource } from "../src/voice/playback.vibe"
+
+it("abbreviations in any case do not split a speech segment (spec/agent/voice/clientAudio.md)", () => {
+  assert.strictEqual(speechSegmentsWithSource("dr. smith went home. then left.")[0].text, "dr. smith went home.")
+  assert.strictEqual(speechSegmentsWithSource("MR. Jones left. Then lunch.")[0].text, "MR. Jones left.")
+  assert.strictEqual(speechSegmentsWithSource("He finished 1st. Then lunch.")[0].text, "He finished 1st.")
+})
