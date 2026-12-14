@@ -1,0 +1,11 @@
+// run317a-agent-orchestrator-envelope-last
+import { assert, it } from "@effect/vitest"
+import { parseCompletionEnvelope } from "../src/verification.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const env = (s: string) => "```completion-envelope\n" + JSON.stringify({ status: s, summary: s, changedFiles: [], tests: [], criteria: [] }) + "\n```"
+    const parsed = parseCompletionEnvelope("Example:\n" + env("blocked") + "\nDone:\n" + env("completed"))
+    assert.strictEqual(parsed?.summary, "completed")
+  })
+})
