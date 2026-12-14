@@ -1,0 +1,16 @@
+// spec/core/authorization.md, "Story: Read only the authorized records"
+import { assert, it } from "@effect/vitest"
+import { redactSensitiveRequestMetadata } from "../src/sensitive-request-policy.vibe"
+
+it("plural sensitive keys are masked like the singular forms (spec/core/authorization.md, 'Story: Read only the authorized records')", () => {
+    for (const key of ["credentials", "clientSecrets", "accessTokens", "passwords", "apiKeys", "refresh_tokens", "privateKeys"]) {
+        assert.deepStrictEqual(redactSensitiveRequestMetadata({ [key]: "sk-live-value" }), { [key]: "[redacted]" }, key)
+    }
+    assert.deepStrictEqual(
+        redactSensitiveRequestMetadata({ nested: { credentials: "sk-live-value", label: "plain" } }),
+        { nested: { credentials: "[redacted]", label: "plain" } },
+    )
+    for (const key of ["secretary", "tokenizer", "username"]) {
+        assert.deepStrictEqual(redactSensitiveRequestMetadata({ [key]: "plain-value" }), { [key]: "plain-value" }, key)
+    }
+})

@@ -197,7 +197,7 @@ export interface SensitiveRequestDeliveryPlan {
 }
 
 const SENSITIVE_REQUEST_METADATA_KEY_RE =
-  /(^|[_-])(authorization|bearer|credential|jwt|password|private|secret|signature|token)([_-]|$)|api[_-]?key/i
+  /(^|[_-])(authorization|bearer|credential|jwt|password|private|secret|signature|token)s?([_-]|$)|api[_-]?keys?/i
 
 const CAMEL_CASE_BOUNDARY_RE = /([a-z])([A-Z])/g
 const ACRONYM_BOUNDARY_RE = /([A-Z]+)([A-Z][a-z])/g
