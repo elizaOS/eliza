@@ -1,0 +1,23 @@
+// spec/assistant/travel.md, "Story: Keep my trip to the day I said I am back"
+import { assert, it } from "@effect/vitest"
+import { todayOf, travelUntil, visibleText } from "../src/travel.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it("no trip is kept by a blank-rendering return day", () => {
+  assert.strictEqual(travelUntil("\u200b"), undefined)
+  assert.strictEqual(travelUntil("\u0301"), undefined)
+  assert.strictEqual(travelUntil("\u200b2026-12-20"), undefined)
+  assert.strictEqual(travelUntil(" 2026-12-20 "), "2026-12-20")
+  assert.strictEqual(travelUntil(undefined), undefined)
+})
+
+it("no travel prompt is dated by a blank-rendering today", () => {
+  assert.strictEqual(todayOf({ today: "\uFFFC" }), undefined)
+  assert.strictEqual(todayOf({ today: "2026-\u200b12-14" }), undefined)
+  assert.strictEqual(todayOf({ today: " 2026-12-14 " }), "2026-12-14")
+})
