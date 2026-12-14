@@ -1,0 +1,10 @@
+import { assert, describe, it } from "@effect/vitest"
+import { extractAsciiEmailAddress } from "../src/inbox/email-address.vibe"
+
+describe("extractAsciiEmailAddress sentence punctuation", () => {
+  it("extracts an email address a sentence ends with a full stop", () => {
+    assert.strictEqual(extractAsciiEmailAddress("Write to ana@example.com."), "ana@example.com")
+    assert.strictEqual(extractAsciiEmailAddress("Write to ana@example.com"), "ana@example.com")
+    assert.isNull(extractAsciiEmailAddress("Write to ana@example."))
+  })
+})
