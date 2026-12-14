@@ -1,0 +1,30 @@
+import { assert, it } from "@effect/vitest"
+import { provisioningComponents } from "../aosp/launcher-provisioning.mjs"
+
+const activity = (name, enabled, action, categories) => [
+  "    E: activity (line=1)",
+  `      A: android:name(0x01010003)="${name}" (Raw: "${name}")`,
+  "      A: android:exported(0x01010010)=(type 0x12)0xffffffff",
+  `      A: android:enabled(0x0101000e)=(type 0x12)${enabled}`,
+  "      E: intent-filter (line=2)",
+  "        E: action (line=3)",
+  `          A: android:name(0x01010003)="${action}" (Raw: "${action}")`,
+  ...categories.flatMap((category) => [
+    "        E: category (line=4)",
+    `          A: android:name(0x01010003)="${category}" (Raw: "${category}")`
+  ])
+].join("\n")
+
+it.effect("no default is provisioned from a disabled component", () => effect {
+  try Effect.try(() => {
+    const assist = activity("com.example.Assist", "0xffffffff", "android.intent.action.ASSIST", ["android.intent.category.DEFAULT"])
+    const disabledHome = activity("com.example.Home", "0x0", "android.intent.action.MAIN",
+      ["android.intent.category.HOME", "android.intent.category.DEFAULT"])
+    const enabledHome = activity("com.example.Home", "0xffffffff", "android.intent.action.MAIN",
+      ["android.intent.category.HOME", "android.intent.category.DEFAULT"])
+    let refused = false
+    try { provisioningComponents(`${disabledHome}\n${assist}`, "com.example") } catch { refused = true }
+    assert.strictEqual(refused, true)
+    assert.strictEqual(provisioningComponents(`${enabledHome}\n${assist}`, "com.example").home, "com.example.Home")
+  })
+})

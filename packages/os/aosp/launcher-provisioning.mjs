@@ -132,6 +132,8 @@ export function provisioningComponents(
       );
     if (!["true", "0xffffffff"].includes(rows[0].exported))
       throw new Error(`The ${what} must be explicitly exported`);
+    if (["false", "0x0"].includes(rows[0].enabled))
+      throw new Error(`The ${what} must not be disabled`);
     const name = qualify(rows[0].name);
     if (!component.test(name ?? ""))
       throw new Error(`Invalid ${what} component ${name}`);
