@@ -1,0 +1,12 @@
+// spec/agent/models/binding.md, "A rate limit holds the account for the provider's whole retry time, and for at most 4 s on a Cerebras own-key endpoint"
+import { assert, it } from "@effect/vitest"
+import { onCerebras } from "../src/models/binding.vibe"
+
+it("a Cerebras endpoint spelled with a trailing dot is still Cerebras (spec/agent/models/binding.md)", () => {
+  assert.isTrue(onCerebras("https://api.cerebras.ai/v1"))
+  assert.isTrue(onCerebras("https://api.cerebras.ai./v1"))
+  assert.isTrue(onCerebras("https://cerebras.ai./v1"))
+  assert.isFalse(onCerebras("https://evilcerebras.ai/v1"))
+  assert.isFalse(onCerebras("https://cerebras.ai.evil.example/v1"))
+  assert.isFalse(onCerebras("https://cerebras.ai../v1"))
+})

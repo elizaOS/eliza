@@ -79,7 +79,7 @@ function shapeOf(key: Redacted.Redacted<string>): KeyShape {
 const noKey: HeldCredential = { version: 0, value: Redacted.make("") }
 
 export function onCerebras(baseUrl: string): boolean {
-  return /(?:^|\.)cerebras\.ai$/i.test(URL.parse(baseUrl)?.hostname ?? "")
+  return /(?:^|\.)cerebras\.ai$/i.test((URL.parse(baseUrl)?.hostname ?? "").replace(/\.$/, ""))
 }
 
 effect function held() {
