@@ -1,0 +1,14 @@
+// spec/os/android/contacts.md, "Story: Name the numbers I am already looking at"
+import { assert, it } from "@effect/vitest"
+import { parseContactNames } from "../src/bridges/contacts.vibe"
+
+it.effect("a contact is named only with a photo that can decode (spec/os/android/contacts.md)", effect () => {
+  const asked = ["+15550100"]
+  const named = (photo: string) => ({ names: [{ number: "+15550100", name: "Ada", photo }] })
+  const malformed = try parseContactNames(named("data:image/jpeg;base64,AB="), asked) catch effect () => "refused"
+  assert.strictEqual(malformed, "refused")
+  const padded = try parseContactNames(named("data:image/jpeg;base64,ABC=="), asked) catch effect () => "refused"
+  assert.strictEqual(padded, "refused")
+  const sound = try parseContactNames(named("data:image/jpeg;base64,QUI="), asked)
+  assert.strictEqual(sound.get("+15550100")?.name, "Ada")
+})
