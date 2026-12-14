@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { usd } from "../src/billing/plans.vibe"
+
+it("A negative or fractional allowance formats as readable money", () => {
+  assert.strictEqual(usd(-1_500_000), "-1.500000")
+  assert.strictEqual(usd(1_234_567), "1.234567")
+  assert.strictEqual(usd(999_999.9), "0.999999")
+})
