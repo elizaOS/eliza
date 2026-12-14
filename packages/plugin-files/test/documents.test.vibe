@@ -243,6 +243,9 @@ it.effect(`Turn a scanned poster into a Calendar draft I review (spec/files/scan
       .map((text) => { const found = details(text); return [found.fields.date, found.fields.time, found.sourceZone] }),
       [["2026-10-11", "02:00", "UTC-12:00"], ["2026-10-10", "00:00", "UTC+14:00"]])
     assert.deepEqual([details("Book fair\nOctober 10, 2026\nVenue: Library").allDay, details("Book fair\nOctober 10, 2026\nNoon").allDay], [true, false])
+    assert.deepEqual([details("Book fair\nOctober 10, 2026\nNoon").fields.time, details("Book fair\nOctober 10, 2026\nMidnight").fields.time], ["12:00", "00:00"])
+    assert.deepEqual(suggestScanEvent("Brunch\nOctober 10, 2026\nNoon - 2 PM"), { title: "Brunch", date: "2026-10-10", time: "12:00", minutes: 120, location: "" })
+    assert.deepEqual(suggestScanEvent("Brunch\nOctober 10, 2026\n11 AM - noon"), { title: "Brunch", date: "2026-10-10", time: "11:00", minutes: 60, location: "" })
     assert.deepEqual(repeating.recurrence, { repeat: "weekly", evidence: "Every Tuesday" })
     assert.deepEqual([details("Club\nEvery other week\n6 PM").recurrence, details("Club\nDaily and every Tuesday\n6 PM").recurrence], [null, null])
     assert.deepEqual(timed, { title: "Reviewed event", location: "Hall", notes: "Exact reviewed OCR text", repeat: "none", date: "2027-01-02", dayOffset: 2, allDay: false, time: "23:45", minutes: 90 })
