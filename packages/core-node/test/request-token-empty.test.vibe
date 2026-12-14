@@ -1,0 +1,11 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { tokenMatches } from "../src/security/request-token.vibe"
+
+it("an empty expected token matches nothing (spec/core/privacy.md, 'Story: Publish scrub completion only after durable privacy work')", () => {
+    assert.strictEqual(tokenMatches("", ""), false)
+    assert.strictEqual(tokenMatches("", "anything"), false)
+    assert.strictEqual(tokenMatches("secret-token", "secret-token"), true)
+    assert.strictEqual(tokenMatches("secret-token", ""), false)
+    assert.strictEqual(tokenMatches("secret-token", "secret-tokem"), false)
+})
