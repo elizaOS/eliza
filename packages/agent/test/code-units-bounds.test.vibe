@@ -1,0 +1,10 @@
+// spec/agent/conversation/replyStream.md, "The frames written rebuild exactly the text the client holds"
+import { assert, it } from "@effect/vitest"
+import { textOf, unitsOf } from "../src/conversation/code-units.vibe"
+
+it("reply text rebuilds exactly, and only from real code units (spec/agent/conversation/replyStream.md)", () => {
+  assert.strictEqual(textOf(unitsOf("héllo 😀")), "héllo 😀")
+  assert.throws(() => textOf([65536]))
+  assert.throws(() => textOf([-1]))
+  assert.throws(() => textOf([65.9]))
+})
