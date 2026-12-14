@@ -237,7 +237,6 @@ module node {
         const handoff = direct && directEligible(checked.opType)
         const askBeforeActing = Object.getOwnPropertyDescriptor(message.content.metadata ?? {}, "askBeforeActing")?.value === true
         const told = family?.proposedText(operation, { direct, timeZone, ownerText, ...(askBeforeActing ? { askBeforeActing } : {}) })
-        // The phone supplies the answer after this handoff. A second model turn here can block the read itself.
         const pendingCallRead = handoff && !replayed && earlier.length === 0 && operation.type === "calls_read_recent"
           && turn.completesReads && showsReadReplyOrigin(state) && state.origin.inReplyTo === message.id
           && state.origin.conversationId === turn.conversationId && state.origin.requestId === turn.requestId
