@@ -1,0 +1,11 @@
+// run318a-network-ordinal-suffix
+import { assert, it } from "@effect/vitest"
+import { statedNetworkWindow } from "../src/dates.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const today = Date.UTC(2026, 0, 1) / 86_400_000
+    assert.ok(statedNetworkWindow("from 1st January", today).begins >= 0)
+    assert.ok(statedNetworkWindow("from 1nd January", today).begins < 0)
+  })
+})
