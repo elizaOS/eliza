@@ -1,4 +1,35 @@
 // spec/browser/paymentControl.md, "Story: Distinguish a control that may pay from entry, navigation and other sends"; spec/browser/paymentControl.md, "Story: Ask before guiding the person to a payment control"; spec/browser/paymentControl.md, "The structural classifier gives the control's own evidence precedence"; spec/browser/paymentControl.md, "Direct guidance and an agent handoff have distinct inputs"; spec/browser/paymentControl.md, "Independently established payment evidence is money in both paths"; spec/browser/paymentControl.md, "Opt-in boxes that are ticked or unclear are named, never called clear"; spec/browser/paymentControl.md, "A payment control gets a pointer for the person only after the money question, and never an agent press"
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+const BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls) name nothing here: a value made
+// only of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; blank edges are stripped and a
+// visible value is otherwise returned unmutated. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(BLANK_EDGE, "")
+  return cleaned.replace(BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. A combining mark at the start has no base
+// character, so a mark-prefixed id is refused too; marks after a base stay
+// accepted. Only a clean, visible id is returned, trimmed of whitespace.
+export function visibleId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (visibleText(trimmed) === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
 import {
   agentMayPressPaymentConsequence,
   classifyReplacementPersonConsequence,
@@ -38,6 +69,11 @@ export interface PaymentControlDecision {
   readonly agentMayPress: boolean
 }
 
+export function handedControlMatches(handedControlRef: string, controlRef: string | undefined): boolean {
+  const handed = visibleId(handedControlRef)
+  return handed !== undefined && handed === visibleId(controlRef)
+}
+
 export function evaluatePaymentControl(input: PaymentControlReviewInput): PaymentControlDecision {
   const paymentFacts = extractPaymentEvidence(input.control, input.pageElements, input.pageText)
   const handedMoneyForRef = input.guidance.handedMoneyForRef || (
@@ -48,7 +84,7 @@ export function evaluatePaymentControl(input: PaymentControlReviewInput): Paymen
       input.agentHandoff.convertedToPerson,
       input.agentHandoff.pressOrFollow,
       input.agentHandoff.floorMoney,
-      input.agentHandoff.handedControlRef === input.control.ref,
+      handedControlMatches(input.agentHandoff.handedControlRef, input.control.ref),
     )
   )
   const guidance: PaymentGuidanceEvidence = { ...input.guidance, handedMoneyForRef }

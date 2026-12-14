@@ -1,0 +1,19 @@
+// spec/browser/paymentControl.md, "Direct guidance and an agent handoff have distinct inputs"
+import { assert, it } from "@effect/vitest"
+import { handedControlMatches, visibleText } from "../src/payment-control.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it("no payment control is handed off by a blank-rendering reference", () => {
+  assert.strictEqual(handedControlMatches("\u200b", "\u200b"), false)
+  assert.strictEqual(handedControlMatches("\uFFFC", "\uFFFC"), false)
+  assert.strictEqual(handedControlMatches("ref\u200b-1", "ref\u200b-1"), false)
+  assert.strictEqual(handedControlMatches("\u0301ref-1", "\u0301ref-1"), false)
+  assert.strictEqual(handedControlMatches(" ref-1 ", "ref-1"), true)
+  assert.strictEqual(handedControlMatches("ref-1", "ref-2"), false)
+  assert.strictEqual(handedControlMatches("ref-1", undefined), false)
+})
