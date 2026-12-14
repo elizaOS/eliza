@@ -1,0 +1,11 @@
+// spec/core/services.md, "Story: Acquire a declared service"
+import { assert, it } from "@effect/vitest"
+import { sanitizeTrajectoryJsonValue } from "../src/services/trajectory-json.vibe"
+
+it("a trajectory value is sanitized only to a depth that can hold (spec/core/services.md)", () => {
+  let deep: Record<string, unknown> = { leaf: 1 }
+  for (let i = 0; i < 5000; i += 1) deep = { next: deep }
+  const sanitized = sanitizeTrajectoryJsonValue(deep)
+  assert.include(JSON.stringify(sanitized), "[Truncated]")
+  assert.deepStrictEqual(sanitizeTrajectoryJsonValue({ a: [1, "x"] }), { a: [1, "x"] })
+})
