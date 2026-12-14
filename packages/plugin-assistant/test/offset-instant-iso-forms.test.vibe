@@ -1,0 +1,16 @@
+// spec/assistant/reminders.md, "A delay moves a waiting reminder to that long after the request, and anything else changes nothing"
+import { assert, it } from "@effect/vitest"
+import { offsetInstant } from "../src/time.vibe"
+
+it('an offset instant reads in the ISO forms other tools emit (spec/assistant/reminders.md, "A delay moves a waiting reminder to that long after the request, and anything else changes nothing")', () => {
+  const expected = Date.parse("2026-12-20T10:00:00+07:00")
+  assert.strictEqual(offsetInstant("2026-12-20T10:00:00+07:00"), expected)
+  assert.strictEqual(offsetInstant("2026-12-20T10:00:00+0700"), expected)
+  assert.strictEqual(offsetInstant("2026-12-20T10:00:00+07"), expected)
+  assert.strictEqual(offsetInstant("2026-12-20 10:00:00+07:00"), expected)
+  assert.strictEqual(offsetInstant("2026-12-20t03:00:00z"), expected)
+  assert.strictEqual(offsetInstant("2026-12-20T10:00:00.123456+07:00"), expected + 123)
+  assert.strictEqual(offsetInstant("2026-12-20T10:00:00"), undefined)
+  assert.strictEqual(offsetInstant("2026-02-30T10:00:00+07:00"), undefined)
+  assert.strictEqual(offsetInstant("2026-12-20T25:00:00+07:00"), undefined)
+})
