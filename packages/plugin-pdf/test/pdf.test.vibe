@@ -1,7 +1,7 @@
 // spec/pdf/index.md, "Story: Read text and metadata from a PDF"; spec/pdf/index.md, "Story: Extract a complete document while my request is active"
 import { assert, describe, it } from "@effect/vitest"
 import { AgentRuntime, ModelType } from "@elizaos/core"
-import { PdfExtractionFailed, PdfReadSession, PdfService, plugin, type PdfReadPage } from "../src/index.vibe"
+import { PdfExtractionFailed, PdfReadSession, PdfService, nativeTextFromItems, plugin, type PdfReadPage } from "../src/index.vibe"
 
 module node {
   interface PdfFixtureSpec {
@@ -150,6 +150,14 @@ describe('Read text and metadata from a PDF (spec/pdf/index.md, "Story: Read tex
       await service.stop()
       await runtime.stop()
     }
+  })
+
+  it("keeps positioned runs on one line apart without splitting a word", () => {
+    const item = (str: string, x: number, y: number, width: number) => ({ str, hasEOL: false, transform: [12, 0, 0, 12, x, y], width, height: 12 })
+    assert.strictEqual(nativeTextFromItems([item("Name", 72, 720, 30), item("Amount", 200, 720, 40)]), "Name Amount")
+    assert.strictEqual(nativeTextFromItems([item("Hel", 72, 720, 20), item("lo", 93, 720, 12)]), "Hello")
+    assert.strictEqual(nativeTextFromItems([item("Alpha", 72, 720, 34), item("Beta", 72, 700, 26)]), "Alpha\nBeta")
+    assert.strictEqual(nativeTextFromItems([item("Page One ", 72, 720, 58), item("Alpha", 131, 720, 34)]), "Page One Alpha")
   })
 })
 
