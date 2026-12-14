@@ -2,11 +2,24 @@
 import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { ChannelType, type UUID } from "@elizaos/core"
-import { fenceSqliteLease, openSqlite, openSqliteAdapter, sqlitePlugin } from "../src/index.vibe"
+import { fenceSqliteLease, openSqlite, openSqliteAdapter, SqliteDatabaseAdapter, sqlitePlugin } from "../src/index.vibe"
+
+module node {
+  import { DatabaseSync } from "node:sqlite"
+
+  export function openSharedMemoryDb() {
+    return new DatabaseSync(":memory:")
+  }
+}
+
+import { openSharedMemoryDb } from node
 
 const AGENT_A = "00000000-0000-0000-0000-000000000001" as UUID
+const AGENT_B = "00000000-0000-0000-0000-000000000002" as UUID
 const WORLD_1 = "00000000-0000-0000-0000-000000000010" as UUID
 const ROOM_1 = "00000000-0000-0000-0000-000000000020" as UUID
+const ROOM_11 = "00000000-0000-0000-0000-00000000002a" as UUID
+const ROOM_12 = "00000000-0000-0000-0000-00000000002b" as UUID
 const ENTITY_1 = "00000000-0000-0000-0000-000000000030" as UUID
 const ENTITY_2 = "00000000-0000-0000-0000-000000000031" as UUID
 const COMP_1 = "00000000-0000-0000-0000-000000000040" as UUID
@@ -164,3 +177,23 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
     })
   }
 })
+
+it.effect(`Deleting rooms stays inside the owning agent (spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions")`, effect () => {
+  try tryPromise(async () => {
+    const db = openSharedMemoryDb()
+    try {
+      const adapterA = new SqliteDatabaseAdapter(db, AGENT_A)
+      const adapterB = new SqliteDatabaseAdapter(db, AGENT_B)
+      await adapterA.createRooms([{ id: ROOM_11, agentId: AGENT_A, worldId: WORLD_1, name: "A room", source: "cli", type: ChannelType.DM }])
+      await adapterB.createRooms([{ id: ROOM_12, agentId: AGENT_B, worldId: WORLD_1, name: "B room", source: "cli", type: ChannelType.DM }])
+      await adapterA.deleteRooms([])
+      assert.deepStrictEqual((await adapterB.getRoomsByIds([ROOM_12])).map((room) => room.id), [ROOM_12])
+      await adapterA.deleteRooms([ROOM_11, ROOM_12])
+      assert.deepStrictEqual(await adapterA.getRoomsByIds([ROOM_11]), [])
+      assert.deepStrictEqual((await adapterB.getRoomsByIds([ROOM_12])).map((room) => room.id), [ROOM_12])
+    } finally {
+      db.close()
+    }
+  })
+})
+
