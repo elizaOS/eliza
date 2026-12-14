@@ -1,0 +1,10 @@
+// run321a-video-caption-blank-url
+import { assert, it } from "@effect/vitest"
+import { pinVideoCaption } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const pinned = pinVideoCaption({ id: "v", title: "t", subtitles: { en: [{ url: "  ", ext: "srt" }, { url: " https://example.com/c.vtt ", ext: "vtt" }] } } as never)
+    assert.ok(JSON.stringify(pinned).includes("https://example.com/c.vtt"))
+  })
+})
