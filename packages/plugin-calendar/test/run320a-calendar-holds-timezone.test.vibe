@@ -1,0 +1,13 @@
+// run320a-calendar-holds-timezone
+import { assert, it } from "@effect/vitest"
+import { holdsFields } from "../src/plugin/providers.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const event = { title: "T", description: "", location: "", isAllDay: false, startAt: "2026-01-01T10:00:00Z", endAt: "2026-01-01T11:00:00Z", timezone: "America/New_York", attendees: [] }
+    const fields = { title: "T", description: "", location: "", isAllDay: false, startAt: event.startAt, endAt: event.endAt, timeZone: "America/New_York" }
+    assert.equal(holdsFields(event as never, fields as never), true)
+    assert.equal(holdsFields(event as never, { ...fields, timeZone: "Europe/London" } as never), false)
+    assert.equal(holdsFields({ ...event, timezone: null } as never, { ...fields, timeZone: "UTC" } as never), true)
+  })
+})
