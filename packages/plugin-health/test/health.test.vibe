@@ -204,6 +204,53 @@ describe("Health connectors, interval summaries, and screen-time classification 
     }
   })
 
+  it.effect("A blank connector source id falls back to the source the payload also names (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const t0 = Date.UTC(2026, 2, 10, 0, 0, 0)
+    const t1 = Date.UTC(2026, 2, 10, 1, 0, 0)
+    const apple = try decodeAppleHealthPayload(ownerId, {
+      samples: [{
+        type: "HKCategoryTypeIdentifierSleepAnalysis",
+        value: "asleepDeep",
+        startDate: t0,
+        endDate: t1,
+        sourceId: "  ",
+        sourceRevision: { source: { bundleIdentifier: "com.apple.health.watch" } },
+      }],
+    })
+    const android = try decodeHealthConnectPayload(ownerId, {
+      sleepSessions: [{
+        startTime: t0,
+        endTime: t1,
+        sourceId: "",
+        metadata: { dataOrigin: { packageName: "com.oura.ring" } },
+      }],
+    })
+    const googleFit = try decodeGoogleFitPayload(ownerId, {
+      dataset: [{
+        dataSourceId: "derived:com.google.step_count.delta",
+        point: [{
+          startTimeMillis: t0,
+          endTimeMillis: t1,
+          dataTypeName: "com.google.step_count.delta",
+          originDataSourceId: " ",
+        }],
+      }],
+      session: [{
+        startTimeMillis: t0,
+        endTimeMillis: t1,
+        activityType: 72,
+        name: "Night Sleep",
+        application: { packageName: "", name: "Fitness" },
+      }],
+    })
+    try Effect.try(() => {
+      assert.strictEqual(apple.observations[0]?.sourceId, "apple-health:com.apple.health.watch")
+      assert.strictEqual(android.observations[0]?.sourceId, "health-connect:com.oura.ring")
+      assert.strictEqual(googleFit.observations[0]?.sourceId, "google-fit:derived-com.google.step_count.delta")
+      assert.strictEqual(googleFit.observations[1]?.sourceId, "google-fit:fitness")
+    })
+  })
+
   it.effect("Google Fit sleep segments skip awake and out-of-bed stages (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
     const ownerId = "owner-1"
     const t0 = Date.UTC(2026, 2, 10, 0, 0, 0)
