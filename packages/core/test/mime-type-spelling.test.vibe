@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { ContentType } from "../src/types/primitives.vibe"
+import { getContentTypeFromMimeType } from "../src/utils.vibe"
+
+it("content is kinded by a mime type past its padding and parameters (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () => {
+    assert.strictEqual(getContentTypeFromMimeType(" image/png "), ContentType.IMAGE)
+    assert.strictEqual(getContentTypeFromMimeType("Image/PNG; charset=binary"), ContentType.IMAGE)
+    assert.strictEqual(getContentTypeFromMimeType("application/pdf"), ContentType.DOCUMENT)
+    assert.strictEqual(getContentTypeFromMimeType("application/x-pdfx-malware"), undefined)
+})
