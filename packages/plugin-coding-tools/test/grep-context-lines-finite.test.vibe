@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { grepContextLines } from "../src/services/services.vibe"
+
+describe("grepContextLines", () => {
+  it("refuses a non-finite grep context count", () => {
+    assert.strictEqual(grepContextLines(undefined), 0)
+    assert.strictEqual(grepContextLines(2), 2)
+    assert.strictEqual(grepContextLines(2.9), 2)
+    assert.strictEqual(grepContextLines(0), 0)
+    assert.strictEqual(grepContextLines(-1), 0)
+    assert.strictEqual(grepContextLines(Number.NaN), 0)
+    assert.strictEqual(grepContextLines(Number.POSITIVE_INFINITY), 0)
+    assert.strictEqual(grepContextLines(Number.NEGATIVE_INFINITY), 0)
+  })
+})

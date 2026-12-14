@@ -815,6 +815,11 @@ export async function runGitCommand(args: {
   })
 }
 
+export function grepContextLines(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value) || value <= 0) return 0
+  return Math.floor(value)
+}
+
 export type RipgrepMode = "content" | "files_with_matches" | "count"
 export const GREP_MAX_CAPTURE_BYTES = 8 * 1024 * 1024
 export const GREP_TIMEOUT_MS = 20_000
@@ -953,8 +958,8 @@ export class RipgrepService extends Service {
       glob: options.glob,
       mode,
       showLineNumbers: options.showLineNumbers !== false,
-      contextBefore: options.contextBefore ?? options.contextAround ?? 0,
-      contextAfter: options.contextAfter ?? options.contextAround ?? 0,
+      contextBefore: grepContextLines(options.contextBefore ?? options.contextAround),
+      contextAfter: grepContextLines(options.contextAfter ?? options.contextAround),
       headLimit: options.headLimit ?? 500,
       maxOutputBytes,
       deadline,
