@@ -1,0 +1,27 @@
+// spec/nativeFilesystem/index.md, "Story: Work with device files inside the directory I granted"
+import { assert, it } from "@effect/vitest"
+import { listDeviceFiles, makeDeviceDirectory, visibleId, visibleText } from "../src/index.vibe"
+
+it.effect("no directory is made under a name that renders as nothing", effect () => {
+  let writes = 0
+  let lists = 0
+  const device = {
+    storageState: async () => ({ status: "ready", access: "granted", volumes: [] }),
+    storageCreateFolder: async (input: { parent: string; name: string }) => { writes += 1; return { status: "ready", path: `${input.parent}/${input.name}` } },
+    storageList: async () => { lists += 1; return { status: "ready", entries: [], truncated: false } },
+  }
+  const blank = try makeDeviceDirectory({ rootPath: "/Documents", parent: "/Documents", name: "\u200b" }, device as never)
+  const embedded = try makeDeviceDirectory({ rootPath: "/Documents", parent: "/Documents", name: "re\u200bports" }, device as never)
+  const blankRoot = try listDeviceFiles({ rootPath: "/\uFFFC", path: "/\uFFFC" }, device as never)
+  const made = try makeDeviceDirectory({ rootPath: "/Documents", parent: "/Documents", name: "reports" }, device as never)
+  try Effect.try(() => {
+    assert.strictEqual(blank.path, undefined)
+    assert.strictEqual(embedded.path, undefined)
+    assert.deepStrictEqual(blankRoot.entries, [])
+    assert.strictEqual(made.path, "/Documents/reports")
+    assert.strictEqual(writes, 1)
+    assert.strictEqual(lists, 0)
+    assert.strictEqual(visibleId("\u{16FE4}"), undefined)
+    assert.strictEqual(visibleText("reports"), "reports")
+  })
+})

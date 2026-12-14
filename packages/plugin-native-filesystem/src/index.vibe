@@ -7,6 +7,31 @@ import { filesClient } from "@elizaos/os-bridges"
 import type { ElizaFilesPlugin, FileOutcomeRow, FilesSelection, FilesStatus, StorageEntry } from "@elizaos/os-bridges"
 import { deviceFileOutcome, mayUseDeviceFilesystem, type DeviceRootFence, type FileEffect, type FilesystemOperation } from "../gen/nativeFilesystem.effect.vibe"
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. Only a clean, visible id is returned,
+// trimmed of surrounding whitespace.
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = visibleText(value)
+  if (trimmed === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 export interface DeviceRootRequest {
   readonly rootPath: string
   readonly volume?: string
@@ -17,7 +42,9 @@ export interface DeviceRootRequest {
 function cleanSegments(raw: string): readonly string[] | undefined {
   if (raw.includes("\0") || raw.includes("\\")) return undefined
   const parts = raw.split("/").filter((part) => part.length > 0 && part !== ".")
-  if (parts.some((part) => part === "..")) return undefined
+  // A path segment that renders as nothing names no directory inside
+  // the granted root, however the fence arithmetic compares it.
+  if (parts.some((part) => part === ".." || visibleText(part) === undefined)) return undefined
   return parts
 }
 
@@ -35,7 +62,9 @@ function isPathStrictlyWithinRoot(rootPath: string, targetPath: string): boolean
 }
 
 function isSafeChildName(name: string): boolean {
-  return name.length > 0 && name !== "." && name !== ".." && !name.includes("/") && !name.includes("\\") && !name.includes("\0")
+  // A new directory name is an opaque segment: one carrying
+  // blank-rendering characters anywhere is refused, not rewritten.
+  return visibleId(name) !== undefined && name !== "." && name !== ".." && !name.includes("/") && !name.includes("\\") && !name.includes("\0")
 }
 
 function filesStatusToEffect(status: FilesStatus): FileEffect {
