@@ -3,7 +3,7 @@ import { ModelType, parseJsonModelRecord, type ActionParameterSchema, type IAgen
 import {
   readResult, type DeviceOperation,
 } from "@elizaos/agent"
-import type { DeviceProposalFamily, DeviceTurn, EarlierRequest, Grounding, NegotiatedDevice, ProposalForm, ProposalText, ReadContinuation } from "@elizaos/agent-host"
+import type { DeviceProposalFamily, DeviceTurn, EarlierRequest, Grounding, NegotiatedDevice, PendingRequest, ProposalForm, ProposalText, ReadContinuation } from "@elizaos/agent-host"
 import { createEndMs, createLength, longestLengthMinutes } from "../../gen/calendar__actions.effect.vibe"
 import { availabilityWindowed } from "../../gen/calendar__availability.effect.vibe"
 import { statedClockCheck } from "../../gen/calendar__readClock.effect.vibe"
@@ -11,8 +11,14 @@ import {
   calendarDayAnswer, calendarProposalAdmitted, changeReadAdmitted, dayDeletion, dayShown, editAsked, formStartAdmitted, namedGrounded, namedReadProposed, newEventStated, ownerWordsKept, preparedEdit, recordSource, targetGrounded,
   type CalendarView, type EditPrepared, type EditRead, type ProposalReach,
 } from "../../gen/calendar__reviewedReads.effect.vibe"
-import { CALENDAR_AVAILABILITY_CAPABILITY, CALENDAR_CAPABILITY, CALENDAR_NAMED_READ_CAPABILITY, buildUtcDateFromLocalParts, namedCalendarReadTarget, getZonedDateParts, knownTimeZone, clockSpelledInWords, clocksInWords, parseExplicitLocalDate, eventNamedInWords, wordsGiveAClock, wordsInWords } from "@elizaos/plugin-calendar-client"
+import {
+  CALENDAR_AVAILABILITY_CAPABILITY, CALENDAR_CAPABILITY, CALENDAR_NAMED_READ_CAPABILITY,
+  buildUtcDateFromLocalParts, namedCalendarReadTarget, getZonedDateParts, knownTimeZone,
+  clockSpelledInWords, clocksInWords, parseExplicitLocalDate, eventNamedInWords, wordsGiveAClock, wordsInWords,
+  parseStatedClockTimes, windowWordsOf, zoneNamedIn, type StatedClockTime,
+} from "@elizaos/plugin-calendar-client"
 import { calendarContext } from "./actions.vibe"
+import { eventInWindow } from "./providers.vibe"
 
 type Op<T extends DeviceOperation["type"]> = Extract<DeviceOperation, { readonly type: T }>
 type CalendarFields = Op<"calendar_create">["fields"]
@@ -426,7 +432,31 @@ const editTexts: Readonly<Record<Exclude<EditPrepared, "EditReady" | "AnswersThe
   NothingToChange: "No requested field change was resolved. Nothing was changed.",
 }
 
-type DayEvent = NonNullable<ReturnType<typeof readResult<"calendar_read_day">>>["events"][number]
+type DayRead = NonNullable<ReturnType<typeof readResult<"calendar_read_day">>>
+type DayEvent = DayRead["events"][number]
+type DayWindow = { readonly start: number; readonly end: number }
+
+function dayWindow(read: DayRead, request: string): DayWindow | "clarify" | undefined {
+  const words = windowWordsOf(request)
+  const [range] = words.ranges
+  const stated = parseStatedClockTimes(request)
+  if (range === undefined) return stated.kind === "several" || (stated.kind === "one" && stated.end !== undefined) ? "clarify" : undefined
+  const day = getZonedDateParts(new Date(`${read.date}T12:00:00Z`), "UTC")
+  if (day === undefined) return "clarify"
+  const numericDate = /^(\d{1,2}) - (\d{1,2})$/u.exec(range.phrase)
+  if (stated.kind === "none" && numericDate !== null && Number(numericDate[1]) === day.month && Number(numericDate[2]) === day.day) return undefined
+  if (!words.read || read.days !== 1 || words.ranges.length !== 1 || words.starts.length !== 1 || words.ends.length !== 1 ||
+      stated.kind === "several" || (range.starts.length > 1 && range.ends.length > 1)) return "clarify"
+  const named = zoneNamedIn(request)
+  if (named.kind === "unknown" || (named.kind === "zone" && named.zone !== read.timeZone)) return "clarify"
+  const instant = (choices: readonly StatedClockTime[], statedClock: StatedClockTime | undefined) => {
+    const clock = choices.length === 1 ? choices[0] : choices.find(({ hour, minute }) => hour === statedClock?.hour && minute === statedClock.minute)
+    return clock === undefined ? undefined : buildUtcDateFromLocalParts(read.timeZone, { ...day, ...clock, second: 0 }, "reject")?.getTime()
+  }
+  const start = instant(range.starts, stated.kind === "one" ? stated.start : undefined)
+  const end = instant(range.ends, stated.kind === "one" ? stated.end : undefined)
+  return start !== undefined && end !== undefined && end > start ? { start, end } : "clarify"
+}
 
 const dayStamp = (zone: string, options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-US", { timeZone: zone, ...options })
 
@@ -447,13 +477,14 @@ function eventLine(event: DayEvent, zone: string): string {
 
 const needsAccess = "Calendar can't read your phone's calendar yet. Open Calendar on your phone and allow calendar access, then ask again."
 
-function dayAnswer(result: NonNullable<ReturnType<typeof readResult<"calendar_read_day">>>): string {
+function dayAnswer(result: DayRead, window?: DayWindow): string {
   const answer = calendarDayAnswer(result.status === "read", result.complete, result.events.length > 0)
   if (answer === "CalendarDayPermissionRequired") return needsAccess
   const zone = result.timeZone
   const first = Date.parse(`${result.date}T12:00:00.000Z`)
   const civil = (ahead: number) => dayStamp("UTC", { weekday: "long", month: "long", day: "numeric" }).format(first + ahead * 86_400_000)
-  const span = result.days === 1 ? `on ${civil(0)}` : `from ${civil(0)} to ${civil(result.days - 1)}`
+  const span = window !== undefined ? `on ${civil(0)} from ${clockName(window.start, zone)} to ${clockName(window.end, zone)}`
+    : result.days === 1 ? `on ${civil(0)}` : `from ${civil(0)} to ${civil(result.days - 1)}`
   if (answer === "CalendarDayCompleteEmpty") return `Nothing is on your phone's calendar ${span}.`
   if (answer === "CalendarDayPartialEmpty") return `Your phone found no events ${span} in the calendars it could read. There may be more.`
   const lines = result.events.map((event) => result.days === 1 ? `• ${eventLine(event, zone)}` : `• ${dayName(Date.parse(event.start), zone)}: ${eventLine(event, zone)}`)
@@ -564,18 +595,23 @@ effect function deletionAsked(runtime: IAgentRuntime, request: string, events: r
 
 effect function dayFollowUp(runtime: IAgentRuntime, operation: Op<"calendar_read_day">, result: unknown, ownerText: string): (ReadContinuation | undefined)!! {
   const read = readResult(operation, result)
-  if (read?.status !== "read" || !read.events.some((event) => pointedBy(event, ownerText, read.timeZone))) return undefined
-  const asked = try deletionAsked(runtime, ownerText, read.events, read.timeZone)
+  if (read?.status !== "read") return undefined
+  const window = dayWindow(read, ownerText)
+  if (window === "clarify") return { text: "Which day and time range do you mean? Please give one start and end time on your phone’s clock, including AM or PM." }
+  const events = window === undefined ? read.events : read.events.filter((event) =>
+    eventInWindow({ startAt: event.start, endAt: event.end }, window.start, window.end))
+  const answered = dayAnswer({ ...read, events }, window)
+  if (!events.some((event) => pointedBy(event, ownerText, read.timeZone))) return { text: answered }
+  const asked = try deletionAsked(runtime, ownerText, events, read.timeZone)
   const fits = asked === undefined ? 0 : read.events.filter((event) => fitsAsWell(event, asked)).length
   const verdict = dayDeletion(asked !== undefined, asked !== undefined && pointedBy(asked, ownerText, read.timeZone), asked?.title.trim() !== "", fits === 1)
-  const answered = dayAnswer(read)
   if (verdict === "DeletionAmbiguous") return { text: `${answered}\n\nMore than one of these fits. Tell me which one to delete by its title. Nothing has been deleted.` }
   if (verdict === "DeletionOffered" && asked !== undefined) return {
     operation: { type: "calendar_named", action: "delete", name: asked.title, ...heldAt(asked, read.timeZone) },
     text: `${answered}\n\nReview deleting “${asked.title}” ${heldWords(asked, read.timeZone)} on your phone: once you approve, Calendar opens it there for you to confirm. Nothing has been deleted yet.`,
   }
-  const named = read.events.filter((event) => event.title.trim() !== "" && eventNamedInWords(event.title, ownerText))
-  return dayShown(named.length > 0, asked !== undefined) === "OnlyTheNamedEvents" ? { text: namedEventsAnswer(read, named) } : undefined
+  const named = events.filter((event) => event.title.trim() !== "" && eventNamedInWords(event.title, ownerText))
+  return { text: dayShown(named.length > 0, asked !== undefined) === "OnlyTheNamedEvents" ? namedEventsAnswer(read, named) : answered }
 }
 
 effect function continueCalendar(runtime: IAgentRuntime, read: EarlierRequest, original: Pick<DeviceTurn, "ownerText" | "startedAt" | "timeZone">): (ReadContinuation | undefined)!! {
@@ -602,7 +638,19 @@ effect function continueCalendar(runtime: IAgentRuntime, read: EarlierRequest, o
   }
 }
 
-function proposedCalendarText(operation: DeviceOperation): ProposalText | undefined {
+function proposedCalendarText(operation: DeviceOperation, pending: PendingRequest): ProposalText | undefined {
+  if (pending.askBeforeActing) {
+    const forModel = "The owner reviews this Calendar request on the phone. No event has been read or changed."
+    switch (operation.type) {
+      case "calendar_read_next": return { forOwner: "Share your next calendar event?", forModel }
+      case "calendar_read_day": return { forOwner: "Share your calendar events?", forModel }
+      case "calendar_edit_local": return { forOwner: "Open that event for editing?", forModel }
+    }
+  }
+  if (operation.type === "calendar_create_local") {
+    const title = operation.fields.title === undefined ? "" : ` “${operation.fields.title}”`
+    return { forOwner: pending.direct ? `Opening a new event${title} in Calendar.` : `Open a new event draft${title} in Calendar?` }
+  }
   const review = reviewSentence(operation)
   return review === undefined ? undefined : { forOwner: review }
 }
@@ -612,7 +660,6 @@ function reviewSentence(operation: DeviceOperation): string | undefined {
     case "calendar_read_next": return "Checking your phone's calendar."
     case "calendar_read_day": return "Checking your phone's calendar."
     case "calendar_edit_local": return "Finding that event in Calendar on your phone."
-    case "calendar_create_local": return operation.fields.title === undefined ? "Opening a new event in Calendar." : `Opening a new event “${operation.fields.title}” in Calendar.`
     case "calendar_create": return `Review the new event “${operation.fields.title}” on your phone before it is saved.`
     case "calendar_read_selected": return "Share the selected event on your phone to continue. Nothing has changed yet."
     case "calendar_update": return `Review the change to “${operation.fields.title}” on your phone. Nothing has changed yet.`

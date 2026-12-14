@@ -2,13 +2,13 @@
 import {
   ModelType,
   type Action, type ActionResult, type AgentRuntime, type DecisionAnswer, type DecisionParams, type DecisionQuestion,
-  type IAgentRuntime, type Memory, type ProviderValue, type RoleGateRole,
+  type IAgentRuntime, type Memory, type RoleGateRole,
 } from "@elizaos/core"
 
 type DecisionState = DecisionParams["state"]
 import type { TurnContext } from "@elizaos/agent"
 import {
-  collectToolSearchCandidates, decisionTurnContext, plannerProfileOf, scoreText, tokenize,
+  collectToolSearchCandidates, decisionTurnContext, plannerProfileOf, tokenize, toolSearchResult,
   type DecisionRoutingConfig, type ToolSearchCandidate,
 } from "./planner-profile.vibe"
 
@@ -698,18 +698,14 @@ export async function classifyPreTurn(input: {
   const needsGuideScore = noulScore(answers.needs_app_guide)
   const shortlistedGuides: DecisionShortlistGuide[] = (config.includeAppGuide !== false && needsGuideScore >= 0.6)
     ? guideCandidates
-      .map((candidate) => ({
-        candidate,
-        score: candidate.lexicalScore > 0 ? candidate.lexicalScore : scoreText(userText, candidate.label, candidate.summary),
-      }))
-      .filter(({ score }) => score > 0)
-      .sort((left, right) => right.score - left.score)
+      .filter(({ lexicalScore }) => lexicalScore > 0)
+      .sort((left, right) => right.lexicalScore - left.lexicalScore)
       .slice(0, 2)
-      .map(({ candidate, score }) => ({
+      .map((candidate) => ({
         id: String(candidate.entry.id ?? candidate.id),
         title: String(candidate.entry.title ?? candidate.label),
         content: String(candidate.entry.content ?? ""),
-        score,
+        score: candidate.lexicalScore,
       }))
     : []
 
@@ -764,12 +760,7 @@ export async function executeToolSearchWithDecision(
   const profile = plannerProfileOf(runtime)
   const config = profile.decisionRouting
   if (config?.enabled === false || !hasDecisionModel(runtime) || candidates.length === 0) {
-    const ranked = lexicalFallback()
-    return {
-      success: true,
-      text: JSON.stringify({ query, kind, count: ranked.length, results: ranked }),
-      data: { readOnlyOperation: true, query, kind, count: ranked.length, results: ranked as unknown as ProviderValue },
-    }
+    return toolSearchResult(query, kind, lexicalFallback())
   }
 
   const pool = [...candidates]
@@ -799,12 +790,7 @@ export async function executeToolSearchWithDecision(
   const timeoutMs = decisionTimeout(config)
   const call = await callDecisionBounded(runtime, { state, questions }, timeoutMs, signal)
   if (!call.result?.answers) {
-    const ranked = lexicalFallback()
-    return {
-      success: true,
-      text: JSON.stringify({ query, kind, count: ranked.length, results: ranked, fallback: "lexical" }),
-      data: { readOnlyOperation: true, query, kind, count: ranked.length, results: ranked as unknown as ProviderValue, fallback: "lexical" },
-    }
+    return toolSearchResult(query, kind, lexicalFallback(), "lexical")
   }
 
   const reranked = [...keyMap.entries()]
@@ -832,12 +818,7 @@ export async function executeToolSearchWithDecision(
     .slice(0, limit)
     .map(({ candidate }) => candidate.entry)
 
-  const results = reranked.length > 0 ? reranked : lexicalFallback()
-  return {
-    success: true,
-    text: JSON.stringify({ query, kind, count: results.length, results }),
-    data: { readOnlyOperation: true, query, kind, count: results.length, results: results as unknown as ProviderValue },
-  }
+  return toolSearchResult(query, kind, reranked.length > 0 ? reranked : lexicalFallback())
 }
 
 export function selectPlannerModel(

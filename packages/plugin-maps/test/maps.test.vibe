@@ -798,6 +798,15 @@ it.live(`Search near me with where my phone is now: a recent reported position s
   const freshAnchor = try act("MAPS_PLACE", recent, { query: "pharmacy", placeId: "ferry", near: "Union Square" })
   const olderCloud = try actOn(pluginOver(older.link), "MAPS_PLACE", recent, { query: "pharmacy", useCurrentLocation: true })
   const inItsName = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Hole in the Wall", travelMode: "walk" })
+  const beforeNearest = bodies.length
+  const nearestDestination = { destination: "Starbucks", useCurrentLocation: true }
+  const nearestChain = try act("MAPS_NAVIGATION_START", recent, nearestDestination)
+  const nearestLegacy = try actOn(pluginOver(older.link), "MAPS_NAVIGATION_START", recent, nearestDestination)
+  const explicitBranch = try act("MAPS_NAVIGATION_START", recent, { ...nearestDestination, placeId: "market" })
+  const destination = (result: typeof nearestChain) => {
+    const card = recognizedMapsCards(result.text ?? "")[0]?.card
+    return card?.kind === "handoff" ? card.place.providerPlaceId : undefined
+  }
   const ranksOf = (sent: typeof bodies, query: string) => [...new Set(sent.filter((made) => made.path === "/api/v1/maps/places/search" && (made.body as { readonly query: string }).query === query)
     .map((made) => (made.body as { readonly rank?: string }).rank))]
   const routeText = route.text ?? ""
@@ -852,6 +861,9 @@ it.live(`Search near me with where my phone is now: a recent reported position s
     second: [second.success, (second.text ?? "").startsWith("Near Union Square:"), searchedNear("pharmacy")[4]],
     freshAnchor: [freshAnchor.success, (freshAnchor.data as { readonly choice?: string }).choice],
     ranks: [ranksOf(bodies, "pharmacy"), ranksOf(bodies, "Ferry Building"), ranksOf(bodies, "Union Square"), olderCloud.success, ranksOf(older.bodies, "pharmacy")],
+    nearestHandoff: [destination(nearestChain), destination(nearestLegacy), destination(explicitBranch)],
+    namedRank: ranksOf(bodies.slice(0, beforeNearest), "Starbucks"),
+    nearestRanks: [ranksOf(bodies.slice(beforeNearest), "Starbucks"), ranksOf(older.bodies, "Starbucks")],
     inItsName: [inItsName.success, (inItsName.data as { readonly destination?: { readonly providerPlaceId: string } }).destination?.providerPlaceId],
   }, {
     nearby: [true, ["near", "far"]],
@@ -894,6 +906,9 @@ it.live(`Search near me with where my phone is now: a recent reported position s
     second: [true, true, { latitude: 37.788, longitude: -122.4075 }],
     freshAnchor: [false, "place to search near"],
     ranks: [["distance"], [undefined], [undefined], true, [undefined]],
+    nearestHandoff: ["powell", "powell", "market"],
+    namedRank: [undefined],
+    nearestRanks: [["distance"], [undefined]],
     inItsName: [true, "hole"],
   }))
 })

@@ -125,6 +125,21 @@ it.effect("fixed lexical executeToolSearch eliminates stopword, short-prefix, an
   assert.strictEqual(schemaNoiseResults.length, 0)
 })
 
+it.effect("Lexical and advisory searches share the same bounded guide payload", effect () => {
+  const runtime = try Effect.try(() => new AgentRuntime({ character: { name: "Alpha", bio: [] } }))
+  const message = makeMessage(runtime, "Show the calendar guide")
+  configurePlannerProfile(runtime, {
+    appGuideSections: ["first", "second", "third"].map((id) => ({ id, title: "Calendar", content: "Guide details. ".repeat(100) })),
+  })
+  const params = { query: "calendar", kind: "app_guide" }
+  const lexical = executeToolSearch(runtime, message, [], params, ["OWNER"], false)
+  const advisory = try Effect.promise(() => executeToolSearchWithDecision(runtime, message, [], params, ["OWNER"], false))
+  assert.deepStrictEqual(advisory, lexical)
+  assert.strictEqual(advisory.data?.count, 1)
+  assert.isAtMost(String(advisory.text).length, 2_800)
+  assert.deepStrictEqual(((advisory.data?.results ?? []) as readonly { id?: string }[]).map(({ id }) => id), ["first"])
+})
+
 it.effect("executeToolSearch enforces availableNow(form, turn) for view-dependent device ops", effect () => {
   const runtime = try Effect.try(() => new AgentRuntime({ character: { name: "Alpha", bio: [] } }))
   const negotiatedCap = "notes.local-record.v1"

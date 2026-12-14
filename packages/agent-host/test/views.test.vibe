@@ -7,6 +7,8 @@ import type { AgentPlugin } from "../src/host/module.vibe"
 import type { ViewBinding, ViewHost, ViewInteractFrame } from "../src/views/host.vibe"
 import { viewHostServiceType, viewsModuleName } from "../src/views/module.vibe"
 import { turnNotes } from "../src/conversation/planning.vibe"
+import { configurePlannerProfile } from "../src/conversation/planner-profile.vibe"
+import { deviceKeyHex } from "./support/device.ts"
 import { text, toolCalls } from "./support/cloud-fake.ts"
 import { ask, cloudFake, deviceKey, events, host, startInProcess, type InProcess } from "./support/kernel.vibe"
 
@@ -177,6 +179,59 @@ it.live('A view the turn\'s screen says it cannot show is refused before anythin
     assert.strictEqual(malformed.status, 400)
     assert.isUndefined(malformed.binding)
   })
+}, 120_000)
+
+it.live('A one-hop updates handoff reports only the last check from its own phone turn (spec/agent/views.md, "The agent prepares a navigation only for the renderer bound to its turn and one view its name resolves to")', effect () => {
+  const cloud = try cloudFake(deviceKey)
+  const agent = try startInProcess({
+    launch: {
+      callerRole: "owner", hostContextRevision: 1, backend: { kind: "cloud", origin: cloud.origin },
+      load: [viewsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "VIEWS"],
+      views: [...loaded.launch.views, { id: "updates", label: "Updates", path: "/updates" }],
+    },
+    frame: { credential: { version: 1, value: deviceKey } },
+  })
+  const runtime = agent.agent.runtime
+  try Effect.sync(() => configurePlannerProfile(runtime, { coreTools: ["VIEWS"] }))
+  const capabilities = ["system.controls.v1"]
+  const device = { "x-eliza-device-id": runtime.agentId, "x-eliza-device-key": deviceKeyHex, "x-eliza-device-capabilities": capabilities.join(",") }
+  const registration = try ask(agent, { method: "POST", path: "/api/client-devices/register", headers: device, body: { capabilities, workflowProtocol: 1 } })
+  try Effect.try(() => assert.strictEqual(registration.status, 200))
+  const opened = try ask(agent, { method: "POST", path: "/api/conversations", body: {} })
+  const { id } = (opened.body as { conversation: { id: string } }).conversation
+  const clear = { view: "home", revision: 1, sensitive: false }
+  const available = { finding: "installable", build: 723, version: "PRIVATE_VERSION" }
+  const check = effect (update: unknown, expected: string, observation: unknown = clear, enrolled = true, view = "updates") => {
+    const clientId = "phone-updates"
+    const metadata = { viewDelivery: "completed-action", viewClientId: clientId, observation,
+      phoneStatus: { app: { build: 701, version: "PRIVATE_APP", update } } }
+    const headers = { ...(enrolled ? device : {}), "x-elizaos-client-id": clientId }
+    const before = cloud.calls.length
+    try Effect.sync(() => cloud.replaceScript(toolCalls("", { name: "VIEWS", arguments: { view, cue: "" } })))
+    const reply = try ask(agent, { method: "POST", path: `/api/conversations/${id}/messages`, headers, body: { text: "Check for updates", metadata } })
+    const body = reply.body as { text: string; actionResults: readonly { action: string; data: { values?: { navigationBinding?: ViewBinding } } }[] }
+    const binding = body.actionResults.find((entry) => entry.action === "VIEWS")?.data.values?.navigationBinding
+    const claimed = try claim(agent, binding)
+    const received = try result(agent, binding, claimIdOf(claimed.body), true)
+    try Effect.try(() => {
+      assert.deepStrictEqual([reply.status, body.text, binding?.clientId, binding?.viewId, claimed.status, received.body],
+        [200, expected, clientId, view, 200, { ok: true, accepted: true }])
+      assert.lengthOf(cloud.calls.slice(before).filter(({ path }) => path.endsWith("/chat/completions")), 1)
+    })
+  }
+  const opening = "Opening Updates."
+  try check(available, "Build 723 was available at the last check. Opening Updates.")
+  try check(undefined, opening)
+  try check({ ...available, build: 700 }, opening)
+  try check({ ...available, build: "723" }, opening)
+  try check(available, opening, { ...clear, sensitive: true })
+  try check(available, opening, null)
+  try check(available, opening, clear, false)
+  try check(available, "Opening Notes.", clear, true, "notes")
+  try check({ finding: "nothing-newer" }, "The last check found no newer build. Opening Updates.")
+  try check({ ...available, finding: "other-key" }, "The last check found build 723 with a different signing key. Opening Updates.")
+  try check({ finding: "check-failed" }, "The last update check failed. Opening Updates.")
+  try check({ finding: "installing" }, opening)
 }, 120_000)
 
 it.live('A completed turn prepares the saved editor for the note the model named, only after its current Notes lookup or its own creation (spec/agent/views.md, "A specific saved Notes editor is prepared only after a matching current lookup on a supported renderer")', effect () => {

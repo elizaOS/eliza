@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { TestClock } from "effect/testing"
-import { activityLabel, getScheduledTask, parseLaunch, promptTriggersServiceType, scheduledTasksServiceType, startAgent, type SavedTrigger, type ScheduledTasksApi, type TriggerDraft } from "@elizaos/agent-host"
+import { activityLabel, turnReadsFirst, getScheduledTask, parseLaunch, promptTriggersServiceType, scheduledTasksServiceType, startAgent, type SavedTrigger, type ScheduledTasksApi, type TriggerDraft } from "@elizaos/agent-host"
 import { assertModelOutputComplete, ChannelType, computeNextCronRunAtMs, ContextRegistry, MODEL_USAGE_RESULT, Service, stringToUuid, type ActionResult, type Content, type IAgentRuntime, type JsonObject, type Memory, type Provider, type Room, type ServiceClass, type UUID } from "@elizaos/core"
 import { activeWorkflowsProvider, workflowAction, workflowInstances, workflowsContext, workflowStatusProvider } from "../src/agent.vibe"
 import {
@@ -936,6 +936,33 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
   const taskRemoved = try act({ action: "remove", workflowName: "Morning check-in" })
   const partRemoved = try act({ action: "remove", workflowName: "summary" })
   const switchedOff = try act({ action: "deactivate", workflowName: "daily summary" })
+  const scheduleRead = (text: string, source = "device") => turnReadsFirst.get(workflowAction)?.(runtime, {
+    entityId: owner, roomId: requestingRoom.id, content: { text, source },
+  } as Memory)[0]
+  const question = "Which workflows are scheduled today?"
+  const required = scheduleRead(question)
+  try check(() => assert.deepStrictEqual({
+    current: [question, "Which of my automations will run today?", "Please show me today's workflows.", "List scheduled workflows"].map((words) => scheduleRead(words) !== undefined),
+    other: ["Create a workflow for today", "Run my workflows", "Show my scheduled tasks", "What's on my calendar today?",
+      "Which workflows are scheduled today and what is on my calendar?", "Explain how workflows are scheduled", "Write a note: Which workflows are scheduled today?"]
+      .some((words) => scheduleRead(words) !== undefined),
+    external: scheduleRead(question, "slack"),
+    accepts: ["list", "search", "get", "create", "modify", "run"].map((action) => required?.reads({ action })),
+  }, {
+    current: [true, true, true, true], other: false, external: undefined, accepts: [true, false, false, false, false, false],
+  }))
+  const refreshed = try act({ action: "list" }, requestingRoom.id, question)
+  const dayOf = (result: ActionResult) => (result.data as { readonly scheduled: { readonly date: string } }).scheduled.date
+  const today = dayOf(refreshed)
+  const tomorrow = new Date(Date.parse(today + "T00:00:00Z") + 86_400_000).toISOString().slice(0, 10)
+  const next = try act({ action: "list", date: today }, requestingRoom.id, "Which workflows are scheduled tomorrow?")
+  const dated = try act({ action: "list" }, requestingRoom.id, "Which workflows are due on 2032-02-29?")
+  const impossible = try act({ action: "list" }, requestingRoom.id, "Which workflows are due on 2031-02-29?")
+  const unintended = try act({ action: "run", workflowName: "Morning check-in" }, requestingRoom.id, question)
+  try check(() => assert.deepStrictEqual(
+    [dayOf(next), dayOf(dated), impossible.success, unintended.success, unintended.effectReceipts],
+    [tomorrow, "2032-02-29", false, false, undefined],
+  ))
   const offState = prompts.map(({ enabled, revision }) => ({ enabled, revision }))
   const onUnsaid = try act({ action: "activate", workflowName: "daily summary" }, requestingRoom.id, "Turn it back on")
   const offAfterUnsaid = prompts.map(({ enabled }) => enabled)
@@ -975,6 +1002,10 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
   const removedAgain = try act({ action: "remove", workflowName: "Evening digest" }, requestingRoom.id, "Delete the Evening digest workflow")
   const code = (result: ActionResult) => (result.data as { readonly code?: string }).code
   const scheduledOf = (result: ActionResult) => (result.data as { readonly scheduled: { readonly items: readonly { readonly name: string; readonly times: readonly string[] }[] } }).scheduled.items.map(({ name, times }) => ({ name, times }))
+  try check(() => assert.deepStrictEqual([
+    scheduledOf(after).some(({ name }) => name === "Daily summary"),
+    scheduledOf(refreshed).some(({ name }) => name === "Daily summary"),
+  ], [true, false]))
   const schedulePage = (result: ActionResult) => {
     const { scheduled } = result.data as { readonly scheduled: { readonly total?: number; readonly truncated?: boolean } }
     return [scheduled.total, scheduled.truncated, scheduledOf(result)]
