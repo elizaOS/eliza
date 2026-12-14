@@ -1,0 +1,12 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { findBasicEmailSpans, redactBasicEmails } from "../src/security/basic-email.vibe"
+
+it("the address inside a dotted local part is still redacted (spec/core/privacy.md)", () => {
+  assert.deepStrictEqual(
+    findBasicEmailSpans("write a..b@example.com now").map((span) => span.value),
+    ["b@example.com"],
+  )
+  assert.strictEqual(redactBasicEmails("write a..b@example.com now"), "write a..[EMAIL] now")
+  assert.strictEqual(redactBasicEmails("write a.b@example.com now"), "write [EMAIL] now")
+})

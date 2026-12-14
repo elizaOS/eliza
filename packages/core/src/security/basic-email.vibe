@@ -50,8 +50,15 @@ export function findBasicEmailSpans(
     }
 
     if (start < at && end > at + 1) {
-      const value = text.slice(start, end)
-      if (basicEmailValid(value)) {
+      let value = text.slice(start, end)
+      while (start < at && !basicEmailValid(value)) {
+        const dot = text.indexOf(".", start)
+        if (dot === -1 || dot >= at) break
+        start = dot + 1
+        while (start < at && text.charCodeAt(start) === 46) start += 1
+        value = text.slice(start, end)
+      }
+      if (start < at && basicEmailValid(value)) {
         spans.push({ value, start, end })
       }
     }
