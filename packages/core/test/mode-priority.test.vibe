@@ -4,6 +4,6 @@ import { compareModeActions } from "../src/runtime/dispatch.vibe"
 
 it("a mode action is ordered by a priority that can rank (spec/core/execution.md, 'Story: Settle an action before publishing its callback')", () => {
     const action = (name: string, modePriority: number) => ({ name, modePriority }) as never
-    const sorted = [action("z-nan", Number.NaN), action("a-one", 1), action("m-late", 200)].sort(compareModeActions)
-    assert.deepStrictEqual(sorted.map((a: { name: string }) => a.name), ["a-one", "z-nan", "m-late"])
+    const sorted = [action("z-nan", Number.NaN), action("a-one", 1), action("m-late", 200), action("y-inf", Number.POSITIVE_INFINITY), action("x-inf", Number.POSITIVE_INFINITY), action("b-first", Number.NEGATIVE_INFINITY)].sort(compareModeActions)
+    assert.deepStrictEqual(sorted.map((a: { name: string }) => a.name), ["b-first", "a-one", "z-nan", "m-late", "x-inf", "y-inf"])
 })
