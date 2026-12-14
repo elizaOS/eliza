@@ -1,0 +1,195 @@
+// spec/core/actionPlanning.md, "Only a registered action with valid arguments and a permitted role is invoked"
+import { assert, it } from "@effect/vitest"
+import { validateActionParamsOrThrow } from "../src/actions.vibe"
+import type { Action, ActionParameters } from "../src/types/components.vibe"
+
+function makeAction(name: string, parameters: Action["parameters"]): Action {
+  return {
+    name,
+    description: `${name} test action`,
+    parameters,
+    handler: async () => ({ success: true }),
+    validate: async () => true,
+  }
+}
+
+it.effect('ignores inherited Object.prototype keys, rejects non-object bags, and preserves own __proto__ parameters without mutating prototypes (spec/core/actionPlanning.md, "Only a registered action with valid arguments and a permitted role is invoked")', effect () => {
+  const protoAction = makeAction("INSPECT_PROTOTYPE", [
+    {
+      name: "toString",
+      description: "Required string named after Object.prototype method",
+      required: true,
+      schema: { type: "string" },
+    },
+    {
+      name: "constructor",
+      description: "Optional string with default named after Object.prototype property",
+      required: false,
+      schema: { type: "string", default: "default-ctor" },
+    },
+    {
+      name: "__proto__",
+      description: "Required object named __proto__",
+      required: true,
+      schema: { type: "object" },
+    },
+  ])
+
+  const missingResult = validateActionParamsOrThrow(protoAction, {})
+  assert.strictEqual(missingResult.valid, false)
+  assert.deepStrictEqual(missingResult.errors, [
+    "Required parameter 'toString' was not provided for action INSPECT_PROTOTYPE",
+    "Required parameter '__proto__' was not provided for action INSPECT_PROTOTYPE",
+  ])
+  assert.deepStrictEqual(missingResult.params, { constructor: "default-ctor" })
+
+  const ownBag: Record<string, unknown> = {}
+  Object.defineProperty(ownBag, "toString", {
+    value: "explicit",
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  })
+  Object.defineProperty(ownBag, "__proto__", {
+    value: { safe: true },
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  })
+  const ownResult = validateActionParamsOrThrow(protoAction, ownBag as ActionParameters)
+  assert.strictEqual(ownResult.valid, true)
+  assert.deepStrictEqual(ownResult.errors, [])
+  assert.isDefined(ownResult.params)
+  if (ownResult.params) {
+    assert.strictEqual(Object.getPrototypeOf(ownResult.params), Object.prototype)
+    assert.strictEqual(Object.hasOwn(ownResult.params, "__proto__"), true)
+    assert.strictEqual(Object.getOwnPropertyDescriptor(ownResult.params, "toString")?.value, "explicit")
+    assert.strictEqual(Object.getOwnPropertyDescriptor(ownResult.params, "constructor")?.value, "default-ctor")
+    assert.deepStrictEqual(Object.getOwnPropertyDescriptor(ownResult.params, "__proto__")?.value, { safe: true })
+  }
+
+  const defaultProtoAction = makeAction("DEFAULT_PROTO", [
+    {
+      name: "__proto__",
+      description: "Optional object with default named __proto__",
+      required: false,
+      schema: { type: "object", default: { fallback: 1 } },
+    },
+  ])
+  const defaultProtoResult = validateActionParamsOrThrow(defaultProtoAction, {})
+  assert.strictEqual(defaultProtoResult.valid, true)
+  assert.isDefined(defaultProtoResult.params)
+  if (defaultProtoResult.params) {
+    assert.strictEqual(Object.getPrototypeOf(defaultProtoResult.params), Object.prototype)
+    assert.strictEqual(Object.hasOwn(defaultProtoResult.params, "__proto__"), true)
+    assert.deepStrictEqual(Object.getOwnPropertyDescriptor(defaultProtoResult.params, "__proto__")?.value, { fallback: 1 })
+  }
+
+  const indexAction = makeAction("INDEX_GUARD", [
+    {
+      name: "0",
+      description: "Numeric-keyed parameter",
+      required: true,
+      schema: { type: "string" },
+    },
+  ])
+  const arrayBagResult = validateActionParamsOrThrow(
+    indexAction,
+    ["leaked"] as unknown as ActionParameters,
+  )
+  assert.strictEqual(arrayBagResult.valid, false)
+  assert.deepStrictEqual(arrayBagResult.errors, [
+    "Required parameter '0' was not provided for action INDEX_GUARD",
+  ])
+  assert.isUndefined(arrayBagResult.params)
+})
+
+it.effect('rejects non-finite numbers when coercing string parameters while preserving finite number and bigint coercion (spec/core/actionPlanning.md, "Only a registered action with valid arguments and a permitted role is invoked")', effect () => {
+  const stringAction = makeAction("SEARCH", [
+    {
+      name: "query",
+      description: "Search query string",
+      required: true,
+      schema: { type: "string" },
+    },
+  ])
+
+  for (const invalidNumber of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    const res = validateActionParamsOrThrow(stringAction, { query: invalidNumber })
+    assert.strictEqual(res.valid, false)
+    assert.isUndefined(res.params)
+    assert.deepStrictEqual(res.errors, [
+      "Parameter 'query' expected string, got number",
+    ])
+  }
+
+  const finiteResult = validateActionParamsOrThrow(stringAction, { query: 42 })
+  assert.strictEqual(finiteResult.valid, true)
+  assert.deepStrictEqual(finiteResult.params, { query: "42" })
+
+  const zeroResult = validateActionParamsOrThrow(stringAction, { query: 0 })
+  assert.strictEqual(zeroResult.valid, true)
+  assert.deepStrictEqual(zeroResult.params, { query: "0" })
+
+  const floatResult = validateActionParamsOrThrow(stringAction, { query: -3.5 })
+  assert.strictEqual(floatResult.valid, true)
+  assert.deepStrictEqual(floatResult.params, { query: "-3.5" })
+
+  const bigintResult = validateActionParamsOrThrow(stringAction, {
+    query: 9007199254740993n as unknown as number,
+  })
+  assert.strictEqual(bigintResult.valid, true)
+  assert.deepStrictEqual(bigintResult.params, { query: "9007199254740993" })
+})
+
+it.effect('preserves null-prototype bags, enum/pattern checks, numeric bounds, array coercion, and parameterless actions (spec/core/actionPlanning.md, "Only a registered action with valid arguments and a permitted role is invoked")', effect () => {
+  const emptyAction = makeAction("NO_PARAMS", [])
+  assert.deepStrictEqual(validateActionParamsOrThrow(emptyAction, { extra: "ignored" }), {
+    valid: true,
+    params: undefined,
+    errors: [],
+  })
+
+  const fullAction = makeAction("RUN_JOB", [
+    {
+      name: "mode",
+      description: "Execution mode",
+      required: true,
+      schema: { type: "string", enum: ["fast", "safe"], pattern: "^[a-z]+$" },
+    },
+    {
+      name: "retries",
+      description: "Retry count",
+      required: false,
+      schema: { type: "integer", minimum: 0, maximum: 5, default: 2 },
+    },
+    {
+      name: "tags",
+      description: "Tag list",
+      required: false,
+      schema: { type: "array", items: { type: "string" } },
+    },
+  ])
+
+  const nullProtoBag = Object.create(null) as ActionParameters
+  nullProtoBag.mode = "fast"
+  nullProtoBag.tags = "alpha, beta || gamma"
+  const okResult = validateActionParamsOrThrow(fullAction, nullProtoBag)
+  assert.strictEqual(okResult.valid, true)
+  assert.deepStrictEqual(okResult.errors, [])
+  assert.deepStrictEqual(okResult.params, {
+    mode: "fast",
+    retries: 2,
+    tags: ["alpha", "beta", "gamma"],
+  })
+
+  const badResult = validateActionParamsOrThrow(fullAction, {
+    mode: "invalid",
+    retries: 9,
+  })
+  assert.strictEqual(badResult.valid, false)
+  assert.deepStrictEqual(badResult.errors, [
+    "Parameter 'mode' value 'invalid' not in allowed values: fast, safe",
+    "Parameter 'retries' value 9 is above maximum 5",
+  ])
+})

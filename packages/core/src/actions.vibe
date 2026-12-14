@@ -18,6 +18,7 @@ import {
   deterministicShuffle,
   getDeterministicNames,
 } from "./utils/deterministic.vibe"
+import { defineOwnValue, isObjectRecord } from "./utils/type-guards.vibe"
 import { deepToWellFormedUnicode, toWellFormedUnicode } from "./utils/unicode.vibe"
 
 
@@ -311,11 +312,15 @@ effect function validateActionParams(
     return { valid: true, params: undefined, errors: [] }
   }
 
+  const extractedRecord = isObjectRecord(extractedParams)
+    ? extractedParams
+    : undefined
+
   for (const paramDef of action.parameters) {
-    const extractedValue = try coerceActionParamValue(
-      paramDef,
-      extractedParams ? extractedParams[paramDef.name] : undefined,
-    )
+    const rawValue = extractedRecord && Object.hasOwn(extractedRecord, paramDef.name)
+      ? (extractedRecord[paramDef.name] as ActionParameters[string] | undefined)
+      : undefined
+    const extractedValue = try coerceActionParamValue(paramDef, rawValue)
 
     if (extractedValue === undefined || extractedValue === null) {
       if (paramDef.required) {
@@ -323,14 +328,14 @@ effect function validateActionParams(
           `Required parameter '${paramDef.name}' was not provided for action ${action.name}`,
         )
       } else if (paramDef.schema.default !== undefined) {
-        params[paramDef.name] = paramDef.schema.default
+        defineOwnValue(params, paramDef.name, paramDef.schema.default)
       }
     } else {
       const typeError = validateParamType(paramDef, extractedValue)
       if (typeError) {
         errors.push(typeError)
       } else {
-        params[paramDef.name] = extractedValue
+        defineOwnValue(params, paramDef.name, extractedValue)
       }
     }
   }
@@ -350,7 +355,7 @@ effect function coerceActionParamValue(
 ): (ActionParameters[string] | undefined)!(ElizaError | Foreign) {
   if (
     paramDef.schema.type === "string"
-    && (typeof value === "number" || typeof value === "bigint")
+    && ((typeof value === "number" && Number.isFinite(value)) || typeof value === "bigint")
   ) {
     return String(value)
   }
