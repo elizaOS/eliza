@@ -1,0 +1,11 @@
+// spec/knowledge/index.md, "Story: Find and manage the documents I am allowed to use"; spec/knowledge/index.md, "Story: Track each document through ingestion, indexing, pinning, sharing, and removal"; spec/knowledge/index.md, "Knowledge documents are managed by one knowledge service, controlled by KNOWLEDGE, and summarized by KNOWLEDGE_CONTEXT"
+import { assert, it } from "@effect/vitest"
+import { visibleId, visibleText } from "../src/service.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\uFFFC"), undefined)
+  assert.strictEqual(visibleText("\u{16FE4}"), undefined)
+  assert.strictEqual(visibleText(" visible "), "visible")
+  assert.strictEqual(visibleId("doc-1\u200b"), undefined)
+})
