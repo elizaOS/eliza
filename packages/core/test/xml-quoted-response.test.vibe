@@ -1,0 +1,59 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseKeyValueXml } from "../src/utils.vibe"
+
+it("a response quoted in a comment, PI, or CDATA section does not hijack the real response (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  // Quoted responses ahead of the real wrapper are not markup.
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<!-- <response><thought>fake</thought></response> --><response><thought>real</thought><text>hi</text></response>",
+    ),
+    { thought: "real", text: "hi" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<?pi <response><thought>fake</thought></response> ?><response><thought>real</thought></response>",
+    ),
+    { thought: "real" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<note><![CDATA[<response><thought>fake</thought></response>]]></note><response><thought>real</thought></response>",
+    ),
+    { thought: "real" },
+  )
+  // A quoted close tag inside the wrapper does not end it early.
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<response><!-- </response> --><thought>real</thought></response>",
+    ),
+    { thought: "real" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<response><?pi </response> ?><thought>real</thought></response>",
+    ),
+    { thought: "real" },
+  )
+  // Plain wrappers, an XML declaration, other wrappers, and non-XML or
+  // unclosed input are unchanged.
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><thought>t</thought></response>"),
+    { thought: "t" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      '<?xml version="1.0"?><response><thought>t</thought></response>',
+    ),
+    { thought: "t" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml("<wrapper><thought>t</thought></wrapper>"),
+    { thought: "t" },
+  )
+  assert.strictEqual(parseKeyValueXml("hello"), null)
+  assert.strictEqual(
+    parseKeyValueXml("<response><thought>t</thought>"),
+    null,
+  )
+})
