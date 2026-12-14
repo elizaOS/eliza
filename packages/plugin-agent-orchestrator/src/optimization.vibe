@@ -69,8 +69,8 @@ export function readOutputArtifactSlice(
 }
 
 export function estimateTokensFromChars(chars: number): number {
-  if (chars <= 0) return 0
-  return Math.ceil(chars / 3.5)
+  if (!Number.isFinite(chars) || chars <= 0) return 0
+  return Math.ceil(Math.floor(chars) / 3.5)
 }
 
 export function estimateTextTokens(text: string): number {
