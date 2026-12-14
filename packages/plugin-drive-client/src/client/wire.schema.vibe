@@ -13,7 +13,8 @@ export const DriveConnectionWire = Schema.Struct({
   configured: Schema.Boolean,
   connected: Schema.Boolean,
   reason: Text,
-  identity: Schema.NullOr(Schema.Struct({ email: Text, name: Schema.optionalKey(Schema.NullOr(Text)) })),
+  identity: Schema.NullOr(Schema.Struct({ id: OptNullText, email: Text, name: OptNullText })),
+  linkedAt: OptNullText,
   grantedCapabilities: Texts,
   connectionId: Schema.NullOr(Text),
 })

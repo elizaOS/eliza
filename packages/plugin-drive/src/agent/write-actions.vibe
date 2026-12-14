@@ -4,7 +4,7 @@ import {
   sha256Hex, type Action, type ActionResult, type Asked, type Handled, type IAgentRuntime, type Memory, type Refused, type State,
 } from "@elizaos/core"
 import {
-  DRIVE_MIME_TYPES, buildDocInsertText, buildSheetAddTab, chooseDriveUploadMode, driveAccountIsWritable,
+  DRIVE_MIME_TYPES, buildDocInsertText, buildSheetAddTab, chooseDriveUploadMode, driveAccountIsWritable, driveGrantScope,
   isPermissionTargetValid, isValidDriveId, parseBoundedSheetRange, workspaceBatchIssue,
   type DrivePermissionRole, type DrivePermissionType, type ManagedDriveClient,
 } from "@elizaos/plugin-drive-client"
@@ -136,7 +136,7 @@ async function gateDriveWrite(
   const approval = await sharingTarget(client, matched, asked, request)
   if ("refused" in approval) return { kind: "stop", result: approval }
   const digest = sha256Hex(JSON.stringify({
-    owner: message.entityId, room: message.roomId, connection: matched.connectionId, asked,
+    owner: message.entityId, room: message.roomId, link: driveGrantScope(matched), asked,
     target: approval.targetLabel, public: approval.publicBadge, role: approval.role,
   }))
   const confirmed = review?.runtime === runtime && review.digest === digest

@@ -1,12 +1,12 @@
 // spec/drive/index.md, "DRIVE_READ, DRIVE_EDIT, DRIVE_ORGANIZE, DRIVE_SHARE and the Drive providers are offered to the owner alone in general and drive contexts"; spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action"
 import { defineProvider, hasRoleAccess, type IAgentRuntime, type Memory, type ProviderResult } from "@elizaos/core"
-import type { DriveAccountTier } from "@elizaos/plugin-drive-client"
+import { driveAccountGrantTier, driveGrantScope, sameDriveLink, type DriveAccountTier } from "@elizaos/plugin-drive-client"
 import {
   driveAccessProvider as driveAccessSpec,
   driveProviderPayloadValid,
   driveRecentContextProvider as driveRecentContextSpec,
 } from "../../gen/drive.effect.vibe"
-import { agentDriveClient, driveChangesAdmitted, observeDriveGrants } from "./cloud.vibe"
+import { agentDriveClient, driveChangesAdmitted, observeDriveGrants, withVerifiedDriveGrant } from "./cloud.vibe"
 import { DRIVE_RECENT_MAX_ITEMS, formatStorageBytes, isOwnerAloneTurn, sanitizeDriveLabel, wrapUntrustedDriveData } from "./safety.vibe"
 
 const EMPTY_ACCESS: ProviderResult = { text: "", values: { driveTier: "none" }, data: {} }
@@ -36,7 +36,12 @@ export effect function readDriveAccessContext(runtime: IAgentRuntime): ProviderR
   const firstGrant = observation.grants[0]
   const about = firstGrant === undefined
     ? null
-    : (client.getAbout({ grantId: firstGrant.connectionId, side: "owner" }) catch () => null)
+    : (client.getAbout(driveGrantScope(firstGrant)) catch () => null)
+  if (firstGrant !== undefined) {
+    const current = observeDriveGrants(client) catch () => null
+    if (!current || !observation.grants.every(before => current.grants.some(after =>
+      sameDriveLink(before, after) && driveAccountGrantTier(before) === driveAccountGrantTier(after)))) return EMPTY_ACCESS
+  }
   const quotaText = about === null
     ? ""
     : ` Storage: ${formatStorageBytes(about.storageQuota.usage)} used${about.storageQuota.limit === null ? "" : ` of ${formatStorageBytes(about.storageQuota.limit)}`} (${formatStorageBytes(about.storageQuota.usageInDriveTrash)} in trash).`
@@ -65,15 +70,12 @@ export effect function readDriveAccessContext(runtime: IAgentRuntime): ProviderR
 export effect function readDriveRecentContext(runtime: IAgentRuntime): ProviderResult!! {
   const client = agentDriveClient(runtime)
   if (client === undefined) return EMPTY_RECENT
-  const observation = observeDriveGrants(client) catch () => null
-  if (observation === null || observation.grants.length === 0) return EMPTY_RECENT
-  const primary = observation.grants[0]
-  const page = client.listFiles(
+  const outcome = try withVerifiedDriveGrant(client, undefined, false, scope => client.listFiles(
     { trashed: false, excludeFolders: true, orderBy: "viewedByMeTime desc", pageSize: DRIVE_RECENT_MAX_ITEMS },
-    { grantId: primary.connectionId, side: "owner" },
-  ) catch () => null
-  if (page === null) return EMPTY_RECENT
-  const bounded = page.files.slice(0, DRIVE_RECENT_MAX_ITEMS)
+    scope,
+  ))
+  if (outcome.kind !== "ok") return EMPTY_RECENT
+  const bounded = outcome.value.files.slice(0, DRIVE_RECENT_MAX_ITEMS)
   if (!driveProviderPayloadValid(bounded.length, false)) return EMPTY_RECENT
   if (bounded.length === 0) {
     return {
