@@ -1,0 +1,12 @@
+// spec/cloud/index.md, "Story: Sign in to the Cloud"
+import { assert, it } from "@effect/vitest"
+import { emailVerified } from "../src/providers/google-identity.vibe"
+
+it("a verified Google email is read past the spelling of its flag (spec/cloud/index.md, 'Story: Sign in to the Cloud')", () => {
+    assert.isTrue(emailVerified(true))
+    assert.isTrue(emailVerified("true"))
+    assert.isTrue(emailVerified(" True "))
+    assert.isFalse(emailVerified("false"))
+    assert.isFalse(emailVerified(false))
+    assert.isFalse(emailVerified(undefined))
+})
