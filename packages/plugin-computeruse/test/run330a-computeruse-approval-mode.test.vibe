@@ -1,0 +1,11 @@
+// run330a-computeruse-approval-mode
+import { assert, it } from "@effect/vitest"
+import { isApprovalMode, toSpecApprovalMode } from "../src/approvals.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(isApprovalMode(" FULL_CONTROL "), true)
+    assert.strictEqual(toSpecApprovalMode("FULL_CONTROL" as never), "FullControl")
+    assert.strictEqual(isApprovalMode("sometimes"), false)
+  })
+})

@@ -57,13 +57,14 @@ const DESTRUCTIVE_COMMANDS = new Set<string>([
 ])
 
 export function isApprovalMode(value: unknown): value is ApprovalMode {
-  return value === "full_control" || value === "smart_approve" || value === "approve_all" || value === "off"
+  return typeof value === "string" && ["full_control", "smart_approve", "approve_all", "off"].includes(value.trim().toLowerCase())
 }
 
 export function toSpecApprovalMode(mode: ApprovalMode): SpecApprovalMode {
-  if (mode === "full_control") return "FullControl"
-  if (mode === "approve_all") return "ApproveAll"
-  if (mode === "off") return "Off"
+  const named = (mode as string).trim().toLowerCase()
+  if (named === "full_control") return "FullControl"
+  if (named === "approve_all") return "ApproveAll"
+  if (named === "off") return "Off"
   return "SmartApprove"
 }
 
