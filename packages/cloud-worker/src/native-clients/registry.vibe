@@ -39,6 +39,7 @@ export function parseReturn(raw: string): ReturnUrl | undefined {
   if (raw.length > 1024 || raw.includes("*") || !URL.canParse(raw)) return undefined
   const url = new URL(raw)
   const exact = url.protocol === "https:" && url.username === "" && url.password === "" && url.port === "" && url.origin + url.pathname === raw
+    && !url.pathname.startsWith("//") && !/%(?:5c|00)/i.test(url.pathname)
   return exact ? { origin: url.origin, path: url.pathname } : undefined
 }
 

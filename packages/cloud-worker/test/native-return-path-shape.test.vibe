@@ -1,0 +1,9 @@
+// spec/cloud/nativeClients/registry.md, "Story: Admit only a registered native client"
+import { assert, it } from "@effect/vitest"
+import { parseReturn } from "../src/native-clients/registry.vibe"
+
+it("a native return path stays on its origin (spec/cloud/nativeClients/registry.md)", () => {
+  assert.deepStrictEqual(parseReturn("https://example.com/auth/return"), { origin: "https://example.com", path: "/auth/return" })
+  assert.strictEqual(parseReturn("https://example.com//other.example/path"), undefined)
+  assert.strictEqual(parseReturn("https://example.com/%5cother"), undefined)
+})
