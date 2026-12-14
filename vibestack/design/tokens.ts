@@ -109,7 +109,13 @@ export function parseTokens(input: unknown): Tokens {
   }
   const names = (path: string) => Object.keys(group(path))
   // An empty object where a value belongs has no leaves, so it would pass unseen; it is a value, and not a valid one.
-  const problems = found.concat(holes(input, "").filter(([path]) => path && !(tokenGroups.some((pattern) => pattern.test(path)) && !kindOf(path)))).flatMap(([path, value]) => {
+  // A key holding a dot flattens to the same leaf path as the nested spelling, so it would satisfy the
+  // required-path check while the nested value the generators read is absent.
+  const dotted = (value: unknown, path: string): string[] => !isRecord(value) ? [] : Object.entries(value).flatMap(([key, each]) => [
+    ...(key.includes(".") ? [`dotted token key: ${path ? `${path}.` : ""}${key}`] : []),
+    ...dotted(each, path ? `${path}.${key}` : key),
+  ])
+  const problems = dotted(input, "").concat(found.concat(holes(input, "").filter(([path]) => path && !(tokenGroups.some((pattern) => pattern.test(path)) && !kindOf(path)))).flatMap(([path, value]) => {
     const kind = kindOf(path)
     if (!kind) return [`unknown token path: ${path}`]
     return typeof value === "string" && kind[0].test(value) ? [] : [`${path}: expected ${kind[1]}, got ${JSON.stringify(value)}`]
@@ -122,7 +128,7 @@ export function parseTokens(input: unknown): Tokens {
     .concat(shared.flatMap(([one, other, utility, sets]) => names(one).filter((name) => names(other).includes(name)).map((name) => `${one}.${name}: also ${sets}, so ${utility}-${name} would set the ${sets.slice(2)}; rename one`)))
     .concat(taken.flatMap(([at, utilities, reserved]) => names(at).filter((name) => reserved.test(name))
       .map((name) => `${at}.${name}: Tailwind's ${utilities} already takes ${name}, so the class would be ambiguous; rename it`)))
-    .concat(names("color.light").includes("focus") && group("focus").width !== undefined ? ["color.light.focus: also the focus ring width, so outline-focus would be ambiguous; rename one"] : [])
+    .concat(names("color.light").includes("focus") && group("focus").width !== undefined ? ["color.light.focus: also the focus ring width, so outline-focus would be ambiguous; rename one"] : []))
   if (problems.length) throw new Error(problems.join("\n"))
   const given = structuredClone(input) as Partial<Tokens>
   return { ...given, shadow: given.shadow ?? {}, dropShadow: given.dropShadow ?? {}, motion: { duration: {}, ease: {}, ...given.motion }, breakpoint: given.breakpoint ?? {}, rounded: given.rounded ?? {}, gradient: given.gradient ?? {}, text: given.text ?? {}, weight: given.weight ?? {}, leading: given.leading ?? {}, tracking: given.tracking ?? {}, z: given.z ?? {}, blur: given.blur ?? {}, keyframes: given.keyframes ?? {}, animate: given.animate ?? {} } as Tokens
