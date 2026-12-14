@@ -326,6 +326,7 @@ public final class DeviceCredentialStore implements CredentialReader {
     return Outcome.ACCEPTED;
   }
 
+  // spec/os/signIn/credential.md, "Android removes only the credential and generation reviewed for sign-out"
   BooleanSupplier reviewedSignOut(String credentialId) {
     synchronized (lock) {
       if (credentialId == null || credentialId.isBlank() || !canSignOut(credentialId)) return () -> false;

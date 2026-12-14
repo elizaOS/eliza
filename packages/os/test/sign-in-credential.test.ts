@@ -56,6 +56,7 @@ describe("Keep me signed in without a second copy of my key", () => {
 });
 
 describe("Sign out or reset cleanly", () => {
+  // spec/os/signIn/credential.md, "Android removes only the credential and generation reviewed for sign-out"
   it("refuses a queued sign-out after replacement and removes the reviewed credential only once", () => {
     const seen = journey();
     expect([seen.staleSignOutKeptReplacement, seen.reviewedSignOutOnce]).toEqual([true, true]);

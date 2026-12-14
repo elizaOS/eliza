@@ -349,13 +349,6 @@ pure def sometimesKeyRenewedByTheLease(s: DeviceCredential): bool =
 > As a person, I want signing out or resetting the device to end my key at
 > the cloud even when I am offline, and never to end a key I still use.
 
-When Android Settings names the credential it reviewed, the device checks
-that id when it queues the request and again under the lock that removes
-the key. A sign-in already in progress or begun in between also invalidates
-the request, even if the same account returns. A rejected request leaves
-the current key, session, lease and revoke duties alone. A malformed id
-cannot request an unconditional sign-out.
-
 ### Every key that leaves the device while the cloud may still accept it is owed a revoke, stored in the same step
 
 A duty names the key's version, whether its lease left with it, and when
@@ -392,15 +385,6 @@ pure def endedBy(tries: int, s: DeviceCredential): CredentialStep =
       duties: s.duties.concat(keyDuty(s.custody, s.lease, tries, "")).concat(pendingDuty(s.attempt, tries)) },
     out: if (s.custody == SignedOut) List() else List(SignedOutNotice) }
 pure def signOut(s: DeviceCredential): CredentialStep = endedBy(signOutAttempts, s)
-pure def reviewedKeyMatches(credentialId: str, attempt: int, s: DeviceCredential): bool =
-  credentialId != "" and credentialId == credentialIdOf(s) and s.generation == attempt and s.attempt == NoAttempt
-pure def lawAReviewedKeyCannotBeRemovedTwice(s: DeviceCredential, credentialId: str): bool =
-  reviewedKeyMatches(credentialId, s.generation, s) implies
-    (not(reviewedKeyMatches(credentialId, s.generation, signOut(s).state))
-      and not(reviewedKeyMatches(credentialId, s.generation, beginSignIn(s))))
-pure def lawAReplacementNeverMatchesTheReview(s: DeviceCredential, credentialId: str, attempt: int): bool =
-  (s.generation != attempt or credentialIdOf(s) != credentialId or s.attempt != NoAttempt)
-    implies not(reviewedKeyMatches(credentialId, attempt, s))
 pure def reset(s: DeviceCredential): CredentialStep = endedBy(resetAttempts, s)
 pure def alwaysDutiesNameRetiredKeys(s: DeviceCredential): bool =
   s.duties.every(d => d.version >= 1 and d.version <= s.lastVersion and d.tries >= 0 and d.tries <= signOutAttempts
@@ -417,6 +401,29 @@ pure def sometimesSeveralDutiesOwed(s: DeviceCredential): bool = s.duties.length
 pure def stepAnEndedKeyNamesNoSuccessor(before: DeviceCredential, via: str, after: DeviceCredential): bool =
   (via == "signOut" or via == "reset" or via == "signInEnded" or via == "beginSignIn" or via == "beginRenewal") implies
     after.duties.select(d => d.successor != "").length() == before.duties.select(d => d.successor != "").length()
+```
+
+### Android removes only the credential and generation reviewed for sign-out
+
+When Android Settings names the credential it reviewed, the device checks
+the id when it queues the request and again under the lock that removes
+the key. A key exchange or renewal in progress at either check, or a
+change of generation in between, invalidates the request even if the
+same account returns. Entering a code or opening a picker alone does
+not reserve a credential generation. A refusal leaves the current key,
+session, lease and revoke duties alone. A missing id selects the original
+sign-out. A supplied id must be a nonblank string.
+
+```quint
+pure def reviewedKeyMatches(credentialId: str, attempt: int, s: DeviceCredential): bool =
+  credentialId != "" and credentialId == credentialIdOf(s) and s.generation == attempt and s.attempt == NoAttempt
+pure def lawAReviewedKeyCannotBeRemovedTwice(s: DeviceCredential, credentialId: str): bool =
+  reviewedKeyMatches(credentialId, s.generation, s) implies
+    (not(reviewedKeyMatches(credentialId, s.generation, signOut(s).state))
+      and not(reviewedKeyMatches(credentialId, s.generation, beginSignIn(s))))
+pure def lawAReplacementNeverMatchesTheReview(s: DeviceCredential, credentialId: str, attempt: int): bool =
+  (s.generation != attempt or credentialIdOf(s) != credentialId or s.attempt != NoAttempt)
+    implies not(reviewedKeyMatches(credentialId, attempt, s))
 ```
 
 ### A duty is asked up to three times in this process and once at each later start, until the cloud answers or the key lapses
