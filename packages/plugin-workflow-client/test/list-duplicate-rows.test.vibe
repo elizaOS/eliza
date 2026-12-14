@@ -1,0 +1,11 @@
+// spec/workflow/screen/list.md, "Story: Find a workflow"
+import { assert, it } from "@effect/vitest"
+import { uniqueWorkflowRows, type UnnumberedRow } from "../src/screen/list.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const row = (id: string, title: string): UnnumberedRow => ({ kind: "Routine", record: { id } as never, id, title, summary: "", line: "", on: true, removed: false })
+    const unique = uniqueWorkflowRows([row("wf-1", "Active"), row("wf-1", "Removed copy"), row("wf-2", "Other")])
+    assert.deepStrictEqual(unique.map((one) => one.title), ["Active", "Other"])
+  })
+})

@@ -37,6 +37,16 @@ export service WorkflowRows {
   clear(): void!!
 }
 
+export function uniqueWorkflowRows(rows: readonly UnnumberedRow[]): UnnumberedRow[] {
+  const seen = new Set<string>()
+  return rows.filter((row) => {
+    const key = JSON.stringify([row.kind, row.id])
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
 export const workflowRows = Layer.sync(WorkflowRows, () => {
   const kept = shelf(blank)
   let currentOwner = ""
@@ -69,7 +79,7 @@ export const workflowRows = Layer.sync(WorkflowRows, () => {
     }),
     store: (wanted: number, received: readonly UnnumberedRow[], problems: readonly RowSource[]) => sync(() => {
       if (wanted !== owner) return
-      const numbered = received.map((row) => {
+      const numbered = uniqueWorkflowRows(received).map((row) => {
         const key = `${row.kind}:${row.id}`
         const number = numbers.get(key) ?? ++nextRow
         numbers.set(key, number)
