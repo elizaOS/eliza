@@ -1,0 +1,11 @@
+// run327a-decision-duplicate-options
+import { assert, it } from "@effect/vitest"
+import { validateDecisionParams } from "../src/validation.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const params = { state: "s", questions: { q: { type: "choice", instructions: "pick", criteria: { Yes: 1, " yes ": 2 } } } } as never
+    const exit = Effect.runSyncExit(validateDecisionParams(params, "test"))
+    assert.strictEqual(exit._tag, "Failure")
+  })
+})

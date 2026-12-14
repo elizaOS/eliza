@@ -173,7 +173,19 @@ export effect function validateDecisionParams(params: DecisionParams, provider: 
           retryable: false,
         })
       }
+      const seenOptions = new Set<string>()
       for (const optionKey of keys) {
+        const foldedOption = optionKey.trim().toLowerCase()
+        if (foldedOption !== "" && seenOptions.has(foldedOption)) {
+          throw new DecisionModelFailed({
+            provider,
+            stage: "validation",
+            status: 400,
+            detail: `Choice question "${id}" repeats option "${optionKey}".`,
+            retryable: false,
+          })
+        }
+        seenOptions.add(foldedOption)
         if (optionKey.trim().length === 0) {
           throw new DecisionModelFailed({
             provider,
