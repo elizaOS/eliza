@@ -1,0 +1,43 @@
+// spec/computerUse/observation.md, "Story: Minimize vision tokens while keeping coordinates and history strictly bounded"
+import { deflateSync } from "node:zlib"
+import { assert, it } from "@effect/vitest"
+import { decodePng, frameDhash } from "../src/scene.vibe"
+
+function chunk(type: string, data: Uint8Array): Uint8Array {
+  const out = new Uint8Array(12 + data.length)
+  new DataView(out.buffer).setUint32(0, data.length, false)
+  for (let i = 0; i < 4; i += 1) out[4 + i] = type.charCodeAt(i)
+  out.set(data, 8)
+  return out
+}
+
+function palettePng(indices: number[][], palette: number[], alpha?: number[]): Uint8Array {
+  const height = indices.length
+  const width = indices[0]?.length ?? 0
+  const ihdr = new Uint8Array(13)
+  const view = new DataView(ihdr.buffer)
+  view.setUint32(0, width, false)
+  view.setUint32(4, height, false)
+  ihdr[8] = 8
+  ihdr[9] = 3
+  const raw = new Uint8Array(height * (width + 1))
+  indices.forEach((row, y) => { raw.set(row, y * (width + 1) + 1) })
+  const parts = [new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("PLTE", new Uint8Array(palette)), ...(alpha ? [chunk("tRNS", new Uint8Array(alpha))] : []), chunk("IDAT", new Uint8Array(deflateSync(raw))), chunk("IEND", new Uint8Array(0))]
+  const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0))
+  let at = 0
+  for (const part of parts) { out.set(part, at); at += part.length }
+  return out
+}
+
+it('a palette PNG decodes through its PLTE colours (spec/computerUse/observation.md, "Story: Minimize vision tokens while keeping coordinates and history strictly bounded")', () => {
+  const png = palettePng([[0, 1], [1, 0]], [255, 0, 0, 0, 0, 255])
+  const decoded = decodePng(png)
+  assert.deepStrictEqual(decoded && { width: decoded.width, height: decoded.height, channels: decoded.channels, data: [...decoded.data] },
+    { width: 2, height: 2, channels: 3, data: [255, 0, 0, 0, 0, 255, 0, 0, 255, 255, 0, 0] })
+  const withAlpha = decodePng(palettePng([[1]], [0, 0, 0, 10, 20, 30], [255, 128]))
+  assert.deepStrictEqual(withAlpha && [...withAlpha.data], [10, 20, 30, 128])
+  assert.strictEqual(decodePng(palettePng([[7]], [0, 0, 0])), undefined)
+  const dark = palettePng([Array(16).fill(0)], [0, 0, 0, 255, 255, 255])
+  const bright = palettePng([[...Array(8).fill(1), ...Array(8).fill(0)]], [0, 0, 0, 255, 255, 255])
+  assert.notStrictEqual(frameDhash(dark), frameDhash(bright))
+})
