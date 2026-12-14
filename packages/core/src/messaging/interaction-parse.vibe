@@ -81,7 +81,7 @@ function parseOptionLines(body: string): InteractionOption[] {
     if (eq < 0) continue
     const value = line.slice(0, eq).trim()
     const label = line.slice(eq + 1).trim()
-    if (!value || !label) continue
+    if (!value || !label || options.some((option) => option.value === value)) continue
     options.push({ value, label })
   }
   return options
@@ -107,7 +107,7 @@ function parseFollowupLines(body: string): FollowupOption[] {
         payload = head.slice(colon + 1).trim()
       }
     }
-    if (!payload || !label) continue
+    if (!payload || !label || options.some((option) => option.kind === kind && option.payload === payload)) continue
     options.push({ kind, payload, label })
   }
   return options
@@ -166,7 +166,7 @@ function parseFormBody(body: string): FormInteraction | null {
   for (const raw of p.fields) {
     if (fields.length >= MAX_FORM_FIELDS) break
     const field = parseFormField(raw)
-    if (field) fields.push(field)
+    if (field && !fields.some((held) => held.name === field.name)) fields.push(field)
   }
   if (fields.length === 0) return null
   const form: FormInteraction = {

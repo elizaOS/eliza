@@ -1,0 +1,20 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { parseInteractionBlocks } from "../src/messaging/interaction-parse.vibe"
+
+it("duplicate submitted names keep only their first control (spec/core/messaging.md)", () => {
+  const choice = parseInteractionBlocks("[CHOICE:confirm]\nyes=Delete it\nyes=Keep it\nno=Cancel\n[/CHOICE]")
+  const [choiceBlock] = choice.blocks
+  assert.strictEqual(choiceBlock?.kind, "choice")
+  if (choiceBlock?.kind === "choice") {
+    assert.deepStrictEqual(choiceBlock.options.map((option) => option.value), ["yes", "no"])
+    assert.strictEqual(choiceBlock.options[0]?.label, "Delete it")
+  }
+  const form = parseInteractionBlocks('[FORM]\n{"fields":[{"name":"token","type":"text"},{"name":"token","type":"secret"}]}\n[/FORM]')
+  const [formBlock] = form.blocks
+  assert.strictEqual(formBlock?.kind, "form")
+  if (formBlock?.kind === "form") {
+    assert.strictEqual(formBlock.fields.length, 1)
+    assert.strictEqual(formBlock.fields[0]?.type, "text")
+  }
+})
