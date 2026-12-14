@@ -44,7 +44,7 @@ const providerDeadlineMs = CLEF_DECISION_TIMEOUT_MS - 5_000
 
 export function publicText(text: string) {
   return text.replace(/https?:\/\/\S+|[\w.+-]+@[\w.-]+\.[\w-]+|\bBearer\s+[^\s]+|\b\d{6}\b|\b(?:\d[ -]?){12,19}\b/giu, "…")
-    .replace(/\b(password|passcode|otp|pin|secret|cookie|token)["']?\s*[:=]\s*["']?[^\s"']+/giu, "$1: …")
+    .replace(/\b(password|passcode|otp|pin|secret|cookie|token)["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s"']+)/giu, "$1: …")
     .replace(/[\p{Cc}\p{Cf}]/gu, " ").trim()
 }
 
