@@ -11,12 +11,26 @@ it.effect('a blank-rendering account filter reads as unspecified (spec/calendar/
     async deleteCache(key: string) { return rows.delete(key) },
   }
   const host = try calendarHost({ cache, agentId: "agent", approvals: () => undefined })
+  const row = (calendarId: string, accountEmail: string, accessRole: string) => ({
+    provider: "google", side: "cloud", grantId: "grant-1", connectorAccountId: "acct-1", calendarId,
+    accountEmail, summary: calendarId, description: null, primary: calendarId === "work",
+    accessRole, timeZone: null, selected: true, includeInFeed: true,
+  })
+  try host.register({
+    provider: "google",
+    sources: () => [row("work", "owner@example.com", "owner"), row("shared", "reader@example.com", "reader")],
+  } as never)
+  try host.bindAccount({ agentId: "agent", ownerId: "owner", accountId: "acct-1" })
   const unspecified = try host.writeTarget(undefined, undefined)
   const blank = try host.writeTarget(undefined, "\u200b")
+  const formatBlank = try host.writeTarget(undefined, "\u0600")
+  const readerOnly = try host.writeTarget(undefined, "reader@example.com")
   const unknown = try host.writeTarget(undefined, "nobody@example.com")
   try Effect.try(() => {
-    assert.notStrictEqual(unspecified, undefined)
+    assert.strictEqual(unspecified?.calendarId, "work")
     assert.deepStrictEqual(blank, unspecified)
+    assert.deepStrictEqual(formatBlank, unspecified)
+    assert.strictEqual(readerOnly, undefined)
     assert.strictEqual(unknown, undefined)
   })
 })
