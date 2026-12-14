@@ -183,8 +183,16 @@ module node {
     const wrongConversation = await call(completion, { ...hint, conversationId: "another" })
     const wrongAttempt = await call(completion, { ...hint, attemptId: 2 })
     const wrongNativeAttempt = await call(completion, { ...native, attemptId: lapsed.native.attemptId })
+    const originalCharacterSystem = running.runtime.character.system
+    running.runtime.character.system = `CANARY_CHARACTER_SYSTEM_4600 ${"x".repeat(4600)}`
+    const callsBeforeCompletion = cloud.calls.length
     cloud.script(text("You have the dentist at 9 tomorrow. The reference was sk-notasecret-example-01234567890."))
     const simultaneous = await Promise.all([call(completion, native), call(completion, native)])
+    running.runtime.character.system = originalCharacterSystem
+    const completionCallBody = cloud.calls.slice(callsBeforeCompletion).find(({ path }) => path.endsWith("/chat/completions"))?.body as { readonly messages?: readonly { readonly role?: string; readonly content?: unknown }[] } | undefined
+    const completionSystem = String(completionCallBody?.messages?.[0]?.content ?? "")
+    const conciseReadCompletionSystem = completionSystem.startsWith("You are the owner's personal phone assistant.")
+      && !completionSystem.includes("CANARY_CHARACTER_SYSTEM_4600")
     const first = simultaneous.find(({ status }) => status === 200)
     if (first === undefined) throw new Error(`No completion was delivered: ${JSON.stringify(simultaneous)}`)
     const repeated = await call(completion, native)
@@ -245,6 +253,7 @@ module node {
       simultaneousRefused: simultaneous.every(({ status }) => status === 200 || status === 409),
       first: first.json, repeated: repeated.json, cancelled: cancelled.json, afterCancel: afterCancel.json, lapsed: expired.status,
       inferences: deliveredInferenceCount,
+      conciseReadCompletionSystem,
       cancellationRace: {
         cancelled: cancelledBeforePublication.json, replyStatus: afterPublication.status,
         sameMessages: afterCancellation.length === beforeCancellation.length,
@@ -574,6 +583,7 @@ it.effect('A shared device read answers the original request once, in its conver
     first: { reply: { version: 1, ...reply } }, repeated: { reply: { version: 1, ...reply } },
     cancelled: { completion: "CompletionDelivered" }, afterCancel: { reply: { version: 1, ...reply } }, lapsed: 409,
     inferences: 1,
+    conciseReadCompletionSystem: true,
     cancellationRace: { cancelled: { completion: "CompletionCancelled" }, replyStatus: 409, sameMessages: true },
     stored: { roomId: observed.expected.roomId, inReplyTo: observed.expected.inReplyTo, text: reply.text },
     ownerSees: {
