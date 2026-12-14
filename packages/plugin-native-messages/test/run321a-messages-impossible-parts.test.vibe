@@ -1,0 +1,11 @@
+// run321a-messages-impossible-parts
+import { assert, it } from "@effect/vitest"
+import { classifyNativeSendParts } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.equal(classifyNativeSendParts({ expectedParts: 1, appliedParts: -1, rejectedParts: 0, providerAccepted: true }), "MessageUnknown")
+    assert.equal(classifyNativeSendParts({ expectedParts: 1, appliedParts: 1, rejectedParts: 1, providerAccepted: true }), "MessageUnknown")
+    assert.equal(classifyNativeSendParts({ expectedParts: 0, appliedParts: 1, rejectedParts: 0, providerAccepted: false }), "MessageUnknown")
+  })
+})
