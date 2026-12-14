@@ -1,0 +1,15 @@
+// spec/cloud/services/google/drive.md, "Docs v1 and Slides v1 edits require native Workspace files and an exact requiredRevisionId"
+import { assert, it } from "@effect/vitest"
+import { buildSlideDeleteText } from "../src/drive/workspace.vibe"
+
+it("a slide text deletion bounded only by its end index deletes that prefix, not all text (spec/cloud/services/google/drive.md, \"Docs v1 and Slides v1 edits require native Workspace files and an exact requiredRevisionId\")", () => {
+  assert.deepEqual(buildSlideDeleteText("notes_1", undefined, 5), {
+    deleteText: { objectId: "notes_1", textRange: { type: "FIXED_RANGE", startIndex: 0, endIndex: 5 } },
+  })
+  assert.deepEqual(buildSlideDeleteText("notes_1"), {
+    deleteText: { objectId: "notes_1", textRange: { type: "ALL" } },
+  })
+  assert.deepEqual(buildSlideDeleteText("notes_1", 2, 5), {
+    deleteText: { objectId: "notes_1", textRange: { type: "FIXED_RANGE", startIndex: 2, endIndex: 5 } },
+  })
+})
