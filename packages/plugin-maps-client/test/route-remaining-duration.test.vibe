@@ -1,0 +1,15 @@
+// spec/maps/route-distance.md, "A remaining route time is stated only from a duration that can hold"
+import { assert, it } from "@effect/vitest"
+import { routeProgress } from "../src/client/route-distance.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const geometry = [{ latitude: 0, longitude: 0 }, { latitude: 0, longitude: 0.01 }]
+    const atStart = { latitude: 0, longitude: 0 }
+    const nan = routeProgress(atStart, { geometry, steps: [], durationSeconds: Number.NaN })
+    const negative = routeProgress(atStart, { geometry, steps: [], durationSeconds: -120 })
+    assert.strictEqual(nan.remainingSeconds, 0)
+    assert.strictEqual(negative.remainingSeconds, 0)
+    assert.ok(nan.remainingMeters > 0)
+  })
+})
