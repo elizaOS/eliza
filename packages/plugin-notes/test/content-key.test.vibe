@@ -1,0 +1,9 @@
+// spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked"
+import { assert, it } from "@effect/vitest"
+import { plainNoteContentKey } from "../src/lookup.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.notStrictEqual(plainNoteContentKey("a\u0000b", "c", "red"), plainNoteContentKey("a", "b\u0000c", "red"))
+  })
+})
