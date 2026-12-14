@@ -73,7 +73,7 @@ type Format = "metadata" | "full"
 const gmail = "/gmail/v1/users/me"
 const providerId = /^[A-Za-z0-9_-]{1,256}$/
 const historyPattern = /^\d{1,20}$/
-const partIdPattern = /^[0-9.]{1,32}$/
+const partIdPattern = /^(?=.{1,32}$)\d+(?:\.\d+)*$/
 const threadPageMaxBytes = 1.5 * mebibyte
 const draftPage = 25
 const messageMaxBytes = Math.ceil(GoogleRead.attachmentMaxBytes / 3) * 4 + 65536

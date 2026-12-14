@@ -87,7 +87,7 @@ const providerId = /^[A-Za-z0-9_-]{1,256}$/
 const historyId = /^\d{1,32}$/
 const digestPattern = /^[0-9a-f]{64}$/
 const requestIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
-const partIdPattern = /^[0-9.]{1,32}$/
+const partIdPattern = /^(?=.{1,32}$)\d+(?:\.\d+)*$/
 const unclear: Outcome = { reply: { tag: "Unclear" }, result: null }
 const nothingSeen: Seen = { lookup: { tag: "NothingSeen" }, result: null }
 const effectSeen = (result: ProviderResult): Seen => ({ lookup: { tag: "EffectSeen" }, result })

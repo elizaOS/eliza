@@ -1,3 +1,4 @@
+// spec/cloud/services/google/mailRead.md, "An attachment is served only at the message revision it was read at, as the exact bytes Google declared, within the mail cap"
 import { assert, it } from "@effect/vitest"
 import { attachmentDescriptor, attachmentSelection } from "../src/google-read.vibe"
 
