@@ -1,0 +1,12 @@
+// spec/codingTools/security.md, "A delete that empties a table is destructive with or without a tautology"
+import { assert, it } from "@effect/vitest"
+import { classifyDestructiveCommand } from "../src/lib/security.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.isTrue(classifyDestructiveCommand('psql -c "delete from users where true"').destructive)
+    assert.isTrue(classifyDestructiveCommand("mysql -e 'delete from users where 1=1'").destructive)
+    assert.isTrue(classifyDestructiveCommand("sqlite3 app.db 'delete from users where 1;'").destructive)
+    assert.isFalse(classifyDestructiveCommand('psql -c "delete from users where id = 7"').destructive)
+  })
+})

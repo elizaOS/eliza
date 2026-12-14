@@ -1144,7 +1144,7 @@ function classifyTokens(raw: readonly string[], segment: string, dialect: ShellD
   if (head === "dd" && args.some((a) => a.startsWith("of="))) {
     return { destructive: true, reason: "dd writes to an output file or device", targets: args }
   }
-  if ((head === "psql" || head === "mysql" || head === "sqlite3") && /\b(?:drop\s+(?:table|database)|truncate\s+table|delete\s+from\s+\S+\s*;?\s*$)/i.test(segment)) {
+  if ((head === "psql" || head === "mysql" || head === "sqlite3") && /\b(?:drop\s+(?:table|database)|truncate\s+table|delete\s+from\s+\S+(?:\s+where\s+(?:true|1\s*=\s*1|1))?['"]?\s*;?\s*$)/i.test(segment)) {
     return { destructive: true, reason: "destructive SQL statement", targets: [head] }
   }
   return { destructive: false, targets: [] }
