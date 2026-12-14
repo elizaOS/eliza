@@ -101,7 +101,7 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
 }
 
 function normalizeHost(host: string): string {
-  return host.trim().toLowerCase()
+  return host.trim().toLowerCase().replace(/^\[(.*)\]$/, "$1").replace(/\.$/, "")
 }
 
 function normalizeSha256(value: string): string {
@@ -109,7 +109,11 @@ function normalizeSha256(value: string): string {
 }
 
 export function isLoopbackHost(host: string): boolean {
-  return LOOPBACK_HOSTS.has(normalizeHost(host))
+  const normalized = normalizeHost(host)
+  if (LOOPBACK_HOSTS.has(normalized) || normalized === "::1") return true
+  const octets = normalized.split(".")
+  return octets.length === 4 && octets[0] === "127"
+    && octets.every((octet) => /^\d{1,3}$/.test(octet) && Number(octet) <= 255)
 }
 
 export function validateOtaUrl(
@@ -130,7 +134,7 @@ export function validateOtaUrl(
   if (!schemeAllowed) {
     problems.push(`URL must use https (got ${parsed.protocol})`)
   }
-  if (!allowed.has(parsed.host)) {
+  if (!allowed.has(normalizeHost(parsed.host))) {
     problems.push(`URL host ${parsed.host} is not in allowedHosts`)
   }
   return problems

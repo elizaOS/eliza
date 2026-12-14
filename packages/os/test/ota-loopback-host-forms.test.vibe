@@ -1,0 +1,14 @@
+// spec/os/image/product.md, "Story: Enroll my product's update channel"
+import { assert, it } from "@effect/vitest"
+import { isLoopbackHost, validateOtaUrl } from "../src/release/manifest.vibe"
+
+it("an OTA loopback host is admitted however it is spelled (spec/os/image/product.md)", () => {
+  assert.isTrue(isLoopbackHost("localhost."))
+  assert.isTrue(isLoopbackHost("127.0.0.2"))
+  assert.isTrue(isLoopbackHost("[::1]"))
+  assert.isFalse(isLoopbackHost("127.0.0.999"))
+  assert.isFalse(isLoopbackHost("localhost.evil.example"))
+  assert.deepStrictEqual(validateOtaUrl("http://localhost.:8080/ota.zip", ["localhost"], true), [])
+  assert.deepStrictEqual(validateOtaUrl("http://[::1]:8080/ota.zip", ["::1"], true), [])
+  assert.isAbove(validateOtaUrl("http://localhost.evil.example/ota.zip", ["localhost"], true).length, 0)
+})
