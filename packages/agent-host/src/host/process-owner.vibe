@@ -19,7 +19,7 @@ module node {
     try {
       const stat = readStat(pid)
       const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ")
-      return fields[0] === "Z" || fields[19] === undefined ? { kind: "gone" } : { kind: "start", value: fields[19] }
+      return fields[0] === "Z" || !/^\d+$/.test(fields[19] ?? "") ? { kind: "gone" } : { kind: "start", value: fields[19] }
     } catch (error) {
       if (isError(error, "ENOENT") || isError(error, "ESRCH")) return { kind: "gone" }
       if (isError(error, "EACCES") || isError(error, "EPERM")) return { kind: "denied" }

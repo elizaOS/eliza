@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { processStart } from "../src/host/process-owner.vibe"
+
+const stat = (start: string) => `123 (worker) ${["S", ...Array(18).fill("0"), start].join(" ")}`
+
+it("A process start reads only when the stat field is a start time", () => {
+  assert.strictEqual(processStart(123, () => stat("999")), "999")
+  assert.strictEqual(processStart(123, () => stat("abc")), undefined)
+  assert.strictEqual(processStart(123, () => stat("")), undefined)
+})
