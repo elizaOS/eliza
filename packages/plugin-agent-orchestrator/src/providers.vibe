@@ -146,7 +146,7 @@ export const activeSubAgentsProvider = defineProvider(activeSubAgentsProviderIns
     const stalledSet = new Set(watchdog?.inspect(sessions).stalled ?? [])
     const cap = acp.getCapacity()
     const inFlight = getTasks(runtime)?.listTasks({ roomId: message.roomId, statuses: IN_FLIGHT_TASK_STATUSES, limit: 20 }) ?? []
-    const waves = getWaveSupervisor(runtime)?.getWaveStatuses().filter((wave) => inFlight.some((doc) => wave.waveId.startsWith(`${doc.task.id}:`))) ?? []
+    const waves = getWaveSupervisor(runtime)?.getWaveStatuses().filter((wave) => inFlight.some((doc) => doc.task.id === wave.owner)) ?? []
     if (sessions.length === 0 && inFlight.length === 0 && cap.queuedCount === 0) {
       return { text: "", values: { activeSubAgents: "" }, data: { sessions: [], capacity: cap, waves } }
     }
@@ -154,7 +154,7 @@ export const activeSubAgentsProvider = defineProvider(activeSubAgentsProviderIns
       `capacity: workers=${cap.activeWorkers}/${cap.maxSessions} queued=${cap.queuedCount}/${cap.maxQueue} diskBlocked=${cap.diskBlocked}`,
     ]
     for (const w of waves) {
-      lines.push(`wave ${w.waveId}: active=${w.state.activeLanes}/${w.state.maxParallel} done=${w.state.completedLanes}/${w.state.totalLanes} failed=${w.state.failedLanes} spent=${w.state.spentCents}/${w.state.budgetCapCents}`)
+      lines.push(`wave ${w.waveId}: ${w.state.cancelled ? "cancelled " : ""}active=${w.state.activeLanes}/${w.state.maxParallel} done=${w.state.completedLanes}/${w.state.totalLanes} failed=${w.state.failedLanes} spent=${w.state.spentCents}/${w.state.budgetCapCents}`)
     }
     for (const s of sessions) {
       const bucket = bucketSessionStatus(s, stalledSet)
