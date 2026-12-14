@@ -1,0 +1,21 @@
+// spec/computerUse/approvals.md, "Approval policy maps mode and command risk to an unambiguous verdict"
+import { assert, it } from "@effect/vitest"
+import { classifyCommandRisk, ComputerUseApprovalManager, visibleText } from "../src/approvals.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it("no blank-rendering command is approved", async () => {
+  assert.strictEqual(classifyCommandRisk("\uFFFC"), "Destructive")
+  assert.strictEqual(classifyCommandRisk(" screenshot "), "ReadOnly")
+  const manager = new ComputerUseApprovalManager("full_control")
+  const denied = await manager.requestApproval("\u200b")
+  assert.strictEqual(denied.approved, false)
+  assert.strictEqual(manager.getSnapshot().pendingCount, 0)
+  const allowed = await manager.requestApproval(" screenshot ")
+  assert.strictEqual(allowed.approved, true)
+  assert.strictEqual(allowed.command, "screenshot")
+})
