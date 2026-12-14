@@ -58,14 +58,16 @@ export function normalizeImageDescription(
       && (typeof parsed.description === "string"
         || typeof parsed.text === "string")
     ) {
-      const description = typeof parsed.description === "string" ? parsed.description : ""
-      const text = typeof parsed.text === "string" ? parsed.text : ""
+      const description = typeof parsed.description === "string" ? parsed.description.trim() : ""
+      const text = typeof parsed.text === "string" ? parsed.text.trim() : ""
+      if (!description && !text) return null
       return {
-        title: typeof parsed.title === "string" ? parsed.title : "Image",
+        title: typeof parsed.title === "string" && parsed.title.trim() ? parsed.title.trim() : "Image",
         description: description || text,
         text: text || description,
       }
     }
+    if (parsed && typeof parsed.title === "string") return null
     const trimmed = response.trim()
     return trimmed
       ? { title: "Image", description: trimmed, text: trimmed }
@@ -77,11 +79,11 @@ export function normalizeImageDescription(
       description?: unknown
       text?: unknown
     }
-    const description = typeof obj.description === "string" ? obj.description : ""
-    const text = typeof obj.text === "string" ? obj.text : ""
-    if (description || text || typeof obj.title === "string") {
+    const description = typeof obj.description === "string" ? obj.description.trim() : ""
+    const text = typeof obj.text === "string" ? obj.text.trim() : ""
+    if (description || text) {
       return {
-        title: typeof obj.title === "string" ? obj.title : "Image",
+        title: typeof obj.title === "string" && obj.title.trim() ? obj.title.trim() : "Image",
         description: description || text,
         text: text || description,
       }

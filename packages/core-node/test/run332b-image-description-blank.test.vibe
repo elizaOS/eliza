@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeImageDescription } from "../src/media/image-description-cache.vibe"
+
+it("A title-only or blank image description normalizes to nothing", () => {
+  assert.strictEqual(normalizeImageDescription({ title: "Cat" }), null)
+  assert.strictEqual(normalizeImageDescription({ title: "Cat", description: "  ", text: "\n" }), null)
+  assert.strictEqual(normalizeImageDescription('{"title":"Cat"}'), null)
+  assert.strictEqual(normalizeImageDescription('{"description":"   "}'), null)
+  assert.deepStrictEqual(
+    normalizeImageDescription({ title: " Cat ", description: " a cat " }),
+    { title: "Cat", description: "a cat", text: "a cat" },
+  )
+})
