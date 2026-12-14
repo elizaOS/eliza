@@ -1,0 +1,10 @@
+// spec/telegram/index.md, "Outbound Bot API sends obey bounded 429 retry-after cooldowns and drain in-flight work before stopping"
+import { assert, it } from "@effect/vitest"
+import { extractTelegramRetryAfterSeconds } from "../src/bot-reliability.vibe"
+
+it("a 429 retry-after on the error itself sets the cooldown (spec/telegram/index.md)", () => {
+  assert.strictEqual(extractTelegramRetryAfterSeconds({ error_code: 429, description: "Too Many Requests", parameters: { retry_after: 7 } }), 7)
+  assert.strictEqual(extractTelegramRetryAfterSeconds({ response: { error_code: 429, parameters: { retry_after: 3 } } }), 3)
+  assert.isUndefined(extractTelegramRetryAfterSeconds({ error_code: 400, description: "Bad Request", parameters: { retry_after: 7 } }))
+  assert.isUndefined(extractTelegramRetryAfterSeconds({ error_code: 429, parameters: { retry_after: -1 } }))
+})
