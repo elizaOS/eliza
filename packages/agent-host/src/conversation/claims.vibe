@@ -1,6 +1,20 @@
 // spec/agent/conversation/planning.md, "A reply that says it opened, started or created something while nothing ran in this turn is asked to do it, and a sentence that it was not done is the last resort"; spec/agent/conversation/planning.md, "A reply that says a text was sent or delivered past the phone's newest text receipt is asked for again, and that receipt's own status is the last resort"
 import type { SendClaim } from "../../gen/agent__conversation__planning.ts"
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 const opener = String.raw`^(?:(?:hey|ok(?:ay)?|so|and|also|alpha|now)[\s,]+)*`
 const negation = /\b(?:not|never|no|nothing|yet|until|once|after|when|if)\b|n['’]t\b/i
 const workClaim = new RegExp([
@@ -20,16 +34,18 @@ const sentClaim = new RegExp([
 const deliveryClaim = new RegExp(String.raw`^(?:[✅✓]\s*)?delivered\b|\breceived\s+it\b|${theText}[^.!?]*?\b(?:(?:was|is|has\s+been|got)\s+delivered|arrived|got\s+there|been\s+received)\b`, "i")
 
 function claimingSentences(reply: string): string[] {
-  return reply.split(/(?<=[.!?])\s+|\n+|\s+[—–]\s+/).map((sentence) => sentence.trim()).filter((sentence) => sentence !== "" && !negation.test(sentence))
+  // Blank-rendering characters split claim words ("sen\u200bt") without
+  // changing what the reply says, so claim detection reads past them.
+  return reply.replace(BLANK_RENDERING, "").split(/(?<=[.!?])\s+|\n+|\s+[—–]\s+/).map((sentence) => sentence.trim()).filter((sentence) => sentence !== "" && !negation.test(sentence))
 }
 
 export function claimsWork(reply: string): boolean {
-  const guided = ownersMove.test(reply)
+  const guided = ownersMove.test(reply.replace(BLANK_RENDERING, ""))
   return claimingSentences(reply).some((sentence) => workClaim.test(sentence) || (readyClaim.test(sentence) && !guided))
 }
 
 export function asksWhatIs(request: string): boolean {
-  return whatIs.test(request.trim())
+  return whatIs.test(request.replace(BLANK_RENDERING, "").trim())
 }
 
 export function sendClaimOf(reply: string): SendClaim {
