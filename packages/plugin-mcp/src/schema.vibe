@@ -15,6 +15,32 @@ export function isSchemaNode(value: unknown): value is SchemaNode {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
+function localRefTarget(ref: string, root: unknown): SchemaNode | undefined {
+  if (!ref.startsWith("#/")) return undefined
+  let current: unknown = root
+  for (const raw of ref.slice(2).split("/")) {
+    const key = raw.replace(/~1/g, "/").replace(/~0/g, "~")
+    if (Array.isArray(current)) current = current[Number(key)]
+    else if (isSchemaNode(current)) current = current[key]
+    else return undefined
+  }
+  return isSchemaNode(current) ? current : undefined
+}
+
+function derefSchema(node: SchemaNode, root: unknown, seen: ReadonlySet<string>): SchemaNode {
+  const ref = node.$ref
+  if (typeof ref !== "string" || seen.has(ref)) return node
+  const target = localRefTarget(ref, root)
+  if (target === undefined) return node
+  const { $ref: _ref, ...siblings } = node
+  return derefSchema({ ...target, ...siblings }, root, new Set([...seen, ref]))
+}
+
+function seenAfter(node: SchemaNode, root: unknown, seen: ReadonlySet<string>): ReadonlySet<string> {
+  const ref = node.$ref
+  return typeof ref === "string" && !seen.has(ref) && localRefTarget(ref, root) !== undefined ? new Set([...seen, ref]) : seen
+}
+
 function unionBranches(node: SchemaNode): readonly SchemaNode[] | undefined {
   if (node.type !== undefined) return undefined
   const branches = node.anyOf ?? node.oneOf
@@ -27,12 +53,13 @@ function directTypeNames(node: SchemaNode): string[] | undefined {
   return undefined
 }
 
-function isTypedSchema(node: SchemaNode, unionDepth = 0): boolean {
+function isTypedSchema(node: SchemaNode, unionDepth = 0, root: unknown = node, seen: ReadonlySet<string> = new Set()): boolean {
   if (projectShape([], true, unionDepth).anyValue) return false
-  const direct = directTypeNames(node)
+  const schema = derefSchema(node, root, seen)
+  const direct = directTypeNames(schema)
   if (direct !== undefined) return direct.every((name) => name === "null" || VALUE_TYPES.some((type) => type === name))
-  const union = unionBranches(node)
-  return union !== undefined && union.every((branch) => isTypedSchema(branch, unionDepth + 1))
+  const union = unionBranches(schema)
+  return union !== undefined && union.every((branch) => isTypedSchema(branch, unionDepth + 1, root, seenAfter(node, root, seen)))
 }
 
 function anyValue(depth: number): ActionParameterSchema {
@@ -57,9 +84,11 @@ function declaredFacets(node: SchemaNode): ShapeFacet[] {
   ]
 }
 
-function parameterShape(node: unknown, depth: number, inUnion = false, unionDepth = 0): ActionParameterSchema {
+function parameterShape(node: unknown, depth: number, inUnion = false, unionDepth = 0, root: unknown = node, seen: ReadonlySet<string> = new Set()): ActionParameterSchema {
   if (!isSchemaNode(node)) return anyValue(depth)
-  const typed = isTypedSchema(node, unionDepth)
+  const below = seenAfter(node, root, seen)
+  node = derefSchema(node, root, seen)
+  const typed = isTypedSchema(node, unionDepth, root, below)
   const shape = projectShape(declaredFacets(node), typed, depth)
   if (shape.anyValue) return anyValue(depth)
   const description = (depth > 0 || inUnion) && typeof node.description === "string" ? { description: node.description } : {}
@@ -71,7 +100,7 @@ function parameterShape(node: unknown, depth: number, inUnion = false, unionDept
       branches.push(entry)
     }
     for (const branch of union) {
-      const projected = parameterShape(branch, depth, true, unionDepth + 1)
+      const projected = parameterShape(branch, depth, true, unionDepth + 1, root, below)
       if (projected.anyOf !== undefined && projected.description === undefined) projected.anyOf.forEach(pushBranch)
       else pushBranch(projected)
     }
@@ -85,14 +114,14 @@ function parameterShape(node: unknown, depth: number, inUnion = false, unionDept
       const required = has("RequiredNames") && Array.isArray(node.required) ? node.required : []
       return {
         type,
-        properties: Object.fromEntries(Object.entries(properties).map(([name, child]) => [name, parameterShape(child, depth + 1, false, unionDepth)])),
+        properties: Object.fromEntries(Object.entries(properties).map(([name, child]) => [name, parameterShape(child, depth + 1, false, unionDepth, root, below)])),
         required: required.filter((name) => typeof name === "string" && Object.hasOwn(properties, name)),
         additionalProperties: !has("OtherNames") || node.patternProperties !== undefined || node.additionalProperties === true
           ? true
-          : isSchemaNode(node.additionalProperties) ? parameterShape(node.additionalProperties, depth + 1, false, unionDepth) : false,
+          : isSchemaNode(node.additionalProperties) ? parameterShape(node.additionalProperties, depth + 1, false, unionDepth, root, below) : false,
       }
     }
-    if (type === "array") return { type, items: has("ArrayItems") ? parameterShape(node.items, depth + 1, false, unionDepth) : anyValue(depth + 1) }
+    if (type === "array") return { type, items: has("ArrayItems") ? parameterShape(node.items, depth + 1, false, unionDepth, root, below) : anyValue(depth + 1) }
     return { type }
   })
   if (names.includes("null") || node.nullable === true) branches.push({ type: "null" })
@@ -107,14 +136,16 @@ function classifyKeyword(keyword: string): SchemaConstraint {
   return "BoundsConstraint"
 }
 
-function collectConstraints(node: unknown, depth: number, all: Set<SchemaConstraint>, omitted: Set<SchemaConstraint>, unionDepth = 0): void {
+function collectConstraints(node: unknown, depth: number, all: Set<SchemaConstraint>, omitted: Set<SchemaConstraint>, unionDepth = 0, root: unknown = node, seen: ReadonlySet<string> = new Set()): void {
   if (node === false) {
     all.add("BoundsConstraint")
     omitted.add("BoundsConstraint")
     return
   }
   if (!isSchemaNode(node)) return
-  const shape = projectShape(declaredFacets(node), isTypedSchema(node, unionDepth), depth)
+  const below = seenAfter(node, root, seen)
+  node = derefSchema(node, root, seen)
+  const shape = projectShape(declaredFacets(node), isTypedSchema(node, unionDepth, root, below), depth)
   if (shape.anyValue) {
     for (const keyword of Object.keys(node)) {
       if (keyword === "description" || keyword === "title") continue
@@ -136,7 +167,7 @@ function collectConstraints(node: unknown, depth: number, all: Set<SchemaConstra
     }
     if (keyword === "anyOf" && union !== undefined && node.oneOf === undefined) {
       all.add("UnionConstraint")
-      for (const branch of union) collectConstraints(branch, depth, all, omitted, unionDepth + 1)
+      for (const branch of union) collectConstraints(branch, depth, all, omitted, unionDepth + 1, root, below)
       continue
     }
     if (!WIRE_KEYWORDS.has(keyword)) {
@@ -144,16 +175,16 @@ function collectConstraints(node: unknown, depth: number, all: Set<SchemaConstra
       all.add(kind)
       omitted.add(kind)
       if ((keyword === "oneOf" || keyword === "anyOf") && Array.isArray(value)) {
-        for (const branch of value) collectConstraints(branch, depth, all, omitted, unionDepth + 1)
+        for (const branch of value) collectConstraints(branch, depth, all, omitted, unionDepth + 1, root, below)
       }
       continue
     }
     if (keyword === "properties" && isSchemaNode(value)) {
-      for (const child of Object.values(value)) collectConstraints(child, depth + 1, all, omitted, unionDepth)
+      for (const child of Object.values(value)) collectConstraints(child, depth + 1, all, omitted, unionDepth, root, below)
     } else if (keyword === "items") {
-      collectConstraints(value, depth + 1, all, omitted, unionDepth)
+      collectConstraints(value, depth + 1, all, omitted, unionDepth, root, below)
     } else if (keyword === "additionalProperties" && isSchemaNode(value)) {
-      collectConstraints(value, depth + 1, all, omitted, unionDepth)
+      collectConstraints(value, depth + 1, all, omitted, unionDepth, root, below)
     }
   }
 }
@@ -173,9 +204,13 @@ function serialized(node: unknown): string | undefined {
   }
 }
 
-function parameterDescription(node: unknown): string {
-  const stated = isSchemaNode(node) && typeof node.description === "string" ? node.description : ""
-  const projection = projectMcpSchema(node)
+function parameterDescription(node: unknown, root: unknown = node): string {
+  const resolved = isSchemaNode(node) ? derefSchema(node, root, new Set()) : node
+  const stated = isSchemaNode(resolved) && typeof resolved.description === "string" ? resolved.description : ""
+  const all = new Set<SchemaConstraint>()
+  const omitted = new Set<SchemaConstraint>()
+  collectConstraints(node, 0, all, omitted, 0, root, new Set())
+  const projection = projectToolSchema([...all], [...omitted])
   if (projection.instructionConstraints.length === 0) return stated
   const original = serialized(node)
   return original === undefined ? stated : `${stated} JSON schema: ${original}`.trim()
@@ -186,8 +221,8 @@ export function mcpToolParameters(inputSchema: SchemaNode): ActionParameter[] {
   const required = Array.isArray(inputSchema.required) ? inputSchema.required : []
   return Object.entries(properties).map(([name, node]) => ({
     name,
-    description: parameterDescription(node),
+    description: parameterDescription(node, inputSchema),
     required: required.includes(name),
-    schema: parameterShape(node, 0),
+    schema: parameterShape(node, 0, false, 0, inputSchema, new Set()),
   }))
 }
