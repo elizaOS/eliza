@@ -1,0 +1,14 @@
+// spec/webSearch/index.md, "A citation needs a usable web destination and a heading"
+import { assert, it } from "@effect/vitest"
+import { webSearchSourceEvidence } from "../src/index.vibe"
+
+it('keeps a provider field named __proto__ in the source evidence instead of dropping it (spec/webSearch/index.md, "A citation needs a usable web destination and a heading")', () => {
+  const evidence = webSearchSourceEvidence(JSON.stringify({
+    results: [{ url: "https://example.com/report", title: "Report", ["__proto__"]: "kept", constructor: "also kept" }],
+  }))
+  assert.strictEqual(evidence.sources.length, 1)
+  const parsed = JSON.parse(evidence.sources[0]?.text ?? "{}") as Record<string, unknown>
+  assert.strictEqual(parsed["__proto__"], "kept")
+  assert.strictEqual(parsed["constructor"], "also kept")
+  assert.strictEqual(parsed["title"], "Report")
+})
