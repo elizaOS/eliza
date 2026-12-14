@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { readNativeLocale } from "../src/index.vibe"
+
+describe("readNativeLocale fallback", () => {
+  it.effect("reads no blank or padded fallback locale as the device locale", effect () => {
+    const blank = try readNativeLocale({} as never, { registered: false, fallbackLocale: "  " })
+    assert.isTrue(blank.locale.trim() !== "")
+    assert.strictEqual(blank.locale, blank.locale.trim())
+    const padded = try readNativeLocale({} as never, { registered: false, fallbackLocale: " en-GB " })
+    assert.strictEqual(padded.locale, "en-GB")
+  })
+})
