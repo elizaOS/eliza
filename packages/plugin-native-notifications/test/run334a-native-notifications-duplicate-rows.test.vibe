@@ -1,0 +1,23 @@
+import { assert, describe, it } from "@effect/vitest"
+import { listMirroredNotifications } from "../src/index.vibe"
+
+describe("listMirroredNotifications duplicates", () => {
+  it.effect("mirrors each notice once however often the device lists it", effect () => {
+    const row = (id: string) => ({
+      id, revision: "rev-1", source: "external", appLabel: "ChatApp",
+      title: "Message", text: "Private", at: 1700000000000, clearable: true, canOpen: true,
+    })
+    const device = {
+      mirrorStatus: async () => ({
+        revision: "mirror-1", enabled: true, accessGranted: true, connected: true,
+        paused: false, history: true, historyUnavailable: false, apps: [],
+      }),
+      list: async () => ({ items: [row("notice-1"), row("notice-1"), row("notice-2")], scope: "owner" }),
+    }
+    const listed = try listMirroredNotifications({ unlocked: true, foreground: true }, device as never)
+    try Effect.try(() => {
+      assert.deepStrictEqual(listed.items.map((item) => item.id), ["notice-1", "notice-2"])
+      assert.strictEqual(listed.totalRows, 3)
+    })
+  })
+})
