@@ -9,4 +9,6 @@ it("blank-rendering text reads as unset", () => {
   assert.strictEqual(visibleText(" visible "), "visible")
   assert.strictEqual(visibleId("bug\u200b"), undefined)
   assert.strictEqual(visibleId(" bug "), "bug")
+  assert.strictEqual(visibleId(""), undefined)
+  assert.strictEqual(visibleId("   "), undefined)
 })

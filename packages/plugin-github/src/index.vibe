@@ -140,7 +140,7 @@ const BLANK_RENDERING =
 // returned unmutated apart from trimming the ends.
 export function visibleId(value: string | undefined): string | undefined {
   const trimmed = value?.trim()
-  return trimmed === undefined || trimmed.replace(BLANK_RENDERING, "") !== trimmed ? undefined : trimmed
+  return trimmed === undefined || trimmed === "" || trimmed.replace(BLANK_RENDERING, "") !== trimmed ? undefined : trimmed
 }
 
 export function visibleText(value: string | undefined): string | undefined {
