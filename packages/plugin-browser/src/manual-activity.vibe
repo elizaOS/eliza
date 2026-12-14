@@ -139,6 +139,8 @@ export function makeManualActivityGuide(): ManualActivityGuide {
     clearGuidance: () => {
       pointedForm = undefined
       hostAnswers.clear()
+      personAnswers.clear()
+      explainedGaps.clear()
     },
     hasHostAnswer: (questionKey) => hostAnswers.has(questionKey),
     hasPersonAnswer: (questionKey) => personAnswers.has(questionKey),

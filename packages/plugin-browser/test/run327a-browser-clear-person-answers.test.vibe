@@ -1,0 +1,12 @@
+// run327a-browser-clear-person-answers
+import { assert, it } from "@effect/vitest"
+import { makeManualActivityGuide } from "../src/manual-activity.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const guide = makeManualActivityGuide()
+    assert.strictEqual(guide.acceptPersonAnswer("q1", 3, 3), true)
+    guide.clearGuidance()
+    assert.strictEqual(guide.hasPersonAnswer("q1"), false)
+  })
+})
