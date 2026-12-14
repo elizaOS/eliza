@@ -1,0 +1,248 @@
+// spec/core/storage.md, "Story: Preserve storage compatibility without hiding unsupported operations"
+import { assert, it } from "@effect/vitest"
+import { ElizaError } from "../src/errors.vibe"
+import {
+  createMessageMemory,
+  getMemoryText,
+  isCustomMetadata,
+  isDescriptionMetadata,
+  isDocumentMemory,
+  isDocumentMetadata,
+  isFragmentMemory,
+  isFragmentMetadata,
+  isMessageMetadata,
+  shouldSkipResponseMemoryPersistence,
+  stampAppConversationProvenance,
+  stampAppConversationProvenanceOrThrow,
+} from "../src/memory.vibe"
+import {
+  type Memory,
+  type MemoryMetadata,
+  MemoryType,
+  type MessageMetadata,
+} from "../src/types/memory.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+const AGENT_ID = "11111111-1111-4111-8111-111111111111" as UUID
+const ENTITY_ID = "22222222-2222-4222-8222-222222222222" as UUID
+const ROOM_ID = "33333333-3333-4333-8333-333333333333" as UUID
+const MEMORY_ID = "44444444-4444-4444-8444-444444444444" as UUID
+
+it.effect('returns false instead of throwing on null, array, or primitive metadata in memory type and persistence guards (spec/core/storage.md, "Story: Preserve storage compatibility without hiding unsupported operations")', effect () => {
+  const nullMetadataMemory = {
+    id: MEMORY_ID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text: "row with null metadata" },
+    metadata: null,
+  } as unknown as Memory
+
+  assert.strictEqual(isDocumentMemory(nullMetadataMemory), false)
+  assert.strictEqual(isFragmentMemory(nullMetadataMemory), false)
+
+  const arrayMetadataMemory = {
+    id: MEMORY_ID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text: "row with array metadata" },
+    metadata: Object.assign([], { type: MemoryType.DOCUMENT }),
+  } as unknown as Memory
+
+  assert.strictEqual(isDocumentMemory(arrayMetadataMemory), false)
+  assert.strictEqual(isFragmentMemory(arrayMetadataMemory), false)
+
+  const nullMeta = null as unknown as MemoryMetadata
+  const arrayMeta = [] as unknown as MemoryMetadata
+  assert.strictEqual(isDocumentMetadata(nullMeta), false)
+  assert.strictEqual(isFragmentMetadata(nullMeta), false)
+  assert.strictEqual(isMessageMetadata(nullMeta), false)
+  assert.strictEqual(isDescriptionMetadata(nullMeta), false)
+  assert.strictEqual(isCustomMetadata(nullMeta), false)
+  assert.strictEqual(isCustomMetadata(arrayMeta), false)
+
+  const primitiveMetadataMemory = {
+    id: MEMORY_ID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text: "row with primitive metadata" },
+    metadata: "legacy-string",
+  } as unknown as Memory
+
+  assert.strictEqual(shouldSkipResponseMemoryPersistence(primitiveMetadataMemory), false)
+
+  const inheritedFlagMeta = Object.create({
+    doNotPersist: true,
+    skipMemory: true,
+    transient: true,
+  }) as MemoryMetadata
+  const inheritedMetadataMemory: Memory = {
+    id: MEMORY_ID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text: "row with inherited flags" },
+    metadata: inheritedFlagMeta,
+  }
+  assert.strictEqual(shouldSkipResponseMemoryPersistence(inheritedMetadataMemory), false)
+})
+
+it.effect('validates durable id, own metadata properties, and MemoryScope values in stampAppConversationProvenance (spec/core/storage.md, "Story: Preserve storage compatibility without hiding unsupported operations")', effect () => {
+  const blankIdMemory: Memory = {
+    id: "   " as UUID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text: "blank id" },
+  }
+  const blankExit = try Effect.exit(stampAppConversationProvenance(AGENT_ID, blankIdMemory))
+  assert.strictEqual(blankExit._tag, "Failure")
+  const blankFailure = blankExit._tag === "Failure" ? Cause.squash(blankExit.cause) : undefined
+  assert.instanceOf(blankFailure, ElizaError)
+  assert.strictEqual((blankFailure as ElizaError).code, "CONVERSATION_MEMORY_ID_MISSING")
+
+  const arrayScopeMeta = Object.assign([], { scope: "shared" }) as unknown as MemoryMetadata
+  const arrayScopeMemory: Memory = {
+    id: MEMORY_ID,
+    entityId: ENTITY_ID,
+    agentId: "   " as UUID,
+    roomId: ROOM_ID,
+    content: { text: "array metadata with expando scope" },
+    metadata: arrayScopeMeta,
+  }
+  const stampedArray = try stampAppConversationProvenance(AGENT_ID, arrayScopeMemory)
+  const stampedArrayMeta = stampedArray.metadata as MessageMetadata
+  assert.strictEqual(stampedArray.agentId, AGENT_ID)
+  assert.strictEqual(stampedArrayMeta.scope, "private")
+  assert.strictEqual(stampedArrayMeta.provider, "client_chat")
+
+  const invalidScopeMemory = {
+    id: MEMORY_ID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text: "invalid scope" },
+    metadata: {
+      type: "message",
+      scope: "not-a-valid-scope",
+    },
+  } as unknown as Memory
+  const stampedInvalid = try stampAppConversationProvenance(AGENT_ID, invalidScopeMemory)
+  assert.strictEqual(stampedInvalid.metadata?.scope, "private")
+
+  const blankScopeMemory = {
+    id: MEMORY_ID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text: "blank scope" },
+    metadata: {
+      type: "message",
+      scope: "",
+    },
+  } as unknown as Memory
+  const stampedBlankScope = try stampAppConversationProvenance(AGENT_ID, blankScopeMemory)
+  assert.strictEqual(stampedBlankScope.metadata?.scope, "private")
+
+  const inheritedProvenance = Object.create({
+    scope: "shared",
+    provider: "spoofed_provider",
+    accountId: "spoofed-account",
+    platformMessageId: "spoofed-msg",
+    sourceId: "spoofed-source",
+  }) as MemoryMetadata
+  const inheritedMemory: Memory = {
+    id: MEMORY_ID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text: "inherited provenance" },
+    metadata: inheritedProvenance,
+  }
+  const stampedInherited = try stampAppConversationProvenance(AGENT_ID, inheritedMemory)
+  const stampedInheritedMeta = stampedInherited.metadata as MessageMetadata
+  assert.strictEqual(stampedInheritedMeta.scope, "private")
+  assert.strictEqual(stampedInheritedMeta.provider, "client_chat")
+  assert.strictEqual(stampedInheritedMeta.accountId, AGENT_ID)
+  assert.strictEqual(stampedInheritedMeta.platformMessageId, MEMORY_ID)
+  assert.strictEqual(stampedInheritedMeta.sourceId, MEMORY_ID)
+})
+
+it.effect('preserves valid memory factories, type guards, persistence flags, and authoritative own provenance fields (spec/core/storage.md, "Story: Preserve storage compatibility without hiding unsupported operations")', effect () => {
+  const privateMsg = createMessageMemory({
+    id: MEMORY_ID,
+    entityId: ENTITY_ID,
+    agentId: AGENT_ID,
+    roomId: ROOM_ID,
+    content: { text: "hello private" },
+  })
+  assert.strictEqual(privateMsg.metadata?.scope, "private")
+  assert.strictEqual(getMemoryText(privateMsg), "hello private")
+  assert.strictEqual(isMessageMetadata(privateMsg.metadata!), true)
+
+  const sharedMsg = createMessageMemory({
+    id: MEMORY_ID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text: "hello shared" },
+  })
+  assert.strictEqual(sharedMsg.metadata?.scope, "shared")
+
+  const docMemory: Memory = {
+    id: MEMORY_ID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text: "doc" },
+    metadata: { type: MemoryType.DOCUMENT },
+  }
+  const fragMemory: Memory = {
+    id: MEMORY_ID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text: "frag" },
+    metadata: { type: MemoryType.FRAGMENT, documentId: MEMORY_ID, position: 0 },
+  }
+  assert.strictEqual(isDocumentMemory(docMemory), true)
+  assert.strictEqual(isFragmentMemory(fragMemory), true)
+  assert.strictEqual(isDescriptionMetadata({ type: MemoryType.DESCRIPTION }), true)
+  assert.strictEqual(isCustomMetadata({ type: MemoryType.CUSTOM }), true)
+
+  assert.strictEqual(
+    shouldSkipResponseMemoryPersistence({
+      id: MEMORY_ID,
+      entityId: ENTITY_ID,
+      roomId: ROOM_ID,
+      content: { text: "transient", transient: true },
+    }),
+    true,
+  )
+  assert.strictEqual(
+    shouldSkipResponseMemoryPersistence({
+      id: MEMORY_ID,
+      entityId: ENTITY_ID,
+      roomId: ROOM_ID,
+      content: { text: "skip meta" },
+      metadata: { type: MemoryType.MESSAGE, doNotPersist: true },
+    }),
+    true,
+  )
+
+  const ownProvenanceMemory: Memory = {
+    id: MEMORY_ID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text: "existing provenance" },
+    metadata: {
+      type: MemoryType.MESSAGE,
+      scope: "owner-private",
+      provider: "discord",
+      accountId: "acct-1",
+      platformMessageId: "plat-1",
+      sourceId: "src-1",
+    },
+  }
+  const stampedOwn = try Effect.try(() =>
+    stampAppConversationProvenanceOrThrow(AGENT_ID, ownProvenanceMemory),
+  )
+  const stampedOwnMeta = stampedOwn.metadata as MessageMetadata
+  assert.strictEqual(stampedOwn.agentId, AGENT_ID)
+  assert.strictEqual(stampedOwnMeta.scope, "owner-private")
+  assert.strictEqual(stampedOwnMeta.provider, "discord")
+  assert.strictEqual(stampedOwnMeta.accountId, "acct-1")
+  assert.strictEqual(stampedOwnMeta.platformMessageId, "plat-1")
+  assert.strictEqual(stampedOwnMeta.sourceId, "src-1")
+})
