@@ -69,14 +69,15 @@ public final class NativeNotificationProjector {
                 .putExtra(OWNER, owner).putExtra(TOKEN, token).putExtra("notificationId", id)
                 .putExtra("category", item.getString("category"));
         String deepLink = item.optString("deepLink", "");
-        if (NativeNotificationRoute.view(deepLink) != null) tap.putExtra("deepLink", deepLink);
-        if ("/chat".equals(deepLink)) {
+        String group = item.optString("groupKey", "");
+        String view = NativeNotificationRoute.view(deepLink, item.getString("category"), group, item.optString("source", null));
+        if (view != null) tap.putExtra("deepLink", deepLink);
+        if ("chat".equals(view)) {
             for (String field : new String[]{"conversationId", "messageId"}) {
                 String value = data == null ? null : data.optString(field, null);
                 if (validId(value)) tap.putExtra(field, value.toLowerCase(java.util.Locale.ROOT));
             }
         }
-        String group = item.optString("groupKey", "");
         if (group.length() > 512 || group.chars().anyMatch(Character::isISOControl)) throw new IllegalArgumentException("Invalid notification group");
         android.os.Bundle extras = new android.os.Bundle(); extras.putString(OWNER, owner); extras.putString(GROUP, group);
         android.app.Notification post = new NotificationCompat.Builder(context, selected.getId())

@@ -4936,6 +4936,53 @@ it.live("Notify the owner and bridge agent events across a restart (spec/core/no
     }))
     stopRecording()
     seen.length = 0
+
+    // spec/core/notifications/index.md, "A native record keeps a deep link only when the device can open it"
+    const signal = { title: "Signal", category: "message" as const, source: "signal" }
+    const alice = { ...signal, groupKey: "signal:aci:alice", deepLink: "/signal/chats/aci%3Aalice" }
+    const links = [
+      alice,
+      { ...signal, groupKey: "signal:group:ab_C-2", deepLink: "/signal/chats/group%3Aab_C-2" },
+      { ...signal, groupKey: "signal:note:self", deepLink: "/signal/chats/note%3Aself" },
+      { ...signal, groupKey: "signal:+15551234567", deepLink: "/signal/chats/%2B15551234567" },
+      { ...signal, groupKey: "signal:proposal", deepLink: "/signal/proposals/7" },
+      { ...signal, groupKey: "signal:proposal", deepLink: "/signal/proposals/9007199254740991" },
+    ]
+    const malformedLinks = [
+      "/signal/chats/aci:alice", "/signal/chats/aci%3aalice", "/signal/chats/aci%253Aalice",
+      "/signal/chats/aci%3A%61lice", "/signal/chats/aci%3Aalice%2Fsend", "/signal/chats/aci%3Aalice/approve",
+      "/signal/chats/aci%3Aalice?send=yes", "/signal/chats/aci%3Aalice#message", "/signal/chats/aci%3Aalice%",
+      "/signal/chats/group%3A", "/signal/chats/note%3Aother", "/signal/chats/%2B01234567",
+      "/signal/chats/+15551234567", "/signal/chats/%2b15551234567", "/signal/chats/%2B123456",
+      "/signal/chats/aci%3Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "/signal/chats/%2B1234567890123456", "/signal/chat/aci%3Aalice", "https://signal/chats/aci%3Aalice",
+      "/signal/proposals/0", "/signal/proposals/01", "/signal/proposals/-1", "/signal/proposals/1.5",
+      "/signal/proposals/9007199254740992", "/signal/proposals/7?approve=true", "/signal/proposals/7#review",
+      "/signal/proposals/7/approve"
+    ]
+    const invalidNotices = [
+      ...malformedLinks.map((deepLink) => ({ ...signal, deepLink, groupKey: deepLink.startsWith("/signal/proposals/") ? "signal:proposal" : alice.groupKey })),
+      { ...alice, source: "slack" }, { ...alice, category: "workflow" as const }, { ...alice, groupKey: "signal:aci:bob" },
+      { ...alice, groupKey: "signal:aci%3Aalice" }, { ...alice, groupKey: "signal:proposal" },
+      { ...alice, deepLink: "/signal/proposals/7" }, { ...alice, deepLink: "/chat" },
+      { ...alice, source: "slack", deepLink: "/slack/conversations/T01ACME/D0BOB" },
+      { ...alice, source: "telegram", groupKey: "telegram:user:42" },
+    ]
+    const liveLinks: Array<string | undefined> = []
+    const stopLinks = events.subscribe((event) => {
+      if (event.stream === "notification") liveLinks.push((event.data as { nativeNotification: { deepLink?: string } }).nativeNotification.deepLink)
+    })
+    for (const notice of [...links, ...invalidNotices]) {
+      const made = try host(() => inbox.notify(notice))
+      const projected = (try host(() => inbox.listNativePage())).notifications.find((row) => row.id === made.id)
+      try Effect.try(() => {
+        assert.strictEqual(projected?.id, made.id)
+        assert.strictEqual(projected?.deepLink, liveLinks.at(-1))
+        assert.strictEqual(made.deepLink, notice.deepLink)
+      })
+    }
+    stopLinks()
+    try Effect.try(() => assert.deepStrictEqual(liveLinks, [...links.map(({ deepLink }) => deepLink), ...invalidNotices.map(() => undefined)]))
     const page = try host(() => inbox.listNativePage())
     return { titles: shown(inbox.listIncludingExpired()), page }
   })

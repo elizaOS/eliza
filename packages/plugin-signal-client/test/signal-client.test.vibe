@@ -178,7 +178,11 @@ it.effect("Signal client decodes routes and drives chat list and conversation sc
     assert.strictEqual(afterOkVerify.state.safetyState, "Verified")
     assert.deepStrictEqual(parsedEvent, { kind: "typing", chat: "aci:alice", typing: true })
     assert.strictEqual(signalChatDeepLink("aci:alice"), "/signal/chats/aci%3Aalice")
+    assert.strictEqual(signalChatDeepLink("group:ab_C-2"), "/signal/chats/group%3Aab_C-2")
+    assert.strictEqual(signalChatDeepLink("note:self"), "/signal/chats/note%3Aself")
+    assert.strictEqual(signalChatDeepLink("+15551234567"), "/signal/chats/%2B15551234567")
     assert.strictEqual(signalProposalDeepLink(7), "/signal/proposals/7")
+    assert.strictEqual(signalProposalDeepLink(Number.MAX_SAFE_INTEGER), "/signal/proposals/9007199254740991")
   })
 })
 
