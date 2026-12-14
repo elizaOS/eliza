@@ -1,0 +1,58 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseKeyValueXml } from "../src/utils.vibe"
+
+it("response wrapper spellings parse past a preceding element (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  // Attributed, whitespace, and capitalized wrappers after another element.
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      '<note>hi</note><response lang="en"><thought>t</thought><text>hello</text></response>',
+    ),
+    { thought: "t", text: "hello" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml("<note>hi</note><response ><thought>t</thought></response>"),
+    { thought: "t" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml("<note>hi</note><Response><thought>t</thought></Response>"),
+    { thought: "t" },
+  )
+  // A response quoted inside a field does not end the wrapper early.
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<response><thought>a<response>b</response>c</thought><text>x</text></response>",
+    ),
+    { thought: "a<response>b</response>c", text: "x" },
+  )
+  // Plain and attributed wrappers alone, and other wrappers, are unchanged.
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><thought>t</thought></response>"),
+    { thought: "t" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml('<response lang="en"><thought>t</thought></response>'),
+    { thought: "t" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml("<wrapper><thought>t</thought></wrapper>"),
+    { thought: "t" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml("<responsefoo><thought>t</thought></responsefoo>"),
+    { thought: "t" },
+  )
+  // An empty response is empty, not the preceding element; unclosed and
+  // non-XML input still yield null.
+  assert.strictEqual(
+    parseKeyValueXml(
+      '<note><thought>no</thought></note><response lang="en"></response>',
+    ),
+    null,
+  )
+  assert.strictEqual(
+    parseKeyValueXml('<note>hi</note><response lang="en"><thought>t</thought>'),
+    null,
+  )
+  assert.strictEqual(parseKeyValueXml("hello"), null)
+})
