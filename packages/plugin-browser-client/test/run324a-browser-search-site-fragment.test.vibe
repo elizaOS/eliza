@@ -6,5 +6,7 @@ it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.equal(parseBrowserControl({ type: "browser_search", query: "cats", site: "https://example.com/search#results" }).ok, false)
     assert.equal(parseBrowserControl({ type: "browser_search", query: "cats", site: "https://example.com/search" }).ok, true)
+    assert.equal(parseBrowserControl({ type: "browser_search", query: "A" }).ok, true)
+    assert.equal(parseBrowserControl({ type: "browser_search", query: "\u0000cats" }).ok, false)
   })
 })
