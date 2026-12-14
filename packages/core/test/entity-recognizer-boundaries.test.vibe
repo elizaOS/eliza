@@ -11,6 +11,7 @@ import {
   mintSurrogate,
   ModelType,
   PII_ENTITY_RECOGNIZER_SERVICE,
+  PII_SWAP_ENABLED_SETTING,
   type PiiEntityRecognizer,
   type PiiEntityRecognizerService,
   type Plugin,
@@ -21,6 +22,7 @@ import {
   type TextStreamResult,
   withOwnerReplyScope,
 } from "../src/index.vibe"
+import { LOCAL_PII_REDACTION_ENABLED_SETTING } from "../src/security/entity-recognizer.vibe"
 import { host, kernel } from "./support/kernel.vibe"
 
 function captureTextModelPlugin(name: string, seenPrompts: string[]): Plugin {
@@ -188,6 +190,13 @@ it.live(
         assert.strictEqual(providerPrompt.includes("担当の"), true)
         assert.strictEqual(providerPrompt.includes("さん"), true)
         assert.strictEqual(restoredReply, `ACK: ${prompt}`)
+      })
+      try host(async () => {
+        runtime.setSetting(PII_SWAP_ENABLED_SETTING, false)
+        runtime.setSetting(LOCAL_PII_REDACTION_ENABLED_SETTING, true)
+        await runtime.useModel(ModelType.TEXT_LARGE, { prompt: "Call Priya Raman today" }, "er-gazetteer-provider")
+        assert.strictEqual(seenPrompts.length, 2)
+        assert.isFalse(seenPrompts[1]!.includes("Priya Raman"))
       })
     },
 )
@@ -409,6 +418,15 @@ it.live(
         assert.isAtLeast(callsAfterTurnOne, 1)
         assert.isAbove(cached.hits, hitsBeforeTurnThree)
         assert.strictEqual(recognizeCalls, callsAfterTurnTwo)
+      })
+      try host(async () => {
+        const request = cached.recognize("Contact Sora")
+        cached.clear()
+        assert.strictEqual((await request)[0]?.value, "Sora")
+        assert.strictEqual(cached.cacheSize, 0)
+        const calls = recognizeCalls
+        await cached.recognize("Contact Sora")
+        assert.strictEqual(recognizeCalls, calls + 1)
       })
     },
 )
