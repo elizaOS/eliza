@@ -16,3 +16,9 @@ it("no owner brief entry is named by blank-rendering text", () => {
   assert.strictEqual(ownerBriefEntryId("entry\uFFFE-1"), undefined)
   assert.strictEqual(ownerBriefEntryId(" entry-1 "), "entry-1")
 })
+
+it("private-use, unassigned and lone-surrogate text reads as unset", () => {
+  assert.strictEqual(ownerBriefEntryText("\uE000"), undefined)
+  assert.strictEqual(ownerBriefEntryText("\u0378"), undefined)
+  assert.strictEqual(ownerBriefEntryText("\uD800"), undefined)
+})
