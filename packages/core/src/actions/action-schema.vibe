@@ -38,6 +38,7 @@ export interface JsonSchema {
   maximum?: number
   minLength?: number
   maxLength?: number
+  minItems?: number
   maxItems?: number
   pattern?: string
   oneOf?: JsonSchema[]
@@ -245,6 +246,12 @@ effect function actionParameterSchemaToJsonSchema(
   if (schema.pattern !== undefined) {
     jsonSchema.pattern = schema.pattern
   }
+  if (schema.minItems !== undefined) {
+    jsonSchema.minItems = schema.minItems
+  }
+  if (schema.maxItems !== undefined) {
+    jsonSchema.maxItems = schema.maxItems
+  }
 
   if (schema.type === "object") {
     const properties: Record<string, JsonSchema> = {}
@@ -361,6 +368,7 @@ function jsonSchemaFromLocal(local: JsonSchema): JSONSchema {
   if (local.maximum !== undefined) out.maximum = local.maximum
   if (local.minLength !== undefined) out.minLength = local.minLength
   if (local.maxLength !== undefined) out.maxLength = local.maxLength
+  if (local.minItems !== undefined) out.minItems = local.minItems
   if (local.maxItems !== undefined) out.maxItems = local.maxItems
   if (local.pattern !== undefined) out.pattern = local.pattern
   if (local.required !== undefined) out.required = local.required
