@@ -94,7 +94,7 @@ function hasUnsafeNameChar(name: string): boolean {
 }
 
 export function attachmentNameSafe(name: string): boolean {
-  return name.trim() !== "" && name !== "." && name !== ".." && !hasUnsafeNameChar(name)
+  return name.trim() !== "" && name !== "." && name !== ".." && !/[. ]$/.test(name) && !hasUnsafeNameChar(name)
 }
 
 export effect function reviewOpaqueAttachment(file: OutgoingMailAttachment): OpaqueMailAttachment!AttachmentRefused {
