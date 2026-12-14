@@ -178,9 +178,10 @@ export function splitTweetContent(
     } else {
       const pieces = splitTokenToBudget(token, limit)
       for (let i = 0; i < pieces.length - 1; i++) {
-        chunks.push(pieces[i]!)
+        if (visibleText(pieces[i]) !== undefined) chunks.push(pieces[i]!)
       }
-      current = pieces[pieces.length - 1] ?? ""
+      const lastPiece = pieces[pieces.length - 1] ?? ""
+      current = visibleText(lastPiece) === undefined ? "" : lastPiece
     }
   }
   flush()
@@ -206,11 +207,9 @@ export function splitXDirectMessageContent(text: string): string[] {
   let chunk = ""
   let chunkLength = 0
   const flush = () => {
-    if (chunk.length > 0) {
-      chunks.push(chunk)
-      chunk = ""
-      chunkLength = 0
-    }
+    if (visibleText(chunk) !== undefined) chunks.push(chunk)
+    chunk = ""
+    chunkLength = 0
   }
   for (const segment of segmentGraphemes(text)) {
     const scalars = Array.from(segment)
@@ -218,7 +217,8 @@ export function splitXDirectMessageContent(text: string): string[] {
     if (segmentLength > X_MAX_DM_LENGTH) {
       flush()
       for (let index = 0; index < scalars.length; index += X_MAX_DM_LENGTH) {
-        chunks.push(scalars.slice(index, index + X_MAX_DM_LENGTH).join(""))
+        const piece = scalars.slice(index, index + X_MAX_DM_LENGTH).join("")
+        if (visibleText(piece) !== undefined) chunks.push(piece)
       }
       continue
     }
