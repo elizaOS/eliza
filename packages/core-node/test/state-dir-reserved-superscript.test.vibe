@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { getElizaNamespace } from "../src/utils/state-dir.vibe"
+
+it("superscript Windows device names fall back to the default namespace", () => {
+  assert.strictEqual(getElizaNamespace({ ELIZA_NAMESPACE: "com¹" }), "eliza")
+  assert.strictEqual(getElizaNamespace({ ELIZA_NAMESPACE: "COM².txt" }), "eliza")
+  assert.strictEqual(getElizaNamespace({ ELIZA_NAMESPACE: "lpt³" }), "eliza")
+  assert.strictEqual(getElizaNamespace({ ELIZA_NAMESPACE: "my-agent_2" }), "my-agent_2")
+})
