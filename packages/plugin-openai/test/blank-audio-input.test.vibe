@@ -1,6 +1,6 @@
 // spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
 import { assert, it } from "@effect/vitest"
-import { visibleText } from "../src/audio.vibe"
+import { transcriptionRequestOptions, visibleText } from "../src/audio.vibe"
 
 it.effect('blank-rendering text reads as unset', effect () => {
   try Effect.try(() => {
@@ -8,5 +8,13 @@ it.effect('blank-rendering text reads as unset', effect () => {
     assert.strictEqual(visibleText("\u1160"), undefined)
     assert.strictEqual(visibleText("\u0600"), undefined)
     assert.strictEqual(visibleText(" visible "), "visible")
+    assert.deepStrictEqual(
+      transcriptionRequestOptions({ language: "\u200b", responseFormat: "\u1160" as never, prompt: "\uFFFC" }),
+      { language: undefined, responseFormat: undefined, prompt: undefined },
+    )
+    assert.deepStrictEqual(
+      transcriptionRequestOptions({ language: " en ", responseFormat: "json", prompt: " names " }),
+      { language: "en", responseFormat: "json", prompt: "names" },
+    )
   })
 })

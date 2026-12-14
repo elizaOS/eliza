@@ -7,7 +7,7 @@ import { fetchAudioMedia, openAiPost, resolveAllowKeyless } from "./transport.vi
 
 
 const BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
 
 // Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
 // control or format controls) name nothing here: trim() alone let a value
@@ -227,6 +227,22 @@ function extractAbortSignal(input: unknown): AbortSignal | undefined {
 
 export type TranscriptionInput = Blob | File | Uint8Array | LocalTranscriptionParams | TranscriptionParams | string
 
+export function transcriptionRequestOptions(record: {
+  language?: string
+  responseFormat?: LocalTranscriptionParams["responseFormat"]
+  prompt?: string
+}): {
+  language: string | undefined
+  responseFormat: LocalTranscriptionParams["responseFormat"]
+  prompt: string | undefined
+} {
+  return {
+    language: visibleText(record.language),
+    responseFormat: visibleText(record.responseFormat) as LocalTranscriptionParams["responseFormat"],
+    prompt: visibleText(record.prompt),
+  }
+}
+
 export function handleTranscription(runtime: IAgentRuntime, input: TranscriptionInput): Promise<string> {
   const callerSignal = extractAbortSignal(input)
   return runPromise(effect {
@@ -250,9 +266,7 @@ export function handleTranscription(runtime: IAgentRuntime, input: Transcription
     } else if (typeof input === "object" && input !== null) {
       const record = input as Partial<LocalTranscriptionParams> & Partial<TranscriptionParams>
       if (visibleText(record.model)) modelName = visibleText(record.model)!
-      language = record.language
-      responseFormat = record.responseFormat
-      prompt = record.prompt
+      ;({ language, responseFormat, prompt } = transcriptionRequestOptions(record))
       temperature = record.temperature
       timestampGranularities = record.timestampGranularities
 
