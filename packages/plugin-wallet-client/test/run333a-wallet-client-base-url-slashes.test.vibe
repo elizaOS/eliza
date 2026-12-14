@@ -1,0 +1,10 @@
+import { assert, describe, it } from "@effect/vitest"
+import { endpointUrl } from "../src/client.vibe"
+
+describe("endpointUrl", () => {
+  it("calls the wallet under a base url spelled with repeated trailing slashes", () => {
+    assert.strictEqual(endpointUrl("https://agent.local//", "/api/wallet"), "https://agent.local/api/wallet")
+    assert.strictEqual(endpointUrl("https://agent.local/", "/api/wallet"), "https://agent.local/api/wallet")
+    assert.strictEqual(endpointUrl("https://agent.local", "/api/wallet"), "https://agent.local/api/wallet")
+  })
+})
