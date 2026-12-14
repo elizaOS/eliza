@@ -1,0 +1,23 @@
+// spec/os/android/noticeRoutes.md, "Story: Keep my notices to the account I am signed in to"
+import { assert, it } from "@effect/vitest"
+import { identifiersPresent, noticeOwnerOf, noticeRouteOf, validProposalId, visibleText } from "../src/bridges/definitions/notices.ts"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it("no notice owner, proposal or tap identifier is blank-rendering", () => {
+  assert.deepStrictEqual(noticeOwnerOf({ userId: "u1", organizationId: "o1" } as never, "a1"), { origin: "agent:local", ownerId: "o1:u1", agentId: "a1" })
+  assert.strictEqual(noticeOwnerOf({ userId: "\u200b", organizationId: "o1" } as never, "a1"), null)
+  assert.strictEqual(noticeOwnerOf({ userId: "u1", organizationId: "\uFFFC" } as never, "a1"), null)
+  assert.strictEqual(noticeOwnerOf({ userId: "u1", organizationId: "o1" } as never, "\u0301"), null)
+  assert.strictEqual(validProposalId("p1"), true)
+  assert.strictEqual(validProposalId("\u200b"), false)
+  assert.strictEqual(validProposalId("p\u200b1"), false)
+  assert.strictEqual(identifiersPresent({ operationId: "op1" } as never, ["operationId"]), true)
+  assert.strictEqual(identifiersPresent({ operationId: "\u2800" } as never, ["operationId"]), false)
+  assert.deepStrictEqual(noticeRouteOf({ scope: "\u200b", origin: "agent:local", ownerId: "o1:u1", agentId: "a1" }),
+    { routeScope: "", routeOrigin: "agent:local", routeOwner: "o1:u1", routeAgent: "a1" })
+})

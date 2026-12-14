@@ -224,9 +224,36 @@ export interface NoticesClient {
   onPendingTap(listener: () => void): Promise<PluginListenerHandle>;
 }
 
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls) name nothing here: a value made
+// only of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; a visible value is returned
+// unmutated apart from trimming the ends. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? trimmed : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. Only a clean, visible id is returned,
+// trimmed of surrounding whitespace.
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = visibleText(value)
+  if (trimmed === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 /** @throws {never} */
 export function noticeOwnerOf(account: Account, agentId: string): NoticeOwnerIdentity | null {
-  return account.userId === "" ? null : { origin: LOCAL_AGENT_ORIGIN, ownerId: `${account.organizationId}:${account.userId}`, agentId };
+  return visibleId(account.userId) === undefined || visibleId(account.organizationId) === undefined || visibleId(agentId) === undefined ? null : { origin: LOCAL_AGENT_ORIGIN, ownerId: `${account.organizationId}:${account.userId}`, agentId };
 }
 
 /** @throws {never} */
@@ -244,7 +271,7 @@ export function routeModelOf(route: WorkflowNoticeRoute): RouteModel {
 
 /** @throws {never} */
 export function noticeRouteOf(value: { scope?: unknown; origin?: unknown; ownerId?: unknown; agentId?: unknown }): NoticeRoute {
-  const text = (field: unknown) => (typeof field === "string" ? field : "");
+  const text = (field: unknown) => (typeof field === "string" ? visibleText(field) ?? "" : "");
   return { routeScope: text(value.scope), routeOrigin: text(value.origin), routeOwner: text(value.ownerId), routeAgent: text(value.agentId) };
 }
 
@@ -262,7 +289,7 @@ export function approvalNoticeTexts(route: WorkflowNoticeRoute, proposalId: stri
 
 /** @throws {never} */
 export function validProposalId(proposalId: string): boolean {
-  return proposalId.length > 0 && proposalId.length <= 256;
+  return proposalId.length <= 256 && visibleId(proposalId) !== undefined;
 }
 
 /** @throws {never} */
@@ -273,7 +300,7 @@ export function tapSignature(tap: Partial<PendingNoticeTap>, identifiers: readon
 
 /** @throws {never} */
 export function identifiersPresent(tap: Partial<PendingNoticeTap>, identifiers: readonly string[]): boolean {
-  return identifiers.every((key) => typeof tap[key] === "string");
+  return identifiers.every((key) => typeof tap[key] === "string" && visibleId(tap[key] as string) !== undefined);
 }
 
 /** @throws {never} */
