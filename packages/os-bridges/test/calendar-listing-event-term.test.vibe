@@ -17,6 +17,21 @@ it.effect("a calendar event is listed only within a term that can hold (spec/os/
   })
   const inverted = try promise(() => client(begin + 3600000, begin).list(range)) catch effect () => "refused"
   assert.strictEqual(inverted, "refused")
+  const mixedClient = calendarClient({
+    plugin: {
+      list: async () => ({
+        status: "ready",
+        calendars: [],
+        events: [
+          { id: "e1", calendarId: "c1", begin, end: begin + 3600000, allDay: false, recurring: false },
+          { id: "e2", calendarId: "c1", begin: begin + 3600000, end: begin, allDay: false, recurring: false },
+        ],
+        truncated: false,
+      }),
+    } as never,
+  })
+  const mixed = try promise(() => mixedClient.list(range)) catch effect () => "refused"
+  assert.strictEqual(mixed, "refused")
   const sound = try promise(() => client(begin, begin + 3600000).list(range))
   assert.strictEqual(sound.events?.[0]?.id, "e1")
 })
