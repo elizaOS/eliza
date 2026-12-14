@@ -1,0 +1,28 @@
+// spec/meetings/disclosure.md, "Story: Enforce fail-closed transcript disclosure on session reads"
+import { assert, it } from "@effect/vitest"
+import { scopedEntityIdOf, selectSessionForViewer, visibleText } from "../src/disclosure.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it("no transcript is scoped to a blank-rendering entity", () => {
+  const row = { entityId: "owner-1", metadata: { scopedToEntityId: "\u200b" } } as never
+  assert.strictEqual(scopedEntityIdOf(row), "owner-1")
+  const embedded = { entityId: "owner-1", metadata: { scopedToEntityId: "own\u200ber-2" } } as never
+  assert.strictEqual(scopedEntityIdOf(embedded), "owner-1")
+  const padded = { entityId: "owner-1", metadata: { scopedToEntityId: " owner-2 " } } as never
+  assert.strictEqual(scopedEntityIdOf(padded), "owner-2")
+})
+
+it("no session is disclosed under a blank-rendering transcript id", async () => {
+  const runtime = { agentId: "agent", getMemoryById: async () => { throw new Error("must not read") } } as never
+  const blank = await selectSessionForViewer(runtime, {} as never, { id: "s1", transcriptId: "\uFFFC" } as never)
+  assert.strictEqual("transcriptId" in blank, false)
+  const lone = await selectSessionForViewer(runtime, undefined, { id: "s1", transcriptId: "\u0301" } as never)
+  assert.strictEqual("transcriptId" in lone, false)
+  const visible = await selectSessionForViewer(runtime, undefined, { id: "s1", transcriptId: " t1 " } as never)
+  assert.strictEqual(visible.transcriptId, "t1")
+})
