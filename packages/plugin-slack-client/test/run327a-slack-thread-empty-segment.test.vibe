@@ -1,0 +1,10 @@
+// run327a-slack-thread-empty-segment
+import { assert, it } from "@effect/vitest"
+import { slackConversationDeepLink } from "../src/client.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(slackConversationDeepLink("a", "c", ""), "/slack/conversations/a/c")
+    assert.strictEqual(slackConversationDeepLink("a", "c", "123.456"), "/slack/conversations/a/c/123.456")
+  })
+})
