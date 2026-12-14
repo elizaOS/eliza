@@ -1,9 +1,9 @@
 // spec/github/index.md, "Only the configured owner may read from their personal GitHub account"
 import { assert, it } from "@effect/vitest"
-import { githubActionOver } from "../src/index.vibe"
+import { dedupeNotifications } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof githubActionOver, "function")
+    assert.deepStrictEqual(dedupeNotifications([{ id: "1" }, { id: " 1 " }, { id: "\u200b" }, { id: "2" }]).map((item) => item.id), ["1", "2"])
   })
 })
