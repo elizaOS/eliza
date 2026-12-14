@@ -834,12 +834,14 @@ describe("qa CLI commands", () => {
     expect((await inspect()).next).toContain("`pnpm exec vibestack qa trace`");
     writeFile(root, "vibestack/spec.ts", "export {};");
     expect((await inspect()).next).toContain("`node vibestack/spec.ts qa trace`");
-    writeFile(root, "package.json", JSON.stringify({ name: "qa-fixture", type: "module", scripts: {
-      check: "node --import ./vibestack/ci-check-phase.ts vibestack/spec.ts check",
-      qa: "node vibestack/spec.ts qa",
-    } }));
+    const setCheckScript = (check: string) => writeFile(root, "package.json", JSON.stringify({
+      name: "qa-fixture", type: "module", scripts: { check, qa: "node vibestack/spec.ts qa" },
+    }));
+    setCheckScript("node --import ./vibestack/ci-check-phase.ts vibestack/spec.ts check");
     expect((await inspect()).next).toContain("`pnpm qa trace`");
     writeFile(root, control, "export const Create = () => " + html + ";");
+    expect((await inspect()).next).toContain("`pnpm check`");
+    setCheckScript("node --max-old-space-size=4096 --import ./vibestack/ci-check-phase.ts vibestack/spec.ts check");
     expect((await inspect()).next).toContain("`pnpm check`");
   }, 120_000);
 
