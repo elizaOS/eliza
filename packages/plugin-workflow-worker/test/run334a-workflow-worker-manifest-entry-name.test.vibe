@@ -34,7 +34,7 @@ describe("worker artifact reserved entry names", () => {
     const dir = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
     try promise(() => writeFiles(dir.path, {
       "package.json": JSON.stringify({ name: "fake-worker", type: "module" }),
-      "dist/manifest.json": JSON.stringify({ source: "worker-owned" }),
+      "dist/Manifest.json": JSON.stringify({ source: "worker-owned" }),
       "dist/src/worker/main.js": 'import "../../manifest.json"\nimport "./protocol.js"\n',
       "dist/src/worker/protocol.js": 'import "./compiler.js"\nimport "./engine.js"\nexport const p = 1\n',
       "dist/src/worker/compiler.js": 'export const load = () => import("typescript")\n',

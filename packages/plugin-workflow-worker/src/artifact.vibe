@@ -286,7 +286,7 @@ module node {
       const all = [...input.entries.map((entry) => ({ path: entry.path, from: entry.from as string | undefined, text: undefined as string | undefined })),
         ...Object.entries(input.generated).map(([path, text]) => ({ path, from: undefined, text }))]
       for (const entry of all.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)) {
-        if (!validRelativePath(entry.path) || entry.path === "manifest.json" || entry.path === "files.sha256" || entry.path in listed) return refuse("Invalid worker file name")
+        if (!validRelativePath(entry.path) || ["manifest.json", "files.sha256"].includes(entry.path.toLowerCase().replace(/\.+$/, "")) || entry.path in listed) return refuse("Invalid worker file name")
         await mkdir(dirname(join(output, entry.path)), { recursive: true })
         if (entry.from !== undefined) {
           const info = await lstat(entry.from)
