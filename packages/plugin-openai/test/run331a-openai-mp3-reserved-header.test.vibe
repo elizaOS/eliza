@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { detectAudioMimeType } from "../src/audio.vibe"
+
+describe("detectAudioMimeType MP3 sniffing", () => {
+  it("sniffs no MP3 from a frame header whose fields are reserved", () => {
+    const pad = (head: readonly number[]) => new Uint8Array([...head, ...new Array(12).fill(0)])
+    assert.strictEqual(detectAudioMimeType(pad([0xff, 0xe0, 0x00, 0x00])), "application/octet-stream")
+    assert.strictEqual(detectAudioMimeType(pad([0xff, 0xeb, 0x90, 0x00])), "application/octet-stream")
+    assert.strictEqual(detectAudioMimeType(pad([0xff, 0xfb, 0x90, 0x00])), "audio/mpeg")
+  })
+})

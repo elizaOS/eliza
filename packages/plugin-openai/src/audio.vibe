@@ -129,7 +129,11 @@ export function detectAudioMimeType(buffer: Uint8Array): AudioMimeType {
   if (matchBytes(buffer, 0, WAV_HEADER) && matchBytes(buffer, 8, WAV_ID)) return "audio/wav"
   const first = buffer[0]
   const second = buffer[1]
-  if (matchBytes(buffer, 0, MP3_ID3) || (first === 0xff && second !== undefined && (second & 0xe0) === 0xe0)) {
+  const third = buffer[2] ?? 0
+  const mp3Frame = first === 0xff && second !== undefined && (second & 0xe0) === 0xe0
+    && ((second >> 3) & 3) !== 1 && ((second >> 1) & 3) !== 0
+    && (third >> 4) !== 0 && (third >> 4) !== 15 && ((third >> 2) & 3) !== 3
+  if (matchBytes(buffer, 0, MP3_ID3) || mp3Frame) {
     return "audio/mpeg"
   }
   if (matchBytes(buffer, 0, OGG_HEADER)) return "audio/ogg"
