@@ -1,0 +1,12 @@
+// spec/os/android/phone.md, "Story: Hand an approved number to my phone"
+import { assert, it } from "@effect/vitest"
+import { normalizePhoneNumber } from "../src/bridges/definitions/phone.ts"
+
+it("a number is dialled only as it was written to be dialled (spec/os/android/phone.md)", () => {
+  assert.isNull(normalizePhoneNumber("((123))"))
+  assert.isNull(normalizePhoneNumber("(123"))
+  assert.isNull(normalizePhoneNumber("123-"))
+  assert.isNull(normalizePhoneNumber("+0 123 456"))
+  assert.strictEqual(normalizePhoneNumber("+44 (0)20 7946 0958"), "+442079460958")
+  assert.strictEqual(normalizePhoneNumber("(020) 7946 0958"), "02079460958")
+})

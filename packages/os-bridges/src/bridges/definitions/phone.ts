@@ -362,7 +362,14 @@ export function parseTelephonyStatus(value: unknown): TelephonyStatus | undefine
 export function normalizePhoneNumber(value: unknown): PhoneNumber | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
-  if (!DIAL_SHAPE.test(trimmed)) return null;
+  if (!DIAL_SHAPE.test(trimmed) || /^\+0/.test(trimmed) || /\(\(|\)\)|\(\)/.test(trimmed) || !/[\d)]$/.test(trimmed)) return null;
+  let depth = 0;
+  for (const character of trimmed) {
+    if (character === "(") depth += 1;
+    if (character === ")") depth -= 1;
+    if (depth < 0 || depth > 1) return null;
+  }
+  if (depth !== 0) return null;
   const digits = trimmed.replace(OPTIONAL_TRUNK_ZERO, "$1").replace(SEPARATORS, "");
   return DIGITS.test(digits) ? (digits as PhoneNumber) : null;
 }
