@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { dayWords } from "../src/when.vibe"
+
+it("a day the calendar does not have is named as written, not as the day it rolls into (spec/workflow/lifecycle.md, \"Story: Hear, run and schedule from chat everything my Workflows list holds\")", () => {
+  assert.strictEqual(dayWords("2026-02-30"), "2026-02-30")
+  assert.strictEqual(dayWords("2026-04-31"), "2026-04-31")
+  assert.strictEqual(dayWords("2026-13-01"), "2026-13-01")
+  assert.strictEqual(dayWords("not-a-day"), "not-a-day")
+  assert.strictEqual(dayWords("2026-12-15"), "Tue, Dec 15")
+  assert.strictEqual(dayWords("2028-02-29"), "Tue, Feb 29")
+})
