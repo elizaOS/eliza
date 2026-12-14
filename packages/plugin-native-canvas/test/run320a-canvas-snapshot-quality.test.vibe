@@ -1,0 +1,13 @@
+// run320a-canvas-snapshot-quality
+import { assert, it } from "@effect/vitest"
+import { snapshotCanvas } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  let called = false
+  const port = { snapshot: () => { called = true; return Promise.resolve({ base64: "", width: 1, height: 1, format: "png" }) } }
+  const outcome = try Effect.result(snapshotCanvas({ frame: { widthPx: 100, heightPx: 100 } as never, canvasId: "canvas-1", options: { quality: Number.NaN } }, port as never))
+  try Effect.try(() => {
+    assert.equal(outcome._tag, "Failure")
+    assert.equal(called, false)
+  })
+})
