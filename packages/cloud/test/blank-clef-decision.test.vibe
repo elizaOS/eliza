@@ -1,0 +1,19 @@
+// spec/cloud/index.md, "Story: Ask for a bounded decision about a browser page"
+import { assert, it } from "@effect/vitest"
+import { clefDecisionRequestProblem, turnLooksComplete, visibleText } from "../src/clef-decisions.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it("no Clef decision is asked by blank-rendering text and no blank turn looks complete", () => {
+  assert.strictEqual(clefDecisionRequestProblem({ kind: "turn", transcript: "hello there" }), null)
+  assert.notStrictEqual(clefDecisionRequestProblem({ kind: "turn", transcript: "\u200b" }), null)
+  assert.notStrictEqual(clefDecisionRequestProblem({ kind: "mode", action: "\uFFFC" }), null)
+  assert.notStrictEqual(clefDecisionRequestProblem({ kind: "choice", goal: "\u0301", candidates: [{ id: "a", label: "A" }] }), null)
+  assert.notStrictEqual(clefDecisionRequestProblem({ kind: "choice", goal: "pick", candidates: [{ id: "a", label: "\u2800" }] }), null)
+  assert.strictEqual(turnLooksComplete("\u200b"), false)
+  assert.strictEqual(turnLooksComplete("that is all"), true)
+})
