@@ -1,0 +1,14 @@
+// spec/core/turnControllers.md, "Story: Observe lifecycle events without changing results"
+import { assert, it } from "@effect/vitest"
+import { TurnControllerRegistry } from "../src/runtime/turn-controller.vibe"
+
+it("each registration lives until its own unsubscribe (spec/core/turnControllers.md)", async () => {
+  const registry = new TurnControllerRegistry()
+  let heard = 0
+  const listener = () => { heard += 1 }
+  const unsubscribe = registry.onEvent(listener)
+  registry.onEvent(listener)
+  unsubscribe()
+  await registry.runWith("room-1", async () => undefined)
+  assert.strictEqual(heard, 2)
+})
