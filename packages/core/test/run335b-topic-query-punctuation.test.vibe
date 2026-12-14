@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { matchTopicRooms } from "../src/services/channel-topics.vibe"
+
+it("A punctuated topic query matches the topics it names", () => {
+  const hits = matchTopicRooms({ room1: ["ai", "ml"] }, "AI, ML?")
+  assert.deepStrictEqual(hits[0]?.matchedTopics, ["ai", "ml"])
+})
