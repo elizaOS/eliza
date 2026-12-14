@@ -1,0 +1,9 @@
+// spec/cloud/services/google/mailRead.md, "Story: Read my mail through the grant I chose"
+import { assert, it } from "@effect/vitest"
+import { htmlText } from "../src/google-read.vibe"
+
+it("an unclosed script stays out of mail text (spec/cloud/services/google/mailRead.md)", () => {
+  assert.strictEqual(htmlText("<p>hi</p><script>alert(1)"), "hi")
+  assert.strictEqual(htmlText("<p>hi</p><style>.x{color:red}"), "hi")
+  assert.strictEqual(htmlText("<p>hi</p><script>alert(1)</script><p>bye</p>"), "hi\nbye")
+})

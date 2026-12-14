@@ -233,6 +233,7 @@ effect function bodyPart<E, R>(api: GoogleReadApi<E, R>, messageId: string, part
 export function htmlText(html: string): string {
   return html
     .replace(/<(script|style|head)\b[\s\S]*?<\/\1\s*>/gi, " ")
+    .replace(/<(script|style|head)\b[\s\S]*$/gi, " ")
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/(?:p|div|section|article|li|tr|table|h[1-6])>/gi, "\n")
     .replace(/<[^<>]*>/g, " ")
