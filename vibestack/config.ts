@@ -975,6 +975,10 @@ function unquoteYamlScalar(raw: string): string {
       return trimmed.slice(1, -1).replace(/''/g, "'");
     }
     if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+      try {
+        const decoded: unknown = JSON.parse(trimmed);
+        if (typeof decoded === "string") return decoded;
+      } catch { /* a YAML-only escape: keep the scalar as written */ }
       return trimmed.slice(1, -1);
     }
   }
