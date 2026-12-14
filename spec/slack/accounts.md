@@ -211,6 +211,14 @@ direct message with a person, or a thread; `SLACK_SEARCH_MESSAGES` searches a
 workspace, within an exact UTC window where both ends are given. Each takes
 how many to read, and the workspace where several are connected.
 
+A message read keeps the sender's display label in `user`. It also returns
+the sender's Slack member ID in `userId` when available. A bot ID or a
+display label that resembles a member ID supplies no such evidence. For a
+one-to-one conversation, including a thread in it, `peer` identifies the
+other member recorded by Slack, even when the owner wrote the newest
+message. In a conversation with yourself, it is your own member ID.
+Channels and group messages have no `peer`.
+
 On a request specifically for messages from Slackbot, use the owner's
 original words throughout the turn. The list may identify only an existing
 direct conversation with member `USLACKBOT`. Only that verified conversation

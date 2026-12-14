@@ -7,7 +7,7 @@ import { slackSend } from "../../gen/slack__reviewedSend.effect.vibe"
 import type { SlackAccount, SlackNoAccount, SlackUserAccounts } from "./accounts.vibe"
 import { slackMessageTooLong, type SlackDrafts } from "./drafts.vibe"
 import { slackTsMicros, type SlackFailure } from "./web.vibe"
-import type { SlackWorkspaces } from "./workspace.vibe"
+import { slackMemberId, type SlackWorkspaces } from "./workspace.vibe"
 
 export const slackAccessProviderName = slackAccessInstance.instance.name
 
@@ -52,7 +52,7 @@ effect function workspaceOf(accounts: SlackUserAccounts, workspace: Optional): S
   return one
 }
 
-interface Destination { readonly channel: string; readonly label: string; readonly threadTs?: string }
+interface Destination { readonly channel: string; readonly label: string; readonly peer?: string; readonly threadTs?: string }
 interface Named { readonly channel: Optional; readonly person: Optional; readonly thread: Optional }
 
 const slackbotId = "USLACKBOT"
@@ -114,7 +114,7 @@ effect function slackbotDestination(workspaces: SlackWorkspaces, account: SlackA
   const [one, another] = direct
   if (!one || another) throw new SlackAsked({ text: "I couldn’t verify a direct conversation with Slackbot in that workspace.", reason: "no-direct" })
   if (channel !== "" && channel !== one.id) throw wrongSender()
-  return { channel: one.id, label: "Slackbot", ...(thread === "" ? {} : { threadTs: thread }) }
+  return { channel: one.id, label: "Slackbot", peer: slackbotId, ...(thread === "" ? {} : { threadTs: thread }) }
 }
 
 effect function destinationOf(workspaces: SlackWorkspaces, account: SlackAccount, named: Named, opening: boolean): Destination!(SlackAsked | SlackFailure | SlackNoAccount) {
@@ -127,7 +127,7 @@ effect function destinationOf(workspaces: SlackWorkspaces, account: SlackAccount
     if (selection.kind === "matched") {
       const { conversation, title } = selection
       const label = conversation.kind === "channel" || conversation.kind === "private" ? `#${conversation.name}` : title
-      return { channel: conversation.id, label, ...threaded }
+      return { channel: conversation.id, label, ...(conversation.kind === "direct" && conversation.peer ? { peer: conversation.peer } : {}), ...threaded }
     }
     if (selection.kind === "ambiguous") throw new SlackAsked({ text: `Several Slack conversations match "${channel}" in ${account.teamName}. Say which conversation ID.`, reason: "several-conversations" })
     if (selection.kind === "unresolved") throw new SlackAsked({ text: `Slack could not verify "${channel}" in ${account.teamName}. Give its conversation ID or try again.`, reason: "unresolved-conversation" })
@@ -142,7 +142,7 @@ effect function destinationOf(workspaces: SlackWorkspaces, account: SlackAccount
     if (others.length > 0) throw new SlackAsked({ text: `Several people match "${person}": ${matches.slice(0, 5).map((user) => user.realName || user.name).join(", ")}. Say which.`, reason: "several-people" })
     const direct = (try workspaces.allConversations(account.accountId)).find((conversation) => conversation.kind === "direct" && conversation.peer === one.id)
     if (direct === undefined && !opening) throw new SlackAsked({ text: `You have no direct messages with ${one.realName || one.name} in ${account.teamName}.`, reason: "no-direct" })
-    return { channel: direct?.id ?? (try workspaces.openDirect(account.accountId, one.id)), label: one.realName || one.name, ...threaded }
+    return { channel: direct?.id ?? (try workspaces.openDirect(account.accountId, one.id)), label: one.realName || one.name, peer: one.id, ...threaded }
   }
   throw new SlackAsked({ text: "Say which Slack channel or person.", reason: "no-destination" })
 }
@@ -377,7 +377,14 @@ export function slackActions(ports: SlackAgentPorts): Action[] {
         return { account, destination, messages: messages.slice(0, limit) }
       }, ({ account, destination, messages }) => ({
         text: messages.length === 0 ? "No messages there." : [`${untrusted}`, `${account.teamName} ${destination.label}${destination.threadTs === undefined ? "" : " thread"}:`, ...[...messages].sort((a, b) => slackTsMicros(a.ts) - slackTsMicros(b.ts)).map(line)].join("\n"),
-        data: { workspace: account.teamName, channel: destination.channel, messages: messages.map((message) => ({ ts: message.ts, user: message.userName, text: redactSensitiveLogText(message.text), replies: message.replyCount })) },
+        data: {
+          workspace: account.teamName, channel: destination.channel,
+          ...(destination.peer !== undefined && slackMemberId.test(destination.peer) ? { peer: destination.peer } : {}),
+          messages: messages.map((message) => ({
+            ts: message.ts, user: message.userName, ...(slackMemberId.test(message.user) ? { userId: message.user } : {}),
+            text: redactSensitiveLogText(message.text), replies: message.replyCount,
+          })),
+        },
         filed: [],
       }) satisfies Handled<readonly []>, signal),
     },
