@@ -9,4 +9,6 @@ it("only a web address counts as a contained resource address (spec/core/protoco
     assert.isTrue(containsResourceAddress("see https://example.com/path."))
     assert.isTrue(containsResourceAddress("see (example.com/path)"))
     assert.isFalse(containsResourceAddress("no address here"))
+    assert.isTrue(containsResourceAddress("[docs](https://example.com)"))
+    assert.isTrue(containsResourceAddress("see:https://example.com"))
 })

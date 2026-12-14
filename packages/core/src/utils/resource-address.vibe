@@ -32,12 +32,14 @@ export function parseWebResourceAddress(value: string): URL | undefined {
 }
 
 export function containsResourceAddress(text: string): boolean {
-  return text
-    .split(/\s+/u)
-    .some(
-      (token) =>
-        parseWebResourceAddress(
-          token.replace(/^[([<"'`]+|[)\]>"'`.,!?;]+$/gu, ""),
-        ) !== undefined,
-    )
+  return text.split(/\s+/u).some((token) => {
+    const candidates = [
+      token.replace(/^[([<"'`]+|[)\]>"'`.,!?;]+$/gu, ""),
+      ...[...token.matchAll(/\(([^()\s]+)\)/gu)].map((match) => match[1] ?? ""),
+      ...[...token.matchAll(/https?:\/\/[^\s)]+/giu)].map((match) =>
+        match[0].replace(/[)\]>"'`.,!?;]+$/gu, ""),
+      ),
+    ]
+    return candidates.some((candidate) => parseWebResourceAddress(candidate) !== undefined)
+  })
 }
