@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { openProtectedSettings } from "../src/index.vibe"
+
+describe("openProtectedSettings padding", () => {
+  it.effect("opens the protected settings target past its padding", effect () => {
+    const calls: string[] = []
+    const device = {
+      openWriteSettings: async () => { calls.push("write-settings"); return { outcome: "Opened" } },
+      openSettingsPage: async ({ page }: { page: string }) => { calls.push(`page:${page}`); return { outcome: "Opened" } },
+    }
+    try openProtectedSettings(" write-settings " as never, device as never)
+    try Effect.try(() => assert.deepStrictEqual(calls, ["write-settings"]))
+  })
+})
