@@ -38,23 +38,23 @@ function judgeSummary(text: string | undefined, reportDate: string): RenderResul
   if (summary === "") return "BlankSummary"
   if (/^(?:i\s+(?:can(?:no|')t|cannot|am unable to|won't)|sorry,\s+i)/iu.test(summary)) return "GenerationRefused"
   const [year, month, day] = reportDate.split("-").map(Number)
-  for (const iso of summary.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/gu)) {
+  for (const iso of summary.matchAll(/\b(\d{4})-(\d{2})-(\d{2})(?!\d)/gu)) {
     if (`${iso[1]}-${iso[2]}-${iso[3]}` !== reportDate) return "WrongDaySummary"
   }
   const lower = summary.toLowerCase()
-  for (const named of lower.matchAll(new RegExp(`\\b(${monthNames})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?\\b`, "gu"))) {
+  for (const named of lower.matchAll(new RegExp(`\\b(${monthNames})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:(?:,\\s*|\\s+)(\\d{4}))?\\b`, "gu"))) {
     if (monthNumbers[named[1]] !== month || Number(named[2]) !== day || (named[3] !== undefined && Number(named[3]) !== year)) return "WrongDaySummary"
   }
-  for (const named of lower.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(${monthNames})\\.?(?:,?\\s+(\\d{4}))?\\b`, "gu"))) {
+  for (const named of lower.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(${monthNames})\\.?(?:(?:,\\s*|\\s+)(\\d{4}))?\\b`, "gu"))) {
     if (Number(named[1]) !== day || monthNumbers[named[2]] !== month || (named[3] !== undefined && Number(named[3]) !== year)) return "WrongDaySummary"
   }
-  for (const named of lower.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+of\\s+(${monthNames})\\.?(?![’']s\\b)(?:,?\\s+(\\d{4}))?\\b`, "gu"))) {
+  for (const named of lower.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+of\\s+(${monthNames})\\.?(?![’']s\\b)(?:(?:,\\s*|\\s+)(\\d{4}))?\\b`, "gu"))) {
     if (Number(named[1]) !== day || monthNumbers[named[2]] !== month || (named[3] !== undefined && Number(named[3]) !== year)) return "WrongDaySummary"
   }
-  for (const slash of summary.matchAll(/\b(\d{4})\/(\d{1,2})\/(\d{1,2})\b/gu)) {
+  for (const slash of summary.matchAll(/\b(\d{4})\/(\d{1,2})\/(\d{1,2})(?!\d)/gu)) {
     if (Number(slash[1]) !== year || Number(slash[2]) !== month || Number(slash[3]) !== day) return "WrongDaySummary"
   }
-  for (const slash of summary.matchAll(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/gu)) {
+  for (const slash of summary.matchAll(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})(?!\d)/gu)) {
     const first = Number(slash[1])
     const second = Number(slash[2])
     const monthFirst = first >= 1 && first <= 12 && second >= 1 && second <= 31
