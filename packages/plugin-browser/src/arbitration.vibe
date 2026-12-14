@@ -92,6 +92,39 @@ interface TaskEntry {
   readonly bindings: Map<string, ArbitrationPeer>
 }
 
+
+const ARBITRATION_READ_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/
+const ARBITRATION_READ_BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, lone surrogates, noncharacters)
+// name nothing here: a value made only of them counted as given instead of
+// reading as unset like an empty one. Only an all-blank value reads as unset;
+// blank edges are stripped and a visible value is otherwise returned
+// unmutated. Marks are stripped for the emptiness test only, so
+// base-plus-mark values stay visible.
+export function arbitrationReadText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(ARBITRATION_READ_BLANK_EDGE, "")
+  return cleaned.replace(ARBITRATION_READ_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. A combining mark at the start has no base
+// character, so a mark-prefixed id is refused too; marks after a base stay
+// accepted. Only a clean, visible id is returned, trimmed of whitespace.
+export function arbitrationReadId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (arbitrationReadText(trimmed) === undefined) return undefined
+  return trimmed.replace(ARBITRATION_READ_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 const ABSENT_REVOKE_PEER: ArbitrationRevokePeer = { reached: false, accepted: false, kindPresent: false, kind: "", code: "" }
 
 effect function probeRevokePeer(
@@ -197,23 +230,23 @@ export effect function makeBrowserArbitrator(config: ArbitratorConfig): BrowserA
     const route = routeCurrentPageRead({
       embeddedProfile,
       ownedProfile,
-      gotPage: embeddedRead.ok && typeof embeddedRead.page === "string" && embeddedRead.page.length > 0,
+      gotPage: embeddedRead.ok && arbitrationReadText(embeddedRead.page) !== undefined,
       failed: embeddedProfile && !embeddedRead.ok,
-      errorKind: embeddedRead.errorKind ?? "",
-      errorCode: embeddedRead.errorCode ?? "",
+      errorKind: arbitrationReadId(embeddedRead.errorKind) ?? "",
+      errorCode: arbitrationReadId(embeddedRead.errorCode) ?? "",
     })
     if (route === "PropagateRead") {
       return {
         kind: "error",
         peer: "EmbeddedPeer",
-        errorKind: embeddedRead.errorKind ?? "READ_FAILED",
-        errorCode: embeddedRead.errorCode ?? "READ_FAILED",
-        message: embeddedRead.message ?? "Embedded browser read failed",
+        errorKind: arbitrationReadId(embeddedRead.errorKind) ?? "READ_FAILED",
+        errorCode: arbitrationReadId(embeddedRead.errorCode) ?? "READ_FAILED",
+        message: arbitrationReadText(embeddedRead.message) ?? "Embedded browser read failed",
       }
     }
     if (route === "EmbeddedPage") {
       lastPeer = "EmbeddedPeer"
-      return { kind: "page", peer: "EmbeddedPeer", page: embeddedRead.page ?? "" }
+      return { kind: "page", peer: "EmbeddedPeer", page: arbitrationReadText(embeddedRead.page) ?? "" }
     }
     if (route === "ReadOwned" && ownedPort !== undefined) {
       const ownedRead = try ownedPort.readCurrentPage()
@@ -221,14 +254,15 @@ export effect function makeBrowserArbitrator(config: ArbitratorConfig): BrowserA
         return {
           kind: "error",
           peer: "OwnedPeer",
-          errorKind: ownedRead.errorKind ?? "READ_FAILED",
-          errorCode: ownedRead.errorCode ?? "READ_FAILED",
-          message: ownedRead.message ?? "Owned browser read failed",
+          errorKind: arbitrationReadId(ownedRead.errorKind) ?? "READ_FAILED",
+          errorCode: arbitrationReadId(ownedRead.errorCode) ?? "READ_FAILED",
+          message: arbitrationReadText(ownedRead.message) ?? "Owned browser read failed",
         }
       }
-      if (typeof ownedRead.page === "string" && ownedRead.page.length > 0) {
+      const ownedPage = arbitrationReadText(ownedRead.page)
+      if (ownedPage !== undefined) {
         lastPeer = "OwnedPeer"
-        return { kind: "page", peer: "OwnedPeer", page: ownedRead.page }
+        return { kind: "page", peer: "OwnedPeer", page: ownedPage }
       }
     }
     return { kind: "none" }
