@@ -178,7 +178,7 @@ export function readTokenUsageFromResponse(response: unknown): ModelLogUsage | u
 }
 
 function finiteNonNegative(value: number): number | undefined {
-  return Number.isFinite(value) && value >= 0 ? value : undefined
+  return Number.isInteger(value) && value >= 0 ? value : undefined
 }
 
 export interface ResolvedModelRegistration {

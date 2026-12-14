@@ -1,0 +1,15 @@
+// spec/core/models.md, "A model-call log row records the request parts its prompt omits and only the token counts the provider reported"
+import { assert, it } from "@effect/vitest"
+import { readTokenUsageFromResponse } from "../src/runtime/model-policy.vibe"
+
+it("a fractional token count is not recorded (spec/core/models.md)", () => {
+  assert.deepStrictEqual(
+    readTokenUsageFromResponse({ usage: { promptTokens: 10, completionTokens: 4 } }),
+    { promptTokens: 10, completionTokens: 4 },
+  )
+  assert.strictEqual(readTokenUsageFromResponse({ usage: { promptTokens: 1.5 } }), undefined)
+  assert.deepStrictEqual(
+    readTokenUsageFromResponse({ usage: { promptTokens: 10, completionTokens: 2.25 } }),
+    { promptTokens: 10 },
+  )
+})
