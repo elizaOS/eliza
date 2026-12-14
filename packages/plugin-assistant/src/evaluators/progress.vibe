@@ -16,9 +16,9 @@ export interface ProgressScope {
 
 
 const PROGRESS_SCOPE_BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
 const PROGRESS_SCOPE_BLANK_EDGE =
-  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
 
 // Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
 // blank fillers, control or format controls, lone surrogates, noncharacters)
@@ -47,15 +47,26 @@ export function progressScopeId(value: string | undefined): string | undefined {
   return trimmed.replace(PROGRESS_SCOPE_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
 }
 
-export function progressScopeKey({ agentId, roomId, entityId, evaluator, schemaVersion }: ProgressScope): string {
-  return `evaluator-progress:${progressScopeId(agentId) ?? ""}:${progressScopeId(roomId) ?? ""}:${progressScopeId(entityId) ?? ""}:${encodeURIComponent(progressScopeId(evaluator) ?? "")}:v${schemaVersion}`
+export function progressScopeKey({ agentId, roomId, entityId, evaluator, schemaVersion }: ProgressScope): string | undefined {
+  const agent = progressScopeId(agentId)
+  const room = progressScopeId(roomId)
+  const entity = progressScopeId(entityId)
+  const name = progressScopeId(evaluator)
+  if (agent === undefined || room === undefined || entity === undefined || name === undefined) return undefined
+  return `evaluator-progress:${agent}:${room}:${entity}:${encodeURIComponent(name)}:v${schemaVersion}`
 }
 
-export function progressOutputKey(scope: ProgressScope, binding: string): string {
-  return `${progressScopeKey(scope)}:output:${progressScopeId(binding) ?? ""}`
+export function progressOutputKey(scope: ProgressScope, binding: string): string | undefined {
+  const key = progressScopeKey(scope)
+  const clean = progressScopeId(binding)
+  return key === undefined || clean === undefined ? undefined : `${key}:output:${clean}`
 }
 
-const progressKey = progressScopeKey
+// A blank-rendering scope stages nothing: its machine state is kept under a
+// distinct invalid-scope key (never a shared empty-segment key) only so a
+// refusal can report state, and no output is written or read for it.
+const progressKey = (scope: ProgressScope): string =>
+  progressScopeKey(scope) ?? `evaluator-progress:invalid:${encodeURIComponent(JSON.stringify([scope.agentId, scope.roomId, scope.entityId, scope.evaluator, scope.schemaVersion]))}`
 const outputKey = progressOutputKey
 
 export function sourceOf(message: Memory): SourceRevision {
@@ -83,8 +94,10 @@ export effect function stagedOutput(scope: ProgressScope) {
   provide stored(progressKey(scope)) {
     const pending = (try (try Machine).get()).record.pending
     if (pending.payload === 0) return undefined
+    const key = outputKey(scope, pending.binding)
+    if (key === undefined) return undefined
     const store = try KeyValueStore.KeyValueStore
-    const raw = try orDie(store.get(outputKey(scope, pending.binding)))
+    const raw = try orDie(store.get(key))
     return raw === undefined ? undefined : { evidence: pending.evidence, binding: pending.binding, output: raw, payload: pending.payload }
   }
 }
@@ -92,6 +105,8 @@ export effect function stagedOutput(scope: ProgressScope) {
 export effect function stageEvaluatorOutput(scope: ProgressScope, observed: readonly SourceRevision[], evidence: Evidence, output: string, binding: string) {
   provide stored(progressKey(scope)) {
     const progress = try Machine
+    const stagedKey = outputKey(scope, binding)
+    if (stagedKey === undefined) return { kind: "refused", failure: "ProgressNotStaged", state: try progress.get() } satisfies ProgressAnswer
     const refreshed = try orDie(progress.send({ type: "refreshSources", observed: [...observed] }))
     if (!canCapture(refreshed, evidence)) return { kind: "refused", failure: "StaleEvidence", state: refreshed } satisfies ProgressAnswer
     const captured = try orDie(progress.send({ type: "capture", evidence }))
@@ -100,10 +115,10 @@ export effect function stageEvaluatorOutput(scope: ProgressScope, observed: read
     const pending = captured.record.pending
     if (pending.payload > 0 && pending.binding === binding) {
       const store = try KeyValueStore.KeyValueStore
-      const previous = try orDie(store.get(outputKey(scope, binding)))
+      const previous = try orDie(store.get(stagedKey))
       if (previous !== output) return { kind: "refused", failure: "ProgressConflict", state: captured } satisfies ProgressAnswer
     }
-    const durable = pending.payload > 0 || (try writes(outputKey(scope, binding), output))
+    const durable = pending.payload > 0 || (try writes(stagedKey, output))
     return answer(try orDie(progress.send({ type: "stageOutput", handle: captured.snapshot.handle, payload, binding, durable })))
   }
 }
@@ -115,7 +130,8 @@ export effect function commitEvaluatorProgress(scope: ProgressScope, effectsSucc
     if (!canCommitProgress(state, state.snapshot.handle, checkpoint)) return { kind: "refused", failure: "InvalidSnapshot", state } satisfies ProgressAnswer
     const binding = state.record.pending.binding
     const committed = answer(try orDie(progress.send({ type: "commitProgress", handle: state.snapshot.handle, effectsSucceeded, checkpoint, durable: true })))
-    if (committed.kind === "kept" && binding !== "") (try KeyValueStore.KeyValueStore).remove(outputKey(scope, binding)) catch () => undefined
+    const outKey = outputKey(scope, binding)
+    if (committed.kind === "kept" && binding !== "" && outKey !== undefined) (try KeyValueStore.KeyValueStore).remove(outKey) catch () => undefined
     return committed
   }
 }
