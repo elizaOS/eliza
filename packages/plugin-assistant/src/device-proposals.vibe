@@ -57,6 +57,29 @@ const createFields = object({
 })
 const recordName = { type: "string", description: "Exact spoken reminder name; never an ID/revision." } satisfies ActionParameterSchema
 
+
+const DEVICE_PROPOSAL_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/
+const DEVICE_PROPOSAL_BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, lone surrogates, noncharacters)
+// name nothing here: a value made only of them counted as given instead of
+// reading as unset like an empty one. Only an all-blank value reads as unset;
+// blank edges are stripped and a visible value is otherwise returned
+// unmutated. Marks are stripped for the emptiness test only, so
+// base-plus-mark values stay visible.
+export function deviceProposalText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(DEVICE_PROPOSAL_BLANK_EDGE, "")
+  return cleaned.replace(DEVICE_PROPOSAL_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+export function deviceProposalTitle(value: string | undefined, fallback: string): string {
+  return deviceProposalText(value) ?? fallback
+}
+
 const has = (device: NegotiatedDevice, name: string) => device.capabilities.includes(name)
 const keepsRecords = (device: NegotiatedDevice) => has(device, recordV1) || has(device, recordV2)
 
@@ -240,13 +263,19 @@ function groundReminder(operation: DeviceOperation, turn: DeviceTurn, now: numbe
   const text = turn.ownerText
   switch (operation.type) {
     case "reminder_read_selected":
-    case "reminder_update":
     case "reminder_complete":
     case "reminder_snooze":
     case "reminder_cancel": {
       const selected = screenSelection(turn).reminder
       if (!reminderTargetGrounded(selected !== undefined, selected !== undefined && sameTarget(selected, operation.target))) return notSelected
       return { kind: "Grounded", operation }
+    }
+    case "reminder_update": {
+      const selected = screenSelection(turn).reminder
+      if (!reminderTargetGrounded(selected !== undefined, selected !== undefined && sameTarget(selected, operation.target))) return notSelected
+      const title = deviceProposalText(operation.fields.title)
+      return title === undefined ? untitled
+        : { kind: "Grounded", operation: { ...operation, fields: { ...operation.fields, title, body: deviceProposalText(operation.fields.body) ?? "" } } }
     }
     case "reminder_named":
       return namedInWords(operation.name, text) ? { kind: "Grounded", operation } : unnamed
@@ -310,7 +339,7 @@ function reviewSentence(operation: DeviceOperation, timeZone: string | undefined
     }
     case "create_reminder": return `Review the reminder “${operation.title}” for ${reminderDueText(Date.parse(operation.dueAt), undefined, timeZone)} on your phone.`
     case "reminder_read_selected": return "Share the selected reminder on your phone to continue."
-    case "reminder_update": return `Review the changes to “${operation.fields.title}” on your phone. Nothing has changed yet.`
+    case "reminder_update": return `Review the changes to “${deviceProposalTitle(operation.fields.title, "Untitled reminder")}” on your phone. Nothing has changed yet.`
     case "reminder_complete": return "Review completing the selected reminder on your phone."
     case "reminder_snooze": return "Review snoozing the selected reminder on your phone."
     case "reminder_cancel": return "Review cancelling the selected reminder on your phone. Cancelling stops all its repeats."

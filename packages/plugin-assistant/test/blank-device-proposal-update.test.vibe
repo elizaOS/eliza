@@ -1,0 +1,17 @@
+// spec/assistant/reminders.md, "A selected or named phone reminder is the one the owner gave, and a change to it is only proposed for the owner's review"
+import { assert, it } from "@effect/vitest"
+import { deviceProposalText, deviceProposalTitle } from "../src/device-proposals.vibe"
+
+it("blank-rendering device proposal text reads as unset", () => {
+  assert.strictEqual(deviceProposalText("\u200b"), undefined)
+  assert.strictEqual(deviceProposalText("\u0301"), undefined)
+  assert.strictEqual(deviceProposalText("\uFFFF"), undefined)
+  assert.strictEqual(deviceProposalText("\uD800"), undefined)
+  assert.strictEqual(deviceProposalText("e\u0301"), "e\u0301")
+})
+
+it("no phone reminder update is proposed under a blank-rendering title", () => {
+  assert.strictEqual(deviceProposalTitle("\u2800", "Untitled reminder"), "Untitled reminder")
+  assert.strictEqual(deviceProposalTitle(" \u200bWater plants\uFFFC ", "Untitled reminder"), "Water plants")
+  assert.strictEqual(deviceProposalText("\u{16FE4}"), undefined)
+})
