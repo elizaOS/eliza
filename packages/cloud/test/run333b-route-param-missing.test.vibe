@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { renderPath } from "../src/client/routes.vibe"
+
+it("A missing route parameter fails instead of rendering an empty segment", () => {
+  const route = { method: "Get", path: [{ tag: "Literal", text: "api" }, { tag: "Param", name: "id" }], auth: "Public", headers: [] } as never
+  assert.strictEqual(renderPath(route, { id: "a b" }), "/api/a%20b")
+  let failure: unknown
+  try { renderPath(route, {}) } catch (cause) { failure = cause }
+  assert.instanceOf(failure, RangeError)
+})
