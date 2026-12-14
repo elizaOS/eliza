@@ -28,7 +28,8 @@ export function addLanguageRule(
   language: CharacterLanguage,
 ): string {
   const rule = LANGUAGE_REPLY_RULES[language]
-  return `${system} ${rule}`
+  if (rule === undefined || system.includes(rule)) return system
+  return system.trim().length === 0 ? rule : `${system.trimEnd()} ${rule}`
 }
 
 const LANGUAGE_BY_PRIMARY_SUBTAG: ReadonlyMap<string, CharacterLanguage> = new Map([
