@@ -1,0 +1,11 @@
+// run320a-drive-mime-case
+import { assert, it } from "@effect/vitest"
+import { isExportPairSupported, isWorkspaceMimeType, supportedExportMimesFor } from "../src/drive/validation.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.equal(isWorkspaceMimeType("Application/Vnd.Google-Apps.Document"), true)
+    assert.equal(isExportPairSupported("Application/Vnd.Google-Apps.Document", "Application/PDF"), true)
+    assert.ok(supportedExportMimesFor("APPLICATION/VND.GOOGLE-APPS.DOCUMENT").includes("application/pdf"))
+  })
+})
