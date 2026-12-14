@@ -5,13 +5,35 @@ export const MAX_RESTORABLE_AGENT_BACKUP_BYTES = 128 * 1024 * 1024
 
 error InvalidSnapshotRetainBudget { message: string }
 
+function formatRawOverride(rawOverride: unknown): string {
+  if (typeof rawOverride === "string") return JSON.stringify(rawOverride)
+  if (typeof rawOverride === "number") return Object.is(rawOverride, -0) ? "-0" : String(rawOverride)
+  if (typeof rawOverride === "bigint") return `${rawOverride}n`
+  if (typeof rawOverride === "symbol") return String(rawOverride)
+  try {
+    const serialized = JSON.stringify(rawOverride)
+    if (serialized !== undefined) return serialized
+  } catch {
+  }
+  try {
+    return String(rawOverride)
+  } catch {
+    return Object.prototype.toString.call(rawOverride)
+  }
+}
+
 effect function resolveRetainableAgentBackupBytes(rawOverride: string | undefined): number!InvalidSnapshotRetainBudget {
   if (rawOverride === undefined) return MAX_RESTORABLE_AGENT_BACKUP_BYTES
+  if (typeof rawOverride !== "string") {
+    throw new InvalidSnapshotRetainBudget({
+      message: `Invalid snapshot retain budget ${formatRawOverride(rawOverride)}: expected a positive integer count of bytes`,
+    })
+  }
   const trimmed = rawOverride.trim()
   const parsed = Number(trimmed)
   if (!/^\d+$/.test(trimmed) || !Number.isSafeInteger(parsed) || parsed <= 0) {
     throw new InvalidSnapshotRetainBudget({
-      message: `Invalid snapshot retain budget ${JSON.stringify(rawOverride)}: expected a positive integer count of bytes`,
+      message: `Invalid snapshot retain budget ${formatRawOverride(rawOverride)}: expected a positive integer count of bytes`,
     })
   }
   return Math.min(parsed, MAX_RESTORABLE_AGENT_BACKUP_BYTES)

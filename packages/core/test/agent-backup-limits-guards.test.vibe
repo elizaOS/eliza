@@ -1,0 +1,73 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import {
+  MAX_RESTORABLE_AGENT_BACKUP_BYTES,
+  resolveRetainableAgentBackupBytesOrThrow,
+  SnapshotPayloadTooLargeError,
+} from "../src/agent-backup-limits.vibe"
+
+function expectInvalidRetainBudget(value: unknown, expectedFragment: string): void {
+  let caught: unknown
+  try {
+    resolveRetainableAgentBackupBytesOrThrow(value as string | undefined)
+  } catch (error) {
+    caught = error
+  }
+  assert.instanceOf(caught, Error)
+  if (caught instanceof Error) {
+    assert.strictEqual(caught.constructor, Error)
+    assert.include(caught.message, `Invalid snapshot retain budget ${expectedFragment}:`)
+    assert.include(caught.message, "expected a positive integer count of bytes")
+  }
+}
+
+it.effect('rejects non-string scalar and object overrides as typed retain-budget errors instead of TypeError defects (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', effect () => {
+  expectInvalidRetainBudget(null, "null")
+  expectInvalidRetainBudget(1024, "1024")
+  expectInvalidRetainBudget(Number.NaN, "NaN")
+  expectInvalidRetainBudget(Number.POSITIVE_INFINITY, "Infinity")
+  expectInvalidRetainBudget(true, "true")
+  expectInvalidRetainBudget({ bytes: 1024 }, '{"bytes":1024}')
+  expectInvalidRetainBudget(["1024"], '["1024"]')
+})
+
+it.effect('formats non-JSON-serializable overrides safely without throwing in diagnostic serialization (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', effect () => {
+  expectInvalidRetainBudget(1024n, "1024n")
+  expectInvalidRetainBudget(Symbol("budget"), "Symbol(budget)")
+
+  const cyclic: Record<string, unknown> = {}
+  cyclic.self = cyclic
+  expectInvalidRetainBudget(cyclic, "[object Object]")
+
+  const cyclicNullProto = Object.create(null) as Record<string, unknown>
+  cyclicNullProto.self = cyclicNullProto
+  expectInvalidRetainBudget(cyclicNullProto, "[object Object]")
+
+  expectInvalidRetainBudget(() => 1024, "() => 1024")
+})
+
+it.effect('preserves undefined default, positive integer clamping, invalid string rejection, and SnapshotPayloadTooLargeError contract (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', effect () => {
+  assert.strictEqual(resolveRetainableAgentBackupBytesOrThrow(undefined), MAX_RESTORABLE_AGENT_BACKUP_BYTES)
+  assert.strictEqual(resolveRetainableAgentBackupBytesOrThrow("1024"), 1024)
+  assert.strictEqual(resolveRetainableAgentBackupBytesOrThrow("  2048 \n"), 2048)
+  assert.strictEqual(
+    resolveRetainableAgentBackupBytesOrThrow(String(MAX_RESTORABLE_AGENT_BACKUP_BYTES * 2)),
+    MAX_RESTORABLE_AGENT_BACKUP_BYTES,
+  )
+
+  expectInvalidRetainBudget("", '""')
+  expectInvalidRetainBudget("   ", '"   "')
+  expectInvalidRetainBudget("\t\n ", '"\\t\\n "')
+  expectInvalidRetainBudget("0", '"0"')
+  expectInvalidRetainBudget("-1", '"-1"')
+  expectInvalidRetainBudget("128MiB", '"128MiB"')
+  expectInvalidRetainBudget("128abc", '"128abc"')
+  expectInvalidRetainBudget("9007199254740992", '"9007199254740992"')
+
+  const err = new SnapshotPayloadTooLargeError(200, 100)
+  assert.strictEqual(err.name, "SnapshotPayloadTooLargeError")
+  assert.strictEqual(err._tag, "SnapshotPayloadTooLargeError")
+  assert.strictEqual(err.payloadBytes, 200)
+  assert.strictEqual(err.limitBytes, 100)
+  assert.include(err.message, "200 bytes exceeds the v1 restorable limit of 100 bytes")
+})
