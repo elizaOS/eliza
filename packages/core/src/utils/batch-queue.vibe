@@ -338,7 +338,7 @@ export class PriorityQueue<T> {
   }
 
   dequeueBatch(n: number): T[] {
-    const count = Number.isFinite(n) ? Math.floor(n) : 0
+    const count = n === Number.POSITIVE_INFINITY ? this.size : Number.isFinite(n) ? Math.floor(n) : 0
     if (count <= 0 || this.size === 0) {
       return []
     }

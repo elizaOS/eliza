@@ -1,0 +1,13 @@
+// spec/core/priorityQueue.md, "Dequeue returns a bounded prefix and selective drain preserves all other items"
+import { assert, it } from "@effect/vitest"
+import { PriorityQueue } from "../src/utils/batch-queue.vibe"
+
+it("asking for all of the priority queue dequeues all of it (spec/core/priorityQueue.md)", () => {
+  const queue = new PriorityQueue<string>({ getPriority: () => "normal" })
+  queue.enqueue("a")
+  queue.enqueue("b")
+  queue.enqueue("c")
+  assert.deepStrictEqual(queue.dequeueBatch(Number.NaN), [])
+  assert.deepStrictEqual(queue.dequeueBatch(Number.POSITIVE_INFINITY), ["a", "b", "c"])
+  assert.strictEqual(queue.size, 0)
+})
