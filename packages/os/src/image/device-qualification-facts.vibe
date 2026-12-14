@@ -50,7 +50,8 @@ function parseMeminfoGiB(text = "") {
 function parseDfGiB(text = "") {
   const lines = text.trim().split(/\r?\n/).filter(Boolean)
   const fields = lines.at(-1)?.trim().split(/\s+/) ?? []
-  const blocks = Number(fields[1])
+  const wrapped = fields.length === 5 && /^\d+$/.test(fields[0] ?? "")
+  const blocks = Number(wrapped ? fields[0] : fields[1])
   return Number.isFinite(blocks) && blocks > 0
     ? round(blocks / 1024 ** 2)
     : null

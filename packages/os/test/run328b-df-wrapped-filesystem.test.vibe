@@ -1,0 +1,10 @@
+// spec/os/image/qualification.md, "Story: Qualify a device read-only"
+import { assert, it } from "@effect/vitest"
+import { deriveFacts } from "../src/image/device-qualification-facts.vibe"
+
+it("data size is read past a wrapped df filesystem name", () => {
+  const wrapped = "Filesystem 1K-blocks Used Available Use% Mounted on\n/dev/mapper/very-long-volume-group-name-data\n 104857600 123 104857477 1% /data"
+  assert.strictEqual(deriveFacts({ dfData: wrapped }).dataGiB, 100)
+  const plain = "Filesystem 1K-blocks Used Available Use% Mounted on\n/dev/root 104857600 123 104857477 1% /data"
+  assert.strictEqual(deriveFacts({ dfData: plain }).dataGiB, 100)
+})
