@@ -1,6 +1,6 @@
 // spec/pdf/index.md, "Story: Read text and metadata from a PDF"; spec/pdf/index.md, "Story: Extract a complete document while my request is active"
 import { ModelType, Service, ServiceType, type IAgentRuntime, type Plugin } from "@elizaos/core"
-import { Machine, machine, normalizedPdfLast, validPdfWindow, type PdfRead, type PdfReadMode, type TextRun } from "../gen/pdf.effect.vibe"
+import { Machine, machine, normalizedPdfLast, validPdfWindow, type PdfRead, type PdfReadMode } from "../gen/pdf.effect.vibe"
 
 module node {
   import { getDocumentProxy, renderPageAsImage } from "unpdf"
@@ -96,13 +96,44 @@ function normalizeMetadata(raw: unknown): PdfDocumentMetadata {
   }
 }
 
-function textRun(item: unknown): TextRun[] {
-  if (typeof item !== "object" || item === null || !("str" in item) || typeof item.str !== "string") return []
-  return [{ letters: item.str, hardBreak: "hasEOL" in item && item.hasEOL === true }]
+interface PlacedRun {
+  readonly letters: string
+  readonly hardBreak: boolean
+  readonly x?: number
+  readonly y?: number
+  readonly width?: number
+  readonly height?: number
 }
 
-function joinRuns(runs: readonly TextRun[]): string {
-  return runs.map((run) => run.letters + (run.hardBreak ? "\n" : "")).join("")
+function placedRun(item: unknown): PlacedRun[] {
+  if (typeof item !== "object" || item === null || !("str" in item) || typeof item.str !== "string") return []
+  const run: PlacedRun = { letters: item.str, hardBreak: "hasEOL" in item && item.hasEOL === true }
+  const transform = "transform" in item && Array.isArray(item.transform) ? item.transform : undefined
+  const width = "width" in item && typeof item.width === "number" ? item.width : undefined
+  const height = "height" in item && typeof item.height === "number" ? item.height : undefined
+  if (transform === undefined || width === undefined || height === undefined) return [run]
+  const [a, b, c, d, x, y] = transform as readonly unknown[]
+  if (![a, b, c, d, x, y].every((value) => typeof value === "number" && Number.isFinite(value))) return [run]
+  if (b !== 0 || c !== 0) return [run]
+  return [{ ...run, x: x as number, y: y as number, width, height }]
+}
+
+export function nativeTextFromItems(items: readonly unknown[]): string {
+  let out = ""
+  let previous: PlacedRun | undefined
+  for (const run of items.flatMap(placedRun)) {
+    if (previous !== undefined && !previous.hardBreak && previous.letters !== "" && run.letters !== ""
+      && !/\s$/u.test(out) && !/^\s/u.test(run.letters)
+      && previous.x !== undefined && previous.y !== undefined && previous.width !== undefined && previous.height !== undefined
+      && run.x !== undefined && run.y !== undefined && run.height !== undefined) {
+      const scale = Math.max(previous.height, run.height, 1)
+      if (Math.abs(run.y - previous.y) > scale * 0.6) out += "\n"
+      else if (run.x - (previous.x + previous.width) > scale * 0.2) out += " "
+    }
+    out += run.letters + (run.hardBreak ? "\n" : "")
+    if (run.letters !== "") previous = run
+  }
+  return out
 }
 
 function hasHeader(input: Uint8Array): boolean {
@@ -155,7 +186,7 @@ effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, o
           try: () => page.getTextContent(),
           catch: (cause) => new PdfExtractionFailed({ reason: `Text on PDF page ${pageNumber} could not be read.`, cause }),
         })
-        const nativeText = joinRuns(parsed.items.flatMap(textRun))
+        const nativeText = nativeTextFromItems(parsed.items)
         const viewport = try Effect.try({
           try: () => page.getViewport({ scale: 1 }),
           catch: (cause) => new PdfExtractionFailed({ reason: "PDF page geometry was invalid.", cause }),
