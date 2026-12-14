@@ -1,0 +1,13 @@
+// spec/calendar/managedFeed.md, "The agent reads managed calendars through the device's broker when the host names one, and otherwise through its cloud link"
+import { assert, it } from "@effect/vitest"
+import { sourceOf } from "../src/feed/broker.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const source = sourceOf("grant-1", { calendarId: "Owner@Example.test", accountEmail: " owner@example.test ", label: "\u200b", accessRole: " Writer ", write: true, accountId: "acct-1" } as never)
+    assert.strictEqual(source.accountEmail, "owner@example.test")
+    assert.strictEqual(source.summary, "Owner@Example.test")
+    assert.strictEqual(source.primary, true)
+    assert.strictEqual(source.accessRole, "writer")
+  })
+})

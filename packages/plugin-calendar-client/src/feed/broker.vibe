@@ -72,11 +72,19 @@ export function cloudEventOf(card: ManagedGoogleEvent, grantId: string, agentId:
   }
 }
 
-function sourceOf(grantId: string, row: ManagedGoogleCalendarRow): ManagedCalendarSource {
+const renderedText = (value: string): string | undefined => {
+  const trimmed = value.trim()
+  return trimmed.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "") === "" ? undefined : trimmed
+}
+
+export function sourceOf(grantId: string, row: ManagedGoogleCalendarRow): ManagedCalendarSource {
+  const accountEmail = renderedText(row.accountEmail)
+  const role = row.accessRole.trim().toLowerCase()
   return {
     provider: "google", side: "owner", grantId, connectorAccountId: grantId, calendarId: row.calendarId,
-    accountEmail: row.accountEmail === "" ? null : row.accountEmail, summary: row.label === "" ? row.calendarId : row.label, description: null,
-    primary: row.calendarId === row.accountEmail, accessRole: row.write ? row.accessRole : "reader", timeZone: null, selected: true,
+    accountEmail: accountEmail ?? null, summary: renderedText(row.label) ?? row.calendarId, description: null,
+    primary: accountEmail !== undefined && row.calendarId.trim().toLowerCase() === accountEmail.toLowerCase(),
+    accessRole: row.write ? (role === "owner" || role === "writer" || role === "reader" || role === "freebusyreader" ? role : "reader") : "reader", timeZone: null, selected: true,
     includeInFeed: true, googleAccountId: row.accountId, recurrenceLines: row.recurrenceLines === true, privateCreate: row.privateCreate === true,
   }
 }
