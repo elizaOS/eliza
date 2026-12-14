@@ -1,0 +1,12 @@
+// spec/workflow/budget.md, "Parallel DAG waves batch only ready non-barrier steps"
+import { assert, it } from "@effect/vitest"
+import { nextParallelWaveIndices } from "../src/contract/optimization.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const steps = [{ id: "a", kind: "Read", operation: "supplied_text" }] as never
+    assert.deepStrictEqual(nextParallelWaveIndices(steps, Number.NaN, new Set()), [])
+    assert.deepStrictEqual(nextParallelWaveIndices(steps, -1, new Set()), [])
+    assert.deepStrictEqual(nextParallelWaveIndices(steps, 0.5, new Set()), [])
+  })
+})
