@@ -1,0 +1,17 @@
+// spec/scheduling/index.md, "The scheduling spine enforces exclusive ticks, CAS anchor claims, and typed port registries"
+import { assert, it } from "@effect/vitest"
+import { SchedulingService } from "../src/index.vibe"
+
+it.effect(`A spine state handed out cannot be mutated back into the service (spec/scheduling/index.md, "The scheduling spine enforces exclusive ticks, CAS anchor claims, and typed port registries")`, effect () => {
+  const service = new SchedulingService()
+  const handedOut = service.getSpineState() as { tickEpoch: number; anchor: { anchorRevision: number } }
+  const originalAnchorRevision = handedOut.anchor.anchorRevision
+  handedOut.tickEpoch = 99
+  handedOut.anchor.anchorRevision = 99
+
+  try tryPromise(async () => {
+    const summary = await service.runTick(15_000)
+    assert.deepStrictEqual(summary, { epoch: 1, hooksExecuted: 0 })
+    assert.strictEqual(service.getSpineState().anchor.anchorRevision, originalAnchorRevision)
+  })
+})
