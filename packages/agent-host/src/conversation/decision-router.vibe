@@ -657,14 +657,20 @@ export async function classifyPreTurn(input: {
       candidateEvals.set(candidate.id, evaluateScoreAnswer(answer, CANDIDATE_SCORE_CRITERIA.length))
     }
   }
-  const scoredPool = preRankedCandidates
-    .filter((candidate) => candidate.lexicalScore > 0 || candidateEvals.has(candidate.id))
+  const requested = new Set(tokenize(userText))
+  const requestedTerm = (word: string) => requested.has(word) || requested.has(word + "s") ||
+    (word.length > 3 && word.endsWith("s") && requested.has(word.slice(0, -1)))
+  const scoredPool = [...deferredActions, ...availableDeviceOps]
     .map((candidate) => {
       const domain = domainForActionName(candidate.label)
       const evalResult = candidateEvals.get(candidate.id)
       const explicitlyIrrelevant = evalResult !== undefined && isClearlyIrrelevant(evalResult)
+      const hasEvidence = evalResult !== undefined || (candidate.lexicalScore > 0 &&
+        tokenize(candidate.label).some((word) => word !== domain && requestedTerm(word)))
       const directScore = evalResult !== undefined && isScoreRelevant(evalResult) ? rankScoreOf(evalResult) : 0
-      const domainBoost = !explicitlyIrrelevant && selectedDomains.includes(domain) ? (domainScores[domain] ?? 0) * 0.6 : 0
+      const domainBoost = !explicitlyIrrelevant && hasEvidence && selectedDomains.includes(domain)
+        ? (domainScores[domain] ?? 0) * 0.6
+        : 0
       const lexicalBoost = !explicitlyIrrelevant && candidate.lexicalScore > 0 ? Math.min(0.25, candidate.lexicalScore / 20) : 0
       const combined = Math.max(directScore, domainBoost + lexicalBoost)
       return { candidate, domain, combined, evalResult }

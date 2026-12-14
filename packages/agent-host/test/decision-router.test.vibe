@@ -783,3 +783,110 @@ it.effect("handles live Cloudflare Clef 2 continuous float scores and low entrop
   }))
   assert.strictEqual(selectPlannerModel(runtime, uncertainDecision, 0, 0), ModelType.TEXT_LARGE)
 })
+
+it.effect("does not apply domainBoost to unscored zero-lexical actions outside the top-32 pre-rank", effect () => {
+  const stubAdapter = { createLogs: async () => {} } as unknown as IDatabaseAdapter
+  const runtime = try Effect.try(() => new AgentRuntime({ character: { name: "Alpha", bio: [] }, adapter: stubAdapter }))
+  configurePlannerProfile(runtime, {
+    coreTools: ["VIEWS"],
+    decisionRouting: { timeoutMs: 250 },
+  })
+
+  const scoredAction = makeAction(
+    "NOTES_READ_UPDATES",
+    "Check unread status bulletin updates digest summary.",
+  )
+  const distractors: Action[] = []
+  for (let i = 0; i < 31; i += 1) {
+    distractors.push(
+      makeAction(
+        `APP${i}_CHECK_BULLETIN`,
+        `Check unread status bulletin updates digest summary for app ${i}.`,
+      ),
+    )
+  }
+  const unscoredZeroLexicalSlack = makeAction(
+    "SLACK_ARCHIVE_CHANNEL",
+    "Permanently close an inactive workspace room.",
+  )
+  const unscoredLexicalSlack = makeAction(
+    "SLACK_LIST_UPDATES",
+    "List workspace updates.",
+  )
+  const actions: Action[] = [...distractors, scoredAction, unscoredZeroLexicalSlack, unscoredLexicalSlack]
+
+  const scoreLegend = {
+    "0": "Irrelevant",
+    "1": "Weakly related",
+    "2": "Moderately relevant",
+    "3": "Strongly relevant",
+    "4": "Primary required tool",
+  }
+  const relevantScore = {
+    type: "score" as const,
+    score: 2.4,
+    confidence: 0.55,
+    probabilities: { "0": 0.02, "1": 0.08, "2": 0.45, "3": 0.35, "4": 0.1 },
+    legend: scoreLegend,
+  }
+  const irrelevantScore = {
+    type: "score" as const,
+    score: 0.15,
+    confidence: 0.72,
+    probabilities: { "0": 0.88, "1": 0.09, "2": 0.03, "3": 0, "4": 0 },
+    legend: scoreLegend,
+  }
+
+  let capturedQuestions: Record<string, unknown> = {}
+  runtime.registerModel(ModelType.DECISION, async (_rt, rawParams): Promise<DecisionResult> => {
+    const params = rawParams as unknown as DecisionParams
+    capturedQuestions = params.questions
+    const answers: Record<string, DecisionResult["answers"][string]> = {
+      turn_route: { type: "choice", choice: "other_app_action", probabilities: { other_app_action: 0.94 }, confidence: 0.94 },
+      model_tier: { type: "choice", choice: "standard_large", probabilities: { standard_large: 0.95 }, confidence: 0.95 },
+      needs_app_guide: { type: "noul", noul: 0.02 },
+      source_sms: { type: "noul", noul: 0.01 },
+      source_slack: { type: "noul", noul: 0.95 },
+      source_telegram: { type: "noul", noul: 0.01 },
+      source_signal: { type: "noul", noul: 0.01 },
+      source_email: { type: "noul", noul: 0.01 },
+      primary_domain: { type: "choice", choice: "slack", probabilities: { slack: 0.96, notes: 0.02, none: 0.02 }, confidence: 0.96 },
+      secondary_domain: { type: "choice", choice: "none", probabilities: { none: 0.98 }, confidence: 0.98 },
+    }
+    for (const [key, question] of Object.entries(params.questions)) {
+      if (question.type !== "score") continue
+      const instructions = String(question.instructions)
+      answers[key] = instructions.includes("NOTES_READ_UPDATES") ? relevantScore : irrelevantScore
+    }
+    return {
+      provider: "mock-clef",
+      model: "clef-2",
+      latencyMs: 14,
+      usage: { inputTokens: 180, outputTokens: 0 },
+      answers,
+    }
+  }, "mock-clef")
+
+  const msg = makeMessage(runtime, "Check unread status bulletin updates digest summary")
+  const decision = try Effect.promise(() => classifyPreTurn({
+    runtime, message: msg, actions, callerRoles: ["OWNER"], config: { shortlistLimit: 5 },
+  }))
+  assert.isDefined(decision)
+  const candidateQuestions = JSON.stringify(
+    Object.entries(capturedQuestions).filter(([key]) => key.startsWith("cand_")),
+  )
+  assert.isFalse(candidateQuestions.includes("SLACK_ARCHIVE_CHANNEL"))
+  assert.isFalse(candidateQuestions.includes("SLACK_LIST_UPDATES"))
+  assert.isTrue(candidateQuestions.includes("NOTES_READ_UPDATES"))
+
+  const names = decision!.shortlistedActions.map((item) => item.name)
+  assert.isFalse(names.includes("SLACK_ARCHIVE_CHANNEL"))
+  assert.isTrue(names.includes("NOTES_READ_UPDATES"))
+  assert.isTrue(names.includes("SLACK_LIST_UPDATES"))
+
+  const tightDecision = try Effect.promise(() => classifyPreTurn({
+    runtime, message: msg, actions: [...distractors, scoredAction, unscoredZeroLexicalSlack], callerRoles: ["OWNER"], config: { shortlistLimit: 1 },
+  }))
+  assert.isDefined(tightDecision)
+  assert.deepStrictEqual(tightDecision!.shortlistedActions.map((item) => item.name), ["NOTES_READ_UPDATES"])
+})
