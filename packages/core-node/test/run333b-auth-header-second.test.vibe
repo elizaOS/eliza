@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { getProvidedApiToken } from "../src/security/request-token.vibe"
+
+it("A Bearer token in a later Authorization header is read", () => {
+  const req = { headers: { authorization: ["Basic abc", "Bearer secret-token"] } }
+  assert.strictEqual(getProvidedApiToken(req), "secret-token")
+})

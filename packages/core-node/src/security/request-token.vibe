@@ -65,8 +65,10 @@ function firstSafeTokenHeaderValue(
 export function getProvidedApiToken(
   req: Pick<http.IncomingMessage, "headers">,
 ): string | null {
-  const authHeader = firstNonEmptyHeaderValue(req.headers.authorization)
-  if (authHeader) {
+  const authValues = Array.isArray(req.headers.authorization) ? req.headers.authorization : [req.headers.authorization]
+  for (const authValue of authValues) {
+    const authHeader = firstNonEmptyHeaderValue(authValue)
+    if (!authHeader) continue
     const match = /^Bearer[ \t]+([^\r\n]+)$/i.exec(authHeader)
     const token = match?.[1]?.trim()
     if (token && isSafeTokenValue(token)) return token
