@@ -1,0 +1,10 @@
+// run329a-knowledge-tokenize-sharp-s
+import { assert, it } from "@effect/vitest"
+import { tokenizeText } from "../src/retrieval.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(tokenizeText("Straße"), tokenizeText("Strasse"))
+    assert.deepStrictEqual(tokenizeText("Straße"), ["strasse"])
+  })
+})
