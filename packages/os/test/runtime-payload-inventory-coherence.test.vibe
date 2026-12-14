@@ -1,0 +1,24 @@
+// spec/os/build/runtimePayload.md, "A Node runtime file is used only when it matches its ABI's lock entry"
+import { assert, it } from "@effect/vitest"
+import { Option, Schema } from "effect"
+import { NodeLockFile, PayloadInventory } from "../src/build/runtime-payload.schema.vibe"
+
+const digest = "a".repeat(64)
+const entry = { abi: "arm64-v8a", sha256: digest, archiveSha256: digest, url: "https://example.com/node.tar.gz" }
+const lock = (entries: unknown) => ({
+  version: "26.1.0", ndk: "27.0.0", apiLevel: 35, sourceSha256: digest,
+  buildCommit: "b".repeat(40), entries,
+})
+const inventory = (paths: string[]) => ({
+  schema: 1,
+  files: paths.map((path) => ({ path, sha256: digest, size: 1 })),
+})
+
+it("a payload inventory lists each ABI and file once, inside the payload (spec/os/build/runtimePayload.md)", () => {
+  assert.isTrue(Option.isSome(Schema.decodeUnknownOption(NodeLockFile)(lock([entry]))))
+  assert.isTrue(Option.isNone(Schema.decodeUnknownOption(NodeLockFile)(lock([entry, entry]))))
+  assert.isTrue(Option.isSome(Schema.decodeUnknownOption(PayloadInventory)(inventory(["bin/node", "lib/libc.so"]))))
+  assert.isTrue(Option.isNone(Schema.decodeUnknownOption(PayloadInventory)(inventory(["../escape"]))))
+  assert.isTrue(Option.isNone(Schema.decodeUnknownOption(PayloadInventory)(inventory(["/abs/node"]))))
+  assert.isTrue(Option.isNone(Schema.decodeUnknownOption(PayloadInventory)(inventory(["bin/node", "bin/node"]))))
+})
