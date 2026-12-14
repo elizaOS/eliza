@@ -1,0 +1,11 @@
+// spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"
+import { assert, it } from "@effect/vitest"
+import { toMedia } from "../src/media/attachments.vibe"
+
+it("an attachment size is a whole number of bytes (spec/core/media.md)", () => {
+  const media = toMedia({ url: "https://example.test/a", title: "  ", fileName: " ", size: 1.5 })
+  assert.isUndefined(media.title)
+  assert.isUndefined(media.filename)
+  assert.isUndefined(media.size)
+  assert.strictEqual(toMedia({ url: "https://example.test/a", size: 12 }).size, 12)
+})

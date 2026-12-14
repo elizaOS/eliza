@@ -54,11 +54,15 @@ export function toMedia(
     url: raw.url,
     contentType,
   }
-  if (raw.title) media.title = raw.title
-  if (raw.description) media.description = raw.description
-  if (raw.text) media.text = raw.text
-  if (raw.fileName) media.filename = raw.fileName
-  if (typeof raw.size === "number" && Number.isFinite(raw.size) && raw.size >= 0) {
+  const title = raw.title?.trim()
+  if (title) media.title = title
+  const description = raw.description?.trim()
+  if (description) media.description = description
+  const text = raw.text?.trim()
+  if (text) media.text = text
+  const fileName = raw.fileName?.trim()
+  if (fileName) media.filename = fileName
+  if (typeof raw.size === "number" && Number.isSafeInteger(raw.size) && raw.size >= 0) {
     media.size = raw.size
   }
   const normalizedMime = raw.mimeType?.split(";")[0]?.trim().toLowerCase()
