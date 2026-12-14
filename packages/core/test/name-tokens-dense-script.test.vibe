@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { tokenizeNameOccurrences } from "../src/name-tokens.vibe"
+
+it("tokenizeNameOccurrences finds a dense-script name inside spaceless text (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.strictEqual(tokenizeNameOccurrences("\u5c0f\u660e\u8bf4\u4f60\u597d", "\u5c0f\u660e"), "{{name}}\u8bf4\u4f60\u597d")
+  assert.strictEqual(tokenizeNameOccurrences("\u8475\u3055\u3093\u304c\u6765\u305f", "\u8475"), "{{name}}\u3055\u3093\u304c\u6765\u305f")
+  assert.strictEqual(tokenizeNameOccurrences("Eliza said hi", "Eliza"), "{{name}} said hi")
+  assert.strictEqual(tokenizeNameOccurrences("Elizabet said hi", "Eliza"), "Elizabet said hi")
+  assert.strictEqual(tokenizeNameOccurrences("A said hi", "A"), "A said hi")
+})
