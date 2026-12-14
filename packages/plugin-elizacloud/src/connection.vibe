@@ -24,7 +24,8 @@ export interface ValidatedCloudOrigin {
 }
 
 function isLoopbackHostname(hostname: string): boolean {
-  return hostname === "localhost" || hostname === "[::1]" || IPV4_LOOPBACK.test(hostname)
+  const host = hostname.toLowerCase().replace(/\.$/, "")
+  return host === "localhost" || host.endsWith(".localhost") || host === "[::1]" || IPV4_LOOPBACK.test(host)
 }
 
 export function validateCloudOrigin(raw: string): ValidatedCloudOrigin {

@@ -1,0 +1,12 @@
+// spec/elizaCloud/index.md, "Credential authority binds the exact owner and service origin"
+import { assert, it } from "@effect/vitest"
+import { validateCloudOrigin } from "../src/connection.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(validateCloudOrigin("http://foo.localhost:8080").allowed, true)
+    assert.strictEqual(validateCloudOrigin("http://foo.localhost.:8080").allowed, true)
+    assert.strictEqual(validateCloudOrigin("http://localhost.evil.example:8080").allowed, false)
+    assert.strictEqual(validateCloudOrigin("http://evillocalhost:8080").allowed, false)
+  })
+})
