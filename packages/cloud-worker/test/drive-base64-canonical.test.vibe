@@ -1,0 +1,10 @@
+// spec/cloud/services/google/drive.md, "Every Drive route checks its auth class, usable grant, expected account and allowlisted Google origin"
+import { assert, it } from "@effect/vitest"
+import { decodeBase64Strict } from "../src/services/google/drive-http.vibe"
+
+it("strict base64 is canonical (spec/cloud/services/google/drive.md)", () => {
+  assert.deepStrictEqual(decodeBase64Strict("AA=="), new Uint8Array([0]))
+  assert.deepStrictEqual(decodeBase64Strict("/w=="), new Uint8Array([255]))
+  assert.isUndefined(decodeBase64Strict("AB=="))
+  assert.isUndefined(decodeBase64Strict("/x=="))
+})
