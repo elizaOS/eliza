@@ -298,14 +298,18 @@ export effect function normalizeEffectReceipt(value: unknown): EffectReceipt!Eli
       ) {
         throw invalid("Applied effect receipt has an invalid commit kind.", { ...context, commitKind: commitRaw.kind })
       }
+      const commit = Object.freeze({
+        kind: commitRaw.kind,
+        id: try nonEmptyString(commitRaw.id, "commit.id", context),
+        committedAt: try isoTimestamp(commitRaw.committedAt, "commit.committedAt", context),
+      })
+      if (Date.parse(commit.committedAt) > Date.parse(observedAt)) {
+        throw invalid("Applied effect receipt commits after it was observed.", context)
+      }
       return Object.freeze({
         ...base,
         outcome: "applied",
-        commit: Object.freeze({
-          kind: commitRaw.kind,
-          id: try nonEmptyString(commitRaw.id, "commit.id", context),
-          committedAt: try isoTimestamp(commitRaw.committedAt, "commit.committedAt", context),
-        }),
+        commit,
       })
     }
     case "preview":
@@ -353,14 +357,18 @@ export effect function normalizeEffectReceipt(value: unknown): EffectReceipt!Eli
       if (revertedReceiptIds.length === 0) {
         throw invalid("Rolled-back effect receipts must identify at least one reverted receipt.", context)
       }
+      const rollback = Object.freeze({
+        receiptId: try nonEmptyString(rollbackRaw.receiptId, "rollback.receiptId", context),
+        revertedReceiptIds,
+        rolledBackAt: try isoTimestamp(rollbackRaw.rolledBackAt, "rollback.rolledBackAt", context),
+      })
+      if (Date.parse(rollback.rolledBackAt) > Date.parse(observedAt)) {
+        throw invalid("Rolled-back effect receipt rolls back after it was observed.", context)
+      }
       return Object.freeze({
         ...base,
         outcome: "rolled_back",
-        rollback: Object.freeze({
-          receiptId: try nonEmptyString(rollbackRaw.receiptId, "rollback.receiptId", context),
-          revertedReceiptIds,
-          rolledBackAt: try isoTimestamp(rollbackRaw.rolledBackAt, "rollback.rolledBackAt", context),
-        }),
+        rollback,
       })
     }
   }
