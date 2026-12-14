@@ -115,9 +115,10 @@ function query(values: Readonly<Record<string, string | undefined>>): string {
   return text === "" ? "" : `?${text}`
 }
 
-async function required(value: string | undefined, sentence: string): Promise<string> {
-  if (visibleText(value) === undefined) throw new Error(sentence)
-  return value
+export async function required(value: string | undefined, sentence: string): Promise<string> {
+  const cleaned = visibleText(value)?.replace(BLANK_RENDERING, "").trim()
+  if (!cleaned) throw new Error(sentence)
+  return cleaned
 }
 
 export function createCalendarApi(fetch: CalendarFetch): CalendarApi {
@@ -126,24 +127,24 @@ export function createCalendarApi(fetch: CalendarFetch): CalendarApi {
     getLifeOpsCalendars: (options = {}, request) => fetch(`${base}/calendars${query({ ...options })}`, request?.signal ? { signal: request.signal } : undefined),
     getLifeOpsNextCalendarEventContext: (options = {}) => fetch<CalendarNextEventContext>(`${base}/next-context${query({ ...options })}`),
     createLifeOpsCalendarEvent: async (data) => {
-      await required(data.idempotencyKey, "Calendar event creation requires a stable idempotencyKey.")
-      return fetch<CalendarChangeReply>(`${base}/events`, { method: "POST", body: JSON.stringify(data) })
+      const idempotencyKey = await required(data.idempotencyKey, "Calendar event creation requires a stable idempotencyKey.")
+      return fetch<CalendarChangeReply>(`${base}/events`, { method: "POST", body: JSON.stringify({ ...data, idempotencyKey }) })
     },
     updateLifeOpsCalendarEvent: async (eventId, patch) => {
-      await required(patch.expectedProviderVersion, "Calendar event update requires expectedProviderVersion.")
-      await required(patch.idempotencyKey, "Calendar event update requires a stable idempotencyKey.")
-      return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}`, { method: "PATCH", body: JSON.stringify(patch) })
+      const expectedProviderVersion = await required(patch.expectedProviderVersion, "Calendar event update requires expectedProviderVersion.")
+      const idempotencyKey = await required(patch.idempotencyKey, "Calendar event update requires a stable idempotencyKey.")
+      return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}`, { method: "PATCH", body: JSON.stringify({ ...patch, expectedProviderVersion, idempotencyKey }) })
     },
     deleteLifeOpsCalendarEvent: async (eventId, options) => {
-      await required(options.expectedProviderVersion, "Calendar event deletion requires expectedProviderVersion.")
-      await required(options.idempotencyKey, "Calendar event deletion requires a stable idempotencyKey.")
-      const { notifyAttendees, ...rest } = options
+      const expectedProviderVersion = await required(options.expectedProviderVersion, "Calendar event deletion requires expectedProviderVersion.")
+      const idempotencyKey = await required(options.idempotencyKey, "Calendar event deletion requires a stable idempotencyKey.")
+      const { notifyAttendees, ...rest } = { ...options, expectedProviderVersion, idempotencyKey }
       return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}${query({ ...rest, ...(notifyAttendees === undefined ? {} : { notifyAttendees: String(notifyAttendees) }) })}`, { method: "DELETE" })
     },
     respondToLifeOpsCalendarEvent: async (eventId, answer) => {
-      await required(answer.expectedProviderVersion, "An invitation answer requires expectedProviderVersion.")
-      await required(answer.idempotencyKey, "An invitation answer requires a stable idempotencyKey.")
-      return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}/response`, { method: "POST", body: JSON.stringify(answer) })
+      const expectedProviderVersion = await required(answer.expectedProviderVersion, "An invitation answer requires expectedProviderVersion.")
+      const idempotencyKey = await required(answer.idempotencyKey, "An invitation answer requires a stable idempotencyKey.")
+      return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}/response`, { method: "POST", body: JSON.stringify({ ...answer, expectedProviderVersion, idempotencyKey }) })
     },
   }
 }
