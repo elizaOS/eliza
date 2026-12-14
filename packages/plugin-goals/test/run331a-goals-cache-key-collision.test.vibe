@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import { inMemoryGoalDirectoryLayer, listGoalHistory, listGoals } from "../src/index.vibe"
+
+describe("goal cache keys", () => {
+  it.effect("keeps one owner's goal rows apart from another owner's check-ins", effect () => {
+    const layer = inMemoryGoalDirectoryLayer({
+      checkins: [{ reviewOwner: "x", reviewGoal: "y:rows", recordedAt: 1000, reviewText: "kept apart" }],
+    })
+    provide layer {
+      const rows = try listGoals("x:checkins:y", "AllGoals")
+      const history = try listGoalHistory("x", "y:rows")
+      try Effect.try(() => {
+        assert.deepStrictEqual(rows, [])
+        assert.strictEqual(history.length, 1)
+        assert.strictEqual(history[0]?.reviewText, "kept apart")
+      })
+    }
+  })
+})
