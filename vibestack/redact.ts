@@ -226,6 +226,7 @@ export function isSecretKeyName(key: string): boolean {
   if (words.length === 0) return false;
   const normalized = words.join("_");
   if (SAFE_TELEMETRY_KEYS.has(normalized)) return false;
+  if (normalized === "seed_phrase" || normalized === "seed_phrases") return true;
   for (const word of words) {
     if (
       word === "secret" ||
@@ -245,7 +246,11 @@ export function isSecretKeyName(key: string): boolean {
       word === "apikey" ||
       word === "apikeys" ||
       word === "privatekey" ||
-      word === "privatekeys"
+      word === "privatekeys" ||
+      word === "passphrase" ||
+      word === "passphrases" ||
+      word === "mnemonic" ||
+      word === "mnemonics"
     ) {
       return true;
     }
