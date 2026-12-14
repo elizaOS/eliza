@@ -1,0 +1,10 @@
+// run319a-workflows-daywords-rollover
+import { assert, it } from "@effect/vitest"
+import { dayWords } from "../src/when.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.equal(dayWords("2026-02-30"), "2026-02-30")
+    assert.ok(dayWords("2026-03-02").includes("Mar"))
+  })
+})
