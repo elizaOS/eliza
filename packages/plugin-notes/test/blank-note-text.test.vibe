@@ -1,0 +1,22 @@
+// spec/notes/records.md, "A creation the client names is made once, and every record is one bounded note"
+import { assert, it } from "@effect/vitest"
+import { createIn, emptyNotesDocument, visibleText } from "../src/collection.vibe"
+
+const at = { ms: 0, iso: "2026-12-14T00:00:00.000Z" }
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it.effect("no note is created by blank-rendering text", effect () => {
+  const byContent = try Effect.flip(createIn(emptyNotesDocument, { content: "\u200b" }, "n1", at))
+  const byTitle = try Effect.flip(createIn(emptyNotesDocument, { title: "\uFFFC" }, "n2", at))
+  const byChecklist = try Effect.flip(createIn(emptyNotesDocument, { content: "Shop", checklist: ["\u2800"] }, "n3", at))
+  assert.strictEqual(byContent.code, "NOTES_VALIDATION_FAILED")
+  assert.strictEqual(byTitle.code, "NOTES_VALIDATION_FAILED")
+  assert.strictEqual(byChecklist.code, "NOTES_VALIDATION_FAILED")
+  const made = try createIn(emptyNotesDocument, { content: "Shop\nmilk" }, "n4", at)
+  assert.strictEqual(made.value.note.title, "Shop")
+})

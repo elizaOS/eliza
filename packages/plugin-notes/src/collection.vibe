@@ -6,6 +6,32 @@ import {
 } from "@elizaos/plugin-notes-client"
 import { lookupMatches, noteContentKey, plainNoteContentKey, sameTitle, type NoteSelector } from "./lookup.vibe"
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls) name nothing here: a value made
+// only of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; a visible value is returned
+// unmutated apart from trimming the ends. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? trimmed : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. Only a clean, visible id is returned,
+// trimmed of surrounding whitespace.
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = visibleText(value)
+  if (trimmed === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 export interface NotesDocument {
   schemaVersion: 1
   revision: number
@@ -71,7 +97,7 @@ function wellFormedPrefix(text: string, units: number): string {
 
 effect function contentParts(written: string, allowBlank: boolean): { title: string; body: string }!NotesRefused {
   const content = written.toWellFormed()
-  if (content.trim() === "" && !allowBlank) throw refused("NOTES_VALIDATION_FAILED", "content must not be empty.")
+  if (visibleText(content) === undefined && !allowBlank) throw refused("NOTES_VALIDATION_FAILED", "content must not be empty.")
   const first = Math.max(0, content.search(/\S/u))
   const newline = content.indexOf("\n", first)
   const title = wellFormedPrefix(newline < 0 ? content : content.slice(0, newline), noteLimits.title)
@@ -82,7 +108,7 @@ effect function contentParts(written: string, allowBlank: boolean): { title: str
 
 effect function checked(written: StickyNote): StickyNote!NotesRefused {
   const note = { ...written, title: written.title.toWellFormed(), body: written.body.toWellFormed() }
-  const authored = (note.title + note.body).trim() !== "" || authoredNoteText(note.format).trim() !== ""
+  const authored = visibleText(note.title + note.body) !== undefined || visibleText(authoredNoteText(note.format)) !== undefined
   if (!noteRecordAdmitted(note.title.length, note.body.length, authored, true)) {
     throw refused("NOTES_VALIDATION_FAILED", authored ? "The note exceeds its title or body bound." : "Stored note content must not be empty.")
   }
@@ -93,7 +119,7 @@ export effect function createIn(document: NotesDocument, request: CreateRequest,
   const items = request.checklist
   const listed = items === undefined ? undefined : parseNoteFormat({ kind: "list", data: { items: items.map((t) => ({ t, done: false })) } })
   const format = items === undefined ? request.format : listed
-  const authored = authoredNoteText(format).trim() !== ""
+  const authored = visibleText(authoredNoteText(format)) !== undefined
   if (request.content === undefined && request.title === undefined && !authored && items === undefined) {
     throw refused("NOTES_VALIDATION_FAILED", "content is required.")
   }
@@ -101,11 +127,11 @@ export effect function createIn(document: NotesDocument, request: CreateRequest,
     : request.title !== undefined ? { title: request.title.toWellFormed(), body: request.body === undefined || request.body === "" ? "" : `\n${request.body.toWellFormed()}` }
     : { title: "", body: "" }
   if (items !== undefined) {
-    const titled = written.title.trim() !== ""
-    const blank = items.filter((item) => item.trim() === "").length
+    const titled = visibleText(written.title) !== undefined
+    const blank = items.filter((item) => visibleText(item) === undefined).length
     const longest = items.reduce((units, item) => Math.max(units, item.length), 0)
     if (!titled) throw refused("NOTES_CHECKLIST_UNTITLED", "Nothing was saved: the owner gave this checklist no title. Ask the owner what to call it.")
-    if (listed === undefined || !checklistCreationAdmitted(titled, items.length, blank, longest, request.format !== undefined || written.body.trim() !== "")) {
+    if (listed === undefined || !checklistCreationAdmitted(titled, items.length, blank, longest, request.format !== undefined || visibleText(written.body) !== undefined)) {
       throw refused("NOTES_VALIDATION_FAILED", `A checklist needs 1 to ${noteLimits.checklistItems} nonblank items of at most ${noteLimits.checklistItem} characters each, its title alone in content, and no body or other format.`)
     }
   }
@@ -220,8 +246,8 @@ export effect function applyPatch(existing: StickyNote, patch: UpdateRequest, up
     return try checked({ ...updated, format })
   }
   const rich = existing.format !== undefined && existing.format.kind !== "text"
-  if (rich && (authoredNoteText(existing.format).trim() !== "" || textEdit?.action === "append") && patch.format === undefined
-    && ((patch.content ?? "").trim() !== "" || (patch.body ?? "").trim() !== "" || textEdit?.field === "body")) {
+  if (rich && (visibleText(authoredNoteText(existing.format)) !== undefined || textEdit?.action === "append") && patch.format === undefined
+    && (visibleText(patch.content) !== undefined || visibleText(patch.body) !== undefined || textEdit?.field === "body")) {
     throw refused("NOTES_RICH_EDIT_REQUIRED", "Use the note's authoredEdit field and index for rich content; body replacement cannot edit a checklist or transcript.")
   }
   if (textEdit !== undefined) {
@@ -237,7 +263,7 @@ export effect function applyPatch(existing: StickyNote, patch: UpdateRequest, up
     return try checked(withField(updated, textEdit.field, original.slice(0, at) + textEdit.newText + original.slice(at + textEdit.oldText.length)))
   }
   const format: NoteFormat | undefined = patch.format === undefined ? existing.format : structuredClone(patch.format)
-  const parts = patch.content !== undefined ? try contentParts(patch.content, authoredNoteText(format).trim() !== "")
+  const parts = patch.content !== undefined ? try contentParts(patch.content, visibleText(authoredNoteText(format)) !== undefined)
     : { title: patch.title ?? existing.title, body: patch.body === undefined ? existing.body : patch.body === "" ? "" : `\n${patch.body}` }
   return try checked({
     ...updated, title: parts.title, body: parts.body,
