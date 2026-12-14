@@ -9,7 +9,9 @@ export type LineKind = "story" | "rule" | "open" | "open quint" | "close" | "qui
  */
 export function scanSpec(text: string): { text: string; kind: LineKind }[] {
   let fence: { mark: string; quint: boolean } | undefined;
-  return text.split("\n").map((text) => {
+  // A spec saved with a byte-order mark still starts with its first heading or fence.
+  const plain = text.startsWith("\uFEFF") ? text.slice(1) : text;
+  return plain.split("\n").map((text) => {
     const marker = text.match(/^\s*(`{3,}|~{3,})(.*)$/);
     if (fence && marker && marker[1][0] === fence.mark[0] && marker[1].length >= fence.mark.length && !marker[2].trim()) {
       fence = undefined;
