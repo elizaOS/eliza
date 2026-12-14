@@ -1,0 +1,10 @@
+// run318a-assistant-zone-digit-names
+import { assert, it } from "@effect/vitest"
+import { resolveZone } from "../src/timezone.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.ok(resolveZone("EST5EDT") !== undefined)
+    assert.ok(resolveZone("GMT0") !== undefined)
+  })
+})
