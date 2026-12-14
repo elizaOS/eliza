@@ -23,7 +23,7 @@ export const addHeader = (header: string, body: string) => {
 export const CONVERSATION_MESSAGES_HEADER_PREFIX = "# Conversation Messages ("
 
 export const conversationMessagesHeader = (visibleCount: number): string =>
-  `${CONVERSATION_MESSAGES_HEADER_PREFIX}${visibleCount} retained)`
+  `${CONVERSATION_MESSAGES_HEADER_PREFIX}${Number.isFinite(visibleCount) ? Math.max(0, Math.floor(visibleCount)) : 0} retained)`
 
 export const formatPosts = ({
   messages,

@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { conversationMessagesHeader } from "../src/utils.vibe"
+
+it("a conversation is headed with a retained count that can hold (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () => {
+    assert.strictEqual(conversationMessagesHeader(3), "# Conversation Messages (3 retained)")
+    assert.strictEqual(conversationMessagesHeader(Number.NaN), "# Conversation Messages (0 retained)")
+    assert.strictEqual(conversationMessagesHeader(-3), "# Conversation Messages (0 retained)")
+    assert.strictEqual(conversationMessagesHeader(2.5), "# Conversation Messages (2 retained)")
+})
