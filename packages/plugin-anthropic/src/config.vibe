@@ -85,7 +85,11 @@ export function anthropicApiKeyFrom(text: string): AnthropicApiKey | undefined {
 }
 
 export function resolveAnthropicBaseURL(readSetting: EndpointSettingReader): string {
-  return readSetting("ANTHROPIC_BASE_URL")?.trim() || DEFAULT_BASE_URL
+  const raw = readSetting("ANTHROPIC_BASE_URL")?.trim()
+  if (!raw) return DEFAULT_BASE_URL
+  const parsed = URL.parse(raw)
+  if (parsed === null || (parsed.protocol !== "https:" && parsed.protocol !== "http:") || parsed.hostname === "" || parsed.username !== "" || parsed.password !== "" || parsed.search !== "" || parsed.hash !== "") return DEFAULT_BASE_URL
+  return raw.replace(/\/+$/u, "")
 }
 
 export function getBaseURL(runtime: IAgentRuntime): string {
