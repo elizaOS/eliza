@@ -90,8 +90,8 @@ module node {
     let current: unknown = cause
     for (let depth = 0; depth < 6 && typeof current === "object" && current !== null; depth += 1) {
       const record = current as { code?: unknown; status?: unknown; statusCode?: unknown; cause?: unknown }
-      if (code === undefined && typeof record.code === "string" && record.code.length > 0) {
-        code = record.code
+      if (code === undefined && typeof record.code === "string" && record.code.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").trim() !== "") {
+        code = record.code.trim()
       }
       if (status === undefined) {
         const candidate = typeof record.statusCode === "number"
@@ -99,7 +99,7 @@ module node {
           : typeof record.status === "number"
             ? record.status
             : undefined
-        if (candidate !== undefined && Number.isFinite(candidate) && candidate > 0) {
+        if (candidate !== undefined && Number.isSafeInteger(candidate) && candidate >= 100 && candidate <= 599) {
           status = candidate
         }
       }
@@ -109,6 +109,7 @@ module node {
   }
 }
 import { extractErrorInfo, readResponseHeaders } from node
+export { extractErrorInfo }
 import { requestEmbedding } from "./request.egress.vibe"
 
 function normalizeBaseUrl(baseUrl: string): string {
