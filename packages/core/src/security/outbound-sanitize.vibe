@@ -221,14 +221,16 @@ effect function sanitizeOutboundTextWithLiterals(
 
   processed = degradePseudoLinks(processed)
 
-  for (const tagGroup of [REASONING_TAG_ALTERNATION, "tool_call", "function_call"]) {
-    processed = stripPairedTagBlocks(processed, tagGroup)
-    processed = stripUnclosedTagSuffix(processed, tagGroup)
-  }
+  if (processed.includes(">")) {
+    for (const tagGroup of [REASONING_TAG_ALTERNATION, "tool_call", "function_call"]) {
+      processed = stripPairedTagBlocks(processed, tagGroup)
+      processed = stripUnclosedTagSuffix(processed, tagGroup)
+    }
 
-  processed = stripSelfClosingTags(processed, MACHINE_SYNTAX_TAG_ALTERNATION)
-  processed = processed.replace(STRAY_MACHINE_CLOSE_TAG_RE, "")
-  processed = processed.replace(STRAY_FINAL_TAG_RE, "")
+    processed = stripSelfClosingTags(processed, MACHINE_SYNTAX_TAG_ALTERNATION)
+    processed = processed.replace(STRAY_MACHINE_CLOSE_TAG_RE, "")
+    processed = processed.replace(STRAY_FINAL_TAG_RE, "")
+  }
 
   processed = processed.replace(/\n{3,}/g, "\n\n")
 
