@@ -1,0 +1,9 @@
+// run324a-speech-retry-fraction
+import { assert, it } from "@effect/vitest"
+import { speechFailureOf } from "../src/speech-route.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepEqual(speechFailureOf({ code: "voice-http-429", data: { retryAfterSeconds: 0.1 } }), { tag: "RateLimited", retryAfterMs: 100 })
+  })
+})
