@@ -23,8 +23,13 @@ export interface LimitCheck {
 
 export const minute = 60_000
 
+export function rateLimitWindowKey(name: string, subject: string): string {
+  const escape = (part: string): string => part.replace(/\\/g, "\\\\").replace(/\|/g, "\\|")
+  return `${escape(name)}|${escape(subject)}`
+}
+
 function windowKey(check: LimitCheck): string {
-  return `${check.rule.name}|${check.subject}`
+  return rateLimitWindowKey(check.rule.name, check.subject)
 }
 
 effect function lockWindow(tx: Tx, key: string) {

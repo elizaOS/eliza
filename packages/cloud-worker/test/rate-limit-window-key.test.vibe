@@ -1,0 +1,9 @@
+// spec/cloud/shared/rateLimit.md, "Story: Refuse excess requests with a usable retry time"
+import { assert, it } from "@effect/vitest"
+import { rateLimitWindowKey } from "../src/shared/rate-limit.vibe"
+
+it("separate rate-limit windows never share one counter (spec/cloud/shared/rateLimit.md, 'Story: Refuse excess requests with a usable retry time')", () => {
+    assert.notStrictEqual(rateLimitWindowKey("a|b", "c"), rateLimitWindowKey("a", "b|c"))
+    assert.notStrictEqual(rateLimitWindowKey("a\\", "b|c"), rateLimitWindowKey("a", "b|c"))
+    assert.strictEqual(rateLimitWindowKey("send-per-ip", "203.0.113.7"), "send-per-ip|203.0.113.7")
+})
