@@ -1,0 +1,20 @@
+// spec/calendar/actions.md, "A lookup finds the events that hold the most asked words, preferring their titles"
+import { assert, it } from "@effect/vitest"
+import type { CalendarEvent } from "@elizaos/plugin-calendar-client"
+import { lookupMatches } from "../src/plugin/lookup.vibe"
+
+const row = (id: string, title: string): CalendarEvent => ({
+  id, externalId: id, agentId: "agent", provider: "google", side: "owner", calendarId: "work", title, description: "", location: "", status: "confirmed",
+  startAt: "2030-03-09T19:00:00.000Z", endAt: "2030-03-09T20:00:00.000Z", isAllDay: false, timezone: "UTC", htmlLink: null, conferenceLink: null,
+  organizer: { self: true }, attendees: [], metadata: { etag: id },
+  syncedAt: "2030-01-01T00:00:00.000Z", updatedAt: "2030-01-01T00:00:00.000Z", connectorAccountId: "account", grantId: "grant",
+})
+
+it("finds an event named with a letter that has no decomposition (spec/calendar/actions.md)", () => {
+  const events = [row("soren", "Lunch with Søren"), row("strasse", "Straße walk"), row("lukasz", "Call Łukasz"), row("cafe", "Café René")]
+  assert.deepStrictEqual(lookupMatches(events, "soren").map((event) => event.id), ["soren"])
+  assert.deepStrictEqual(lookupMatches(events, "strasse").map((event) => event.id), ["strasse"])
+  assert.deepStrictEqual(lookupMatches(events, "lukasz").map((event) => event.id), ["lukasz"])
+  assert.deepStrictEqual(lookupMatches(events, "Cafe Rene").map((event) => event.id), ["cafe"])
+  assert.deepStrictEqual(lookupMatches(events, "plumber"), [])
+})
