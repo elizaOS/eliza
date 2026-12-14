@@ -1,0 +1,11 @@
+// run324a-calendar-canonical-order
+import { assert, it } from "@effect/vitest"
+import { sameAvailabilityResult } from "../src/availability/projection.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const busy = [{ start: "2026-01-01T01:00:00.000Z", end: "2026-01-01T02:00:00.000Z", allDay: false, tentative: false }, { start: "2026-01-01T03:00:00.000Z", end: "2026-01-01T04:00:00.000Z", allDay: false, tentative: false }]
+    const base = { version: 1, kind: "calendar_availability", window: { start: "2026-01-01T00:00:00.000Z", end: "2026-01-02T00:00:00.000Z", timeZone: "UTC" }, calendarCount: 1, status: "busy", transparentIgnored: 0 }
+    assert.equal(sameAvailabilityResult({ ...base, busy } as never, { ...base, busy: [...busy].reverse() } as never), true)
+  })
+})

@@ -79,7 +79,8 @@ export function canonicalAvailability(result: CalendarAvailabilityResult): Calen
     version: 1, kind: "calendar_availability",
     window: { start: result.window.start, end: result.window.end, timeZone: result.window.timeZone },
     calendarCount: result.calendarCount, status: result.status,
-    busy: result.busy.map(({ start, end, allDay, tentative }) => ({ start, end, allDay, tentative })),
+    busy: result.busy.map(({ start, end, allDay, tentative }) => ({ start, end, allDay, tentative }))
+      .sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end) || Number(a.allDay) - Number(b.allDay) || Number(a.tentative) - Number(b.tentative)),
     transparentIgnored: result.transparentIgnored,
   }
 }
