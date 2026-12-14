@@ -1,0 +1,10 @@
+// run328a-todos-sharp-s
+import { assert, it } from "@effect/vitest"
+import { normalizeTodoText } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(normalizeTodoText("Straße"), normalizeTodoText("Strasse"))
+    assert.strictEqual(normalizeTodoText("Straße"), "strasse")
+  })
+})
