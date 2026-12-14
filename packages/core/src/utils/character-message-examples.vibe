@@ -170,17 +170,16 @@ export function normalizeCharacterMessageExamples(
 
   if (!Array.isArray(source)) return []
 
-  const groups = source.length > 0
-      && source.every(
-        (entry) =>
-          entry
-          && typeof entry === "object"
-          && "examples" in entry
-          && Array.isArray(entry.examples),
-      )
-    ? source
-    : source.every((entry) => Array.isArray(entry))
-    ? source
+  const isGroup = (entry: unknown): boolean =>
+    Array.isArray(entry)
+    || Boolean(
+      entry
+      && typeof entry === "object"
+      && "examples" in entry
+      && Array.isArray(entry.examples),
+    )
+  const groups = source.some(isGroup)
+    ? source.map((entry) => (isGroup(entry) ? entry : [entry]))
     : [source]
 
   return groups
