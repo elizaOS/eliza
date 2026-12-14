@@ -1,0 +1,11 @@
+// spec/calendar/aggregateMerge.md, "Story: See one occurrence with its precise source evidence"
+import { assert, it } from "@effect/vitest"
+import { referenceOrder } from "../src/feed/merge.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const left = referenceOrder({ provider: "google", side: "owner", grantId: "a\u0000b", calendarId: "c", eventId: "d" } as never)
+    const right = referenceOrder({ provider: "google", side: "owner", grantId: "a", calendarId: "b\u0000c", eventId: "d" } as never)
+    assert.notStrictEqual(left, right)
+  })
+})

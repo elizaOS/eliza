@@ -134,8 +134,8 @@ function exactSourceKey(candidate: Candidate): string {
   return JSON.stringify([reference.provider, reference.side, reference.grantId, reference.connectorAccountId, reference.calendarId, reference.eventId])
 }
 
-function referenceOrder(reference: MergedSourceReference): string {
-  return [reference.provider, reference.side, reference.grantId, reference.calendarId, reference.eventId].join("\u0000")
+export function referenceOrder(reference: MergedSourceReference): string {
+  return JSON.stringify([reference.provider, reference.side, reference.grantId, reference.calendarId, reference.eventId])
 }
 
 function pairings(events: readonly CalendarEvent[], links: readonly CalendarLinkRecord[]): ReadonlyMap<string, Pairing> {
