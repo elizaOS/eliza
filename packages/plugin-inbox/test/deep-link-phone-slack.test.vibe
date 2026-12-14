@@ -1,0 +1,12 @@
+// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+import { assert, it } from "@effect/vitest"
+import { buildDeepLink } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(buildDeepLink({ source: "whatsapp", room: { phoneNumber: "+1 (555) 123-4567" } }), "https://wa.me/15551234567")
+    assert.isNull(buildDeepLink({ source: "whatsapp", room: { phoneNumber: "+1 (555) 123-4567 x89" } }))
+    assert.isNull(buildDeepLink({ source: "whatsapp", room: { phoneNumber: "123" } }))
+    assert.isNull(buildDeepLink({ source: "slack", world: { teamId: "T1" }, room: { channelId: "C1" }, messageId: "pabc" }))
+  })
+})

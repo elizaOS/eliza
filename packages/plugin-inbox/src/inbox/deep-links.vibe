@@ -90,9 +90,9 @@ export function buildDeepLink(args: {
     if (jid?.includes("@") && !/^[0-9]+@s\.whatsapp\.net$/i.test(jid)) return null
     const jidPhone = jid?.includes("@") ? jid.slice(0, jid.indexOf("@")) : jid
     const raw = str(room.phoneNumber) ?? jidPhone
-    if (!raw) return null
+    if (!raw || !/^\+?[0-9][0-9\s().-]*$/.test(raw.trim())) return null
     const digits = raw.replace(/\D/g, "")
-    return digits.length > 0 ? `https://wa.me/${digits}` : null
+    return digits.length >= 7 && digits.length <= 15 ? `https://wa.me/${digits}` : null
   }
 
   if (source === "slack") {
@@ -101,6 +101,7 @@ export function buildDeepLink(args: {
     if (!teamId || !channelId) return null
     if (args.messageId) {
       const ts = dottedSlackTs(args.messageId)
+      if (!/^\d+\.\d+$/.test(ts)) return null
       return `https://app.slack.com/client/${encodeURIComponent(teamId)}/${encodeURIComponent(channelId)}/thread/${encodeURIComponent(channelId)}-${encodeURIComponent(ts)}`
     }
     return `slack://channel?team=${encodeURIComponent(teamId)}&id=${encodeURIComponent(channelId)}`
