@@ -1,0 +1,17 @@
+// spec/clock/world.md, "Story: Track times around the world"
+import { assert, it } from "@effect/vitest"
+import { cities, findCity, searchCities, visibleText } from "../src/cities.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it("a blank-rendering city query filters nothing out and finds no city", () => {
+  assert.strictEqual(searchCities("\u200b").length, cities.length)
+  assert.strictEqual(searchCities("\uFFFC").length, cities.length)
+  assert.strictEqual(searchCities("japan").length > 0, true)
+  assert.strictEqual(findCity("\u200b"), undefined)
+  assert.strictEqual(findCity("\u0301"), undefined)
+})
