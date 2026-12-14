@@ -1,0 +1,10 @@
+// spec/core/authorization.md, "Story: Read only the authorized records"
+import { assert, it } from "@effect/vitest"
+import { canonicalDedupeKey } from "../src/access-control/provenance-envelope.vibe"
+
+it("recalled memories are told apart however their provenance fields are split (spec/core/authorization.md, 'Story: Read only the authorized records')", () => {
+    const key = (source: string, accountId: string, roomId: string, platformMessageId: string) =>
+        canonicalDedupeKey({ source, accountId, roomId, platformMessageId } as never)
+    assert.notStrictEqual(key("a:b", "c", "d", "e"), key("a", "b", "c:d", "e"))
+    assert.strictEqual(key("discord", "acct", "room", "msg"), "discord:acct:room:msg")
+})

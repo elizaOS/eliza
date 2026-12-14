@@ -252,7 +252,9 @@ export function deriveCanonicalProvenance(
 
 export function canonicalDedupeKey(provenance: CanonicalProvenance): string {
   if (
-    provenance.accountId.includes(":")
+    provenance.source.includes(":")
+    || provenance.accountId.includes(":")
+    || provenance.roomId.includes(":")
     || provenance.platformMessageId.includes(":")
   ) {
     return `v2|${
