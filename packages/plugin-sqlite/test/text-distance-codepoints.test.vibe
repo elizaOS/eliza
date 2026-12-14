@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { textDistance } from "../src/adapter.vibe"
+
+it("cached-embedding distance counts a character outside the BMP as one character (spec/sqlite/index.md, \"Story: Reopen my agent's SQLite database in the owning runtime\")", () => {
+  assert.strictEqual(textDistance("🤖", "🚀"), 1)
+  assert.strictEqual(textDistance("a🤖b", "a🚀b"), 1)
+  assert.strictEqual(textDistance("🤖🤖", "🤖"), 1)
+  assert.strictEqual(textDistance("kitten", "sitting"), 3)
+  assert.strictEqual(textDistance("", "abc"), 3)
+  assert.strictEqual(textDistance("abc", ""), 3)
+  assert.strictEqual(textDistance("same", "same"), 0)
+})

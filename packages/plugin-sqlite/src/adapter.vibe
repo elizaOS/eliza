@@ -36,21 +36,23 @@ module node {
     return mag === 0 ? -1 : dot / mag
   }
 
-  function textDistance(a: string, b: string): number {
-    if (!a.length) return b.length
-    if (!b.length) return a.length
-    const row = Array.from({ length: b.length + 1 }, (_, idx) => idx)
-    for (let i = 1; i <= a.length; i += 1) {
+  export function textDistance(a: string, b: string): number {
+    const left = [...a]
+    const right = [...b]
+    if (!left.length) return right.length
+    if (!right.length) return left.length
+    const row = Array.from({ length: right.length + 1 }, (_, idx) => idx)
+    for (let i = 1; i <= left.length; i += 1) {
       let diag = row[0]
       row[0] = i
-      for (let j = 1; j <= b.length; j += 1) {
+      for (let j = 1; j <= right.length; j += 1) {
         const prevTop = row[j]
-        const subst = diag + (a.charCodeAt(i - 1) === b.charCodeAt(j - 1) ? 0 : 1)
+        const subst = diag + (left[i - 1] === right[j - 1] ? 0 : 1)
         row[j] = Math.min(prevTop + 1, row[j - 1] + 1, subst)
         diag = prevTop
       }
     }
-    return row[b.length]
+    return row[right.length]
   }
 
   function patchRecord(source: Record<string, unknown>, patches: readonly Core.PatchOp[]): Record<string, unknown> {
@@ -1227,5 +1229,5 @@ module node {
   }
 }
 
-import { SqliteDatabaseAdapter, SQLITE_CORE_SCHEMA_SQL } from node
-export { SqliteDatabaseAdapter, SQLITE_CORE_SCHEMA_SQL }
+import { SqliteDatabaseAdapter, SQLITE_CORE_SCHEMA_SQL, textDistance } from node
+export { SqliteDatabaseAdapter, SQLITE_CORE_SCHEMA_SQL, textDistance }
