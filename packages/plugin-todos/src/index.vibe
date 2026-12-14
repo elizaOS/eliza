@@ -95,6 +95,7 @@ export function makeMemoryTodoStore(seed: Readonly<Record<string, Todos>> = {}):
       return get(ownerId)
     },
     effect mutate(ownerId: string, event: Event) {
+      if (ownerId.trim() === "") throw new TodoMutationRejected({ ownerId, reason: "Todo owner must not be blank" })
       const current = get(ownerId)
       const next = apply(current, event) catch effect () => {
         throw new TodoMutationRejected({ ownerId, reason: `Todo mutation refused: ${event.type}` })
@@ -136,6 +137,7 @@ export function makeDatabaseTodoStore(adapter: TodoCacheAdapter, keyPrefix = "el
       return try load(ownerId)
     },
     effect mutate(ownerId: string, event: Event) {
+      if (ownerId.trim() === "") throw new TodoMutationRejected({ ownerId, reason: "Todo owner must not be blank" })
       const current = try load(ownerId)
       const next = apply(current, event) catch effect () => {
         throw new TodoMutationRejected({ ownerId, reason: `Todo mutation refused: ${event.type}` })
@@ -168,31 +170,37 @@ export effect function findTodo(ownerId: string, todoId: number) {
 }
 
 export effect function createTodoItem(ownerId: string, key: string, content: string, affirmed = false) {
+  if (ownerId.trim() === "") throw new TodoMutationRejected({ ownerId, reason: "Todo owner must not be blank" })
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "createTodo", key, content: content.trim(), affirmed })
 }
 
 export effect function setTodoItemStatus(ownerId: string, key: string, target: string, todoId: number, status: TodoStatus, at = Date.now()) {
+  if (ownerId.trim() === "") throw new TodoMutationRejected({ ownerId, reason: "Todo owner must not be blank" })
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "setTodoStatus", key, content: target, todoId, status, at })
 }
 
 export effect function renameTodoItem(ownerId: string, key: string, target: string, todoId: number, renamed: string) {
+  if (ownerId.trim() === "") throw new TodoMutationRejected({ ownerId, reason: "Todo owner must not be blank" })
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "renameTodo", key, content: target, todoId, renamed: renamed.trim() })
 }
 
 export effect function deleteTodoItem(ownerId: string, key: string, target: string, todoId: number) {
+  if (ownerId.trim() === "") throw new TodoMutationRejected({ ownerId, reason: "Todo owner must not be blank" })
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "deleteTodo", key, content: target, todoId })
 }
 
 export effect function previewClearTodos(ownerId: string, key: string) {
+  if (ownerId.trim() === "") throw new TodoMutationRejected({ ownerId, reason: "Todo owner must not be blank" })
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "previewClear", key })
 }
 
 export effect function confirmClearTodos(ownerId: string, key: string, affirmed: boolean) {
+  if (ownerId.trim() === "") throw new TodoMutationRejected({ ownerId, reason: "Todo owner must not be blank" })
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "confirmClear", key, affirmed })
 }
