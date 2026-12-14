@@ -1,0 +1,16 @@
+// run328a-trajectory-token-totals
+import { assert, it } from "@effect/vitest"
+import { TrajectoryLoggerService } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const service = new TrajectoryLoggerService()
+    const runId = service.startTrajectory("agent", { trajectoryId: "run-1" })
+    const stepId = service.startStep(runId)
+    service.logLlmCall({ runId, stepId, model: "m", provider: "p", promptTokens: Number.NaN, completionTokens: -5 } as never)
+    service.logLlmCall({ runId, stepId, model: "m", provider: "p", promptTokens: 10, completionTokens: 1.5 } as never)
+    const summary = service.listSummaries()[0]
+    assert.strictEqual(summary?.totalPromptTokens, 10)
+    assert.strictEqual(summary?.totalCompletionTokens, 0)
+  })
+})
