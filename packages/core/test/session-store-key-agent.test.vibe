@@ -1,0 +1,22 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { toAgentStoreSessionKey } from "../src/utils/session-key.vibe"
+
+it("a stored session key binds to the agent it is resolved for (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () => {
+    assert.strictEqual(
+        toAgentStoreSessionKey({ agentId: "alice", requestKey: "agent:bob:dm:peer1" }),
+        "agent:alice:dm:peer1",
+    )
+    assert.strictEqual(
+        toAgentStoreSessionKey({ agentId: "alice", requestKey: "agent:alice:dm:peer1" }),
+        "agent:alice:dm:peer1",
+    )
+    assert.strictEqual(
+        toAgentStoreSessionKey({ agentId: "alice", requestKey: "dm:peer1" }),
+        "agent:alice:dm:peer1",
+    )
+    assert.strictEqual(
+        toAgentStoreSessionKey({ agentId: "alice", requestKey: "main" }),
+        "agent:alice:main",
+    )
+})

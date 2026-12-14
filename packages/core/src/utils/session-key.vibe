@@ -291,6 +291,10 @@ export function toAgentStoreSessionKey(params: {
     })
   }
   if (lowered.startsWith("agent:")) {
+    const parsed = parseAgentSessionKey(lowered)
+    if (parsed && parsed.agentId !== normalizeAgentId(params.agentId)) {
+      return `agent:${normalizeAgentId(params.agentId)}:${parsed.rest}`
+    }
     return lowered
   }
   return `agent:${normalizeAgentId(params.agentId)}:${lowered}`
