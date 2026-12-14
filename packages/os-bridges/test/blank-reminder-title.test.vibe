@@ -28,8 +28,8 @@ it.live("no reminder is scheduled or saved under a blank-rendering title", () =>
 it.live("the receipt lookup binds the same titled operation that was operated", () => effect {
   const seen: unknown[] = []
   const plugin = {
-    operateReminder: async (operation: unknown) => { seen.push(operation); return { status: "applied" } },
-    reminderOperationReceipt: async (operation: unknown) => { seen.push(operation); return { status: "applied" } },
+    operateReminder: async (operation: unknown) => { seen.push(operation); return { status: "unknown" } },
+    reminderOperationReceipt: async (operation: unknown) => { seen.push(operation); return { status: "unknown" } },
   }
   const reminders = remindersClient({ plugin: plugin as never })
   const operation = { operation: { type: "reminder_create", fields: { title: "\u200b", body: "\u2800" } } }
