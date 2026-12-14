@@ -19,4 +19,8 @@ it.effect("no note is created by blank-rendering text", effect () => {
   assert.strictEqual(byChecklist.code, "NOTES_VALIDATION_FAILED")
   const made = try createIn(emptyNotesDocument, { content: "Shop\nmilk" }, "n4", at)
   assert.strictEqual(made.value.note.title, "Shop")
+  const led = try createIn(emptyNotesDocument, { content: "\u200b\nmilk" }, "n5", at)
+  assert.strictEqual(led.value.note.title, "milk")
+  const glued = try createIn(emptyNotesDocument, { content: "\u200bShop" }, "n6", at)
+  assert.strictEqual(glued.value.note.title, "Shop")
 })
