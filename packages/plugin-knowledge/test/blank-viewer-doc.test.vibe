@@ -15,9 +15,9 @@ it.effect('a blank-rendering viewer or document id is refused (spec/knowledge/in
   const routes = knowledgeRoutes(async () => service as never)
   const list = routes.find((route) => route.method === "GET" && route.path === "/api/knowledge/documents")
   const detail = routes.find((route) => route.method === "GET" && route.path === "/api/knowledge/documents/{docId}")
-  const blankViewer = try promise(() => list!.handler({ principalId: "\u200b", parameters: new Map(), query: new Map(), body: undefined }))
+  const blankViewer = try promise(() => list!.handler({ principalId: "\uFFFC", parameters: new Map(), query: new Map(), body: undefined }))
   const paddedViewer = try promise(() => list!.handler({ principalId: " owner-1 ", parameters: new Map(), query: new Map(), body: undefined }))
-  const blankDoc = try promise(() => detail!.handler({ principalId: "owner-1", parameters: new Map([["docId", "\u1160"]]), query: new Map(), body: undefined }))
+  const blankDoc = try promise(() => detail!.handler({ principalId: "owner-1", parameters: new Map([["docId", "\u{16FE4}"]]), query: new Map(), body: undefined }))
   try Effect.try(() => {
     assert.strictEqual(blankViewer.status, 401)
     assert.strictEqual(paddedViewer.status, 200)

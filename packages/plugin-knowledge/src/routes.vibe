@@ -64,7 +64,7 @@ const refused = (status: number, code: string, error: string): KnowledgeRouteRep
 })
 
 const BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
 
 // Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
 // control or format controls) name no viewer or document: trim() alone
