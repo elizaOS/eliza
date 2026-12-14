@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "project": "system/update_engine",
+  "revision": "4591637f51644f5429f9e2fe589ab22b92f61842",
+  "baselineLockSha256": "b7041cce4faf186f5c6e410694b52d8ee4ef2edab8edbef58119e943089d2ce3",
+  "patch": "recovery-postinstall-snapshots.patch",
+  "patchSha256": "4d66038bd4ffcbbea2facd7e8db632fc8970cd6582ab62cf4bba42c0f8accc17",
+  "purpose": "Map snapuserd target partitions for recovery postinstall after full OTA verification and before slot activation.",
+  "files": [
+    {
+      "path": "Android.bp",
+      "beforeSha256": "58a7115ce497d3cbfe7479d15f3ab056fcc93ed9d950aebdc9685f6f54fde308",
+      "afterSha256": "ad1a107b963c4bc14c5e7ff1a69dbd48e0f89d813014261722b276d3ee4f2150"
+    },
+    {
+      "path": "payload_consumer/postinstall_runner_action.cc",
+      "beforeSha256": "c632b62ad532e561e9b7c58111c12a3771ad45e849c022fcf0f8efdd43c873af",
+      "afterSha256": "4446c2868409fa0f73834a9fe63cfd7d6a3308be61d3271de70fcdd231712625"
+    },
+    {
+      "path": "payload_consumer/postinstall_runner_action_recovery_unittest.cc",
+      "beforeSha256": "6785e27dc0bc99e31b7420c3780566793cdd91acaf0720cfabdb4928c8636013",
+      "afterSha256": "58ed5dac71bfe3c2dbeb39bfc1607a0d1e32d111f4952f7704eed9f9b7da12da"
+    }
+  ]
+}

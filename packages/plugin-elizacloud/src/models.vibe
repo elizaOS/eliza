@@ -90,6 +90,7 @@ function imageUrlOf(part: { readonly type: string }): string | undefined {
     return /^(?:https?:\/\/\S+|data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+)$/.test(image) ? image : undefined
   }
   if (image instanceof Uint8Array) {
+    if (image.byteLength === 0) return undefined
     const mediaType = "mediaType" in part && typeof part.mediaType === "string" ? part.mediaType.toLowerCase() : ""
     return /^image\/[a-z0-9.+-]+$/.test(mediaType) ? `data:${mediaType};base64,${Base64.encode(image)}` : undefined
   }
