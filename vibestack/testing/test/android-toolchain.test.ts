@@ -12,6 +12,7 @@ import { readSpecs } from "../../parse.ts";
 import { exec } from "../../run.ts";
 import { packageManager, testInputs, testReceipt } from "../../util.ts";
 import { tests } from "../check.ts";
+import { javaMajorVersion } from "../../../packages/os/android/toolchain.ts";
 
 const root = path.resolve(import.meta.dirname, "../../..");
 const HEX = /^[0-9a-f]{64}$/;
@@ -206,6 +207,20 @@ it.skipIf(selected.kind === "missing")('Runs the Android journey (${cited})', ()
         else process.env[key] = value;
       }
       fs.rmSync(home, { force: true, recursive: true });
+    }
+  });
+});
+
+describe("javaMajorVersion", () => {
+  it("reads legacy 1.x releases as their real major version", () => {
+    const home = fs.mkdtempSync(path.join(tmpdir(), "vibestack-java-"));
+    try {
+      fs.writeFileSync(path.join(home, "release"), 'JAVA_VERSION="1.8.0_402"\n');
+      expect(javaMajorVersion(home)).toBe(8);
+      fs.writeFileSync(path.join(home, "release"), 'JAVA_VERSION="21.0.1"\n');
+      expect(javaMajorVersion(home)).toBe(21);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
     }
   });
 });
