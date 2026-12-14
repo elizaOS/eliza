@@ -1,0 +1,12 @@
+// run318a-blocker-www-match
+import { assert, it } from "@effect/vitest"
+import { createNativeFocusBackend } from "../src/focus.vibe"
+
+it.effect("regression", effect () => {
+  const website = { getStatus: async () => ({ active: true, blockedWebsites: ["www.example.com"] }) }
+  const backend = createNativeFocusBackend({} as never, website as never)
+  const active = try backend.read({ blockKind: "WebsiteBlock", targets: ["example.com"] } as never)
+  try Effect.try(() => {
+    assert.equal(active, true)
+  })
+})
