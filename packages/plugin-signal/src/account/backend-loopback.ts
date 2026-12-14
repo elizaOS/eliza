@@ -1481,9 +1481,12 @@ function loopbackMessageMethods(
       if (source === undefined || source.deletedForMe === true || source.deletedForEveryone === true) {
         throw new SignalWireError(404, "MESSAGE_NOT_FOUND", "Message not found.")
       }
+      if (source.attachments !== undefined && source.attachments.length > MAX_ATTACHMENTS_PER_MESSAGE) {
+        throw new SignalWireError(400, "INVALID_ARGUMENT", `At most ${MAX_ATTACHMENTS_PER_MESSAGE} attachments are allowed per message.`)
+      }
       const stagedIds: string[] = []
       if (source.attachments !== undefined && source.attachments.length > 0) {
-        for (const att of source.attachments.slice(0, MAX_ATTACHMENTS_PER_MESSAGE)) {
+        for (const att of source.attachments) {
           const downloaded = await media.getAttachment(att.id, signal)
           const staged = await media.uploadAttachment(
             downloaded.mime,
