@@ -5,7 +5,7 @@ import { proposeDeviceAction } from "../../gen/agent__plugins__profile.ts"
 import { declaredAt, namesOf, savedNotePreparationAllowed, screenCanShow, viewsAction, type DeclaredView, type ViewsActionInput } from "../../gen/agent__views.effect.vibe"
 import { turnElsewhere, turnNotes } from "../conversation/planning.vibe"
 import { hasDeferredToolProfile } from "../conversation/planner-profile.vibe"
-import { readTurnContext } from "@elizaos/agent"
+import { readPhoneStatus, readTurnContext } from "@elizaos/agent"
 import { completedActionRenderer, deviceTurnFor } from "../device-actions/proposal/turn.vibe"
 import { foldName } from "./declarations.vibe"
 import type { ViewHost } from "./host.vibe"
@@ -114,6 +114,25 @@ function given(text: string): string | undefined {
   return text.trim() === "" ? undefined : text.trim()
 }
 
+function openingWords(runtime: IAgentRuntime, message: Memory, clientId: string, viewId: string, label: string): string {
+  const opening = `Opening ${label}.`
+  if (viewId !== "updates") return opening
+  const turn = deviceTurnFor(runtime, message)
+  if (turn === undefined || turn.negotiation.tag !== "Negotiated" || turn.observation?.sensitive !== false ||
+    !turn.completedActionNavigation || completedActionRenderer(turn.message) !== clientId) return opening
+  const app = readPhoneStatus(turn.message.content.metadata)?.app
+  const update = app?.update
+  if (app === undefined || update === undefined) return opening
+  if (update.finding === "nothing-newer" && (update.build === undefined || update.build <= app.build)) {
+    return `The last check found no newer build. ${opening}`
+  }
+  if (update.finding === "check-failed") return `The last update check failed. ${opening}`
+  if (update.build === undefined || update.build <= app.build) return opening
+  if (update.finding === "installable") return `Build ${update.build} was available at the last check. ${opening}`
+  if (update.finding === "other-key") return `The last check found build ${update.build} with a different signing key. ${opening}`
+  return opening
+}
+
 effect function show(views: ViewHost.Shape, labels: ReadonlyMap<string, string>, runtime: IAgentRuntime, message: Memory, asked: ViewsActionInput, earlier: readonly ActionResult[]): Shown!! {
   const clientId = completedActionRenderer(message)
   if (clientId === undefined) return refused("No renderer is bound to this turn, so no view can be shown.")
@@ -152,7 +171,7 @@ effect function show(views: ViewHost.Shape, labels: ReadonlyMap<string, string>,
   return {
     filed: [],
     text: `The screen opens ${label} once this reply is shown. It is not open yet, and a screen that cannot show ${label} stays where it is.`,
-    ...(oneHop ? { turnComplete: true, userFacingText: `Opening ${label}.` } : {}),
+    ...(oneHop ? { turnComplete: true, userFacingText: openingWords(runtime, message, clientId, view.viewId, label) } : {}),
     values: {
       mode: "show", viewId: view.viewId, viewPath: view.path, viewType: "gui", label,
       ...(noteId === undefined ? {} : { subview: "saved-note-v1" }),

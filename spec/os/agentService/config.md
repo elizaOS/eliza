@@ -100,6 +100,8 @@ pure def routesAdmitted(d: AgentData): bool = Routes::validList(rendererRoutes(d
 
 ### The character, policy and launch settings are admitted exactly as the agent admits them
 
+The build and the service preserve both required privacy switches and the
+optional `localPiiRedaction` boolean in the agent's launch format.
 The service applies the agent's own checks, so a file it admits is never
 refused by the agent as a configuration error (exit 78). The backend's shape
 is checked here, as the agent would judge it with some named account signed

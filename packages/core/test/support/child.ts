@@ -161,6 +161,7 @@ async function filesUnder(directory: string): Promise<string[]> {
   const files: string[] = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const file = path.join(directory, entry.name);
+    if (entry.isSymbolicLink()) throw new Error(`Cannot freeze a symbolic link: ${file}`);
     if (entry.isDirectory()) files.push(...await filesUnder(file));
     else if (entry.isFile()) files.push(file);
   }
@@ -169,14 +170,15 @@ async function filesUnder(directory: string): Promise<string[]> {
 
 async function producerFiles(packageDir: string): Promise<string[]> {
   const workspace = path.resolve(packageDir, "../..");
+  const spec = path.join(workspace, "spec");
   const rootFiles = ["package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml", "tsconfig.base.json", "LICENSE"];
-  const packageFiles = ["package.json", ...(await readdir(packageDir)).filter((name) => /^tsconfig(?:\..+)?\.json$/.test(name)), ...["LICENSE", "NOTICE", "README.md"].filter((name) => existsSync(path.join(packageDir, name)))];
+  const packageFiles = ["package.json", "consumer-contracts.ts", ...(await readdir(packageDir)).filter((name) => /^tsconfig(?:\..+)?\.json$/.test(name)), ...["LICENSE", "NOTICE", "README.md"].filter((name) => existsSync(path.join(packageDir, name)))];
   return [
     ...rootFiles.map((file) => path.join(workspace, file)),
     ...packageFiles.map((file) => path.join(packageDir, file)),
     ...await filesUnder(path.join(packageDir, "src")),
     ...(await readdir(path.join(packageDir, "gen"))).filter((file) => file.endsWith(".ts") || file.endsWith(".vibe")).map((file) => path.join(packageDir, "gen", file)),
-    ...await filesUnder(path.join(workspace, "spec/core")),
+    ...(await filesUnder(spec)).filter(file => file.endsWith(".md") || file.startsWith(path.join(spec, "core") + path.sep)),
   ].sort();
 }
 

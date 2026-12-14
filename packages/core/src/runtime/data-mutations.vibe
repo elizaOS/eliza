@@ -188,6 +188,7 @@ effect function updateMemories(owner: MutationOwner, memories: MemoryPatch[]): v
 effect function updateMemoryEmbedding(owner: MutationOwner, update: MemoryEmbeddingUpdate): boolean!Foreign {
   if (update.expected.agentId !== owner.runtime.agentId) return false
   const written = try foreign(() => owner.runtime.adapter.updateMemoryEmbedding(update))
+  // spec/core/embeddingWrite.md, "Story: Finish embedding work against its exact source"
   if (written) invalidate(owner.host, "EmbeddingWrite", [update.expected.roomId])
   return written
 }

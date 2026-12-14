@@ -50,6 +50,7 @@ interface AccountsInstance {
 }
 
 const instances = new Map<string, AccountsInstance>()
+const requestClock = Effect.runSync(Clock.Clock)
 
 const deferred = <A>(): Deferred<A> => Promise.withResolvers<A>()
 
@@ -73,7 +74,7 @@ async function createInstance(): Promise<AccountsInstance> {
     currentTimeNanos: Effect.sync(() => BigInt(holder.current?.nowSec ?? 0) * 1_000_000_000n),
     monotonicTimeNanosUnsafe: () => BigInt(holder.current?.nowSec ?? 0) * 1_000_000_000n,
     monotonicTimeNanos: Effect.sync(() => BigInt(holder.current?.nowSec ?? 0) * 1_000_000_000n),
-    sleep: () => Effect.void,
+    sleep: (duration) => requestClock.sleep(duration),
   }
 
   const http = Layer.succeed(HttpClient.HttpClient, HttpClient.make((request, url) => Effect.promise(async () => {

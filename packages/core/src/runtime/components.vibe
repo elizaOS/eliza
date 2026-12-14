@@ -225,6 +225,7 @@ module edge {
   import type { IAgentRuntime } from "../types/runtime.vibe"
 
   /** @throws {unknown} */
+  // spec/core/registries.md, "Story: Register actions providers and evaluators"
   export function registerComponents(runtime: AgentRuntime, plugin: Plugin): void {
     if (plugin.actions) for (const action of plugin.actions) runtime.registerAction(action)
     if (plugin.providers) for (const provider of plugin.providers) {
@@ -310,6 +311,7 @@ effect function registerPluginContributions<T extends Plugin>(plugin: T): void!C
   }
 }
 
+// spec/core/pluginServices.md, "Story: Retry and reload plugins without losing epoch ownership"
 export effect function registerPlugin<T extends Plugin>(plugin: T): void!ComponentsFailure!RuntimeKernel {
   return try lifecycle.tracked(registerPluginContributions(plugin))
 }
@@ -409,6 +411,7 @@ export effect function registerEvent(event: string, handler: (params: EventPaylo
   else runtime.events[event] = [typedHandler]
 }
 
+// spec/core/registries.md, "Story: Remove only registrations owned by a plugin epoch"
 export effect function unregisterEvent(event: string, handler: (params: EventPayload) => Promise<void>): void!!RuntimeKernel {
   const { runtime } = try Host
   const handlers = runtime.events[event]
