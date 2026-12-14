@@ -342,7 +342,7 @@ export function highestMajor(range: string): number | undefined {
     return major === undefined ? Infinity : Number(major);
   });
   const highest = Math.max(...majors);
-  return Number.isFinite(highest) ? highest : undefined;
+  return Number.isFinite(highest) && highest >= 0 ? highest : undefined;
 }
 
 type Manifest = Partial<Record<"dependencies" | "devDependencies" | "optionalDependencies" | "peerDependencies" | "resolutions" | "scripts", Record<string, string>>> & {
