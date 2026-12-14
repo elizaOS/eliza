@@ -1,15 +1,21 @@
 // spec/core/messaging.md, "Story: Dispatch through a selected connector account"
 import { assert, it } from "@effect/vitest"
+import { parseInteractionBlocks } from "../src/messaging/interaction-parse.vibe"
 import { serializeInteractionBlock } from "../src/messaging/interaction-serialize.vibe"
 
 it("a choice value stays on its own serialized line (spec/core/messaging.md)", () => {
-  const block = {
-    kind: "choice",
+  const serialized = serializeInteractionBlock({
+    kind: "choice" as const,
     scope: "room",
     id: "pick",
-    options: [{ value: "a\nb=evil", label: "Pick" }],
-  } as never
-  const serialized = serializeInteractionBlock(block)
-  assert.notInclude(serialized, "\nb=evil=")
-  assert.include(serialized, "a b=evil=Pick")
+    options: [{ value: "a\nb", label: "Pick\nx=Run" }],
+  })
+  assert.deepEqual(parseInteractionBlocks(serialized).blocks, [
+    {
+      kind: "choice",
+      id: "pick",
+      scope: "room",
+      options: [{ value: "a b", label: "Pick x=Run" }],
+    },
+  ])
 })

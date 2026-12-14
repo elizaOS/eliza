@@ -20,20 +20,24 @@ function serializeForm(block: FormInteraction): string {
   return `[FORM]\n${JSON.stringify(body)}\n[/FORM]`
 }
 
+const oneLine = (value: string): string => value.replace(/[\r\n]+/g, " ")
+
 function serializeChoice(block: ChoiceInteraction): string {
-  const oneLine = (value: string): string => value.replace(/[\r\n]+/g, " ")
-  const lines = block.options.map((o) => `${oneLine(o.value)}=${o.label}`).join("\n")
+  const lines = block.options
+    .map((o) => `${oneLine(o.value)}=${oneLine(o.label)}`)
+    .join("\n")
   const flags = block.allowCustom ? " allow_custom" : ""
-  return `[CHOICE:${block.scope} id=${oneLine(block.id)}${flags}]\n${lines}\n[/CHOICE]`
+  return `[CHOICE:${oneLine(block.scope)} id=${oneLine(block.id)}${flags}]\n${lines}\n[/CHOICE]`
 }
 
 function serializeFollowups(block: FollowupsInteraction): string {
   const lines = block.options
     .map(
-      (o) => `${o.kind === "reply" ? o.payload : `${o.kind}:${o.payload}`}=${o.label}`,
+      (o) =>
+        `${o.kind === "reply" ? oneLine(o.payload) : `${o.kind}:${oneLine(o.payload)}`}=${oneLine(o.label)}`,
     )
     .join("\n")
-  return `[FOLLOWUPS id=${block.id}]\n${lines}\n[/FOLLOWUPS]`
+  return `[FOLLOWUPS id=${oneLine(block.id)}]\n${lines}\n[/FOLLOWUPS]`
 }
 
 function serializeTask(block: TaskInteraction): string {
