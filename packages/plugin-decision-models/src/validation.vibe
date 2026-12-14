@@ -8,13 +8,7 @@ import type {
   DecisionResult,
 } from "@elizaos/core"
 
-export type DecisionJsonValue =
-  | string
-  | number
-  | boolean
-  | null
-  | DecisionJsonValue[]
-  | { [key: string]: DecisionJsonValue }
+export type DecisionJsonValue = DecisionParams["state"]
 
 export const MAX_DECISION_QUESTIONS = 64
 export const MIN_CHOICE_OPTIONS = 2
@@ -150,7 +144,7 @@ export effect function validateDecisionParams(params: DecisionParams, provider: 
         retryable: false,
       })
     }
-    if (!hasNonEmptyInstructions(question.instructions)) {
+    if (!isPlainRecord(question) || !hasNonEmptyInstructions(question.instructions)) {
       throw new DecisionModelFailed({
         provider,
         stage: "validation",
@@ -253,6 +247,15 @@ export effect function encodeDecisionImages(
     let base64: string
     let decodedBytes: number
     if (img.data instanceof Uint8Array) {
+      if (img.data.byteLength > maxTotalBytes - totalBytes) {
+        throw new DecisionModelFailed({
+          provider,
+          stage: "validation",
+          status: 400,
+          detail: `Decoded image payload exceeds limit (${maxTotalBytes} bytes).`,
+          retryable: false,
+        })
+      }
       if (img.data.byteLength === 0) {
         throw new DecisionModelFailed({
           provider,
@@ -329,9 +332,9 @@ effect function readProbabilitiesMap(value: unknown, provider: string, questionI
       retryable: false,
     })
   }
-  const out: Record<string, number> = {}
+  const out: Record<string, number> = Object.create(null)
   for (const [k, v] of Object.entries(value)) {
-    out[k] = try readProbability(v, provider, `${questionId}.probabilities.${k}`)
+    out[k] = try readProbability(v, provider, `${questionId}.probabilities`)
   }
   return out
 }
@@ -375,7 +378,7 @@ export effect function parseSystemOneResult(
       ? Math.max(0, Math.trunc(rawUsage.completion_tokens))
       : 0
 
-  const answers: Record<string, DecisionAnswer> = {}
+  const answers: Record<string, DecisionAnswer> = Object.create(null)
   for (const [id, question] of Object.entries(requestedQuestions)) {
     const entry = rawAnswers[id]
     if (!isPlainRecord(entry)) {
@@ -393,7 +396,7 @@ export effect function parseSystemOneResult(
           provider,
           stage: "response",
           status: 502,
-          detail: `Answer "${id}" type mismatch: expected "noul", got "${String(entry.type)}".`,
+          detail: `Answer "${id}" type mismatch: expected "noul".`,
           retryable: false,
         })
       }
@@ -407,7 +410,7 @@ export effect function parseSystemOneResult(
           provider,
           stage: "response",
           status: 502,
-          detail: `Answer "${id}" type mismatch: expected "choice", got "${String(entry.type)}".`,
+          detail: `Answer "${id}" type mismatch: expected "choice".`,
           retryable: false,
         })
       }
@@ -416,7 +419,7 @@ export effect function parseSystemOneResult(
           provider,
           stage: "response",
           status: 502,
-          detail: `Choice answer "${id}" selected unknown option "${String(entry.choice)}".`,
+          detail: `Choice answer "${id}" selected an unknown option.`,
           retryable: false,
         })
       }
@@ -432,20 +435,20 @@ export effect function parseSystemOneResult(
           provider,
           stage: "response",
           status: 502,
-          detail: `Answer "${id}" type mismatch: expected "score", got "${String(entry.type)}".`,
+          detail: `Answer "${id}" type mismatch: expected "score".`,
           retryable: false,
         })
       }
-      if (typeof entry.score !== "number" || !Number.isFinite(entry.score) || entry.score < 0) {
+      if (typeof entry.score !== "number" || !Number.isFinite(entry.score) || entry.score < 0 || entry.score > question.criteria.length - 1) {
         throw new DecisionModelFailed({
           provider,
           stage: "response",
           status: 502,
-          detail: `Score answer "${id}" missing non-negative numeric score.`,
+          detail: `Score answer "${id}" is outside its rating scale.`,
           retryable: false,
         })
       }
-      const legend: Record<string, DecisionJsonValue> = {}
+      const legend: Record<string, DecisionJsonValue> = Object.create(null)
       if (isPlainRecord(entry.legend)) {
         for (const [k, v] of Object.entries(entry.legend)) {
           legend[k] = v as DecisionJsonValue

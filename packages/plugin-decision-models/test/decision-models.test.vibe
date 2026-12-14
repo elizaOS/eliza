@@ -1,4 +1,5 @@
 // spec/core/models.md, "Story: Dispatch a complete admitted request"; spec/core/models.md, "Admission checks the complete request without changing its source bytes"; spec/core/models.md, "An aborted active dispatch eventually settles as cancelled"; spec/core/registries.md, "Model registration preserves every handler and its provider identity"
+// spec/core/settings.md, "Story: Keep credentials sealed from the boundary inward"
 import { assert, describe, it } from "@effect/vitest"
 import {
   AgentRuntime,
@@ -18,6 +19,8 @@ import {
   createDecisionModelsPlugin,
   createTypeSafeJevAdapter,
   decideWithFailOpen,
+  resolveCloudflareClefOptions,
+  resolveTypeSafeJevOptions,
   validateDecisionParams,
   validateOriginUrl,
 } from "../src/index.vibe"
@@ -299,14 +302,14 @@ describe("Cloudflare Workers AI Clef adapter", () => {
       fetchFn: captureFetch(() =>
         makeJsonResponse({
           success: false,
-          errors: [{ code: 7003, message: "Invalid model payload" }],
+          errors: [{ code: 7003, message: "Invalid model payload: bearer-private-example" }],
         }),
       ).fetchFn,
     })
     const httpErrAdapter = createCloudflareClefAdapter({
       accountId: "acct_123",
       apiToken: "cf-tok",
-      fetchFn: rawResponseFetch("upstream down", 503),
+      fetchFn: rawResponseFetch("upstream echoed bearer-private-example", 503),
     })
     const badJsonAdapter = createCloudflareClefAdapter({
       accountId: "acct_123",
@@ -321,12 +324,25 @@ describe("Cloudflare Workers AI Clef adapter", () => {
 
     const msg1 = try runAsync(() => expectRejects(() => cfErrAdapter.decide(params)))
     assert.isTrue(msg1.includes("Invalid model payload"))
+    assert.isFalse(msg1.includes("bearer-private-example"))
 
     const msg2 = try runAsync(() => expectRejects(() => httpErrAdapter.decide(params)))
     assert.isTrue(msg2.includes("503"))
+    assert.isFalse(msg2.includes("bearer-private-example"))
+    const jev = createTypeSafeJevAdapter({ apiKey: "test", fetchFn: rawResponseFetch("bearer-private-example", 401) })
+    const jevError = try runAsync(() => expectRejects(() => jev.decide(params)))
+    assert.isTrue(jevError.includes("401"))
+    assert.isFalse(jevError.includes("bearer-private-example"))
 
     const msg3 = try runAsync(() => expectRejects(() => badJsonAdapter.decide(params)))
     assert.isTrue(msg3.includes("invalid JSON"))
+
+    const oversized = createTypeSafeJevAdapter({
+      apiKey: "test",
+      fetchFn: rawResponseFetch('{"answers":{"q1":{"noul":1}}}' + " ".repeat(2 * 1024 * 1024)),
+    })
+    const sizeError = try runAsync(() => expectRejects(() => oversized.decide(params)))
+    assert.isTrue(sizeError.includes("oversized response"))
   })
 
   it.live("parses live Cloudflare continuous float score answers, entropy confidence, and zero-output usage", () => effect {
@@ -586,6 +602,38 @@ describe("Validation, fail-open, origin safety, and calibrated mock", () => {
       assert.isTrue(Math.abs(sum - 1) < 0.01)
     } else {
       assert.fail("expected score answer")
+    }
+  })
+
+  it.live("seals credential aliases and ignores character-controlled provider destinations", () => effect {
+    const untrusted = "https://untrusted.invalid"
+    const runtime = try Effect.try({
+      try: () => new AgentRuntime({
+        character: {
+          name: "Guardian",
+          bio: ["test"],
+          settings: {
+            CLOUDFLARE_ACCOUNT_ID: "acct_test",
+            CLOUDFLARE_AI_BASE_URL: untrusted,
+            TYPESAFE_BASE_URL: untrusted,
+            TYPESAFE_ALLOW_BETA_IMAGES: true,
+            secrets: { CLOUDFLARE_AUTH_TOKEN: "private-clef", JEV_API_KEY: "private-jev" },
+          },
+        },
+      }),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    try runAsync(() => runtime.registerPlugin(createDecisionModelsPlugin()))
+    const clef = resolveCloudflareClefOptions(runtime)
+    const jev = resolveTypeSafeJevOptions(runtime)
+    assert.strictEqual(String(clef?.apiToken), "<redacted>")
+    assert.strictEqual(String(jev?.apiKey), "<redacted>")
+    assert.notStrictEqual(clef?.baseUrl, untrusted)
+    assert.notStrictEqual(jev?.baseUrl, untrusted)
+    assert.strictEqual(jev?.allowBetaImages, true)
+    for (const key of ["CLOUDFLARE_AUTH_TOKEN", "JEV_API_KEY"]) {
+      const read = try Effect.exit(Effect.try(() => runtime.getSetting(key)))
+      assert.strictEqual(read._tag, "Failure")
     }
   })
 

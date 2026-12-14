@@ -17,6 +17,7 @@ import {
   type CloudflareClefAdapterOptions,
   type CloudflareClefModelSelector,
 } from "./cloudflare.vibe"
+import { cloudflareToken, typeSafeKey } from "./http.egress.vibe"
 import {
   DEFAULT_MOCK_DECISION_MODEL,
   MOCK_DECISION_PROVIDER,
@@ -109,17 +110,10 @@ export async function decideWithFailOpen(
   try {
     const result = await runtime.useModel(ModelType.DECISION, params, provider)
     return { ok: true, result }
-  } catch (cause) {
-    const detail = typeof cause === "object"
-        && cause !== null
-        && "detail" in cause
-        && typeof (cause as { detail: unknown }).detail === "string"
-      ? (cause as { detail: string }).detail
-      : cause instanceof Error
-        ? cause.message
-        : String(cause)
-    logger.warn({ src: "plugin-decision-models", provider: provider ?? "default", detail }, "Decision model call failed; falling back fail-open.")
-    return { ok: false, error: detail }
+  } catch {
+    const error = params.signal?.aborted ? "Decision cancelled." : "Decision model unavailable."
+    logger.warn({ src: "plugin-decision-models" }, error)
+    return { ok: false, error }
   }
 }
 
@@ -130,6 +124,7 @@ export function createDecisionModelsPlugin(options: DecisionModelsPluginOptions 
 
   return {
     name: "decision-models",
+    settings: [cloudflareToken, typeSafeKey],
     description: "Provider-agnostic System One decision model adapters (Cloudflare Clef 2/Flash/Omni, TypeSafe AI Jev, calibrated offline mock).",
     init: async (_config, runtime) => {
       const cfConfig = options.cloudflare ?? resolveCloudflareClefOptions(runtime)

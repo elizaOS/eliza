@@ -107,7 +107,7 @@ function scoreChoice(stateTokens: ReadonlySet<string>, question: DecisionChoiceQ
     return overlapScore(stateTokens, keyTokens) * 2.2 + overlapScore(stateTokens, descTokens) * 1.6
   })
   const probs = softmax(logits, temperature)
-  const probabilities: Record<string, number> = {}
+  const probabilities: Record<string, number> = Object.create(null)
   let bestKey = entries[0][0]
   let bestProb = -1
   for (let i = 0; i < entries.length; i++) {
@@ -129,7 +129,7 @@ function scoreChoice(stateTokens: ReadonlySet<string>, question: DecisionChoiceQ
 function scoreRubric(stateTokens: ReadonlySet<string>, question: DecisionScoreQuestion, temperature: number): DecisionAnswer {
   const logits = question.criteria.map((desc) => overlapScore(stateTokens, tokenize(desc)) * 2.0)
   const probs = softmax(logits, temperature)
-  const probabilities: Record<string, number> = {}
+  const probabilities: Record<string, number> = Object.create(null)
   const legend: Record<string, DecisionJsonValue> = {}
   let expected = 0
   for (let i = 0; i < question.criteria.length; i++) {
@@ -164,7 +164,7 @@ export function createCalibratedMockDecisionModel(options: CalibratedMockOptions
     try validateDecisionParams(params, provider)
     const encodedImages = try encodeDecisionImages(params.images, provider, MAX_CLEF2_IMAGES, MAX_CLEF2_IMAGE_BYTES)
     const stateTokens = new Set(tokenize(params.state))
-    const answers: Record<string, DecisionAnswer> = {}
+    const answers: Record<string, DecisionAnswer> = Object.create(null)
     for (const [id, question] of Object.entries(params.questions)) {
       const custom = options.resolver?.(id, question, params)
       if (custom !== undefined) {

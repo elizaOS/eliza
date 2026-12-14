@@ -807,13 +807,6 @@ export function cloneModelRequestGraph<T>(value: T): T {
   const seen = new WeakMap<object, unknown>()
   const clone = (candidate: unknown): unknown => {
     if (candidate === null || typeof candidate !== "object") return candidate
-    if (
-      ArrayBuffer.isView(candidate)
-      || candidate instanceof ArrayBuffer
-      || BufferUtils.isBuffer(candidate)
-    ) {
-      return candidate
-    }
     const existing = seen.get(candidate)
     if (existing !== undefined) return existing
     if (Array.isArray(candidate)) {

@@ -56,8 +56,9 @@ describe("ModelType.DECISION modality and security boundaries", () => {
 
   it.live("SecretSwap redacts secrets in DecisionParams.state while preserving binary and base64 images", () => effect {
     const secretToken = "sk-live-clef2-test-secret-9876543210abcdef"
+    const secretDigits = "1234567890123456"
     const session = new SecretSwapSession({
-      knownSecrets: { TEST_TOKEN: secretToken },
+      knownSecrets: { TEST_TOKEN: secretToken, KEY: secretDigits },
     })
     const params: DecisionParams = {
       state: {
@@ -72,6 +73,7 @@ describe("ModelType.DECISION modality and security boundaries", () => {
       images: [
         { mediaType: "image/png", data: PNG_BYTES, refId: "img_bin" },
         { mediaType: "image/png", data: ONE_PIXEL_PNG_BASE64, refId: "img_b64" },
+        { mediaType: "image/png", data: secretDigits },
       ],
     }
 
@@ -82,6 +84,7 @@ describe("ModelType.DECISION modality and security boundaries", () => {
 
     const stateJson = JSON.stringify(swapped.state)
     assert.isFalse(stateJson.includes(secretToken))
+    assert.isFalse(JSON.stringify(swapped.images).includes(secretDigits))
     assert.isTrue(stateJson.includes("__ELIZA_SECRET_"))
     assert.isTrue(swapped.images?.[0]?.data instanceof Uint8Array)
     assert.deepStrictEqual(Array.from(swapped.images?.[0]?.data as Uint8Array), Array.from(PNG_BYTES))

@@ -22,7 +22,7 @@ import { ModelRefusal } from "../models/chat.vibe"
 import { asksWhatIs, claimsWork } from "./claims.vibe"
 import type { Ungrounded } from "./clock.vibe"
 import { executeGetLiveContext, findDeviceOpType, GET_LIVE_CONTEXT_NAME, hasDeferredToolProfile, pathEMetaTools, plannerProfileOf, RUN_ACTION_NAME, TOOL_SEARCH_NAME, validateActionArguments, validateDeviceOperation } from "./planner-profile.vibe"
-import { executeToolSearchWithDecision, selectPlannerModel, shouldSuppressPhoneReadNudge, type PreTurnDecisionResult } from "./decision-router.vibe"
+import { executeToolSearchWithDecision, selectPlannerModel, type PreTurnDecisionResult } from "./decision-router.vibe"
 import { actionNameKey, asksSomething, composeReply, cueOf, declaredOf, draftOf, holdsHostText, hostObjects, shownUpTo, streamable, withCue, withoutOfferedCalls, withoutWrittenCalls, writtenCallFree, writtenCallOf } from "./reply-text.vibe"
 import type { RecordedExchange, RecordedToolResult } from "./tool-record.vibe"
 
@@ -1101,9 +1101,7 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
   const cueByCall = new WeakMap<ToolCall, string>()
   const runTools = plannedToolRunner(input, actions, named, steps, conversation, cueByCall)
   let canAcknowledge = input.onPlanningAcknowledgment !== undefined && !asksForQuietActions(message.content.text ?? "")
-  const owedReads = actions.flatMap((action) => shouldSuppressPhoneReadNudge(input.decision, action.name)
-    ? []
-    : (turnReadsFirst.get(action)?.(runtime, message) ?? []).map((read) => ({ ...read, action: action.name })))
+  const owedReads = actions.flatMap((action) => (turnReadsFirst.get(action)?.(runtime, message) ?? []).map((read) => ({ ...read, action: action.name })))
   const called: ToolCall[] = []
   let heldAsked = false
   const held = (words: string, toolsLeft: boolean) => {

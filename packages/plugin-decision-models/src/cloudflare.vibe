@@ -1,12 +1,11 @@
 // spec/core/models.md, "Admission checks the complete request without changing its source bytes"; spec/core/models.md, "An aborted active dispatch eventually settles as cancelled"
 import {
-  processEnv,
   type DecisionModel,
   type DecisionParams,
   type DecisionResult,
   type IAgentRuntime,
 } from "@elizaos/core"
-import { isAbortOrTimeout, postDecisionJson, type DecisionFetch } from "./http.vibe"
+import { decisionCredential, cloudflareToken, readRuntimeOrEnvString, requestDecision, type DecisionFetch } from "./http.egress.vibe"
 import {
   DEFAULT_DECISION_TIMEOUT_MS,
   DecisionModelFailed,
@@ -50,21 +49,14 @@ effect function normalizeClefModelSelector(raw: string | undefined) {
   })
 }
 
-function readRuntimeOrEnvString(runtime: IAgentRuntime | undefined, key: string): string {
-  const setting = runtime?.getSetting(key)
-  if (typeof setting === "string" && setting.trim().length > 0) return setting.trim()
-  const envVal = processEnv()[key]
-  return typeof envVal === "string" ? envVal.trim() : ""
-}
-
 export function resolveCloudflareClefOptions(runtime?: IAgentRuntime): CloudflareClefAdapterOptions | undefined {
   const accountId = readRuntimeOrEnvString(runtime, "CLOUDFLARE_ACCOUNT_ID")
-  const apiToken = readRuntimeOrEnvString(runtime, "CLOUDFLARE_API_TOKEN") || readRuntimeOrEnvString(runtime, "CLOUDFLARE_AUTH_TOKEN")
-  if (accountId === "" || apiToken === "") return undefined
+  const apiToken = decisionCredential(runtime, cloudflareToken)
+  if (accountId === "" || apiToken === undefined) return undefined
   const model = readRuntimeOrEnvString(runtime, "CLOUDFLARE_CLEF_MODEL") || DEFAULT_CLOUDFLARE_CLEF_MODEL
-  const baseUrl = readRuntimeOrEnvString(runtime, "CLOUDFLARE_AI_BASE_URL")
-    || readRuntimeOrEnvString(runtime, "CLOUDFLARE_AI_GATEWAY_URL")
-    || readRuntimeOrEnvString(runtime, "CLOUDFLARE_API_BASE_URL")
+  const baseUrl = readRuntimeOrEnvString(undefined, "CLOUDFLARE_AI_BASE_URL")
+    || readRuntimeOrEnvString(undefined, "CLOUDFLARE_AI_GATEWAY_URL")
+    || readRuntimeOrEnvString(undefined, "CLOUDFLARE_API_BASE_URL")
     || DEFAULT_CLOUDFLARE_AI_BASE_URL
   return { accountId, apiToken, model, baseUrl }
 }
@@ -74,15 +66,11 @@ effect function unwrapCloudflareEnvelope(parsed: unknown) {
   const obj = parsed as Record<string, unknown>
   if ("success" in obj) {
     if (obj.success !== true) {
-      const errors = Array.isArray(obj.errors) ? obj.errors : []
-      const first = errors.length > 0 && typeof errors[0] === "object" && errors[0] !== null
-        ? String((errors[0] as Record<string, unknown>).message ?? "Cloudflare Workers AI returned success=false")
-        : "Cloudflare Workers AI returned success=false"
       throw new DecisionModelFailed({
         provider: CLOUDFLARE_DECISION_PROVIDER,
         stage: "provider_error",
         status: 502,
-        detail: first,
+        detail: "Invalid model payload or provider error (Cloudflare Workers AI returned success=false).",
         retryable: false,
       })
     }
@@ -95,8 +83,7 @@ effect function unwrapCloudflareEnvelope(parsed: unknown) {
 
 export function createCloudflareClefAdapter(options: CloudflareClefAdapterOptions): DecisionModel {
   const accountId = options.accountId.trim()
-  const tokenStr = typeof options.apiToken === "string" ? options.apiToken.trim() : Redacted.value(options.apiToken).trim()
-  const redactedToken = Redacted.make(tokenStr)
+  const redactedToken = typeof options.apiToken === "string" ? Redacted.make(options.apiToken.trim()) : options.apiToken
   const rawBaseUrl = options.baseUrl ?? DEFAULT_CLOUDFLARE_AI_BASE_URL
   const rawDefaultModel = options.model ?? DEFAULT_CLOUDFLARE_CLEF_MODEL
   const defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_DECISION_TIMEOUT_MS
@@ -114,7 +101,7 @@ export function createCloudflareClefAdapter(options: CloudflareClefAdapterOption
         retryable: false,
       })
     }
-    if (tokenStr === "") {
+    if (typeof options.apiToken === "string" && options.apiToken.trim() === "") {
       throw new DecisionModelFailed({
         provider: CLOUDFLARE_DECISION_PROVIDER,
         stage: "config",
@@ -144,52 +131,11 @@ export function createCloudflareClefAdapter(options: CloudflareClefAdapterOption
     }
 
     const endpoint = `${baseUrl}/accounts/${encodeURIComponent(accountId)}/ai/run/@cf/cloudflare/${selector}`
-    const timeoutMs = params.timeoutMs ?? defaultTimeoutMs
-    const startedAt = Date.now()
-
-    const response = try Effect.tryPromise({
-      try: () => postDecisionJson(endpoint, redactedToken, {}, JSON.stringify(payload), timeoutMs, params.signal, options.fetchFn),
-      catch: (cause) => new DecisionModelFailed({
-        provider: CLOUDFLARE_DECISION_PROVIDER,
-        stage: isAbortOrTimeout(cause) ? "timeout" : "network",
-        status: 0,
-        detail: isAbortOrTimeout(cause) ? `Cloudflare Clef request aborted or timed out after ${timeoutMs}ms.` : "Cloudflare Clef network request failed.",
-        retryable: true,
-      }),
+    const { parsed, latencyMs } = try requestDecision({
+      provider: CLOUDFLARE_DECISION_PROVIDER,
+      endpoint, token: redactedToken, payload,
+      timeoutMs: params.timeoutMs ?? defaultTimeoutMs, signal: params.signal, fetchFn: options.fetchFn,
     })
-
-    const latencyMs = Math.max(0, Date.now() - startedAt)
-    if (!response.ok) {
-      const errorBody = (try Effect.tryPromise({
-        try: () => response.text(),
-        catch: () => new DecisionModelFailed({
-          provider: CLOUDFLARE_DECISION_PROVIDER,
-          stage: "http",
-          status: response.status,
-          detail: `Cloudflare Clef HTTP ${response.status}`,
-          retryable: response.status === 429 || response.status >= 500,
-        }),
-      })).slice(0, 300)
-      throw new DecisionModelFailed({
-        provider: CLOUDFLARE_DECISION_PROVIDER,
-        stage: "http",
-        status: response.status,
-        detail: errorBody.length > 0 ? `Cloudflare Clef HTTP ${response.status}: ${errorBody}` : `Cloudflare Clef HTTP ${response.status}`,
-        retryable: response.status === 429 || response.status >= 500,
-      })
-    }
-
-    const parsed = try Effect.tryPromise({
-      try: () => response.json(),
-      catch: () => new DecisionModelFailed({
-        provider: CLOUDFLARE_DECISION_PROVIDER,
-        stage: "response",
-        status: 502,
-        detail: "Cloudflare Clef returned invalid JSON.",
-        retryable: false,
-      }),
-    })
-
     const unwrapped = try unwrapCloudflareEnvelope(parsed)
     return try parseSystemOneResult(
       unwrapped,

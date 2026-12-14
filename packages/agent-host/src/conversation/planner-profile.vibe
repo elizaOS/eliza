@@ -229,7 +229,8 @@ function queryTermsOf(query: string): { readonly direct: readonly string[]; read
   const directSet = new Set(direct)
   const expanded: string[] = []
   for (const token of direct) {
-    for (const syn of searchSynonyms[token] ?? []) {
+    if (!Object.hasOwn(searchSynonyms, token)) continue
+    for (const syn of searchSynonyms[token]) {
       if (!directSet.has(syn) && !expanded.includes(syn)) expanded.push(syn)
     }
   }

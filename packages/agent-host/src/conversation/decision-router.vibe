@@ -1,7 +1,7 @@
 // spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"
 import {
   ModelType,
-  type Action, type ActionResult, type AgentRuntime, type DecisionAnswer, type DecisionParams, type DecisionQuestion, type DecisionResult,
+  type Action, type ActionResult, type AgentRuntime, type DecisionAnswer, type DecisionParams, type DecisionQuestion,
   type IAgentRuntime, type Memory, type ProviderValue, type RoleGateRole,
 } from "@elizaos/core"
 
@@ -149,7 +149,7 @@ export function domainForActionName(name: string): string {
   const tokens = tokenize(name)
   const first = tokens[0]
   if (first === undefined) return "general"
-  return DOMAIN_PREFIX_MAP[first] ?? first
+  return Object.hasOwn(DOMAIN_PREFIX_MAP, first) ? DOMAIN_PREFIX_MAP[first] : first
 }
 
 function questionId(prefix: string, index: number): string {
@@ -168,7 +168,7 @@ function clampUnit(value: number): number {
 function calibratedChoiceProbability(
   answer: Extract<DecisionAnswer, { readonly type: "choice" }>,
 ): number {
-  const chosenProb = answer.probabilities[answer.choice]
+  const chosenProb = answer.probabilities?.[answer.choice]
   if (typeof chosenProb === "number" && Number.isFinite(chosenProb)) {
     return clampUnit(chosenProb)
   }
@@ -180,7 +180,7 @@ export function evaluateScoreAnswer(
   criteriaCount?: number,
 ): ScoreEvaluation {
   const fallbackMax = Math.max(1, (criteriaCount ?? 2) - 1)
-  if (answer === undefined) {
+  if (!answer || (answer.type === "score" && (!answer.probabilities || !answer.legend))) {
     return {
       expectedScore: 0,
       maxLevel: fallbackMax,
@@ -299,7 +299,7 @@ function choiceAnswer<T extends string>(
     return {
       choice: answer.choice as T,
       confidence: calibratedChoiceProbability(answer),
-      probabilities: answer.probabilities,
+      probabilities: answer.probabilities ?? {},
     }
   }
   return { choice: fallback, confidence: 0, probabilities: {} }
@@ -326,7 +326,7 @@ module node {
     let onTimeout: (() => void) | undefined
     const timeoutPromise = new Promise<undefined>((resolve) => {
       onTimeout = () => resolve(undefined)
-      timeoutSignal.addEventListener("abort", onTimeout, { once: true })
+      combinedSignal.addEventListener("abort", onTimeout, { once: true })
     })
     try {
       const work = Promise.resolve(
@@ -343,11 +343,16 @@ module node {
         latencyMs: Date.now() - startedAt,
       }
     } finally {
-      if (onTimeout !== undefined) timeoutSignal.removeEventListener("abort", onTimeout)
+      if (onTimeout !== undefined) combinedSignal.removeEventListener("abort", onTimeout)
     }
   }
 }
 import { callDecisionBounded } from node
+
+function decisionTimeout(config: DecisionRoutingConfig | undefined): number {
+  const ms = config?.timeoutMs
+  return ms !== undefined && Number.isFinite(ms) ? Math.max(50, Math.min(3_000, Math.trunc(ms))) : DEFAULT_TIMEOUT_MS
+}
 
 function buildSafeTurnState(
   userText: string,
@@ -410,8 +415,8 @@ function compactParameters(parameters: Record<string, unknown>): Record<string, 
 export function formatDecisionPreamble(decision: Omit<PreTurnDecisionResult, "preambleNote">): string | undefined {
   if (!decision.usedDecisionModel) return undefined
   const lines: string[] = []
-  if (decision.requestedSources.length > 0 && !decision.requestedSources.includes("sms")) {
-    lines.push(`Requested messaging source(s): ${decision.requestedSources.join(", ")} (do not substitute phone SMS/texts).`)
+  if (shouldSuppressPhoneReadNudge(decision, "PROPOSE_DEVICE_ACTION")) {
+    lines.push(`Likely messaging source(s): ${decision.requestedSources.join(", ")} (do not substitute phone SMS/texts).`)
   }
   if (decision.targetScreenControl !== undefined) {
     lines.push(`Likely visible control: ${JSON.stringify(decision.targetScreenControl.label)} (advisory; verify before proposing).`)
@@ -464,6 +469,15 @@ function emptyDecision(latencyMs: number, timedOut: boolean): PreTurnDecisionRes
   }
 }
 
+function screenControlChoices(controls: readonly { readonly role: string; readonly label: string }[]) {
+  const labels = new Set<string>()
+  return controls.filter(({ label }) => {
+    if (labels.has(label)) return false
+    labels.add(label)
+    return true
+  })
+}
+
 export async function classifyPreTurn(input: {
   readonly runtime: AgentRuntime
   readonly message: Memory
@@ -481,7 +495,7 @@ export async function classifyPreTurn(input: {
   const userText = typeof message.content.text === "string" ? message.content.text.trim() : ""
   if (userText === "") return undefined
 
-  const timeoutMs = Math.max(50, Math.min(3_000, config.timeoutMs ?? DEFAULT_TIMEOUT_MS))
+  const timeoutMs = decisionTimeout(config)
   const shortlistLimit = Math.max(1, Math.min(MAX_SHORTLIST_LIMIT, config.shortlistLimit ?? DEFAULT_SHORTLIST_LIMIT))
   const domainThreshold = config.domainThreshold ?? DEFAULT_DOMAIN_THRESHOLD
   const sourceThreshold = config.sourceThreshold ?? DEFAULT_SOURCE_THRESHOLD
@@ -568,23 +582,15 @@ export async function classifyPreTurn(input: {
     }
   }
 
-  const controlChoices: string[] = []
-  if (enabledControls.length > 0) {
-    const controlCriteria: Record<string, string> = { none: "No visible screen control should be pressed or filled." }
-    const seenLabels = new Set<string>()
-    for (const control of enabledControls) {
-      if (seenLabels.has(control.label)) continue
-      seenLabels.add(control.label)
-      const key = `ctrl_${controlChoices.length}`
-      controlChoices.push(control.label)
-      controlCriteria[key] = `${control.role}: ${control.label}`
-    }
-    if (controlChoices.length > 0) {
-      questions.target_screen_control = {
-        type: "choice",
-        instructions: "If the user wants to press, toggle, or fill a specific visible control on the current screen, pick its matching control key; otherwise pick none.",
-        criteria: controlCriteria,
-      }
+  const controlChoices = screenControlChoices(enabledControls)
+  if (controlChoices.length > 0) {
+    questions.target_screen_control = {
+      type: "choice",
+      instructions: "If the user wants to press, toggle, or fill a specific visible control on the current screen, pick its matching control key; otherwise pick none.",
+      criteria: {
+        none: "No visible screen control should be pressed or filled.",
+        ...Object.fromEntries(controlChoices.map(({ role, label }, i) => [`ctrl_${i}`, `${role}: ${label}`])),
+      },
     }
   }
 
@@ -606,7 +612,7 @@ export async function classifyPreTurn(input: {
 
   const state = buildSafeTurnState(userText, message, callerRoles, group, domains, enabledControls)
   const call = await callDecisionBounded(runtime, { state, questions }, timeoutMs, signal)
-  if (call.result === undefined) return emptyDecision(call.latencyMs, call.timedOut)
+  if (!call.result?.answers) return emptyDecision(call.latencyMs, call.timedOut)
 
   const answers = call.result.answers
   const route = choiceAnswer(answers.turn_route, Object.keys(ALL_ROUTES) as DecisionTurnRoute[], "other_app_action")
@@ -641,7 +647,7 @@ export async function classifyPreTurn(input: {
     const picked = choiceAnswer(answers.target_screen_control, keys, "none")
     if (picked.choice !== "none" && picked.confidence >= controlConfidenceThreshold) {
       const idx = Number(picked.choice.slice("ctrl_".length))
-      const label = Number.isInteger(idx) ? controlChoices[idx] : undefined
+      const label = Number.isInteger(idx) ? controlChoices[idx]?.label : undefined
       if (label !== undefined) targetScreenControl = { label, confidence: picked.confidence }
     }
   }
@@ -798,9 +804,9 @@ export async function executeToolSearchWithDecision(
     kind,
     ...(activeView === undefined ? {} : { activeView }),
   }
-  const timeoutMs = Math.max(50, Math.min(3_000, config?.timeoutMs ?? DEFAULT_TIMEOUT_MS))
+  const timeoutMs = decisionTimeout(config)
   const call = await callDecisionBounded(runtime, { state, questions }, timeoutMs, signal)
-  if (call.result === undefined) {
+  if (!call.result?.answers) {
     const ranked = lexicalFallback()
     return {
       success: true,

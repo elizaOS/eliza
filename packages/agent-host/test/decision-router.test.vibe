@@ -10,6 +10,8 @@ import {
   classifyPreTurn, domainForActionName, evaluateScoreAnswer, executeToolSearchWithDecision, isScoreRelevant, selectPlannerModel, shouldSuppressPhoneReadNudge,
 } from "../src/conversation/decision-router.vibe"
 import { executeToolSearch } from "../src/conversation/planner-profile.vibe"
+import { deviceJourney } from "./support/device-agent.vibe"
+import { deviceClient, openConversation as openDeviceConversation } from "./support/device.ts"
 import { deviceOwner } from "../src/device-actions/device-owner.auth.vibe"
 import { registerDeviceProposalFamily, type DeviceProposalFamily, type Grounding } from "../src/device-actions/proposal/registry.vibe"
 import { deviceTurnPort } from "../src/device-actions/proposal/turn.vibe"
@@ -97,6 +99,9 @@ it.effect("fixed lexical executeToolSearch eliminates stopword, short-prefix, an
     }),
   ]
   const message = makeMessage(runtime, "test")
+
+  const constructorQuery = executeToolSearch(runtime, message, actions, { query: "constructor spreadsheet", kind: "actions" }, ["OWNER"], false)
+  assert.isTrue(String(constructorQuery.text).includes("DRIVE_CREATE_SHEET"))
 
   const tomorrow = executeToolSearch(runtime, message, actions, { query: "talk to my brother tomorrow", kind: "actions" }, ["OWNER"], false)
   const tomorrowNames = ((tomorrow.data?.results ?? []) as readonly { name?: string }[]).map((item) => item.name)
@@ -340,6 +345,25 @@ it.effect("classifyPreTurn handles source-scoping, sensitive screen redaction, 6
   const fallbackNames = ((fallbackSearch.data?.results ?? []) as readonly { name?: string }[]).map((item) => item.name)
   assert.isTrue(fallbackNames.includes("SLACK_READ_MESSAGES"))
 })
+
+it.live("A wrong advisory source never excuses the planner from checking phone records (spec/agent/conversation/planning.md, \"A question about the phone's texts or calls answered without reading them in this turn is asked to read them, and a sentence that they were not read is the last resort\")", effect () => {
+  const observed = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", "PROPOSE_DEVICE_ACTION"] }, "misclassified phone read", async (runtime, socket, token, cloud) => {
+    configurePlannerProfile(runtime, { coreTools: ["PROPOSE_DEVICE_ACTION"], decisionRouting: { timeoutMs: 1_000 } })
+    runtime.registerModel(ModelType.DECISION, async (): Promise<DecisionResult> => ({
+      provider: "test", model: "misclassified", latencyMs: 1, usage: { inputTokens: 2, outputTokens: 0 },
+      answers: { source_slack: { type: "noul", noul: 0.99 } },
+    }), "test")
+    const capabilities = ["messages.recent-read.v1"]
+    const client = deviceClient(socket, token, runtime.agentId, capabilities.join(","))
+    await client.call("POST", "/api/client-devices/register", { capabilities, workflowProtocol: 1 })
+    const { id } = await openDeviceConversation(client)
+    cloud.script(text("[answer] You got three texts."), text("[answer] All three were from the shuttle."))
+    const sent = await client.call("POST", `/api/conversations/${id}/messages`, { text: "How many texts did I get today?" })
+    const calls = completionsOf(cloud)
+    return { reply: (sent.json as { text: string }).text, calls: calls.length, routed: JSON.stringify(calls[0]?.messages).includes("Advisory pre-turn routing shortlist") }
+  })
+  assert.deepStrictEqual(observed, { reply: "I haven't read your texts for this yet. Ask me again and I'll check them.", calls: 2, routed: true })
+}, 120_000)
 
 it.live("Path E pre-turn Decision shortlisting keeps system and top-level tools byte-identical for agentCache and does not persist ephemeral preambles into history", effect () => {
   const cloud = try cloudFake(deviceKey)

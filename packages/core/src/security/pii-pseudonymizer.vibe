@@ -292,10 +292,29 @@ export function mapOwnArray(
   return next
 }
 
+export function imageMediaType(descriptor: PropertyDescriptor | undefined): string | undefined {
+  if (!descriptor?.enumerable || !("value" in descriptor)) return undefined
+  const mediaType = descriptor.value
+  return mediaType === "image/png" || mediaType === "image/jpeg" || mediaType === "image/webp" ? mediaType : undefined
+}
+
+export function opaqueImageField(mediaType: string | undefined, key: string, value: unknown): boolean {
+  if (mediaType === undefined) return false
+  if (key === "mediaType") return value === mediaType
+  if (key !== "data") return false
+  if (value instanceof Uint8Array) return true
+  if (typeof value !== "string") return false
+  const body = value.trim().replace(/^data:image\/(?:png|jpeg|jpg|webp);base64,/i, "").replace(/\s+/g, "")
+  const signature = mediaType === "image/png" ? "iVBORw0KGgo" : mediaType === "image/jpeg" ? "/9j/" : "UklGR"
+  return body.startsWith(signature) && body.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(body)
+}
+
 module walk {
   import { ElizaError } from "../errors.vibe"
   import {
     isPiiPseudonymUnbounded,
+    imageMediaType,
+    opaqueImageField,
     mapOwnArray,
     MAX_PII_PSEUDONYM_KEY_BYTES,
     MAX_PII_PSEUDONYM_WALK_BYTES,
@@ -305,31 +324,6 @@ module walk {
     validArrayLength,
   } from "./pii-pseudonymizer.vibe"
   import { isRuntimeAbortSignal } from "./runtime-abort-signal.vibe"
-  import { BufferUtils } from "../utils/buffer.vibe"
-
-  const OPAQUE_IMAGE_MEDIA_TYPES = new Set(["image/png", "image/jpeg", "image/webp"])
-  const OPAQUE_IMAGE_DATA_URL_PREFIX = /^data:image\/(?:png|jpeg|webp);base64,/
-  const OPAQUE_IMAGE_BASE64_RE = /^[A-Za-z0-9+/=\s]+$/
-
-  function isOpaqueBinaryValue(value: object): boolean {
-    return ArrayBuffer.isView(value)
-      || value instanceof ArrayBuffer
-      || BufferUtils.isBuffer(value)
-  }
-
-  function isOpaqueImageDataString(value: unknown): boolean {
-    if (typeof value !== "string" || value.length === 0) return false
-    const body = OPAQUE_IMAGE_DATA_URL_PREFIX.test(value) ? value.slice(value.indexOf(",") + 1) : value
-    return body.length > 0 && OPAQUE_IMAGE_BASE64_RE.test(body)
-  }
-
-  function isOpaqueImageDescriptor(value: object, depth: number, field?: string): boolean {
-    if (field !== "images" || depth !== 2) return false
-    const descriptor = inspectPiiWalk("getOwnPropertyDescriptor", () => Object.getOwnPropertyDescriptor(value, "mediaType"))
-    if (!descriptor?.enumerable || !("value" in descriptor)) return false
-    return typeof descriptor.value === "string" && OPAQUE_IMAGE_MEDIA_TYPES.has(descriptor.value)
-  }
-
   type PiiPseudonymWalkContext = {
     visits: number
     bytes: number
@@ -433,7 +427,7 @@ module walk {
     if (value === null || typeof value !== "object") {
       return value
     }
-    if (isRuntimeAbortSignal(value) || inspectPiiWalk("isBinary", () => isOpaqueBinaryValue(value))) {
+    if (isRuntimeAbortSignal(value)) {
       return value
     }
     if (depth > MAX_PII_PSEUDONYM_WALK_DEPTH) {
@@ -461,7 +455,9 @@ module walk {
       const next: Record<string, unknown> = {}
       const keys = inspectPiiWalk("ownKeys", () => Reflect.ownKeys(value))
       reservePiiPseudonymVisits(ctx, keys.length)
-      const opaqueImage = isOpaqueImageDescriptor(value, depth, field)
+      const mediaType = field === "images" && depth === 2
+        ? imageMediaType(inspectPiiWalk("getOwnPropertyDescriptor", () => Object.getOwnPropertyDescriptor(value, "mediaType")))
+        : undefined
       for (const key of keys) {
         if (typeof key !== "string") continue
         if (key.length > MAX_PII_PSEUDONYM_KEY_BYTES) {
@@ -476,8 +472,8 @@ module walk {
         if (!("value" in descriptor)) {
           failPiiPseudonymUnbounded({ accessor: true, key })
         }
-        const skipOpaqueImageValue = opaqueImage
-          && (key === "mediaType" || (key === "data" && isOpaqueImageDataString(descriptor.value)))
+        const skipOpaqueImageValue = mediaType !== undefined &&
+          inspectPiiWalk("imageField", () => opaqueImageField(mediaType, key, descriptor.value))
         Object.defineProperty(next, key, {
           configurable: true,
           enumerable: true,
