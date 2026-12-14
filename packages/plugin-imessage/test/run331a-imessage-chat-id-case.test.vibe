@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { isValidIMessageTarget, normalizeIMessageTarget } from "../src/types.vibe"
+
+describe("chat_id target prefix case", () => {
+  it("reads a chat_id target past its prefix case", () => {
+    assert.isTrue(isValidIMessageTarget("CHAT_ID:abc"))
+    assert.strictEqual(normalizeIMessageTarget("CHAT_ID:abc"), "chat_id:abc")
+    assert.strictEqual(normalizeIMessageTarget("chat_id:AbC"), "chat_id:AbC")
+    assert.isFalse(isValidIMessageTarget("CHAT_ID:"))
+  })
+})
