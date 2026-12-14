@@ -452,6 +452,10 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
     expect(fromStart?.omittedChars).toBe(250_006 - 200_000)
     expect(fromStart?.output.startsWith(`[Truncated ${250_006 - 200_000} earlier chars]\n`)).toBe(true)
     expect(store.getBufferedOutput(b.sessionId)?.bufferStartOffset).toBe(250_006 - 200_000)
+    const c = await store.start(makeSpec({ label: "c" }))
+    fake.ptys[2].emitData("\u{1F600}" + "y".repeat(199_999))
+    expect(store.getBufferedOutput(c.sessionId)).toEqual({ output: "y".repeat(199_999), bufferStartOffset: 2, totalChars: 200_001 })
+    expect(store.readBoundedOutput(c.sessionId, { cursor: 0, maxChars: 1_000_000, maxLines: 0 })?.omittedChars).toBe(2)
     const exits: SessionExitEvent[] = []
     bridge.on("session_exit", (e) => exits.push(e as SessionExitEvent))
     fake.ptys[0].emitExit(3)
