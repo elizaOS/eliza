@@ -598,6 +598,62 @@ it('Android loopback Signal bridge adapter holds a first inbound message from an
   }
 })
 
+it('Android loopback Signal bridge adapter keeps the owner\'s accept or unblock over a stale bridge chat list across refreshes and restarts (spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests")', async () => {
+  const bridge = await startMockAlphaSignalBridge("")
+  const dir = mkdtempSync(join(tmpdir(), "eliza-signal-decision-"))
+  const open = () => createAndroidLoopbackSignalApi(bridge.baseUrl, TEST_TOKEN, 10_000, { stateFile: join(dir, "state.json") })
+  let api = open()
+  const signal = new AbortController().signal
+  const chat = `aci:${PEER_UUID}`
+  const access = async () => {
+    await api.chats({ filter: "all", query: "", cursor: "", limit: 10 }, signal)
+    const listed = await api.chat(chat, signal)
+    const sent = await api.send(chat, "hello", "hello", [], signal).then(
+      () => "allowed",
+      (error: unknown) => {
+        if (error instanceof SignalWireError) return error.code
+        throw error
+      },
+    )
+    return { requestState: listed?.requestState, sent }
+  }
+  const restart = async () => {
+    await api.close()
+    api = open()
+    await api.restore("", signal)
+  }
+  try {
+    bridge.state.connected = true
+    bridge.state.aci = OWNER_UUID
+    bridge.state.deviceId = 2
+    await api.restore("", signal)
+    bridge.state.requestState = "PendingRequest"
+    const pending = await access()
+    await api.respondRequest(chat, "accept", signal)
+    const accepted = await access()
+    await restart()
+    const acceptedAfterRestart = await access()
+    bridge.state.requestState = "Blocked"
+    const blocked = await access()
+    await api.blockChat?.(chat, false, signal)
+    const unblocked = await access()
+    await restart()
+    const unblockedAfterRestart = await access()
+    assert.deepStrictEqual({ pending, accepted, acceptedAfterRestart, blocked, unblocked, unblockedAfterRestart }, {
+      pending: { requestState: "PendingRequest", sent: "REQUEST_NOT_ACCEPTED" },
+      accepted: { requestState: "Accepted", sent: "allowed" },
+      acceptedAfterRestart: { requestState: "Accepted", sent: "allowed" },
+      blocked: { requestState: "Blocked", sent: "REQUEST_NOT_ACCEPTED" },
+      unblocked: { requestState: "Accepted", sent: "allowed" },
+      unblockedAfterRestart: { requestState: "Accepted", sent: "allowed" },
+    })
+  } finally {
+    await api.close()
+    await bridge.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 it('Android loopback Signal bridge adapter a refused reaction, edit or delete-for-everyone must not apply locally (spec/signal/conversation.md, "Story: Read and write a Signal conversation safely")', async () => {
   const originalFetch = globalThis.fetch
   let status = 200

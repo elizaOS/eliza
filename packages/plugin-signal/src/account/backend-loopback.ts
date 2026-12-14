@@ -68,6 +68,7 @@ interface LoopbackChatOverlay {
   readonly archived?: boolean
   readonly blocked?: boolean
   readonly requestState?: RequestState
+  readonly bridgeRequestState?: RequestState
   readonly safetyState?: SafetyState
   readonly disappearingSeconds?: SignalDisappearingTimer
   readonly pinnedMessageId?: number
@@ -189,11 +190,11 @@ function chatAccess(
   kind?: ChatKind,
   remote?: LoopbackChatOverlay,
 ): Pick<SignalChat, "blocked" | "requestState" | "safetyState"> {
-  const blocked = overlay?.blocked === true || remote?.blocked === true || overlay?.requestState === "Blocked" || remote?.requestState === "Blocked"
-  const pending = overlay?.requestState === "PendingRequest" || remote?.requestState === "PendingRequest"
+  const requestState = overlay?.requestState
+    ?? (overlay?.blocked === true || remote?.blocked === true || remote?.requestState === "Blocked" ? "Blocked" : remote?.requestState ?? "Accepted")
   return {
-    blocked,
-    requestState: blocked ? "Blocked" : pending ? "PendingRequest" : "Accepted",
+    blocked: requestState === "Blocked",
+    requestState,
     safetyState: overlay?.safetyState === "Changed" || remote?.safetyState === "Changed"
       ? "Changed"
       : overlay?.safetyState ?? remote?.safetyState ?? (kind === "NoteToSelf" ? "Verified" : "Unverified"),
@@ -246,6 +247,7 @@ function mergeCachedMessages(existing: readonly SignalMessage[], incoming: reado
 function decodeOverlayRecord(raw: unknown): LoopbackChatOverlay {
   const rec = asRecord(raw)
   const req = readStr(rec, "requestState")
+  const bridgeReq = readStr(rec, "bridgeRequestState")
   const safety = readStr(rec, "safetyState")
   const timer = readNum(rec, "disappearingSeconds")
   const mutedUntil = readNum(rec, "mutedUntil")
@@ -259,6 +261,7 @@ function decodeOverlayRecord(raw: unknown): LoopbackChatOverlay {
     ...(readBool(rec, "archived") === undefined ? {} : { archived: readBool(rec, "archived") }),
     ...(readBool(rec, "blocked") === undefined ? {} : { blocked: readBool(rec, "blocked") }),
     ...(req === "Accepted" || req === "PendingRequest" || req === "Blocked" ? { requestState: req } : {}),
+    ...(bridgeReq === "PendingRequest" || bridgeReq === "Blocked" ? { bridgeRequestState: bridgeReq } : {}),
     ...(safety === "Unverified" || safety === "Verified" || safety === "Changed" ? { safetyState: safety } : {}),
     ...(timer !== undefined ? { disappearingSeconds: asDisappearingTimer(timer) } : {}),
     ...(pinnedMessageId !== undefined && pinnedMessageId > 0 ? { pinnedMessageId: Math.trunc(pinnedMessageId) } : {}),
@@ -866,17 +869,21 @@ async function fetchBridgeChats(ctx: LoopbackCtx, limit: number, signal: AbortSi
       malformed = true
       continue
     }
-    chats.set(chat.chat, chat)
     const overlay = state.chatOverlays.get(chat.chat)
+    const remote = chatAccess(undefined, chat.kind, decodeOverlayRecord(item))
     const rotated = chat.safetyState === "Changed" && overlay?.safetyState !== "Changed"
-    const restricted = chat.requestState !== "Accepted" && overlay?.requestState !== chat.requestState
-    if (!rotated && !restricted) continue
-    if (rotated) state.safetyNumbers.delete(chat.chat)
-    applyLoopbackOverlay(state, chat.chat, {
-      ...(rotated ? { safetyState: "Changed" } : {}),
-      ...(restricted ? { requestState: chat.requestState, blocked: chat.blocked } : {}),
-    })
-    changed = true
+    const moved = remote.requestState !== (overlay?.bridgeRequestState ?? "Accepted")
+    const restricted = moved && remote.requestState !== "Accepted" && overlay?.requestState !== remote.requestState
+    if (rotated || moved) {
+      if (rotated) state.safetyNumbers.delete(chat.chat)
+      applyLoopbackOverlay(state, chat.chat, {
+        ...(rotated ? { safetyState: "Changed" } : {}),
+        ...(moved ? { bridgeRequestState: remote.requestState } : {}),
+        ...(restricted ? { requestState: remote.requestState, blocked: remote.blocked } : {}),
+      })
+      changed = true
+    }
+    chats.set(chat.chat, state.chats.get(chat.chat) ?? chat)
   }
   if (changed) await persistOverlays()
   if (malformed) throw new SignalWireError(502, "BRIDGE_MALFORMED_RESPONSE", "Signal bridge returned an invalid chat.")
