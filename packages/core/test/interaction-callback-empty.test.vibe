@@ -1,0 +1,12 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { decodeCallback, encodeReplyCallback } from "../src/messaging/interaction-serialize.vibe"
+
+it("a callback encodes only a value that reads back (spec/core/messaging.md)", () => {
+  assert.isNull(encodeReplyCallback(""))
+  assert.isNull(encodeReplyCallback("go", { maxBytes: Number.NaN }))
+  assert.isNull(encodeReplyCallback("go", { maxBytes: 4.5 }))
+  assert.strictEqual(encodeReplyCallback("go"), "ia1:go")
+  assert.isNull(decodeCallback("ia1:"))
+  assert.deepStrictEqual(decodeCallback("ia1:go"), { kind: "reply", value: "go" })
+})
