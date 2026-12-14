@@ -1,0 +1,10 @@
+// run327a-wallet-shown-units-non-digit
+import { assert, it } from "@effect/vitest"
+import { shownUnits } from "../src/units.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(shownUnits("12a", 2), "0")
+    assert.strictEqual(shownUnits("123", 2), "1.23")
+  })
+})
