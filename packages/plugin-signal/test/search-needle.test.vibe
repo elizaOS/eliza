@@ -1,0 +1,11 @@
+// spec/signal/chats.md, "Choosing a filter, searching, refreshing or paging loads pages under ticketed reads and single-use cursors"
+import { assert, it } from "@effect/vitest"
+import { searchNeedleOf } from "../src/account/backends.ts"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(searchNeedleOf(" Hello "), "hello")
+    assert.strictEqual(searchNeedleOf("  "), "")
+    assert.strictEqual(searchNeedleOf("\u200b"), "")
+  })
+})

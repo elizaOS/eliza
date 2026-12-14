@@ -157,6 +157,11 @@ interface HttpServiceCtx {
   readonly hydrate: () => Promise<void>
 }
 
+export function searchNeedleOf(text: string): string {
+  const trimmed = text.trim().toLowerCase()
+  return trimmed.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "") === "" ? "" : trimmed
+}
+
 function wsUrlOf(origin: string, path: string): string {
   const parsed = new URL(origin)
   const proto = parsed.protocol === "https:" ? "wss:" : "ws:"
@@ -1155,11 +1160,11 @@ function httpChatMethods(ctx: HttpServiceCtx): Pick<
       })
     },
     search(text, chat, cursor, limit) {
-      const needle = text.toLowerCase()
+      const needle = searchNeedleOf(text)
       const hits: SignalMessage[] = []
       for (const [chatId, rows] of state.messages.entries()) {
         if (chat !== "" && chatId !== chat) continue
-        for (const msg of rows) if (msg.deletedForMe !== true && msg.text.toLowerCase().includes(needle)) hits.push(msg)
+        for (const msg of rows) if (needle !== "" && msg.deletedForMe !== true && msg.text.toLowerCase().includes(needle)) hits.push(msg)
       }
       const page = paginateSlice(hits, cursor, limit)
       const matchedChats = [...new Set(page.items.map((m) => m.chat))].flatMap((id) => { const f = state.chats.get(id); return f === undefined ? [] : [f] })
