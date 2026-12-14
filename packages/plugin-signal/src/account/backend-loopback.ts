@@ -273,7 +273,7 @@ function decodeBridgeAttachment(raw: unknown): SignalAttachment | undefined {
   }
 }
 
-function decodeBridgeMessage(raw: unknown, fallbackWireChat: string, state: LoopbackState): SignalMessage | undefined {
+export function decodeBridgeMessage(raw: unknown, fallbackWireChat: string, state: LoopbackState): SignalMessage | undefined {
   const rec = asRecord(raw)
   const rawChat = readStr(rec, "chatId") ?? readStr(rec, "chat")
   const wireChat = rawChat !== undefined && rawChat.trim() !== "" ? normalizeWireChatId(rawChat) : fallbackWireChat

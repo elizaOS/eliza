@@ -1,11 +1,15 @@
 // spec/signal/index.md, "The loopback Signal bridge admits only authenticated local requests"
 import { assert, it } from "@effect/vitest"
-import { bridgeWordIs } from "../src/account/backend-loopback.ts"
+import { bridgeWordIs, decodeBridgeMessage } from "../src/account/backend-loopback.ts"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(bridgeWordIs(" Outbound ", "outbound"), true)
     assert.strictEqual(bridgeWordIs("inbound", "outbound"), false)
     assert.strictEqual(bridgeWordIs(undefined, "outbound"), false)
+    const msg = decodeBridgeMessage({ id: 7, timestamp: 1000, text: "hi", direction: " Outbound ", receiptStatus: " Delivered ", reactions: [{ emoji: "\u200b", count: 2 }, { emoji: "\ud83d\udc4d", count: 1 }] }, "chat-1", { bridgeChatIds: new Map(), chatOverlays: new Map(), bridgeMsgIdToNum: new Map(), numToBridgeMsgId: new Map() } as never)
+    assert.strictEqual(msg?.out, true)
+    assert.strictEqual(msg?.receiptStatus, "delivered")
+    assert.strictEqual(msg?.reactions.length, 1)
   })
 })
