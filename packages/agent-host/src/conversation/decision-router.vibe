@@ -653,7 +653,8 @@ export async function classifyPreTurn(input: {
       candidateEvals.set(candidate.id, evaluateScoreAnswer(answer, CANDIDATE_SCORE_CRITERIA.length))
     }
   }
-  const scoredPool = [...deferredActions, ...availableDeviceOps]
+  const scoredPool = preRankedCandidates
+    .filter((candidate) => candidate.lexicalScore > 0 || candidateEvals.has(candidate.id))
     .map((candidate) => {
       const domain = domainForActionName(candidate.label)
       const evalResult = candidateEvals.get(candidate.id)
