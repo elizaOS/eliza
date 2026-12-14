@@ -1,0 +1,15 @@
+// spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"
+import { assert, it } from "@effect/vitest"
+import { normalizeImageDescription } from "../src/media/image-description-cache.vibe"
+
+it("an image is described in words, not padding (spec/core/media.md)", () => {
+  assert.deepStrictEqual(
+    normalizeImageDescription({ title: "  ", description: "  ", text: " hello " }),
+    { title: "Image", description: "hello", text: "hello" },
+  )
+  assert.deepStrictEqual(
+    normalizeImageDescription('{"title":" Cat ","description":" A cat "}'),
+    { title: "Cat", description: "A cat", text: "A cat" },
+  )
+  assert.isNull(normalizeImageDescription({ title: "  ", description: " " }))
+})
