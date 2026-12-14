@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeChatIdempotencyKey } from "../src/conversation-chat-marker.vibe"
+
+it("a non-finite idempotency key cap falls back to the default bound", () => {
+  assert.strictEqual(normalizeChatIdempotencyKey("abc", Number.NaN), "abc")
+  assert.strictEqual(normalizeChatIdempotencyKey("x".repeat(200), Number.POSITIVE_INFINITY), null)
+  assert.strictEqual(normalizeChatIdempotencyKey("abc", Number.NEGATIVE_INFINITY), "abc")
+  assert.strictEqual(normalizeChatIdempotencyKey("ab", 2.5), "ab")
+  assert.strictEqual(normalizeChatIdempotencyKey("abc", 2.5), null)
+  assert.strictEqual(normalizeChatIdempotencyKey("a", 0), null)
+  assert.strictEqual(normalizeChatIdempotencyKey(" a "), "a")
+})
