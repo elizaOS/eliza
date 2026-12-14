@@ -1,0 +1,12 @@
+// spec/core/embeddingSpace.md, "Story: Keep stored vectors in their verified representation"
+import { assert, it } from "@effect/vitest"
+import { identifyEmbeddingVectorOrThrow } from "../src/embedding-vector-space.vibe"
+
+it("an embedding space is named without whitespace (spec/core/embeddingSpace.md)", () => {
+  assert.throws(() => identifyEmbeddingVectorOrThrow([0.1], "space id"))
+  assert.throws(() => identifyEmbeddingVectorOrThrow([0.1], "line\nbreak"))
+  assert.deepStrictEqual(
+    identifyEmbeddingVectorOrThrow([0.1], "canonical:id"),
+    [0.1],
+  )
+})
