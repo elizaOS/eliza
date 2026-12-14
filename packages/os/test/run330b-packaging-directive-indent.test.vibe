@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { ANDROID_RUNTIME_PACKAGING_DIRECTIVE, injectAndroidRuntimeBytePreservation } from "../android/android-runtime-packaging.ts"
+
+it.effect("one packaging directive is kept however it is indented", () => effect {
+  try Effect.try(() => {
+    const content = `android {\n    ${ANDROID_RUNTIME_PACKAGING_DIRECTIVE}\n}\n`
+    assert.strictEqual(injectAndroidRuntimeBytePreservation(content), content)
+    const bare = "android {\n}\n"
+    assert.strictEqual(injectAndroidRuntimeBytePreservation(bare).split(ANDROID_RUNTIME_PACKAGING_DIRECTIVE).length - 1, 1)
+  })
+})

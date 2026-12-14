@@ -17,7 +17,7 @@ export function injectAndroidRuntimeBytePreservation(content: string) {
   if (
     content
       .split(/\r?\n/)
-      .some((line) => line === ANDROID_RUNTIME_PACKAGING_DIRECTIVE)
+      .some((line) => line.trim() === ANDROID_RUNTIME_PACKAGING_DIRECTIVE)
   ) {
     return content;
   }
