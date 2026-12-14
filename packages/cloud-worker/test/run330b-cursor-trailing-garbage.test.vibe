@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { cursorEnvelope } from "../src/services/google/mail-read.vibe"
+
+it.effect("no mail cursor is read past non-hex trailing bytes", () => effect {
+  try Effect.try(() => {
+    assert.strictEqual(cursorEnvelope("76312e612e622e632e64"), "v1.a.b.c.d")
+    assert.strictEqual(cursorEnvelope("76312e612e622e632e64zz"), "")
+    assert.strictEqual(cursorEnvelope("76312E612E622E632E64"), "v1.a.b.c.d")
+  })
+})

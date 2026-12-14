@@ -33,12 +33,13 @@ module node {
 
   /** @throws {never} */
   export function cursorEnvelope(cursor: string): string {
-    if (cursor.length % 2 !== 0) return ""
+    if (cursor.length % 2 !== 0 || !/^[0-9a-fA-F]*$/.test(cursor)) return ""
     const envelope = Buffer.from(cursor, "hex").toString("utf8")
     return /^v1\.[^.]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(envelope) ? envelope : ""
   }
 }
 import { cursorEnvelope, encodeCursor, partBytes, utf8Length } from node
+export { cursorEnvelope }
 
 schema MailMessage {
   id: string; threadId: string; historyId?: string; snippet?: string; internalDate?: string; labelIds?: string[]; payload?: GoogleRead.MailPart
