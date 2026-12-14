@@ -38,7 +38,7 @@ export effect function assertValidDriveId(field: string, value: string): string!
 }
 
 export function escapeDriveQueryLiteral(value: string): string {
-  return value.replaceAll("\\", "\\\\").replaceAll("'", "\\'")
+  return value.replaceAll("\\", "\\\\").replaceAll("'", "\\'").replaceAll("\r", "\\r").replaceAll("\n", "\\n").replaceAll("\0", "\\0")
 }
 
 export function buildDriveQuery(filter: DriveListFilter): string {

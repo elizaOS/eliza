@@ -1,0 +1,9 @@
+// run328a-drive-query-control-escape
+import { assert, it } from "@effect/vitest"
+import { escapeDriveQueryLiteral } from "../src/drive/validation.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(escapeDriveQueryLiteral("a\nb\rc\0d'e\\f"), "a\\nb\\rc\\0d\\'e\\\\f")
+  })
+})
