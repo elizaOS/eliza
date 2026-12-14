@@ -1,0 +1,10 @@
+import { assert, describe, it } from "@effect/vitest"
+import { canonicalWebsiteDomain } from "../src/focus.vibe"
+
+describe("canonicalWebsiteDomain trailing dots", () => {
+  it("canonicalises a website domain past its trailing dots", () => {
+    assert.strictEqual(canonicalWebsiteDomain("https://Example.COM../path"), "example.com")
+    assert.strictEqual(canonicalWebsiteDomain("example.com."), "example.com")
+    assert.strictEqual(canonicalWebsiteDomain("example.com"), "example.com")
+  })
+})
