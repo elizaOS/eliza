@@ -1,0 +1,10 @@
+// run318a-photo-graph-geofence-id-trim
+import { assert, it } from "@effect/vitest"
+import { selectGeofenceCandidates } from "../src/bridge.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const picked = selectGeofenceCandidates([{ id: " home ", latitude: 1, longitude: 2 }] as never)
+    assert.equal(picked[0]?.id, "home")
+  })
+})
