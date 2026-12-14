@@ -197,6 +197,21 @@ module node {
 }
 import { parseJsonRecord } from node
 
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 export function routerModeOf(name: RouterModeName | undefined): RouterMode {
   return name === undefined ? "RouterAuto" : routerModesByName[name]
 }
@@ -267,7 +282,7 @@ function inferBundleHint(notice: NotificationSummaryPayload): BundleKind {
   if (category === "social") return "BundleSocial"
   if (category === "recommendation") return "BundleRecommendations"
   const combined = [notice.appName, notice.title, notice.text, notice.bigText, notice.subText]
-    .filter((value): value is string => typeof value === "string" && value.trim() !== "")
+    .filter((value): value is string => typeof value === "string" && visibleText(value) !== undefined)
     .join(" ")
   if (promotionsPattern.test(combined)) return "BundlePromotions"
   if (newsPattern.test(combined)) return "BundleNews"
@@ -350,10 +365,10 @@ export function verifyModelSummaryOutput(raw: string): VerifiedModelSummary {
 
 export function buildDeterministicNotificationSummary(notice: NotificationSummaryPayload): string {
   const primary = [notice.bigText, notice.text, notice.subText]
-    .map((value) => (value ?? "").trim())
-    .find((value) => value !== "") ?? ""
-  const title = (notice.title ?? "").trim()
-  const lead = (notice.sender ?? notice.appName ?? "").trim()
+    .map((value) => visibleText(value))
+    .find((value) => value !== undefined) ?? ""
+  const title = visibleText(notice.title) ?? ""
+  const lead = visibleText(notice.sender) ?? visibleText(notice.appName) ?? ""
   const parts: string[] = []
   if (lead !== "" && !title.toLowerCase().startsWith(lead.toLowerCase())) parts.push(lead)
   if (title !== "") parts.push(title)
