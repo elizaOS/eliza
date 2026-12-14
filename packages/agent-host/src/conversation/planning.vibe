@@ -467,7 +467,7 @@ function errorText(error: ActionResult["error"]): string | undefined {
 
 const unshownResult = "The owner sees none of this tool text. Your reply is the only thing you tell them, so say in it what this did or found."
 
-const lookElsewhere = "This place could not be looked in. Before your reply says nothing was found, look with the other tools of this turn that hold the same kind of thing, such as the phone's own messages, calendar or notes, and tell the person what you found there as well as that this place could not be read."
+const lookElsewhere = "This place could not be looked in. Stay within the sources the person asked for. Before you say nothing was found, use the other tools of this turn that can read those sources. Do not substitute phone texts for another app. Tell the person what you found and which source could not be read."
 
 const reportsAs = (step: number) => `This step did not happen as asked. If your reply tells the person so, end your reply with a line of its own, [reported ${step}: "…"], holding the one sentence of your reply that tells it, copied exactly.`
 
