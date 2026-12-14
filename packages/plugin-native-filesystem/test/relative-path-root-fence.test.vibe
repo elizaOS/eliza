@@ -1,0 +1,36 @@
+// spec/nativeFilesystem/index.md, "A native request stays within the selected root and its operation grant"
+import { assert, it } from "@effect/vitest"
+import { deleteDeviceFiles, readDeviceFile } from "../src/index.vibe"
+
+it.effect("a path written in a different form than the granted root stays outside it", effect () => {
+  let selects = 0
+  let trashes = 0
+  const device = {
+    storageState: async () => ({ status: "ready", access: "granted", volumes: [] }),
+    storageSelect: async () => {
+      selects += 1
+      return { status: "selected", action: "files", selectionId: "sel-1", name: "notes.txt", mimeType: "text/plain", canRename: true }
+    },
+    storageTrash: async (input: { paths: readonly string[] }) => {
+      trashes += 1
+      return { status: "ready", outcomes: input.paths.map((path) => ({ path, status: "trashed" as const, to: "trash:1" })) }
+    },
+  }
+
+  const relativeRead = try readDeviceFile({ rootPath: "/Documents", path: "Documents/notes.txt" }, device as never)
+  const dotRelativeRead = try readDeviceFile({ rootPath: "/Documents", path: "./Documents/notes.txt" }, device as never)
+  const absoluteUnderRelative = try readDeviceFile({ rootPath: "Documents", path: "/Documents/notes.txt" }, device as never)
+  const relativeDelete = try deleteDeviceFiles({ rootPath: "/Documents", paths: ["Documents/notes.txt"] }, device as never)
+  const absoluteRead = try readDeviceFile({ rootPath: "/Documents", path: "/Documents/notes.txt" }, device as never)
+
+  try Effect.try(() => {
+    assert.strictEqual(relativeRead.outcome, "FileDenied")
+    assert.strictEqual(relativeRead.selection, undefined)
+    assert.strictEqual(dotRelativeRead.outcome, "FileDenied")
+    assert.strictEqual(absoluteUnderRelative.outcome, "FileDenied")
+    assert.strictEqual(relativeDelete.outcome, "FileDenied")
+    assert.strictEqual(absoluteRead.outcome, "FileApplied")
+    assert.strictEqual(selects, 1)
+    assert.strictEqual(trashes, 0)
+  })
+})
