@@ -124,8 +124,8 @@ export function scoreChunksBm25AndCosine(
   if (chunks.length === 0) return []
   const queryTokens = tokenizeText(query)
   const uniqueQueryTerms = [...new Set(queryTokens)]
-  const k1 = options?.k1 ?? 1.5
-  const b = options?.b ?? 0.75
+  const k1 = Number.isFinite(options?.k1) ? (options?.k1 ?? 1.5) : 1.5
+  const b = Number.isFinite(options?.b) ? (options?.b ?? 0.75) : 0.75
   const totalDocs = chunks.length
   const totalLength = chunks.reduce((sum, chunk) => sum + chunk.tokens.length, 0)
   const avgDocLength = totalLength === 0 ? 1 : totalLength / totalDocs
@@ -138,8 +138,8 @@ export function scoreChunksBm25AndCosine(
   }
   const queryEmbedding = options?.queryEmbedding
   const hasEmbedding = queryEmbedding !== undefined && queryEmbedding.length > 0
-  const lexicalWeight = options?.lexicalWeight ?? (hasEmbedding ? 0.65 : 1.0)
-  const semanticWeight = options?.semanticWeight ?? (hasEmbedding ? 0.35 : 0.0)
+  const lexicalWeight = Number.isFinite(options?.lexicalWeight) ? (options?.lexicalWeight ?? (hasEmbedding ? 0.65 : 1.0)) : (hasEmbedding ? 0.65 : 1.0)
+  const semanticWeight = Number.isFinite(options?.semanticWeight) ? (options?.semanticWeight ?? (hasEmbedding ? 0.35 : 0.0)) : (hasEmbedding ? 0.35 : 0.0)
   const scored: ScoredChunk[] = []
   for (const chunk of chunks) {
     const termCounts = new Map<string, number>()
