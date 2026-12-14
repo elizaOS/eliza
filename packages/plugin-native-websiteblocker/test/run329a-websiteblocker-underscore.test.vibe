@@ -1,0 +1,10 @@
+// run329a-websiteblocker-underscore
+import { assert, it } from "@effect/vitest"
+import { classifyDomainRelation } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(classifyDomainRelation("foo_bar.example.com", "foo_bar.example.com"), "DomainUnrelated")
+    assert.strictEqual(classifyDomainRelation("example.com", "example.com"), "SameDomain")
+  })
+})
