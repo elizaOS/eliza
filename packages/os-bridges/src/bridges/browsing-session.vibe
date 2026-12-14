@@ -68,7 +68,7 @@ function list(value: unknown): readonly unknown[] {
 }
 
 function savedTitle(value: unknown): string {
-  return text(value).replace(CONTROLS, " ").slice(0, DEFAULT_BROWSING_LIMITS.title).trim()
+  return text(value).replace(CONTROLS, " ").slice(0, DEFAULT_BROWSING_LIMITS.title).replace(/[\uD800-\uDBFF]$/, "").trim()
 }
 
 function titledRow(id: string, url: string, title: unknown, privateTab: boolean): TitledRow {

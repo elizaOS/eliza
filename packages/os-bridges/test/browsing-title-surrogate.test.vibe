@@ -1,0 +1,13 @@
+// spec/os/browser/tabHost/storage.md, "A saved session keeps the first valid row of each tab and address"
+import { assert, it } from "@effect/vitest"
+import { normalizeBrowsing } from "../src/bridges/browsing-session.vibe"
+
+it("a title cut at its bound does not end in half a character (spec/os/browser/tabHost/storage.md)", () => {
+  const saved = normalizeBrowsing({
+    history: [],
+    tabs: [{ id: "tab1", url: "https://example.com/", title: `${"x".repeat(199)}\u{1F600} tail` }],
+    cur: "tab1",
+  })
+  assert.strictEqual(saved.tabs.length, 1)
+  assert.ok(!/[\uD800-\uDBFF]$/.test(saved.tabs[0]?.title ?? ""))
+})
