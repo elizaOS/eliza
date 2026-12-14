@@ -1,4 +1,35 @@
 // spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder"
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+const BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls) name nothing here: a value made
+// only of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; blank edges are stripped and a
+// visible value is otherwise returned unmutated. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(BLANK_EDGE, "")
+  return cleaned.replace(BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. A combining mark at the start has no base
+// character, so a mark-prefixed id is refused too; marks after a base stay
+// accepted. Only a clean, visible id is returned, trimmed of whitespace.
+export function visibleId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (visibleText(trimmed) === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
 import { HttpClient, type HttpClientRequest } from "effect/http"
 import { decodeReminderItemAnswer, decodeReminderListAnswer, decodeRemindersRefusal, decodeRemindersSnapshot, readRemindersRequest, reminderWriteRequest, type ReminderWrite } from "./requests.vibe"
 import type { ReminderItem, ReminderList, RemindersSnapshot } from "./wire.schema.vibe"
@@ -16,8 +47,12 @@ export type ReminderWriteOutcome =
   | { readonly kind: "list"; readonly list: ReminderList; readonly snapshot: RemindersSnapshot }
   | { readonly kind: "refused"; readonly reason: ReminderRefusalReason; readonly status: number; readonly error: string }
 
+export function refusalErrorOf(error: string | undefined): string {
+  return visibleText(error) ?? "unknown"
+}
+
 export function refusalReason(status: number, error: string): ReminderRefusalReason {
-  if (status === 409) return conflicts[error] ?? "stale"
+  if (status === 409) return conflicts[visibleId(error) ?? ""] ?? "stale"
   if (status === 404) return "missing"
   if (status === 400) return "invalid"
   return status === 503 ? "unavailable" : "refused"
@@ -42,7 +77,7 @@ export effect function writeReminder(write: ReminderWrite, key: string): Reminde
   const answer = try sent(reminderWriteRequest(write, key))
   if (answer.status < 200 || answer.status >= 300) {
     const refusal = decodeRemindersRefusal(answer.body)
-    const error = Option.isSome(refusal) ? refusal.value.error : "unknown"
+    const error = refusalErrorOf(Option.isSome(refusal) ? refusal.value.error : undefined)
     return { kind: "refused", reason: refusalReason(answer.status, error), status: answer.status, error }
   }
   if (write.kind === "createList" || write.kind === "updateList" || write.kind === "deleteList") {
