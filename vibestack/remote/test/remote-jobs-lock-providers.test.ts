@@ -8,7 +8,7 @@ import { judge, keepOn, openJournal, PREPARE_MS, replaces, stallCpuMs, type JobC
 import { withLock, withLockBy } from "../lock.ts";
 import { findWorktree, normalizeOrigin, readState } from "../machine.ts";
 import { sandboxOf } from "../box.ts";
-import { providerFor } from "../provider.ts";
+import { freeMemoryBytes, providerFor } from "../provider.ts";
 import { decodeFromBox, type FromBox, type Numbered, type RunRecord } from "../wire.ts";
 import { dirs, fakeTools, git, registerCleanup, repo, write } from "./helpers.ts";
 
@@ -271,6 +271,13 @@ describe("lock", () => {
 });
 
 describe("providers", () => {
+  it("reads an unreadable MemAvailable answer as no memory, not as NaN", () => {
+    expect(freeMemoryBytes("1048576\n")).toBe(1048576 * 1024);
+    expect(freeMemoryBytes("")).toBe(-1);
+    expect(freeMemoryBytes("not-a-number")).toBe(-1);
+    expect(freeMemoryBytes("-5")).toBe(-1);
+  });
+
   it("sizes boat sandboxes with headroom over the run limit", () => {
     expect(boatTypeFor(2 * 1024 ** 3, 2)).toBe("small");
     expect(boatTypeFor(8 * 1024 ** 3, 4)).toBe("large");
