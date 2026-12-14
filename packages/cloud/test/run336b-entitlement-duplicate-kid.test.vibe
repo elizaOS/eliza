@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { parseEntitlementKeys } from "../src/client/entitlement.vibe"
+
+const key = (kid: string, fill: string) => ({ kid, kty: "EC", crv: "P-256", x: fill.repeat(43), y: fill.repeat(43) })
+
+it("One key id naming two keys is refused", () => {
+  assert.strictEqual(parseEntitlementKeys({ keys: [key("main", "A"), key("main", "B")] }), undefined)
+  assert.strictEqual(parseEntitlementKeys({ keys: [key("main", "A"), key("next", "B")] })?.length, 2)
+})
