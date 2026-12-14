@@ -94,6 +94,21 @@ export type ValidationResult<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly problems: readonly string[] }
 
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 export error ManifestInvalid { problems: readonly string[]; message: string }
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
@@ -159,7 +174,7 @@ export function validateApkReleaseManifest(
   } else if (policy.currentVersionCode !== undefined && versionCode <= policy.currentVersionCode) {
     problems.push(`versionCode ${versionCode} must be greater than currentVersionCode ${policy.currentVersionCode}`)
   }
-  const versionName = typeof raw.versionName === "string" ? raw.versionName.trim() : ""
+  const versionName = typeof raw.versionName === "string" ? visibleText(raw.versionName) ?? "" : ""
   if (versionName.length === 0 || versionName.length > 128) problems.push("versionName must be non-empty")
   const apkUrl = typeof raw.apkUrl === "string" ? raw.apkUrl.trim() : ""
   problems.push(...validateOtaUrl(apkUrl, policy.allowedHosts, policy.allowLoopbackHttp === true))
@@ -180,11 +195,11 @@ export function validateApkReleaseManifest(
   if (minSdk !== undefined && (!Number.isInteger(minSdk) || minSdk < 21 || minSdk > 100)) {
     problems.push("minSdk must be an integer between 21 and 100")
   }
-  const publishedAt = raw.publishedAt === undefined ? undefined : typeof raw.publishedAt === "string" ? raw.publishedAt : ""
+  const publishedAt = raw.publishedAt === undefined ? undefined : typeof raw.publishedAt === "string" ? visibleText(raw.publishedAt) ?? "" : ""
   if (raw.publishedAt !== undefined && (publishedAt === undefined || publishedAt.length === 0)) {
     problems.push("publishedAt must be a non-empty string when provided")
   }
-  const releaseNotes = raw.releaseNotes === undefined ? undefined : typeof raw.releaseNotes === "string" ? raw.releaseNotes : ""
+  const releaseNotes = raw.releaseNotes === undefined ? undefined : typeof raw.releaseNotes === "string" ? visibleText(raw.releaseNotes) : ""
   if (raw.releaseNotes !== undefined && typeof raw.releaseNotes !== "string") {
     problems.push("releaseNotes must be a string when provided")
   }
@@ -280,7 +295,7 @@ export function validateOsOtaManifest(
   if (!Number.isInteger(sizeBytes) || sizeBytes <= 0 || sizeBytes > MAX_OS_OTA_BYTES) {
     problems.push(`sizeBytes must be between 1 and ${MAX_OS_OTA_BYTES}`)
   }
-  const buildFingerprint = typeof raw.buildFingerprint === "string" ? raw.buildFingerprint.trim() : ""
+  const buildFingerprint = typeof raw.buildFingerprint === "string" ? visibleText(raw.buildFingerprint) ?? "" : ""
   if (buildFingerprint.length === 0 || buildFingerprint.length > 4096) {
     problems.push("buildFingerprint must be non-empty and at most 4096 characters")
   } else if (policy.currentBuildFingerprint !== undefined && buildFingerprint === policy.currentBuildFingerprint) {
