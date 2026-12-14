@@ -1,0 +1,11 @@
+// run328a-calendar-inverted-window
+import { assert, it } from "@effect/vitest"
+import { eventInWindow } from "../src/plugin/providers.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const event = { startAt: "2026-01-01T00:00:00Z", endAt: "2026-01-03T00:00:00Z" }
+    assert.strictEqual(eventInWindow(event, Date.parse("2026-01-02T12:00:00Z"), Date.parse("2026-01-02T00:00:00Z")), false)
+    assert.strictEqual(eventInWindow(event, Date.parse("2026-01-02T00:00:00Z"), Date.parse("2026-01-02T12:00:00Z")), true)
+  })
+})
