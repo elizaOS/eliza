@@ -117,7 +117,10 @@ module node {
         if (temporaryDirectory === undefined) delete workerSettings.TMPDIR
         else workerSettings.TMPDIR = temporaryDirectory
         const offered = Object.entries(workerSettings)
-        const classes = offered.map(([, value]) => valueClass(value, secrets))
+        const classes = offered.map(([key, value]) => {
+          const byKey = valueClass(key, secrets)
+          return byKey === "PlainSetting" ? valueClass(value, secrets) : byKey
+        })
         const allowed = new Set(await permit([...new Set(classes)]))
         const env = Object.fromEntries(offered.filter((_entry, index) => allowed.has(classes[index])))
         const current = await measureWorker(launch)
