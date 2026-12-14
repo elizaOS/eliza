@@ -47,7 +47,7 @@ const ADD_TO_CART_PATTERN = /\b(?:add\s+to\s+(?:cart|bag|basket))\b/iu
 const FUNDING_CLASSIFICATION_PATTERN = /\b(?:card|credit|debit|bank|account|routing|iban|cvv|cvc|iban|ach)\b/iu
 const QUALIFYING_TOTAL_PATTERN = /\b(?:order\s+total|grand\s+total|total\s+price|total\s+to\s+pay|total\s+today|subtotal)\s*:?\s*(?:[$€£¥₹₩]|USD|EUR|GBP)?\s*\d[\d,]*(?:\.\d{1,2})?/giu
 const EXCLUDED_TOTAL_MODIFIER_PATTERN = /\b(?:still\s+due|owed|outstanding)\b/iu
-const TOTAL_CLAUSE_BOUNDARY_PATTERN = /[\r\n;!?|•—–]/u
+const TOTAL_CLAUSE_BOUNDARY_PATTERN = /[\r\n\t;!?|•—–:\/]/u
 const OPT_IN_WORDS_PATTERN = /\b(?:subscribe|auto[-\s]?renew|recurring|save\s+card|marketing|newsletter|protect|insurance|warranty|add[-\s]?on|tip|donation|membership|terms|charge)\b/iu
 
 export function rawElementName(element: RenderedControlElement): string {
@@ -85,23 +85,27 @@ function sendsFormControl(element: RenderedControlElement): boolean {
   return element.tag.toLowerCase() === "button" && type === "" && typeof element.formIndex === "number" && Number.isInteger(element.formIndex)
 }
 
-function isSentencePeriod(text: string, index: number): boolean {
-  if (text[index] !== ".") return false
+function isTotalClauseBoundary(text: string, index: number): boolean {
+  const char = text[index]
+  if (TOTAL_CLAUSE_BOUNDARY_PATTERN.test(char)) return true
   const prev = text[index - 1] ?? ""
   const next = text[index + 1] ?? ""
-  return !(/\d/.test(prev) && /\d/.test(next))
+  if (char === "." || char === ",") return !(/\d/.test(prev) && /\d/.test(next))
+  if (char === " ") return prev === " " || next === " "
+  if (char === "-") return prev === " " && next === " "
+  return false
 }
 
 function localTotalClause(text: string, start: number, end: number): string {
   let left = start
   while (left > 0) {
     const idx = left - 1
-    if (TOTAL_CLAUSE_BOUNDARY_PATTERN.test(text[idx]) || isSentencePeriod(text, idx)) break
+    if (isTotalClauseBoundary(text, idx)) break
     left = idx
   }
   let right = end
   while (right < text.length) {
-    if (TOTAL_CLAUSE_BOUNDARY_PATTERN.test(text[right]) || isSentencePeriod(text, right)) break
+    if (isTotalClauseBoundary(text, right)) break
     right += 1
   }
   return text.slice(left, right)
