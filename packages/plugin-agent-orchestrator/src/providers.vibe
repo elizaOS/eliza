@@ -310,8 +310,8 @@ export function verifiedUrlsExcludingDead(text: string, deadUrls: readonly strin
   const dead = new Set(deadUrls)
   const urls: string[] = []
   for (const match of text.matchAll(URL_IN_TEXT_RE)) {
-    const raw = match[0].replace(/[.,;:!?]+$/u, "")
-    if (dead.has(raw)) continue
+    const raw = match[0]
+    if (dead.has(raw) || dead.has(raw.replace(/[.,;:!?]+$/u, ""))) continue
     try {
       const parsed = new URL(raw)
       if (!isLoopbackHost(parsed.hostname)) urls.push(raw)
