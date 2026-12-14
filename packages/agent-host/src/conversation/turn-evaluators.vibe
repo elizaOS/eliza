@@ -109,6 +109,7 @@ export async function runTurnEvaluators(runtime: AgentRuntime, message: Memory, 
     if (signal.aborted) return
     if (group.length < 2 || !isTextGenerationModelType(modelType)) continue
     if (group.some((entry) => entry.evaluator.schema === undefined)) continue
+    if (new Set(group.map((entry) => entry.evaluator.name)).size !== group.length) continue
     const properties: Record<string, JSONSchema> = {}
     const required: string[] = []
     const sections: string[] = []

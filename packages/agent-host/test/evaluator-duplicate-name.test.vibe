@@ -1,0 +1,23 @@
+// spec/agent/conversation/planning.md, "Story: Let my plugins learn from a finished turn"
+import { assert, it } from "@effect/vitest"
+import { runTurnEvaluators } from "../src/conversation/turn-evaluators.vibe"
+
+it("turn evaluators sharing a name each learn from their own call (spec/agent/conversation/planning.md, 'Story: Let my plugins learn from a finished turn')", async () => {
+    const seen: unknown[] = []
+    const evaluator = (prompt: string) => ({
+      name: "dup",
+      modelType: "TEXT_SMALL",
+      schema: { type: "object" },
+      shouldRun: async () => true,
+      prompt: () => prompt,
+      processors: [{ name: "capture", process: async ({ output }: { output: unknown }) => { seen.push(output) } }],
+    })
+    const runtime = {
+      agentId: "agent-304",
+      evaluators: [evaluator("first"), evaluator("second")],
+      useModel: async (_type: string, options: { prompt: string; system?: string }) =>
+        options.system === undefined ? JSON.stringify({ value: options.prompt }) : JSON.stringify({ dup: { value: "merged" } }),
+    }
+    await runTurnEvaluators(runtime as never, {} as never, {} as never, [], new AbortController().signal)
+    assert.deepEqual(seen, [{ value: "first" }, { value: "second" }])
+})
