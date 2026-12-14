@@ -1,0 +1,21 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { sanitizeLogPrefixName } from "../src/utils/log-prefix.vibe"
+
+it("sanitizeLogPrefixName keeps a prefix name inside its brackets (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  // A name from APP_CLI_NAME / --name= could close its own bracket and forge
+  // a following log line; control characters and brackets are dropped.
+  assert.strictEqual(
+    sanitizeLogPrefixName("evil]\n[eliza] forged"),
+    "evil eliza forged",
+  )
+  assert.strictEqual(sanitizeLogPrefixName("x]\r\nFAKE"), "x FAKE")
+  // Blank-rendering names count as unset so the next source can name the
+  // prefix instead of producing "[]" or a zero-width prefix.
+  assert.strictEqual(sanitizeLogPrefixName("\u200b\ufeff"), null)
+  assert.strictEqual(sanitizeLogPrefixName("   "), null)
+  assert.strictEqual(sanitizeLogPrefixName(""), null)
+  // Ordinary names survive, with whitespace collapsed.
+  assert.strictEqual(sanitizeLogPrefixName("  My   App  "), "My App")
+  assert.strictEqual(sanitizeLogPrefixName("myapp"), "myapp")
+})
