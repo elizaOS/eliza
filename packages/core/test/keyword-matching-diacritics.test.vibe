@@ -1,0 +1,21 @@
+// spec/core/protocols.md, "Story: Match catalog keywords without changing their authored identity or order"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  findKeywordTermMatch,
+  normalizeKeywordMatchText,
+  textIncludesKeywordTerm,
+} from "../src/i18n/keyword-matching.vibe"
+
+describe("keyword-matching diacritic folding", () => {
+  it("matches a keyword whether the text or the term carries the diacritics", () => {
+    assert.strictEqual(textIncludesKeywordTerm("un café au lait", "cafe"), true)
+    assert.strictEqual(textIncludesKeywordTerm("send your resume today", "résumé"), true)
+    assert.strictEqual(textIncludesKeywordTerm("die Straße ist lang", "straße"), true)
+    assert.strictEqual(normalizeKeywordMatchText("  İstanbul   CAFÉ "), "istanbul cafe")
+  })
+
+  it("keeps word boundaries and the authored term identity", () => {
+    assert.strictEqual(textIncludesKeywordTerm("cafés are open", "cafe"), false)
+    assert.strictEqual(findKeywordTermMatch("un café", ["thé", "café"]), "café")
+  })
+})
