@@ -952,6 +952,17 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
     current: [true, true, true, true], other: false, external: undefined, accepts: [true, false, false, false, false, false],
   }))
   const refreshed = try act({ action: "list" }, requestingRoom.id, question)
+  const dayOf = (result: ActionResult) => (result.data as { readonly scheduled: { readonly date: string } }).scheduled.date
+  const today = dayOf(refreshed)
+  const tomorrow = new Date(Date.parse(today + "T00:00:00Z") + 86_400_000).toISOString().slice(0, 10)
+  const next = try act({ action: "list", date: today }, requestingRoom.id, "Which workflows are scheduled tomorrow?")
+  const dated = try act({ action: "list" }, requestingRoom.id, "Which workflows are due on 2032-02-29?")
+  const impossible = try act({ action: "list" }, requestingRoom.id, "Which workflows are due on 2031-02-29?")
+  const unintended = try act({ action: "run", workflowName: "Morning check-in" }, requestingRoom.id, question)
+  try check(() => assert.deepStrictEqual(
+    [dayOf(next), dayOf(dated), impossible.success, unintended.success, unintended.effectReceipts],
+    [tomorrow, "2032-02-29", false, false, undefined],
+  ))
   const offState = prompts.map(({ enabled, revision }) => ({ enabled, revision }))
   const onUnsaid = try act({ action: "activate", workflowName: "daily summary" }, requestingRoom.id, "Turn it back on")
   const offAfterUnsaid = prompts.map(({ enabled }) => enabled)

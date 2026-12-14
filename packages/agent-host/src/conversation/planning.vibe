@@ -323,6 +323,7 @@ export function showsApp(action: Action, app: AgentContext): void {
 export const turnNotes = new WeakMap<Action, (runtime: IAgentRuntime, message: Memory) => string | undefined>()
 
 export interface ReadFirst {
+  readonly requiresSuccess?: true
   readonly note: string
   readonly notRead: string
   readonly reads: (params: Record<string, unknown>) => boolean
@@ -1103,10 +1104,13 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
   const called: ToolCall[] = []
   let heldAsked = false
   const held = (words: string, toolsLeft: boolean) => {
-    const owed = owedReads.find(({ action, reads }) => !called.some((call) => {
-      const unwrapped = unwrapCallTarget(call, paramsOf(call), named)
-      return unwrapped.callName === action && reads(recordedParams(unwrapped.action, unwrapped.params))
-    }))
+    const owed = owedReads.find(({ action, reads, requiresSuccess }) => {
+      if (requiresSuccess) return !steps.some((step) => step.action === action && step.result.success && reads(step.params))
+      return !called.some((call) => {
+        const unwrapped = unwrapCallTarget(call, paramsOf(call), named)
+        return unwrapped.callName === action && reads(recordedParams(unwrapped.action, unwrapped.params))
+      })
+    })
     const kind = heldAnswer(owed !== undefined, claimsWork(words), nothingRan(steps.flatMap(({ outcomes }) => outcomes.map(({ outcome }) => outcome))), asksWhatIs(typeof message.content.text === "string" ? message.content.text : ""))
     return { move: heldMove(kind, heldAsked, toolsLeft), note: owed?.note ?? workUndoneNote, fixed: owed?.notRead ?? workUndone }
   }
