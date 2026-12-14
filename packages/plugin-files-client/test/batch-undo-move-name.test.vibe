@@ -1,0 +1,39 @@
+// spec/files/reviewedOperations.md, "Story: Keep every batch outcome, including the ones I cannot be sure of"
+import { assert, it } from "@effect/vitest"
+import { runBatch, undoBatch } from "../src/storage/batch.vibe"
+import { FilesVolume, VolumeRefused } from "../src/storage/volume.vibe"
+
+it.effect('undoing a batch move restores the original name a collision renamed (spec/files/reviewedOperations.md, "Story: Keep every batch outcome, including the ones I cannot be sure of")', effect () => {
+  const renames: string[][] = []
+  const unused = () => new VolumeRefused({ status: "unavailable", message: "unused" })
+  const volume = Layer.succeed(FilesVolume, {
+    effect state() { throw unused() },
+    effect requestAccess() { throw unused() },
+    effect list() { throw unused() },
+    effect category() { throw unused() },
+    effect query() { throw unused() },
+    effect reviewedIdentities() { throw unused() },
+    effect transfer(input) {
+      const path = input.paths[0] ?? ""
+      const name = path.slice(path.lastIndexOf("/") + 1)
+      const landed = input.dest === "Archive" ? "lease (1).pdf" : name
+      return [{ path, status: "moved" as const, to: `${input.dest}/${landed}` }]
+    },
+    effect trash() { throw unused() },
+    effect trashList() { throw unused() },
+    effect restore() { throw unused() },
+    effect emptyTrash() { throw unused() },
+    effect createFolder() { throw unused() },
+    effect rename(path, name) {
+      renames.push([path, name])
+      return `${path.slice(0, path.lastIndexOf("/"))}/${name}`
+    },
+    effect share() { throw unused() },
+    effect open() { throw unused() },
+  })
+  provide volume {
+    const report = try runBatch({ kind: "move", paths: ["Docs/lease.pdf"], dest: "Archive" }, () => false)
+    try undoBatch(report)
+  }
+  assert.deepStrictEqual(renames, [["Docs/lease (1).pdf", "lease.pdf"]])
+})
