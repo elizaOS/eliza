@@ -1,0 +1,12 @@
+// spec/cloud/operator.md, "Credits go only to an active account"; spec/cloud/billing/funds.md, "A fresh request id adds credits, a replay with the same amount answers the first entry, and any other replay is refused"
+import { assert, it } from "@effect/vitest"
+import { creditAmountMicros } from "../src/operator/accounts.vibe"
+
+it("operator credits add only in an amount that reads exactly (spec/cloud/operator.md, 'Credits go only to an active account')", () => {
+    assert.strictEqual(creditAmountMicros("1500000"), 1500000)
+    assert.strictEqual(creditAmountMicros("9007199254740991"), 9007199254740991)
+    assert.strictEqual(Number.isNaN(creditAmountMicros("9999999999999999")), true)
+    assert.strictEqual(Number.isNaN(creditAmountMicros("9007199254740992")), true)
+    assert.strictEqual(Number.isNaN(creditAmountMicros("1.5")), true)
+    assert.strictEqual(Number.isNaN(creditAmountMicros("-5")), true)
+})
