@@ -1,0 +1,19 @@
+// spec/core/traces.md, "Story: Retain enrich and retire active trace records"
+import { assert, it } from "@effect/vitest"
+import { ActivePromptTraces } from "../src/runtime/active-prompt-traces.vibe"
+
+it("a non-finite signal does not poison the composite score (spec/core/traces.md)", () => {
+  const traces = new ActivePromptTraces()
+  const runId = "11111111-1111-4111-8111-111111111111" as never
+  traces.record({
+    id: "trace-1", traceVersion: 1, type: "trace", promptKey: "p", modelSlot: "s", modelId: "m",
+    runId, variant: "baseline", parseSuccess: true, schemaValid: true, validationCodesMatched: true,
+    retriesUsed: 0, tokenEstimate: 0, latencyMs: 0, createdAt: Date.now(),
+    scoreCard: { signals: [], compositeScore: 0 },
+  })
+  traces.enrichTrace(runId, { source: "action", kind: "actionSuccess", value: 1, weight: 1 })
+  traces.enrichTrace(runId, { source: "action", kind: "actionSuccess", value: 1, weight: NaN })
+  traces.enrichTrace(runId, { source: "action", kind: "actionSuccess", value: Infinity, weight: 1 })
+  const [trace] = traces.getActiveTracesForRun(runId)
+  assert.strictEqual(trace?.scoreCard.compositeScore, 1)
+})

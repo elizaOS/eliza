@@ -36,10 +36,11 @@ function compositeScore(scoreCard: ScoreCardData): number {
   let totalWeight = 0
   for (const signal of scored) {
     const value = signal.value
-    if (typeof value !== "number" || Number.isNaN(value)) continue
+    if (typeof value !== "number" || !Number.isFinite(value)) continue
     const key = `${signal.source}:${signal.kind}`
     const wildcardKey = `${signal.source}:*`
     const weight = signal.weight ?? DEFAULT_SIGNAL_WEIGHTS[key] ?? DEFAULT_SIGNAL_WEIGHTS[wildcardKey] ?? 1.0
+    if (!Number.isFinite(weight) || weight < 0) continue
     weightedSum += value * weight
     totalWeight += weight
   }
