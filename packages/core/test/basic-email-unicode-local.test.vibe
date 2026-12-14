@@ -1,0 +1,22 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { basicEmailValid, findBasicEmailSpans, redactBasicEmails } from "../src/security/basic-email.vibe"
+
+it('a Unicode local part that basicEmailValid accepts is found and redacted whole (spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work")', () => {
+  for (const address of [
+    "josé@example.com",
+    "用户@example.com",
+    "müller+tag@example.co.uk",
+    "jose\u0301@example.com",
+    "𐍈@example.com",
+  ]) {
+    assert.isTrue(basicEmailValid(address))
+    assert.deepStrictEqual(findBasicEmailSpans(`mail ${address} end`), [
+      { value: address, start: 5, end: 5 + address.length },
+    ])
+    assert.strictEqual(redactBasicEmails(`mail ${address} end`), "mail [EMAIL] end")
+  }
+  assert.deepStrictEqual(findBasicEmailSpans("mail alice@example.com end"), [
+    { value: "alice@example.com", start: 5, end: 22 },
+  ])
+})
