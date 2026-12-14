@@ -1,0 +1,12 @@
+// run318a-clock-expired-running-timer
+import { assert, it } from "@effect/vitest"
+import { adoptEarlierClock } from "../src/adopt.vibe"
+
+it.effect("regression", effect () => {
+  const snapshot = JSON.stringify({ timers: [{ durationMs: 60_000, remainingMs: 60_000, status: "running", startedAtMs: 0, endAtMs: 1_000, ringStartedAtMs: null, revision: 1 }] })
+  const adopted = try adoptEarlierClock(snapshot, { now: 2_000, zone: "UTC" })
+  try Effect.try(() => {
+    assert.ok(JSON.stringify(adopted.timers).includes('"Ringing"'))
+    assert.equal(JSON.stringify(adopted.timers).includes('"Running"'), false)
+  })
+})
