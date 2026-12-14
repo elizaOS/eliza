@@ -1,0 +1,10 @@
+// run324a-browser-search-site-fragment
+import { assert, it } from "@effect/vitest"
+import { parseBrowserControl } from "../src/contract.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.equal(parseBrowserControl({ type: "browser_search", query: "cats", site: "https://example.com/search#results" }).ok, false)
+    assert.equal(parseBrowserControl({ type: "browser_search", query: "cats", site: "https://example.com/search" }).ok, true)
+  })
+})
