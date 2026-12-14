@@ -1,5 +1,6 @@
 // spec/core/plugins.md, "Story: Load and roll back a plugin"
 import { assert, it } from "@effect/vitest"
+import { addLogListener, type LogEntry } from "../src/logger.vibe"
 import {
   isValidPluginShape,
   normalizePluginName,
@@ -164,4 +165,103 @@ it.effect('preserves null/undefined validation, valid plugin shapes, scoped alia
     true,
   )
   assert.deepStrictEqual(testOrder.map((p) => p.name), ["base", "test-helper", "app"])
+})
+
+it.effect('preserves explicit map-key precedence and logs first-wins resolution for duplicate canonical names in resolvePluginDependencies (spec/core/plugins.md, "Story: Load and roll back a plugin")', effect () => {
+  const consumer: Plugin = {
+    name: "consumer",
+    description: "Depends on explicit key foo",
+    dependencies: ["foo"],
+  }
+  const explicitKeyTarget: Plugin = {
+    name: "alpha",
+    description: "Registered under explicit map key foo",
+  }
+  const depB: Plugin = {
+    name: "dep-b",
+    description: "Dependency of canonical foo plugin",
+  }
+  const canonicalFoo: Plugin = {
+    name: "foo",
+    description: "Canonical foo registered under alias key",
+    dependencies: ["dep-b"],
+  }
+
+  const keyPrecedenceOrder = resolvePluginDependencies(
+    new Map<string, Plugin>([
+      ["consumer", consumer],
+      ["foo", explicitKeyTarget],
+      ["alias-foo", canonicalFoo],
+      ["dep-b", depB],
+    ]),
+  )
+  assert.deepStrictEqual(keyPrecedenceOrder.map((p) => p.name), [
+    "alpha",
+    "consumer",
+    "dep-b",
+    "foo",
+  ])
+
+  const depFirst: Plugin = { name: "dep-first", description: "First duplicate dep" }
+  const depSecond: Plugin = { name: "dep-second", description: "Second duplicate dep" }
+  const dupFirst: Plugin = {
+    name: "dup",
+    description: "First duplicate canonical plugin",
+    dependencies: ["dep-first"],
+  }
+  const dupSecond: Plugin = {
+    name: "dup",
+    description: "Second duplicate canonical plugin",
+    dependencies: ["dep-second"],
+  }
+  const dupConsumer: Plugin = {
+    name: "dup-consumer",
+    description: "Depends on canonical dup",
+    dependencies: ["dup"],
+  }
+  const secondKeyConsumer: Plugin = {
+    name: "second-key-consumer",
+    description: "Depends on second duplicate map key",
+    dependencies: ["second-dup"],
+  }
+
+  const logged: LogEntry[] = []
+  const unsubscribe = addLogListener((entry) => {
+    logged.push(entry)
+  })
+  const dupOrder = try Effect.ensuring(
+    Effect.sync(() =>
+      resolvePluginDependencies(
+        new Map<string, Plugin>([
+          ["dup-consumer", dupConsumer],
+          ["second-key-consumer", secondKeyConsumer],
+          ["first-dup", dupFirst],
+          ["second-dup", dupSecond],
+          ["dep-first", depFirst],
+          ["dep-second", depSecond],
+        ]),
+      ),
+    ),
+    Effect.sync(() => {
+      unsubscribe()
+    }),
+  )
+
+  assert.deepStrictEqual(dupOrder.map((p) => p.name), [
+    "dep-first",
+    "dup",
+    "dup-consumer",
+    "second-key-consumer",
+    "dep-second",
+  ])
+  assert.strictEqual(dupOrder.find((p) => p.name === "dup"), dupFirst)
+  assert.strictEqual(
+    logged.some(
+      (entry) =>
+        entry.msg.includes("Duplicate canonical plugin name detected; keeping first registered plugin")
+        && entry.msg.includes("pluginName=dup")
+        && entry.msg.includes("mapEntry=second-dup"),
+    ),
+    true,
+  )
 })
