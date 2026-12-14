@@ -1,0 +1,11 @@
+// run322a-signal-paginate-nan-limit
+import { assert, it } from "@effect/vitest"
+import { paginateSlice } from "../src/account/backend-shared.ts"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const page = paginateSlice([1, 2, 3], "", Number.NaN)
+    assert.deepEqual(page.items, [1])
+    assert.equal(page.cursor, "p:1")
+  })
+})
