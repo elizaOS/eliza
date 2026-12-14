@@ -1,0 +1,23 @@
+// spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"
+import { assert, it } from "@effect/vitest"
+import { Schema } from "effect"
+import { MapsPlace } from "../src/services/maps.schema.ts"
+
+const decode = Schema.decodeUnknownOption(MapsPlace)
+const place = (phone: string) =>
+  decode({
+    providerId: "osm",
+    id: "node/1",
+    name: "Cafe",
+    coordinate: { latitude: 1, longitude: 2 },
+    phone,
+    attribution: "OpenStreetMap",
+    fetchedAt: 1,
+  })._tag
+
+it("a place phone must hold a digit", () => {
+  assert.strictEqual(place("---"), "None")
+  assert.strictEqual(place("..."), "None")
+  assert.strictEqual(place("() ."), "None")
+  assert.strictEqual(place("+1 (555) 010-2030"), "Some")
+})
