@@ -6,9 +6,11 @@ it.effect("regression", effect () => {
   const device = { getLocaleInfo: () => Promise.resolve({ locale: "!!bad!!", hour24: true }) }
   const fallen = try readNativeLocale(device as never, { fallbackLocale: "fr-FR" })
   const unreadable = try readNativeLocale(device as never, { registered: false, fallbackLocale: "!!bad!!" })
+  const underscore = try readNativeLocale({ getLocaleInfo: () => Promise.resolve({ locale: "en_US", hour24: true }) } as never, { fallbackLocale: "fr-FR" })
   try Effect.try(() => {
     assert.equal(fallen.locale, "fr-FR")
     assert.equal(fallen.source, "web-fallback")
     assert.notEqual(unreadable.locale, "!!bad!!")
+    assert.equal(underscore.locale, "en-US")
   })
 })

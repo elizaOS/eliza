@@ -26,9 +26,10 @@ function usableLocale(value: string | undefined): string | undefined {
   if (value === undefined) return undefined
   const trimmed = value.trim()
   if (trimmed === "") return undefined
+  const normalized = trimmed.replaceAll("_", "-")
   try {
-    new Intl.Locale(trimmed.replaceAll("_", "-"))
-    return trimmed
+    new Intl.Locale(normalized)
+    return normalized
   } catch {
     return undefined
   }
