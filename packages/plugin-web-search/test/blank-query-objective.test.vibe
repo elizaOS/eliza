@@ -1,6 +1,6 @@
 // spec/webSearch/edge.md, "Public article fetch validates canonical public URLs and batch bounds before dispatch"
 import { assert, it } from "@effect/vitest"
-import { searchKeylessWeb, visibleText } from "../src/keyless-web-search.vibe"
+import { fetchKeylessWebTransport, searchKeylessWeb, visibleText } from "../src/keyless-web-search.vibe"
 
 it.effect('blank-rendering text reads as unset', effect () => {
   try Effect.try(() => {
@@ -8,6 +8,32 @@ it.effect('blank-rendering text reads as unset', effect () => {
     assert.strictEqual(visibleText("\u1160"), undefined)
     assert.strictEqual(visibleText("\u0600"), undefined)
     assert.strictEqual(visibleText(" visible "), "visible")
-    assert.strictEqual(typeof searchKeylessWeb, "function")
+    assert.strictEqual(visibleText("\uFFFC"), undefined)
+    assert.strictEqual(visibleText("\u{16FE4}"), undefined)
   })
+})
+
+it('blank-rendering query and objective reject before dispatch', async () => {
+  let fetched = false
+  const fetchImpl = async () => {
+    fetched = true
+    throw new Error("must not dispatch")
+  }
+  for (const blank of ["\u200b", "\uFFFC", "\u{16FE4}"]) {
+    let queryError = ""
+    try {
+      await searchKeylessWeb(blank, { fetchImpl })
+    } catch (e) {
+      queryError = e instanceof Error ? e.message : String(e)
+    }
+    assert.strictEqual(queryError, "Web search query is required")
+    let objectiveError = ""
+    try {
+      await fetchKeylessWebTransport(["https://example.com/"], { objective: blank, fetchImpl })
+    } catch (e) {
+      objectiveError = e instanceof Error ? e.message : String(e)
+    }
+    assert.strictEqual(objectiveError, "Bounded web fetch objective required")
+  }
+  assert.strictEqual(fetched, false)
 })
