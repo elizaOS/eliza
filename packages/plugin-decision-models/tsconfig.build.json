@@ -8,6 +8,8 @@
     "rewriteRelativeImportExtensions": true
   },
   "include": [
-    "src"
+    "src",
+    "gen/*.ts",
+    "gen/*.vibe"
   ]
 }
