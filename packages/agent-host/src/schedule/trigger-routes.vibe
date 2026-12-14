@@ -82,8 +82,8 @@ const refusal = {
 const wireStatus = { RunSuccess: "success", RunError: "error", RunSkipped: "skipped" } as const satisfies Record<RunStatus, string>
 const wireSource = { RunNow: "manual", Scheduled: "scheduler", FromEvent: "event" } as const satisfies Record<RunSource, string>
 
-function knownZone(zone: string): boolean {
-  try { return new Intl.DateTimeFormat("en-US", { timeZone: zone }).resolvedOptions().timeZone !== "" }
+export function knownZone(zone: string): boolean {
+  try { return new Intl.DateTimeFormat("en-US", { timeZone: zone.trim() }).resolvedOptions().timeZone !== "" }
   catch { return false }
 }
 
@@ -126,7 +126,7 @@ function draftOf(sent: SentDraft): TriggerDraft {
     : "cronExpression" in sent ? { kind: "cron", expression: sent.cronExpression.trim() }
     : { kind: "event", eventKind: sent.eventKind.trim() }
   return {
-    displayName: sent.displayName.trim(), instructions: sent.instructions.trim(), timezone: sent.timezone, timing,
+    displayName: sent.displayName.trim(), instructions: sent.instructions.trim(), timezone: sent.timezone.trim(), timing,
     deliveryConversationId: sent.deliveryConversationId,
   }
 }
