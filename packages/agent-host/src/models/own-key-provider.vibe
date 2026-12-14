@@ -21,7 +21,7 @@ function declaredOf(declared: OwnKeySampling | undefined): SamplingDeclaration {
 }
 
 export function ownKeyBaseUrl(baseUrl: string): string {
-  return baseUrl.replace(/\/+$/, "")
+  return baseUrl.trim().replace(/\/+$/, "")
 }
 
 export function registerOwnKeyModels(runtime: IAgentRuntime, binding: Binding, own: OwnKeyModels): void {
