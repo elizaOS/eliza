@@ -1,0 +1,20 @@
+// spec/knowledge/search.md, "Search admits only chunks that belong to a readable document"
+import { assert, it } from "@effect/vitest"
+import { KnowledgeService } from "../src/service.vibe"
+
+it.effect("regression", effect () => {
+  const rows = new Map<string, unknown>()
+  const host = {
+    getCache: async <T,>(key: string) => rows.get(key) as T | undefined,
+    setCache: async <T,>(key: string, value: T) => { rows.set(key, value); return true },
+  }
+  const service = new KnowledgeService(undefined, host)
+  try service.ingestDocumentEffect({ docId: "doc-a", ownerId: "owner-a", title: "Shared", content: "shared term alpha" })
+  try service.ingestDocumentEffect({ docId: "doc-b", ownerId: "owner-b", title: "Private", content: "private term beta" })
+  rows.set("knowledge:payload:doc-a", {
+    content: "shared term alpha",
+    chunks: [{ chunkId: "doc-b#0", docId: "doc-b", index: 0, text: "shared term secret", tokens: ["shared", "term", "secret"] }],
+  })
+  const hits = try service.searchDocumentsEffect("owner-a", "shared term")
+  try Effect.try(() => assert.strictEqual(hits.length, 0))
+})
