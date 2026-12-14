@@ -1,0 +1,13 @@
+// spec/cloud/services/speech.md, "Story: Speak a reply as audio"
+import { assert, it } from "@effect/vitest"
+import { Option, Schema } from "effect"
+import { SynthesisBody } from "../src/services/speech-batch.schema.ts"
+
+const decode = Schema.decodeUnknownOption(SynthesisBody)
+
+it("a synthesis request needs words and named ids that read (spec/cloud/services/speech.md)", () => {
+  assert.isTrue(Option.isNone(decode({ text: "   " })))
+  assert.isTrue(Option.isNone(decode({ text: "hi", voiceId: " " })))
+  assert.isTrue(Option.isNone(decode({ text: "hi", modelId: "" })))
+  assert.isTrue(Option.isSome(decode({ text: "hi", voiceId: "voice-1" })))
+})
