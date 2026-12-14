@@ -1,0 +1,13 @@
+// spec/calendar/aggregateMerge.md, "Exact link revisions or portable occurrence identity determine which copies can share a row"
+import { assert, it } from "@effect/vitest"
+import { pairingKeyOf } from "../src/feed/merge.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const local = { provider: "eliza", side: "owner", agentId: "agent", calendarId: "primary", id: "shared-id" } as const
+    assert.strictEqual(pairingKeyOf(local), pairingKeyOf({ ...local }))
+    assert.notStrictEqual(pairingKeyOf(local), pairingKeyOf({ ...local, provider: "google" }))
+    assert.notStrictEqual(pairingKeyOf(local), pairingKeyOf({ ...local, agentId: "other" }))
+    assert.notStrictEqual(pairingKeyOf(local), pairingKeyOf({ ...local, calendarId: "work" }))
+  })
+})
