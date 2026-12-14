@@ -186,7 +186,8 @@ export function slackModelKind(kind: SlackConversationKind): SlackChannelKind {
 }
 
 export function slackMentions(text: string, owner: string): boolean {
-  return text.includes(`<@${owner}>`) || text.includes(`<@${owner}|`)
+  const id = owner.trim()
+  return id !== "" && (text.includes(`<@${id}>`) || text.includes(`<@${id}|`))
 }
 
 export function slackIsSystem(subtype: string | undefined): boolean {

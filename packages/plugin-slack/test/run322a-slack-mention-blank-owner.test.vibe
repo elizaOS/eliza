@@ -1,0 +1,10 @@
+// run322a-slack-mention-blank-owner
+import { assert, it } from "@effect/vitest"
+import { slackMentions } from "../src/user/workspace.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.equal(slackMentions("<@> hi", ""), false)
+    assert.equal(slackMentions("<@U123> hi", " U123 "), true)
+  })
+})
