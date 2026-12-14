@@ -20,4 +20,13 @@ it("no screen use is recorded under a blank-rendering subject or source", () => 
   ])
   assert.strictEqual(breakdown.activeMs, 0)
   assert.deepStrictEqual(breakdown.sources, [])
+  const padded = screenBreakdown(" owner ", { fromMs: 1000, untilMs: 10_000 }, [
+    { ...base, subjectId: "owner", sourceId: "ios" },
+  ])
+  assert.strictEqual(padded.ownerId, "owner")
+  assert.strictEqual(padded.activeMs, 3000)
+  const paddedEvent = screenBreakdown("owner", { fromMs: 1000, untilMs: 10_000 }, [
+    { ...base, subjectId: " owner ", sourceId: "ios" },
+  ])
+  assert.strictEqual(paddedEvent.activeMs, 3000)
 })
