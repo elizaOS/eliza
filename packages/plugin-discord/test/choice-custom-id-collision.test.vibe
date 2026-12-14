@@ -1,0 +1,13 @@
+// spec/discord/commands.md, "A choice button keeps the exact custom_id it was given"
+import { assert, it } from "@effect/vitest"
+import { renderDiscordInteractions } from "../src/commands.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const long = "a".repeat(100)
+    const rendered = renderDiscordInteractions(`[CHOICE:pick]\n${long}first=First\n${long}second=Second\nshort=Short\nshort=Again\n[/CHOICE]`)
+    assert.deepStrictEqual(rendered.blocks[0]?.choices.map((choice) => choice.value), ["short"])
+    const ids = rendered.components.flatMap((row) => (row.components as readonly { readonly custom_id: string }[]).map((button) => button.custom_id))
+    assert.deepStrictEqual(ids, ["short"])
+  })
+})

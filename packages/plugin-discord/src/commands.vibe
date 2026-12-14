@@ -283,6 +283,7 @@ const CHOICE_BLOCK_RE = /\[CHOICE:([a-zA-Z0-9_-]+)(?:\s+id=([a-zA-Z0-9_:-]+))?\]
 
 export function renderDiscordInteractions(rawText: string): DiscordInteractionRender {
   const blocks: DiscordInteractionBlock[] = []
+  const seenCustomIds = new Set<string>()
   const cleaned = rawText.replace(CHOICE_BLOCK_RE, (_m, kind: string, id: string | undefined, body: string) => {
     const choices: DiscordInteractionChoice[] = []
     for (const line of body.split("\n")) {
@@ -290,9 +291,11 @@ export function renderDiscordInteractions(rawText: string): DiscordInteractionRe
       if (!trimmed) continue
       const eq = trimmed.indexOf("=")
       if (eq <= 0) continue
-      const value = truncateWellFormed(trimmed.slice(0, eq).trim(), 100)
+      const rawValue = trimmed.slice(0, eq).trim()
+      const value = truncateWellFormed(rawValue, 100)
       const label = truncateWellFormed(trimmed.slice(eq + 1).trim(), 80)
-      if (value && label && choices.length < 5) {
+      if (value && value === rawValue && label && choices.length < 5 && !seenCustomIds.has(value)) {
+        seenCustomIds.add(value)
         choices.push({ value, label })
       }
     }
