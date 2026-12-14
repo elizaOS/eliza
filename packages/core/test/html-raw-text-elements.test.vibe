@@ -1,0 +1,35 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { stripHtmlRawTextElements } from "../src/utils/html-raw-text.vibe"
+
+it("stripHtmlRawTextElements drops unrendered iframe, noembed, and noframes fallback like script and style (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.deepStrictEqual({
+    iframe: stripHtmlRawTextElements("<p>real</p><iframe src=\"x\"><p>fallback</p></iframe><p>after</p>", { readableText: true }),
+    noembed: stripHtmlRawTextElements("<p>real</p><noembed>fallback</noembed><p>after</p>", { readableText: true }),
+    noframes: stripHtmlRawTextElements("<p>real</p><noframes>fallback</noframes><p>after</p>", { readableText: true }),
+    unclosed: stripHtmlRawTextElements("<p>a</p><iframe>fallback", { readableText: true }),
+    plain: stripHtmlRawTextElements("<p>a</p><iframe>fallback</iframe><p>b</p>"),
+    script: stripHtmlRawTextElements("<p>a</p><script>alert(1)</script><p>b</p>", { readableText: true }),
+  }, {
+    iframe: "<p>real</p> <p>after</p>",
+    noembed: "<p>real</p> <p>after</p>",
+    noframes: "<p>real</p> <p>after</p>",
+    unclosed: "<p>a</p> ",
+    plain: "<p>a</p> <p>b</p>",
+    script: "<p>a</p> <p>b</p>",
+  })
+})
+
+it("stripHtmlRawTextElements keeps xmp content as the literal text a browser renders (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.deepStrictEqual({
+    markup: stripHtmlRawTextElements("<xmp><b>hi</b></xmp>", { readableText: true }),
+    script: stripHtmlRawTextElements("<xmp><script>alert(1)</script></xmp>", { readableText: true }),
+    plain: stripHtmlRawTextElements("<xmp><b>hi</b></xmp>"),
+    textarea: stripHtmlRawTextElements("<textarea><b>hi</b></textarea>", { readableText: true }),
+  }, {
+    markup: "<xmp>&lt;b>hi&lt;/b></xmp>",
+    script: "<xmp>&lt;script>alert(1)&lt;/script></xmp>",
+    plain: "<xmp><b>hi</b></xmp>",
+    textarea: "<textarea>&lt;b>hi&lt;/b></textarea>",
+  })
+})
