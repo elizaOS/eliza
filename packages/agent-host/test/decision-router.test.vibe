@@ -137,6 +137,14 @@ it.effect("Lexical and advisory searches share the same bounded guide payload", 
   assert.deepStrictEqual(advisory, lexical)
   assert.strictEqual(advisory.data?.count, 1)
   assert.isAtMost(String(advisory.text).length, 2_800)
+  configurePlannerProfile(runtime, {
+    appGuideSections: [{ id: "only", title: "Calendar", content: '"Guide details"\n'.repeat(350) }],
+  })
+  const only = try Effect.promise(() => executeToolSearchWithDecision(runtime, message, [], params, ["OWNER"], false))
+  assert.isAtMost(String(only.text).length, 2_800)
+  const serialized = try Effect.try(() => JSON.parse(String(only.text)) as { results: unknown[] })
+  assert.deepStrictEqual(only.data?.results, serialized.results)
+  assert.strictEqual(only.data?.count, 1)
   assert.deepStrictEqual(((advisory.data?.results ?? []) as readonly { id?: string }[]).map(({ id }) => id), ["first"])
 })
 
@@ -380,6 +388,12 @@ it.effect("classifyPreTurn handles source-scoping, sensitive screen redaction, 6
   assert.isFalse(sentState.includes("seed phrase"))
   assert.strictEqual(selectPlannerModel(runtime, slackDecision, 0, 0), ModelType.TEXT_LARGE)
   assert.strictEqual(domainForActionName("SLACK_READ_MESSAGES"), "slack")
+
+  const partialDecision = try Effect.promise(() => classifyPreTurn({
+    runtime, message: makeMessage(runtime, "Read my latest messages"), callerRoles: ["OWNER"],
+    actions: [makeAction("SLACK_ARCHIVE_CHANNEL", "Archive a channel."), ...scaledActions],
+  }))
+  assert.deepStrictEqual(partialDecision?.shortlistedActions.map(({ name }) => name), ["SLACK_READ_MESSAGES"])
 
   mode = "sms_topic"
   const smsTopicMsg = makeMessage(runtime, "Did Sam text me his email?")
@@ -727,6 +741,16 @@ it.effect("handles live Cloudflare Clef 2 continuous float scores and low entrop
   ))
   const searchNames = ((searchResult.data?.results ?? []) as readonly { name?: string }[]).map((item) => item.name)
   assert.deepStrictEqual(searchNames, ["SLACK_READ_MESSAGES"])
+
+  const crowdedActions = [
+    ...actions,
+    ...Array.from({ length: 33 }, (_, i) => makeAction(`APP${i}_FIND_MESSAGES`, "Search the roadmap.")),
+  ]
+  const crowdedDecision = try Effect.promise(() => classifyPreTurn({
+    runtime, message: makeMessage(runtime, "Read the team chat messages about the roadmap"),
+    actions: crowdedActions, callerRoles: ["OWNER"],
+  }))
+  assert.deepStrictEqual(crowdedDecision?.shortlistedActions.map(({ name }) => name), ["SLACK_READ_MESSAGES"])
 
   scenario = "live_fast_chat"
   const chatMsg = makeMessage(runtime, "What is 2 plus 2?")
