@@ -403,10 +403,11 @@ export function sendBytes(
 /** Format a single SSE envelope into wire frames. */
 export function formatSseFrame(envelope: SseEnvelope): string {
   let frame = "";
-  if (envelope.id !== undefined) frame += `id: ${envelope.id}\n`;
-  if (envelope.event !== undefined) frame += `event: ${envelope.event}\n`;
-  const payload = typeof envelope.data === "string" ? envelope.data : JSON.stringify(envelope.data);
-  for (const line of payload.split(/\r?\n/)) {
+  const field = (value: string) => value.replace(/[\r\n]+/g, " ");
+  if (envelope.id !== undefined) frame += `id: ${field(envelope.id)}\n`;
+  if (envelope.event !== undefined) frame += `event: ${field(envelope.event)}\n`;
+  const payload = typeof envelope.data === "string" ? envelope.data : JSON.stringify(envelope.data) ?? "null";
+  for (const line of payload.split(/\r\n|\r|\n/)) {
     frame += `data: ${line}\n`;
   }
   frame += "\n";
