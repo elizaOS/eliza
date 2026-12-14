@@ -82,9 +82,15 @@ export effect function drawCanvasLayer(input: { frame: CanvasFrame; canvasId: st
   try nativeCall("ElizaCanvas", "drawBatch", () => port.drawBatch({ canvasId, commands: [...commands] }))
 }
 
+export function validCanvasRect(rect: CanvasRect): boolean {
+  return Number.isFinite(rect.x) && Number.isFinite(rect.y)
+    && Number.isFinite(rect.width) && Number.isFinite(rect.height)
+    && rect.width > 0 && rect.height > 0
+}
+
 export effect function clearCanvas(input: { frame: CanvasFrame; canvasId: string; rect?: CanvasRect; layerId?: string }, port: CanvasPlugin = Canvas) {
   const { frame, canvasId, rect, layerId } = input
-  if (!hasValidFrameDimensions(frame)) throw new CanvasOperationRefused({ canvasId, operation: "ClearCanvas" })
+  if (!hasValidFrameDimensions(frame) || (rect !== undefined && !validCanvasRect(rect))) throw new CanvasOperationRefused({ canvasId, operation: "ClearCanvas" })
   let layerExists = true
   if (layerId !== undefined) {
     const layers = try nativeReply("ElizaCanvas", "getLayers", Layers, () => port.getLayers({ canvasId }))

@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { validCanvasRect } from "../src/index.vibe"
+
+describe("validCanvasRect", () => {
+  it("clears no canvas rect that cannot hold", () => {
+    assert.isFalse(validCanvasRect({ x: Number.NaN, y: 0, width: 10, height: 10 }))
+    assert.isFalse(validCanvasRect({ x: 0, y: 0, width: -10, height: 10 }))
+    assert.isFalse(validCanvasRect({ x: 0, y: 0, width: 10, height: 0 }))
+    assert.isTrue(validCanvasRect({ x: 0, y: 0, width: 10, height: 10 }))
+  })
+})
