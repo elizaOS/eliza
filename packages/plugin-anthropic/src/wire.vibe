@@ -237,7 +237,7 @@ function buildSegmentedBlocks(
 ): AnthropicWireContentBlock[] {
   const blocks: AnthropicWireContentBlock[] = []
   segments.forEach((segment, index) => {
-    if (segment.content === "") return
+    if (segment.content.trim() === "") return
     const cache = cacheControls.get(index)
     blocks.push({
       type: "text",
@@ -264,7 +264,7 @@ function stringifyToolResultContent(value: unknown): string {
 function normalizeContentPartForWire(part: unknown): AnthropicWireContentBlock | undefined {
   if (!isRecord(part) || typeof part.type !== "string") return undefined
   if (part.type === "text" && typeof part.text === "string") {
-    return part.text === "" ? undefined : { type: "text", text: part.text }
+    return part.text.trim() === "" ? undefined : { type: "text", text: part.text }
   }
   if (part.type === "image" && "image" in part) {
     const image = part.image
@@ -341,7 +341,7 @@ function toWireMessage(message: ChatMessage): AnthropicWireMessage | undefined {
   }
   if (message.role === "assistant") {
     const blocks: AnthropicWireContentBlock[] = []
-    if (typeof message.content === "string" && message.content !== "") {
+    if (typeof message.content === "string" && message.content.trim() !== "") {
       blocks.push({ type: "text", text: message.content })
     } else if (Array.isArray(message.content)) {
       for (const part of message.content) {
@@ -368,14 +368,14 @@ function toWireMessage(message: ChatMessage): AnthropicWireMessage | undefined {
       .filter((b: AnthropicWireContentBlock | undefined): b is AnthropicWireContentBlock => b !== undefined)
     return blocks.length > 0 ? { role: "user", content: blocks } : undefined
   }
-  return typeof message.content === "string" && message.content !== ""
+  return typeof message.content === "string" && message.content.trim() !== ""
     ? { role: "user", content: message.content }
     : undefined
 }
 
 function wireContentBlocks(content: AnthropicWireMessage["content"]): AnthropicWireContentBlock[] {
   if (Array.isArray(content)) return content
-  return content === "" ? [] : [{ type: "text", text: content }]
+  return content.trim() === "" ? [] : [{ type: "text", text: content }]
 }
 
 function mergeConsecutiveSameRole(messages: readonly AnthropicWireMessage[]): AnthropicWireMessage[] {
@@ -475,11 +475,9 @@ export function resolveSystemAndMessages(options: {
 
   let wireMessages: AnthropicWireMessage[]
   if (dedupedMessages && dedupedMessages.length > 0) {
-    const converted = mergeConsecutiveSameRole(
-      dedupedMessages
-        .map(toWireMessage)
-        .filter((msg): msg is AnthropicWireMessage => msg !== undefined),
-    )
+    const converted = dedupedMessages
+      .map(toWireMessage)
+      .filter((msg): msg is AnthropicWireMessage => msg !== undefined)
     if (segments) {
       const dynamicSegments = segments.filter((segment) => !segment.stable)
       if (dynamicSegments.length > 0 || (attachments?.length ?? 0) > 0) {
@@ -499,6 +497,7 @@ export function resolveSystemAndMessages(options: {
     } else {
       wireMessages = [{ role: "user", content: params.prompt ?? "" }]
     }
+    wireMessages = mergeConsecutiveSameRole(wireMessages)
     if (cacheControl && cacheTrajectory) {
       wireMessages = applyTrajectoryTailCacheBreakpoint(wireMessages, cacheControl)
     }
@@ -513,7 +512,7 @@ export function resolveSystemAndMessages(options: {
     wireMessages = [{ role: "user", content: buildSegmentedBlocks(segments, attachments, controls) }]
   } else if (attachments && attachments.length > 0) {
     const blocks: AnthropicWireContentBlock[] = [
-      ...(params.prompt ? [{ type: "text", text: params.prompt }] : []),
+      ...(params.prompt?.trim() ? [{ type: "text", text: params.prompt }] : []),
       ...attachments.map(attachmentToWireBlock),
     ]
     wireMessages = [{ role: "user", content: blocks }]

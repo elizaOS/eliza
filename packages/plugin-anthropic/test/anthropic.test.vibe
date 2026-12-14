@@ -1011,6 +1011,33 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
         { role: "user", content: [{ type: "text", text: "First question" }, { type: "text", text: "Second question" }] },
       ])
 
+      await handleTextSmall(rt, {
+        messages: [
+          { role: "user", content: "First question" },
+          { role: "assistant", content: "  " },
+          { role: "user", content: "Second question" },
+        ],
+        promptSegments: [
+          { content: "Stable context", stable: true },
+          { content: " \n", stable: false },
+          { content: "Dynamic context", stable: false },
+        ],
+      })
+      assert.deepStrictEqual(server.requests.at(-1)?.json?.messages, [
+        { role: "user", content: [{ type: "text", text: "Dynamic context" }, { type: "text", text: "Second question" }] },
+      ])
+
+      await handleTextSmall(rt, {
+        messages: [{ role: "user", content: "Only question" }],
+        promptSegments: [
+          { content: "Stable context", stable: true },
+          { content: "", stable: false },
+        ],
+      })
+      assert.deepStrictEqual(server.requests.at(-1)?.json?.messages, [
+        { role: "user", content: "Only question" },
+      ])
+
       const adjacentAssistantReply = await handleTextSmall(rt, {
         messages: [
           { role: "user", content: "Question" },
