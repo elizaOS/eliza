@@ -1,0 +1,10 @@
+import { assert, describe, it } from "@effect/vitest"
+import { foldedIncludes } from "../src/screen/executor.vibe"
+
+describe("foldedIncludes blank names", () => {
+  it("matches no calendar title by a name that renders as nothing", () => {
+    assert.isFalse(foldedIncludes("Dentist", "   "))
+    assert.isFalse(foldedIncludes("Dentist", ""))
+    assert.isTrue(foldedIncludes("Dentist appointment", " dentist "))
+  })
+})

@@ -71,7 +71,8 @@ export function targetOf(open: CalendarObject | undefined): Target | undefined {
 
 export function foldedIncludes(title: string, name: string): boolean {
   const fold = (text: string) => text.normalize("NFKC").toLowerCase().trim()
-  return fold(title).includes(fold(name))
+  const wanted = fold(name)
+  return wanted !== "" && fold(title).includes(wanted)
 }
 
 export function sameTitle(title: string, name: string): boolean {
