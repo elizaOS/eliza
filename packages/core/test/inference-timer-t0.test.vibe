@@ -1,0 +1,18 @@
+import { assert, it } from "@effect/vitest"
+import { InferenceTurnTimer } from "../src/inference-timing.vibe"
+
+it("a non-finite t0EpochMs falls back to the current time", () => {
+  for (const t0EpochMs of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    const before = Date.now()
+    const timer = new InferenceTurnTimer({ turnId: "t", label: "test", t0EpochMs })
+    const after = Date.now()
+    assert.isTrue(Number.isFinite(timer.t0EpochMs))
+    assert.isTrue(timer.t0EpochMs >= before && timer.t0EpochMs <= after)
+    timer.mark("m", timer.t0EpochMs + 5)
+    const summary = timer.close()
+    assert.strictEqual(summary.marks[0]?.tMs, 5)
+    assert.isTrue(summary.totalMs !== null && Number.isFinite(summary.totalMs))
+  }
+  const fixed = new InferenceTurnTimer({ turnId: "t", label: "test", t0EpochMs: 500 })
+  assert.strictEqual(fixed.t0EpochMs, 500)
+})
