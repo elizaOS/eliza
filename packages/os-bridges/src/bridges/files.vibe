@@ -26,6 +26,14 @@ export function visibleId(value: string | undefined): string | undefined {
   return trimmed === undefined || trimmed === "" || trimmed.replace(BLANK_RENDERING, "") !== trimmed ? undefined : trimmed
 }
 
+// A path is not an opaque identifier: its ends and interior are filename
+// bytes (a trailing space, a ZWNJ in a Persian filename), so only a path
+// that renders as nothing reads as unset and a visible path is forwarded
+// byte-for-byte.
+export function visiblePath(value: string | undefined): string | undefined {
+  return visibleText(value) === undefined ? undefined : value
+}
+
 
 
 module capacitor {
@@ -89,13 +97,18 @@ export function filesClient(plugin: ElizaFilesPlugin = filesPlugin(), name = "El
     storageRequestAccess: (input) => settled(nativeReply(name, "storageRequestAccess", Answer, () => plugin.storageRequestAccess(input))),
     storageList: (input) => settled(nativeReply(name, "storageList", Listing, () => plugin.storageList(input))),
     storageCategory: (input) => settled(nativeReply(name, "storageCategory", Category, () => plugin.storageCategory(input))),
-    storageQuery: (input) => settled(nativeReply(name, "storageQuery", Listing, () => plugin.storageQuery({ ...input, text: visibleText(input.text), mimePrefix: visibleId(input.mimePrefix), folder: visibleId(input.folder) }))),
+    storageQuery: (input) => settled(nativeReply(name, "storageQuery", Listing, () => plugin.storageQuery({ ...input, text: visibleText(input.text), mimePrefix: visibleId(input.mimePrefix), folder: visiblePath(input.folder) }))),
     storageReviewedIdentities: (input) => settled(nativeReply(name, "storageReviewedIdentities", Reviewed, () => plugin.storageReviewedIdentities(input))),
-    storageTransfer: async (input) => receipts(input.copy ? "Copy" : "Move", await settled(nativeReply(name, "storageTransfer", Outcomes, () => plugin.storageTransfer(input)))),
+    storageTransfer: async (input) => {
+      const paths = input.paths.flatMap((path) => visiblePath(path) ?? [])
+      return paths.length === 0 || visiblePath(input.dest) === undefined
+        ? { status: "invalid" as const, message: "No path to transfer renders" }
+        : receipts(input.copy ? "Copy" : "Move", await settled(nativeReply(name, "storageTransfer", Outcomes, () => plugin.storageTransfer({ ...input, paths }))))
+    },
     storageRename: (input) => settled(nativeReply(name, "storageRename", Placed, () => plugin.storageRename(input))),
     storageCreateFolder: (input) => settled(nativeReply(name, "storageCreateFolder", Placed, () => plugin.storageCreateFolder(input))),
     storageTrash: async (input) => {
-      const paths = input.paths.flatMap((path) => visibleId(path) ?? [])
+      const paths = input.paths.flatMap((path) => visiblePath(path) ?? [])
       return paths.length === 0
         ? { status: "invalid" as const, message: "No path to trash renders" }
         : receipts("Trash", await settled(nativeReply(name, "storageTrash", Outcomes, () => plugin.storageTrash({ ...input, paths }))))
@@ -114,10 +127,19 @@ export function filesClient(plugin: ElizaFilesPlugin = filesPlugin(), name = "El
         ? { status: "invalid" as const, message: "No trash id to erase renders" }
         : settled(nativeReply(name, "storageEmptyTrash", Erased, () => plugin.storageEmptyTrash({ ...input, ids })))
     },
-    storageShare: (input) => settled(nativeReply(name, "storageShare", Handoff, () => plugin.storageShare(input))),
-    storageOpen: (input) => settled(nativeReply(name, "storageOpen", Handoff, () => plugin.storageOpen(input))),
-    storageSelect: (input) => settled(nativeReply(name, "storageSelect", Selection, () => plugin.storageSelect(input))),
-    storageWatch: (input) => settled(nativeReply(name, "storageWatch", Answer, () => plugin.storageWatch(input))),
+    storageShare: (input) => {
+      const paths = input.paths.flatMap((path) => visiblePath(path) ?? [])
+      return paths.length === 0
+        ? Promise.resolve({ status: "invalid" as const, message: "No path to share renders" })
+        : settled(nativeReply(name, "storageShare", Handoff, () => plugin.storageShare({ ...input, paths })))
+    },
+    storageOpen: (input) => visiblePath(input.path) === undefined
+      ? Promise.resolve({ status: "invalid" as const, message: "No path to open renders" })
+      : settled(nativeReply(name, "storageOpen", Handoff, () => plugin.storageOpen(input))),
+    storageSelect: (input) => visiblePath(input.path) === undefined
+      ? Promise.resolve({ status: "invalid" as const, message: "No path to select renders" })
+      : settled(nativeReply(name, "storageSelect", Selection, () => plugin.storageSelect(input))),
+    storageWatch: (input) => settled(nativeReply(name, "storageWatch", Answer, () => plugin.storageWatch({ ...input, path: visiblePath(input.path) }))),
     storageUnwatch: () => settled(nativeReply(name, "storageUnwatch", Answer, () => plugin.storageUnwatch())),
     addListener: (eventName, listener) => plugin.addListener(eventName, () => listener()),
   }

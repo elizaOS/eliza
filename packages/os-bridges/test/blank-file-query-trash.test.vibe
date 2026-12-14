@@ -1,6 +1,6 @@
 // spec/os/android/files/storage.md, "Story: Change files only as reviewed"; spec/os/android/files/storage.md, "Story: Get back exactly what I trashed"
 import { assert, it } from "@effect/vitest"
-import { filesClient, visibleId, visibleText } from "../src/bridges/files.vibe"
+import { filesClient, visibleId, visiblePath, visibleText } from "../src/bridges/files.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(visibleText("\u200b"), undefined)
@@ -9,18 +9,27 @@ it("blank-rendering text reads as unset", () => {
   assert.strictEqual(visibleText(" visible "), "visible")
   assert.strictEqual(visibleId(""), undefined)
   assert.strictEqual(visibleId("   "), undefined)
+  assert.strictEqual(visiblePath("\u200b"), undefined)
+  assert.strictEqual(visiblePath("/storage/report.txt "), "/storage/report.txt ")
+  assert.strictEqual(visiblePath("/storage/\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645.txt"), "/storage/\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645.txt")
 })
 
 it.live("no file is queried, trashed or restored by blank-rendering text", () => effect {
   let calls = 0
   let queried: { text?: string } = {}
+  let trashed: readonly string[] = []
   const plugin = {
     storageQuery: async (input: { text?: string }) => { calls += 1; queried = input; return { status: "ready", entries: [] } },
     storageRestore: async () => { calls += 1; return { status: "ready", outcomes: [] } },
+    storageTrash: async (input: { paths: readonly string[] }) => { calls += 1; trashed = input.paths; return { status: "ready", outcomes: [] } },
+    storageEmptyTrash: async () => { calls += 1; return { status: "ready", count: 0 } },
   }
   const files = filesClient(plugin as never, "ElizaFiles")
   assert.strictEqual((try promise(() => files.storageQuery({ text: "\u200b" }))).status, "ready")
   assert.strictEqual(queried.text, undefined)
   assert.strictEqual((try promise(() => files.storageRestore({ ids: ["", " \u2800"] }))).status, "invalid")
-  assert.strictEqual(calls, 1)
+  assert.strictEqual((try promise(() => files.storageTrash({ paths: ["/storage/report.txt ", "/storage/a\u200cb.txt", "\u200b"] }))).status, "ready")
+  assert.deepStrictEqual(trashed, ["/storage/report.txt ", "/storage/a\u200cb.txt"])
+  assert.strictEqual((try promise(() => files.storageEmptyTrash({ ids: ["\u200b"], confirmed: true }))).status, "invalid")
+  assert.strictEqual(calls, 2)
 })
