@@ -19,9 +19,12 @@ function cleanSegments(raw: string): readonly string[] | undefined {
   const parts = raw.split("/").filter((part) => part.length > 0 && part !== ".")
   // Windows strips trailing dots and spaces from each path component, so a
   // segment spelled ".. ", ".. .", or "..." resolves there to the parent or
-  // current directory even though it is not spelled ".." or ".". Refuse any
-  // segment made only of dots and spaces so the fence holds on that reading.
-  if (parts.some((part) => /^\.[ .]*$/u.test(part))) return undefined
+  // current directory even though it is not spelled ".." or ".". A colon
+  // introduces an alternate data stream on the named entry, so "..:s" and
+  // ".:s" name a stream on the parent/current directory too. Refuse any
+  // segment whose part before a colon is made only of dots and spaces so
+  // the fence holds on that reading.
+  if (parts.some((part) => /^\.[ .]*(?::.*)?$/u.test(part))) return undefined
   return parts
 }
 
@@ -39,7 +42,7 @@ function isPathStrictlyWithinRoot(rootPath: string, targetPath: string): boolean
 }
 
 function isSafeChildName(name: string): boolean {
-  return name.length > 0 && !/^\.[ .]*$/u.test(name) && !name.includes("/") && !name.includes("\\") && !name.includes("\0")
+  return name.length > 0 && !/^\.[ .]*(?::.*)?$/u.test(name) && !name.includes("/") && !name.includes("\\") && !name.includes("\0")
 }
 
 function filesStatusToEffect(status: FilesStatus): FileEffect {
