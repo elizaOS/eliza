@@ -5,5 +5,6 @@ import { classifyZoomImportError } from "../src/zoom-import.vibe"
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(classifyZoomImportError({ status: "404", message: "gone" })?.reason, "meeting_not_found")
+    assert.strictEqual(classifyZoomImportError({ response: { status: "403" }, message: "no" })?.reason, "permission_denied")
   })
 })

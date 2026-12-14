@@ -682,8 +682,8 @@ function errorStatus(error: unknown): number | null {
   const status = stated(record.status) ?? stated(record.code)
   if (status !== null) return status
   const response = record.response
-  if (response && typeof response === "object" && typeof (response as Record<string, unknown>).status === "number") {
-    return (response as Record<string, unknown>).status as number
+  if (response && typeof response === "object") {
+    return stated((response as Record<string, unknown>).status)
   }
   return null
 }
