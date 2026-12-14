@@ -155,7 +155,7 @@ const HISTORY_MOVES: Readonly<Record<BrowserHistoryAction, HistoryMove>> = { bac
 function carriedPage(page: BrowserPage | undefined): CarriedPage {
   if (page === undefined) return "NoPageCarried"
   if (!("withheld" in page)) return "PageTextRead"
-  return page.withheld === "sensitive-page" ? "PageTextSensitive" : "PageTextUnreadable"
+  return typeof page.withheld === "string" && page.withheld.trim().toLowerCase() === "sensitive-page" ? "PageTextSensitive" : "PageTextUnreadable"
 }
 
 export function browserWithheldReload(action: BrowserHistoryAction, page: BrowserPage | undefined): boolean {
