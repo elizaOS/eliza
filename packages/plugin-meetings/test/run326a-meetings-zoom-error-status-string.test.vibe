@@ -1,0 +1,9 @@
+// run326a-meetings-zoom-error-status-string
+import { assert, it } from "@effect/vitest"
+import { classifyZoomImportError } from "../src/zoom-import.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(classifyZoomImportError({ status: "404", message: "gone" })?.reason, "meeting_not_found")
+  })
+})
