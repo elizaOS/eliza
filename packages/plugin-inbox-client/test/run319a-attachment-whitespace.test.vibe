@@ -1,0 +1,10 @@
+// run319a-inbox-attachment-whitespace
+import { assert, it } from "@effect/vitest"
+import { attachmentBytes } from "../src/mailbox/attachments.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.equal(attachmentBytes({ dataBase64: "aGVs\n\n\n\n\n\n\n\nbG8=" }), 5)
+    assert.equal(attachmentBytes({ dataBase64: "aGVsbG8=" }), 5)
+  })
+})
