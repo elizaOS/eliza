@@ -1,0 +1,14 @@
+// spec/wallet/index.md, "A chain amount compares exactly at every digit"
+import { assert, it } from "@effect/vitest"
+import { atomicOf, shownUnits } from "../src/units.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.isUndefined(atomicOf("1", 1_000_000))
+    assert.isUndefined(atomicOf("1.5", -1))
+    assert.isUndefined(atomicOf("1.5", 2.5))
+    assert.strictEqual(atomicOf("1.5", 6), "1500000")
+    assert.strictEqual(shownUnits("1500000", 6), "1.5")
+    assert.strictEqual(shownUnits("1500000", 1_000_000), "1500000")
+  })
+})
