@@ -394,7 +394,7 @@ function sanitizeSlug(slug: string): string {
     .replace(/[^a-zA-Z0-9_-]+/g, "-")
     .replace(/^-+|-+$/g, "");
   if (!cleaned) return "story";
-  if (cleaned.length <= MAX_SLUG_LENGTH) return cleaned;
+  if (cleaned === slug && cleaned.length <= MAX_SLUG_LENGTH) return cleaned;
   const suffix = createHash("sha256").update(slug).digest("hex").slice(0, 8);
   const prefix = cleaned.slice(0, MAX_SLUG_LENGTH - 9).replace(/-+$/, "");
   return `${prefix}-${suffix}`;
