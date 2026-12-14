@@ -127,6 +127,7 @@ module node {
     const native = { ...listing, screen: { ...screen, layer: "files-filter", controls: [button("Clear filter"), button("Close filter")] } }
     const nativeGuidance = [
       await guidance("Open the second one", native),
+      await guidance("Open the second one", native, filesCapability),
       await guidance("Open file 1", { ...native, screen: { ...native.screen, layer: "files-library" } }),
       await guidance("Which filter is active?", native),
       await guidance("Open the first one", { ...native, screen: { ...native.screen, layer: "files-preview" } }),
@@ -458,7 +459,7 @@ import { fullPhoneTool, enrolledFullPhone, firstTurn, openShownFile, proposeFrom
 it.live(`Open a current Files result by position after an attempted label press (spec/agent/deviceActions/operations.md, "A screen press or fill acts on the one control its label names, at once only when that control is not consequential or answers the question in front as the owner's words chose, and never on a review card")`, effect () => {
   const observed = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", proposeTool] }, "open a file by position", openShownFile)
   try Effect.try(() => assert.deepStrictEqual(observed, {
-    first: true, nativeGuidance: [true, true, false, false, false, false], unboundQuiet: true, hinted: true, coached: true, offered: [[{ type: "files_open", shown: 2 }, true]],
+    first: true, nativeGuidance: [true, true, true, false, false, false, false], unboundQuiet: true, hinted: true, coached: true, offered: [[{ type: "files_open", shown: 2 }, true]],
     explicitNative: [{ type: "screen_press", label: "Clear filter" }],
     quiet: Array<boolean>(11).fill(false), review: [[{ type: "screen_press", label: "report.pdf" }, true]],
     pressed: [{ type: "screen_press", label: "outline.txt" }],

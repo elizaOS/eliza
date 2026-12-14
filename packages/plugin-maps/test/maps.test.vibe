@@ -487,6 +487,43 @@ layer(mapsChatFixture, { excludeTestServices: true, timeout: "3 minutes" })("Map
       assert.strictEqual(JSON.stringify(chat.prompts.at(-1)).includes(withheld), true)
       assert.strictEqual(JSON.stringify([found.body, skipped.body, next.body, chat.prompts.slice(start)]).includes("Unverified Arcade"), false)
     })
+
+    const prior = chat.prompts.length
+    try Effect.try(() => chat.script(
+      mapsToolCall("MAPS_PLACE", { query: "Broken Plaza", useCurrentLocation: true }),
+      { content: "[answer] Unverified Arcade is 400 m away." },
+      { content: "[answer] I couldn't verify that place.\n[reported 1: \"I couldn't verify that place.\"]" },
+    ))
+    const failed = try tryPromise(() => chat.post(path, { text: "Find Broken Plaza near me", metadata: { observation } }))
+    const response = (try read(failed.body)).text
+    try Effect.try(() => {
+      assert.strictEqual(failed.status, 200)
+      assert.deepStrictEqual(bodies.filter(({ path }) => path.endsWith("/places/search")).at(-1)?.body, { query: "Broken Plaza", near: here })
+      assert.strictEqual(chat.prompts.length - prior, 3)
+      assert.strictEqual(JSON.stringify([response, chat.prompts.slice(prior)]).includes("Unverified Arcade"), false)
+    })
+  })
+
+  it.effect('A reply sent alongside a nearby lookup cannot use results the model has not received (spec/maps/phonePosition.md, "A position reported with the message serves a nearby search only while it is recent")', effect () => {
+    const { chat } = try MapsChatFixture
+    const opened = try tryPromise(() => chat.post("/api/conversations", {}))
+    const { conversation } = try Schema.decodeUnknownEffect(Schema.Struct({ conversation: Schema.Struct({ id: Schema.String }) }))(opened.body)
+    const observation = { view: "home", revision: 1, sensitive: false, location: { ...here, accuracyMeters: 25, capturedAt: Date.now() } }
+    const before = chat.prompts.length
+    try Effect.try(() => chat.script(
+      { content: "", tool_calls: [
+        ...mapsToolCall("MAPS_PLACE", { query: "pharmacy", useCurrentLocation: true }).tool_calls ?? [],
+        ...mapsToolCall("REPLY", { text: "Unverified Arcade is 400 m away." }).tool_calls ?? [],
+      ] },
+      { content: "1. Near Pharmacy\n2. Far Pharmacy" },
+    ))
+    const response = try tryPromise(() => chat.post(`/api/conversations/${conversation.id}/messages`, { text: "Find pharmacies near me", metadata: { observation } }))
+    try Effect.try(() => {
+      assert.strictEqual(response.status, 200)
+      assert.strictEqual(chat.prompts.length - before, 2)
+      assert.strictEqual(JSON.stringify([response.body, chat.prompts.slice(before)]).includes("Unverified Arcade"), false)
+      assert.strictEqual(JSON.stringify(response.body).includes("Near Pharmacy"), true)
+    })
   })
 
   it.effect('Keep location questions, refusals and ordinary answers outside the missing nearby lookup (spec/maps/phonePosition.md, "A position reported with the message serves a nearby search only while it is recent")', effect () => {

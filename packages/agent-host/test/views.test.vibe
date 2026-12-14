@@ -274,7 +274,7 @@ it.live('Alpha update guidance distinguishes a fresh app check from help, system
     return { body, binding, calls, clientId }
   }
   const open = { name: "VIEWS", arguments: { view: "updates", cue: "" } }
-  for (const words of ["Check for updates", "Please install the latest Alpha update"]) {
+  for (const words of ["Check for updates", "Please install the latest Alpha update", "Is my app current?"]) {
     const first = words.startsWith("Please") ? "[answer] You are up to date." : "You are up to date."
     const fresh = try submit(words, () => [text(first), toolCalls("", open)])
     const claimed = try claim(primary.agent, fresh.binding)
@@ -291,16 +291,17 @@ it.live('Alpha update guidance distinguishes a fresh app check from help, system
   const press = { name: "PROPOSE_DEVICE_ACTION", arguments: { operation: { type: "screen_press", label: "Refresh update status" }, cue: "" } }
   const wrong = try submit("Check for Android system updates", () => [toolCalls("", open), text("Use Android Settings to check the OS.")])
   const help = try submit("How do I install it?", () => [toolCalls("", open, press), text("Choose Download & install when offered.")], true)
+  const installHelp = try submit("How do I install the latest Alpha update?", () => [toolCalls("", open, press), text("Use Download & install.")], true)
   const release = try submit("What's new in the update?", () => [toolCalls("", open), text("Release notes aren’t shown.")])
   const unrelatedCheck = try submit("Check for updates to my flight", () => [text("Which flight?")])
   try Effect.try(() => {
-    for (const blocked of [wrong, help, release]) {
+    for (const blocked of [wrong, help, installHelp, release]) {
       assert.isUndefined(blocked.binding)
       assert.deepStrictEqual(blocked.body.actionResults, [])
       assert.include(JSON.stringify(blocked.calls[1]?.body), "UPDATE_INFORMATION_ONLY")
     }
     assert.include(JSON.stringify(help.calls[0]?.body), "Settings → System updates → Download & install")
-    assert.include(JSON.stringify(help.calls[1]?.body), "UPDATE_NOT_A_CONTROL")
+    for (const instructions of [help, installHelp]) assert.include(JSON.stringify(instructions.calls[1]?.body), "UPDATE_NOT_A_CONTROL")
     assert.lengthOf(unrelatedCheck.calls, 1)
   })
 }, 120_000)

@@ -121,6 +121,8 @@ it.effect(`A saved-notes inventory requires this turn's successful unfiltered re
   assert.deepEqual([{}, { content: "  " }, { content: "travel" }, { noteId: "note-1" }, { latestBy: "updatedAt" },
     { dateRange: { field: "createdAt" } }].map((params) => read?.reads(params)), [true, true, false, false, false, false])
   assert.isDefined(guard(ask("Which notes have I saved?")))
+  assert.isDefined(guard(ask("What notes do I have right now?")))
+  assert.isDefined(guard(ask("List all my saved notes now.")))
   assert.isDefined(guard(ask("Could you please list all my saved notes?")))
   const other: Memory[] = [
     ...["Open Notes", "Show my notes", "Search my notes", "What notes do I have about travel?",
