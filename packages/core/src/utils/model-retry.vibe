@@ -108,17 +108,18 @@ export function providerRetryAfterMs(
     if (name === "retry-after-ms") milliseconds = trimmed
     else if (name === "retry-after") secondsOrDate = trimmed
   }
-  const explicitMilliseconds = milliseconds === undefined ? Number.NaN : Number(milliseconds)
+  const explicitMilliseconds = milliseconds !== undefined && /^\d+(?:\.\d+)?$/.test(milliseconds)
+    ? Number(milliseconds)
+    : Number.NaN
   if (Number.isFinite(explicitMilliseconds) && explicitMilliseconds >= 0) {
     return explicitMilliseconds
   }
   if (secondsOrDate === undefined) return undefined
-  const seconds = Number(secondsOrDate)
-  if (Number.isFinite(seconds)) {
-    return seconds >= 0 && Number.isFinite(seconds * 1000)
-      ? seconds * 1000
-      : undefined
+  if (/^\d+$/.test(secondsOrDate)) {
+    const seconds = Number(secondsOrDate)
+    return Number.isFinite(seconds * 1000) ? seconds * 1000 : undefined
   }
+  if (!/(?:GMT|Z|[+-]\d{2}:?\d{2})$/.test(secondsOrDate)) return undefined
   const at = Date.parse(secondsOrDate)
   return Number.isFinite(at) ? Math.max(0, at - now) : undefined
 }

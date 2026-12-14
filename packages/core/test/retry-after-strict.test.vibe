@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { providerRetryAfterMs } from "../src/utils/model-retry.vibe"
+
+it("only the retry delay the provider spelled is waited (spec/core/protocols.md)", () => {
+  assert.isUndefined(providerRetryAfterMs({ responseHeaders: { "retry-after": "0x10" } }))
+  assert.isUndefined(providerRetryAfterMs({ responseHeaders: { "retry-after": "1.5" } }))
+  assert.isUndefined(providerRetryAfterMs({ responseHeaders: { "retry-after-ms": "1e3" } }))
+  assert.strictEqual(providerRetryAfterMs({ responseHeaders: { "retry-after": "2" } }), 2000)
+  assert.strictEqual(providerRetryAfterMs({ responseHeaders: { "retry-after-ms": "250" } }), 250)
+})
