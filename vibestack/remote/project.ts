@@ -340,10 +340,13 @@ function splitWords(value: string): string[] {
     const ch = value[i]!;
     if (quote) {
       if (ch === quote) quote = undefined;
-      else if (ch === "\\" && quote === '"' && i + 1 < value.length) current += value[++i];
+      else if (ch === "\\" && quote === '"' && i + 1 < value.length && '$`"\\'.includes(value[i + 1]!)) current += value[++i];
       else current += ch;
     } else if (ch === '"' || ch === "'") {
       quote = ch;
+      started = true;
+    } else if (ch === "\\" && i + 1 < value.length) {
+      current += value[++i];
       started = true;
     } else if (/\s/.test(ch)) {
       if (started || current) {
