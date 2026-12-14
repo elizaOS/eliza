@@ -1,0 +1,14 @@
+// spec/inbox/screen/drafts.md, "Only a sendable address counts as a recipient"
+import { assert, it } from "@effect/vitest"
+import { acceptable } from "../src/screen/words.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.isFalse(acceptable("a..b@example..com"))
+    assert.isFalse(acceptable(".a@example.com"))
+    assert.isFalse(acceptable("a.@example.com"))
+    assert.isFalse(acceptable("a@example.com."))
+    assert.isFalse(acceptable("a@-example.com"))
+    assert.isTrue(acceptable("first.last+tag@example.co.uk"))
+  })
+})

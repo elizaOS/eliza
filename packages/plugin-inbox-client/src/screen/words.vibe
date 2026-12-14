@@ -76,7 +76,11 @@ export function readDraftIds(text: string | undefined): string[] | undefined {
 }
 
 export function acceptable(address: string): boolean {
-  return /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/u.test(address)
+  if (!/^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/u.test(address)) return false
+  const [local, domain] = address.split("@")
+  if (local === undefined || domain === undefined) return false
+  if (local.startsWith(".") || local.endsWith(".") || local.includes("..")) return false
+  return domain.split(".").every((label) => label !== "" && !label.startsWith("-") && !label.endsWith("-"))
 }
 
 export function mibOf(bytes: number): number {
