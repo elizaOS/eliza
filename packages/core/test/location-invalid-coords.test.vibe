@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { formatLocationText } from "../src/utils/channel-utils.vibe"
+
+it("coordinates that cannot exist print as unknown (spec/core/protocols.md)", () => {
+  assert.strictEqual(formatLocationText({ latitude: -6.2, longitude: 106.8 }), "📍 -6.200000, 106.800000")
+  assert.strictEqual(formatLocationText({ latitude: Number.NaN, longitude: 106.8 }), "📍 unknown coordinates")
+  assert.strictEqual(formatLocationText({ latitude: 91, longitude: 181 }), "📍 unknown coordinates")
+  assert.strictEqual(formatLocationText({ latitude: Number.POSITIVE_INFINITY, longitude: 0 }), "📍 unknown coordinates")
+})
