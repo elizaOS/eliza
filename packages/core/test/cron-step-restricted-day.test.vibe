@@ -1,0 +1,19 @@
+// spec/core/services.md, "Story: Acquire a declared service"
+import { assert, it } from "@effect/vitest"
+import { computeNextCronRunAtMs } from "../src/services/trigger-scheduling.vibe"
+
+it("a stepped day-of-month cron runs on either matching day field", () => {
+    const mondayNoon = Date.UTC(2026, 11, 14, 12)
+    assert.strictEqual(
+        computeNextCronRunAtMs("0 0 */2 * 1", mondayNoon),
+        Date.UTC(2026, 11, 15),
+    )
+    assert.strictEqual(
+        computeNextCronRunAtMs("0 0 * * 1", mondayNoon),
+        Date.UTC(2026, 11, 21),
+    )
+    assert.strictEqual(
+        computeNextCronRunAtMs("0 0 15 * *", mondayNoon),
+        Date.UTC(2026, 11, 15),
+    )
+})
