@@ -1,0 +1,11 @@
+// spec/os/android/reset.md, "Story: Erase the app's data only after I confirm"
+import { assert, it } from "@effect/vitest"
+import { reviewDataReset, visibleText } from "../src/bridges/reset.vibe"
+
+it.live("a reset notice that renders as nothing reads as no notice", () => effect {
+  const blank = try promise(() => reviewDataReset({ review: async () => ({ status: "ready", message: "\u200b" }) } as never))
+  const spaces = try promise(() => reviewDataReset({ review: async () => ({ status: "ready", message: " " }) } as never))
+  assert.strictEqual(blank.notice, spaces.notice)
+  assert.strictEqual(visibleText("\uFFFC"), undefined)
+  assert.strictEqual(visibleText("\u{16FE4}"), undefined)
+})
