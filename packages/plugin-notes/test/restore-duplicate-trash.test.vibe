@@ -1,0 +1,25 @@
+// spec/notes/trash.md, "Canonical Trash restores the exact deleted ID against the current revision"
+import { assert, it } from "@effect/vitest"
+import { restoreIn, type NotesDocument } from "../src/collection.vibe"
+
+it.effect("regression", effect () => {
+  const note = {
+    id: "n1", title: "Groceries", body: "", color: "yellow" as const,
+    createdAt: "2026-03-09T00:00:00.000Z", updatedAt: "2026-03-09T00:00:00.000Z",
+  }
+  const document: NotesDocument = {
+    schemaVersion: 1, revision: 3, notes: [], creations: {}, recordingCleanup: [],
+    trash: [
+      { note, deletedAt: "2026-03-09T01:00:00.000Z" },
+      { note, deletedAt: "2026-03-10T01:00:00.000Z" },
+    ],
+  }
+  const restored = try restoreIn(document,
+    { id: "n1", expectedRevision: 3, deletedAt: "2026-03-10T01:00:00.000Z" },
+    { ms: Date.UTC(2026, 2, 10, 2), iso: "2026-03-10T02:00:00.000Z" }, true)
+  try Effect.try(() => {
+    assert.strictEqual(restored.value.id, "n1")
+    assert.strictEqual(restored.next?.trash.length, 1)
+    assert.strictEqual(restored.next?.trash[0]?.deletedAt, "2026-03-09T01:00:00.000Z")
+  })
+})
