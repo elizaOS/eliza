@@ -16,7 +16,7 @@ import {
   type DriveUploadChunkResult, type DriveUser, type GoogleDriveConnection,
 } from "../drive/types.vibe"
 import {
-  assertValidDriveId, chooseDriveUploadMode, isDrivePageResponseValid, isExportPairSupported,
+  assertValidDriveId, chooseDriveUploadMode, isDrivePageResponseValid, isExportPairSupported, visibleText,
   isPermissionTargetValid, isResumableChunkValid, parseBoundedSheetRange, validateDriveListPagination, workspaceBatchIssue,
 } from "../drive/validation.vibe"
 import {
@@ -66,7 +66,7 @@ effect function decoded<A, I>(schema: Schema.Codec<A, I>, value: unknown): A!Dri
 
 effect function present(field: string, value: string): string!DriveValidationFailed {
   const trimmed = value.trim()
-  if (trimmed === "") throw new DriveValidationFailed({ field, detail: `${field} must not be empty` })
+  if (visibleText(value) === undefined) throw new DriveValidationFailed({ field, detail: `${field} must not be empty` })
   return trimmed
 }
 
