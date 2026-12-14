@@ -1,0 +1,10 @@
+// run325a-elizacloud-localhost-dot
+import { assert, it } from "@effect/vitest"
+import { validateCloudOrigin } from "../src/connection.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.equal(validateCloudOrigin("http://localhost.:8080").allowed, true)
+    assert.equal(validateCloudOrigin("http://example.com:8080").allowed, false)
+  })
+})
