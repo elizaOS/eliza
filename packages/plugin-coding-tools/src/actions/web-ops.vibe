@@ -2,6 +2,7 @@
 import {
   defineAction,
   isBlockedHostname,
+  isEnvDisabled,
   isPrivateIpAddress,
   stripHtmlRawTextElements,
   toWellFormedUnicode,
@@ -19,7 +20,7 @@ import {
   successActionResult,
   truncateHeadWithFooter,
 } from "../lib/format.vibe"
-import { envVar } from "../lib/security.vibe"
+import { detectSecrets, envVar, gatedCodingAction, redactShellText } from "../lib/security.vibe"
 
 const WEB_MAX_BYTES = 262_144
 const WEB_TIMEOUT_MS = 15_000
@@ -102,36 +103,38 @@ function resolveJsonPath(root: unknown, expr: string): unknown {
 
 const webSearchKillSwitches = ["ELIZA_WEB_SEARCH", "ELIZA_INLINE_WEB_SEARCH"] as const
 
-function webKillSwitchTriggered(name: "ELIZA_WEB_FETCH" | typeof webSearchKillSwitches[number]): boolean {
-  const raw = (envVar(name) ?? "").trim().toLowerCase()
-  return raw === "0" || raw === "false" || raw === "off"
+function webKillSwitchTriggered(name: "ELIZA_WEB_FETCH" | typeof webSearchKillSwitches[number], runtime?: IAgentRuntime): boolean {
+  return isEnvDisabled(envVar(name)) || isEnvDisabled(String(runtime?.getSetting(name) ?? ""))
 }
 
-export function isCodingWebFetchEnabled(): boolean {
-  return !webKillSwitchTriggered("ELIZA_WEB_FETCH")
+export function isCodingWebFetchEnabled(runtime?: IAgentRuntime): boolean {
+  return !webKillSwitchTriggered("ELIZA_WEB_FETCH", runtime)
 }
 
-function webSearchDisabledBy() {
-  return webSearchKillSwitches.find(webKillSwitchTriggered)
+function webSearchDisabledBy(runtime?: IAgentRuntime) {
+  return webSearchKillSwitches.find((name) => webKillSwitchTriggered(name, runtime))
 }
 
-export function isCodingWebSearchEnabled(): boolean {
-  return webSearchDisabledBy() === undefined
+export function isCodingWebSearchEnabled(runtime?: IAgentRuntime): boolean {
+  return webSearchDisabledBy(runtime) === undefined
 }
 
 function validatePublicUrl(rawUrl: string, killSwitchOff: boolean, isRedirectDowngrade = false): { readonly ok: true; readonly url: URL } | { readonly ok: false; readonly message: string } {
   let parsed: URL
+  let containsCredentials: boolean
   try {
     parsed = new URL(rawUrl)
+    containsCredentials = detectSecrets(decodeURIComponent(parsed.href)).length > 0
   } catch {
     return { ok: false, message: "invalid URL" }
   }
-  const hasSensitiveQuery = [...parsed.searchParams.keys()].some((k) => SENSITIVE_QUERY_KEYS.has(k.toLowerCase().replace(/[-_]/g, "")))
+  const hasSensitiveQuery = [...parsed.searchParams.keys()].some((key) =>
+    SENSITIVE_QUERY_KEYS.has(key.toLowerCase().replace(/[-_]/g, "")))
   const privateOrBlocked = isBlockedHostname(parsed.hostname) || isPrivateIpAddress(parsed.hostname)
   const admitted = mayFetchPublicWeb({
     killSwitchOff,
     isHttps: parsed.protocol === "https:",
-    hasCredentials: parsed.username !== "" || parsed.password !== "",
+    hasCredentials: parsed.username !== "" || parsed.password !== "" || containsCredentials,
     hasCustomPort: parsed.port !== "" && parsed.port !== "443",
     isPrivateOrBlockedHost: privateOrBlocked,
     hasSensitiveQuery,
@@ -198,6 +201,7 @@ module node {
       ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)])
       : AbortSignal.timeout(timeoutMs)
     for (let hop = 0; hop <= maxRedirects; hop += 1) {
+      signal.throwIfAborted()
       const target = new URL(current)
       const pinned = await resolvePinnedHostnameWithPolicy(target.hostname, { lookupFn: nodeLookupFn })
       const response = await nodePinnedFetch({
@@ -236,8 +240,8 @@ import { fetchHttpsRawNode, type HttpFetchOutcome } from node
 
 export type WebFetchReader = (url: string, signal?: AbortSignal) => Promise<HttpFetchOutcome>
 
-export async function guardedHttpsFetch(url: string, signal?: AbortSignal): Promise<HttpFetchOutcome> {
-  const checked = validatePublicUrl(url, !isCodingWebFetchEnabled())
+export async function guardedHttpsFetch(url: string, signal?: AbortSignal, runtime?: IAgentRuntime): Promise<HttpFetchOutcome> {
+  const checked = validatePublicUrl(url, !isCodingWebFetchEnabled(runtime))
   if (!checked.ok) throw new Error(checked.message)
   return fetchHttpsRawNode(
     checked.url.href,
@@ -247,7 +251,7 @@ export async function guardedHttpsFetch(url: string, signal?: AbortSignal): Prom
       signal,
     },
     (nextUrl, downgrade) => {
-      const hopCheck = validatePublicUrl(nextUrl, !isCodingWebFetchEnabled(), downgrade)
+      const hopCheck = validatePublicUrl(nextUrl, !isCodingWebFetchEnabled(runtime), downgrade)
       return hopCheck.ok ? undefined : hopCheck.message
     },
     WEB_MAX_BYTES,
@@ -256,20 +260,27 @@ export async function guardedHttpsFetch(url: string, signal?: AbortSignal): Prom
   )
 }
 
-async function fetchPage(reader: WebFetchReader, page: Omit<WebFetchInput, "tag">): Promise<ActionResult> {
-  if (!isCodingWebFetchEnabled()) {
+async function fetchPage(reader: WebFetchReader | undefined, page: Omit<WebFetchInput, "tag">, runtime: IAgentRuntime, signal?: AbortSignal): Promise<ActionResult> {
+  if (!isCodingWebFetchEnabled(runtime)) {
     return failureToActionResult({ reason: "disabled", message: "WEB_FETCH disabled via ELIZA_WEB_FETCH" })
   }
   if (!page.url) return failureToActionResult({ reason: "missing_param", message: "url is required" })
   const checked = validatePublicUrl(page.url, false)
   if (!checked.ok) return failureToActionResult({ reason: "path_blocked", message: checked.message })
+  const decoded = decodeURIComponent(checked.url.href)
+  if (runtime.redactSecrets(decoded) !== decoded) return failureToActionResult({ reason: "path_blocked", message: "URL contains a detected secret" })
 
   let fetched: HttpFetchOutcome
   try {
-    fetched = await reader(checked.url.href)
+    signal?.throwIfAborted()
+    fetched = await (reader ? reader(checked.url.href, signal) : guardedHttpsFetch(checked.url.href, signal, runtime))
+    signal?.throwIfAborted()
   } catch (err) {
+    if (signal?.aborted) return failureToActionResult({ reason: "cancelled", message: "web fetch cancelled" })
     return failureToActionResult({ reason: "io_error", message: err instanceof Error ? err.message : String(err) })
   }
+  const finalUrl = validatePublicUrl(fetched.url, false)
+  if (!finalUrl.ok) return failureToActionResult({ reason: "path_blocked", message: finalUrl.message })
   const mime = fetched.contentType.split(";")[0]?.trim().toLowerCase() ?? ""
   if (!fetched.ok) {
     return failureToActionResult(
@@ -308,7 +319,7 @@ async function fetchPage(reader: WebFetchReader, page: Omit<WebFetchInput, "tag"
   } else if (mime.includes("html")) {
     rendered = htmlToReadableText(fetched.text)
   }
-  const bounded = truncateHeadWithFooter(rendered)
+  const bounded = truncateHeadWithFooter(redactShellText(runtime, rendered))
   const data: ProviderDataRecord = {
     url: fetched.url,
     status: fetched.status,
@@ -334,18 +345,18 @@ const WEB_FETCH_TOOL = {
     extract: "JSON path",
     url: "HTTPS URL",
   },
-  validate: async () => isCodingWebFetchEnabled(),
+  validate: async (runtime: IAgentRuntime) => isCodingWebFetchEnabled(runtime),
   summarize: (result: ActionResult | undefined, params: Record<string, unknown>) => result?.success && typeof params.url === "string" ? `WEB_FETCH ${params.url}` : undefined,
 }
 
-export function createWebFetchAction(reader: WebFetchReader = guardedHttpsFetch): Action {
-  return defineAction(webFetch, { ...WEB_FETCH_TOOL, handle: { FetchPage: async (page) => settled(await fetchPage(reader, page)) } })
+export function createWebFetchAction(reader?: WebFetchReader): Action {
+  return gatedCodingAction(defineAction(webFetch, { ...WEB_FETCH_TOOL, handle: { FetchPage: async (page, { runtime, signal }) => settled(await fetchPage(reader, page, runtime, signal)) } }))
 }
 
 export const webFetchAction: Action = createWebFetchAction()
 
-export function createWebFetchEdgeAction(reader: WebFetchReader = guardedHttpsFetch): Action {
-  return defineAction(publicWebFetch, { ...WEB_FETCH_TOOL, handle: { FetchPublicPage: async (page) => settled(await fetchPage(reader, page)) } })
+export function createWebFetchEdgeAction(reader?: WebFetchReader): Action {
+  return defineAction(publicWebFetch, { ...WEB_FETCH_TOOL, handle: { FetchPublicPage: async (page, { runtime, signal }) => settled(await fetchPage(reader, page, runtime, signal)) } })
 }
 
 export type KeylessSearchParseResult =
@@ -440,9 +451,10 @@ export function parseKeylessSearchResponse(rawText: string, contentType: string)
   return { kind: "ok", text: collected.join("\n\n") }
 }
 
-export async function runCodingKeylessWebSearch(query: string, signal?: AbortSignal): Promise<{ readonly text: string; readonly provider: string } | undefined> {
+export async function runCodingKeylessWebSearch(query: string, signal?: AbortSignal, runtime?: IAgentRuntime): Promise<{ readonly text: string; readonly provider: string } | undefined> {
+  if (detectSecrets(query).length > 0) throw new Error("public search query contains a detected secret")
   const endpoint = "https://mcp.parallel.ai/mcp"
-  const check = validatePublicUrl(endpoint, !isCodingWebSearchEnabled())
+  const check = validatePublicUrl(endpoint, !isCodingWebSearchEnabled(runtime))
   if (!check.ok) throw new Error(check.message)
   const res = await fetchHttpsRawNode(
     endpoint,
@@ -458,7 +470,7 @@ export async function runCodingKeylessWebSearch(query: string, signal?: AbortSig
       signal,
     },
     (nextUrl, downgrade) => {
-      const hopCheck = validatePublicUrl(nextUrl, !isCodingWebSearchEnabled(), downgrade)
+      const hopCheck = validatePublicUrl(nextUrl, !isCodingWebSearchEnabled(runtime), downgrade)
       return hopCheck.ok ? undefined : hopCheck.message
     },
     WEB_MAX_BYTES,
@@ -476,13 +488,13 @@ const WEB_SEARCH_PLUGIN_ACTION = "WEB_SEARCH"
 
 export function codingWebSearchAvailable(runtime: IAgentRuntime): boolean {
   return codingWebSearchOffered({
-    searchEnabled: isCodingWebSearchEnabled(),
+    searchEnabled: isCodingWebSearchEnabled(runtime),
     webSearchRegistered: runtime.actions.some(({ name }) => name === WEB_SEARCH_PLUGIN_ACTION),
   })
 }
 
-export function createWebSearchAction(searcher: typeof runCodingKeylessWebSearch = runCodingKeylessWebSearch): Action {
-  return defineAction(codingWebSearch, {
+export function createWebSearchAction(searcher?: typeof runCodingKeylessWebSearch): Action {
+  return gatedCodingAction(defineAction(codingWebSearch, {
     ...WEB_TOOL,
     similes: ["SEARCH_WEB", "WEB_QUERY", "FIND_ONLINE"],
     description: "Search the public web for external docs or current facts.",
@@ -493,30 +505,33 @@ export function createWebSearchAction(searcher: typeof runCodingKeylessWebSearch
     validate: async (runtime) => codingWebSearchAvailable(runtime),
     summarize: (result, params) => result?.success && typeof params.query === "string" ? `CODING_WEB_SEARCH ${params.query}` : undefined,
     handle: {
-      SearchWeb: async (search) => settled(await searchWeb(searcher, search.query)),
+      SearchWeb: async (search, { runtime, signal }) => settled(await searchWeb(searcher, search.query, runtime, signal)),
     },
-  })
+  }))
 }
 
 export const webSearchAction: Action = createWebSearchAction()
 
-async function searchWeb(searcher: typeof runCodingKeylessWebSearch, query: string): Promise<ActionResult> {
-  const disabledBy = webSearchDisabledBy()
-  if (disabledBy !== undefined) {
-    return failureToActionResult({ reason: "disabled", message: `CODING_WEB_SEARCH disabled via ${disabledBy}` })
+async function searchWeb(searcher: typeof runCodingKeylessWebSearch | undefined, query: string, runtime: IAgentRuntime, signal?: AbortSignal): Promise<ActionResult> {
+  if (!codingWebSearchAvailable(runtime)) {
+    const disabledBy = webSearchDisabledBy(runtime)
+    return failureToActionResult({ reason: "disabled", message: disabledBy ? `CODING_WEB_SEARCH disabled via ${disabledBy}` : "use WEB_SEARCH for public searches" })
   }
+  if (redactShellText(runtime, query) !== query) return failureToActionResult({ reason: "invalid_param", message: "public search query contains a detected secret" })
   if (query.trim().length === 0) {
     return failureToActionResult({ reason: "missing_param", message: "query is required" })
   }
   try {
-    const result = await searcher(query.trim())
+    signal?.throwIfAborted()
+    const result = await (searcher ? searcher(query.trim(), signal) : runCodingKeylessWebSearch(query.trim(), signal, runtime))
+    signal?.throwIfAborted()
     if (!result) {
       return failureToActionResult(
         { reason: "no_match", message: "search returned no usable results" },
         { action: "CODING_WEB_SEARCH", provider: null },
       )
     }
-    const bounded = truncateHeadWithFooter(result.text)
+    const bounded = truncateHeadWithFooter(redactShellText(runtime, result.text))
     const data: ProviderDataRecord = {
       action: "CODING_WEB_SEARCH",
       provider: result.provider,
@@ -524,6 +539,7 @@ async function searchWeb(searcher: typeof runCodingKeylessWebSearch, query: stri
     }
     return successActionResult(bounded.text, data, data)
   } catch (err) {
+    if (signal?.aborted) return failureToActionResult({ reason: "cancelled", message: "web search cancelled" })
     return failureToActionResult({ reason: "io_error", message: err instanceof Error ? err.message : String(err) })
   }
 }

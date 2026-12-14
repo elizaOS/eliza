@@ -82,6 +82,7 @@ export effect function signalChatListScreen(client: SignalAccountClient, limit =
           blocked: page.chats.filter((c) => c.blocked).map((c) => c.chat),
         }
     if (!("failed" in page)) fileReceipt("signal__chats", eff.tag, moved)
+    // spec/signal/outside.md, "Story: Read from outside"
     const taken = machine.send({ type: "listed", ticket: eff.ticket, answer }, From.service) catch () => undefined
     if (taken === undefined) return
     if ("failed" in page) {

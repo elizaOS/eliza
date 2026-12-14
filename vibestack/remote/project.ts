@@ -100,9 +100,10 @@ const WATCHED = /(?:^|:)(?:dev|start|serve|preview|studio|storybook|watch)(?::|$
 const GB = 1024 ** 3;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-const KEYS = new Set(["memoryGb", "cpus", "commands", "include", "outputs", "lazyOutputs", "env", "setup", "setupInputs", "provision", "provisionInputs", "start", "timeoutMinutes", "stallMinutes", "detachHours", "node"]);
+/** The keys of `remote` in vibestack.json. */
+export const KEYS = new Set(["memoryGb", "cpus", "commands", "include", "outputs", "lazyOutputs", "env", "setup", "setupInputs", "provision", "provisionInputs", "start", "timeoutMinutes", "stallMinutes", "detachHours", "node"]);
 /** The numbers a project sets, for every command or for one, and the most each may be. */
-const LIMITS = { memoryGb: 4096, cpus: 512, timeoutMinutes: 7 * 24 * 60, stallMinutes: 7 * 24 * 60 } as const;
+export const LIMITS = { memoryGb: 4096, cpus: 512, timeoutMinutes: 7 * 24 * 60, stallMinutes: 7 * 24 * 60 } as const;
 const isLimit = (key: string): key is keyof typeof LIMITS => Object.hasOwn(LIMITS, key);
 /** A variable's name, or `NAME=value`. */
 const ENV_ENTRY = /^([A-Za-z_][A-Za-z0-9_]*)(?:=(.*))?$/s;
