@@ -1,6 +1,6 @@
 // spec/wallet/index.md, "Story: Inspect wallet holdings and venue quotes before making changes"
 import { assert, it } from "@effect/vitest"
-import { spendRoomPath, visibleText } from "../src/client.vibe"
+import { holdingsPath, spendRoomPath, visibleText } from "../src/client.vibe"
 
 it.effect('blank-rendering wallet query values read as unspecified', effect () => {
   try Effect.try(() => {
@@ -8,9 +8,16 @@ it.effect('blank-rendering wallet query values read as unspecified', effect () =
     assert.strictEqual(spendRoomPath({ family: "evm", asset: "\u200b", service: "\uFFFC" }).includes("service="), false)
     assert.strictEqual(spendRoomPath({ family: "evm", asset: "ETH", service: " venue " }).includes("asset=ETH"), true)
     assert.strictEqual(spendRoomPath({ family: "evm", asset: "ETH", service: " venue " }).includes("service=venue"), true)
-    assert.strictEqual(spendRoomPath({ family: "\u200b", asset: "ETH" }).includes("family="), false)
-    assert.strictEqual(spendRoomPath({ family: "\uFFFC" }).includes("family="), false)
-    assert.strictEqual(spendRoomPath({ family: "ev\u200bm" }).includes("family="), false)
+    for (const family of ["\u200b", "\uFFFC", "ev\u200bm"]) {
+      let refused = false
+      try { spendRoomPath({ family: family as never, asset: "ETH" }) } catch { refused = true }
+      assert.strictEqual(refused, true)
+    }
+    let holdingsRefused = false
+    try { holdingsPath({ family: "\u200b", address: "0x1" } as never) } catch { holdingsRefused = true }
+    assert.strictEqual(holdingsRefused, true)
+    assert.strictEqual(holdingsPath().includes("family="), false)
+    assert.strictEqual(holdingsPath({ family: "evm", address: "0x1" } as never).includes("account=0x1"), true)
     assert.strictEqual(spendRoomPath({ family: "evm", asset: "ET\u200bH" }).includes("asset="), false)
     assert.strictEqual(spendRoomPath({ family: "evm" }).includes("family=evm"), true)
     assert.strictEqual(visibleText("\u{16FE4}"), undefined)

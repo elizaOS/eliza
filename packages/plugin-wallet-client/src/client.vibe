@@ -74,15 +74,28 @@ function endpointUrl(baseUrl: string, path: string): string {
   return `${trimmed}${path}`
 }
 
+function requiredId(value: string | undefined, name: string): string {
+  const clean = visibleId(value)
+  if (clean === undefined) throw new WalletClientRefused({ status: 0, code: "invalid_request", reason: `A blank-rendering ${name} names no wallet selector` })
+  return clean
+}
+
 export function spendRoomPath(query: WalletSpendRoomQuery): string {
   const params: string[] = []
-  const family = visibleId(query.family)
-  if (family !== undefined) params.push(`family=${encodeURIComponent(family)}`)
+  const family = requiredId(query.family, "family")
+  params.push(`family=${encodeURIComponent(family)}`)
   const asset = visibleId(query.asset)
   if (asset !== undefined) params.push(`asset=${encodeURIComponent(asset)}`)
   const service = visibleText(query.service)
   if (service !== undefined) params.push(`service=${encodeURIComponent(service)}`)
   return `${walletPaths.spendRoom}?${params.join("&")}`
+}
+
+export function holdingsPath(selected?: WalletKeyAddress): string {
+  if (selected === undefined) return walletPaths.holdings
+  const family = requiredId(selected.family, "family")
+  const address = requiredId(selected.address, "account")
+  return `${walletPaths.holdings}?family=${encodeURIComponent(family)}&account=${encodeURIComponent(address)}`
 }
 
 export function createWalletClient(options: WalletClientOptions = {}): WalletClient {
@@ -119,17 +132,7 @@ export function createWalletClient(options: WalletClientOptions = {}): WalletCli
     status: () => request("GET", walletPaths.wallet, WalletStatus),
     create: () => request("POST", walletPaths.wallet, WalletStatus, {}),
     switchTo: (on) => request("POST", walletPaths.switch, WalletStatus, { on }),
-    holdings: (selected) => {
-      const address = visibleId(selected?.address)
-      const family = visibleId(selected?.family)
-      return request(
-        "GET",
-        selected === undefined || address === undefined || family === undefined
-          ? walletPaths.holdings
-          : `${walletPaths.holdings}?family=${encodeURIComponent(family)}&account=${encodeURIComponent(address)}`,
-        WalletHoldings,
-      )
-    },
+    holdings: (selected) => request("GET", holdingsPath(selected), WalletHoldings),
     activity: () => request("GET", walletPaths.activity, WalletActivity),
     requests: () => request("GET", walletPaths.requests, WalletRequests),
     ask: (input) => request("POST", walletPaths.requests, WalletRequestRow, input),
