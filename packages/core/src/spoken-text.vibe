@@ -93,6 +93,7 @@ function stripThinkingAndMarkup(input: string): string {
   text = text.replace(/!\[([^[\]]*)\]\((?:[^()]|\([^()]*\))+\)/g, (_match, alt: string) => ` ${alt} `)
   text = text.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
   text = text.replace(/<(?:\/?[A-Za-z]|!)[^<>\n]*>/g, " ")
+  text = text.replace(/(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+(?![\p{L}\p{N}-])/gu, " ")
   text = stripUrls(text)
   return text
 }
