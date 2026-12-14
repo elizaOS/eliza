@@ -95,7 +95,14 @@ export effect function composeAwarenessSummary(
       return `[${contributor.id}: unavailable]`
     }
     if (line === "") continue
-    lines.push(toWellFormedUnicode(contributor.trusted ? line : sanitize(line)))
+    lines.push(
+      toWellFormedUnicode(
+        (contributor.trusted ? line : sanitize(line)).replace(
+          /[ \t]*\r?\n[ \t]*/g,
+          " ",
+        ),
+      ),
+    )
   }
   return `[Self Status v${SELF_STATUS_SCHEMA_VERSION}]\n${lines.join("\n")}`
 }

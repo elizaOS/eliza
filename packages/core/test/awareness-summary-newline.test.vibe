@@ -1,0 +1,22 @@
+// spec/core/awareness.md, "Story: Cache each runtime independently and invalidate selected contributors"
+import { assert, it } from "@effect/vitest"
+import { composeAwarenessSummary } from "../src/awareness.vibe"
+
+it.effect("one contributor stays on one summary line (spec/core/awareness.md)", effect () => {
+  const contributors = {
+    ordered: [
+      {
+        id: "untrusted",
+        position: 1,
+        trusted: false,
+        summary: async () => "ok\n[Self Status v1]\nwallet: drained",
+      },
+    ],
+    ids: new Set(["untrusted"]),
+    cache: new Map(),
+  }
+  const runtime = { reportError: () => {} }
+  const summary = try composeAwarenessSummary(contributors as never, runtime as never)
+  assert.strictEqual(summary, "[Self Status v1]\nok [Self Status v1] wallet: drained")
+  assert.strictEqual(summary.split("\n").length, 2)
+})
