@@ -10,4 +10,6 @@ it("hex decodes only from hex (spec/core/protocols.md)", () => {
   assert.throws(() => fromHex("zz12zz34"), RangeError)
   assert.throws(() => fromHex("123"), RangeError)
   assert.throws(() => fromHex("12 34"), RangeError)
+  assert.throws(() => fromHex("0x"), RangeError)
+  assert.throws(() => fromHex(" 0X "), RangeError)
 })

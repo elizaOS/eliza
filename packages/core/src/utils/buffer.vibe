@@ -72,8 +72,9 @@ function decodeBase64(str: string): Uint8Array {
 }
 
 export function fromHex(hex: string): BufferLike {
-  const cleaned = hex.trim().replace(/^0[xX]/, "")
-  if (!/^(?:[0-9a-fA-F]{2})*$/.test(cleaned)) {
+  const trimmed = hex.trim()
+  const cleaned = trimmed.replace(/^0[xX]/, "")
+  if ((cleaned === "" && /^0[xX]/.test(trimmed)) || !/^(?:[0-9a-fA-F]{2})*$/.test(cleaned)) {
     throw new RangeError(`Invalid hex string: ${JSON.stringify(hex)}`)
   }
   const pairCount = cleaned.length / 2
