@@ -1,0 +1,12 @@
+// run318a-knowledge-chunk-index-gaps
+import { assert, it } from "@effect/vitest"
+import { chunkText } from "../src/retrieval.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const chunks = chunkText("doc", `${"!".repeat(40)}\n\n${"hello world ".repeat(4)}`, { maxChars: 64 })
+    assert.equal(chunks.length, 1)
+    assert.equal(chunks[0]?.index, 0)
+    assert.equal(chunks[0]?.chunkId, "doc#0")
+  })
+})
