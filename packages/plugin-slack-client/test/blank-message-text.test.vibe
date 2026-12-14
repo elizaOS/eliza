@@ -1,0 +1,21 @@
+// spec/slack/reviewedSend.md, "Story: Send what I approved to Slack, once, and tell me what happened"
+import { assert, it } from "@effect/vitest"
+import { slackAgent, visibleText } from "../src/client.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it.effect("no Slack message is sent, edited, reacted to or revised by blank-rendering text", effect () => {
+  const agent = slackAgent({ base: "https://agent.invalid" }, undefined as never)
+  const sent = try Effect.flip(agent.send("a1", { channel: "C1", text: "\u200b" }))
+  const edited = try Effect.flip(agent.edit("a1", "C1", "1.0", "\uFFFC"))
+  const reacted = try Effect.flip(agent.react("a1", "C1", "1.0", "\u2800", true))
+  const revised = try Effect.flip(agent.revise("d1", "\u0301"))
+  assert.strictEqual(sent.code, "SLACK_BLANK_TEXT")
+  assert.strictEqual(edited.code, "SLACK_BLANK_TEXT")
+  assert.strictEqual(reacted.code, "SLACK_BLANK_TEXT")
+  assert.strictEqual(revised.code, "SLACK_BLANK_TEXT")
+})

@@ -8,6 +8,32 @@ import {
   type SlackUploadFileRequest, type SlackUploadedFileView, type SlackUserView,
 } from "./wire.schema.vibe"
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls) name nothing here: a value made
+// only of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; a visible value is returned
+// unmutated apart from trimming the ends. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? trimmed : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. Only a clean, visible id is returned,
+// trimmed of surrounding whitespace.
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = visibleText(value)
+  if (trimmed === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 export error SlackAgentFailed { status: number; code: string; message: string }
 
 export interface SlackAgentConnection {
@@ -91,16 +117,16 @@ export function slackAgent(connection: SlackAgentConnection, http: Layer.Layer<H
     mute: (accountId, channel, muted) => Effect.asVoid(call("POST", `${conversation(accountId, channel)}/mute`, Done, { muted })),
     users: (accountId, search) => Effect.map(call("GET", `${account(accountId)}/users${query({ query: search })}`, SlackUsersWire), (page) => page.users),
     openDirect: (accountId, user) => Effect.map(call("POST", `${account(accountId)}/direct`, SlackOpenedWire, { user }), (opened) => opened.channel),
-    send: (accountId, request) => call("POST", `${account(accountId)}/messages`, SlackSendOutcomeWire, request),
+    send: (accountId, request) => visibleText(request.text) === undefined ? Effect.fail(new SlackAgentFailed({ status: 400, code: "SLACK_BLANK_TEXT", message: "Write a message first." })) : call("POST", `${account(accountId)}/messages`, SlackSendOutcomeWire, request),
     uploadFile: (accountId, channelId, request) => call("POST", `${account(accountId)}/channels/${piece(channelId)}/files`, SlackUploadedFileWire, request),
-    edit: (accountId, channel, ts, text) => Effect.asVoid(call("POST", `${account(accountId)}/messages/edit`, Done, { channel, ts, text })),
+    edit: (accountId, channel, ts, text) => visibleText(text) === undefined ? Effect.fail(new SlackAgentFailed({ status: 400, code: "SLACK_BLANK_TEXT", message: "Write a message first." })) : Effect.asVoid(call("POST", `${account(accountId)}/messages/edit`, Done, { channel, ts, text })),
     remove: (accountId, channel, ts) => Effect.asVoid(call("POST", `${account(accountId)}/messages/delete`, Done, { channel, ts })),
-    react: (accountId, channel, ts, name, add) => Effect.asVoid(call("POST", `${account(accountId)}/reactions`, Done, { channel, ts, name, add })),
+    react: (accountId, channel, ts, name, add) => visibleText(name) === undefined ? Effect.fail(new SlackAgentFailed({ status: 400, code: "SLACK_BLANK_TEXT", message: "Choose a reaction first." })) : Effect.asVoid(call("POST", `${account(accountId)}/reactions`, Done, { channel, ts, name, add })),
     search: (accountId, search, page) => call("GET", `${account(accountId)}/search${query({ query: search, page: page === undefined ? undefined : String(page) })}`, SlackSearchWire),
     commands: (accountId) => Effect.map(call("GET", `${account(accountId)}/commands`, SlackCommandsWire), (listed) => listed.commands),
     runCommand: (accountId, request) => call("POST", `${account(accountId)}/commands`, SlackCommandResultWire, request),
     drafts: () => Effect.map(call("GET", "/api/slack/drafts", SlackDraftsWire), (listed) => listed.drafts),
-    revise: (draftId, text) => call("POST", `/api/slack/drafts/${piece(draftId)}/revise`, SlackDraftWire, { text }),
+    revise: (draftId, text) => visibleText(text) === undefined ? Effect.fail(new SlackAgentFailed({ status: 400, code: "SLACK_BLANK_TEXT", message: "Write a message first." })) : call("POST", `/api/slack/drafts/${piece(draftId)}/revise`, SlackDraftWire, { text }),
     approve: (draftId, revision) => call("POST", `/api/slack/drafts/${piece(draftId)}/approve`, SlackDraftWire, { revision }),
     decline: (draftId) => call("POST", `/api/slack/drafts/${piece(draftId)}/decline`, SlackDraftWire),
     front: (accountId, channel) => Effect.asVoid(call("POST", "/api/slack/front", Done, { ...(accountId === undefined ? {} : { accountId }), ...(channel === undefined ? {} : { channel }) })),
