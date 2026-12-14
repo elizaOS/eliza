@@ -509,8 +509,8 @@ export async function resolveOutboundMedia(
 }
 
 export function mimeToContentType(mimeType: string | null, uti: string | null): ContentType {
-  const m = (mimeType ?? "").toLowerCase()
-  const u = (uti ?? "").toLowerCase()
+  const m = (mimeType ?? "").trim().toLowerCase()
+  const u = (uti ?? "").trim().toLowerCase()
   if (m.startsWith("image/") || u.includes("image")) return ContentType.IMAGE
   if (m.startsWith("video/") || u.includes("movie") || u.includes("video")) return ContentType.VIDEO
   if (m.startsWith("audio/") || u.includes("audio")) return ContentType.AUDIO
