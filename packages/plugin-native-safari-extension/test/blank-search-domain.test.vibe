@@ -1,0 +1,17 @@
+// spec/nativeSafariExtension/index.md, "Story: Capture allowed Safari pages while never reading blocked domains"; spec/nativeSafariExtension/index.md, "Blocked domains are never permitted or captured"
+import { assert, it } from "@effect/vitest"
+import { normalizeSafariDomain, visibleId, visibleText } from "../src/bridge.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\uFFFC"), undefined)
+  assert.strictEqual(visibleText("\u{16FE4}"), undefined)
+  assert.strictEqual(visibleText(" visible "), "visible")
+  assert.strictEqual(visibleId("id-1\u200b"), undefined)
+  assert.strictEqual(visibleId(""), undefined)
+  assert.strictEqual(visibleId("   "), undefined)
+  assert.strictEqual(visibleId(" id-1 "), "id-1")
+  assert.strictEqual(normalizeSafariDomain("\u200b"), "")
+  assert.strictEqual(normalizeSafariDomain("exam\u200bple.com"), "")
+  assert.strictEqual(normalizeSafariDomain("https://www.example.com"), "example.com")
+})
