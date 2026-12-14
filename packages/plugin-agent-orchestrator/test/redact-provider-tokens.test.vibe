@@ -1,0 +1,13 @@
+// spec/agentOrchestrator/verification.md, "Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly"
+import { assert, it } from "@effect/vitest"
+import { redactCodingMemoryText } from "../src/index.vibe"
+
+it("redacts Slack, AWS, Google, GitLab and npm tokens from coding memory (spec/agentOrchestrator/verification.md)", () => {
+  assert.strictEqual(redactCodingMemoryText(`slack ${"xoxb"}-123456789012-abcdefghijklmno leaked`), "slack [REDACTED] leaked")
+  assert.strictEqual(redactCodingMemoryText(`aws ${"AKIA"}IOSFODNN7EXAMPLE key`), "aws [REDACTED] key")
+  assert.strictEqual(redactCodingMemoryText(`google ${"AIza"}SyA1234567890abcdefghijklmnopqrstu key`), "google [REDACTED] key")
+  assert.strictEqual(redactCodingMemoryText(`gitlab ${"glpat"}-abcdefghijklmnopqrst token`), "gitlab [REDACTED] token")
+  assert.strictEqual(redactCodingMemoryText(`npm ${"npm"}_abcdefghijklmnopqrstuvwxyz0123456789 token`), "npm [REDACTED] token")
+  assert.strictEqual(redactCodingMemoryText("openai sk-abcdefghijklmnopqrstuvwx key"), "openai [REDACTED] key")
+  assert.strictEqual(redactCodingMemoryText("the AKIA prefix and xoxb- name stay"), "the AKIA prefix and xoxb- name stay")
+})
