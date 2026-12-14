@@ -1,0 +1,11 @@
+// spec/notes/client.md, "Story: Read and save a note under the current connection"
+import { assert, it } from "@effect/vitest"
+import { noteOriginTitle } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const title = noteOriginTitle({ title: "x".repeat(119) + "\u{1F600}" + "y" })
+    assert.isTrue(title.isWellFormed())
+    assert.strictEqual(title.length, 119)
+  })
+})
