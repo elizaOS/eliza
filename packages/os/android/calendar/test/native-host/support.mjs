@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 export const { test } = process.env.VITEST ? await import("vitest") : await import("node:test");
 export const tests = dirname(fileURLToPath(import.meta.url));
-const external = process.env.ELIZA_CALENDAR_TEST_SOURCE;
+const external = process.env.VITEST ? undefined : process.env.ELIZA_CALENDAR_TEST_SOURCE;
 const plugin = external ? join(external, "android") : resolve(tests, "../..");
 export const source = join(plugin, "src/main/java/ai/eliza/plugins/calendar");
 export const runtime = join(tests, "bridge-runtime/android");

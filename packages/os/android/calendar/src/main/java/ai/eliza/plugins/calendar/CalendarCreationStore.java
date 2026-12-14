@@ -134,6 +134,7 @@ public final class CalendarCreationStore {
   boolean a=first.read(context).has(id),b=second.read(context).has(id);if(a&&b)throw new IllegalStateException("Creation identity exists in both journals");return b?second:first;
  }
  public JSObject create(Context context,String id,ContentValues values,boolean separate)throws Exception {synchronized(state(context)){return createLocked(context,id,values,separate);}}
+ // spec/calendar/screen/editor.md, "Story: Never create an event twice"
  private JSObject createLocked(Context context,String id,ContentValues values,boolean separate)throws Exception {
   identity(id);JSONObject all=read(context);String binding=digest(values);
   if(all.has(id)) {
