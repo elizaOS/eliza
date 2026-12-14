@@ -1,0 +1,12 @@
+// spec/signal/index.md, "The loopback Signal bridge admits only authenticated local requests"
+import { assert, it } from "@effect/vitest"
+import { retryAfterSeconds } from "../src/account/backends.ts"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(retryAfterSeconds("45", 0), 45)
+    assert.strictEqual(retryAfterSeconds("Wed, 21 Oct 2015 07:28:00 GMT", Date.parse("Wed, 21 Oct 2015 07:27:30 GMT")), 30)
+    assert.strictEqual(retryAfterSeconds("-5", 0), 0)
+    assert.strictEqual(retryAfterSeconds(null, 0), 0)
+  })
+})

@@ -157,6 +157,14 @@ interface HttpServiceCtx {
   readonly hydrate: () => Promise<void>
 }
 
+export function retryAfterSeconds(header: string | null, nowMs: number): number {
+  if (header === null) return 0
+  const trimmed = header.trim()
+  if (/^[0-9]+$/.test(trimmed)) return Math.min(Number(trimmed), 86_400)
+  const at = Date.parse(trimmed)
+  return Number.isFinite(at) ? Math.min(Math.max(0, Math.ceil((at - nowMs) / 1000)), 86_400) : 0
+}
+
 function wsUrlOf(origin: string, path: string): string {
   const parsed = new URL(origin)
   const proto = parsed.protocol === "https:" ? "wss:" : "ws:"
@@ -236,7 +244,7 @@ function makeHttpContext(origin: string, timeoutMs: number, storage: SignalBacke
     const headers: Record<string, string> = { accept: "application/json" }
     if (body !== undefined) headers["content-type"] = "application/json"
     const response = await fetchWithAuth(method, path, headers, body === undefined ? undefined : JSON.stringify(body), signal)
-    const retryAfter = Number(response.headers.get("retry-after") ?? "0")
+    const retryAfter = retryAfterSeconds(response.headers.get("retry-after"), Date.now())
     const bytes = await readBoundedBytes(response)
     const text = bytes.toString("utf8")
     let data: Record<string, unknown> = {}
@@ -253,13 +261,13 @@ function makeHttpContext(origin: string, timeoutMs: number, storage: SignalBacke
     if (response.status === 429) {
       throw Object.assign(
         new SignalWireError(429, "FLOOD_WAIT", "Too many requests. Try again shortly."),
-        { retryAfter: Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 30 },
+        { retryAfter: retryAfter > 0 ? retryAfter : 30 },
       )
     }
     if (response.status === 409 && readStr(data, "code") === "mismatched_identity") {
       throw new SignalWireError(409, "SAFETY_NUMBER_CHANGED", "Safety number changed for this contact.")
     }
-    return { status: response.status, data, retryAfter: Number.isFinite(retryAfter) ? retryAfter : 0 }
+    return { status: response.status, data, retryAfter }
   }
 
   const requestBinary: HttpServiceCtx["requestBinary"] = async (path, signal) => {
