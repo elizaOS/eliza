@@ -656,15 +656,29 @@ async function handleSpawnAgent(
   if (boundWorkdir !== undefined && workdir !== boundWorkdir) return failResult("spawn_agent", "TASK_WORKDIR_MISMATCH", "Use the task's original workspace or start a new task.")
   signal?.throwIfAborted()
   const label = strParam(bag, "label") ?? pickSubAgentName(acp.listSessions().map((s) => s.label))
-  const doc = existing ?? tasks?.createTask({ title: taskText.slice(0, 80), goal: taskText, workdir, roomId: message.roomId, ownerUserId: message.entityId })
+  const doc = existing
+    ? tasks?.getTask(existing.task.id)
+    : tasks?.createTask({ title: taskText.slice(0, 80), goal: taskText, workdir, roomId: message.roomId, ownerUserId: message.entityId })
+  if (existing && doc?.task.lifecycle.generation !== existing.task.lifecycle.generation) {
+    return failResult("spawn_agent", "TASK_CHANGED", "The task changed while opening its workspace. Review the current task before retrying.")
+  }
   if (tasks && !doc) return failResult("spawn_agent", "TASK_STORE_FAILED", "Could not save the task. No session started.")
+  const coordinator = doc?.task.completionCoordinatorSessionId
+  if (doc && coordinator) {
+    const status = acp.getSession(coordinator)?.status ?? doc.sessions.find((session) => session.sessionId === coordinator)?.status
+    if (status && status !== "completed" && isSessionTerminal(status)) {
+      return failResult("spawn_agent", "TASK_COORDINATOR_UNAVAILABLE", "The task coordinator can no longer submit changes. Inspect the workspace, archive and reopen the task, then start a new coordinator.", {
+        taskId: doc.task.id, sessionId: coordinator, acceptance: "rejected",
+      })
+    }
+  }
   const spawned = await runPromise(spawnForTask(acp, tasks, buildSpawnOptionsFromBag(bag, message, {
     agentType,
     workdir,
     task: taskText,
     label,
     taskId: doc?.task.id,
-  }, doc, !doc?.task.completionCoordinatorSessionId), { signal }))
+  }, doc, !coordinator), { signal }))
   if ("failure" in spawned) {
     const { code, reason, sessionId, acceptance } = spawned.failure
     if (!sessionId && doc && !existing) tasks?.deleteTask(doc.task.id)
@@ -912,12 +926,13 @@ function sessionDetails({ id, label, agentType, status, workdir, taskId, model, 
 }
 
 function handleHistory(acp: AcpService | undefined, tasks: OrchestratorTaskService | undefined, bag: Bag): ActionResult {
-  const rawStatuses = Array.isArray(bag.statuses) ? bag.statuses.filter((s): s is string => typeof s === "string") : []
+  const rawStatuses = bag.statuses === undefined ? [] : bag.statuses
+  if (!Schema.is(Schema.Array(Schema.String))(rawStatuses)) return failResult("history", "INVALID_STATUS", "Use a list of task status names.")
   const parsedStatuses: OrchestratorTaskStatus[] = []
   for (const raw of rawStatuses) {
-    const mapped = TASK_STATUS_ALIASES[raw.trim().toLowerCase()]
-    if (!mapped) return failResult("history", "INVALID_STATUS", `Unknown task status: ${raw}`)
-    parsedStatuses.push(mapped)
+    const key = raw.trim().toLowerCase()
+    if (!Object.hasOwn(TASK_STATUS_ALIASES, key)) return failResult("history", "INVALID_STATUS", `Unknown task status: ${raw}`)
+    parsedStatuses.push(TASK_STATUS_ALIASES[key]!)
   }
   const window = strParam(bag, "window")
   const statuses = parsedStatuses.length > 0 ? parsedStatuses : (window === "active" ? [...IN_FLIGHT_TASK_STATUSES] : undefined)
@@ -940,7 +955,8 @@ function handleHistory(acp: AcpService | undefined, tasks: OrchestratorTaskServi
   const matching = tasks.matchingTasks({
     statuses,
     search: strParam(bag, "search"),
-    includeArchived: boolParam(bag, "includeArchived") === true || taskId !== undefined || (metric === "detail" && sessionId !== undefined),
+    includeArchived: taskId !== undefined || (metric === "detail" && sessionId !== undefined)
+      || (boolParam(bag, "includeArchived") ?? parsedStatuses.includes("archived")),
     projectId: strParam(bag, "projectId"),
     sessionId,
     taskId,
