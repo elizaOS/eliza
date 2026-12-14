@@ -390,7 +390,7 @@ pure def sometimesDowngradeScheduled(c: Command): bool = c.kind == Sub::Downgrad
 pure def sometimesRefusedByTheProvider(c: Command): bool = c.phase == Failed and c.receipt.settlement == D::Refused
 ```
 
-### A command holds the slot from its confirmation until it ends, and every effect names it
+### A command holds the slot from confirmation until it ends, and slot and scheduling effects name it
 
 ```quint
 pure def holdsSlot(c: Command): bool = c.phase == Running or c.phase == AwaitingPayment

@@ -79,7 +79,7 @@ export {
   type LauncherHoldingsOptions,
 } from "./holdings.vibe"
 export { listenerPermissions, prepareListenerSystemui, prepareListenerSystemuiSet, stageListener, verifyListenerQualification, verifyListenerSystemui } from "./listener.vibe"
-export { composeProduct, enrollUpdater, prepareProductContribution, type ProductContribution } from "./compose-product.vibe"
+export { composeProduct, enrollUpdater, prepareProductContribution, systemUpdaterVersionCode, type ProductContribution } from "./compose-product.vibe"
 export { archiveEntries as releaseArchiveEntries } from "./signing-archive.vibe"
 export { AppliedCandidateChallengeRefused, reviewAppliedCandidateChallenge, type AppliedCandidateChallenge } from "./applied-candidate.vibe"
 export {
