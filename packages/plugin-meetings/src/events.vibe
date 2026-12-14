@@ -61,13 +61,15 @@ export class MeetingEventEmitter {
   }
 
   emitStatus(session: MeetingSession): void {
-    if (meetingEventSessionId(session.id) === undefined) return
-    this.broadcast({ type: "meeting-status", session })
+    const id = meetingEventSessionId(session.id)
+    if (id === undefined) return
+    this.broadcast({ type: "meeting-status", session: { ...session, id } })
   }
 
   emitTranscript(event: MeetingTranscriptEvent): void {
     const key = meetingEventSessionId(event.sessionId)
     if (key === undefined) return
+    event = { ...event, sessionId: key }
     const last = this.lastTranscriptEmitAt.get(key) ?? 0
     const elapsed = this.now() - last
     const queued = this.pendingTranscript.get(key)
