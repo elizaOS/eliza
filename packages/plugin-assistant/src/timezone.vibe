@@ -51,7 +51,12 @@ opaque.knownZone = (named: string) => named !== "" && resolveZone(named) === nam
 
 export function statedName(named: string): string | undefined {
   const plain = named.trim()
-  return visibleText(plain) === undefined ? undefined : resolveZone(plain) ?? plain.slice(0, 64)
+  // A zone name is an opaque identifier: one carrying a blank-rendering
+  // character anywhere (not only all-blank) states no zone, rather than
+  // being stripped into a different name or handed on with the invisible
+  // character still in the fallback.
+  if (visibleText(plain) === undefined || plain.replace(BLANK_RENDERING, "") !== plain) return undefined
+  return resolveZone(plain) ?? plain.slice(0, 64)
 }
 
 const Travel = Schema.Struct({ startAt: Schema.Number, endAt: Schema.Number, zone: Schema.String })
