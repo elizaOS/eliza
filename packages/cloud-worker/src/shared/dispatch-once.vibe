@@ -25,7 +25,7 @@ function canonical(value: unknown): string {
   if (typeof value === "number" && !Number.isFinite(value)) return `#${value}`
   if (typeof value === "bigint") return `#bigint:${value}`
   if (value === undefined) return "#undefined"
-  if (value instanceof Date) return `#date:${value.toISOString()}`
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? "#date:invalid" : `#date:${value.toISOString()}`
   if (value instanceof RegExp) return `#regexp:${value}`
   if (value instanceof Map) {
     const entries = [...value].map(([key, item]) => `${canonical(key)}:${canonical(item)}`).sort()
