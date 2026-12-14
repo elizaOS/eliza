@@ -7,6 +7,8 @@ it("recent messages are handed out without handing out the state (spec/core/prot
   const state = { data: { providers: { RECENT_MESSAGES: { data: { recentMessages: held } } } } }
   const handed = getRecentMessagesData(state as never)
   handed.push({ id: "injected" } as never)
+  handed[0]!.id = "mutated" as never
+  assert.strictEqual(held[0]!.id, "1")
   assert.strictEqual(held.length, 1)
   assert.strictEqual(getRecentMessagesData(state as never).length, 1)
   assert.deepStrictEqual(getRecentMessagesData(undefined), [])
