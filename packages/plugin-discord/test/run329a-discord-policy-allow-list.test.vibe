@@ -1,0 +1,10 @@
+// run329a-discord-policy-allow-list
+import { assert, it } from "@effect/vitest"
+import { resolveDiscordDmPolicy, resolveDiscordGroupPolicy } from "../src/accounts.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(resolveDiscordDmPolicy("allow-list"), "allowlist")
+    assert.strictEqual(resolveDiscordGroupPolicy("allow_list"), "allowlist")
+  })
+})

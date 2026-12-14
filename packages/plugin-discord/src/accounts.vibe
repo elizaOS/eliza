@@ -66,7 +66,7 @@ export function resolveDiscordDmPolicy(raw?: unknown): DiscordDmPolicy {
   const normalized = raw.trim().toLowerCase()
   if (normalized === "open") return "open"
   if (normalized === "disabled") return "disabled"
-  if (normalized === "allowlist") return "allowlist"
+  if (normalized === "allowlist" || normalized === "allow-list" || normalized === "allow_list") return "allowlist"
   if (normalized === "pairing") return "pairing"
   return DISCORD_DEFAULTS.DM_POLICY
 }
@@ -76,7 +76,7 @@ export function resolveDiscordGroupPolicy(raw?: unknown): DiscordGroupPolicy {
   const normalized = raw.trim().toLowerCase()
   if (normalized === "open") return "open"
   if (normalized === "disabled") return "disabled"
-  if (normalized === "allowlist") return "allowlist"
+  if (normalized === "allowlist" || normalized === "allow-list" || normalized === "allow_list") return "allowlist"
   return DISCORD_DEFAULTS.GROUP_POLICY
 }
 
