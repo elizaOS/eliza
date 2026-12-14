@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseContactsOutput } from "../src/contacts.vibe"
+
+describe("parseContactsOutput blank name", () => {
+  it.effect("stores no contact under a name that renders as nothing", effect () => {
+    const contacts = parseContactsOutput("phone\t1 (555) 123-4567\t   \nphone\t1 (555) 987-6543\tBob")
+    try Effect.try(() => {
+      assert.strictEqual(contacts.has("+15551234567"), false)
+      assert.strictEqual(contacts.get("+15559876543")?.name, "Bob")
+    })
+  })
+})
