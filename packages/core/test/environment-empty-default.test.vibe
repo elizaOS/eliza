@@ -1,0 +1,17 @@
+// spec/core/environment.md, "An absent cached value uses each call's own default"
+import { assert, it } from "@effect/vitest"
+import { Environment } from "../src/utils/environment.vibe"
+
+it("an empty environment value is read as absent (spec/core/environment.md)", () => {
+  const key = "ELIZA_TEST_EMPTY_VALUE_324"
+  const env = new Environment()
+  env.set(key, "")
+  try {
+    assert.strictEqual(env.get(key, "fallback"), "fallback")
+    assert.isFalse(env.has(key))
+    env.set(key, "present")
+    assert.strictEqual(env.get(key, "fallback"), "present")
+  } finally {
+    delete process.env[key]
+  }
+})
