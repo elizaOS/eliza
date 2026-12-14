@@ -74,7 +74,10 @@ export function runnerScopeOf(agentId: string, roomId: string, entityId: string,
   const agent = runnerScopeId(agentId)
   const room = runnerScopeId(roomId)
   const entity = runnerScopeId(entityId)
-  const name = runnerScopeId(evaluator)
+  // The evaluator name is a visible label, not an opaque id: a name with a
+  // variation selector or ZWJ emoji sequence ("\u2764\uFE0F-memory") is
+  // legitimate and must stage/commit, so only an all-blank name is refused.
+  const name = runnerScopeText(evaluator)
   return agent === undefined || room === undefined || entity === undefined || name === undefined
     ? undefined : { agentId: agent, roomId: room, entityId: entity, evaluator: name, schemaVersion: 1 }
 }

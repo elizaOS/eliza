@@ -20,3 +20,9 @@ it("no evaluator output is staged under a blank-rendering runner scope", () => {
     { agentId: "agent-1", roomId: "room-1", entityId: "owner-1", evaluator: "alpha", schemaVersion: 1 })
   assert.strictEqual(runnerScopeId("agent\uFFFE-1"), undefined)
 })
+
+it("a visible evaluator name with emoji sequences still scopes", () => {
+  assert.deepStrictEqual(runnerScopeOf("agent-1", "room-1", "owner-1", "\u2764\uFE0F-memory"),
+    { agentId: "agent-1", roomId: "room-1", entityId: "owner-1", evaluator: "\u2764\uFE0F-memory", schemaVersion: 1 })
+  assert.strictEqual(runnerScopeOf("agent-1", "room-1", "owner-1", "\u200b"), undefined)
+})
