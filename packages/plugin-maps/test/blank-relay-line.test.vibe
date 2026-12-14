@@ -1,0 +1,24 @@
+// spec/maps/relay.md, "A queued command waits for the phone's current offer and survives a new offer it never reached"
+import { assert, it } from "@effect/vitest"
+import { phoneLine, scopeKey, visibleText } from "../src/relay.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it("no phone refusal is relayed by a blank-rendering line", () => {
+  assert.strictEqual(phoneLine("MAPS_NOT_FOUND", "\u2800").includes("no such place"), true)
+  assert.strictEqual(phoneLine("MAPS_NOT_FOUND", "\u0301").includes("no such place"), true)
+  assert.strictEqual(phoneLine("MAPS_NOT_FOUND", " \u200bNo place here\uFFFC "), "No place here")
+  assert.strictEqual(phoneLine("MAPS_NOT_FOUND", "No place here"), "No place here")
+})
+
+it("no relay scope is keyed by a blank-rendering device id", () => {
+  const headers = (value: string | null) => ({ headers: { get: () => value } }) as never
+  assert.strictEqual(scopeKey(headers("\u200b")), "owner")
+  assert.strictEqual(scopeKey(headers("dev\u200bice-1")), "owner")
+  assert.strictEqual(scopeKey(headers(" device-1 ")), "device-1")
+  assert.strictEqual(scopeKey(headers(null)), "owner")
+})
