@@ -1,7 +1,8 @@
 // spec/os/browser/pageCommands.md, "Story: Run a website task step only on the page it was planned for"; spec/os/browser/surface/commands.md, "Reading needs the shown, loaded page, and a paused page is never driven or observed"
+import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { Effect } from "effect";
 import { chromium, type Browser, type CDPSession, type Page } from "playwright";
 import { afterAll, describe, expect, it } from "vitest";
@@ -801,21 +802,33 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
 
 describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
   const checkout = process.env.VIBESTACK_EMULATORS_DIR;
+  const cli = fileURLToPath(new URL("../browser/website-twins.mjs", import.meta.url));
+  const run = promisify(execFile);
+
+  it("rejects an untrusted checkout before loading the shared website twins", async () => {
+    await expect(run(process.execPath, [cli, "gmail", "--browse"], {
+      env: { ...process.env, VIBESTACK_EMULATORS_DIR: "../relative" },
+    })).rejects.toThrow("absolute path");
+  });
+
   it.runIf(checkout)("searches the shared website twins through the OS walkthrough and observes each result", { timeout: 240_000 }, async () => {
-    if (!checkout || !isAbsolute(checkout)) throw new Error("VIBESTACK_EMULATORS_DIR must name a trusted absolute checkout.");
-    const driver = () => ({ chromium, walkthrough: { createPlaywrightWalkthroughTransport, createWalkthroughEngine } });
-    function isWebsiteClient(value: unknown): value is {
-      websiteAgentCommand(options: { driver: typeof driver }): Promise<{
-        data: { sites: readonly { id: string }[]; verified: readonly string[] };
-      }>;
-    } {
-      return typeof value === "object" && value !== null && "websiteAgentCommand" in value && typeof value.websiteAgentCommand === "function";
-    }
-    const client: unknown = await import(pathToFileURL(join(checkout, "qa/agent.mjs")).href);
-    if (!isWebsiteClient(client)) throw new Error("The emulator checkout is missing websiteAgentCommand.");
-    const { data } = await client.websiteAgentCommand({ driver });
-    expect(data.sites.length).toBeGreaterThan(0);
-    expect(data.verified).toEqual(data.sites.map((site) => site.id));
+    await expect(run(process.execPath, [cli, "gmail", "--url", untrusted])).rejects.toThrow("loopback");
+    const { origin } = new URL(process.env.VIBESTACK_TWINS_URL ?? "http://127.0.0.1:4319");
+    const links = await run(process.execPath, [cli, "gmail", "gcal", "--run", "eliza-demo", "--json"]);
+    const data: unknown = JSON.parse(links.stdout);
+    expect(data).toMatchObject({
+      run: "eliza-demo",
+      sites: [
+        { id: "gmail", url: origin + "/sites/gmail/?run=eliza-demo" },
+        { id: "gcal", url: origin + "/sites/gcal/?run=eliza-demo" },
+      ],
+    });
+    expect(data).not.toHaveProperty("verified");
+    const catalog = await (await fetch(origin + "/api/catalog", { redirect: "error" })).json() as { sites: readonly { id: string }[] };
+    expect(catalog.sites.length).toBeGreaterThan(0);
+    const result = await run(process.execPath, [cli, "--browse", "--json"]);
+    const report: unknown = JSON.parse(result.stdout);
+    expect(report).toMatchObject({ ok: true, verified: catalog.sites.map((site) => site.id) });
   });
 
   it("redacts secrets/SSNs/Luhn cards without wiping order IDs, validates planner JSON, and detects dark patterns", () => {

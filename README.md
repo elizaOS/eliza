@@ -39,10 +39,14 @@ Use a trusted checkout of [vibestack-emulators](https://github.com/SlopDotCash/v
 
 ```sh
 export VIBESTACK_EMULATORS_DIR=/absolute/path/to/vibestack-emulators
+pnpm -s --filter @elizaos/os qa:twins gmail gcal --run eliza-demo --json
+pnpm --filter @elizaos/os qa:twins --browse
 pnpm --filter @elizaos/os test test/walkthrough-engine.test.ts -t 'shared website twins'
 ```
 
-The optional journey imports the local QA driver only when the checkout is specified. Set `VIBESTACK_TWINS_URL` to use another loopback origin. The default is `http://127.0.0.1:4319`. The driver prepares a synthetic session for each catalog site. Eliza's Chromium page reader, planner interface and walkthrough engine handle the search using a deterministic planner. The QA host approves only the exact local search form and checks the visible quote against the isolated API state before resetting the run. No external account or model key is needed.
+Pass a returned `sites[].url` and the corresponding `tasks[].prompt` to a browser agent. Omit the site IDs to list the whole catalog. The command imports the QA driver from the trusted checkout. Use `--url` or `VIBESTACK_TWINS_URL` to select another loopback origin. The default is `http://127.0.0.1:4319`.
+
+With `--browse`, the driver prepares a separate synthetic session per site. Eliza's Chromium page reader, planner interface and walkthrough engine handle the search using a deterministic planner. The QA host approves only the exact local search form and checks the visible quote against the isolated API state before resetting the session. The requested run is left untouched. No external account or model key is needed.
 
 To try the same websites in a browser agent, open `http://127.0.0.1:4319/?run=eliza-demo` in a local test browser and choose a site. Use the on-page demo sign-in and second factor. Leave approvals and private-entry prompts with the person. Choose distinct run names for concurrent sessions.
 
