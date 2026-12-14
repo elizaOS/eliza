@@ -127,17 +127,30 @@ export function subtasksOf(value: unknown): ReminderSubtask[] | undefined {
   })
 }
 
+const latinLetters: Readonly<Record<string, string>> = { "æ": "ae", "œ": "oe", "ø": "o", "ß": "ss", "ł": "l", "đ": "d", "ð": "d", "þ": "th", "ħ": "h", "ŋ": "n" }
+const latinFolded = (text: string) => text.normalize("NFKD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFKC").toLowerCase().replace(/[æœøßłđðþħŋ]/gu, (letter) => latinLetters[letter] ?? letter)
+
+function namedByTitle<T extends { readonly title: string }>(entries: readonly T[], title: string): T | undefined {
+  const wanted = title.toLowerCase()
+  const folded = latinFolded(title)
+  return entries.find((entry) => entry.title.toLowerCase() === wanted)
+    ?? entries.find((entry) => entry.title.toLowerCase().includes(wanted))
+    ?? entries.find((entry) => latinFolded(entry.title) === folded)
+    ?? entries.find((entry) => latinFolded(entry.title).includes(folded))
+}
+
 function listNamed(snapshot: RemindersSnapshot, name: string | undefined): ReminderList | undefined {
   const wanted = name?.toLowerCase()
-  return wanted === undefined ? undefined : snapshot.lists.find((list) => list.id.toLowerCase() === wanted || list.name.toLowerCase() === wanted)
+  if (wanted === undefined || name === undefined) return undefined
+  return snapshot.lists.find((list) => list.id.toLowerCase() === wanted || list.name.toLowerCase() === wanted)
+    ?? snapshot.lists.find((list) => latinFolded(list.name) === latinFolded(name))
 }
 
 function reminderNamed(snapshot: RemindersSnapshot, target: ReminderTarget): ReminderItem | undefined {
   const id = givenText(target.id)
   if (id !== undefined) return snapshot.items.find((item) => item.id === id)
-  const title = givenText(target.title)?.toLowerCase()
-  if (title === undefined) return undefined
-  return snapshot.items.find((item) => item.title.toLowerCase() === title) ?? snapshot.items.find((item) => item.title.toLowerCase().includes(title))
+  const title = givenText(target.title)
+  return title === undefined ? undefined : namedByTitle(snapshot.items, title)
 }
 
 export function overdue(item: ReminderItem, now: number, timeZone: string): boolean {
@@ -227,10 +240,11 @@ export effect function findReminders(book: Book, op: "list_reminders" | "query",
   const snapshot = try book.store.read()
   const view = asked.view.tag === "SomeView" ? views[asked.view.given] : "AllView"
   const search = givenText(asked.query)?.toLowerCase()
+  const foldedSearch = search === undefined ? undefined : latinFolded(search)
   const listName = givenText(asked.listName)
   const list = listNamed(snapshot, listName)
   const items = listName !== undefined && list === undefined ? [] : snapshot.items.filter((item) => (list === undefined || item.listId === list.id)
-    && (search === undefined || item.title.toLowerCase().includes(search) || item.notes.toLowerCase().includes(search))
+    && (search === undefined || item.title.toLowerCase().includes(search) || item.notes.toLowerCase().includes(search) || latinFolded(item.title).includes(foldedSearch ?? "") || latinFolded(item.notes).includes(foldedSearch ?? ""))
     && shownIn(view, item, now, book.timeZone))
   const lines = items.map((item) => `- ${item.title}${dueSummary(item, now, book.timeZone)}${item.flagged ? " [flagged]" : ""}${item.priority === "none" ? "" : ` [${item.priority}]`} (${item.id})`)
   return { text: lines.length === 0 ? "No matching reminders." : `Reminders:\n${lines.join("\n")}`, data: { op, items, lists: snapshot.lists, readOnlyOperation: true }, filed: [] }
@@ -331,9 +345,9 @@ export effect function changeReminder<R>(book: Book, target: ReminderTarget, cha
       return done(`Added subtask "${title}" to "${item.title}".`, try patchItem(book, item.id, { subtasks: [...item.subtasks, { id: newId("sub"), title, done: false }] }))
     }
     case "toggle_subtask": {
-      const title = givenText(change.subtaskTitle)?.toLowerCase()
+      const title = givenText(change.subtaskTitle)
       if (title === undefined) return refused("Please specify a subtask to toggle.")
-      const chosen = item.subtasks.find((sub) => sub.title.toLowerCase() === title) ?? item.subtasks.find((sub) => sub.title.toLowerCase().includes(title))
+      const chosen = namedByTitle(item.subtasks, title)
       if (chosen === undefined) return refused("No matching subtask found.")
       return done(`Updated subtask on "${item.title}".`, try patchItem(book, item.id, { subtasks: item.subtasks.map((sub) => sub === chosen ? { ...sub, done: !sub.done } : sub) }))
     }

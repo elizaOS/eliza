@@ -354,6 +354,41 @@ it.effect("REMINDERS_MANAGE refuses an unknown list on create and toggles only t
   }))
 })
 
+it.effect("REMINDERS_MANAGE finds a reminder, subtask and list named past their accents (spec/reminders/lists.md, \"REMINDERS_MANAGE lists, finds, makes, changes and deletes my reminders and lists for me\")", () => effect {
+  const dir = scratch()
+  const scheduled = scheduler()
+  const phone = phoneOver(dir, scheduled.port)
+  const action = remindersAction(phone.book)
+  const said = try tryPromise(async () => {
+    const run = async (parameters: Record<string, string>) => (await action.handler(runtime, message(), undefined, { parameters })) ?? { success: false }
+    await phone.call("POST", "/api/reminders/lists", { name: "Café trips" })
+    const inList = await run({ op: "create", title: "Café reservation", listName: "cafe trips" })
+    await run({ op: "create", title: "Søren call" })
+    await run({ op: "create", title: "Cafe racer photos" })
+    const searched = await run({ op: "query", query: "cafe" })
+    const added = await run({ op: "add_subtask", title: "cafe reservation", subtaskTitle: "Café beans" })
+    const toggled = await run({ op: "toggle_subtask", title: "Café reservation", subtaskTitle: "cafe beans" })
+    const deleted = await run({ op: "delete", title: "soren call" })
+    const missing = await run({ op: "query", query: "zzz" })
+    return {
+      inList: inList.success,
+      searched: ((searched.data as { readonly items: readonly ReminderItem[] }).items).map((entry) => entry.title).sort(),
+      added: added.success,
+      toggled: ((toggled.data as { readonly item?: ReminderItem })?.item?.subtasks ?? []).map((sub) => ({ title: sub.title, done: sub.done })),
+      deleted: deleted.success,
+      missing: ((missing.data as { readonly items: readonly ReminderItem[] }).items).length,
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(said, {
+    inList: true,
+    searched: ["Cafe racer photos", "Café reservation"],
+    added: true,
+    toggled: [{ title: "Café beans", done: true }],
+    deleted: true,
+    missing: 0,
+  }))
+})
+
 it.effect("Keep the reminders I saved before this version (spec/reminders/lists.md, \"The earlier document is adopted once, exactly, and never over the current lists\")", () => effect {
   const earlier: RemindersSnapshot = {
     version: 7, updatedAtMs: start, deletedAgentTaskIds: [],
