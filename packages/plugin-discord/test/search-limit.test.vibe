@@ -1,9 +1,14 @@
 // spec/discord/index.md, "Story: Work with Discord through the owner's reviewed operations"
 import { assert, it } from "@effect/vitest"
-import { getRegisteredCommands } from "../src/commands.vibe"
+import { normalizeSearchLimit } from "../src/commands.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof getRegisteredCommands, "function")
+    assert.strictEqual(normalizeSearchLimit(2.9), 2)
+    assert.strictEqual(normalizeSearchLimit(0.5), 1)
+    assert.strictEqual(normalizeSearchLimit(Number.NaN), 5)
+    assert.strictEqual(normalizeSearchLimit(Number.POSITIVE_INFINITY), 5)
+    assert.strictEqual(normalizeSearchLimit(100), 25)
+    assert.strictEqual(normalizeSearchLimit(undefined), 5)
   })
 })
