@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { styleHashes } from "../src/pages/forward-script.vibe"
+
+it("A style element with attributes is hashed", () => {
+  assert.strictEqual(styleHashes("<style type=\"text/css\">a{color:red}</style>").length, 1)
+  assert.deepStrictEqual(styleHashes("<STYLE>a{color:red}</STYLE>"), styleHashes("<style>a{color:red}</style>"))
+})
