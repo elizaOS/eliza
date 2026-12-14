@@ -6,7 +6,7 @@ import {
 } from "@elizaos/core"
 import { withoutCodingTokens } from "../models/chat.vibe"
 import { admitsLiveScope } from "../../gen/agent__conversation__planning.ts"
-import { readTurnContext } from "@elizaos/agent"
+import { readTurnContext, type TurnContext } from "@elizaos/agent"
 import { availableNow, negotiatedPart, offeredForms, registeredFamilies } from "../device-actions/proposal/registry.vibe"
 import { deviceTurnFor } from "../device-actions/proposal/turn.vibe"
 
@@ -31,11 +31,23 @@ export interface LiveContextScope {
   readonly read: (runtime: IAgentRuntime, message: Memory) => Promise<unknown> | unknown
 }
 
+export interface DecisionRoutingConfig {
+  readonly enabled?: boolean
+  readonly timeoutMs?: number
+  readonly shortlistLimit?: number
+  readonly domainThreshold?: number
+  readonly sourceThreshold?: number
+  readonly fastTierConfidence?: number
+  readonly controlConfidence?: number
+  readonly includeAppGuide?: boolean
+}
+
 export interface PlannerProfile {
   readonly coreTools?: readonly string[]
   readonly directDeviceOps?: readonly string[]
   readonly appGuideSections?: readonly AppGuideSection[]
   readonly liveContextScopes?: readonly LiveContextScope[]
+  readonly decisionRouting?: DecisionRoutingConfig
 }
 
 interface MutableProfile {
@@ -43,6 +55,7 @@ interface MutableProfile {
   directDeviceOps?: readonly string[]
   appGuideSections: AppGuideSection[]
   liveContextScopes: Map<string, LiveContextScope>
+  decisionRouting?: DecisionRoutingConfig
 }
 
 const profiles = new WeakMap<IAgentRuntime, MutableProfile>()
@@ -74,6 +87,9 @@ export function configurePlannerProfile(runtime: IAgentRuntime, profile: Planner
       current.liveContextScopes.set(scope.name.trim().toLowerCase(), scope)
     }
   }
+  if (profile.decisionRouting !== undefined) {
+    current.decisionRouting = { ...current.decisionRouting, ...profile.decisionRouting }
+  }
 }
 
 export function registerAppGuideSections(runtime: IAgentRuntime, sections: readonly AppGuideSection[]): void {
@@ -96,6 +112,7 @@ export function plannerProfileOf(runtime: IAgentRuntime): PlannerProfile {
     ...(directDeviceOps === undefined ? {} : { directDeviceOps }),
     ...(stored === undefined || stored.appGuideSections.length === 0 ? {} : { appGuideSections: stored.appGuideSections }),
     ...(stored === undefined || stored.liveContextScopes.size === 0 ? {} : { liveContextScopes: [...stored.liveContextScopes.values()] }),
+    ...(stored?.decisionRouting === undefined ? {} : { decisionRouting: stored.decisionRouting }),
   }
 }
 
@@ -181,6 +198,7 @@ const SEARCH_STOPWORDS = new Set([
   "about", "into", "over", "after", "before", "between", "under", "again", "then", "once",
   "here", "there", "all", "any", "some", "no", "not", "only", "very", "just", "please",
   "show", "tell", "give", "get", "want", "need", "like", "using", "use",
+  "they", "them", "you", "it", "if", "so", "up", "than", "also",
 ])
 
 const SCHEMA_STRUCTURAL_TOKENS = new Set([
@@ -192,20 +210,20 @@ const SCHEMA_STRUCTURAL_TOKENS = new Set([
 
 const SEARCH_SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   pic: ["photo", "photos", "picture", "image"],
-  pics: ["photo", "photos", "picture", "image"],
+  pics: ["photo", "photos", "picture", "image", "library"],
   picture: ["photo", "photos", "image"],
-  pictures: ["photo", "photos", "image"],
+  pictures: ["photo", "photos", "image", "library"],
   snapshot: ["photo", "photos", "image"],
   selfie: ["photo", "photos", "camera"],
-  spreadsheet: ["sheet", "sheets"],
-  spreadsheets: ["sheet", "sheets"],
-  deck: ["slide", "slides", "presentation"],
+  spreadsheet: ["sheet", "sheets", "drive"],
+  spreadsheets: ["sheet", "sheets", "drive"],
+  deck: ["slide", "slides", "presentation", "drive"],
   decks: ["slide", "slides", "presentation"],
-  presentation: ["slide", "slides"],
-  presentations: ["slide", "slides"],
+  presentation: ["slide", "slides", "drive"],
+  presentations: ["slide", "slides", "drive"],
   doc: ["doc", "docs", "document", "file"],
   docs: ["doc", "docs", "document", "file"],
-  mail: ["email", "inbox"],
+  mail: ["email", "inbox", "gmail"],
   mails: ["email", "inbox"],
   txt: ["sms", "message", "messages"],
   text: ["sms", "message", "messages"],
@@ -214,15 +232,33 @@ const SEARCH_SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   ring: ["call", "phone", "dial"],
   talk: ["call", "contact", "contacts", "message", "messages"],
   chat: ["message", "messages", "slack", "telegram", "signal"],
-  dm: ["message", "messages", "slack", "telegram", "signal"],
+  dm: ["message", "messages", "slack", "telegram", "signal", "direct"],
   folder: ["file", "files", "folder"],
   folders: ["file", "files", "folder"],
   directory: ["file", "files", "folder"],
   directions: ["maps", "route", "navigation"],
   navigate: ["maps", "route", "navigation"],
+  images: ["photo", "photos"],
+  image: ["photo", "photos"],
+  excel: ["sheet", "sheets"],
+  document: ["doc", "docs", "file", "files"],
+  documents: ["doc", "docs", "file", "files"],
+  crypto: ["wallet", "balance", "transfer"],
+  eth: ["wallet", "crypto", "balance"],
+  usdc: ["wallet", "crypto", "balance"],
+  btc: ["wallet", "crypto", "balance"],
+  sol: ["wallet", "crypto", "balance"],
+  dms: ["direct", "message", "messages"],
+  sms: ["text", "texts", "messages"],
+  email: ["inbox", "mail", "gmail"],
+  emails: ["inbox", "mail", "gmail"],
+  todo: ["reminders", "todos", "task"],
+  todos: ["reminders", "todo", "task"],
+  tasks: ["reminders", "todo"],
+  countdown: ["timer", "clock"],
 }
 
-const tokenize = (text: string): string[] =>
+export const tokenize = (text: string): string[] =>
   text
     .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
     .toLowerCase()
@@ -317,7 +353,7 @@ function scoreText(
 ): number {
   if (terms.primary.length === 0) return 0
   const titleTokens = new Set(tokenize(title))
-  const keywordTokens = new Set(keywords.flatMap(tokenize))
+  const keywordTokens = new Set(keywords.flatMap(tokenize).filter((token) => !SEARCH_STOPWORDS.has(token)))
   const bodyTokens = tokenize(body).filter((token) => !SEARCH_STOPWORDS.has(token))
   const bodyCounts = new Map<string, number>()
   for (const token of bodyTokens) bodyCounts.set(token, (bodyCounts.get(token) ?? 0) + 1)
@@ -337,6 +373,39 @@ function opTypeOfSchema(schema: { readonly properties?: Record<string, unknown> 
 
 function isLocalChannelSource(source: string | undefined): boolean {
   return source === undefined || source === "device" || source === "web" || source === "direct" || source === "test"
+}
+
+function isUnattestedLocalTurn(message: Memory): boolean {
+  return isLocalChannelSource(message.content.source) && getTrustedDeliveryAudience(message) === undefined
+}
+
+export function ownerDisclosureCheck(
+  runtime: AgentRuntime,
+  message: Memory,
+  callerRoles: readonly RoleGateRole[],
+  group: boolean,
+) {
+  let ownerDisclosureAllowed: boolean | undefined
+  return async (requireStrictAttestation: boolean): Promise<boolean> => {
+    if (group || !callerRoles.includes("OWNER")) return false
+    if (!requireStrictAttestation && isUnattestedLocalTurn(message)) return true
+    if (ownerDisclosureAllowed === undefined) {
+      ownerDisclosureAllowed = (await authorizeOwnerExclusiveDisclosure(runtime, message)).allowed
+    }
+    return ownerDisclosureAllowed
+  }
+}
+
+export async function decisionTurnContext(
+  runtime: AgentRuntime,
+  message: Memory,
+  callerRoles: readonly RoleGateRole[],
+  group: boolean,
+): Promise<TurnContext> {
+  const context = readTurnContext(message)
+  if (context.observation?.sensitive !== false) return {}
+  const checkOwnerExclusive = ownerDisclosureCheck(runtime, message, callerRoles, group)
+  return await checkOwnerExclusive(false) ? context : {}
 }
 
 export function findDeviceOpType(runtime: IAgentRuntime, requested: string): string | undefined {
@@ -379,7 +448,132 @@ export function validateDeviceOperation(runtime: IAgentRuntime, operation: unkno
   return bestErrors ?? []
 }
 
-function toolSearchResult(
+export interface ToolSearchCandidate {
+  readonly id: string
+  readonly kind: "action" | "device_op" | "app_guide"
+  readonly label: string
+  readonly summary: string
+  readonly lexicalScore: number
+  readonly deferred: boolean
+  readonly entry: Record<string, unknown>
+}
+
+export function collectToolSearchCandidates(
+  runtime: AgentRuntime,
+  message: Memory,
+  allActions: readonly Action[],
+  query: string,
+  kind: "all" | "actions" | "device_ops" | "app_guide",
+  callerRoles: readonly RoleGateRole[] = ["GUEST"],
+  group = false,
+): readonly ToolSearchCandidate[] {
+  const profile = plannerProfileOf(runtime)
+  const coreSet = new Set(profile.coreTools ?? [])
+  const queryTerms = queryTermsOf(query)
+  const turnContext = readTurnContext(message)
+  const activeView = !group && callerRoles.includes("OWNER") && isUnattestedLocalTurn(message) && turnContext.observation?.sensitive === false
+    ? turnContext.observation?.view?.trim().toLowerCase()
+    : undefined
+  const candidates: ToolSearchCandidate[] = []
+
+  if (kind === "all" || kind === "actions") {
+    const visibleActions = allActions.filter((action) => {
+      if (action.disclosureGate?.require === "owner_exclusive" && (group || !callerRoles.includes("OWNER"))) return false
+      const gate = action.contextGate?.roleGate
+      if (gate !== undefined && !satisfiesRoleGate(callerRoles, gate)) return false
+      if (action.roleGate !== undefined && !satisfiesRoleGate(callerRoles, action.roleGate)) return false
+      return true
+    })
+    const definitions = buildPlannerToolsFromActions([...visibleActions])
+    const defByName = new Map(definitions.map((def) => [def.name, def]))
+    for (const action of visibleActions) {
+      const def = defByName.get(action.name)
+      const keywords = [...(action.similes ?? []), ...(action.tags ?? [])]
+      const schemaText = extractSchemaSearchText(def?.parameters)
+      const rawScore = scoreText(queryTerms, action.name, `${action.description ?? ""} ${schemaText}`, keywords)
+      const viewBonus = activeView !== undefined && activeView !== "" && activeView !== "home"
+        && tokenize(action.name).includes(activeView) ? 0.5 : 0
+      const baseScore = rawScore > 0 ? rawScore + viewBonus : 0
+      const score = coreSet.has(action.name) ? baseScore * 0.9 : baseScore
+      const description = def?.description ?? action.description ?? ""
+      candidates.push({
+        id: `action:${action.name}`,
+        kind: "action",
+        label: action.name,
+        summary: withoutCodingTokens(description).slice(0, 220),
+        lexicalScore: score,
+        deferred: coreSet.size > 0 && !coreSet.has(action.name),
+        entry: {
+          kind: "action",
+          name: action.name,
+          deferred: coreSet.size > 0 && !coreSet.has(action.name),
+          description,
+          parameters: def?.parameters ?? { type: "object", properties: {} },
+        },
+      })
+    }
+  }
+
+  if ((kind === "all" || kind === "device_ops") && !group && callerRoles.includes("OWNER")) {
+    const turn = deviceTurnFor(runtime, message)
+    const families = registeredFamilies(runtime)
+    const available = turn === undefined ? undefined : new Set(offeredForms(runtime, negotiatedPart(turn)))
+    for (const family of families) {
+      for (const form of family.forms) {
+        if (available !== undefined && !available.has(form)) continue
+        if (turn !== undefined && !availableNow(form, turn)) continue
+        const opType = opTypeOfSchema(form.schema) ?? family.types[0] ?? family.name
+        const guideText = [...(form.guidance ?? [])].join(" ")
+        const schemaText = extractSchemaSearchText(form.schema)
+        const rawScore = scoreText(queryTerms, opType, `${family.name} ${guideText} ${schemaText}`, family.types)
+        const viewBonus = activeView !== undefined && activeView !== "" && activeView !== "home"
+          && (tokenize(opType).includes(activeView) || tokenize(family.name).includes(activeView)) ? 0.5 : 0
+        const score = rawScore > 0 ? rawScore + viewBonus : 0
+        candidates.push({
+          id: `device_op:${opType}`,
+          kind: "device_op",
+          label: opType,
+          summary: withoutCodingTokens(`${family.name}: ${guideText}`).slice(0, 220),
+          lexicalScore: score,
+          deferred: true,
+          entry: {
+            kind: "device_op",
+            action: "PROPOSE_DEVICE_ACTION",
+            type: opType,
+            family: family.name,
+            guidance: guideText,
+            schema: form.schema,
+          },
+        })
+      }
+    }
+  }
+
+  if (kind === "all" || kind === "app_guide") {
+    for (const section of profile.appGuideSections ?? []) {
+      const score = scoreText(queryTerms, `${section.title} ${section.heading ?? ""}`, section.content, section.keywords ?? [])
+      candidates.push({
+        id: `app_guide:${section.id}`,
+        kind: "app_guide",
+        label: section.title,
+        summary: withoutCodingTokens(section.content).slice(0, 220),
+        lexicalScore: score,
+        deferred: true,
+        entry: {
+          kind: "app_guide",
+          id: section.id,
+          title: section.title,
+          heading: section.heading ?? section.title,
+          content: section.content,
+        },
+      })
+    }
+  }
+
+  return candidates
+}
+
+export function toolSearchResult(
   query: string,
   kind: string,
   ranked: readonly Record<string, unknown>[],
@@ -444,94 +638,12 @@ export function executeToolSearch(
   const kind = rawKind === "actions" || rawKind === "device_ops" || rawKind === "app_guide" ? rawKind : "all"
   const rawLimit = typeof params.limit === "number" && Number.isFinite(params.limit) ? Math.trunc(params.limit) : 5
   const limit = Math.max(1, Math.min(8, rawLimit))
-  const queryTerms = queryTermsOf(query)
-  const profile = plannerProfileOf(runtime)
-  const coreSet = new Set(profile.coreTools ?? [])
-
-  interface Hit {
-    readonly score: number
-    readonly entry: Record<string, unknown>
-  }
-  const hits: Hit[] = []
-
-  if (kind === "all" || kind === "actions") {
-    const visibleActions = allActions.filter((action) => {
-      if (action.disclosureGate?.require === "owner_exclusive" && (group || !callerRoles.includes("OWNER"))) return false
-      const gate = action.contextGate?.roleGate
-      if (gate !== undefined && !satisfiesRoleGate(callerRoles, gate)) return false
-      if (action.roleGate !== undefined && !satisfiesRoleGate(callerRoles, action.roleGate)) return false
-      return true
-    })
-    const definitions = buildPlannerToolsFromActions([...visibleActions])
-    const defByName = new Map(definitions.map((def) => [def.name, def]))
-    for (const action of visibleActions) {
-      const def = defByName.get(action.name)
-      const keywords = [...(action.similes ?? []), ...(action.tags ?? [])]
-      const schemaText = extractSchemaSearchText(def?.parameters)
-      const score = scoreText(queryTerms, action.name, `${action.description ?? ""} ${schemaText}`, keywords)
-      if (score > 0) {
-        hits.push({
-          score: coreSet.has(action.name) ? score * 0.9 : score,
-          entry: {
-            kind: "action",
-            name: action.name,
-            deferred: coreSet.size > 0 && !coreSet.has(action.name),
-            description: def?.description ?? action.description ?? "",
-            parameters: def?.parameters ?? { type: "object", properties: {} },
-          },
-        })
-      }
-    }
-  }
-
-  if ((kind === "all" || kind === "device_ops") && !group && callerRoles.includes("OWNER")) {
-    const turn = deviceTurnFor(runtime, message)
-    const families = registeredFamilies(runtime)
-    const available = turn === undefined ? undefined : new Set(offeredForms(runtime, negotiatedPart(turn)))
-    for (const family of families) {
-      for (const form of family.forms) {
-        if (available !== undefined && !available.has(form)) continue
-        if (turn !== undefined && !availableNow(form, turn)) continue
-        const opType = opTypeOfSchema(form.schema) ?? family.types[0] ?? family.name
-        const guideText = [...(form.guidance ?? [])].join(" ")
-        const schemaText = extractSchemaSearchText(form.schema)
-        const score = scoreText(queryTerms, opType, `${family.name} ${guideText} ${schemaText}`, family.types)
-        if (score > 0) {
-          hits.push({
-            score,
-            entry: {
-              kind: "device_op",
-              action: "PROPOSE_DEVICE_ACTION",
-              type: opType,
-              family: family.name,
-              guidance: guideText,
-              schema: form.schema,
-            },
-          })
-        }
-      }
-    }
-  }
-
-  if (kind === "all" || kind === "app_guide") {
-    for (const section of profile.appGuideSections ?? []) {
-      const score = scoreText(queryTerms, `${section.title} ${section.heading ?? ""}`, section.content, section.keywords ?? [])
-      if (score > 0) {
-        hits.push({
-          score,
-          entry: {
-            kind: "app_guide",
-            id: section.id,
-            title: section.title,
-            heading: section.heading ?? section.title,
-            content: section.content,
-          },
-        })
-      }
-    }
-  }
-
-  const ranked = hits.sort((left, right) => right.score - left.score).slice(0, limit).map(({ entry }) => entry)
+  const candidates = collectToolSearchCandidates(runtime, message, allActions, query, kind, callerRoles, group)
+  const ranked = candidates
+    .filter((candidate) => candidate.lexicalScore > 0)
+    .sort((left, right) => right.lexicalScore - left.lexicalScore)
+    .slice(0, limit)
+    .map((candidate) => candidate.entry)
   return toolSearchResult(query, kind, ranked)
 }
 
@@ -560,16 +672,7 @@ export async function executeGetLiveContext(
   const turnContext = readTurnContext(message)
   const collected: Record<string, unknown> = Object.create(null)
   const deniedResult = { available: false, reason: "denied_for_role_or_audience" }
-  const localSource = isLocalChannelSource(message.content.source)
-  let ownerDisclosureAllowed: boolean | undefined
-  const checkOwnerExclusive = async (requireStrictAttestation: boolean): Promise<boolean> => {
-    if (group || !callerRoles.includes("OWNER")) return false
-    if (!requireStrictAttestation && localSource && getTrustedDeliveryAudience(message) === undefined) return true
-    if (ownerDisclosureAllowed === undefined) {
-      ownerDisclosureAllowed = (await authorizeOwnerExclusiveDisclosure(runtime, message)).allowed
-    }
-    return ownerDisclosureAllowed
-  }
+  const checkOwnerExclusive = ownerDisclosureCheck(runtime, message, callerRoles, group)
 
   const reserved = new Set(Array.from(codeProviders?.keys() ?? [], (name) => name.trim().toLowerCase()))
   for (const rawScope of scopes) {

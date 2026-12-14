@@ -54,6 +54,7 @@ export const ModelType = {
   AUDIO: "AUDIO",
   VIDEO: "VIDEO",
   RESEARCH: "RESEARCH",
+  DECISION: "DECISION",
 } as const
 
 export type TextGenerationModelType =
@@ -652,6 +653,93 @@ export interface ResearchResult {
   status?: "queued" | "in_progress" | "completed" | "failed"
 }
 
+export interface DecisionNoulQuestion {
+  readonly type: "noul"
+  readonly instructions: JsonValue
+  readonly criteria?: {
+    readonly true?: JsonValue
+    readonly false?: JsonValue
+  }
+}
+
+export interface DecisionChoiceQuestion {
+  readonly type: "choice"
+  readonly instructions: JsonValue
+  readonly criteria: Readonly<Record<string, JsonValue>>
+}
+
+export interface DecisionScoreQuestion {
+  readonly type: "score"
+  readonly instructions: JsonValue
+  readonly criteria: readonly JsonValue[]
+}
+
+export type DecisionQuestion =
+  | DecisionNoulQuestion
+  | DecisionChoiceQuestion
+  | DecisionScoreQuestion
+
+export type DecisionImageMediaType = "image/png" | "image/jpeg" | "image/webp"
+
+export interface DecisionImage {
+  readonly mediaType: DecisionImageMediaType
+  readonly data: Uint8Array | string
+  readonly refId?: string
+}
+
+export interface DecisionParams {
+  readonly state: JsonValue
+  readonly questions: Readonly<Record<string, DecisionQuestion>>
+  readonly images?: readonly DecisionImage[]
+  readonly model?: string
+  readonly timeoutMs?: number
+  readonly signal?: AbortSignal
+}
+
+export interface DecisionNoulAnswer {
+  readonly type: "noul"
+  readonly noul: number
+}
+
+export interface DecisionChoiceAnswer {
+  readonly type: "choice"
+  readonly choice: string
+  readonly probabilities: Readonly<Record<string, number>>
+  readonly confidence: number
+}
+
+export interface DecisionScoreAnswer {
+  readonly type: "score"
+  readonly score: number
+  readonly legend: Readonly<Record<string, JsonValue>>
+  readonly probabilities: Readonly<Record<string, number>>
+  readonly confidence: number
+}
+
+export type DecisionAnswer =
+  | DecisionNoulAnswer
+  | DecisionChoiceAnswer
+  | DecisionScoreAnswer
+
+export interface DecisionUsage {
+  readonly inputTokens: number
+  readonly outputTokens: number
+}
+
+export interface DecisionResult {
+  readonly provider: string
+  readonly model: string
+  readonly answers: Readonly<Record<string, DecisionAnswer>>
+  readonly usage: DecisionUsage
+  readonly latencyMs: number
+}
+
+export interface DecisionModel {
+  readonly provider: string
+  readonly model: string
+  decide(params: DecisionParams): Promise<DecisionResult>
+}
+
 export type { JSONSchema } from "./schema.vibe"
 
 export interface ModelParamsMap {
@@ -677,6 +765,7 @@ export interface ModelParamsMap {
   [ModelType.VIDEO]: VideoProcessingParams
   [ModelType.TEXT_COMPLETION]: GenerateTextParams
   [ModelType.RESEARCH]: ResearchParams
+  [ModelType.DECISION]: DecisionParams
 }
 
 export interface ModelResultMap {
@@ -710,6 +799,7 @@ export interface ModelResultMap {
     | Record<string, JsonValue>
   [ModelType.TEXT_COMPLETION]: string
   [ModelType.RESEARCH]: ResearchResult
+  [ModelType.DECISION]: DecisionResult
 }
 
 export type StreamableModelType = TextGenerationModelType

@@ -21,7 +21,8 @@ import { actionIntent, asksForQuietActions, readTurnContext, unauthoredTurnAllow
 import { ModelRefusal } from "../models/chat.vibe"
 import { asksWhatIs, claimsWork } from "./claims.vibe"
 import type { Ungrounded } from "./clock.vibe"
-import { codingContextTool, executeGetLiveContext, executeToolSearch, findDeviceOpType, GET_LIVE_CONTEXT_NAME, hasDeferredToolProfile, pathEMetaTools, plannerProfileOf, RUN_ACTION_NAME, TOOL_SEARCH_NAME, validateActionArguments, validateDeviceOperation } from "./planner-profile.vibe"
+import { codingContextTool, executeGetLiveContext, findDeviceOpType, GET_LIVE_CONTEXT_NAME, hasDeferredToolProfile, pathEMetaTools, plannerProfileOf, RUN_ACTION_NAME, TOOL_SEARCH_NAME, validateActionArguments, validateDeviceOperation } from "./planner-profile.vibe"
+import { executeToolSearchWithDecision, selectPlannerModel, type PreTurnDecisionResult } from "./decision-router.vibe"
 import { actionNameKey, asksSomething, composeReply, cueOf, declaredOf, draftOf, holdsHostText, hostObjects, shownUpTo, streamable, withCue, withoutOfferedCalls, withoutWrittenCalls, writtenCallFree, writtenCallOf } from "./reply-text.vibe"
 import { estimateChatMessagesTokens, type RecordedExchange, type RecordedToolResult, unshownResult } from "./tool-record.vibe"
 
@@ -313,6 +314,7 @@ export interface PlanInput {
   readonly cacheRoomId?: string
   readonly codeProviders?: ReadonlyMap<string, Provider>
   readonly group?: boolean
+  readonly decision?: PreTurnDecisionResult
   readonly signal: AbortSignal
   readonly onStreamChunk?: StreamChunkCallback
   readonly onReplyRestart?: (fullText: string) => void
@@ -1043,7 +1045,7 @@ function plannedToolRunner(input: PlanInput, allActions: readonly Action[], name
       if (item.kind === "done") return { result: item.result, captured: [] }
       if (item.kind === "meta") {
         const result = item.call.name === TOOL_SEARCH_NAME
-          ? executeToolSearch(runtime, message, allActions, item.params, roles, input.group === true)
+          ? await executeToolSearchWithDecision(runtime, message, allActions, item.params, roles, input.group === true, signal)
           : await executeGetLiveContext(runtime, message, state, item.params, roles, input.group === true, input.codeProviders)
         return { result, captured: [] }
       }
@@ -1165,9 +1167,13 @@ function plannerMetrics({ runtime, signal, system }: PlanInput, tools: readonly 
     reportedPromptTokens: 0,
     reportedCompletionTokens: 0,
   }
-  const ask = async (params: GenerateTextParams, purpose: "plan" | "reask") => {
+  const ask = async (
+    params: GenerateTextParams,
+    purpose: "plan" | "reask",
+    model: ReturnType<typeof selectPlannerModel> = ModelType.TEXT_LARGE,
+  ) => {
     const inputTokens = estimatedSystemTokens + estimatedToolsTokens + estimateChatMessagesTokens(params.messages ?? [])
-    const said = await sentAtMostTwice((bind) => runtime.useModel(ModelType.TEXT_LARGE, bind(params)), signal, () => {
+    const said = await sentAtMostTwice((bind) => runtime.useModel(model, bind(params)), signal, () => {
       stats.modelCalls += 1
       if (purpose === "reask") stats.reaskCalls += 1
       stats.estimatedInputTokensTotal += inputTokens
@@ -1272,7 +1278,7 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
             return onStreamChunk(fresh, messageId, streamed)
           },
         }),
-      }, "plan")
+      }, "plan", selectPlannerModel(runtime, input.decision, steps.length, owedReads.length))
     } catch (error: unknown) {
       if (signal.aborted || !stoppedAtOutputLimit(error)) throw error
       prose = cutOffReply

@@ -306,10 +306,29 @@ export function mapOwnArray(
   return next
 }
 
+export function imageMediaType(descriptor: PropertyDescriptor | undefined): string | undefined {
+  if (!descriptor?.enumerable || !("value" in descriptor)) return undefined
+  const mediaType = descriptor.value
+  return mediaType === "image/png" || mediaType === "image/jpeg" || mediaType === "image/webp" ? mediaType : undefined
+}
+
+export function opaqueImageField(mediaType: string | undefined, key: string, value: unknown): boolean {
+  if (mediaType === undefined) return false
+  if (key === "mediaType") return value === mediaType
+  if (key !== "data") return false
+  if (value instanceof Uint8Array) return true
+  if (typeof value !== "string") return false
+  const body = value.trim().replace(/^data:image\/(?:png|jpeg|jpg|webp);base64,/i, "").replace(/\s+/g, "")
+  const signature = mediaType === "image/png" ? "iVBORw0KGgo" : mediaType === "image/jpeg" ? "/9j/" : "UklGR"
+  return body.startsWith(signature) && body.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(body)
+}
+
 module walk {
   import { ElizaError } from "../errors.vibe"
   import {
     isPiiPseudonymUnbounded,
+    imageMediaType,
+    opaqueImageField,
     mapOwnArray,
     MAX_PII_PSEUDONYM_KEY_BYTES,
     MAX_PII_PSEUDONYM_WALK_BYTES,
@@ -319,7 +338,6 @@ module walk {
     validArrayLength,
   } from "./pii-pseudonymizer.vibe"
   import { isRuntimeAbortSignal } from "./runtime-abort-signal.vibe"
-
   type PiiPseudonymWalkContext = {
     visits: number
     bytes: number
@@ -414,6 +432,7 @@ module walk {
     depth: number,
     ctx: PiiPseudonymWalkContext,
     mapString: (text: string) => string,
+    field?: string,
   ): unknown {
     if (typeof value === "string") {
       reservePiiPseudonymBytes(ctx, value.length)
@@ -443,13 +462,16 @@ module walk {
         return mapOwnArray(
           size,
           (index) => ownValueDescriptor(value, index),
-          (item) => walkPiiPseudonymValue(item, depth + 1, ctx, mapString),
+          (item) => walkPiiPseudonymValue(item, depth + 1, ctx, mapString, field),
         )
       }
 
       const next: Record<string, unknown> = {}
       const keys = inspectPiiWalk("ownKeys", () => Reflect.ownKeys(value))
       reservePiiPseudonymVisits(ctx, keys.length)
+      const mediaType = field === "images" && depth === 2
+        ? imageMediaType(inspectPiiWalk("getOwnPropertyDescriptor", () => Object.getOwnPropertyDescriptor(value, "mediaType")))
+        : undefined
       for (const key of keys) {
         if (typeof key !== "string") continue
         if (key.length > MAX_PII_PSEUDONYM_KEY_BYTES) {
@@ -464,10 +486,14 @@ module walk {
         if (!("value" in descriptor)) {
           failPiiPseudonymUnbounded({ accessor: true, key })
         }
+        const skipOpaqueImageValue = mediaType !== undefined &&
+          inspectPiiWalk("imageField", () => opaqueImageField(mediaType, key, descriptor.value))
         Object.defineProperty(next, key, {
           configurable: true,
           enumerable: true,
-          value: walkPiiPseudonymValue(descriptor.value, depth + 1, ctx, mapString),
+          value: skipOpaqueImageValue
+            ? descriptor.value
+            : walkPiiPseudonymValue(descriptor.value, depth + 1, ctx, mapString, depth === 0 ? key : field),
           writable: true,
         })
       }

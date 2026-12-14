@@ -1970,6 +1970,16 @@ it.live("Dispatch a model request through failover, swaps, streams, cancellation
       return session.restoreText(out) === prose ? out : `not restored: ${out}`
     }
     const latin = learned("unicode-boundary", "Meet Li and Ren at +1 415-555-2671", [{ kind: "person", value: "Li" }, { kind: "person", value: "Ren" }, { kind: "phone", value: "+1 415-555-2671" }])
+    const nameCollisions = [["27", "Nadia"], ["37", "YAMAMOTO"]].map(([salt, value]) => {
+      const prompt = `Patient ${value} arrived.`
+      const session = learned(salt, prompt, [{ kind: "person", value }])
+      const sent = session.substituteText(prompt)
+      return {
+        exposed: sent.toLowerCase().includes(value.toLowerCase()),
+        stable: session.substituteText(prompt) === sent,
+        restored: session.restoreText(sent),
+      }
+    })
     const spaced = [
       ["محمد", "التقى المحمدي مع محمد اليوم"],
       ["דוד", "הדודים פגשו את דוד היום"],
@@ -2011,6 +2021,7 @@ it.live("Dispatch a model request through failover, swaps, streams, cancellation
     const cities = Array.from({ length: 28 }, (_, index) => `RealCity${index}`)
     const atlas = learned("city-exhaustion", cities.join(", "), cities.map((value) => ({ kind: "location", value })))
     const pseudonyms = {
+      nameCollisions,
       latin: swapped(latin, "Éli spoke with René while Li texted tel+1 415-555-2671") === `Éli spoke with René while ${surrogateOf(latin, "Li")} texted tel${surrogateOf(latin, "+1 415-555-2671")}`,
       spaced,
       arabic: swapped(arabic, "التقى المحمدي وأحمد؛ اتصل بمحمد ومحمد لمحمد ولمحمد فمحمد كمحمد والمحمد لسارة ولسارة غدا") === `التقى المحمدي وأحمد؛ اتصل ب${mohammed} و${mohammed} ل${mohammed} ول${mohammed} ف${mohammed} ك${mohammed} وال${mohammed} ل${sara} ول${sara} غدا`,
@@ -2182,6 +2193,10 @@ it.live("Dispatch a model request through failover, swaps, streams, cancellation
       },
       privateAction: { recognizerSawReference: false, providerSaw: [true, false, false, true], aliasesWrapReferences: true, results: [true, false], recipients: [PHONE] },
       pseudonyms: {
+        nameCollisions: [
+          { exposed: false, stable: true, restored: "Patient Nadia arrived." },
+          { exposed: false, stable: true, restored: "Patient YAMAMOTO arrived." },
+        ],
         latin: true,
         spaced: [true, true, true, true, true, true, true],
         arabic: true,

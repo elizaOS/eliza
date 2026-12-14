@@ -342,6 +342,32 @@ it.live(`P0-1: persisted wireText and toolRecord omit ephemeral screen, browser_
     .find(({ path }) => path.endsWith("/chat/completions"))?.body as { readonly messages?: readonly { readonly role: string; readonly content?: unknown }[] } | undefined
   const legacyTurn2Payload = JSON.stringify(legacyTurn2Call?.messages ?? [])
 
+  const beforeRemote = cloud.calls.length
+  try Effect.sync(() => cloud.script(text("[answer] Remote request received.")))
+  const remoteWire = try host("unattested remote owner turn", async () => {
+    const id = stringToUuid("unattested-remote-owner") as UUID
+    const remote: Memory = {
+      id, entityId: legacyOwnerId, roomId: legacyRoomId, worldId: legacyWorldId,
+      agentId: runtime.agentId, createdAt: Date.now(),
+      content: {
+        text: "Check the remote request.", source: "telegram", channelType: ChannelType.DM,
+        metadata: {
+          observation: { view: "private-inbox", revision: 1, sensitive: false },
+          screen: { view: "private-inbox", revision: 1, text: "UNATTESTED_OWNER_SCREEN", controls: [], truncated: false },
+        },
+      },
+    }
+    await runtime.createMemory(remote, "messages")
+    await runtime.messageService!.handleMessage(runtime, remote, async () => [], {})
+    return (await runtime.getMemoryById(id))?.content.wireText ?? ""
+  })
+  const remotePayload = JSON.stringify(cloud.calls.slice(beforeRemote).find(({ path }) => path.endsWith("/chat/completions"))?.body ?? {})
+  assert.include(remotePayload, "Check the remote request.")
+  assert.notInclude(remotePayload, "UNATTESTED_OWNER_SCREEN")
+  assert.notInclude(remotePayload, "private-inbox")
+  assert.include(remoteWire, "Check the remote request.")
+  assert.notInclude(remoteWire, "private-inbox")
+
   const compactOwnerId = try Effect.try(() => stringToUuid("compact-wire-owner") as UUID)
   const compactRoomId = try Effect.try(() => stringToUuid("compact-wire-room") as UUID)
   const compactWorldId = try Effect.try(() => stringToUuid("compact-wire-world") as UUID)

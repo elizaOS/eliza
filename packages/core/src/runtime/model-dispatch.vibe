@@ -1262,7 +1262,7 @@ effect function prepareModelParams(run: DispatchRun, attempt: Attempt) {
 }
 
 effect function substituteSecretsFor(session: SecretSwapSession, value: unknown, promptOnly: boolean) {
-  if (!promptOnly) return try substituteSecretsInValue(session, value, { authoredFields: ["tools", "responseSchema"], conversationFields: ["messages", "prompt", "system", "promptSegments"] })
+  if (!promptOnly) return try substituteSecretsInValue(session, value, { authoredFields: ["tools", "responseSchema", "questions"], conversationFields: ["messages", "prompt", "system", "promptSegments", "state"] })
   if (!isPlainObject(value)) return value
   if (typeof value.prompt === "string") {
     value.prompt = try substituteSecretText(session, value.prompt)
