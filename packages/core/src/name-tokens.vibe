@@ -22,7 +22,7 @@ export function replaceIndexedNameTokens(
 export function tokenizeNameOccurrences(text: string, name: string): string {
   if (!text || !name) return text
   const trimmed = name.trim()
-  if (trimmed.length < 2) return text
+  if (trimmed.length < 2 && !/^[^\x00-\x7F]$/u.test(trimmed)) return text
   const escaped = escapeRegExp(trimmed)
 
   const pattern = new RegExp(

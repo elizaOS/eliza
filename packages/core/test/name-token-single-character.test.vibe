@@ -1,0 +1,9 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { tokenizeNameOccurrences } from "../src/name-tokens.vibe"
+
+it("a single-character non-ASCII name is tokenized, a single ASCII letter is not", () => {
+  assert.strictEqual(tokenizeNameOccurrences("李 said hi, 李", "李"), "{{name}} said hi, {{name}}")
+  assert.strictEqual(tokenizeNameOccurrences("A said hi, A", "A"), "A said hi, A")
+  assert.strictEqual(tokenizeNameOccurrences("Ada said hi, Ada", "Ada"), "{{name}} said hi, {{name}}")
+})
