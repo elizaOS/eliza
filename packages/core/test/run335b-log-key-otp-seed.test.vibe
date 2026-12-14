@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { isSensitiveLogKey } from "../src/security/log-redaction.vibe"
+
+it("A bare otp, seed or passcode key is sensitive", () => {
+  assert.strictEqual(isSensitiveLogKey("otp"), true)
+  assert.strictEqual(isSensitiveLogKey("seed"), true)
+  assert.strictEqual(isSensitiveLogKey("passcode"), true)
+  assert.strictEqual(isSensitiveLogKey("verificationCode"), true)
+  assert.strictEqual(isSensitiveLogKey("shipping"), false)
+  assert.strictEqual(isSensitiveLogKey("pinned"), false)
+})
