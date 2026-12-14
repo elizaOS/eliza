@@ -61,14 +61,27 @@ export effect function runBatch(change: BatchChange, retired: () => boolean) {
   return { chunks, stopped: "finished" } satisfies BatchReport
 }
 
-export effect function undoBatch(report: BatchReport) {
-  const volume = try FilesVolume
-  const undone: RowOutcome[] = []
+export type BatchUndoStep =
+  | { readonly kind: "restore"; readonly ids: readonly string[] }
+  | { readonly kind: "move"; readonly from: string; readonly to: string }
+
+export function batchUndoSteps(report: BatchReport): BatchUndoStep[] {
+  const steps: BatchUndoStep[] = []
   for (const chunk of [...report.chunks].reverse()) {
     const undo = chunk.outcome === "ChunkConfirmed" ? chunk.undo : undefined
     if (undo === undefined) continue
-    if (undo.kind === "restore") undone.push(...(try volume.restore(undo.ids)))
-    else for (const move of undo.moves) undone.push(...(try volume.transfer({ paths: [move.from], dest: move.to, copy: false })))
+    if (undo.kind === "restore") steps.push({ kind: "restore", ids: undo.ids })
+    else for (const move of [...undo.moves].reverse()) steps.push({ kind: "move", from: move.from, to: move.to })
+  }
+  return steps
+}
+
+export effect function undoBatch(report: BatchReport) {
+  const volume = try FilesVolume
+  const undone: RowOutcome[] = []
+  for (const step of batchUndoSteps(report)) {
+    if (step.kind === "restore") undone.push(...(try volume.restore(step.ids)))
+    else undone.push(...(try volume.transfer({ paths: [step.from], dest: step.to, copy: false })))
   }
   return undone
 }
