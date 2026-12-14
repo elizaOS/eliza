@@ -1,0 +1,15 @@
+// spec/files/reviewedOperations.md, "A trash record that cannot be read is listed as unreadable, refuses only its own restore, and can be emptied"
+import { assert, it } from "@effect/vitest"
+import { newestFirst } from "../src/storage/trash-journal.vibe"
+import type { TrashEntry } from "../src/storage/model.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const entry = (id: string, deletedAt: number): TrashEntry => ({
+      id, name: id, origin: "", directory: false, mimeType: "text/plain", size: 1, deletedAt,
+    })
+    const items = [entry("old", 1000), entry("unreadable-time", Number.NaN), entry("new", 2000)]
+    assert.deepStrictEqual(newestFirst(items).map((item) => item.id), ["new", "old", "unreadable-time"])
+    assert.deepStrictEqual(items.map((item) => item.id), ["old", "unreadable-time", "new"])
+  })
+})
