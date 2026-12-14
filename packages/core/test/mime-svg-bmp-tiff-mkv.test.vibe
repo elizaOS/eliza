@@ -1,0 +1,17 @@
+// spec/core/media.md, "Specific sniffed types win and generic containers defer to a known extension"
+import { assert, it } from "@effect/vitest"
+import { detectMimePromise, extensionForMime } from "../src/media/mime.vibe"
+
+it("knows svg, bmp, tiff, ico, mkv and avi types in both directions (spec/core/media.md)", async () => {
+  assert.strictEqual(extensionForMime("image/svg+xml"), ".svg")
+  assert.strictEqual(extensionForMime("image/bmp"), ".bmp")
+  assert.strictEqual(extensionForMime("image/tiff"), ".tiff")
+  assert.strictEqual(extensionForMime("image/x-icon"), ".ico")
+  assert.strictEqual(extensionForMime("video/x-matroska"), ".mkv")
+  assert.strictEqual(extensionForMime("video/x-msvideo"), ".avi")
+  assert.strictEqual(await detectMimePromise({ filePath: "logo.svg" }), "image/svg+xml")
+  assert.strictEqual(await detectMimePromise({ filePath: "scan.tif" }), "image/tiff")
+  assert.strictEqual(await detectMimePromise({ filePath: "clip.mkv" }), "video/x-matroska")
+  assert.strictEqual(await detectMimePromise({ filePath: "clip.avi" }), "video/x-msvideo")
+  assert.strictEqual(await detectMimePromise({ filePath: "photo.png" }), "image/png")
+})
