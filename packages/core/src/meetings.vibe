@@ -206,7 +206,7 @@ effect function parseMeetingUrl(raw: string): (ParsedMeetingUrl | null)!! {
     return {
       platform: "teams",
       meetingUrl: url,
-      nativeMeetingId: decoded.slice(0, 128),
+      nativeMeetingId: decoded,
     }
   }
   return null

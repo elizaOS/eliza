@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseMeetingUrlOrThrow } from "../src/meetings.vibe"
+
+it("distinct long Teams ids stay distinct (spec/core/protocols.md)", async () => {
+  const prefix = "a".repeat(128)
+  const first = await parseMeetingUrlOrThrow(`https://teams.microsoft.com/l/meetup-join/${prefix}-first`)
+  const second = await parseMeetingUrlOrThrow(`https://teams.microsoft.com/l/meetup-join/${prefix}-second`)
+  assert.strictEqual(first?.nativeMeetingId, `${prefix}-first`)
+  assert.strictEqual(second?.nativeMeetingId, `${prefix}-second`)
+})
