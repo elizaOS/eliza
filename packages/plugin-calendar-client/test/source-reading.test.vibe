@@ -9,5 +9,7 @@ it.effect("regression", effect () => {
     assert.strictEqual(source.summary, "Owner@Example.test")
     assert.strictEqual(source.primary, true)
     assert.strictEqual(source.accessRole, "writer")
+    const freeBusy = sourceOf("grant-1", { calendarId: "cal-2", accountEmail: "owner@example.test", label: "Team", accessRole: " freeBusyReader ", write: true, accountId: "acct-1" } as never)
+    assert.strictEqual(freeBusy.accessRole, "freeBusyReader")
   })
 })

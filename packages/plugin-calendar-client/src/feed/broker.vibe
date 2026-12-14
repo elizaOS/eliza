@@ -84,7 +84,7 @@ export function sourceOf(grantId: string, row: ManagedGoogleCalendarRow): Manage
     provider: "google", side: "owner", grantId, connectorAccountId: grantId, calendarId: row.calendarId,
     accountEmail: accountEmail ?? null, summary: renderedText(row.label) ?? row.calendarId, description: null,
     primary: accountEmail !== undefined && row.calendarId.trim().toLowerCase() === accountEmail.toLowerCase(),
-    accessRole: row.write ? (role === "owner" || role === "writer" || role === "reader" || role === "freebusyreader" ? role : "reader") : "reader", timeZone: null, selected: true,
+    accessRole: row.write ? (role === "freebusyreader" ? "freeBusyReader" : role === "owner" || role === "writer" || role === "reader" ? role : "reader") : "reader", timeZone: null, selected: true,
     includeInFeed: true, googleAccountId: row.accountId, recurrenceLines: row.recurrenceLines === true, privateCreate: row.privateCreate === true,
   }
 }
