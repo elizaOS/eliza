@@ -52,7 +52,9 @@ module node {
       if (ts.isImportEqualsDeclaration(node) || ts.isImportTypeNode(node) || (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword)) rejected.push("Dynamic and type-only module loaders are not supported")
       if (ts.isMetaProperty(node)) rejected.push("import.meta is not supported")
       if (ts.isIdentifier(node) && hostGlobals.has(node.text) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)) rejected.push(`The host global ${node.text} is not available to workflows`)
-      if ((ts.isPropertyAccessExpression(node) && (node.name.text === "constructor" || node.name.text === "__proto__" || node.name.text === "prototype"))
+      if ((ts.isBindingElement(node) && node.propertyName !== undefined && reflectiveNames.has(node.propertyName.getText()))
+        || (ts.isPropertyAssignment(node) && ts.isObjectLiteralExpression(node.parent) && reflectiveNames.has(node.name.getText()))
+        || (ts.isPropertyAccessExpression(node) && (node.name.text === "constructor" || node.name.text === "__proto__" || node.name.text === "prototype"))
         || (ts.isElementAccessExpression(node) && !ts.isNumericLiteral(node.argumentExpression) && !ts.isIdentifier(node.argumentExpression))
         || (ts.isElementAccessExpression(node) && ts.isIdentifier(node.argumentExpression) && reflectiveKeys.has(node.argumentExpression.text))) {
         rejected.push("Reflective property access is not supported")

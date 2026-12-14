@@ -1,0 +1,8 @@
+// run317a-workflows-reflective-destructuring
+import { assert, it } from "@effect/vitest"
+import { checkGeneratedSource } from "../src/worker/compiler.vibe"
+
+it.effect("regression", effect () => {
+  const checked = try checkGeneratedSource("export default async (ctx: never) => { const { constructor: c } = ctx as { constructor: unknown }; return c }")
+  assert.strictEqual(checked.ok, false)
+})
