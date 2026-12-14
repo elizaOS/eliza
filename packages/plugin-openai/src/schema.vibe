@@ -1032,8 +1032,12 @@ export function normalizeWireToolChoice(
   toolNameMap: ReadonlyMap<string, string>,
 ): unknown {
   if (toolChoice === undefined) return undefined
-  if (typeof toolChoice === "string") return toolChoice
-  const rawName = "function" in toolChoice ? toolChoice.function.name : toolChoice.name
+  if (typeof toolChoice === "string") {
+    const normalized = toolChoice.trim().toLowerCase()
+    return normalized === "auto" || normalized === "none" || normalized === "required" ? normalized : undefined
+  }
+  const rawName = ("function" in toolChoice ? toolChoice.function.name : toolChoice.name).trim()
+  if (rawName.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "") === "") return undefined
   const wireName = toolNameMap.get(rawName) ?? rawName
   return { type: "function", function: { name: wireName } }
 }

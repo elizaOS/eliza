@@ -1,0 +1,11 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import { normalizeWireToolChoice } from "../src/schema.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(normalizeWireToolChoice(" Auto " as never, new Map()), "auto")
+    assert.strictEqual(normalizeWireToolChoice("sometimes" as never, new Map()), undefined)
+    assert.deepStrictEqual(normalizeWireToolChoice({ type: "function", function: { name: " search " } } as never, new Map()), { type: "function", function: { name: "search" } })
+  })
+})
