@@ -36,7 +36,7 @@ export interface FetchSlackFileOptions {
 
 export function isTrustedSlackFileUrl(raw: string): boolean {
   const parsed = URL.parse(raw.trim())
-  if (parsed === null || parsed.protocol !== "https:" || parsed.username !== "" || parsed.password !== "") {
+  if (parsed === null || parsed.protocol !== "https:" || parsed.port !== "" || parsed.username !== "" || parsed.password !== "") {
     return false
   }
   return slackFileHostTrusted(parsed.hostname.toLowerCase())

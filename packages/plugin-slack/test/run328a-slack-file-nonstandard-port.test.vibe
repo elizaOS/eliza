@@ -1,0 +1,10 @@
+// run328a-slack-file-nonstandard-port
+import { assert, it } from "@effect/vitest"
+import { isTrustedSlackFileUrl } from "../src/inbound-files.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(isTrustedSlackFileUrl("https://files.slack.com/files/x"), true)
+    assert.strictEqual(isTrustedSlackFileUrl("https://files.slack.com:8443/files/x"), false)
+  })
+})
