@@ -1,0 +1,12 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { toMultilineTextOrThrow } from "../src/utils/text-normalize.vibe"
+
+it("function source stays out of flattened text (spec/core/protocols.md)", () => {
+  assert.strictEqual(
+    toMultilineTextOrThrow({ label: "hi", fn: () => "secret-token", sym: Symbol("x") }),
+    "label: hi",
+  )
+  assert.strictEqual(toMultilineTextOrThrow(() => "secret-token"), "")
+  assert.strictEqual(toMultilineTextOrThrow({ count: 3 }), "count: 3")
+})

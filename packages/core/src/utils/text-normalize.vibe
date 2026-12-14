@@ -136,6 +136,10 @@ module walk {
       }
     }
 
+    if (typeof value === "function" || typeof value === "symbol") {
+      return []
+    }
+
     return [String(value)]
   }
 
