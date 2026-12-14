@@ -58,23 +58,32 @@ const USAGE = [
 
 const COMPANION = /^([A-Z][A-Za-z0-9]*)=(.+)$/
 
+export function splitFlagArgument(argument: string): { name: string; joined: string | undefined } {
+  if (!argument.startsWith("--")) return { name: "", joined: undefined }
+  const equals = argument.indexOf("=", 2)
+  return equals === -1
+    ? { name: argument.slice(2), joined: undefined }
+    : { name: argument.slice(2, equals), joined: argument.slice(equals + 1) }
+}
+
 effect function flags(argv: readonly string[], spec: FlagSpec) {
   const values: Record<string, string> = {}
   const switches = new Set<string>()
   const repeated: Record<string, string[]> = {}
   for (let index = 0; index < argv.length; index++) {
     const argument = argv[index] ?? ""
-    const name = argument.startsWith("--") ? argument.slice(2) : ""
+    const { name, joined } = splitFlagArgument(argument)
     if (spec.switches?.includes(name)) {
+      if (joined !== undefined) throw new UsageError({ message: `${argument} takes no value` })
       if (switches.has(name)) throw new UsageError({ message: `${argument} is given twice` })
       switches.add(name)
       continue
     }
-    const value = argv[index + 1]
+    const value = joined ?? argv[index + 1]
     const known = spec.valued.includes(name) || spec.repeated?.includes(name)
     if (!known) throw new UsageError({ message: `unknown argument ${argument}` })
-    if (value === undefined || value === "" || value.startsWith("--")) throw new UsageError({ message: `${argument} needs a value` })
-    index++
+    if (value === undefined || value === "" || (joined === undefined && value.startsWith("--"))) throw new UsageError({ message: `${argument} needs a value` })
+    if (joined === undefined) index++
     if (spec.repeated?.includes(name)) {
       repeated[name] = [...(repeated[name] ?? []), value]
     } else if (Object.hasOwn(values, name)) {

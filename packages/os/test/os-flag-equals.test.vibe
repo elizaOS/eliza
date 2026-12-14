@@ -1,0 +1,10 @@
+// spec/os/cli.md, "Story: Run the OS command line"
+import { assert, it } from "@effect/vitest"
+import { splitFlagArgument } from "../src/cli.vibe"
+
+it("a command flag written with its value joined by an equals sign is read (spec/os/cli.md)", () => {
+    assert.deepStrictEqual(splitFlagArgument("--output=/tmp/x"), { name: "output", joined: "/tmp/x" })
+    assert.deepStrictEqual(splitFlagArgument("--output"), { name: "output", joined: undefined })
+    assert.deepStrictEqual(splitFlagArgument("positional"), { name: "", joined: undefined })
+    assert.deepStrictEqual(splitFlagArgument("--companion=Mod=a.apk"), { name: "companion", joined: "Mod=a.apk" })
+})
