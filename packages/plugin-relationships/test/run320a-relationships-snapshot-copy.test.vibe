@@ -1,0 +1,13 @@
+// run320a-relationships-snapshot-copy
+import { assert, it } from "@effect/vitest"
+import { makeMemoryGraphStore } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  const store = makeMemoryGraphStore({ entities: [{ id: "e1", name: "A" }], edges: [], identities: [], revision: 1 } as never)
+  const first = try store.snapshot("tenant")
+  ;(first.entities[0] as { name: string }).name = "Mutated"
+  const second = try store.snapshot("tenant")
+  try Effect.try(() => {
+    assert.equal((second.entities[0] as { name: string }).name, "A")
+  })
+})

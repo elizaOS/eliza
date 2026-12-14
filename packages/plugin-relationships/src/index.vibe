@@ -46,9 +46,9 @@ const decodeGraph = Schema.decodeUnknownOption(Schemas.RelationshipGraph)
 
 function snapshotFromGraph(graph: RelationshipGraph): GraphSnapshot {
   return {
-    entities: [...graph.entities],
-    edges: [...graph.edges],
-    identities: [...graph.identities],
+    entities: graph.entities.map((entity) => structuredClone(entity)),
+    edges: graph.edges.map((edge) => structuredClone(edge)),
+    identities: graph.identities.map((identity) => structuredClone(identity)),
     revision: graph.revision,
   }
 }
