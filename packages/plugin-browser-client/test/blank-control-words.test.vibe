@@ -1,0 +1,14 @@
+// spec/browser/control.md, "A search, tab switch or find runs without my review only on words I typed for it, and a search only as my whole message"
+import { assert, it } from "@effect/vitest"
+import { parseBrowserControl } from "../src/contract.vibe"
+import { rawElementName } from "../src/payment-control.vibe"
+
+it.effect('blank-rendering browser words read as unset', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(parseBrowserControl({ type: "browser_search", query: "\u200b" }).ok, false)
+    assert.strictEqual(parseBrowserControl({ type: "browser_find", text: "\uFFFC" }).ok, false)
+    assert.strictEqual(parseBrowserControl({ type: "browser_search", query: " eliza " }).ok, true)
+    assert.strictEqual(rawElementName({ ref: "1", tag: "button", label: "\u{16FE4}", title: "\u200b" }), "")
+    assert.strictEqual(rawElementName({ ref: "1", tag: "button", label: " Pay " }), "Pay")
+  })
+})
