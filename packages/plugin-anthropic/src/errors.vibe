@@ -235,7 +235,8 @@ function collectResponseHeaders(headers: Headers): Record<string, string> {
 export function sanitizeUrlForLogs(url: string): string {
   try {
     const parsed = new URL(url)
-    return `${parsed.origin}${parsed.pathname}`
+    const path = parsed.pathname.split("/").map((segment) => segment.length >= 24 ? "[redacted]" : segment).join("/")
+    return `${parsed.origin}${path}`
   } catch {
     return "[invalid-url]"
   }

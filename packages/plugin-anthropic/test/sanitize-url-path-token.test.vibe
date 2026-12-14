@@ -1,0 +1,12 @@
+// spec/anthropic/index.md, "Provider errors classify retryability and failover without retrying credit or auth failures"
+import { assert, it } from "@effect/vitest"
+import { sanitizeUrlForLogs } from "../src/errors.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const token = "T".repeat(32)
+    assert.strictEqual(sanitizeUrlForLogs(`https://gateway.example/v1/${token}/messages?key=secret`), "https://gateway.example/v1/[redacted]/messages")
+    assert.strictEqual(sanitizeUrlForLogs("https://api.anthropic.com/v1/messages"), "https://api.anthropic.com/v1/messages")
+    assert.strictEqual(sanitizeUrlForLogs("not a url"), "[invalid-url]")
+  })
+})
