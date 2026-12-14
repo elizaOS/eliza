@@ -288,7 +288,8 @@ function normalizeHost(raw: string): string {
 
 export function isLoopbackHost(host: string): boolean {
   const normalized = normalizeHost(host);
-  return normalized === "localhost" || normalized === "::1" || /^127(?:\.\d{1,3}){3}$/.test(normalized);
+  return normalized === "localhost" || normalized === "::1"
+    || (/^127(?:\.\d{1,3}){3}$/.test(normalized) && normalized.split(".").every((octet) => Number(octet) <= 255));
 }
 
 export function detectNativeMode(appDir: string): NativeMode {
