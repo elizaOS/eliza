@@ -315,17 +315,12 @@ export function parseKeyValueXml<T = Record<string, unknown>>(
   if (!isUtf8WithinByteBudget(text, MAX_XML_INPUT_BYTES)) return null
 
   let xmlContent: string | null = null
-  const responseStart = text.indexOf("<response>")
-  if (responseStart !== -1) {
-    const contentStart = responseStart + "<response>".length
-    const responseEnd = text.indexOf("</response>", contentStart)
-    if (responseEnd !== -1) {
-      if (responseEnd - contentStart > MAX_XML_BODY_BYTES) return null
-      xmlContent = text.slice(contentStart, responseEnd)
-    }
+  const responseContent = findResponseXmlContent(text)
+  if (responseContent !== undefined) {
+    xmlContent = responseContent
   }
 
-  if (!xmlContent) {
+  if (xmlContent === null) {
     const safeText = toWellFormedUnicode(text)
     const looksLikeXml = /<[/!?A-Za-z_][^>\n]*>/.test(safeText)
     if (!looksLikeXml) {
@@ -383,6 +378,25 @@ const XML_LIST_ITEM_TAGS: Record<string, RegExp | undefined> = {
 function isUtf8WithinByteBudget(value: string, maxBytes: number): boolean {
   if (value.length > maxBytes) return false
   return value.length * 3 <= maxBytes || utf8ByteLength(value) <= maxBytes
+}
+
+// A model may spell the wrapper <response lang="en">, <response >, or
+// <Response>, and may put another element before it. The exact "<response>"
+// search missed those spellings, so the fallback took the preceding element
+// as the wrapper and the fields were lost. Prefer a response element in any
+// of those spellings, matching nested response elements by depth so a
+// response quoted inside a field does not end the wrapper early.
+function findResponseXmlContent(input: string): string | undefined {
+  const pattern = /<response(?=[\s/>])/gi
+  let match: RegExpExecArray | null
+  while ((match = pattern.exec(input)) !== null) {
+    const tagInfo = readXmlStartTag(input, match.index)
+    if (!tagInfo || tagInfo.selfClosing) continue
+    const closeIdx = findMatchingXmlClose(input, tagInfo.tag, tagInfo.end + 1)
+    if (closeIdx === -1) continue
+    return input.slice(tagInfo.end + 1, closeIdx)
+  }
+  return undefined
 }
 
 function scanXmlElements(
