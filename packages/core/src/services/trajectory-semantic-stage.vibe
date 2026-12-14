@@ -292,11 +292,23 @@ effect function parseTrajectorySemanticStages(
   const stageIds = new Set<string>()
   const parsed: TrajectorySemanticStageRecord[] = new Array(value.length)
   for (let index = 0; index < parsed.length; index++) {
-    if (!(index in value)) continue
+    if (!(index in value)) throw invalidSemanticStage("semanticStages.hole")
     const stage = try parseTrajectorySemanticStageWithState(value[index], validationState)
     if (stageIds.has(stage.stageId)) throw invalidSemanticStage("stageId.duplicate", stage.stageId)
     stageIds.add(stage.stageId)
     parsed[index] = stage
+  }
+  const byId = new Map(parsed.map((stage) => [stage.stageId, stage]))
+  for (const stage of parsed) {
+    const seen = new Set<string>([stage.stageId])
+    let parent = stage.parentStageId
+    while (parent !== undefined) {
+      if (seen.has(parent) || !byId.has(parent)) {
+        throw invalidSemanticStage("parentStageId", parent)
+      }
+      seen.add(parent)
+      parent = byId.get(parent)?.parentStageId
+    }
   }
   return parsed
 }

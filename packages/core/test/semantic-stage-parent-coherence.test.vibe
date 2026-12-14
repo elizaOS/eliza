@@ -1,0 +1,20 @@
+// spec/core/trajectories.md, "Story: Record a turn's trajectory"
+import { assert, it } from "@effect/vitest"
+import { parseTrajectorySemanticStagesOrThrow } from "../src/services/trajectory-semantic-stage.vibe"
+
+const stage = (stageId: string, parentStageId?: string) => ({
+  schemaVersion: 1,
+  stageId,
+  kind: "planner",
+  ...(parentStageId === undefined ? {} : { parentStageId }),
+  startedAt: 0,
+  endedAt: 5,
+  latencyMs: 5,
+  payload: {},
+})
+
+it("parents name a stage and form no cycle (spec/core/trajectories.md)", () => {
+  assert.strictEqual(parseTrajectorySemanticStagesOrThrow([stage("a"), stage("b", "a")])?.length, 2)
+  assert.throws(() => parseTrajectorySemanticStagesOrThrow([stage("a", "missing")]))
+  assert.throws(() => parseTrajectorySemanticStagesOrThrow([stage("a", "b"), stage("b", "a")]))
+})
