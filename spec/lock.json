@@ -2717,7 +2717,7 @@
         "120e074800c9"
       ],
       "Story: Tell me about the calls on my phone / A read of the phone's recent calls runs as asked unless the owner asked to review it": [
-        "b6a4c0305ea4",
+        "e9c42e88ff93",
         "4aef7b3e6309",
         "fc7099ba1a32"
       ],
@@ -6571,7 +6571,7 @@
         "31f25bbe3a6b"
       ],
       "Story: Propose on my phone only the Calendar request I made / The days the owner asked about are read from the phone's own calendar at once, and answered in the phone's words": [
-        "a81bc7025955",
+        "39a62d160db3",
         "4ab2744886e2"
       ],
       "Story: Propose on my phone only the Calendar request I made / An event the owner names by its title to see or hear about is found by a day read of the next thirty-one days, and answered alone": [
