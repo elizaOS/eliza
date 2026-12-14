@@ -12,7 +12,7 @@ export function isDiscordDmSenderAllowed(
 ): boolean {
   const dmPolicy = metadata.dmPolicy ?? "open"
   if (dmPolicy === "open") return true
-  if (dmPolicy === "disabled") return false
+  if (dmPolicy !== "allowlist" && dmPolicy !== "pairing") return false
 
   const allowed = new Set<string>(metadata.ownerDiscordUserIds ?? [])
   if (metadata.ownerDiscordUserId) allowed.add(metadata.ownerDiscordUserId)
