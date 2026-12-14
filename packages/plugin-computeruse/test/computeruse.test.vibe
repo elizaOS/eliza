@@ -9,6 +9,7 @@ import {
   BoundComputerHost,
   buildApprovalPromptContent,
   Brain,
+  ComputerUseApprovalManager,
   ComputerOperationRefused,
   ComputerUseService,
   OcrCoordinateGroundingActor,
@@ -465,6 +466,22 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       try Effect.try(() => {
         assert.deepStrictEqual(clipboardQueued, ["clipboard_read"])
         assert.strictEqual(clipboardResult.success, false)
+      })
+      const immediate = new ComputerUseApprovalManager("full_control")
+      const firstAuto = try promise(() => immediate.requestApproval("screenshot"))
+      const secondAuto = try promise(() => immediate.requestApproval("click"))
+      const denying = new ComputerUseApprovalManager("off")
+      const firstDenied = try promise(() => denying.requestApproval("click"))
+      const secondDenied = try promise(() => denying.requestApproval("type"))
+      const aborted = new AbortController()
+      aborted.abort()
+      const cancelling = new ComputerUseApprovalManager("approve_all")
+      const firstCancelled = try promise(() => cancelling.requestApproval("click", {}, aborted.signal))
+      const secondCancelled = try promise(() => cancelling.requestApproval("type", {}, aborted.signal))
+      try Effect.try(() => {
+        assert.deepStrictEqual([firstAuto.id, secondAuto.id], ["auto-1", "auto-2"])
+        assert.deepStrictEqual([firstDenied.id, secondDenied.id], ["denied-1", "denied-2"])
+        assert.deepStrictEqual([firstCancelled.id, secondCancelled.id], ["cancelled-1", "cancelled-2"])
       })
     },
   )
