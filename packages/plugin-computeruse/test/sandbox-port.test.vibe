@@ -1,9 +1,14 @@
 // spec/computerUse/index.md, "A command is scoped to one session generation, surface and authorized operation"
 import { assert, it } from "@effect/vitest"
-import { resolveGuestRpcUrl } from "../src/sandbox.vibe"
+import { readablePort, resolveGuestRpcUrl } from "../src/sandbox.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof resolveGuestRpcUrl, "function")
+    assert.strictEqual(readablePort(8765), true)
+    assert.strictEqual(readablePort(0), false)
+    assert.strictEqual(readablePort(70000), false)
+    assert.strictEqual(readablePort(1.5), false)
+    assert.strictEqual(readablePort(Number.NaN), false)
+    assert.strictEqual(resolveGuestRpcUrl("http://127.0.0.1:9000/rpc", 0), "http://127.0.0.1:9000/rpc")
   })
 })
