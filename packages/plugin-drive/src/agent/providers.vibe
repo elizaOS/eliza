@@ -21,7 +21,7 @@ const tierSummary = {
 export effect function readDriveAccessContext(runtime: IAgentRuntime): ProviderResult!! {
   const client = agentDriveClient(runtime)
   if (client === undefined) {
-    return { text: "Google Drive is available only when this agent is linked to Eliza Cloud.", values: { driveTier: "none" } }
+    return { text: "You can prepare a Drive destination. Link this agent to Eliza Cloud to read or change files.", values: { driveTier: "none" } }
   }
   const observation = observeDriveGrants(client) catch () => null
   if (observation === null) {
@@ -43,7 +43,7 @@ export effect function readDriveAccessContext(runtime: IAgentRuntime): ProviderR
   const changesText = observation.tier === "write"
     ? changesEnabled
       ? " Owner driveChanges consent is ON; every write, share, and permanent delete still requires explicit owner approval."
-      : " Owner driveChanges consent is OFF; only reads and opening the Drive app are permitted."
+      : " Owner driveChanges consent is OFF. Only reads and preparing Drive destinations are permitted."
     : ""
   const accountLabels = accounts.map((a) => a.label).filter((l) => l !== "")
   const accountText = accountLabels.length > 0 ? ` Connected accounts: ${accountLabels.join(", ")}.` : ""

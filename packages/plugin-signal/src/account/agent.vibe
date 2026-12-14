@@ -339,6 +339,7 @@ effect function carryAgentEffects(
         const outcome = try dispatchOp(account, applyPolicyInternal, eff, (msgId) => { observed.message = msgId })
         if (outcome === "delivered") fileReceipt("signal__agent", eff.tag, acted)
         if (observed.message !== undefined) try Ref.set(lastReceipt, { proposal: eff.id, message: observed.message })
+        // spec/signal/outside.md, "Story: Do something outside, once"
         const answer = machine.send({ type: "answered", id: eff.id, ok: outcome === "delivered", known: outcome !== "unknown" }, From.network) catch () => undefined
         if (answer !== undefined) last = try carryAgentEffects(account, machine, lastReceipt, publish, applyPolicyInternal, answer)
         break
@@ -479,6 +480,7 @@ export effect function openSignalAgent(
   }
 
   effect function decide(event: { readonly type: "approve"; readonly id: number; readonly revision: number } | { readonly type: "decline"; readonly id: number }): SignalDecision!SignalProposalRefused {
+    // spec/signal/outside.md, "Story: Confirm what was shown"
     const acted = machine.send(event, From.owner) catch effect () => {
       throw new SignalProposalRefused({ status: 409, code: "SIGNAL_PROPOSAL_STALE", message: "That suggestion is no longer waiting for approval." })
     }
@@ -489,6 +491,7 @@ export effect function openSignalAgent(
 
   effect function runReleaseAutoSend(id: number): SignalDecision!SignalProposalRefused {
     const now = try Clock.currentTimeMillis
+    // spec/signal/outside.md, "Story: Hold an action briefly for undo"
     const acted = machine.send({ type: "releaseAutoSend", id, now }, From.agent) catch effect () => {
       throw new SignalProposalRefused({ status: 409, code: "SIGNAL_RELEASE_REFUSED", message: "That auto-reply is not ready to send." })
     }

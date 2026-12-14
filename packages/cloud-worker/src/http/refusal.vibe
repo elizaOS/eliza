@@ -1,5 +1,5 @@
 // spec/cloud/shared/types.md, "Story: Speak one refusal language"
-import { refuse, refuseFor, refuseUntil, refuseAllowance, retryAfterSeconds, statusOf, retryableOf, type Refusal, type RefusalCode, type RefusalReason } from "../../gen/cloud__shared__types.effect.vibe"
+import { refuse, refuseFor, refuseUntilFor, refuseAllowance, retryAfterSeconds, statusOf, retryableOf, type Refusal, type RefusalCode, type RefusalReason } from "../../gen/cloud__shared__types.effect.vibe"
 
 export type { Refusal, RefusalCode, RefusalReason }
 
@@ -20,7 +20,7 @@ export function wireName(name: string): string {
 
 export function refused(code: RefusalCode, reason: RefusalReason = "NoReason", retryAt = 0): Refused {
   const refusal = code === "AllowanceExhausted" ? refuseAllowance(retryAt)
-    : retryAt > 0 ? refuseUntil(code, retryAt)
+    : retryAt > 0 ? refuseUntilFor(code, reason, retryAt)
     : reason === "NoReason" ? refuse(code) : refuseFor(code, reason)
   return new Refused({ refusal })
 }
