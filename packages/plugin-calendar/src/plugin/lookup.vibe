@@ -9,7 +9,10 @@ const folded = (text: string) => text.normalize("NFKC").toLowerCase().trim()
 const latinFolded = (text: string) => text.normalize("NFKC").normalize("NFD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFKC").toLowerCase().trim()
 const words = (text: string, norm: (s: string) => string) => norm(text).split(/[^\p{L}\p{N}'’]+/u).map((word) => word.replace(/^['’]+|['’]+$/gu, "")).filter((word) => word !== "")
 
+const invariantS = new Set(["news", "series", "species", "lens", "chaos", "status", "analysis", "basis", "crisis", "thesis", "campus", "atlas", "canvas", "bias"])
+
 function forms(word: string): readonly string[] {
+  if (invariantS.has(word)) return [word]
   const found = new Set([word])
   if (word.length > 3 && word.endsWith("ies")) found.add(`${word.slice(0, -3)}y`)
   if (word.length > 4 && word.endsWith("es")) found.add(word.slice(0, -2))
