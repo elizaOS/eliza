@@ -1972,8 +1972,13 @@
         "d784a1d9b35e"
       ],
       "Story: Offer the agent only what my device advertised / A workflow step negotiates what its device declared at registration": [
-        "d0c779d606d5",
+        "b7babc976144",
         "84a2bbde80af",
+        "a6d4d3f74075"
+      ],
+      "Story: Offer the agent only what my device advertised / Only confirmed missing controls offered now can be added while idle": [
+        "3e4f7506b71d",
+        "c4fe8ed2b2d8",
         "a6d4d3f74075"
       ],
       "Story: Offer the agent only what my device advertised / An operation runs only on a request that negotiated what it needs": [
@@ -2152,8 +2157,8 @@
         "6aa84ab0fdc3"
       ],
       "Story: Enroll my device and revoke it / The device context is served only for a live enrollment": [
-        "377076f4b181",
-        "759bfd943d36",
+        "053e8f0568de",
+        "d827bcb8be60",
         "828ce0db9bfe"
       ],
       "## Story: Approve a device request once and learn exactly what happened": [

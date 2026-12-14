@@ -408,7 +408,7 @@ module node {
       }
       runtime.registerEvent(EventType.ERROR_REPORTED, onError)
       detachReports = () => runtime.unregisterEvent(EventType.ERROR_REPORTED, onError)
-      const enrollment = deviceEnrollment({ runtime, launch, ownerEntityId: ownerId })
+      const enrollment = deviceEnrollment({ runtime, launch, ownerEntityId: ownerId }, binding.kind === "socket")
       const completesReads = launch.hostContextRevision !== undefined
       const agenda = launch.callerRole === "owner" && completesReads ? agendaOffer(runtime) : undefined
       if (agenda !== undefined) await Effect.runPromise(retireAbandonedAgenda(adapter))
