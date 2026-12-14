@@ -1,0 +1,29 @@
+// spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile"
+import { assert, it } from "@effect/vitest"
+import { Schema } from "effect"
+import { SpeechSettings } from "../src/profile/profile.schema.ts"
+
+const decode = Schema.decodeUnknownOption(SpeechSettings)
+const settings = (tts: unknown) =>
+  decode({
+    provider: "speechco",
+    baseUrl: "https://speech.example.com",
+    realtimeUrl: "wss://speech.example.com",
+    apiKeyEnv: "SPEECH_API_KEY",
+    tts,
+    stt: { languageCodes: ["en"], microsPerSecond: 1 },
+  })._tag
+const tts = (over: Record<string, unknown>) => ({
+  defaultVoiceId: "aria",
+  defaultModelId: "tts-1",
+  voiceIds: ["aria", "ben"],
+  modelIds: ["tts-1"],
+  microsPerCharacter: 1,
+  ...over,
+})
+
+it("the default voice and model are among those listed", () => {
+  assert.strictEqual(settings(tts({ voiceIds: ["ben"] })), "None")
+  assert.strictEqual(settings(tts({ defaultModelId: "tts-2" })), "None")
+  assert.strictEqual(settings(tts({})), "Some")
+})

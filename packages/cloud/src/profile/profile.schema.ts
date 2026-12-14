@@ -106,7 +106,9 @@ export const SpeechSettings = Schema.Struct({
     voiceIds: Schema.NonEmptyArray(Identifier),
     modelIds: Schema.NonEmptyArray(Identifier),
     microsPerCharacter: bounded(0, 1_000_000),
-  }),
+  }).check(
+    Schema.makeFilter((tts) => tts.voiceIds.includes(tts.defaultVoiceId) && tts.modelIds.includes(tts.defaultModelId)),
+  ),
   stt: Schema.Struct({ languageCodes: Schema.Array(pattern(/^[a-z]{2,3}(?:-[A-Z]{2})?$/)), microsPerSecond: bounded(0, 1_000_000) }),
 });
 
