@@ -72,11 +72,33 @@ export interface FormServiceHost {
   readonly now: number!!
 }
 
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+// An opaque identifier carrying a blank-rendering character anywhere is
+// refused rather than stripped into a different identifier.
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = value?.trim()
+  return trimmed === undefined || trimmed === "" || trimmed.replace(BLANK_RENDERING, "") !== trimmed ? undefined : trimmed
+}
+
 const indexCacheKey = "form:sessions:index"
 
 effect function sessionKey(ref: FormReference) {
-  if (ref.ownerId === "") throw new MissingFormIdentity({ field: "owner" })
-  if (ref.sessionId === "") throw new MissingFormIdentity({ field: "session" })
+  if (visibleId(ref.ownerId) === undefined) throw new MissingFormIdentity({ field: "owner" })
+  if (visibleId(ref.sessionId) === undefined) throw new MissingFormIdentity({ field: "session" })
   return "form:" + ref.ownerId.length + ":" + ref.ownerId + ":" + ref.sessionId
 }
 
@@ -265,8 +287,8 @@ export class FormService extends Service {
     formId: string,
     handler: SubmissionCallbackHandler,
   ): SubmissionCallback!FormCallbackInvalid {
-    const cleanId = callbackId.trim()
-    const cleanForm = formId.trim()
+    const cleanId = visibleId(callbackId) ?? ""
+    const cleanForm = visibleId(formId) ?? ""
     if (cleanId === "") throw new FormCallbackInvalid({ reason: "Callback identifier must not be empty." })
     if (cleanForm === "") throw new FormCallbackInvalid({ reason: "Form identifier must not be empty." })
     const meta: SubmissionCallback = { callbackId: cleanId, formId: cleanForm, active: true }
@@ -283,7 +305,7 @@ export class FormService extends Service {
   }
 
   unregisterSubmissionCallback(callbackId: string): boolean {
-    const cleanId = callbackId.trim()
+    const cleanId = visibleId(callbackId) ?? ""
     const existing = this.callbacks.get(cleanId)
     if (existing === undefined) return false
     this.callbacks.set(cleanId, { ...existing, meta: { ...existing.meta, active: false } })
@@ -292,7 +314,7 @@ export class FormService extends Service {
 
   listSubmissionCallbacks(formId?: string): readonly SubmissionCallback[] {
     const all = [...this.callbacks.values()].map((entry) => entry.meta)
-    return formId === undefined ? all : all.filter((entry) => entry.formId === formId.trim())
+    return formId === undefined ? all : all.filter((entry) => entry.formId === (visibleId(formId) ?? ""))
   }
 
   effect readSessionEffect(ref: FormReference) {
