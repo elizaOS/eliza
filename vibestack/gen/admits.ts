@@ -41,7 +41,11 @@ function reading(funs: Json[], vals: Json[], variants: ReadonlySet<string>) {
     if (depth > 32) throw new Unread();
     const value = (x: Json) => evaluate(x, env, depth);
     if (e.kind === "bool" || e.kind === "str") return e.value;
-    if (e.kind === "int") return Number(e.value);
+    if (e.kind === "int") {
+      const int = Number(e.value);
+      if (!Number.isSafeInteger(int)) throw new Unread();
+      return int;
+    }
     if (e.kind === "name") {
       if (env.has(e.name)) return env.get(e.name)!;
       const constant = constants.get(e.name);
