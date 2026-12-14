@@ -1,0 +1,10 @@
+// run327a-clock-find-city-region
+import { assert, it } from "@effect/vitest"
+import { findCity } from "../src/cities.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(findCity("Indonesia")?.city, "Jakarta")
+    assert.strictEqual(findCity("Canada"), undefined)
+  })
+})

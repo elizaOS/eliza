@@ -172,7 +172,9 @@ export function findCity(query: string): City | undefined {
     const name = fold(entry.city)
     return name.startsWith(needle) || needle.startsWith(`${name},`) || needle.startsWith(`${name} `)
   })
-  return named.length === 1 ? named[0] : undefined
+  if (named.length === 1) return named[0]
+  const regional = cities.filter((entry) => fold(entry.region) === needle)
+  return regional.length === 1 ? regional[0] : undefined
 }
 
 export function searchCities(query: string): readonly City[] {
