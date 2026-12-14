@@ -1,0 +1,12 @@
+// run319a-maps-saved-remove-missing
+import { assert, it } from "@effect/vitest"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { savedPlaces } from "../src/client/saved-places.vibe"
+
+it.effect("regression", effect () => {
+  const places = try Effect.provide(savedPlaces("run319a"), KeyValueStore.layerMemory)
+  const outcome = try Effect.result(places.remove("missing"))
+  try Effect.try(() => {
+    assert.equal(outcome._tag, "Failure")
+  })
+})
