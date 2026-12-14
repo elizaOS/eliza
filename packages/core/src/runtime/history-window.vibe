@@ -144,8 +144,9 @@ export function windowHistory<S extends HistorySource>(sources: readonly S[], re
 }
 
 export function searchHistory<S extends HistorySource>(candidates: readonly S[], query: string, inView: (source: S) => boolean): HistorySearch<S> {
-  const needle = query.trim().toLowerCase()
-  const literal = needle ? candidates.filter(({ text }) => text.toLowerCase().includes(needle)) : []
+  const squash = (value: string) => value.toLowerCase().replace(/\s+/g, " ").trim()
+  const needle = squash(query)
+  const literal = needle ? candidates.filter(({ text }) => squash(text).includes(needle)) : []
   if (literal.length > 0) return { matches: literal, byWords: false }
   const words = queryWords(query)
   if (words.length < 2) return { matches: [], byWords: false }
