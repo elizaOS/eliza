@@ -1,0 +1,43 @@
+import { assert, it } from "@effect/vitest"
+import {
+  buildInferenceFlowBreakdown,
+  type InferenceTurnSummary,
+} from "../src/inference-timing.vibe"
+
+function summary(totalMs: number | null): InferenceTurnSummary {
+  return {
+    turnId: "t",
+    traceId: null,
+    label: "test",
+    roomId: null,
+    modelProvider: null,
+    t0EpochMs: 0,
+    closedAtEpochMs: null,
+    totalMs,
+    timeToFirstTokenMs: null,
+    timeToFirstVisibleMs: null,
+    timeToReplyMs: null,
+    timeToResponseFinalizedMs: null,
+    spans: [{ name: "model:test", startMs: 10, endMs: 60, durationMs: 50 }],
+    marks: [],
+    byName: {},
+    anomalies: [],
+  }
+}
+
+it("a non-finite total yields an empty breakdown instead of NaN stages", () => {
+  for (const totalMs of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    assert.deepStrictEqual(buildInferenceFlowBreakdown(summary(totalMs)), {
+      turnId: "t",
+      totalMs: null,
+      timeToFirstVisibleMs: null,
+      stages: [],
+    })
+  }
+  assert.strictEqual(buildInferenceFlowBreakdown(summary(null)).totalMs, null)
+  assert.strictEqual(buildInferenceFlowBreakdown(summary(-5)).totalMs, -5)
+  const finite = buildInferenceFlowBreakdown(summary(100))
+  assert.strictEqual(finite.totalMs, 100)
+  assert.ok(finite.stages.length > 0)
+  assert.ok(finite.stages.every((stage) => Number.isFinite(stage.totalMs)))
+})
