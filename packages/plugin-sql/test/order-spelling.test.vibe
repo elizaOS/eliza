@@ -1,0 +1,12 @@
+// spec/sql/index.md, "Story: Attach a SQL adapter only after its schema is ready"
+import { assert, it } from "@effect/vitest"
+import { spelledOrder } from "../src/adapter.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(spelledOrder(" ASC ", "asc"), true)
+    assert.strictEqual(spelledOrder("Newest", "newest"), true)
+    assert.strictEqual(spelledOrder("desc", "asc"), false)
+    assert.strictEqual(spelledOrder(undefined, "asc"), false)
+  })
+})

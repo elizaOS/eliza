@@ -1,4 +1,8 @@
 // spec/sql/index.md, "Story: Attach a SQL adapter only after its schema is ready"; spec/sql/index.md, "A scoped read or mutation must name the active tenant and agent"; spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open"
+
+export function spelledOrder(value: unknown, word: string): boolean {
+  return typeof value === "string" && value.trim().toLowerCase() === word
+}
 module node {
   import { randomUUID } from "node:crypto"
   import type { PGlite, Transaction } from "@electric-sql/pglite"
@@ -1245,7 +1249,7 @@ module node {
       if (params.cursor && params.offset !== undefined) {
         throw new ElizaError("Choose cursor or offset, not both", { code: "SQL_INVALID_PAGINATION" })
       }
-      const dir = params.orderDirection === "asc" ? "ASC" : "DESC"
+      const dir = spelledOrder(params.orderDirection, "asc") ? "ASC" : "DESC"
       const res = await this.requireOpen().query<ScopedDataRow<Memory>>(
         `SELECT tenant_id, agent_id, data FROM eliza_memories
          WHERE tenant_id = $1 AND agent_id = $2 AND table_name = $3
@@ -1268,7 +1272,7 @@ module node {
       )
       const memberRooms = params.entityId === undefined ? undefined : new Set(await this.getRoomsForParticipants([params.entityId]))
       const text = params.textContains?.trim().toLowerCase()
-      const ascending = params.orderDirection === "asc"
+      const ascending = spelledOrder(params.orderDirection, "asc")
       let memories = this.filterVisible(res.rows).filter((memory) => {
         const recorded = memory.createdAt ?? 0
         const tie = (memory.id ?? "").localeCompare(params.cursor?.id ?? "")
@@ -1765,7 +1769,7 @@ module node {
           const cutoff = query.createdAfter.getTime()
           items = items.filter((r) => r.createdAt.getTime() > cutoff)
         }
-        if (query.order === "newest") items.reverse()
+        if (spelledOrder(query.order, "newest")) items.reverse()
         const offset = query.offset ?? 0
         results.push({
           channel: query.channel,
@@ -1786,7 +1790,7 @@ module node {
           [this.actor.tenantId, query.agentId, query.channel],
         )
         const items = this.filterVisible(res.rows).map((r) => ({ ...r, createdAt: new Date(r.createdAt) }))
-        if (query.order === "newest") items.reverse()
+        if (spelledOrder(query.order, "newest")) items.reverse()
         const offset = query.offset ?? 0
         results.push({
           channel: query.channel,
