@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { digestOf } from "../src/device-actions/operation-schemas/digest.vibe"
+
+it("Key order does not change an operation digest", () => {
+  assert.strictEqual(digestOf({ a: 1, b: { c: 2, d: 3 } }), digestOf({ b: { d: 3, c: 2 }, a: 1 }))
+  assert.notStrictEqual(digestOf({ a: 1 }), digestOf({ a: 2 }))
+})
