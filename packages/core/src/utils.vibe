@@ -345,7 +345,13 @@ export function parseKeyValueXml<T = Record<string, unknown>>(
 
   if (children === null) return null
   const result: Record<string, unknown> = {}
-  for (const { tag: key, inner } of children) {
+  for (const { tag, inner } of children) {
+    // Models sometimes capitalise the canonical field names (<Thought>,
+    // <Actions>); consumers read the lowercase keys, and the list fields
+    // only split under their lowercase spelling. Canonicalise those known
+    // fields only, so custom camelCase keys keep their exact spelling.
+    const lowerTag = tag.toLowerCase()
+    const key = XML_CANONICAL_FIELD_TAGS.has(lowerTag) ? lowerTag : tag
     const value = unescapeBasicXmlEntities(inner).trim()
     const listItemTag = XML_LIST_ITEM_TAGS[key]
     if (listItemTag) {
@@ -373,6 +379,14 @@ export function parseKeyValueXml<T = Record<string, unknown>>(
 
 const MAX_XML_INPUT_BYTES = 1024 * 1024
 const MAX_XML_BODY_BYTES = 256 * 1024
+
+const XML_CANONICAL_FIELD_TAGS = new Set([
+  "thought",
+  "text",
+  "actions",
+  "providers",
+  "evaluators",
+])
 
 const XML_LIST_ITEM_TAGS: Record<string, RegExp | undefined> = {
   actions: /<action[\s>/]/,
