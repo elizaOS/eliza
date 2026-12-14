@@ -15,7 +15,7 @@ import { applyPatch } from "./collection.vibe"
 import {
   json, canonicalNotesListShown, findNoteFolder, isNotesOrganizeType, notesOrganizeContextAllowed, notesOrganizeRunsDirectly, readNoteFolders, type NotesOrganizeType, UpdateRequest, NotesTargetSchema, type NotesTarget, notesContext, projectNoteForModel, type StickyNote,
 } from "@elizaos/plugin-notes-client"
-import { titleAppearsAsNamedPhrase } from "./lookup.vibe"
+import { sameTitle, titleAppearsAsNamedPhrase } from "./lookup.vibe"
 
 type Operation<T extends DeviceOperationType> = Extract<DeviceOperation, { readonly type: T }>
 type Selected = NonNullable<NonNullable<DeviceTurn["observation"]>["selectedObject"]>
@@ -103,7 +103,7 @@ const noFields: ActionParameterSchema = {
 
 const editGuidance = "Edit open note: notes_update(target, empty title/body); by name: notes_named(action=update, name, empty title/body). Phone shares first, then prepares edit review. notes_read_selected only reads. Never supply replacement fields, ask to repeat the edit, or report changes before review."
 const organizeGuidance = ["notes_filter filters phone Notes (no content returned; runs directly only if asked now). notes_move (folder=null removes) and notes_restore require owner review; notes_restore uses noteId deleted earlier in this conversation. Never guess IDs/revisions/folders."]
-const folderGuidance = ["notes_folder_create makes a new Notes folder on the phone, named in the owner's own words, after the owner reviews it; it moves no note and is the only way to make a folder. A saved note goes into a folder the phone listed, or out of its folder, with NOTES_MOVE."]
+const folderGuidance = ["Use notes_folder_create only when explicitly asked to make that Notes folder, with owner review. Use NOTES_MOVE for a saved note. If its destination is missing, report that and leave the note where it is."]
 
 const forms: readonly ProposalForm[] = [
   form(["notes_query"], shaped("notes_query", {
@@ -178,13 +178,28 @@ function sameTarget(a: NotesTarget | undefined, b: NotesTarget | undefined): boo
   return a !== undefined && b !== undefined && a.sourceId === b.sourceId && a.sourceRevision === b.sourceRevision && a.noteId === b.noteId && a.revision === b.revision
 }
 
+function askedToCreateFolder(words: string, name: string): boolean {
+  const request = words.trim().replace(/\s+/gu, " ").replace(/[?!.]$/u, "")
+    .replace(/^(?:in (?:my )?notes,? )?(?:(?:can|could|would|will) you )?(?:please )?/iu, "")
+    .replace(/(?: in (?:my )?notes)?(?:,? please)?$/iu, "")
+  const object = /^(?:create|make|add|set up) (?:me )?(?:(?:a|the|my) )?(?:new )?(.+)$/iu.exec(request)?.[1]
+  if (!object) return false
+  const named = /^(?:notes? )?folder (?:in (?:my )?notes )?(?:(?:named|called|titled|for) )?(.+)$/iu.exec(object)?.[1]
+    ?? /^(.+) folder$/iu.exec(object)?.[1]
+  return named !== undefined && sameTitle(named.replace(/^["“'‘](.+)["”'’]$/u, "$1"), name)
+}
+
 function listedFolder(turn: DeviceTurn, named: string, operation: Operation<"notes_move"> | Operation<"notes_filter">): Grounding {
   const folders = readNoteFolders(turn.message.content.metadata)
   const found = folders === undefined ? undefined : findNoteFolder(folders, named)
-  if (folderGrounded("ListedFolder", folders !== undefined, found !== undefined, false) && found !== undefined) return grounded({ ...operation, folder: found.name })
-  return folders === undefined
+  if (folderGrounded("ListedFolder", folders !== undefined, found !== undefined, false, false) && found !== undefined) return grounded({ ...operation, folder: found.name })
+  return missingFolder(named, folders !== undefined)
+}
+
+function missingFolder(named: string, listed: boolean): Grounding {
+  return !listed
     ? refused("NOTES_FOLDER_UNKNOWN", "This phone sent no folder list, so no folder can be named. No device proposal was created.", "I can't see your Notes folders on your phone right now.")
-    : refused("NOTES_FOLDER_UNKNOWN", `No folder in the list the phone sent is named ${json(named)}. No device proposal was created. Use a folder name exactly as the phone listed it, or folder null.`,
+    : refused("NOTES_FOLDER_UNKNOWN", `No folder in the list the phone sent is named ${json(named)}. Leave the note where it is. No device proposal was created.`,
       "I couldn't find that folder in Notes on your phone.")
 }
 
@@ -270,9 +285,13 @@ effect function groundNotes(runtime: IAgentRuntime, operation: DeviceOperation, 
         case "notes_query": return try intended(runtime, turn, operation, intent, lookupUnkept)
         case "notes_move": return operation.folder === null ? grounded(operation) : listedFolder(turn, operation.folder, operation)
         case "notes_filter": return operation.folder === undefined ? grounded(operation) : listedFolder(turn, operation.folder, operation)
-        case "notes_folder_create":
-          return folderGrounded("NewFolderName", false, false, titleAppearsAsNamedPhrase(turn.ownerText, operation.name)) ? grounded(operation)
-            : refused("NOTES_FOLDER_NOT_REQUESTED", "The new folder's name is not words the owner said in this message. No device proposal was created. Ask what to call it.", "What should I call the new folder?")
+        case "notes_folder_create": {
+          const named = titleAppearsAsNamedPhrase(turn.ownerText, operation.name)
+          if (folderGrounded("NewFolderName", false, false, named, askedToCreateFolder(turn.ownerText, operation.name))) return grounded(operation)
+          const folders = readNoteFolders(turn.message.content.metadata)
+          if (named && (folders === undefined || !findNoteFolder(folders, operation.name))) return missingFolder(operation.name, folders !== undefined)
+          return refused("NOTES_FOLDER_NOT_REQUESTED", "This message did not ask to create a folder with that name. No device proposal was created.", "I didn't create a folder.")
+        }
         default: return grounded(operation)
       }
   }
