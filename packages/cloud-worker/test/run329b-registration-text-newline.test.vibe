@@ -13,5 +13,8 @@ it.effect("distinct native registrations stay distinct in their text", () => eff
     const one = registrationText({ ...base, displayName: "A\ncom.example.app", androidPackage: "x.y" } as never)
     const two = registrationText({ ...base, displayName: "A", androidPackage: "com.example.app\nx.y" } as never)
     assert.notStrictEqual(one, two)
+    const joined = registrationText({ ...base, displayName: "A", androidPackage: "x.y", certFingerprints: ["a,b"] } as never)
+    const split = registrationText({ ...base, displayName: "A", androidPackage: "x.y", certFingerprints: ["a", "b"] } as never)
+    assert.notStrictEqual(joined, split)
   })
 })
