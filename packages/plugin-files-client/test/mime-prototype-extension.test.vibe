@@ -1,0 +1,12 @@
+// spec/files/requests.md, "Downloads is the Download folder with its folders, and a missing one is empty"
+import { assert, it } from "@effect/vitest"
+import { mimeFromName } from "../src/storage/model.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(mimeFromName("notes.constructor"), "application/octet-stream")
+    assert.strictEqual(mimeFromName("notes.toString"), "application/octet-stream")
+    assert.strictEqual(mimeFromName("notes.__proto__"), "application/octet-stream")
+    assert.strictEqual(mimeFromName("report.PDF"), "application/pdf")
+  })
+})
