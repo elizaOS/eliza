@@ -268,6 +268,10 @@ const SECRET_PATTERNS: readonly { readonly name: string; readonly regex: RegExp 
   { name: "stripe_webhook", regex: /\bwhsec_[A-Za-z0-9]{20,}\b/ },
   { name: "private_key_pem", regex: /-----BEGIN ((?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY)-----[\s\S]*?(?:-----END \1-----|$)/ },
   { name: "jwt_like", regex: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/ },
+  { name: "gitlab_token", regex: /\bglpat-[A-Za-z0-9_-]{20,}\b/ },
+  { name: "huggingface_token", regex: /\bhf_[A-Za-z0-9]{34,}\b/ },
+  { name: "slack_app_token", regex: /\bxapp-[A-Za-z0-9-]{20,}\b/ },
+  { name: "sendgrid_key", regex: /\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}\b/ },
 ]
 
 const redactions = SECRET_PATTERNS.map(({ name, regex }) => ({ pattern: new RegExp(regex.source, "g"), replacement: `[REDACTED:${name}]` }))
