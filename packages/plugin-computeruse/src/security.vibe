@@ -77,7 +77,7 @@ const SYSTEM_DIR_PATTERNS_UNIX: readonly LabelledPattern[] = [
   { pattern: /^\/sys\//i, label: "sys filesystem" },
 ]
 
-const WINDOWS_DEVICE_NAME = /^(CON|PRN|AUX|NUL|COM\d|LPT\d)(\..+)?$/i
+const WINDOWS_DEVICE_NAME = /^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM\d|LPT\d)(\..+)?$/i
 const SAFE_TAB_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
 const SAFE_WINDOW_ID_PATTERN = /^[A-Za-z0-9._:/-]{1,128}$/
 const SAFE_KEYPRESS_PATTERN = /^[A-Za-z0-9+_.,: -]{1,128}$/

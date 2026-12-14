@@ -1,0 +1,11 @@
+// run330a-computeruse-conin
+import { assert, it } from "@effect/vitest"
+import { validateFilePath } from "../src/security.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(validateFilePath("C:\\CONIN$").allowed, false)
+    assert.strictEqual(validateFilePath("C:\\CONOUT$.txt").allowed, false)
+    assert.strictEqual(validateFilePath("notes.txt").allowed, true)
+  })
+})
