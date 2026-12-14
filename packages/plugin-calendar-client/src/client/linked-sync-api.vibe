@@ -113,9 +113,15 @@ export function createLinkedSyncApi(fetch: CalendarFetch): LinkedSyncApi {
       expectedLocalRevision: requiredLinkedSyncId(request.expectedLocalRevision, "Linking a calendar event requires an expected local revision."),
       idempotencyKey: requiredLinkedSyncId(request.idempotencyKey, "Linking a calendar event requires a stable idempotencyKey."),
     })),
-    disconnectLinkedCalendar: async (reviewed, expectedRevision) =>
-      fetch<LinkedCalendarControlView>(`${base}/links/${encodeURIComponent(requiredLinkedSyncId(reviewed.linkId, "Disconnecting a linked calendar requires a link id."))}/disconnect`, post({ expectedRevision, reviewed })),
-    rebindLinkedCalendar: async (reviewed, expectedRevision, destination) =>
-      fetch<LinkedCalendarControlView>(`${base}/links/${encodeURIComponent(requiredLinkedSyncId(reviewed.linkId, "Rebinding a linked calendar requires a link id."))}/rebind`, post({ expectedRevision, reviewed, destination: linkedSyncDestination(destination) })),
+    disconnectLinkedCalendar: async (reviewed, expectedRevision) => {
+      // The trimmed link id is written back into the posted snapshot so the
+      // URL and the body name the same link.
+      const linkId = requiredLinkedSyncId(reviewed.linkId, "Disconnecting a linked calendar requires a link id.")
+      return fetch<LinkedCalendarControlView>(`${base}/links/${encodeURIComponent(linkId)}/disconnect`, post({ expectedRevision, reviewed: { ...reviewed, linkId } }))
+    },
+    rebindLinkedCalendar: async (reviewed, expectedRevision, destination) => {
+      const linkId = requiredLinkedSyncId(reviewed.linkId, "Rebinding a linked calendar requires a link id.")
+      return fetch<LinkedCalendarControlView>(`${base}/links/${encodeURIComponent(linkId)}/rebind`, post({ expectedRevision, reviewed: { ...reviewed, linkId }, destination: linkedSyncDestination(destination) }))
+    },
   }
 }

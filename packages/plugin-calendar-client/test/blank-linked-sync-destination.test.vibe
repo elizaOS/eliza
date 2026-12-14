@@ -1,6 +1,6 @@
 // spec/calendar/linkedSync.md, "Story: Link my resident calendar to a verified provider destination"; spec/calendar/linkedSync.md, "Story: Pause, resume or recover without replacing a newer sync decision"; spec/calendar/linkedSync.md, "Story: Keep a link local or move it to the selected destination only while sync is drained"
 import { assert, it } from "@effect/vitest"
-import { linkedSyncDestination, linkedSyncId, linkedSyncText } from "../src/client/linked-sync-api.vibe"
+import { createLinkedSyncApi, linkedSyncDestination, linkedSyncId, linkedSyncText } from "../src/client/linked-sync-api.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(linkedSyncText("\u200b"), undefined)
@@ -19,4 +19,19 @@ it("no linked calendar destination binds under a blank-rendering id", () => {
   assert.deepStrictEqual(linkedSyncDestination({ connectorAccountId: " acct-1 ", providerCalendarId: " cal-1 " }),
     { connectorAccountId: "acct-1", providerCalendarId: "cal-1" })
   assert.strictEqual(linkedSyncId("\u0301link-1"), undefined)
+})
+it("disconnect posts the trimmed link id in the reviewed snapshot and refuses blank ids before any request", async () => {
+  const calls: Array<{ path: string; body: string }> = []
+  const api = createLinkedSyncApi(async (path: string, init?: RequestInit) => {
+    calls.push({ path, body: String(init?.body ?? "") })
+    return {} as never
+  })
+  const reviewed = { linkId: " link-1 ", localEventId: "event-1", destination: null, providerEventId: null, handoffKey: "key-1", localOnly: true, staged: false, state: "local" }
+  await api.disconnectLinkedCalendar(reviewed as never, 3)
+  assert.strictEqual(calls[0].path, "/api/lifeops/calendar/links/link-1/disconnect")
+  assert.strictEqual(JSON.parse(calls[0].body).reviewed.linkId, "link-1")
+  await assert.rejects(api.disconnectLinkedCalendar({ ...reviewed, linkId: "\u200b" } as never, 3))
+  await assert.rejects(api.linkCalendarEvent({ connectorAccountId: "acct-1", providerCalendarId: "cal-1", localEventId: "\u2800", expectedLocalRevision: "rev-1", idempotencyKey: "key-1" }))
+  await assert.rejects(api.linkCalendarEvent({ connectorAccountId: "acct-1", providerCalendarId: "cal-1", localEventId: "event-1", expectedLocalRevision: "rev-1", idempotencyKey: "\u200b" }))
+  assert.strictEqual(calls.length, 1)
 })
