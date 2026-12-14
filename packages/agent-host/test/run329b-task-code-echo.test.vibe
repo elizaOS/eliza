@@ -1,0 +1,28 @@
+import { assert, it } from "@effect/vitest"
+import { taskCodes, taskRoutes } from "../src/tasks/routes.vibe"
+
+error TaskCodeTestFailed { cause: unknown }
+
+module node {
+  import { taskRoutes } from "../src/tasks/routes.vibe"
+
+  export async function answeredCode(): Promise<string> {
+    const host = { state: () => { throw { code: "TASK_NOT_A_CODE" } } } as never
+    const route = taskRoutes(host, undefined).find((one) => one.method === "GET" && one.path === "/api/tasks/current")
+    if (route === undefined) return "no route"
+    const answer = await route.handler({
+      parameters: new Map(), query: new Map(), headers: new Map(), body: undefined,
+      signal: new AbortController().signal,
+    } as never)
+    return answer instanceof Response ? "response" : String((answer.body as { code?: unknown }).code)
+  }
+}
+import { answeredCode } from node
+
+it.effect("a task refusal is answered only with a documented code", () => effect {
+  const code = try tryPromise({ try: () => answeredCode(), catch: (cause) => new TaskCodeTestFailed({ cause }) })
+  try Effect.try(() => {
+    assert.notStrictEqual(code, "TASK_NOT_A_CODE")
+    assert.strictEqual(Object.values(taskCodes).includes(code as never), true)
+  })
+})

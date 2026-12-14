@@ -98,7 +98,7 @@ function hostRefusal(value: unknown): Reply {
   const failure: HostFailure = listed !== undefined ? { tag: "ListedCode", code: listed }
     : code.startsWith("TASK_STORAGE") ? { tag: "StorageCode" }
     : { tag: "OtherTaskCode" }
-  return { status: httpStatus(refusalOf(failure)), body: { code } }
+  return { status: httpStatus(refusalOf(failure)), body: { code: listed !== undefined ? code : taskCodes[refusalOf(failure)] } }
 }
 
 function taskView(task: InteractiveTask) {
