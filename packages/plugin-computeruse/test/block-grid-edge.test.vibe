@@ -1,0 +1,12 @@
+// spec/computerUse/index.md, "A screen change anywhere marks its block dirty"
+import { assert, it } from "@effect/vitest"
+import { blockGridFromImage } from "../src/scene.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const before = { width: 10, height: 10, channels: 1, data: new Uint8Array(100).fill(100) }
+    const after = { width: 10, height: 10, channels: 1, data: new Uint8Array(100).fill(100) }
+    for (let y = 0; y < 10; y += 1) { after.data[y * 10 + 8] = 0; after.data[y * 10 + 9] = 255 }
+    assert.notDeepStrictEqual(blockGridFromImage(after, 4, 4).hashes, blockGridFromImage(before, 4, 4).hashes)
+  })
+})
