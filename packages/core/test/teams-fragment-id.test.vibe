@@ -1,0 +1,16 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseMeetingUrlOrThrow } from "../src/meetings.vibe"
+
+it("a Teams fragment stays out of the meeting id (spec/core/protocols.md)", () => {
+  assert.strictEqual(
+    parseMeetingUrlOrThrow("https://teams.microsoft.com/l/meetup-join/abc123#frag")
+      ?.nativeMeetingId,
+    "abc123",
+  )
+  assert.strictEqual(
+    parseMeetingUrlOrThrow("https://teams.microsoft.com/l/meetup-join/abc123?ctx=1#frag")
+      ?.nativeMeetingId,
+    "abc123",
+  )
+})
