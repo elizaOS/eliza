@@ -344,6 +344,13 @@ describe('plugin-computeruse journeys (spec/computerUse/index.md, "Story: Contro
         assert.strictEqual(closed?.status, "closed")
         assert.ok(service.getSessionEvents(created.id).length >= 6)
       })
+      const unusableTtl = try promise(() => service.createSession({ target: { kind: "host" }, leaseTtlMs: "abc" as unknown as number }))
+      const renewedUnusableTtl = service.renewSessionLease(unusableTtl.id, {} as unknown as number)
+      try Effect.try(() => {
+        assert.strictEqual(unusableTtl.leaseExpiresAt, new Date(Date.parse(unusableTtl.createdAt) + 300_000).toISOString())
+        assert.strictEqual(renewedUnusableTtl?.leaseExpiresAt, unusableTtl.leaseExpiresAt)
+        assert.ok(service.listSessions().some((session) => session.id === unusableTtl.id))
+      })
     },
   )
 
