@@ -891,3 +891,14 @@ it.live('Toggle local PII redaction at runtime: start disabled without loading, 
     try promise(() => Promise.resolve(plugin.dispose?.()))
   }
 })
+
+it.effect('A WAV header names the rate its byte rate describes, and an unreadable rate stays unreadable (spec/localInference/speechRoute.md, "Story: Hear a reply on the admitted speech route")', () => effect {
+  try Effect.try(() => {
+    const fractional = decodeWav(encodeWav({ sampleRate: 16000.9, samples: new Float32Array([0, Number.NaN]) }))
+    assert.strictEqual(fractional?.sampleRate, 16000)
+    assert.deepStrictEqual([...(fractional?.samples ?? [])], [0, 0])
+    assert.isUndefined(decodeWav(encodeWav({ sampleRate: -16000, samples: new Float32Array(1) })))
+    assert.isUndefined(decodeWav(encodeWav({ sampleRate: Number.NaN, samples: new Float32Array(1) })))
+    assert.strictEqual(decodeWav(encodeWav({ sampleRate: 3000000000, samples: new Float32Array(1) }))?.sampleRate, 2147483647)
+  })
+})
