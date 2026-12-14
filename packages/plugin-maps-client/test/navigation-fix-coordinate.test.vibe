@@ -1,0 +1,26 @@
+// spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself"
+import { assert, describe, it } from "@effect/vitest"
+import type { Position } from "../src/client/location.vibe"
+import { navigationFix, usableNavigationFix } from "../src/client/navigation-fix.vibe"
+
+const now = 1_800_000_000_000
+
+function positionAt(latitude: number, longitude: number): Position {
+  return { coordinate: { latitude, longitude }, accuracyMeters: 5, timestamp: now, precision: "precise" }
+}
+
+describe("navigation fix coordinates", () => {
+  it("treats a fresh, precise fix at a real coordinate as present", () => {
+    assert.strictEqual(navigationFix(positionAt(37.7749, -122.4194), now).present, true)
+    assert.strictEqual(navigationFix(positionAt(90, 180), now).present, true)
+    assert.strictEqual(navigationFix(positionAt(-90, -180), now).present, true)
+  })
+
+  it("treats an out-of-range or non-finite coordinate as no fix at all", () => {
+    for (const [latitude, longitude] of [[90.0001, 0], [-90.0001, 0], [0, 180.0001], [0, -180.0001], [Number.NaN, 0], [0, Number.POSITIVE_INFINITY]] as const) {
+      const position = positionAt(latitude, longitude)
+      assert.strictEqual(navigationFix(position, now).present, false, `${latitude},${longitude}`)
+      assert.strictEqual(usableNavigationFix(position, now), false, `${latitude},${longitude}`)
+    }
+  })
+})
