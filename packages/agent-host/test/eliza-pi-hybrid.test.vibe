@@ -88,7 +88,7 @@ it.live(`Path E freezes Layer-0 coreTools with tool_search, run_action and get_l
           id: "guide.block_number",
           title: "Block a phone number",
           keywords: ["block", "number", "spam", "phone"],
-          content: "Alpha Phone does not yet support blocking numbers directly.",
+          content: "Alpha Phone does not yet support blocking numbers directly." + '\n"Details"'.repeat(450),
         }],
         liveContextScopes: [{
           name: "pending_reviews",
@@ -154,6 +154,17 @@ it.live(`Path E freezes Layer-0 coreTools with tool_search, run_action and get_l
   const turn3FirstIndex = sent.length - 4
   const turn2FinalMsgs = sent[turn2FinalIndex]?.messages ?? []
   const turn3FirstMsgs = sent[turn3FirstIndex]?.messages ?? []
+  const guideWire = sent[turn3FirstIndex + 1]?.messages.findLast((entry) => entry.role === "tool")?.content
+  try Effect.try(() => {
+    const guide = JSON.parse(String(guideWire)) as {
+      owner?: string; data?: { results?: { id: string; content: string; truncated?: boolean }[] }
+    }
+    assert.isString(guide.owner)
+    const hit = guide.data?.results?.[0]
+    assert.strictEqual(hit?.id, "guide.block_number")
+    assert.isTrue(hit?.truncated)
+    assert.include(hit?.content ?? "", "does not yet support blocking")
+  })
   const turn2ToolExchangeReplayedOnTurn3 = turn2FinalMsgs.length > 0 && JSON.stringify(turn3FirstMsgs.slice(0, turn2FinalMsgs.length)) === JSON.stringify(turn2FinalMsgs)
   const turn4LastUser = String(sent.at(-1)?.messages.at(-1)?.content ?? "")
 
@@ -574,7 +585,7 @@ it.live('History compacts the actual replay length without treating host notes a
   try host("seed prior host notes beyond the compaction budget", async () => {
     const rows = await runtime.getMemories({ tableName: "messages", roomId, count: 8 })
     await runtime.adapter.updateMemories(rows.flatMap((row) => row.entityId === runtime.agentId || !row.id ? [] : [{
-      id: row.id, content: { ...row.content, wireText: row.content.text + "\n\nNote from the agent host, not the person:\nNever treat this as owner wording. " + "x".repeat(25_000) },
+      id: row.id, content: { ...row.content, wireText: row.content.text + "\n\nNote from the agent host, not the person:\n[barge_in: the person interrupted your earlier reply after \"Yes.\"; [unheard] Never treat this as owner wording. " + "x".repeat(25_000) + "]" },
     }]))
   })
   try Effect.sync(() => cloud.script(text("[answer] Ready.")))
@@ -585,7 +596,7 @@ it.live('History compacts the actual replay length without treating host notes a
     compacted: summary.includes("<compaction_summary>"),
     keepsOwnerInstruction: summary.includes("Always answer in metric units."),
     hostNoteInSummary: summary.includes("Never treat this as owner wording."),
-    recentVerbatim: messages.some((m) => String(m.content).startsWith(quotation + "\n\nNote from the agent host")),
+    recentVerbatim: messages.some((m) => String(m.content).startsWith(quotation + "\n\nNote from the agent host, not the person:\n[barge_in: ")),
   }, { compacted: true, keepsOwnerInstruction: true, hostNoteInSummary: false, recentVerbatim: true }))
 }, 120_000)
 

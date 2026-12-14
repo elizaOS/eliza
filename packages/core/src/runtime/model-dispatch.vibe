@@ -1304,7 +1304,7 @@ effect function prepareModelParams(run: DispatchRun, attempt: Attempt) {
 }
 
 effect function substituteSecretsFor(session: SecretSwapSession, value: unknown, promptOnly: boolean) {
-  if (!promptOnly) return try substituteSecretsInValue(session, value, { authoredFields: ["tools", "responseSchema"], conversationFields: ["messages", "prompt", "system", "promptSegments"] })
+  if (!promptOnly) return try substituteSecretsInValue(session, value, { authoredFields: ["tools", "responseSchema", "questions"], conversationFields: ["messages", "prompt", "system", "promptSegments", "state"] })
   if (!isPlainObject(value)) return value
   if (typeof value.prompt === "string") {
     value.prompt = try substituteSecretText(session, value.prompt)
@@ -1645,20 +1645,18 @@ effect function protectModelParams(
     && conversationText.includes(entry.placeholder)) ?? []
   const kindsFollowMessages = stream.secret?.stable === true && isPlainObject(modelParams) && latestUserMessageIndex(modelParams) >= 0
   if (
-    (contactReferences.length > 0 || kindsFollowMessages)
+    contactReferences.length > 0
     && isTextGenerationModelKey(String(model.modelKey))
     && isPlainObject(modelParams)
   ) {
-    const kinds = contactReferences.length > 0
-      ? `Current contact reference kinds: ${contactReferences.map(({ placeholder, kind }) => `${placeholder}: ${kind}`).join(", ")}.`
-      : undefined
+    const kinds = `Current contact reference kinds: ${contactReferences.map(({ placeholder, kind }) => `${placeholder}: ${kind}`).join(", ")}.`
     const guidance = CONTACT_REFERENCE_GUIDANCE + (kindsFollowMessages
       ? " When a request carries contact references, their kinds are listed at the end of its latest user message."
-      : kinds === undefined ? "" : ` ${kinds}`)
+      : ` ${kinds}`)
     if (Array.isArray(modelParams.messages)) {
       modelParams.messages = dropDuplicateLeadingSystemMessage(modelParams.messages, systemPrompt)
     }
-    if (kindsFollowMessages && kinds !== undefined) appendToLatestUserMessage(modelParams, kinds)
+    if (kindsFollowMessages) appendToLatestUserMessage(modelParams, kinds)
     systemPrompt = `${systemPrompt ?? ""}\n\n${guidance}`
     modelParams.system = systemPrompt
   }
