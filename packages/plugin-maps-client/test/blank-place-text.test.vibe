@@ -1,0 +1,14 @@
+// spec/maps/cloudConnection.md, "Maps requests and tiles retain the captured account through completion"
+import { assert, it } from "@effect/vitest"
+import { boundedText, visibleText } from "../src/client/contracts.vibe"
+
+it.effect('blank-rendering maps text reads as unset', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(boundedText("\u200b", 80), false)
+    assert.strictEqual(boundedText("\uFFFC", 80), false)
+    assert.strictEqual(boundedText("\u{16FE4}", 80), false)
+    assert.strictEqual(boundedText(" Cafe ", 80), true)
+    assert.strictEqual(visibleText("\u1160"), undefined)
+    assert.strictEqual(visibleText(" visible "), "visible")
+  })
+})

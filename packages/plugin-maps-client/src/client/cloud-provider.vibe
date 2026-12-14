@@ -3,7 +3,7 @@ import { CloudError, type CloudClient, type CloudFailure } from "@elizaos/cloud"
 import { cloudReadMayReturn, cloudReadMayStart, initial as neverConnected, machineOver as connectionOver, signedOut, type CloudReadKind, type CoverageReply, type MapsBinding } from "../../gen/maps__cloudConnection.effect.vibe"
 import { canRequest, initial as unpaused, machineOver as requestsOver, type MapRequests } from "../../gen/maps__requests.effect.vibe"
 import { initial as unattributed, machineOver as attributionOver } from "../../gen/maps__attribution.effect.vibe"
-import { boundedText, coordinate, MapsFailure, place, route, type Coordinate, type MapsDiagnostics, type MapsProvider, type Place, type ProviderConfig, type Route, type TravelMode } from "./contracts.vibe"
+import { boundedText, coordinate, MapsFailure, place, route, visibleText, type Coordinate, type MapsDiagnostics, type MapsProvider, type Place, type ProviderConfig, type Route, type TravelMode } from "./contracts.vibe"
 
 module browser {
   /** @throws {never} */
@@ -222,8 +222,8 @@ export effect function cloudMaps(configure: (config: ProviderConfig, provider?: 
       providerId,
       connectionId: offer.connectionId,
       search: effect (query, options) => {
-        const text = query.trim()
-        if (text === "") return []
+        const text = visibleText(query)
+        if (text === undefined) return []
         if (text.length > 300) throw new MapsFailure({ code: "unsupported", message: "Search text is too long." })
         const near = options?.near === undefined ? undefined : try coordinate(options.near)
         const answer = try read((client, signal) => client.mapsPlacesSearch({ query: text, ...(near === undefined ? {} : { near }) }, { signal }))
