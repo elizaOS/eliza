@@ -1,0 +1,21 @@
+// spec/core/services.md, "Story: Acquire a declared service"
+import { assert, it } from "@effect/vitest"
+import { sanitizeTrajectoryJsonValue } from "../src/services/trajectory-json.vibe"
+
+it("sanitizeTrajectoryJsonValue keeps every entry of a map whose keys are not all strings (spec/core/services.md, \"Story: Acquire a declared service\")", () => {
+  assert.deepStrictEqual({
+    numberVsString: sanitizeTrajectoryJsonValue(new Map<unknown, unknown>([[1, "number-key"], ["1", "string-key"]])),
+    boolVsString: sanitizeTrajectoryJsonValue(new Map<unknown, unknown>([[true, "bool-key"], ["true", "string-key"]])),
+    objectKeys: sanitizeTrajectoryJsonValue(new Map<unknown, unknown>([[{ id: 1 }, "first"], [{ id: 2 }, "second"]])),
+    nested: sanitizeTrajectoryJsonValue({ counts: new Map<unknown, unknown>([[1, "x"]]) }),
+    stringKeys: sanitizeTrajectoryJsonValue(new Map<unknown, unknown>([["a", 1], ["b", 2]])),
+    undefinedValue: sanitizeTrajectoryJsonValue(new Map<unknown, unknown>([["a", undefined], ["b", 2]])),
+  }, {
+    numberVsString: [[1, "number-key"], ["1", "string-key"]],
+    boolVsString: [[true, "bool-key"], ["true", "string-key"]],
+    objectKeys: [[{ id: 1 }, "first"], [{ id: 2 }, "second"]],
+    nested: { counts: [[1, "x"]] },
+    stringKeys: { a: 1, b: 2 },
+    undefinedValue: { b: 2 },
+  })
+})
