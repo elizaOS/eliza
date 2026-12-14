@@ -1,0 +1,16 @@
+// spec/discord/commands.md, "A command argument is carried whole or refused"
+import { assert, it } from "@effect/vitest"
+import { encodeCommandArgValue } from "../src/commands.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(encodeCommandArgValue("pay", "user", "alice"), "cmdarg:pay:user:alice")
+    let refused = false
+    try {
+      encodeCommandArgValue("pay", "user", `${"x".repeat(90)}alice`)
+    } catch {
+      refused = true
+    }
+    assert.isTrue(refused)
+  })
+})

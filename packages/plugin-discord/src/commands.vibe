@@ -331,7 +331,11 @@ export function buildDiscordReplyPayload(rawText: string): {
 export const COMMAND_ARG_CUSTOM_ID_KEY = "cmdarg"
 
 export function encodeCommandArgValue(command: string, argName: string, value: string): string {
-  return truncateWellFormed(`${COMMAND_ARG_CUSTOM_ID_KEY}:${command}:${argName}:${value}`, 100)
+  const encoded = `${COMMAND_ARG_CUSTOM_ID_KEY}:${command}:${argName}:${value}`
+  if (truncateWellFormed(encoded, 100) !== encoded) {
+    throw new RangeError("Command argument does not fit the 100-character custom_id bound.")
+  }
+  return encoded
 }
 
 export interface OwnerBindVerifyService {
