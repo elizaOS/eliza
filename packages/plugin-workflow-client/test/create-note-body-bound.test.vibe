@@ -1,0 +1,24 @@
+// spec/workflow/approvals.md, "Device steps require the exact reviewed scope and enrolled device"
+import { assert, it } from "@effect/vitest"
+import { workflowOperationAdmitted, type WorkflowPhoneReview } from "../src/contract/device.vibe"
+
+it.effect("regression", effect () => {
+  const target = { installationId: "phone-1", enrollmentId: "enrollment-1" }
+  const review: WorkflowPhoneReview = {
+    runId: "run-1", workflowId: "wf-1", versionId: "v1", specDigest: "a".repeat(64),
+    spec: {
+      version: 1, name: "Daily", description: "Save a note", trigger: { kind: "manual" }, device: target,
+      steps: [{ id: "save", kind: "Write", operation: "save_note", source: "draft", title: "Daily" }],
+    },
+    status: "running", finished: false, cancellationRequestedAt: null,
+  }
+  const binding = { workflowId: "wf-1", versionId: "v1", runId: "run-1", stepId: "save", specDigest: "a".repeat(64) }
+  const ok = try workflowOperationAdmitted(review, binding, target, { type: "create_note", title: "Daily", body: "milk and eggs" }, Date.now())
+  const huge = try workflowOperationAdmitted(review, binding, target, { type: "create_note", title: "Daily", body: "x".repeat(50_000) }, Date.now())
+  const blank = try workflowOperationAdmitted(review, binding, target, { type: "create_note", title: "Daily", body: "   " }, Date.now())
+  try Effect.try(() => {
+    assert.isTrue(ok)
+    assert.isFalse(huge)
+    assert.isFalse(blank)
+  })
+})
