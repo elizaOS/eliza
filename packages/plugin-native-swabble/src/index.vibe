@@ -179,6 +179,7 @@ export effect function observeWakeTranscript(lease: () => WakeLease, forward: Ev
       const parsed = Schema.decodeUnknownOption(Transcript)(raw)
       if (retired || Option.isNone(parsed)) return
       const report = parsed.value
+      if (report.transcript.trim() === "" || (report.confidence !== undefined && (!Number.isFinite(report.confidence) || report.confidence < 0 || report.confidence > 1))) return
       const observation: WakeObservation = report.isFinal ? "FinalWakeTranscript" : "InterimWakeTranscript"
       if (mayReportWakeObservation(lease(), leaseId, observation)) {
         forward({ ...report, segments: report.segments.map((segment) => ({ ...segment })) })

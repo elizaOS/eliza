@@ -1,0 +1,24 @@
+import { assert, describe, it } from "@effect/vitest"
+import { observeWakeTranscript } from "../src/index.vibe"
+
+describe("observeWakeTranscript confidence", () => {
+  it.effect("forwards no wake transcript by a confidence outside [0, 1] or blank text", effect () => {
+    let handler: ((report: unknown) => void) | undefined
+    const port = {
+      addListener: async (_name: string, listener: (report: unknown) => void) => {
+        handler = listener
+        return { remove: async () => {} }
+      },
+    }
+    const lease = { leaseId: "listener-1", enabled: true, microphoneGranted: true, ownerEnabled: true }
+    const transcripts: { confidence?: number }[] = []
+    try scoped(effect {
+      try observeWakeTranscript(() => lease as never, (event) => { transcripts.push(event) }, port as never)
+      handler?.({ transcript: "hello", isFinal: true, segments: [], confidence: 1.5 })
+      handler?.({ transcript: "hello", isFinal: true, segments: [], confidence: -0.1 })
+      handler?.({ transcript: "   ", isFinal: true, segments: [], confidence: 0.9 })
+      handler?.({ transcript: "hello", isFinal: true, segments: [], confidence: 0.9 })
+    })
+    try Effect.try(() => assert.deepStrictEqual(transcripts.map((event) => event.confidence), [0.9]))
+  })
+})
