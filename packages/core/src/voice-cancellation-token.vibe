@@ -149,6 +149,9 @@ export class VoiceCancellationRegistry {
   }
 
   clear(): void {
+    for (const token of Array.from(this.byRoom.values())) {
+      if (!token.aborted) token.abort("external")
+    }
     this.byRoom.clear()
   }
 }

@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { VoiceCancellationRegistry } from "../src/voice-cancellation-token.vibe"
+
+it("Clearing the registry aborts the tokens it held", () => {
+  const registry = new VoiceCancellationRegistry()
+  const token = registry.arm("room", { runId: "run-1" })
+  registry.clear()
+  assert.strictEqual(token.aborted, true)
+  assert.strictEqual(token.reason, "external")
+  assert.strictEqual(registry.current("room"), null)
+})
