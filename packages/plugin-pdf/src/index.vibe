@@ -66,10 +66,10 @@ function readInfoText(info: Record<string, unknown>, key: string): string | unde
   const value = info[key]
   if (typeof value !== "string") return undefined
   const trimmed = value.trim()
-  return trimmed === "" ? undefined : trimmed
+  return trimmed.replace(/\p{Cf}/gu, "").trim() === "" ? undefined : trimmed
 }
 
-function normalizeMetadata(raw: unknown): PdfDocumentMetadata {
+export function normalizeMetadata(raw: unknown): PdfDocumentMetadata {
   if (typeof raw !== "object" || raw === null || !("info" in raw)) return {}
   const infoValue = (raw as { readonly info?: unknown }).info
   if (typeof infoValue !== "object" || infoValue === null) return {}

@@ -1,0 +1,9 @@
+import { assert, describe, it } from "@effect/vitest"
+import { normalizeMetadata } from "../src/index.vibe"
+
+describe("normalizeMetadata blank-rendering fields", () => {
+  it("reads blank-rendering PDF metadata as no metadata", () => {
+    assert.deepStrictEqual(normalizeMetadata({ info: { Title: "\u200b\ufeff", Author: "Ana" } }), { author: "Ana" })
+    assert.deepStrictEqual(normalizeMetadata({ info: { Title: "Report" } }), { title: "Report" })
+  })
+})
