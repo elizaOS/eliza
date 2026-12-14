@@ -111,8 +111,13 @@ function resolveNode(
     for (const [key, entry] of Object.entries(record)) {
       const resolved = resolveNode(aliases, entry, depth + 1, budget)
       if (resolved !== entry) changed = true
+      const keyMatch = REDACTED_ENTITY_ALIAS_REF.exec(key)
+      const resolvedKey = keyMatch?.[1]
+        ? validateUuid(aliases[keyMatch[1]]) ?? key
+        : key
+      if (resolvedKey !== key) changed = true
 
-      Object.defineProperty(next, key, {
+      Object.defineProperty(next, resolvedKey, {
         value: resolved,
         enumerable: true,
         writable: true,
