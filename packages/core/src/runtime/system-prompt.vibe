@@ -22,7 +22,7 @@ function characterName(
   character: { name?: unknown } | null | undefined,
 ): string {
   return typeof character?.name === "string" && character.name.trim()
-    ? character.name.trim()
+    ? character.name.replace(/\s+/g, " ").trim().replace(/^#+\s*/, "")
     : "the agent"
 }
 
@@ -36,7 +36,7 @@ export function normalizeSystemPromptRole(
   role: RoleGateRole | string | null | undefined,
 ): string | undefined {
   const normalized = typeof role === "string" ? role.trim().toUpperCase() : ""
-  return normalized || undefined
+  return /^[A-Z][A-Z0-9_-]*$/.test(normalized) ? normalized : undefined
 }
 
 function roleDescription(role: string): string {
