@@ -1,0 +1,20 @@
+// spec/nativeSharedTypes/index.md, "Story: Read the speech updates the platform actually delivered"
+import { assert, it } from "@effect/vitest"
+import { changedSpeechResults, visibleText } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it("a blank-rendering transcript is no speech segment", () => {
+  const results = [
+    { isFinal: true, 0: { transcript: "\u200b", confidence: 0.9 } },
+    { isFinal: true, 0: { transcript: "\u0301", confidence: 0.9 } },
+    { isFinal: true, 0: { transcript: "hello", confidence: 0.9 } },
+  ]
+  const changed = changedSpeechResults({ results, resultIndex: 0 } as never)
+  assert.strictEqual(changed.length, 1)
+  assert.strictEqual(changed[0]?.transcript, "hello")
+})
