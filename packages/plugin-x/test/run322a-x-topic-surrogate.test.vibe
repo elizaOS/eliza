@@ -1,0 +1,11 @@
+// run322a-x-topic-surrogate
+import { assert, it } from "@effect/vitest"
+import { sanitizeTopic } from "../src/security.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const topic = sanitizeTopic(`${"a".repeat(63)}\u{1F600}`)
+    assert.equal(topic.isWellFormed(), true)
+    assert.equal(topic.length, 63)
+  })
+})
