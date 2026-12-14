@@ -1,0 +1,10 @@
+import { assert, describe, it } from "@effect/vitest"
+import { collectorLine } from "../src/index.vibe"
+
+describe("collectorLine", () => {
+  it("publishes no collector line naming no app", () => {
+    assert.deepStrictEqual(collectorLine({ ts: 1000, event: "activate", bundleId: "  ", appName: "Editor" }), { tag: "MalformedLine" })
+    assert.deepStrictEqual(collectorLine({ ts: 1000, event: "deactivate", bundleId: "com.example.editor", appName: "" }), { tag: "MalformedLine" })
+    assert.strictEqual(collectorLine({ ts: 1000, event: "activate", bundleId: "com.example.editor", appName: "Editor" }).tag, "Activated")
+  })
+})
