@@ -1,0 +1,12 @@
+// spec/health/index.md, "Story: Review recorded sleep and device activity"
+import { assert, it } from "@effect/vitest"
+import { parseKinds } from "../src/routes.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(parseKinds("sleep, Activity"), ["SleepInterval", "ActivityInterval"])
+    assert.deepStrictEqual(parseKinds("Sleep-Interval"), ["SleepInterval"])
+    assert.deepStrictEqual(parseKinds("sleep,sleep"), ["SleepInterval"])
+    assert.strictEqual(parseKinds("sleep,unknown"), undefined)
+  })
+})
