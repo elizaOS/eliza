@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import { sanitizeUploadFileName } from "../src/account/media-validation.vibe"
 
-it.effect("upload file names with control or bidi format characters are refused (spec/telegram/conversation.md, \"Story: Read and write a Telegram conversation\")", () => effect {
+it.effect("upload file names with control, bidi format or private-use characters are refused (spec/telegram/conversation.md, \"Story: Read and write a Telegram conversation\")", () => effect {
   assert.strictEqual(sanitizeUploadFileName("report.pdf"), "report.pdf")
   assert.strictEqual(sanitizeUploadFileName("resume final.pdf"), "resume final.pdf")
   assert.isUndefined(sanitizeUploadFileName("invoice\u202efdp.exe"))
@@ -18,6 +18,10 @@ it.effect("upload file names with control or bidi format characters are refused 
   assert.isUndefined(sanitizeUploadFileName("a\u0085b.pdf"))
   assert.isUndefined(sanitizeUploadFileName("a\nb.pdf"))
   assert.isUndefined(sanitizeUploadFileName("a\0b.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("a\ue000b.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("a\uf8ffb.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("a\u{f0000}b.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("a\u{100000}b.pdf"))
   assert.isUndefined(sanitizeUploadFileName("dir/file.pdf"))
   assert.isUndefined(sanitizeUploadFileName(".."))
   assert.isUndefined(sanitizeUploadFileName(undefined))
