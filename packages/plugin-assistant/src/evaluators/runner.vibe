@@ -37,6 +37,48 @@ type Errors = EvaluatorRunResult["errors"]
 
 const reason = (cause: unknown) => cause instanceof Error ? cause.message : String(cause)
 const bytesOf = (text: string) => new TextEncoder().encode(text).length
+
+const RUNNER_SCOPE_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+const RUNNER_SCOPE_BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, lone surrogates, private-use or
+// unassigned code points, noncharacters) name nothing here: a value made only
+// of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; blank edges are stripped and a
+// visible value is otherwise returned unmutated. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible.
+export function runnerScopeText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(RUNNER_SCOPE_BLANK_EDGE, "")
+  return cleaned.replace(RUNNER_SCOPE_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. A combining mark at the start has no base
+// character, so a mark-prefixed id is refused too; marks after a base stay
+// accepted. Only a clean, visible id is returned, trimmed of whitespace.
+export function runnerScopeId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (runnerScopeText(trimmed) === undefined) return undefined
+  return trimmed.replace(RUNNER_SCOPE_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
+export function runnerScopeOf(agentId: string, roomId: string, entityId: string, evaluator: string): ProgressScope | undefined {
+  const agent = runnerScopeId(agentId)
+  const room = runnerScopeId(roomId)
+  const entity = runnerScopeId(entityId)
+  const name = runnerScopeId(evaluator)
+  return agent === undefined || room === undefined || entity === undefined || name === undefined
+    ? undefined : { agentId: agent, roomId: room, entityId: entity, evaluator: name, schemaVersion: 1 }
+}
+
 const priorityOf = (evaluator: { readonly priority?: number }) => typeof evaluator.priority === "number" && Number.isFinite(evaluator.priority) ? evaluator.priority : 100
 
 function incrementalFor(runtime: IAgentRuntime, evaluator: RegisteredEvaluator): boolean {
@@ -44,8 +86,8 @@ function incrementalFor(runtime: IAgentRuntime, evaluator: RegisteredEvaluator):
   return typeof incremental === "function" ? incremental(runtime) : incremental === true
 }
 
-function scopeOf(run: EvaluatorRun, evaluator: RegisteredEvaluator): ProgressScope {
-  return { agentId: run.runtime.agentId, roomId: run.message.roomId, entityId: run.message.entityId, evaluator: evaluator.name, schemaVersion: 1 }
+function scopeOf(run: EvaluatorRun, evaluator: RegisteredEvaluator): ProgressScope | undefined {
+  return runnerScopeOf(run.runtime.agentId, run.message.roomId, run.message.entityId, evaluator.name)
 }
 
 export function orderedEntries(evaluators: readonly RegisteredEvaluator[]): Array<{ readonly evaluator: RegisteredEvaluator; readonly position: number; readonly nameOrder: number }> {
@@ -59,7 +101,8 @@ const mergedSystem = "Answer every section below. Reply with one JSON object who
 effect function runBatch(run: EvaluatorRun, route: EvaluatorInput, evaluators: readonly RegisteredEvaluator[], errors: Errors) {
   const entries: Entry[] = []
   for (const { evaluator, nameOrder } of orderedEntries(evaluators)) {
-    const staged = route === "IncrementalEvidence" ? (stagedOutput(scopeOf(run, evaluator)) catch () => undefined) : undefined
+    const scope = scopeOf(run, evaluator)
+    const staged = route === "IncrementalEvidence" && scope !== undefined ? (stagedOutput(scope) catch () => undefined) : undefined
     entries.push({
       evaluator, staged: staged === undefined ? undefined : { output: staged.output, binding: staged.binding },
       candidate: { evaluatorRef: entries.length + 1, name: evaluator.name, priority: priorityOf(evaluator), nameOrder, processorCount: evaluator.processors?.length ?? 0, stagedPayload: staged?.payload ?? 0 },
@@ -158,6 +201,7 @@ effect function runBatch(run: EvaluatorRun, route: EvaluatorInput, evaluators: r
       const scope = scopeOf(run, entry.evaluator)
       const extraction = run.options.extraction
       const stagedNow = route !== "IncrementalEvidence" || extraction === undefined ? route !== "IncrementalEvidence"
+        : scope === undefined ? false
         : (try stageEvaluatorOutput(scope, extraction.messages.map(sourceOf),
           evidenceOf(extraction.evidenceId, run.message, extraction.messages.filter((message) => extraction.changedMessageIds.includes(message.id ?? "")), [], extraction.removedMessageIds),
           raw ?? "", laneAt(state, position).binding)).kind === "kept"
@@ -175,6 +219,7 @@ effect function runBatch(run: EvaluatorRun, route: EvaluatorInput, evaluators: r
         state = try send({ type: "settleProcessor", ok })
       }
       const committed = route !== "IncrementalEvidence" ? true
+        : scope === undefined ? false
         : (try commitEvaluatorProgress(scope, failures === 0, 0)).kind === "kept"
       state = try send({ type: "finishSection", durable: committed })
     }

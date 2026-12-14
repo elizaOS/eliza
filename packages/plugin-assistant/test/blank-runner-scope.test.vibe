@@ -1,0 +1,22 @@
+// spec/assistant/evaluatorRunner.md, "Story: Prepare the evaluator batch without blocking peer callbacks"; spec/assistant/evaluatorRunner.md, "Incremental post-turn input takes precedence over current message scope"; spec/assistant/evaluatorRunner.md, "Gates finish before provider composition and preparation finishes before inference"; spec/assistant/evaluatorRunner.md, "Story: Apply output in priority order under the original custody"; spec/assistant/evaluatorRunner.md, "A single merged call serves fresh sections and local output survives model failure"; spec/assistant/evaluatorRunner.md, "Ordered processors continue after failure with no progress acknowledgment"
+import { assert, it } from "@effect/vitest"
+import { runnerScopeId, runnerScopeOf, runnerScopeText } from "../src/evaluators/runner.vibe"
+
+it("blank-rendering runner scope text reads as unset", () => {
+  assert.strictEqual(runnerScopeText("\u200b"), undefined)
+  assert.strictEqual(runnerScopeText("\u0301"), undefined)
+  assert.strictEqual(runnerScopeText("\uFFFF"), undefined)
+  assert.strictEqual(runnerScopeText("\uD800"), undefined)
+  assert.strictEqual(runnerScopeText("\uE000"), undefined)
+  assert.strictEqual(runnerScopeText("\u0378"), undefined)
+  assert.strictEqual(runnerScopeText("e\u0301"), "e\u0301")
+})
+
+it("no evaluator output is staged under a blank-rendering runner scope", () => {
+  assert.strictEqual(runnerScopeOf("\uFFFF", "room-1", "owner-1", "alpha"), undefined)
+  assert.strictEqual(runnerScopeOf("agent-1", "room\u200b-1", "owner-1", "alpha"), undefined)
+  assert.strictEqual(runnerScopeOf("agent-1", "room-1", "\u0301owner-1", "alpha"), undefined)
+  assert.deepStrictEqual(runnerScopeOf(" agent-1 ", "room-1", "owner-1", "alpha"),
+    { agentId: "agent-1", roomId: "room-1", entityId: "owner-1", evaluator: "alpha", schemaVersion: 1 })
+  assert.strictEqual(runnerScopeId("agent\uFFFE-1"), undefined)
+})
