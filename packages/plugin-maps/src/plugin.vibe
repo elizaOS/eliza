@@ -177,7 +177,11 @@ function coordinatesOf(params: Params): Coordinate | undefined {
 export function addressArea(address: string | undefined): string | undefined {
   const parts = (address ?? "").split(",").map((part) => part.trim()).filter(Boolean)
   const street = parts.length > 1 && (parts.length >= 3 || /\d/.test(parts[0] ?? ""))
-  const area = (street ? parts.slice(1) : parts).map((part) => part.split(/\s+/).filter((word) => !/\d/.test(word)).join(" ")).filter(Boolean).slice(-3)
+  const unit = /^(?:(?:apt|apartment|suite|ste|unit|flat|room|rm|floor|fl)\.?(?:\s+\S+)?|#\S+)$/iu
+  const rest = street ? parts.slice(1) : parts
+  const afterUnit = unit.test(parts[0] ?? "") && /^\d/u.test(rest[0] ?? "") && (rest[0] ?? "").split(/\s+/u).length >= 3 ? rest.slice(1) : rest
+  const local = afterUnit.length > 1 && unit.test(afterUnit[0] ?? "") ? afterUnit.slice(1) : afterUnit
+  const area = local.map((part) => part.split(/\s+/).filter((word) => !/\d/.test(word)).join(" ")).filter(Boolean).slice(-3)
   return area.length === 0 ? undefined : area.join(", ")
 }
 
