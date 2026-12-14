@@ -24,7 +24,7 @@ export interface Indexed {
 export type NoteSelector = "title" | "query"
 
 function normalizedLookup(value: string): string {
-  return value.normalize("NFC").trim().toLowerCase().normalize("NFC").replace(/\s+/gu, " ")
+  return value.normalize("NFC").trim().toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").normalize("NFC").replace(/\s+/gu, " ")
 }
 
 export function sameTitle(title: string, value: string): boolean {
@@ -71,9 +71,9 @@ function textDataKey(note: StickyNote): string {
 }
 
 export function plainNoteContentKey(title: string, body: string, color: string): string {
-  return ["", title, body, color, ""].join("\u0000")
+  return ["", title, body, color, ""].join("\^@")
 }
 
 export function noteContentKey(note: StickyNote): string {
-  return [(note.format === undefined || note.format.kind === "text") ? "" : note.id, note.title, note.body, note.color, textDataKey(note)].join("\u0000")
+  return [(note.format === undefined || note.format.kind === "text") ? "" : note.id, note.title, note.body, note.color, textDataKey(note)].join("\^@")
 }
