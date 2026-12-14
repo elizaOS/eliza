@@ -253,7 +253,8 @@ export function visibleId(value: string | undefined): string | undefined {
 
 /** @throws {never} */
 export function noticeOwnerOf(account: Account, agentId: string): NoticeOwnerIdentity | null {
-  return visibleId(account.userId) === undefined || visibleId(account.organizationId) === undefined || visibleId(agentId) === undefined ? null : { origin: LOCAL_AGENT_ORIGIN, ownerId: `${account.organizationId}:${account.userId}`, agentId };
+  const userId = visibleId(account.userId); const organizationId = visibleId(account.organizationId); const cleanAgentId = visibleId(agentId);
+  return userId === undefined || organizationId === undefined || cleanAgentId === undefined ? null : { origin: LOCAL_AGENT_ORIGIN, ownerId: `${organizationId}:${userId}`, agentId: cleanAgentId };
 }
 
 /** @throws {never} */
@@ -289,7 +290,7 @@ export function approvalNoticeTexts(route: WorkflowNoticeRoute, proposalId: stri
 
 /** @throws {never} */
 export function validProposalId(proposalId: string): boolean {
-  return proposalId.length <= 256 && visibleId(proposalId) !== undefined;
+  return proposalId.length <= 256 && visibleId(proposalId) === proposalId;
 }
 
 /** @throws {never} */
@@ -300,7 +301,7 @@ export function tapSignature(tap: Partial<PendingNoticeTap>, identifiers: readon
 
 /** @throws {never} */
 export function identifiersPresent(tap: Partial<PendingNoticeTap>, identifiers: readonly string[]): boolean {
-  return identifiers.every((key) => typeof tap[key] === "string" && visibleId(tap[key] as string) !== undefined);
+  return identifiers.every((key) => typeof tap[key] === "string" && visibleId(tap[key] as string) === tap[key]);
 }
 
 /** @throws {never} */

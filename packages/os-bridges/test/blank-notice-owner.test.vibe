@@ -16,6 +16,9 @@ it("no notice owner, proposal or tap identifier is blank-rendering", () => {
   assert.strictEqual(validProposalId("p1"), true)
   assert.strictEqual(validProposalId("\u200b"), false)
   assert.strictEqual(validProposalId("p\u200b1"), false)
+  assert.deepStrictEqual(noticeOwnerOf({ userId: " u1 ", organizationId: " o1 " } as never, " a1 "), { origin: "agent:local", ownerId: "o1:u1", agentId: "a1" })
+  assert.strictEqual(validProposalId(" p1 "), false)
+  assert.strictEqual(identifiersPresent({ operationId: " op1 " } as never, ["operationId"]), false)
   assert.strictEqual(identifiersPresent({ operationId: "op1" } as never, ["operationId"]), true)
   assert.strictEqual(identifiersPresent({ operationId: "\u2800" } as never, ["operationId"]), false)
   assert.deepStrictEqual(noticeRouteOf({ scope: "\u200b", origin: "agent:local", ownerId: "o1:u1", agentId: "a1" }),
