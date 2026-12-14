@@ -354,6 +354,41 @@ it.effect("REMINDERS_MANAGE refuses an unknown list on create and toggles only t
   }))
 })
 
+it.effect("REMINDERS_MANAGE refuses an ambiguous title instead of changing the first match (spec/reminders/lists.md, \"REMINDERS_MANAGE lists, finds, makes, changes and deletes my reminders and lists for me\")", () => effect {
+  const dir = scratch()
+  const scheduled = scheduler()
+  const phone = phoneOver(dir, scheduled.port)
+  const action = remindersAction(phone.book)
+  const said = try tryPromise(async () => {
+    const run = async (parameters: Record<string, string>) => (await action.handler(runtime, message(), undefined, { parameters })) ?? { success: false }
+    await run({ op: "create", title: "Call mom" })
+    await run({ op: "create", title: "Call mom about rent" })
+    const ambiguous = await run({ op: "delete", title: "Call" })
+    const afterAmbiguous = await run({ op: "list_reminders" })
+    const exact = await run({ op: "delete", title: "Call mom" })
+    const uniqueSubstring = await run({ op: "delete", title: "rent" })
+    const after = await run({ op: "list_reminders" })
+    return {
+      ambiguous: { success: ambiguous.success, text: ambiguous.text, receipts: ambiguous.effectReceipts },
+      afterAmbiguousCount: ((afterAmbiguous.data as { readonly items: readonly ReminderItem[] }).items).length,
+      exact: exact.success,
+      uniqueSubstring: uniqueSubstring.success,
+      afterCount: ((after.data as { readonly items: readonly ReminderItem[] }).items).length,
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(said, {
+    ambiguous: {
+      success: false,
+      text: 'That title matches 2 reminders ("Call mom", "Call mom about rent"); use the reminder id or a fuller title.',
+      receipts: undefined,
+    },
+    afterAmbiguousCount: 2,
+    exact: true,
+    uniqueSubstring: true,
+    afterCount: 0,
+  }))
+})
+
 it.effect("Keep the reminders I saved before this version (spec/reminders/lists.md, \"The earlier document is adopted once, exactly, and never over the current lists\")", () => effect {
   const earlier: RemindersSnapshot = {
     version: 7, updatedAtMs: start, deletedAgentTaskIds: [],
