@@ -1,0 +1,11 @@
+// spec/os/android/noticeRoutes.md, "Story: Keep my notices to the account I am signed in to"
+import { assert, it } from "@effect/vitest"
+import { noticeOwnerOf } from "../src/bridges/definitions/notices.ts"
+
+it("two notice owners stay apart however their ids are split (spec/os/android/noticeRoutes.md)", () => {
+  const first = noticeOwnerOf({ organizationId: "a:b", userId: "c" } as never, "agent")
+  const second = noticeOwnerOf({ organizationId: "a", userId: "b:c" } as never, "agent")
+  assert.notStrictEqual(first?.ownerId, second?.ownerId)
+  assert.strictEqual(noticeOwnerOf({ organizationId: "org", userId: "user" } as never, "agent")?.ownerId, '["org","user"]')
+  assert.isNull(noticeOwnerOf({ organizationId: "org", userId: "" } as never, "agent"))
+})

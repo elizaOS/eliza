@@ -226,7 +226,7 @@ export interface NoticesClient {
 
 /** @throws {never} */
 export function noticeOwnerOf(account: Account, agentId: string): NoticeOwnerIdentity | null {
-  return account.userId === "" ? null : { origin: LOCAL_AGENT_ORIGIN, ownerId: `${account.organizationId}:${account.userId}`, agentId };
+  return account.userId === "" ? null : { origin: LOCAL_AGENT_ORIGIN, ownerId: JSON.stringify([account.organizationId, account.userId]), agentId };
 }
 
 /** @throws {never} */
