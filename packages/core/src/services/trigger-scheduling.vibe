@@ -9,6 +9,16 @@ export const DISABLED_TRIGGER_INTERVAL_MS = 365 * 24 * 60 * 60 * 1000
 
 const CRON_FIELDS = 5
 
+const CRON_MACROS: Readonly<Record<string, string>> = {
+  "@yearly": "0 0 1 1 *",
+  "@annually": "0 0 1 1 *",
+  "@monthly": "0 0 1 * *",
+  "@weekly": "0 0 * * 0",
+  "@daily": "0 0 * * *",
+  "@midnight": "0 0 * * *",
+  "@hourly": "0 * * * *",
+}
+
 const CRON_SCAN_WINDOW_MS = 8 * 366 * 24 * 60 * 60 * 1000
 const CRON_DAY_MS = 24 * 60 * 60 * 1000
 const CRON_MINUTE_MS = 60_000
@@ -161,7 +171,7 @@ export function normalizeTriggerIntervalMs(intervalMs: number): number {
 export function parseCronExpression(expression: string): CronSchedule | null {
   const trimmed = expression.trim()
   if (!trimmed) return null
-  const parts = trimmed.split(/\s+/)
+  const parts = (CRON_MACROS[trimmed.toLowerCase()] ?? trimmed).split(/\s+/)
   if (parts.length !== CRON_FIELDS) return null
 
   const minute = parseCronPart(parts[0], CRON_RANGES[0])
