@@ -1,0 +1,10 @@
+// run326a-inbox-grant-capability-spelling
+import { assert, it } from "@effect/vitest"
+import { gmailGrantTier } from "../src/mailbox/grants.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const account = { connected: true, connectionId: "c1", grantedCapabilities: [" Google.Gmail.Triage "] } as never
+    assert.notStrictEqual(gmailGrantTier(account), "none")
+  })
+})
