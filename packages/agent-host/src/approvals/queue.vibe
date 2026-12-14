@@ -110,8 +110,8 @@ interface Stored {
 
 module edge {
   /** @throws {never} */
-  export function revisionOf(row: { id: string; subjectUserId: string; state: string; action: string; payload: unknown; reason: string; expiresAt: string; updatedAt: string }): string {
-    return JSON.stringify([row.id, row.subjectUserId, row.state, row.action, row.payload, row.reason, row.expiresAt, row.updatedAt])
+  export function revisionOf(row: { id: string; subjectUserId: string; requestedBy: string; state: string; action: string; payload: unknown; reason: string; expiresAt: string; createdAt: string; updatedAt: string }): string {
+    return JSON.stringify([row.id, row.subjectUserId, row.requestedBy, row.state, row.action, row.payload, row.reason, row.expiresAt, row.createdAt, row.updatedAt])
   }
 
   /** @throws {never} */

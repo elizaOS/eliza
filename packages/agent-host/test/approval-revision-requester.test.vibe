@@ -1,0 +1,38 @@
+// spec/agent/approvals.md, "Story: Resolve what I reviewed, only on the screen"
+import { assert, it } from "@effect/vitest"
+import { approvalQueue, type ApprovalsHost } from "../src/approvals/queue.vibe"
+
+it.effect("an approval revision stops matching when the stored requester changes (spec/agent/approvals.md, \"Story: Resolve what I reviewed, only on the screen\")", effect () => {
+  let stored: unknown
+  const executed: string[] = []
+  const host: ApprovalsHost = {
+    getCache: async <T,>() => stored as T | undefined,
+    setCache: async (_key, value) => {
+      stored = value
+      return true
+    },
+    executor: () => ({
+      execute: async (request) => {
+        executed.push(request.requestedBy)
+        return { result: "ChangeSucceeded", text: "Calendar change made." }
+      },
+    }),
+    logger: { error: () => undefined },
+    now: Effect.succeed(Date.parse("2026-12-14T00:00:00.000Z")),
+  }
+  const queue = approvalQueue(host)
+  const made = try queue.request({
+    id: "lunch",
+    subjectUserId: "owner-1",
+    requestedBy: "calendar-fixture",
+    action: "schedule_event",
+    payload: { title: "Lunch" },
+    reason: "The assistant proposed it",
+    expiresAt: "2099-01-01T00:00:00.000Z",
+  })
+  const kept = stored as { details: Array<{ requestedBy: string }> }
+  const detail = kept.details[0]
+  if (detail) detail.requestedBy = "mallory"
+  const result = try queue.resolve(made.id, "approve", made.revision)
+  assert.deepStrictEqual([result.kind, executed], ["refused", []])
+})
