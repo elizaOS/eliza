@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { summarizeShellCommand } from "../src/lib/format.vibe"
+
+describe("summarizeShellCommand clipping", () => {
+  it("keeps a clipped shell summary well-formed at an emoji", () => {
+    const summary = summarizeShellCommand(`${"x".repeat(76)}\u{1F600}${"y".repeat(10)}`)
+    assert.isDefined(summary)
+    assert.isFalse(/[\uD800-\uDBFF]\.\.\.`$/u.test(summary ?? ""))
+    assert.isTrue((summary ?? "").endsWith("...`"))
+  })
+})
