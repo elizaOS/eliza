@@ -1,9 +1,9 @@
 // spec/core/messaging.md, "Story: Dispatch through a selected connector account"
 import { isObjectRecord } from "../utils/type-guards.vibe"
 
-const DASHBOARD_CONFIG_MARKER_RE = /\[CONFIG:([@\w][\w@./:-]*)\]/g
+const DASHBOARD_CONFIG_MARKER_RE = /\[CONFIG:([^\]\s]+)\]/g
 
-const DASHBOARD_CONNECTOR_MARKER_RE = /\[CONNECTOR:([@\w][\w@./:-]*)\]/g
+const DASHBOARD_CONNECTOR_MARKER_RE = /\[CONNECTOR:([^\]\s]+)\]/g
 
 const DASHBOARD_BACKGROUND_MARKER_RE = /\[BACKGROUND\]/g
 

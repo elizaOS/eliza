@@ -1,0 +1,11 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { stripDashboardOnlyMarkers } from "../src/messaging/interaction-dashboard-markers.vibe"
+
+it("a plus-bearing dashboard marker is stripped (spec/core/messaging.md)", () => {
+  assert.strictEqual(
+    stripDashboardOnlyMarkers("hi [CONFIG:foo+bar] and [CONNECTOR:user+tag@example.com] bye"),
+    "hi  and  bye",
+  )
+  assert.strictEqual(stripDashboardOnlyMarkers("keep [CONFIG: not a marker]"), "keep [CONFIG: not a marker]")
+})
