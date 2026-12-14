@@ -1165,8 +1165,8 @@ module node {
     }
 
     async updatePairingRequests(requests: Core.PairingRequest[]): Promise<void> {
-      const stmt = this.openDb().prepare("UPDATE eliza_pairing_requests SET data = ? WHERE id = ?")
-      for (const req of requests) stmt.run(JSON.stringify({ ...req, createdAt: req.createdAt.toISOString(), lastSeenAt: req.lastSeenAt.toISOString() }), req.id)
+      const stmt = this.openDb().prepare("UPDATE eliza_pairing_requests SET channel = ?, agent_id = ?, sender_id = ?, created_at = ?, data = ? WHERE id = ?")
+      for (const req of requests) stmt.run(req.channel, req.agentId, req.senderId, req.createdAt.getTime(), JSON.stringify({ ...req, createdAt: req.createdAt.toISOString(), lastSeenAt: req.lastSeenAt.toISOString() }), req.id)
     }
 
     async deletePairingRequests(ids: Core.UUID[]): Promise<void> {
@@ -1184,8 +1184,8 @@ module node {
     }
 
     async updatePairingAllowlistEntries(entries: Core.PairingAllowlistEntry[]): Promise<void> {
-      const stmt = this.openDb().prepare("UPDATE eliza_pairing_allowlist SET data = ? WHERE id = ?")
-      for (const entry of entries) stmt.run(JSON.stringify({ ...entry, createdAt: entry.createdAt.toISOString() }), entry.id)
+      const stmt = this.openDb().prepare("UPDATE eliza_pairing_allowlist SET channel = ?, agent_id = ?, sender_id = ?, created_at = ?, data = ? WHERE id = ?")
+      for (const entry of entries) stmt.run(entry.channel, entry.agentId, entry.senderId, entry.createdAt.getTime(), JSON.stringify({ ...entry, createdAt: entry.createdAt.toISOString() }), entry.id)
     }
 
     async deletePairingAllowlistEntries(ids: Core.UUID[]): Promise<void> {
