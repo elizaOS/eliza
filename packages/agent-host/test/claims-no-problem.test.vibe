@@ -1,0 +1,9 @@
+// spec/agent/conversation/planning.md, "A reply that says it opened, started or created something while nothing ran in this turn is asked to do it, and a sentence that it was not done is the last resort"
+import { assert, it } from "@effect/vitest"
+import { claimsWork, sendClaimOf } from "../src/conversation/claims.vibe"
+
+it("a work claim is heard past a no-problem opener (spec/agent/conversation/planning.md)", () => {
+  assert.isTrue(claimsWork("No problem, I opened the app."))
+  assert.isFalse(claimsWork("I did not open the app."))
+  assert.strictEqual(sendClaimOf("No worries, I sent it."), "ClaimsSent")
+})
