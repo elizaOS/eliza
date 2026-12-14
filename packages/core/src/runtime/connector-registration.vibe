@@ -26,17 +26,23 @@ export function normalizeConnectorAccountId(
 
 export function connectorRouteKey(source: string, accountId?: string): string {
   return accountId
-    ? `${source.length}${CONNECTOR_ACCOUNT_KEY_SEPARATOR}${source}${CONNECTOR_ACCOUNT_KEY_SEPARATOR}${accountId}`
-    : source
+    ? `1${CONNECTOR_ACCOUNT_KEY_SEPARATOR}${source.length}${CONNECTOR_ACCOUNT_KEY_SEPARATOR}${source}${CONNECTOR_ACCOUNT_KEY_SEPARATOR}${accountId}`
+    : `0${CONNECTOR_ACCOUNT_KEY_SEPARATOR}${source.length}${CONNECTOR_ACCOUNT_KEY_SEPARATOR}${source}`
 }
 
 export function connectorKeySource(key: string): string {
+  const tagged = key.startsWith(`0${CONNECTOR_ACCOUNT_KEY_SEPARATOR}`) || key.startsWith(`1${CONNECTOR_ACCOUNT_KEY_SEPARATOR}`)
+    ? key.slice(2)
+    : undefined
+  if (tagged !== undefined) {
+    const separator = tagged.indexOf(CONNECTOR_ACCOUNT_KEY_SEPARATOR)
+    const length = separator === -1 ? Number.NaN : Number(tagged.slice(0, separator))
+    if (Number.isSafeInteger(length) && length >= 0) {
+      return tagged.slice(separator + 1, separator + 1 + length)
+    }
+  }
   const separator = key.indexOf(CONNECTOR_ACCOUNT_KEY_SEPARATOR)
-  if (separator === -1) return key
-  const length = Number(key.slice(0, separator))
-  return Number.isSafeInteger(length) && length >= 0
-    ? key.slice(separator + 1, separator + 1 + length)
-    : key.slice(0, separator)
+  return separator === -1 ? key : key.slice(0, separator)
 }
 
 function cloneContentShaping(
