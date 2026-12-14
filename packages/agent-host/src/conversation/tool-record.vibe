@@ -216,7 +216,7 @@ function historyExchange(exchange: RecordedExchange): RecordedExchange {
     toolResults: exchange.toolResults.map((result) => {
       if (phoneReads.has(result.toolCallId)) {
         const envelope = asRecord(parseJsonSafe(result.content))
-        if (envelope === null) return { ...result, content: '{"available":false,"reason":"previous_turn"}' }
+        if (envelope === null || envelope.truncated === true) return { ...result, content: '{"available":false,"reason":"previous_turn"}' }
         const data = asRecord(envelope.data)
         const status = asRecord(data?.result)?.status
         if (data?.state === "done" && (status === "found" || status === "read")) {
