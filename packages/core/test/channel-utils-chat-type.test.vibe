@@ -1,0 +1,17 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { normalizeChatType } from "../src/utils/channel-utils.vibe"
+
+it("a multi-party DM is a group chat, not a direct one (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.strictEqual(normalizeChatType("mpim"), "group")
+  assert.strictEqual(normalizeChatType("GroupDM"), "group")
+  assert.strictEqual(normalizeChatType("group-dm"), "group")
+  assert.strictEqual(normalizeChatType("group_dm"), "group")
+  assert.strictEqual(normalizeChatType("dm"), "direct")
+  assert.strictEqual(normalizeChatType("private"), "direct")
+  assert.strictEqual(normalizeChatType("group"), "group")
+  assert.strictEqual(normalizeChatType("supergroup"), "group")
+  assert.strictEqual(normalizeChatType("channel"), "channel")
+  assert.strictEqual(normalizeChatType(undefined), "direct")
+  assert.strictEqual(normalizeChatType(""), "direct")
+})
