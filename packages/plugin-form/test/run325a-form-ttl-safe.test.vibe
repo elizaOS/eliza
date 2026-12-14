@@ -1,0 +1,12 @@
+// run325a-form-ttl-safe
+import { assert, it } from "@effect/vitest"
+import { resolveFormDefinition } from "../src/definition.vibe"
+
+it.effect("regression", effect () => {
+  const refused = resolveFormDefinition({ formId: "f", ttlMs: 2 ** 53, controls: [{ name: "a" }] } as never) catch () => "refused"
+  const defined = try resolveFormDefinition({ formId: "f", ttlMs: 1000, controls: [{ name: "a" }] } as never)
+  try Effect.try(() => {
+    assert.equal(refused, "refused")
+    assert.equal(defined.ttlMs, 1000)
+  })
+})

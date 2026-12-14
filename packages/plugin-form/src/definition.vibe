@@ -152,7 +152,7 @@ export effect function resolveFormDefinition(input: FormDefinitionInput): Resolv
   const formId = input.formId.trim()
   if (formId === "") throw new InvalidFormDefinition({ reason: "Form identifier must not be empty." })
   const ttlMs = input.ttlMs ?? 3_600_000
-  if (!Number.isInteger(ttlMs) || ttlMs <= 0) {
+  if (!Number.isSafeInteger(ttlMs) || ttlMs <= 0) {
     throw new InvalidFormDefinition({ reason: "Form ttlMs must be a positive integer." })
   }
   const fields: NormalizedFormField[] = []
