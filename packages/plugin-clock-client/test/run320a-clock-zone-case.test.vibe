@@ -1,0 +1,10 @@
+// run320a-clock-zone-case
+import { assert, it } from "@effect/vitest"
+import { cityForZone } from "../src/cities.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.equal(cityForZone("america/new_york")?.timeZone, "America/New_York")
+    assert.equal(cityForZone("AMERICA/NEW_YORK")?.timeZone, "America/New_York")
+  })
+})
