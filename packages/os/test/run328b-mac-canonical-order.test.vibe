@@ -9,4 +9,7 @@ it("canonical mac directives are ordered by their selectors", () => {
   const backward = canonicalDirectives([two, one], new Map()).map((directive) => directive.selectors[0])
   assert.deepStrictEqual(forward, ["aaa", "bbb"])
   assert.deepStrictEqual(backward, forward)
+  const upper = { selectors: ["Zzz"], assignments: [{ scope: "com.example", seinfo: "default" }] }
+  const lower = { selectors: ["aaa"], assignments: [{ scope: "com.example", seinfo: "default" }] }
+  assert.deepStrictEqual(canonicalDirectives([lower, upper], new Map()).map((directive) => directive.selectors[0]), ["Zzz", "aaa"])
 })

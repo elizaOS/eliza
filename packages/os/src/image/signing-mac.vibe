@@ -77,8 +77,8 @@ module node {
       const grants = [...assignments].sort((a, b) => a.scope < b.scope ? -1 : a.scope > b.scope ? 1 : 0)
       return { selectors: keys, assignments: grants }
     }).sort((a, b) => Number(a.assignments[0]?.scope === "") - Number(b.assignments[0]?.scope === "")
-      || a.selectors.join(",").localeCompare(b.selectors.join(","))
-      || a.assignments.map((grant) => grant.scope).join(",").localeCompare(b.assignments.map((grant) => grant.scope).join(",")))
+      || (a.selectors.join(",") < b.selectors.join(",") ? -1 : a.selectors.join(",") > b.selectors.join(",") ? 1 : 0)
+      || (a.assignments.map((grant) => grant.scope).join(",") < b.assignments.map((grant) => grant.scope).join(",") ? -1 : a.assignments.map((grant) => grant.scope).join(",") > b.assignments.map((grant) => grant.scope).join(",") ? 1 : 0))
   }
 }
 export { macDirectives, canonicalDirectives } from node
