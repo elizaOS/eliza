@@ -5,7 +5,7 @@ import { Store, type StoreFailure, toInt, type Tx } from "../store/connection.vi
 
 
 const BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
 
 // Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
 // control or format controls) name nothing here: trim() alone let a value
@@ -64,18 +64,24 @@ export interface CreditRequest {
 
 export type CreditFailure = FundsFailure | OrganizationUnknown | InvalidCreditRequest | IdempotencyConflict
 
+export function creditRequestKey(value: string): string | undefined {
+  const visible = visibleText(value)
+  return visible === undefined ? undefined : visible.replace(BLANK_RENDERING, "")
+}
+
 export effect function addCreditsIn(tx: Tx, input: CreditRequest, now: number): CreditsAdded!CreditFailure {
-  if (visibleText(input.requestKey) === undefined || !Number.isSafeInteger(input.amount) || input.amount < 1) throw new InvalidCreditRequest()
+  const requestKey = creditRequestKey(input.requestKey)
+  if (requestKey === undefined || !Number.isSafeInteger(input.amount) || input.amount < 1) throw new InvalidCreditRequest()
   const organization = try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [input.organizationId])
   if (organization.length === 0) throw new OrganizationUnknown({ organizationId: input.organizationId })
-  const done = try tx.query("SELECT amount FROM credit_entries WHERE organization_id = $1 AND kind = 'add' AND request_key = $2", [input.organizationId, input.requestKey])
+  const done = try tx.query("SELECT amount FROM credit_entries WHERE organization_id = $1 AND kind = 'add' AND request_key = $2", [input.organizationId, requestKey])
   const decision = addDecision(done.length ? { tag: "EntryOf", amount: toInt(done[0].amount) } : { tag: "NoEntry" }, input.amount)
   if (decision.tag === "RefuseAdd") {
-    if (decision.code === "IdempotencyConflict") throw new IdempotencyConflict({ requestKey: input.requestKey })
+    if (decision.code === "IdempotencyConflict") throw new IdempotencyConflict({ requestKey })
     throw new InvalidCreditRequest()
   }
   if (decision.tag === "AnswerFirstEntry") return { organizationId: input.organizationId, balance: (try readFunds(tx, input.organizationId)).creditBalance, replayed: true }
-  const funds = try stepFunds(tx, input.organizationId, { type: "addCredits", amount: input.amount }, now, input.requestKey)
+  const funds = try stepFunds(tx, input.organizationId, { type: "addCredits", amount: input.amount }, now, requestKey)
   return { organizationId: input.organizationId, balance: funds.creditBalance, replayed: false }
 }
 

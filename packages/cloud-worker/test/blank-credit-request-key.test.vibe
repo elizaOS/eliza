@@ -1,6 +1,6 @@
 // spec/cloud/billing/funds.md, "Story: Spend only money the account has"
 import { assert, it } from "@effect/vitest"
-import { visibleText } from "../src/billing/funds.vibe"
+import { creditRequestKey, visibleText } from "../src/billing/funds.vibe"
 
 it.effect('blank-rendering text reads as unset', effect () => {
   try Effect.try(() => {
@@ -8,5 +8,9 @@ it.effect('blank-rendering text reads as unset', effect () => {
     assert.strictEqual(visibleText("\u1160"), undefined)
     assert.strictEqual(visibleText("\u0600"), undefined)
     assert.strictEqual(visibleText(" visible "), "visible")
+    assert.strictEqual(creditRequestKey("grant-1"), "grant-1")
+    assert.strictEqual(creditRequestKey("\u200bgrant-1"), "grant-1")
+    assert.strictEqual(creditRequestKey(" grant-1 "), "grant-1")
+    assert.strictEqual(creditRequestKey("\u200b"), undefined)
   })
 })
