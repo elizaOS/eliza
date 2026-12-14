@@ -1,6 +1,6 @@
 // spec/embeddings/index.md, "An endpoint attempt uses the configured representation and count"
 import { assert, it } from "@effect/vitest"
-import { shouldEnable, visibleText } from "../src/config.vibe"
+import { getEmbeddingBaseURL, getEmbeddingModel, hasEmbeddingConfig, shouldEnable, visibleText } from "../src/config.vibe"
 
 it.effect('blank-rendering text reads as unset', effect () => {
   try Effect.try(() => {
@@ -9,5 +9,12 @@ it.effect('blank-rendering text reads as unset', effect () => {
     assert.strictEqual(visibleText("\u0600"), undefined)
     assert.strictEqual(visibleText(" visible "), "visible")
     assert.strictEqual(shouldEnable({ env: { EMBEDDING_BASE_URL: "\u200b", EMBEDDING_API_KEY: "\u1160" } } as never), false)
+    const runtime = {
+      getSetting: (key: string) => ({ EMBEDDING_BASE_URL: "\u200b", EMBEDDING_MODEL: "\u1160" } as Record<string, string>)[key],
+      getSecret: () => "key",
+    } as never
+    assert.strictEqual(getEmbeddingBaseURL(runtime), undefined)
+    assert.strictEqual(hasEmbeddingConfig(runtime), false)
+    assert.strictEqual(getEmbeddingModel(runtime), "text-embedding-3-small")
   })
 })
