@@ -82,6 +82,21 @@ export { telephonyPlugin }
 
 const PLUGIN = "ElizaTelephony"
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+
 export type PhoneRequestProblem = "not-dialable" | "invalid-voicemail" | "invalid-cursor"
 
 export error PhoneRequestRefused { problem: PhoneRequestProblem }
@@ -339,7 +354,7 @@ function sourcesOf(state: VoicemailCarrierState): SourceConfiguration[] {
 effect function parseVoicemails(raw: unknown) {
   const list = try parsed("listVoicemail", Listing, raw)
   const ordered = list.voicemails.every((row, index) => index === 0 || (list.voicemails[index - 1]?.date ?? 0) >= row.date)
-  const blank = list.voicemails.some((row) => row.carrierTranscript !== null && row.carrierTranscript.trim() === "")
+  const blank = list.voicemails.some((row) => row.carrierTranscript !== null && visibleText(row.carrierTranscript) === undefined)
   if (!ordered || blank || (list.state === "unsupported" && list.voicemails.length > 0)) try malformed("listVoicemail", "The voicemail rows are out of order or unreadable")
   return { state: list.state, voicemails: list.voicemails.map((row): VoicemailEntry => ({ ...row, id: row.id as VoicemailId })) }
 }

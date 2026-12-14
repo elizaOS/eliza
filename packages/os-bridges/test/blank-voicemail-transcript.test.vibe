@@ -1,0 +1,10 @@
+// spec/os/android/voicemail.md, "Story: Hear a voicemail"
+import { assert, it } from "@effect/vitest"
+import { visibleText } from "../src/bridges/phone.vibe"
+
+it("a voicemail transcript that renders as nothing reads as no transcript", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\uFFFC"), undefined)
+  assert.strictEqual(visibleText("\u{16FE4}"), undefined)
+  assert.strictEqual(visibleText("Call me back"), "Call me back")
+})
