@@ -1,4 +1,4 @@
-// spec/nativeSystem/index.md, "Story: Read the device locale the owner set"
+// spec/nativeSystem/index.md, "Story: Follow the device's authority for system controls"
 import { assert, it } from "@effect/vitest"
 import { readNativeLocale, visibleText } from "../src/index.vibe"
 
