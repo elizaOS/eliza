@@ -1,0 +1,21 @@
+// run318a-workflow-worker-imports-field
+import { assert, it } from "@effect/vitest"
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { workerArtifactClosure } from "../src/artifact.vibe"
+
+it.effect("regression", effect () => {
+  const dir = try tryPromise(async () => {
+    const root = await mkdtemp(join(tmpdir(), "run318a-"))
+    await mkdir(join(root, "dist", "src", "worker"), { recursive: true })
+    await writeFile(join(root, "package.json"), JSON.stringify({ name: "fixture", version: "1.0.0", type: "module", imports: { "#util": "./dist/util.js" } }))
+    await writeFile(join(root, "dist", "src", "worker", "main.js"), 'import "#util"\n')
+    await writeFile(join(root, "dist", "util.js"), "export const util = 1\n")
+    return root
+  })
+  const closure = try workerArtifactClosure(dir)
+  try Effect.try(() => {
+    assert.ok(closure.entries.some((entry) => entry.path === "util.js"))
+  })
+})

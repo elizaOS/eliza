@@ -132,7 +132,7 @@ module node {
     if (typeof exportsField === "string" || Array.isArray(exportsField)) return subpath === "." ? pick(exportsField) : undefined
     if (typeof exportsField !== "object" || exportsField === null) return undefined
     const keys = Object.keys(exportsField)
-    if (keys.every((key) => !key.startsWith("."))) return subpath === "." ? pick(exportsField) : undefined
+    if (keys.every((key) => !key.startsWith(".") && !key.startsWith("#"))) return subpath === "." ? pick(exportsField) : undefined
     if (subpath in exportsField) return pick(Reflect.get(exportsField, subpath))
     const patternKeys = keys
       .filter((key) => key.includes("*"))
@@ -167,11 +167,11 @@ module node {
     return undefined
   }
 
-  async function owningPackage(path: string): Promise<{ root: string; name: string; version: string } | undefined> {
+  async function owningPackage(path: string): Promise<{ root: string; name: string; version: string; imports?: unknown } | undefined> {
     for (let directory = dirname(path); ; directory = dirname(directory)) {
       if (await exists(join(directory, "package.json"))) {
-        const manifest = JSON.parse(await readFile(join(directory, "package.json"), "utf8")) as { name?: unknown; version?: unknown }
-        if (typeof manifest.name === "string") return { root: directory, name: manifest.name, version: typeof manifest.version === "string" ? manifest.version : "0.0.0" }
+        const manifest = JSON.parse(await readFile(join(directory, "package.json"), "utf8")) as { name?: unknown; version?: unknown; imports?: unknown }
+        if (typeof manifest.name === "string") return { root: directory, name: manifest.name, version: typeof manifest.version === "string" ? manifest.version : "0.0.0", imports: manifest.imports }
       }
       if (dirname(directory) === directory) return undefined
     }
@@ -251,6 +251,17 @@ module node {
           if (next === undefined) {
             if (optional) continue
             return refuse(`A worker module is missing: ${specifier}`)
+          }
+          pending.push(next)
+          continue
+        }
+        if (specifier.startsWith("#")) {
+          const owner = await owningPackage(current)
+          const mapped = owner === undefined ? undefined : target(owner.imports, specifier, mode)
+          const next = mapped === undefined || owner === undefined ? undefined : await file(join(owner.root, mapped))
+          if (next === undefined) {
+            if (optional) continue
+            return refuse(`A worker dependency entry cannot be resolved: ${specifier}`)
           }
           pending.push(next)
           continue
