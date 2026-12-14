@@ -17,18 +17,30 @@ export function visibleText(value: string | undefined): string | undefined {
   return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
 }
 
-// An identifier is the value looked up, so blank-rendering characters
-// inside it are stripped, not just checked: "id\u200b1" names the same
-// identifier as "id1", and an all-blank id names none.
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. Only a clean, visible id is returned,
+// trimmed of surrounding whitespace.
 export function visibleId(value: string | undefined): string | undefined {
-  const cleaned = visibleText(value)?.replace(BLANK_RENDERING, "").trim()
-  return cleaned ? cleaned : undefined
+  const trimmed = visibleText(value)
+  if (trimmed === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
 }
 
 export const remindersRoutePrefix = "/api/reminders"
 
-const itemPath = (id: string, verb = "") => `${remindersRoutePrefix}/items/${encodeURIComponent(visibleId(id) ?? "")}${verb === "" ? "" : `/${verb}`}`
-const listPath = (id: string) => `${remindersRoutePrefix}/lists/${encodeURIComponent(visibleId(id) ?? "")}`
+// A blank-rendering id or key names nothing to write under, so the
+// request is refused before it is built rather than sent with an empty
+// path segment or an empty idempotency key.
+function requiredId(id: string): string {
+  const clean = visibleId(id)
+  if (clean === undefined) throw new Error("A reminder write needs a visible id or key.")
+  return clean
+}
+
+const itemPath = (id: string, verb = "") => `${remindersRoutePrefix}/items/${encodeURIComponent(requiredId(id))}${verb === "" ? "" : `/${verb}`}`
+const listPath = (id: string) => `${remindersRoutePrefix}/lists/${encodeURIComponent(requiredId(id))}`
 
 export type ReminderItemFields = Partial<Omit<ReminderItem, "agentTaskId" | "revision" | "createdAtMs" | "updatedAtMs" | "history">>
 export type ReminderListFields = Partial<Pick<ReminderList, "id" | "name" | "color" | "icon">>
@@ -50,7 +62,7 @@ export function readRemindersRequest(): HttpClientRequest.HttpClientRequest {
 }
 
 function keyed(request: HttpClientRequest.HttpClientRequest, key: string, body?: object): HttpClientRequest.HttpClientRequest {
-  const cleaned = visibleId(key) ?? ""
+  const cleaned = requiredId(key)
   const marked = HttpClientRequest.setHeader(request, "idempotency-key", cleaned)
   return body === undefined ? marked : HttpClientRequest.bodyJsonUnsafe(marked, { ...body, idempotencyKey: cleaned })
 }

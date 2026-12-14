@@ -4,10 +4,19 @@ import { reminderWriteRequest, visibleText } from "../src/requests.vibe"
 
 it.effect('blank-rendering reminder id and key name nothing', effect () => {
   try Effect.try(() => {
-    const blank = reminderWriteRequest({ kind: "completeItem", id: "\u200b" }, "\uFFFC")
-    assert.strictEqual(blank.url, "/api/reminders/items//complete")
-    assert.strictEqual(blank.headers["idempotency-key"], "")
-    const visible = reminderWriteRequest({ kind: "completeItem", id: "rem-\u200b1" }, "key-1")
+    let blankIdRefused = false
+    try { reminderWriteRequest({ kind: "completeItem", id: "\u200b" }, "key-1") } catch { blankIdRefused = true }
+    assert.strictEqual(blankIdRefused, true)
+    let blankKeyRefused = false
+    try { reminderWriteRequest({ kind: "completeItem", id: "rem-1" }, "\uFFFC") } catch { blankKeyRefused = true }
+    assert.strictEqual(blankKeyRefused, true)
+    let embeddedIdRefused = false
+    try { reminderWriteRequest({ kind: "completeItem", id: "rem-\u200b1" }, "key-1") } catch { embeddedIdRefused = true }
+    assert.strictEqual(embeddedIdRefused, true)
+    let embeddedKeyRefused = false
+    try { reminderWriteRequest({ kind: "completeItem", id: "rem-1" }, "key\u200b-1") } catch { embeddedKeyRefused = true }
+    assert.strictEqual(embeddedKeyRefused, true)
+    const visible = reminderWriteRequest({ kind: "completeItem", id: "rem-1" }, "key-1")
     assert.strictEqual(visible.url, "/api/reminders/items/rem-1/complete")
     assert.strictEqual(visible.headers["idempotency-key"], "key-1")
     assert.strictEqual(visibleText("\u{16FE4}"), undefined)
