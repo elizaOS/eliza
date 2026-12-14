@@ -1,0 +1,17 @@
+// spec/inbox/screen/drafts.md, "A draft from Gmail's Drafts opens only with no draft open and none set aside that holds it, and only when the app can open it whole; otherwise the owner is offered Open in Gmail"
+import { assert, it } from "@effect/vitest"
+import { editableCopy } from "../src/screen/words.vibe"
+import type { GmailDraftContent } from "../src/mailbox/types.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const draft = (attachmentCount: number): GmailDraftContent => ({
+      draftId: "d1", messageId: "m1", providerDigest: "digest", to: ["a@example.com"], cc: [], bcc: [],
+      subject: "Hi", bodyText: "Body", threaded: false, attachmentCount, plainText: true,
+    })
+    assert.isUndefined(editableCopy(draft(Number.NaN)))
+    assert.isUndefined(editableCopy(draft(-1)))
+    assert.isUndefined(editableCopy(draft(1)))
+    assert.isDefined(editableCopy(draft(0)))
+  })
+})

@@ -103,7 +103,7 @@ export function addressCounts(words: Pick<Words, "to" | "cc" | "bcc">): { readon
 }
 
 export function editableCopy(content: GmailDraftContent): Pick<Words, "to" | "cc" | "bcc" | "subject" | "text"> | undefined {
-  if (content.threaded || !content.plainText || content.attachmentCount > 0 || content.subject.length > 500 || content.bodyText.length > 64_000) return undefined
+  if (content.threaded || !content.plainText || content.attachmentCount !== 0 || content.subject.length > 500 || content.bodyText.length > 64_000) return undefined
   const { to, cc, bcc, subject, bodyText } = content
   return { to, cc, bcc, subject, text: bodyText }
 }
