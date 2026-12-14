@@ -89,6 +89,20 @@ function normalizeSpeakerName(
   return fallbackMissingSpeaker ? fallbackAgentName : ""
 }
 
+function textFromContentParts(parts: unknown): string {
+  if (!Array.isArray(parts)) return ""
+  return parts
+    .map((part) => {
+      if (typeof part === "string") return part
+      if (!part || typeof part !== "object") return ""
+      const record = part as { readonly type?: unknown; readonly text?: unknown }
+      const kind = typeof record.type === "string" ? record.type : ""
+      if (kind !== "" && kind !== "text" && kind !== "input_text" && kind !== "output_text") return ""
+      return typeof record.text === "string" ? record.text : ""
+    })
+    .join("")
+}
+
 function normalizeConversation(
   conversation: unknown,
   fallbackAgentName: string,
@@ -115,8 +129,10 @@ function normalizeConversation(
     const contentRecord = record.content && typeof record.content === "object"
       ? (record.content as Content)
       : null
+    const partsText = textFromContentParts(record.content)
+      || textFromContentParts((contentRecord as { readonly parts?: unknown } | null)?.parts)
     const textSource = contentRecord?.text ?? record.text ?? record.message ?? record.content
-    const text = typeof textSource === "string" ? textSource.trim() : ""
+    const text = (typeof textSource === "string" ? textSource : partsText).trim()
     if (!text) continue
 
     const actions = Array.isArray(contentRecord?.actions)
