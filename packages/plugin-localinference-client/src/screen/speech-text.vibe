@@ -94,9 +94,9 @@ module pure {
       .replace(clockWithMeridiem, hidePeriods)
     const ready: string[] = []
     let consumed = 0
-    for (const boundary of scan.matchAll(/[.!?](?=\s|$)\s*/g)) {
+    for (const boundary of scan.matchAll(/[.!?]["'”’)]?(?=\s|$)\s*/g)) {
       if (!final && boundary[0] === "." && boundary.index + 1 === scan.length && /\d/.test(scan.charAt(boundary.index - 1))) break
-      ready.push(buffer.slice(consumed, boundary.index + 1).trim())
+      ready.push(buffer.slice(consumed, boundary.index + boundary[0].trimEnd().length).trim())
       consumed = boundary.index + boundary[0].length
     }
     if (final) {

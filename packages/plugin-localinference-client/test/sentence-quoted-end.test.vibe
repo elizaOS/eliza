@@ -1,0 +1,12 @@
+// spec/localInference/screen/index.md, "The reply is spoken a sentence at a time"
+import { assert, it } from "@effect/vitest"
+import { takeCompleteSentences } from "../src/screen/speech-text.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const split = takeCompleteSentences('She said "go now." Then she left. And more', false)
+    assert.deepStrictEqual([...split.ready], ['She said "go now."', "Then she left."])
+    const plain = takeCompleteSentences("One. Two", false)
+    assert.deepStrictEqual([...plain.ready], ["One."])
+  })
+})
