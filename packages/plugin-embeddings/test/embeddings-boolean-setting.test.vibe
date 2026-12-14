@@ -1,0 +1,22 @@
+// spec/embeddings/index.md, "Story: Embed every input in the configured vector space"
+import { assert, describe, it } from "@effect/vitest"
+import type { IAgentRuntime } from "@elizaos/core"
+import { getBooleanSetting } from "../src/config.vibe"
+
+function runtimeWith(settings: Record<string, string>): IAgentRuntime {
+  return {
+    getSetting: (key: string) => (Object.hasOwn(settings, key) ? settings[key] : null),
+  } as unknown as IAgentRuntime
+}
+
+describe("embeddings boolean settings", () => {
+  it("reads the core truthy vocabulary, not only true, 1 and yes", () => {
+    for (const value of ["true", "1", "yes", "y", "on", "enabled", " On "]) {
+      assert.strictEqual(getBooleanSetting(runtimeWith({ FEATURE_FLAG: value }), "FEATURE_FLAG", false), true, value)
+    }
+    for (const value of ["false", "0", "no", "off", ""]) {
+      assert.strictEqual(getBooleanSetting(runtimeWith({ FEATURE_FLAG: value }), "FEATURE_FLAG", true), false, value)
+    }
+    assert.strictEqual(getBooleanSetting(runtimeWith({}), "FEATURE_FLAG_MISSING_XYZ", true), true)
+  })
+})
