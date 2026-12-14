@@ -15,5 +15,12 @@ it("no bill receipt is found by a blank-rendering reference or match", () => {
   assert.strictEqual(billReceiptReference("ref\uFFFE-1"), undefined)
   assert.strictEqual(billReceiptReference(" ref-1 "), "ref-1")
   assert.strictEqual(billReceiptMatch(["\uFFFF"]), undefined)
-  assert.strictEqual(billReceiptMatch(["receipt\u200b-1", " receipt-2 "]), "receipt-2")
+  assert.strictEqual(billReceiptMatch(["receipt\u200b-1", "receipt-2"]), undefined)
+  assert.strictEqual(billReceiptMatch([" receipt-2 "]), "receipt-2")
+})
+
+it("private-use, unassigned and lone-surrogate text reads as unset", () => {
+  assert.strictEqual(billReceiptText("\uE000"), undefined)
+  assert.strictEqual(billReceiptText("\u0378"), undefined)
+  assert.strictEqual(billReceiptText("\uD800"), undefined)
 })
