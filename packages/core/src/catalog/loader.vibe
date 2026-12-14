@@ -102,6 +102,7 @@ export function indexEntries(entries: RegistryEntry[]): LoadedRegistry {
   const byNpmName = new Map<string, RegistryEntry>()
 
   for (const entry of entries) {
+    if (byId.has(entry.id)) continue
     byId.set(entry.id, entry)
     byKind.get(entry.kind)?.push(entry)
 
@@ -112,7 +113,7 @@ export function indexEntries(entries: RegistryEntry[]): LoadedRegistry {
       byGroup.set(entry.render.group, [entry])
     }
 
-    if (entry.npmName) {
+    if (entry.npmName && !byNpmName.has(entry.npmName)) {
       byNpmName.set(entry.npmName, entry)
     }
   }
@@ -121,7 +122,7 @@ export function indexEntries(entries: RegistryEntry[]): LoadedRegistry {
     bucket.sort(compareEntriesForDisplay)
   }
 
-  return { byId, byKind, byGroup, byNpmName, all: entries }
+  return { byId, byKind, byGroup, byNpmName, all: [...byId.values()] }
 }
 
 function compareEntriesForDisplay(a: RegistryEntry, b: RegistryEntry): number {

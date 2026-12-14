@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { indexEntries } from "../src/catalog/loader.vibe"
+import type { RegistryEntry } from "../src/catalog/schema.vibe"
+
+const entry = (id: string, npmName: string, group: string) =>
+  ({ id, npmName, kind: "plugin", name: id, render: { group } }) as unknown as RegistryEntry
+
+it("A repeated registry id or npm name indexes only the first entry", () => {
+  const first = entry("alpha", "@elizaos/alpha", "core")
+  const indexed = indexEntries([first, entry("alpha", "@elizaos/alpha-2", "extra"), entry("beta", "@elizaos/alpha", "core")])
+  assert.deepStrictEqual(indexed.all.map((item) => item.id), ["alpha", "beta"])
+  assert.strictEqual(indexed.byId.get("alpha"), first)
+  assert.strictEqual(indexed.byNpmName.get("@elizaos/alpha"), first)
+  assert.deepStrictEqual(indexed.byKind.get("plugin")?.map((item) => item.id), ["alpha", "beta"])
+  assert.deepStrictEqual(indexed.byGroup.get("core")?.map((item) => item.id), ["alpha", "beta"])
+  assert.strictEqual(indexed.byGroup.has("extra"), false)
+})
