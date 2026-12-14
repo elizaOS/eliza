@@ -3,7 +3,9 @@ import { replaceAsciiControlChars } from "@elizaos/plugin-inbox-client"
 import type { TriageEntry } from "../inbox/types.vibe"
 
 function choiceLabelText(value: string): string {
-  return replaceAsciiControlChars(value).replace(/[\r\n=[\]]+/gu, " ").replace(/\s+/gu, " ").trim().slice(0, 60)
+  const label = replaceAsciiControlChars(value).replace(/[\r\n=\[\]]+/gu, " ").replace(/\s+/gu, " ").trim().slice(0, 60)
+  const last = label.charCodeAt(label.length - 1)
+  return last >= 0xd800 && last <= 0xdbff ? label.slice(0, -1) : label
 }
 
 function safeChoiceId(value: string): string {
