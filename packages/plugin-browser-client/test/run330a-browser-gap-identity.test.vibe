@@ -6,5 +6,6 @@ it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.notStrictEqual(explainedGapIdentity(1, "a:b", "c"), explainedGapIdentity(1, "a", "b:c"))
     assert.strictEqual(explainedGapIdentity(1, "a", "b"), explainedGapIdentity(1, "a", "b"))
+    assert.notStrictEqual(explainedGapIdentity(Number.NaN, "a", "b"), explainedGapIdentity(Number.POSITIVE_INFINITY, "a", "b"))
   })
 })
