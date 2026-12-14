@@ -1,0 +1,39 @@
+// spec/os/android/deepLinks.md, "Story: Open the link I followed exactly once, even across a cold start"
+import { assert, it } from "@effect/vitest"
+import { deepLinksClient } from "../src/bridges/deep-links.vibe"
+
+it("the link that was opened is the link acknowledged (spec/os/android/deepLinks.md)", async () => {
+  const pending = [
+    { link: { receipt: 1, url: "https://example.com/first" } },
+    { link: { receipt: 1, url: "https://example.com/second" } },
+  ]
+  const acks: unknown[] = []
+  const opened: string[] = []
+  let release = () => {}
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const plugin = {
+    pending: async () => pending.shift() ?? { link: null },
+    acknowledge: async (options: unknown) => {
+      acks.push(options)
+      return { cleared: true }
+    },
+    addListener: async () => ({ remove: async () => {} }),
+  }
+  const client = deepLinksClient(
+    async (url: string) => {
+      opened.push(url)
+      await gate
+    },
+    plugin as never,
+  )
+  await client.start()
+  await client.ready()
+  await client.poll()
+  release()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.deepStrictEqual(opened, ["https://example.com/first"])
+  assert.deepStrictEqual(acks, [{ receipt: 1, url: "https://example.com/first" }])
+})
