@@ -1,0 +1,310 @@
+// spec/core/index.md, "Compatibility translates asynchronous results without losing failures"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  inspectSendHandlerResult,
+  isSendHandlerOutcome,
+  primarySendHandlerProviderMessageId,
+  requireConfirmedSendHandlerDelivery,
+  type Memory,
+  type SendHandlerOutcome,
+  type SendHandlerReceipt,
+  type SendHandlerResult,
+  type UUID,
+} from "../src/protocol.vibe"
+
+const ENTITY_ID = "11111111-1111-4111-8111-111111111111" as UUID
+const ROOM_ID = "22222222-2222-4222-8222-222222222222" as UUID
+const MEMORY_ID = "33333333-3333-4333-8333-333333333333" as UUID
+
+function makeValidMemory(overrides: Partial<Memory> = {}): Memory {
+  return {
+    id: MEMORY_ID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text: "hello world" },
+    ...overrides,
+  }
+}
+
+function makeValidReceipt(
+  overrides: Partial<SendHandlerReceipt> = {},
+): SendHandlerReceipt {
+  return {
+    providerMessageIds: ["provider-msg-1", "provider-msg-2"],
+    acceptedAt: 1700000000000,
+    persistence: {
+      status: "persisted",
+      memoryIds: [MEMORY_ID],
+    },
+    ...overrides,
+  }
+}
+
+describe("messaging send-handler outcome guards and result inspection", () => {
+  it('rejects non-Memory truthy returns instead of fabricating delivered outcomes (spec/core/index.md, "Compatibility translates asynchronous results without losing failures")', () => {
+    const invalidResults: unknown[] = [
+      true,
+      "sent",
+      42,
+      [],
+      {},
+      { ok: false },
+      { error: "rate limited" },
+      { entityId: ENTITY_ID, roomId: ROOM_ID, content: null },
+      { entityId: ENTITY_ID, roomId: ROOM_ID, content: [] },
+      { entityId: "   ", roomId: ROOM_ID, content: { text: "hi" } },
+      { entityId: ENTITY_ID, roomId: "", content: { text: "hi" } },
+      Object.create({ entityId: ENTITY_ID, roomId: ROOM_ID, content: { text: "inherited" } }),
+    ]
+
+    for (const candidate of invalidResults) {
+      const disposition = inspectSendHandlerResult(candidate as Awaited<SendHandlerResult>)
+      assert.strictEqual(disposition.kind, "unknown")
+      assert.throws(
+        () => requireConfirmedSendHandlerDelivery(candidate as Awaited<SendHandlerResult>),
+        /Connector delivery is not confirmed/,
+      )
+    }
+
+    const blankIdMemory = makeValidMemory({
+      id: "   " as UUID,
+      metadata: Object.assign([], { platformMessageId: "array-expando-id" }) as unknown as Memory["metadata"],
+    })
+    const blankIdDisp = inspectSendHandlerResult(blankIdMemory)
+    assert.strictEqual(blankIdDisp.kind, "delivered")
+    if (blankIdDisp.kind === "delivered") {
+      assert.strictEqual(blankIdDisp.providerMessageId, undefined)
+    }
+
+    const inheritedMetaMemory = makeValidMemory({
+      id: "   " as UUID,
+      metadata: Object.create({ platformMessageId: "proto-id" }) as Memory["metadata"],
+    })
+    const inheritedDisp = inspectSendHandlerResult(inheritedMetaMemory)
+    assert.strictEqual(inheritedDisp.kind, "delivered")
+    if (inheritedDisp.kind === "delivered") {
+      assert.strictEqual(inheritedDisp.providerMessageId, undefined)
+    }
+  })
+
+  it('rejects sparse arrays, array expandos, and inherited prototype properties in structural send-handler guards (spec/core/index.md, "Compatibility translates asynchronous results without losing failures")', () => {
+    const sparseIds = new Array<string>(1)
+    const sparseReceiptOutcome = {
+      kind: "delivered",
+      receipt: {
+        providerMessageIds: sparseIds,
+        acceptedAt: 1700000000000,
+        persistence: { status: "persisted", memoryIds: [] },
+      },
+      memories: [],
+    }
+    assert.strictEqual(isSendHandlerOutcome(sparseReceiptOutcome), false)
+    assert.strictEqual(
+      inspectSendHandlerResult(sparseReceiptOutcome as unknown as SendHandlerOutcome).kind,
+      "unknown",
+    )
+
+    const sparseFailures = new Array(1)
+    const sparseFailedPersistence = {
+      kind: "delivered",
+      receipt: {
+        providerMessageIds: ["provider-1"],
+        acceptedAt: 1700000000000,
+        persistence: { status: "failed", failures: sparseFailures },
+      },
+      memories: [],
+    }
+    assert.strictEqual(isSendHandlerOutcome(sparseFailedPersistence), false)
+
+    const sparseMemories = new Array<Memory>(1)
+    const sparseMemoriesOutcome = {
+      kind: "delivered",
+      receipt: makeValidReceipt(),
+      memories: sparseMemories,
+    }
+    assert.strictEqual(isSendHandlerOutcome(sparseMemoriesOutcome), false)
+
+    const expandoOutcome = Object.assign([], {
+      kind: "not_delivered",
+      code: "ERR",
+      message: "failed",
+    })
+    assert.strictEqual(isSendHandlerOutcome(expandoOutcome), false)
+
+    const expandoReceipt = Object.assign([], makeValidReceipt())
+    assert.strictEqual(
+      isSendHandlerOutcome({ kind: "delivered", receipt: expandoReceipt, memories: [] }),
+      false,
+    )
+
+    const expandoPersistence = Object.assign([], {
+      status: "persisted",
+      memoryIds: [MEMORY_ID],
+    })
+    assert.strictEqual(
+      isSendHandlerOutcome({
+        kind: "delivered",
+        receipt: { providerMessageIds: ["provider-1"], acceptedAt: 1700000000000, persistence: expandoPersistence },
+        memories: [],
+      }),
+      false,
+    )
+
+    const expandoFailure = Object.assign([], {
+      providerMessageId: "provider-1",
+      stage: "memory",
+      code: "DB_ERR",
+      message: "write failed",
+    })
+    assert.strictEqual(
+      isSendHandlerOutcome({
+        kind: "delivered",
+        receipt: {
+          providerMessageIds: ["provider-1"],
+          acceptedAt: 1700000000000,
+          persistence: { status: "failed", failures: [expandoFailure] },
+        },
+        memories: [],
+      }),
+      false,
+    )
+
+    const inheritedOutcome = Object.create({
+      kind: "not_delivered",
+      code: "ERR",
+      message: "inherited",
+    })
+    assert.strictEqual(isSendHandlerOutcome(inheritedOutcome), false)
+    assert.strictEqual(
+      inspectSendHandlerResult(inheritedOutcome as unknown as SendHandlerOutcome).kind,
+      "unknown",
+    )
+
+    const inheritedReceipt = Object.create(makeValidReceipt())
+    assert.strictEqual(
+      isSendHandlerOutcome({ kind: "delivered", receipt: inheritedReceipt, memories: [] }),
+      false,
+    )
+
+    const inheritedPersistence = Object.create({ status: "not_attempted", reason: "disabled" })
+    assert.strictEqual(
+      isSendHandlerOutcome({
+        kind: "delivered",
+        receipt: { providerMessageIds: ["provider-1"], acceptedAt: 1700000000000, persistence: inheritedPersistence },
+        memories: [],
+      }),
+      false,
+    )
+
+    const inheritedFailure = Object.create({
+      providerMessageId: "provider-1",
+      stage: "connection",
+      code: "CONN_ERR",
+      message: "lost",
+    })
+    assert.strictEqual(
+      isSendHandlerOutcome({
+        kind: "delivered",
+        receipt: {
+          providerMessageIds: ["provider-1"],
+          acceptedAt: 1700000000000,
+          persistence: { status: "failed", failures: [inheritedFailure] },
+        },
+        memories: [],
+      }),
+      false,
+    )
+
+    const sparsePrimary = primarySendHandlerProviderMessageId({
+      providerMessageIds: sparseIds as unknown as readonly [string, ...string[]],
+      acceptedAt: 1700000000000,
+      persistence: { status: "persisted", memoryIds: [] },
+    })
+    assert.strictEqual(sparsePrimary, undefined)
+  })
+
+  it('preserves valid legacy Memory, structural outcomes, replay handling, and persistence-failure protection (spec/core/index.md, "Compatibility translates asynchronous results without losing failures")', () => {
+    const legacyMemory = makeValidMemory({
+      metadata: { type: "message", platformMessageId: "plat-99" },
+    })
+    const legacyDisp = inspectSendHandlerResult(legacyMemory)
+    assert.deepStrictEqual(legacyDisp, {
+      kind: "delivered",
+      replayed: false,
+      providerMessageId: "plat-99",
+      memories: [legacyMemory],
+    })
+    assert.strictEqual(
+      requireConfirmedSendHandlerDelivery(legacyMemory).providerMessageId,
+      "plat-99",
+    )
+
+    const fallbackIdMemory = makeValidMemory()
+    const fallbackDisp = inspectSendHandlerResult(fallbackIdMemory)
+    assert.strictEqual(fallbackDisp.kind, "delivered")
+    if (fallbackDisp.kind === "delivered") {
+      assert.strictEqual(fallbackDisp.providerMessageId, MEMORY_ID)
+    }
+
+    const validDelivered: SendHandlerOutcome = {
+      kind: "delivered",
+      receipt: makeValidReceipt(),
+      memories: [legacyMemory],
+    }
+    assert.strictEqual(isSendHandlerOutcome(validDelivered), true)
+    const deliveredDisp = requireConfirmedSendHandlerDelivery(validDelivered)
+    assert.strictEqual(deliveredDisp.providerMessageId, "provider-msg-2")
+    assert.strictEqual(deliveredDisp.replayed, false)
+
+    const localEffectReceipt = makeValidReceipt({ evidenceKind: "local-effect" })
+    assert.strictEqual(primarySendHandlerProviderMessageId(localEffectReceipt), undefined)
+
+    const failedPersistenceOutcome: SendHandlerOutcome = {
+      kind: "delivered",
+      receipt: makeValidReceipt({
+        persistence: {
+          status: "failed",
+          failures: [
+            {
+              providerMessageId: "provider-msg-1",
+              stage: "memory",
+              code: "DB_WRITE_FAILED",
+              message: "insert timed out",
+            },
+          ],
+        },
+      }),
+      memories: [],
+    }
+    assert.strictEqual(isSendHandlerOutcome(failedPersistenceOutcome), true)
+    assert.throws(
+      () => requireConfirmedSendHandlerDelivery(failedPersistenceOutcome),
+      /do not retry blindly/,
+    )
+
+    const replayOutcome: SendHandlerOutcome = {
+      kind: "duplicate",
+      priorDelivery: "delivered",
+      receipt: makeValidReceipt(),
+    }
+    assert.strictEqual(isSendHandlerOutcome(replayOutcome), true)
+    const replayDisp = requireConfirmedSendHandlerDelivery(replayOutcome)
+    assert.strictEqual(replayDisp.replayed, true)
+    assert.deepStrictEqual(replayDisp.memories, [])
+
+    const inFlightOutcome: SendHandlerOutcome = {
+      kind: "duplicate",
+      priorDelivery: "in_flight",
+    }
+    assert.strictEqual(isSendHandlerOutcome(inFlightOutcome), true)
+    assert.strictEqual(inspectSendHandlerResult(inFlightOutcome).kind, "in_flight")
+
+    const notDeliveredOutcome: SendHandlerOutcome = {
+      kind: "not_delivered",
+      code: "RATE_LIMIT",
+      message: "retry later",
+    }
+    assert.strictEqual(isSendHandlerOutcome(notDeliveredOutcome), true)
+    assert.strictEqual(inspectSendHandlerResult(notDeliveredOutcome), notDeliveredOutcome)
+  })
+})

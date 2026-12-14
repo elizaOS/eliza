@@ -54,11 +54,31 @@ export interface SendHandlerReceipt {
   evidenceKind?: "provider" | "local-effect"
 }
 
+function isRecordObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function ownProp(record: Record<string, unknown>, key: string): unknown {
+  return Object.hasOwn(record, key) ? record[key] : undefined
+}
+
+function isNonBlankString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0
+}
+
 export function primarySendHandlerProviderMessageId(
   receipt: SendHandlerReceipt,
 ): string | undefined {
-  if (receipt.evidenceKind === "local-effect") return undefined
-  return receipt.providerMessageIds[receipt.providerMessageIds.length - 1]
+  if (!isRecordObject(receipt)) return undefined
+  if (ownProp(receipt, "evidenceKind") === "local-effect") return undefined
+  const providerMessageIds = ownProp(receipt, "providerMessageIds")
+  if (!Array.isArray(providerMessageIds) || providerMessageIds.length === 0) {
+    return undefined
+  }
+  const lastIndex = providerMessageIds.length - 1
+  if (!Object.hasOwn(providerMessageIds, lastIndex)) return undefined
+  const last = providerMessageIds[lastIndex]
+  return isNonBlankString(last) ? last : undefined
 }
 
 export type SendHandlerOutcome =
@@ -96,109 +116,139 @@ export type SendHandlerResult = Promise<
 export type PostHandlerResult = Promise<Memory | Memory[] | undefined | void>
 
 function isStringArray(value: unknown): value is readonly string[] {
+  if (!Array.isArray(value)) return false
+  for (let i = 0; i < value.length; i += 1) {
+    if (!Object.hasOwn(value, i) || !isNonBlankString(value[i])) {
+      return false
+    }
+  }
+  return true
+}
+
+function isMemoryRecord(value: unknown): value is Memory {
+  if (!isRecordObject(value)) return false
   return (
-    Array.isArray(value)
-    && value.every((item) => typeof item === "string" && item.trim().length > 0)
+    isNonBlankString(ownProp(value, "entityId"))
+    && isNonBlankString(ownProp(value, "roomId"))
+    && isRecordObject(ownProp(value, "content"))
   )
+}
+
+function isMemoryArray(value: unknown): value is readonly Memory[] {
+  if (!Array.isArray(value)) return false
+  for (let i = 0; i < value.length; i += 1) {
+    if (!Object.hasOwn(value, i) || !isMemoryRecord(value[i])) {
+      return false
+    }
+  }
+  return true
 }
 
 function isPersistenceFailure(
   value: unknown,
 ): value is SendHandlerPersistenceFailure {
-  if (typeof value !== "object" || value === null) return false
-  const candidate = value as Partial<SendHandlerPersistenceFailure>
+  if (!isRecordObject(value)) return false
+  const providerMessageId = ownProp(value, "providerMessageId")
+  const stage = ownProp(value, "stage")
+  const code = ownProp(value, "code")
+  const message = ownProp(value, "message")
   return (
-    typeof candidate.providerMessageId === "string"
-    && candidate.providerMessageId.trim().length > 0
-    && (candidate.stage === "connection" || candidate.stage === "memory")
-    && typeof candidate.code === "string"
-    && typeof candidate.message === "string"
+    isNonBlankString(providerMessageId)
+    && (stage === "connection" || stage === "memory")
+    && typeof code === "string"
+    && typeof message === "string"
   )
+}
+
+function isPersistenceFailureArray(
+  value: unknown,
+): value is readonly SendHandlerPersistenceFailure[] {
+  if (!Array.isArray(value) || value.length === 0) return false
+  for (let i = 0; i < value.length; i += 1) {
+    if (!Object.hasOwn(value, i) || !isPersistenceFailure(value[i])) {
+      return false
+    }
+  }
+  return true
 }
 
 function isSendHandlerPersistence(
   value: unknown,
 ): value is SendHandlerPersistence {
-  if (typeof value !== "object" || value === null || !("status" in value)) {
-    return false
+  if (!isRecordObject(value)) return false
+  const status = ownProp(value, "status")
+  if (status === "persisted") {
+    return isStringArray(ownProp(value, "memoryIds"))
   }
-  const candidate = value as Record<string, unknown>
-  if (candidate.status === "persisted") {
-    return isStringArray(candidate.memoryIds)
-  }
-  if (candidate.status === "partial") {
+  if (status === "partial") {
     return (
-      isStringArray(candidate.memoryIds)
-      && Array.isArray(candidate.failures)
-      && candidate.failures.length > 0
-      && candidate.failures.every(isPersistenceFailure)
+      isStringArray(ownProp(value, "memoryIds"))
+      && isPersistenceFailureArray(ownProp(value, "failures"))
     )
   }
-  if (candidate.status === "failed") {
-    return (
-      Array.isArray(candidate.failures)
-      && candidate.failures.length > 0
-      && candidate.failures.every(isPersistenceFailure)
-    )
+  if (status === "failed") {
+    return isPersistenceFailureArray(ownProp(value, "failures"))
   }
   return (
-    candidate.status === "not_attempted"
-    && typeof candidate.reason === "string"
-    && candidate.reason.trim().length > 0
+    status === "not_attempted"
+    && isNonBlankString(ownProp(value, "reason"))
   )
 }
 
 function isSendHandlerReceipt(value: unknown): value is SendHandlerReceipt {
-  if (typeof value !== "object" || value === null) return false
-  const candidate = value as Partial<SendHandlerReceipt>
-  if (!isStringArray(candidate.providerMessageIds)) return false
-  if (candidate.providerMessageIds.length <= 0) return false
-  if (typeof candidate.acceptedAt !== "number") return false
-  if (!Number.isFinite(candidate.acceptedAt)) return false
+  if (!isRecordObject(value)) return false
+  const providerMessageIds = ownProp(value, "providerMessageIds")
+  if (!isStringArray(providerMessageIds) || providerMessageIds.length <= 0) {
+    return false
+  }
+  const acceptedAt = ownProp(value, "acceptedAt")
+  if (typeof acceptedAt !== "number" || !Number.isFinite(acceptedAt)) {
+    return false
+  }
 
+  const evidenceKind = ownProp(value, "evidenceKind")
   if (
-    candidate.evidenceKind !== undefined
-    && candidate.evidenceKind !== "provider"
-    && candidate.evidenceKind !== "local-effect"
+    evidenceKind !== undefined
+    && evidenceKind !== "provider"
+    && evidenceKind !== "local-effect"
   ) {
     return false
   }
-  return isSendHandlerPersistence(candidate.persistence)
+  return isSendHandlerPersistence(ownProp(value, "persistence"))
 }
 
 export function isSendHandlerOutcome(
   value: unknown,
 ): value is SendHandlerOutcome {
-  if (typeof value !== "object" || value === null || !("kind" in value)) {
-    return false
-  }
-  const candidate = value as Record<string, unknown>
-  if (candidate.kind === "not_delivered") {
+  if (!isRecordObject(value)) return false
+  const kind = ownProp(value, "kind")
+  if (kind === "not_delivered") {
     return (
-      typeof candidate.code === "string"
-      && typeof candidate.message === "string"
+      typeof ownProp(value, "code") === "string"
+      && typeof ownProp(value, "message") === "string"
     )
   }
-  if (candidate.kind === "delivered") {
+  if (kind === "delivered") {
     return (
-      isSendHandlerReceipt(candidate.receipt)
-      && Array.isArray(candidate.memories)
+      isSendHandlerReceipt(ownProp(value, "receipt"))
+      && isMemoryArray(ownProp(value, "memories"))
     )
   }
-  if (candidate.kind === "partially_delivered") {
+  if (kind === "partially_delivered") {
     return (
-      isSendHandlerReceipt(candidate.receipt)
-      && Array.isArray(candidate.memories)
-      && typeof candidate.code === "string"
-      && typeof candidate.message === "string"
+      isSendHandlerReceipt(ownProp(value, "receipt"))
+      && isMemoryArray(ownProp(value, "memories"))
+      && typeof ownProp(value, "code") === "string"
+      && typeof ownProp(value, "message") === "string"
     )
   }
-  if (candidate.kind !== "duplicate") return false
-  if (candidate.priorDelivery === "in_flight") return true
+  if (kind !== "duplicate") return false
+  const priorDelivery = ownProp(value, "priorDelivery")
+  if (priorDelivery === "in_flight") return true
   return (
-    (candidate.priorDelivery === "delivered"
-      || candidate.priorDelivery === "partially_delivered")
-    && isSendHandlerReceipt(candidate.receipt)
+    (priorDelivery === "delivered"
+      || priorDelivery === "partially_delivered")
+    && isSendHandlerReceipt(ownProp(value, "receipt"))
   )
 }
 
@@ -234,22 +284,25 @@ export type SendHandlerDisposition =
   }
 
 function memoryProviderMessageId(memory: Memory): string | undefined {
-  const metadata = typeof memory.metadata === "object" && memory.metadata !== null
-    ? (memory.metadata as Record<string, unknown>)
-    : undefined
-  for (
-    const field of [
-      "platformMessageId",
-      "discordMessageId",
-      "messageIdFull",
-    ] as const
-  ) {
-    const value = metadata?.[field]
-    if (typeof value === "string" && value.trim().length > 0) {
-      return value
+  const memoryRecord = memory as unknown as Record<string, unknown>
+  const rawMetadata = ownProp(memoryRecord, "metadata")
+  const metadata = isRecordObject(rawMetadata) ? rawMetadata : undefined
+  if (metadata) {
+    for (
+      const field of [
+        "platformMessageId",
+        "discordMessageId",
+        "messageIdFull",
+      ] as const
+    ) {
+      const value = ownProp(metadata, field)
+      if (isNonBlankString(value)) {
+        return value
+      }
     }
   }
-  return typeof memory.id === "string" ? memory.id : undefined
+  const id = ownProp(memoryRecord, "id")
+  return isNonBlankString(id) ? id : undefined
 }
 
 export function inspectSendHandlerResult(
@@ -273,6 +326,12 @@ export function inspectSendHandlerResult(
     }
   }
   if (!isSendHandlerOutcome(value)) {
+    if (!isMemoryRecord(value)) {
+      return {
+        kind: "unknown",
+        message: "The connector returned an invalid delivery result; provider acceptance is unknown.",
+      }
+    }
     return {
       kind: "delivered",
       replayed: false,
@@ -342,7 +401,7 @@ effect function requireConfirmedSendHandlerDelivery(
   }
   const receipt = disposition.receipt
   if (receipt && (receipt.persistence.status === "partial" || receipt.persistence.status === "failed")) {
-    const acceptance = receipt.evidenceKind === "local-effect"
+    const acceptance = ownProp(receipt as unknown as Record<string, unknown>, "evidenceKind") === "local-effect"
       ? "The local transport reported completion without provider message IDs"
       : `The provider accepted messages ${receipt.providerMessageIds.join(", ")}`
     throw new DeliveryEvidenceIncomplete({
