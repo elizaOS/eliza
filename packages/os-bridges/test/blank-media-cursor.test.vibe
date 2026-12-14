@@ -1,0 +1,15 @@
+// spec/os/android/media/catalog.md, "A next cursor is issued only for a full page with a lookahead row and reaches the caller only with the published page"
+import { assert, it } from "@effect/vitest"
+import { photosClient, visibleId, visibleText } from "../src/bridges/media.vibe"
+
+it.live("media paging ends at a blank-rendering cursor", () => effect {
+  const cursors = ["\u200b", "cur\u200bsor", "cursor-1", ""]
+  const plugin = { list: async () => ({ items: [], next: cursors.shift() }) }
+  const library = photosClient(plugin as never, "ElizaPhotos")
+  assert.strictEqual((try promise(() => library.list())).next, null)
+  assert.strictEqual((try promise(() => library.list())).next, null)
+  assert.strictEqual((try promise(() => library.list())).next, "cursor-1")
+  assert.strictEqual((try promise(() => library.list())).next, null)
+  assert.strictEqual(visibleId("\uFFFC"), undefined)
+  assert.strictEqual(visibleText("\u{16FE4}"), undefined)
+})

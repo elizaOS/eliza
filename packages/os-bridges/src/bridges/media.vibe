@@ -49,6 +49,31 @@ import {
 
 export type * from "./definitions/media.ts"
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. Only a clean, visible id is returned,
+// trimmed of surrounding whitespace.
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = visibleText(value)
+  if (trimmed === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 module capacitor {
   import { registerPlugin } from "@capacitor/core"
   import type { DeviceLibraryPlugin, PermittedPhotosPlugin, PhotosPlugin, SelectedDocumentsPlugin } from "./definitions/media.ts"
@@ -105,7 +130,11 @@ effect function sameRows(plugin: string, method: string, asked: readonly string[
 }
 
 function paged<Page extends { readonly next: "" | MediaCursor }>(page: Page): Omit<Page, "next"> & { readonly next: MediaCursor | null } {
-  return { ...page, next: page.next === "" ? null : page.next }
+  // Only an empty cursor ended paging, so a blank-rendering cursor was
+  // handed on as a continuation the caller would page from forever. A
+  // cursor is opaque: one carrying blank-rendering characters anywhere
+  // is refused (paging ends) rather than rewritten.
+  return { ...page, next: (visibleId(page.next) as MediaCursor | undefined) ?? null }
 }
 
 effect function batch(plugin: string, method: string, items: readonly Reviewed[], call: () => Promise<unknown>) {
