@@ -24,3 +24,17 @@ it.live("no reminder is scheduled or saved under a blank-rendering title", () =>
   try promise(() => reminders.saveTodo({ id: "t1", title: "\uFFFC" }))
   assert.strictEqual(saved.title, "")
 })
+
+it.live("the receipt lookup binds the same titled operation that was operated", () => effect {
+  const seen: unknown[] = []
+  const plugin = {
+    operateReminder: async (operation: unknown) => { seen.push(operation); return { status: "applied" } },
+    reminderOperationReceipt: async (operation: unknown) => { seen.push(operation); return { status: "applied" } },
+  }
+  const reminders = remindersClient({ plugin: plugin as never })
+  const operation = { operation: { type: "reminder_create", fields: { title: "\u200b", body: "\u2800" } } }
+  try promise(() => reminders.operate(operation as never))
+  try promise(() => reminders.operationReceipt(operation as never))
+  assert.deepStrictEqual(seen[0], seen[1])
+  assert.strictEqual(JSON.stringify(seen[0]).includes("\u200b"), false)
+})
