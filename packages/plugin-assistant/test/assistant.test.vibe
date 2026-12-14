@@ -542,6 +542,37 @@ it.effect(`Name a reminder by its words in order without repeating the whole tit
   }
 })
 
+it.effect(`Name a goal, reminder and routine past their accents, with a literal title still winning (spec/assistant/names.md, "Story: Name what I keep without repeating its whole title"; spec/assistant/names.md, "A title that is the name wins, and otherwise the titles that hold the name's words are the candidates")`, effect () => {
+  const seen = ports()
+  seen.answers.push(check({}), check({}), check({}))
+  provide portsLayer(seen) {
+    try changeGoal({ op: "create", title: "Café reservation", cadence: "none" }, "af1")
+    try changeGoal({ op: "create", title: "Cafe racer photos", cadence: "none" }, "af2")
+    try changeGoal({ op: "create", title: "Søren call", cadence: "none" }, "af3")
+    const paused = try changeGoal({ op: "update", target: "cafe reservation", status: "paused" }, "af4")
+    const literalFirst = try changeGoal({ op: "update", target: "cafe", status: "paused" }, "af5")
+    const deleted = try changeGoal({ op: "delete", target: "soren call" }, "af6")
+    const missing = try changeGoal({ op: "update", target: "zzz", status: "paused" }, "af7")
+    try createReminder({ ...asked("af8"), plan: { ...plan, title: "Straße walk" } })
+    const renamed = try renameReminder("strasse walk", "Evening walk", "af9")
+    try changeRoutine({ op: "create", title: "Café stretch", windows: ["morning"] }, "af10")
+    const routinePaused = try changeRoutine({ op: "pause", target: "cafe stretch" }, "af11")
+    const routineMissing = try changeRoutine({ op: "pause", target: "Meditate" }, "af12")
+    const goals = (try listGoals()).map(({ record, goal }) => [record.title, goal.status])
+    try equal({
+      paused: [paused.success, paused.text], literalFirst: [literalFirst.success, literalFirst.text],
+      deleted: deleted.success, missing: [missing.success, outcomeOf(missing).outcome ?? null], goals,
+      renamed: renamed.success, titles: rowsOf(seen, reminderKind).map((row) => row.promptInstructions),
+      routinePaused: [routinePaused.success, routinePaused.text], routineMissing: routineMissing.success,
+    }, {
+      paused: [true, '"Café reservation" is now paused.'], literalFirst: [true, '"Cafe racer photos" is now paused.'],
+      deleted: true, missing: [false, "not_found"], goals: [["Café reservation", "GoalPaused"], ["Cafe racer photos", "GoalPaused"]],
+      renamed: true, titles: ["Evening walk"],
+      routinePaused: [true, '"Café stretch" is now paused.'], routineMissing: false,
+    })
+  }
+})
+
 it.effect('A reminder I named nudges me again on the channels I chose until I answer it, and a phone nudge inside my quiet hours is held (spec/assistant/reminderEscalation.md, "Story: Nudge me again about a reminder I did not answer, never in my quiet hours"; spec/assistant/reminderEscalation.md, "A requested channel takes only the requested steps, and every other channel keeps its steps"; spec/assistant/reminderEscalation.md, "New steps keep the quiet hours of the reminder"; spec/assistant/reminderEscalation.md, "A step nudges only while its firing is unanswered, and a phone step inside quiet hours is held")', effect () => {
   const seen = ports()
   seen.answers.push(check({}))

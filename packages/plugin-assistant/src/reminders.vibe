@@ -17,7 +17,7 @@ import { appliedReceipt, attributed, failedReceipt, unchangedReceipt, type Attem
 import { ReminderAnswer, ReminderCheck, ReminderDue, ReminderEscalation, ReminderPlan } from "./requests.schema.vibe"
 import { namedRoutines } from "./routines.vibe"
 import { ownerClockAt } from "./timezone.vibe"
-import { plain } from "./todos.vibe"
+import { foldedPlain, plain } from "./todos.vibe"
 
 import { civilDate, fireTimeText, hhmm, localMinutes, minuteOf, nextDate, offsetInstant, phoneWallTime, wallText, zonedInstant } from "./time.vibe"
 
@@ -359,18 +359,24 @@ const decodeEscalation = Schema.decodeUnknownOption(ReminderEscalation, { onExce
 export function namedAmong<A>(items: readonly A[], target: string, idOf: (item: A) => string, titleOf: (item: A) => string): readonly A[] {
   const name = plain(target)
   const same = items.filter((item) => idOf(item) === target || plain(titleOf(item)) === name)
-  const holds = (title: string) => {
-    const words = plain(title).split(" ")
+  const holdsWith = (keyOf: (text: string) => string, wanted: string) => (title: string) => {
+    const words = keyOf(title).split(" ")
     let at = 0
-    for (const word of name.split(" ")) {
+    for (const word of wanted.split(" ")) {
       const found = words.indexOf(word, at)
       if (found < 0) return false
       at = found + 1
     }
     return true
   }
-  const holding = name === "" ? [] : items.filter((item) => holds(titleOf(item)))
-  return namedCount(same.length, holding.length) === same.length ? same : holding
+  const holding = name === "" ? [] : items.filter((item) => holdsWith(plain, name)(titleOf(item)))
+  const literal = namedCount(same.length, holding.length) === same.length ? same : holding
+  if (literal.length > 0) return literal
+  const folded = foldedPlain(target)
+  if (folded === "") return literal
+  const foldedSame = items.filter((item) => foldedPlain(titleOf(item)) === folded)
+  const foldedHolding = items.filter((item) => holdsWith(foldedPlain, folded)(titleOf(item)))
+  return namedCount(foldedSame.length, foldedHolding.length) === foldedSame.length ? foldedSame : foldedHolding
 }
 
 function remindersNamed(rows: readonly TaskRow[], target: string): readonly TaskRow[] {

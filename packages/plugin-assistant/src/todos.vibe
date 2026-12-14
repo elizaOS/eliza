@@ -29,6 +29,9 @@ export function renderTodos(todos: readonly Todo[], includeClosed: boolean): str
 const loosePunctuation = /(?<![\p{L}\p{N}])#|#(?=[\p{L}\p{N}])|(?!#)\p{P}/gu
 export const plain = (text: string) => text.normalize("NFKC").toLowerCase()
   .replace(loosePunctuation, " ").replace(/\s+/gu, " ").trim()
+const latinLetters: Readonly<Record<string, string>> = { "æ": "ae", "œ": "oe", "ø": "o", "ß": "ss", "ł": "l", "đ": "d", "ð": "d", "þ": "th", "ħ": "h", "ŋ": "n" }
+export const latinFolded = (text: string) => text.normalize("NFKD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFKC").toLowerCase().replace(/[æœøßłđðþħŋ]/gu, (letter) => latinLetters[letter] ?? letter)
+export const foldedPlain = (text: string) => latinFolded(plain(text))
 const isOpen = (todo: Todo) => todo.todoStatus === "TodoPending" || todo.todoStatus === "TodoInProgress"
 const wordsOf = (text: string) => new Set(plain(text).split(" ").filter((word) => word !== ""))
 
