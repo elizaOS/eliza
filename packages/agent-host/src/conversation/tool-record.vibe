@@ -1,8 +1,9 @@
 // spec/agent/conversation/planning.md, "An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended"
 import { Schema } from "effect"
-import { truncateWellFormed, type GenerateTextParams, type ToolCall } from "@elizaos/core"
+import { asRecord, truncateWellFormed, type GenerateTextParams, type ToolCall } from "@elizaos/core"
 import { carriesARecord, maxRecordedArguments, maxRecordedValueChars, recordedOutcome, recordedSteps, type RecordedOutcome } from "../../gen/agent__conversation__planning.ts"
 import type { PlannedStep } from "./planning.vibe"
+import { GET_LIVE_CONTEXT_NAME } from "./planner-profile.vibe"
 import { maxCueLength } from "./reply-text.vibe"
 
 type ChatMessage = NonNullable<GenerateTextParams["messages"]>[number]
@@ -179,10 +180,39 @@ function scrubUnknown(value: unknown, text: string, notice: string): unknown {
   return value
 }
 
+const oneTurnScopes = new Set(["screen", "device_status", "reviewed_email", "browser_page"])
+
+function historyExchange(exchange: RecordedExchange): RecordedExchange {
+  const oneTurn = new Map<string, string[]>()
+  for (const call of exchange.toolCalls) {
+    if (call.name !== GET_LIVE_CONTEXT_NAME) continue
+    const scopes = asRecord(typeof call.arguments === "string" ? parseJsonSafe(call.arguments) : call.arguments)?.scopes
+    if (!Array.isArray(scopes)) continue
+    const privateScopes = scopes.filter((key): key is string => typeof key === "string" && oneTurnScopes.has(key.trim().toLowerCase()))
+    if (privateScopes.length > 0) oneTurn.set(call.id, privateScopes)
+  }
+  if (oneTurn.size === 0) return exchange
+  return {
+    ...exchange,
+    toolResults: exchange.toolResults.map((result) => {
+      const scopes = oneTurn.get(result.toolCallId)
+      if (scopes === undefined) return result
+      const data = asRecord(asRecord(parseJsonSafe(result.content))?.data)
+      const context = asRecord(data?.context)
+      if (context && scopes.every((key) => {
+        const value = asRecord(context[key])
+        return value?.available === false || (value?.observation === null && value.voiceUi === null && value.screen === undefined)
+      })) return result
+      return { ...result, content: '{"available":false,"reason":"previous_turn"}' }
+    }),
+  }
+}
+
 function boundedTranscript(transcript: readonly RecordedExchange[]): RecordedExchange[] {
   const kept: RecordedExchange[] = []
   let bytes = 2
-  for (const exchange of transcript) {
+  for (const original of transcript) {
+    const exchange = historyExchange(original)
     const raw = JSON.stringify(exchange)
     if (bytes + raw.length <= maxTranscriptBytes) {
       kept.push(exchange)
@@ -369,7 +399,7 @@ export function recordedTurn(stored: unknown, redacted: boolean, replyId: string
   const record = storedRecord(stored)
   if (record === undefined || redacted) return []
   if (record.transcript !== undefined && record.transcript.length > 0) {
-    return record.transcript.flatMap((exchange): ChatMessage[] => [
+    return record.transcript.map(historyExchange).flatMap((exchange): ChatMessage[] => [
       {
         role: "assistant",
         content: exchange.content,
