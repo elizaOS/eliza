@@ -69,14 +69,17 @@ export function targetOf(open: CalendarObject | undefined): Target | undefined {
   return open?.kind === "calendar-event" ? { sourceId: open.accountId, sourceRevision: open.sourceRevision, eventId: open.id, revision: open.revision } : undefined
 }
 
+const rendersFolded = (text: string): string =>
+  text.normalize("NFKC").replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").trim().replace(/\s+/g, " ").toLocaleLowerCase()
+
 export function foldedIncludes(title: string, name: string): boolean {
-  const fold = (text: string) => text.normalize("NFKC").toLowerCase().trim()
-  return fold(title).includes(fold(name))
+  const foldedName = rendersFolded(name)
+  return foldedName !== "" && rendersFolded(title).includes(foldedName)
 }
 
 export function sameTitle(title: string, name: string): boolean {
-  const fold = (text: string) => text.normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase()
-  return fold(title) !== "" && fold(title) === fold(name)
+  const foldedTitle = rendersFolded(title)
+  return foldedTitle !== "" && foldedTitle === rendersFolded(name)
 }
 
 export function actOf(op: CalendarOperation): Action | undefined {

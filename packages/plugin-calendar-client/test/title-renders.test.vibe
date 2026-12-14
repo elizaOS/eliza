@@ -1,0 +1,12 @@
+// spec/calendar/screen/actions.md, "Story: Let the agent change my phone's calendar only through my reviews"
+import { assert, it } from "@effect/vitest"
+import { foldedIncludes, sameTitle } from "../src/screen/executor.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(foldedIncludes("Meet", ""), false)
+    assert.strictEqual(foldedIncludes("Meet", "\u200b"), false)
+    assert.strictEqual(sameTitle("\u200b", "\ufeff"), false)
+    assert.strictEqual(sameTitle(" Meet ", "meet"), true)
+  })
+})
