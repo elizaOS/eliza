@@ -17,6 +17,8 @@ import {
 import {
   evaluateFormVisibility,
   resolveFormDefinition,
+  visibleId,
+  visibleText,
   type FormDefinitionInput,
   type ResolvedFormDefinition,
 } from "./definition.vibe"
@@ -73,37 +75,19 @@ export interface FormServiceHost {
 }
 
 
-const BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
-
-// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
-// control or format controls) name nothing here: trim() alone let a value
-// made only of them count as given instead of reading as unset like an
-// empty one. Only an all-blank value reads as unset; a visible value is
-// returned unmutated apart from trimming the ends.
-export function visibleText(value: string | undefined): string | undefined {
-  if (value === undefined) return undefined
-  const trimmed = value.trim()
-  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
-}
-
-// An opaque identifier carrying a blank-rendering character anywhere is
-// refused rather than stripped into a different identifier.
-export function visibleId(value: string | undefined): string | undefined {
-  const trimmed = value?.trim()
-  return trimmed === undefined || trimmed === "" || trimmed.replace(BLANK_RENDERING, "") !== trimmed ? undefined : trimmed
-}
-
+export { visibleId, visibleText }
 const indexCacheKey = "form:sessions:index"
 
 effect function sessionKey(ref: FormReference) {
-  if (visibleId(ref.ownerId) === undefined) throw new MissingFormIdentity({ field: "owner" })
-  if (visibleId(ref.sessionId) === undefined) throw new MissingFormIdentity({ field: "session" })
-  return "form:" + ref.ownerId.length + ":" + ref.ownerId + ":" + ref.sessionId
+  const ownerId = visibleId(ref.ownerId)
+  if (ownerId === undefined) throw new MissingFormIdentity({ field: "owner" })
+  const sessionId = visibleId(ref.sessionId)
+  if (sessionId === undefined) throw new MissingFormIdentity({ field: "session" })
+  return "form:" + ownerId.length + ":" + ownerId + ":" + sessionId
 }
 
 effect function verifyOwner(ref: FormReference, session: FormSession) {
-  if (session.ownerId !== "" && session.ownerId !== ref.ownerId) {
+  if (session.ownerId !== "" && visibleId(session.ownerId) !== visibleId(ref.ownerId)) {
     throw new MismatchedFormOwner({ sessionId: ref.sessionId })
   }
 }
