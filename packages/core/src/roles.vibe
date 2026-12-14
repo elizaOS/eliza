@@ -621,16 +621,25 @@ export function matchEntityToConnectorAdminWhitelist(
   if (!entityMetadata || typeof entityMetadata !== "object") return null
 
   const normalizedWhitelist = normalizeConnectorAdminWhitelist(whitelist)
+  const metadataByConnector = new Map<string, Record<string, unknown>>()
+  for (const [connector, meta] of Object.entries(entityMetadata)) {
+    const record = asRecord(meta)
+    if (!record) continue
+    const key = normalizeConnectorSource(connector) || connector
+    if (!metadataByConnector.has(key)) metadataByConnector.set(key, record)
+  }
   for (const [connector, platformIds] of Object.entries(normalizedWhitelist)) {
-    const connectorMeta = asRecord(entityMetadata[connector])
+    const connectorMeta = metadataByConnector.get(
+      normalizeConnectorSource(connector) || connector,
+    )
     if (!connectorMeta) {
       continue
     }
 
     for (const field of CONNECTOR_STABLE_ID_FIELDS) {
       const value = connectorMeta[field]
-      if (typeof value === "string" && platformIds.includes(value)) {
-        return { connector, matchedValue: value, matchedField: field }
+      if (typeof value === "string" && platformIds.includes(value.trim())) {
+        return { connector, matchedValue: value.trim(), matchedField: field }
       }
     }
   }
