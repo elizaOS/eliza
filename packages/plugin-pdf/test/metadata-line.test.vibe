@@ -1,9 +1,12 @@
 // spec/pdf/index.md, "Story: Read text and metadata from a PDF"
 import { assert, it } from "@effect/vitest"
-import { PdfService } from "../src/index.vibe"
+import { readInfoText } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof PdfService, "function")
+    assert.strictEqual(readInfoText({ title: "A\nB" }, "title"), "A B")
+    assert.strictEqual(readInfoText({ title: "A\u0007B\u2028C" }, "title"), "A B C")
+    assert.strictEqual(readInfoText({ title: "\n\t" }, "title"), undefined)
+    assert.strictEqual(readInfoText({ title: 42 }, "title"), undefined)
   })
 })
