@@ -24,13 +24,13 @@ function registryOf(runtime: IAgentRuntime): Map<DeviceOperationType, DeviceProp
 
 export effect function registerDeviceProposalFamily(runtime: IAgentRuntime, family: DeviceProposalFamily): void!FamilyConflict {
   const registry = registryOf(runtime)
-  const claimed = family.types.find((type) => { const owner = registry.get(type); return owner !== undefined && owner !== family })
+  const claimed = family.types.find((type) => { const owner = registry.get(type); return owner !== undefined && owner !== family && owner.name !== family.name })
   const foreign = family.forms.flatMap(({ types }) => types).find((type) => !family.types.includes(type))
   if (!registrationAdmitted(claimed !== undefined, foreign === undefined)) {
     throw new FamilyConflict({ family: family.name, type: claimed ?? foreign ?? "" })
   }
   for (const [type, owner] of registry) {
-    if (owner === family && !family.types.includes(type)) registry.delete(type)
+    if ((owner === family || owner.name === family.name) && !family.types.includes(type)) registry.delete(type)
   }
   for (const type of family.types) registry.set(type, family)
 }
