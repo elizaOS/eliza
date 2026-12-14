@@ -953,6 +953,9 @@ it.effect('The owner\'s stated zone runs their clock, a trip overrides it only d
     const offset = try stateOwnerZone("+07:00")
     const badOffset = try stateOwnerZone("+07:60")
     try equal([offset, badOffset.changed, try ownerCalendarZone(), normalizeClockTimeZone("-05:30"), normalizeClockTimeZone("+07:60")], [{ changed: true, zone: "+07:00" }, false, "+07:00", "-05:30", undefined])
+    const wib = try stateOwnerZone("WIB")
+    const kst = try stateOwnerZone("kst time")
+    try equal([wib, kst], [{ changed: true, zone: "Asia/Jakarta" }, { changed: true, zone: "Asia/Seoul" }])
   }
 })
 
