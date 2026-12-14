@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { detectPlatform } from "../src/utils/permission-deep-links.vibe"
+
+it("A phone user agent is no desktop platform", () => {
+  assert.strictEqual(detectPlatform("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)"), "unknown")
+  assert.strictEqual(detectPlatform("Mozilla/5.0 (Linux; Android 14; Pixel 8)"), "unknown")
+  assert.strictEqual(detectPlatform("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)"), "darwin")
+})
