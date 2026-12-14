@@ -1,0 +1,10 @@
+// spec/imessage/contacts.md, "A real contact name stands past an earlier blank one"
+import { assert, it } from "@effect/vitest"
+import { parseContactsOutput } from "../src/contacts.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const map = parseContactsOutput("x\t+15551234567\t \textra\ny\t+15551234567\tAda\textra")
+    assert.deepStrictEqual([...map.values()], [{ name: "Ada" }])
+  })
+})
