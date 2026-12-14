@@ -1,0 +1,10 @@
+// spec/cloud/billing/allowance.md, "Story: Lose the allowance of a refunded invoice, and get it back if I win the dispute"
+import { assert, it } from "@effect/vitest"
+import { grantMonthKey } from "../src/billing/allowance.vibe"
+
+it("a grant month key names only its own grant (spec/cloud/billing/allowance.md)", () => {
+  assert.strictEqual(grantMonthKey("a/b", 0), "grant/a%2Fb/0")
+  assert.isFalse(grantMonthKey("a/b", 0).startsWith("grant/a/"))
+  assert.notStrictEqual(grantMonthKey("a/b", 0), grantMonthKey("a%2Fb", 0))
+  assert.strictEqual(grantMonthKey("plain-grant", 2), "grant/plain-grant/2")
+})

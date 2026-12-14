@@ -55,7 +55,7 @@ export interface AllowanceView {
 }
 
 export function grantMonthKey(grantId: string, month: number): string {
-  return `grant/${grantId}/${month}`
+  return `grant/${encodeURIComponent(grantId)}/${month}`
 }
 
 export function addUtcMonths(at: number, months: number): number {
@@ -145,7 +145,7 @@ function closingPrefix(closing: Closing): string {
   switch (closing.kind) {
     case "SubscriptionEnded": return closing.environment === undefined ? "renewal/" : renewalKey(closing.environment, "")
     case "SupersededByPaid": return "grant/"
-    case "GrantRevoked": return `grant/${closing.grantId}/`
+    case "GrantRevoked": return `grant/${encodeURIComponent(closing.grantId)}/`
     default: {
       const _exhaustive: never = closing
       return _exhaustive
