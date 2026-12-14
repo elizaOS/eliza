@@ -1,9 +1,15 @@
 // spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
 import { assert, it } from "@effect/vitest"
-import { registerMediaModels } from "../src/index.vibe"
+import { spelledOption, transcriptionResponseFormatOf, ttsFormatOf } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof registerMediaModels, "function")
+    assert.strictEqual(spelledOption(" HD ", ["standard", "hd"] as const), "hd")
+    assert.strictEqual(spelledOption("Vivid", ["vivid", "natural"] as const), "vivid")
+    assert.strictEqual(transcriptionResponseFormatOf("Verbose_JSON"), "verbose_json")
+    assert.strictEqual(ttsFormatOf("MP3"), "mp3")
+    assert.strictEqual(spelledOption("bogus", ["standard", "hd"] as const), undefined)
+    assert.strictEqual(ttsFormatOf("bogus"), undefined)
+    assert.strictEqual(transcriptionResponseFormatOf(42), undefined)
   })
 })

@@ -253,7 +253,7 @@ type MediaRegistrationHandler = Parameters<typeof registerProviderModels>[2][num
 type MediaRegistrationParams = Parameters<MediaRegistrationHandler>[1]
 type MediaRegistrationResult = Awaited<ReturnType<MediaRegistrationHandler>>
 
-function spelledOption<T extends string>(value: unknown, allowed: readonly T[]): T | undefined {
+export function spelledOption<T extends string>(value: unknown, allowed: readonly T[]): T | undefined {
   if (typeof value !== "string") return undefined
   const normalized = value.trim().toLowerCase() as T
   return allowed.includes(normalized) ? normalized : undefined
@@ -285,11 +285,11 @@ function invokeImageDescription(
   return handleImageDescription(runtime, parsed)
 }
 
-function ttsFormatOf(value: unknown): TTSOutputFormat | undefined {
+export function ttsFormatOf(value: unknown): TTSOutputFormat | undefined {
   return spelledOption(value, ["mp3", "opus", "aac", "flac", "wav", "pcm"] as const)
 }
 
-function transcriptionResponseFormatOf(value: unknown): LocalTranscriptionParams["responseFormat"] | undefined {
+export function transcriptionResponseFormatOf(value: unknown): LocalTranscriptionParams["responseFormat"] | undefined {
   return spelledOption(value, ["json", "text", "srt", "verbose_json", "vtt"] as const)
 }
 
