@@ -1,0 +1,10 @@
+import { assert, describe, it } from "@effect/vitest"
+import { answeredWith } from "../src/plugin/providers.vibe"
+
+describe("answeredWith spelling", () => {
+  it("reads an invitation answer past its case and padding", () => {
+    const event = { attendees: [{ self: true, responseStatus: " Accepted " }, { self: false, responseStatus: "declined" }] } as never
+    assert.isTrue(answeredWith(event, "accepted"))
+    assert.isFalse(answeredWith(event, "declined"))
+  })
+})
