@@ -56,8 +56,9 @@ function parseIntegerParam(raw: string | undefined): number | undefined {
   return Number.isSafeInteger(value) ? value : undefined
 }
 
-function windowFromQuery(query: ReadonlyMap<string, string>): HealthWindow | undefined {
+export function healthWindowFromQuery(query: ReadonlyMap<string, string>): HealthWindow | undefined {
   const day = query.get("day")?.trim()
+  if ((day === undefined || day === "") && (query.get("timeZone")?.trim() ?? "") !== "") return undefined
   if (day !== undefined && day !== "") {
     const timeZone = query.get("timeZone")?.trim() || "UTC"
     return localDayWindow(day, timeZone)
@@ -105,7 +106,7 @@ export function healthRoutes(resolveContext: () => Promise<HealthRouteContext | 
     input: HealthRouteInput,
     run: (context: HealthRouteContext, window: HealthWindow) => Promise<HealthRouteReply>,
   ): Promise<HealthRouteReply> => withReadyContext((context) => {
-    const window = windowFromQuery(input.query)
+    const window = healthWindowFromQuery(input.query)
     return window === undefined
       ? Promise.resolve(refused(400, "HEALTH_WINDOW_INVALID", "Provide a valid fromMs/untilMs UTC range or day (YYYY-MM-DD) with optional IANA timeZone."))
       : run(context, window)

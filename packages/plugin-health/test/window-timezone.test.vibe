@@ -1,0 +1,11 @@
+// spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"
+import { assert, it } from "@effect/vitest"
+import { healthWindowFromQuery } from "../src/routes.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.isUndefined(healthWindowFromQuery(new Map([["fromMs", "1000"], ["untilMs", "2000"], ["timeZone", "Asia/Jakarta"]])))
+    assert.deepStrictEqual(healthWindowFromQuery(new Map([["fromMs", "1000"], ["untilMs", "2000"]])), { fromMs: 1000, untilMs: 2000 })
+    assert.isDefined(healthWindowFromQuery(new Map([["day", "2026-03-10"], ["timeZone", "Asia/Jakarta"]])))
+  })
+})
