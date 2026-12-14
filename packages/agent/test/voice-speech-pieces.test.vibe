@@ -33,6 +33,8 @@ it.effect("Cloud speech goes in pieces: abbreviations never end a piece and ever
     assert.isAtMost(plain[0]?.length ?? 0, CLOUD_FIRST_SPEECH_CHARS)
     assert.deepStrictEqual(oneWordFirst, ["x".repeat(300), "and then some more words."])
     assert.deepStrictEqual(short, ["Hello there."])
+    const quoted = try planCloudSpeechChunks(`She said \u201cwe are done for today.\u201d ${Array.from({ length: 12 }, () => sentence).join(" ")}`)
+    assert.strictEqual(quoted[0], "She said \u201cwe are done for today.\u201d")
     assert.deepStrictEqual(empty, [])
   })
 })
