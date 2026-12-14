@@ -6,4 +6,6 @@ it("the named country code is read (spec/os/image/qualification.md)", () => {
   assert.strictEqual(deriveFacts({ wifiCountry: "Country code is US" }).wifiCountry, "US")
   assert.strictEqual(deriveFacts({ wifiCountry: "country code: ID" }).wifiCountry, "ID")
   assert.strictEqual(deriveFacts({ wifiCountry: "Country code DE" }).wifiCountry, "DE")
+  assert.strictEqual(deriveFacts({ wifiCountry: "Country code is unknown" }).wifiCountry, null)
+  assert.strictEqual(deriveFacts({ wifiCountry: "country of origin: US" }).wifiCountry, null)
 })
