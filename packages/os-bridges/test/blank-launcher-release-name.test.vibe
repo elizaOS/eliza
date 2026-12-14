@@ -1,0 +1,14 @@
+// spec/os/launcherUpdate/index.md, "A release names its variant, signer, version, download address, digest, size, version name and notes"
+import { assert, it } from "@effect/vitest"
+import { shownVersionName, visibleText } from "../src/bridges/launcher-update.vibe"
+
+it.effect("a blank-rendering launcher version name or notes read as absent", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(shownVersionName("\u200b\u200b"), "")
+    assert.strictEqual(shownVersionName("\uFFFC"), "")
+    assert.strictEqual(shownVersionName("\u{16FE4}"), "")
+    assert.strictEqual(shownVersionName("1.2.3"), "1.2.3")
+    assert.strictEqual(visibleText("\u200b"), undefined)
+    assert.strictEqual(visibleText("Fixed the launcher"), "Fixed the launcher")
+  })
+})
