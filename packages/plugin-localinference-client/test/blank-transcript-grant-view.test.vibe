@@ -1,0 +1,20 @@
+// spec/localInference/transcriptPrivacy.md, "Story: Share a transcript only as its consent allows"
+import { assert, it } from "@effect/vitest"
+import { transcriptGrantText, transcriptGrantsView } from "../src/transcript-privacy.vibe"
+
+it("blank-rendering transcript grant text reads as unset", () => {
+  assert.strictEqual(transcriptGrantText("\u200b"), undefined)
+  assert.strictEqual(transcriptGrantText("\u0301"), undefined)
+  assert.strictEqual(transcriptGrantText("\uFFFF"), undefined)
+  assert.strictEqual(transcriptGrantText("\uFFFE"), undefined)
+  assert.strictEqual(transcriptGrantText("e\u0301"), "e\u0301")
+})
+
+it("no transcript grant is listed under a blank-rendering grantee", () => {
+  assert.deepStrictEqual(transcriptGrantsView([
+    { grantee: "\u2800", mode: "RedactedShare", grantedByAdmin: true },
+    { grantee: "ana\uFFFE", mode: "FullShare", grantedByAdmin: true },
+    { grantee: "\u0301ana", mode: "RedactedShare", grantedByAdmin: false },
+    { grantee: " ana ", mode: "RedactedShare", grantedByAdmin: false },
+  ]), [{ grantee: "ana", mode: "RedactedShare", grantedByAdmin: false }])
+})
