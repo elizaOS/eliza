@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { localDayOfInstant, localDayWindow } from "../src/timezone.vibe"
+
+describe("local day windows in early years", () => {
+  it("keeps a local day in a year under 100 in its own year", () => {
+    const window = localDayWindow("0099-01-15", "UTC")
+    assert.isDefined(window)
+    assert.strictEqual((window?.untilMs ?? 0) - (window?.fromMs ?? 0), 86_400_000)
+    assert.strictEqual(localDayOfInstant(window?.fromMs ?? 0, "UTC"), "0099-01-15")
+    assert.isUndefined(localDayWindow("0099-02-30", "UTC"))
+  })
+})
