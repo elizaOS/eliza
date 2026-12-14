@@ -320,8 +320,8 @@ export function parseBoolSetting(value: unknown, fallback: boolean): boolean {
   if (typeof value === "boolean") return value
   if (typeof value === "string") {
     const lower = value.trim().toLowerCase()
-    if (lower === "true" || lower === "yes" || lower === "1" || lower === "on") return true
-    if (lower === "false" || lower === "no" || lower === "0" || lower === "off") return false
+    if (lower === "true" || lower === "yes" || lower === "y" || lower === "1" || lower === "on" || lower === "enabled") return true
+    if (lower === "false" || lower === "no" || lower === "n" || lower === "0" || lower === "off" || lower === "disabled") return false
   }
   return fallback
 }
