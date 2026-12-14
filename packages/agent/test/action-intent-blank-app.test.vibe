@@ -1,0 +1,10 @@
+// spec/agent/conversation/replyStream.md, "Story: See a reply as it is written"
+import { assert, it } from "@effect/vitest"
+import { actionIntent } from "../src/client/stream-reader.vibe"
+
+it("no app is named that a step label does not name (spec/agent/conversation/replyStream.md)", () => {
+  assert.strictEqual(actionIntent("VIEWS", "Using "), "check the view")
+  assert.strictEqual(actionIntent("CUSTOM_SEARCH", "Using  "), "work on that")
+  assert.strictEqual(actionIntent("VIEWS", "Using Gmail"), "open Gmail")
+  assert.strictEqual(actionIntent("VIEWS", "Using  Gmail "), "open Gmail")
+})

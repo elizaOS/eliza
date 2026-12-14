@@ -179,7 +179,7 @@ export function stepNarration(steps: readonly ShownStep[], previousCount: number
   if (next === undefined || previous === undefined || !mayNarrateHandoff(quiet, previousCount, steps.map((step) => step.status === "running"))) return undefined
   const outcome = previous.status === "not_done" ? "That step didn’t finish."
     : previous.status === "proposed" ? (previous.name === "VIEWS" ? "The view is ready to open." : "I’ve prepared that action.")
-    : previous.label.startsWith("Using ") ? `I’ve finished that step in ${previous.label.slice(6)}.` : "I’ve finished that step."
+    : previous.label.startsWith("Using ") && previous.label.slice(6).trim() !== "" ? `I’ve finished that step in ${previous.label.slice(6).trim()}.` : "I’ve finished that step."
   return `${outcome} Next I’ll ${intent ?? actionIntent(next.name, next.label)}.`
 }
 
