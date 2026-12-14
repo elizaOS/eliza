@@ -95,6 +95,7 @@ export function makeMemoryTodoStore(seed: Readonly<Record<string, Todos>> = {}):
       return get(ownerId)
     },
     effect mutate(ownerId: string, event: Event) {
+      if (ownerId.trim() === "") throw new TodoMutationRejected({ ownerId, reason: "Todo owner must not be blank" })
       const current = get(ownerId)
       const next = apply(current, event) catch effect () => {
         throw new TodoMutationRejected({ ownerId, reason: `Todo mutation refused: ${event.type}` })
@@ -136,6 +137,7 @@ export function makeDatabaseTodoStore(adapter: TodoCacheAdapter, keyPrefix = "el
       return try load(ownerId)
     },
     effect mutate(ownerId: string, event: Event) {
+      if (ownerId.trim() === "") throw new TodoMutationRejected({ ownerId, reason: "Todo owner must not be blank" })
       const current = try load(ownerId)
       const next = apply(current, event) catch effect () => {
         throw new TodoMutationRejected({ ownerId, reason: `Todo mutation refused: ${event.type}` })

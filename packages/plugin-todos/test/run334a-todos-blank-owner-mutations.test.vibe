@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { TodoMutationRejected, confirmClearTodos, createTodoItem, deleteTodoItem, listTodos, makeMemoryTodoStoreLayer, previewClearTodos, renameTodoItem, setTodoItemStatus } from "../src/index.vibe"
+import { TodoMutationRejected, confirmClearTodos, createTodoItem, deleteTodoItem, listTodos, makeDatabaseTodoStore, makeMemoryTodoStore, makeMemoryTodoStoreLayer, previewClearTodos, renameTodoItem, setTodoItemStatus } from "../src/index.vibe"
 
 describe("todo blank owner", () => {
   it.effect("changes no to-do list for an owner that renders as nothing", effect () => {
@@ -10,6 +10,8 @@ describe("todo blank owner", () => {
       const blankDelete = deleteTodoItem("  ", "k1", "Buy milk", 1) catch (error) => error instanceof TodoMutationRejected ? "refused" : "unexpected"
       const blankPreview = previewClearTodos(" ", "k2") catch (error) => error instanceof TodoMutationRejected ? "refused" : "unexpected"
       const blankClear = confirmClearTodos("", "k2", true) catch (error) => error instanceof TodoMutationRejected ? "refused" : "unexpected"
+      const blankStore = makeMemoryTodoStore().mutate("   ", { type: "createTodo", key: "k1", content: "Buy milk", affirmed: false }) catch (error) => error instanceof TodoMutationRejected ? "refused" : "unexpected"
+      const blankDatabase = makeDatabaseTodoStore({ getCaches: async () => new Map(), setCaches: async () => {} } as never).mutate("   ", { type: "createTodo", key: "k1", content: "Buy milk", affirmed: false }) catch (error) => error instanceof TodoMutationRejected ? "refused" : "unexpected"
       try createTodoItem("owner-a", "k3", "Buy milk")
       const owned = try listTodos("owner-a", { tag: "EveryTodo" })
       try Effect.try(() => {
@@ -19,6 +21,8 @@ describe("todo blank owner", () => {
         assert.strictEqual(blankDelete, "refused")
         assert.strictEqual(blankPreview, "refused")
         assert.strictEqual(blankClear, "refused")
+        assert.strictEqual(blankStore, "refused")
+        assert.strictEqual(blankDatabase, "refused")
         assert.strictEqual(owned.length, 1)
       })
     }
