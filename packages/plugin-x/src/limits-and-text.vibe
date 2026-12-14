@@ -234,9 +234,12 @@ export function isDuplicateTweetText(candidate: string, recentPosts: readonly st
     if (trimmed === earlierTrimmed) return true
     const earlierWords = normalizeTweetWords(earlierTrimmed)
     if (candidateWords.length === 0 || earlierWords.length === 0) continue
+    const shorter = Math.min(candidateWords.length, earlierWords.length)
+    const longer = Math.max(candidateWords.length, earlierWords.length)
     if (
-      containsWordSubsequence(candidateWords, earlierWords) ||
-      containsWordSubsequence(earlierWords, candidateWords)
+      shorter * 10 >= longer * 9 &&
+      (containsWordSubsequence(candidateWords, earlierWords) ||
+        containsWordSubsequence(earlierWords, candidateWords))
     ) {
       return true
     }

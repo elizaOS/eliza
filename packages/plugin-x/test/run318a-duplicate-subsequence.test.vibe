@@ -1,0 +1,10 @@
+// run318a-x-duplicate-subsequence
+import { assert, it } from "@effect/vitest"
+import { isDuplicateTweetText } from "../src/limits-and-text.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.equal(isDuplicateTweetText("hello", ["hello brave new world today"]), false)
+    assert.equal(isDuplicateTweetText("hello brave new world today", ["hello brave new world today again"]), true)
+  })
+})
