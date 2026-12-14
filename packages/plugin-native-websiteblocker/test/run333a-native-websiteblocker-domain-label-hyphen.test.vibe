@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { matchesDomain } from "../src/index.vibe"
+
+describe("matchesDomain labels", () => {
+  it("blocks no domain whose label starts or ends with a hyphen", () => {
+    assert.isFalse(matchesDomain("-example.com", "-example.com"))
+    assert.isFalse(matchesDomain("example-.com", "example-.com"))
+    assert.isFalse(matchesDomain(`${"a".repeat(64)}.com`, `${"a".repeat(64)}.com`))
+    assert.isTrue(matchesDomain("my-example.com", "my-example.com"))
+  })
+})
