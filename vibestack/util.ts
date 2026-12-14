@@ -619,6 +619,21 @@ export const areaDirs = (root: string, spec: string): string[] => {
   return dir ? [dir, ...companions(root, spec)] : [];
 };
 /** Parse a TOML string array value (e.g. `members = [...]`) under a matching `[section]`. */
+function stripTomlComment(line: string): string {
+  let quote = "";
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!;
+    if (quote === '"') {
+      if (ch === "\\") i++;
+      else if (ch === '"') quote = "";
+    } else if (quote === "'") {
+      if (ch === "'") quote = "";
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "#") return line.slice(0, i);
+  }
+  return line;
+}
+
 export function parseTomlStringArray(content: string, sectionHeaderRe: RegExp, keyName: string): string[] {
   const lines = content.split(/\r?\n/);
   let inSection = false;
@@ -627,7 +642,7 @@ export function parseTomlStringArray(content: string, sectionHeaderRe: RegExp, k
   const results: string[] = [];
 
   for (const rawLine of lines) {
-    const line = rawLine.replace(/#.*$/, "").trim();
+    const line = stripTomlComment(rawLine).trim();
     if (!line) continue;
     if (line.startsWith("[")) {
       if (collecting) break;
@@ -1853,7 +1868,7 @@ export function readRawCargoPackageName(cargoTomlPath: string): string | undefin
     const text = fs.readFileSync(cargoTomlPath, "utf8");
     let inPkg = false;
     for (const rawLine of text.split(/\r?\n/)) {
-      const line = rawLine.replace(/#.*$/, "").trim();
+      const line = stripTomlComment(rawLine).trim();
       if (!line) continue;
       if (line.startsWith("[")) {
         inPkg = /^\[package\]$/i.test(line);
