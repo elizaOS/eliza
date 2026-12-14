@@ -1,0 +1,10 @@
+// run325a-x-quote-id-encoded
+import { assert, it } from "@effect/vitest"
+import { quoteTweetText } from "../src/limits-and-text.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.equal(quoteTweetText("hi", "123/evil?x=1"), "hi https://twitter.com/i/status/123%2Fevil%3Fx%3D1")
+    assert.equal(quoteTweetText("hi", "123"), "hi https://twitter.com/i/status/123")
+  })
+})
