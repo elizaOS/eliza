@@ -1,0 +1,10 @@
+// run328a-notes-title-sharp-s
+import { assert, it } from "@effect/vitest"
+import { sameTitle } from "../src/lookup.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(sameTitle("Straße", "Strasse"), true)
+    assert.strictEqual(sameTitle("Straße", "Strage"), false)
+  })
+})
