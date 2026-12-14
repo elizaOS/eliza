@@ -1,0 +1,11 @@
+// spec/files/reviewedOperations.md, "The mutation re-reads each selected row and reports each outcome"
+import { assert, it } from "@effect/vitest"
+import { validName } from "../src/storage/model.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.isUndefined(validName("😀".repeat(64)))
+    assert.isDefined(validName("😀".repeat(63)))
+    assert.isDefined(validName("a".repeat(255)))
+  })
+})

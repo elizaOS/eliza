@@ -114,7 +114,7 @@ const filterControlCharacter = /[\u0000-\u001f]/
 export function validName(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined
   const name = value.trim()
-  return name !== "" && name.length <= 255 && name !== "." && name !== ".." && !invalidNameCharacter.test(name) ? name : undefined
+  return name !== "" && name.length <= 255 && new TextEncoder().encode(name).length <= 255 && name !== "." && name !== ".." && !invalidNameCharacter.test(name) ? name : undefined
 }
 
 export function validPath(value: unknown, allowRoot = false): string | undefined {
