@@ -1,6 +1,9 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 import { toWellFormedUnicode, truncateWellFormed } from "./unicode.vibe"
 
+const CONTROL_CHARACTER = /[\u0000-\u001f\u007f-\u009f]/
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/g
+
 export function describeUserReference(
   reference: string,
   fallback: string,
@@ -8,13 +11,13 @@ export function describeUserReference(
   const safeRef = typeof reference === "string" ? reference : ""
   const safeFallback = typeof fallback === "string" ? fallback : "target"
   const trimmed = toWellFormedUnicode(safeRef.trim())
-  const nameShaped = trimmed.length > 0 && trimmed.length <= 64 && !/[\r\n]/.test(trimmed)
-  return nameShaped ? `"${trimmed}"` : safeFallback
+  const nameShaped = trimmed.length > 0 && trimmed.length <= 64 && !CONTROL_CHARACTER.test(trimmed)
+  return nameShaped ? `"${trimmed.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"` : safeFallback
 }
 
 export function userReferenceLogView(reference: string): string {
   const safeRef = typeof reference === "string" ? reference : ""
-  const collapsed = toWellFormedUnicode(safeRef.replace(/\s+/g, " ").trim())
+  const collapsed = toWellFormedUnicode(safeRef.replace(CONTROL_CHARACTERS, " ").replace(/\s+/g, " ").trim())
   if (collapsed.length <= 120) {
     return collapsed
   }
@@ -23,5 +26,5 @@ export function userReferenceLogView(reference: string): string {
 
 export function completeUserReferenceView(reference: string): string {
   const safeRef = typeof reference === "string" ? reference : ""
-  return toWellFormedUnicode(safeRef.replace(/\s+/g, " ").trim())
+  return toWellFormedUnicode(safeRef.replace(CONTROL_CHARACTERS, " ").replace(/\s+/g, " ").trim())
 }
