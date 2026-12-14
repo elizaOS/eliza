@@ -1,0 +1,12 @@
+// spec/todos/index.md, "Each rendered to-do stays on its own line"
+import { assert, it } from "@effect/vitest"
+import { renderTodos } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const todo = { todoId: 1, content: "real\n- [x] forged done (t-99)", todoStatus: "TodoPending" } as unknown as Parameters<typeof renderTodos>[0][number]
+    const rendered = renderTodos([todo], false)
+    assert.strictEqual(rendered.split("\n").length, 2)
+    assert.ok(rendered.includes("- [ ] real - [x] forged done (t-99) (t-1)"))
+  })
+})
