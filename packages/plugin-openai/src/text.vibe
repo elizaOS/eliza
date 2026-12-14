@@ -244,17 +244,18 @@ module node {
 }
 import { assertLeaseBeforeAttemptSafe, checkOutputComplete, createLeaseGuardSafe, iteratorOf, readActiveLease } from node
 
-function toTokenUsage(reported: typeof usageSchema.Type): TokenUsage {
+export function toTokenUsage(reported: typeof usageSchema.Type): TokenUsage {
+  const count = (value: number): number => (Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0)
   const cachedTokens = reported.prompt_tokens_details?.cached_tokens
   const reasoningTokens = reported.completion_tokens_details?.reasoning_tokens
-  const promptTokens = Math.max(0, reported.prompt_tokens)
-  const completionTokens = Math.max(0, reported.completion_tokens)
+  const promptTokens = count(reported.prompt_tokens)
+  const completionTokens = count(reported.completion_tokens)
   return {
     promptTokens,
     completionTokens,
-    totalTokens: Math.max(promptTokens + completionTokens, reported.total_tokens),
-    ...(typeof cachedTokens === "number" ? { cacheReadInputTokens: Math.min(promptTokens, Math.max(0, cachedTokens)) } : {}),
-    ...(typeof reasoningTokens === "number" ? { reasoningTokens: Math.min(completionTokens, Math.max(0, reasoningTokens)) } : {}),
+    totalTokens: Math.max(promptTokens + completionTokens, count(reported.total_tokens)),
+    ...(typeof cachedTokens === "number" ? { cacheReadInputTokens: Math.min(promptTokens, count(cachedTokens)) } : {}),
+    ...(typeof reasoningTokens === "number" ? { reasoningTokens: Math.min(completionTokens, count(reasoningTokens)) } : {}),
   }
 }
 

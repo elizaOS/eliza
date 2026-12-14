@@ -1,9 +1,14 @@
 // spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
 import { assert, it } from "@effect/vitest"
-import { createOpenAiSession } from "../src/text.vibe"
+import { toTokenUsage } from "../src/text.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof createOpenAiSession, "function")
+    assert.deepStrictEqual(
+      toTokenUsage({ prompt_tokens: -5, completion_tokens: 3.9, total_tokens: Number.NaN, prompt_tokens_details: { cached_tokens: 99 } }),
+      { promptTokens: 0, completionTokens: 3, totalTokens: 3, cacheReadInputTokens: 0 },
+    )
+    assert.strictEqual(toTokenUsage({ prompt_tokens: 10, completion_tokens: 5, total_tokens: 12 }).totalTokens, 15)
+    assert.strictEqual(toTokenUsage({ prompt_tokens: 10, completion_tokens: 5, total_tokens: 20.7 }).totalTokens, 20)
   })
 })
