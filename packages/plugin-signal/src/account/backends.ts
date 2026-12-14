@@ -157,6 +157,11 @@ interface HttpServiceCtx {
   readonly hydrate: () => Promise<void>
 }
 
+export function groupChatId(rawId: string): string {
+  const trimmed = rawId.trim()
+  return trimmed.toLowerCase().startsWith("group:") ? `group:${trimmed.slice(6).trim()}` : `group:${trimmed}`
+}
+
 function wsUrlOf(origin: string, path: string): string {
   const parsed = new URL(origin)
   const proto = parsed.protocol === "https:" ? "wss:" : "ws:"
@@ -1029,7 +1034,9 @@ function httpChatMethods(ctx: HttpServiceCtx): Pick<
     },
     chat(chat) { return Promise.resolve(state.chats.get(chat)) },
     async createChat(recipient, title) {
-      const id = recipient.startsWith("aci:") || recipient.startsWith("group:") || recipient === "note:self" ? normalizeWireChatId(recipient) : `aci:${recipient.replace(/[^A-Za-z0-9_-]/g, "")}`
+      const named = recipient.trim()
+      const lowered = named.toLowerCase()
+      const id = lowered.startsWith("aci:") || lowered.startsWith("group:") || lowered === "note:self" ? normalizeWireChatId(named) : `aci:${named.replace(/[^A-Za-z0-9_-]/g, "")}`
       const existing = state.chats.get(id)
       if (existing !== undefined) return existing
       const created: SignalChat = {
@@ -1497,7 +1504,7 @@ function httpGroupSafetyMethods(ctx: HttpServiceCtx): Pick<
       const res = await request("POST", "/v2/groups", { title, members, disappearingSeconds, adminOnly }, signal)
       if (res.status >= 400) throw errorFromStatus(res.status, res.data, "GROUP_CREATE_FAILED", "Could not create group.")
       const rawId = readStr(res.data, "id") ?? `group:${randomUUID().replace(/-/g, "").slice(0, 16)}`
-      const chat = rawId.startsWith("group:") ? rawId : `group:${rawId}`
+      const chat = groupChatId(rawId)
       const created: SignalChat = {
         chat,
         title,
@@ -1605,7 +1612,7 @@ function httpGroupSafetyMethods(ctx: HttpServiceCtx): Pick<
       if (res.status >= 400) throw errorFromStatus(res.status, res.data, "GROUP_JOIN_FAILED", "Could not join group.")
       const group = asRecord(res.data.group ?? res.data)
       const rawId = readStr(group, "id") ?? `group:${randomUUID().replace(/-/g, "").slice(0, 16)}`
-      const chat = rawId.startsWith("group:") ? rawId : `group:${rawId}`
+      const chat = groupChatId(rawId)
       const joined: SignalChat = {
         chat,
         title: readStr(group, "title") ?? "Signal Group",

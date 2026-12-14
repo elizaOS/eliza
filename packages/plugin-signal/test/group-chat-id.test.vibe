@@ -1,0 +1,11 @@
+// spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"
+import { assert, it } from "@effect/vitest"
+import { groupChatId } from "../src/account/backends.ts"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(groupChatId(" GROUP:abc "), "group:abc")
+    assert.strictEqual(groupChatId("abc"), "group:abc")
+    assert.strictEqual(groupChatId("group:abc"), "group:abc")
+  })
+})
