@@ -13,6 +13,7 @@ it("no trip is kept by a blank-rendering return day", () => {
   assert.strictEqual(travelUntil("\u0301"), undefined)
   assert.strictEqual(travelUntil("\u200b2026-12-20"), undefined)
   assert.strictEqual(travelUntil(" 2026-12-20 "), "2026-12-20")
+  assert.strictEqual(travelUntil("\u03012026-12-20"), undefined)
   assert.strictEqual(travelUntil(undefined), undefined)
 })
 
