@@ -846,3 +846,26 @@ it.live('Toggle local PII redaction at runtime: start disabled without loading, 
     try promise(() => Promise.resolve(plugin.dispose?.()))
   }
 })
+it.effect(`Stereo and float32 WAV decode to mono PCM (spec/localInference/speechRoute.md, "Story: Hear a reply on the admitted speech route")`, () => effect {
+  const wavOf = (encoding: number, channels: number, bits: number, frames: readonly (readonly number[])[]) => {
+    const frameBytes = channels * (bits / 8)
+    const bytes = new Uint8Array(44 + frames.length * frameBytes)
+    const view = new DataView(bytes.buffer)
+    const text = (at: number, value: string) => { for (let i = 0; i < value.length; i++) bytes[at + i] = value.charCodeAt(i) }
+    text(0, "RIFF"); view.setUint32(4, bytes.byteLength - 8, true); text(8, "WAVE")
+    text(12, "fmt "); view.setUint32(16, 16, true); view.setUint16(20, encoding, true)
+    view.setUint16(22, channels, true); view.setUint32(24, 16000, true)
+    view.setUint32(28, 16000 * frameBytes, true); view.setUint16(32, frameBytes, true)
+    view.setUint16(34, bits, true); text(36, "data"); view.setUint32(40, frames.length * frameBytes, true)
+    frames.forEach((frame, index) => frame.forEach((sample, channel) => {
+      const offset = 44 + index * frameBytes + channel * (bits / 8)
+      if (encoding === 1) view.setInt16(offset, Math.round(sample * 32768), true)
+      else view.setFloat32(offset, sample, true)
+    }))
+    return bytes
+  }
+  const stereo = decodeWav(wavOf(1, 2, 16, [[0.5, -0.5], [0.25, 0.75]]))
+  assert.deepStrictEqual([...(stereo?.samples ?? [])], [0, 0.5])
+  const floats = decodeWav(wavOf(3, 1, 32, [[0.5], [-0.25]]))
+  assert.deepStrictEqual([...(floats?.samples ?? [])], [0.5, -0.25])
+})
