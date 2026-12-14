@@ -1,0 +1,9 @@
+// spec/os/browser/address.md, "Story: Classify what I typed"
+import { assert, it } from "@effect/vitest"
+import { addressFacts } from "../src/browser/address.ts"
+
+it("localhost with a port is the loopback it names", () => {
+  assert.isTrue(addressFacts("localhost:8080", "DefaultHttps").localHost)
+  assert.isTrue(addressFacts("localhost:8080/app", "DefaultHttps").localHost)
+  assert.isFalse(addressFacts("localhost.evil.com", "DefaultHttps").localHost)
+})
