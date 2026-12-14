@@ -49,7 +49,11 @@ export function readSubaction<TSubaction extends string>(
     const aliased = aliases && Object.hasOwn(aliases, normalized)
       ? aliases[normalized]
       : undefined
-    if (aliased) return aliased
+    if (aliased) {
+      return (options.allowed as readonly string[]).includes(aliased)
+        ? aliased
+        : undefined
+    }
     return (options.allowed as readonly string[]).includes(normalized)
       ? (normalized as TSubaction)
       : undefined

@@ -1,0 +1,14 @@
+// spec/core/actionPlanning.md, "A subaction stays within its parent's authority"
+import { assert, it } from "@effect/vitest"
+import { readSubaction } from "../src/actions/subaction-dispatch.vibe"
+
+it("an alias cannot widen the allowed subactions (spec/core/actionPlanning.md)", () => {
+  assert.strictEqual(
+    readSubaction({ action: "show" }, { allowed: ["read"], aliases: { show: "read" } }),
+    "read",
+  )
+  assert.strictEqual(
+    readSubaction({ action: "wipe" }, { allowed: ["read"], aliases: { wipe: "delete" as never } }),
+    undefined,
+  )
+})
