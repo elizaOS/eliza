@@ -1,0 +1,19 @@
+// spec/x/threads.md, "A thread reserves the quote URL budget on its first post and tracks exact remaining weighted text"
+import { assert, it } from "@effect/vitest"
+import { extractAnswer, isDuplicateTweetText, splitTweetContent, splitXDirectMessageContent, visibleText } from "../src/limits-and-text.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it("no post or direct message is split from blank-rendering text", () => {
+  assert.deepStrictEqual(splitTweetContent("\u200b"), [])
+  assert.deepStrictEqual(splitTweetContent("\uFFFC"), [])
+  assert.deepStrictEqual(splitXDirectMessageContent("\u2800"), [])
+  assert.deepStrictEqual(splitTweetContent("hello"), ["hello"])
+  assert.deepStrictEqual(splitXDirectMessageContent("hello"), ["hello"])
+  assert.strictEqual(isDuplicateTweetText("\u200b", ["\u200b"]), false)
+  assert.strictEqual(extractAnswer("\u0301"), "")
+})

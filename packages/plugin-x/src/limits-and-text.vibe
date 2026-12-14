@@ -9,6 +9,32 @@ import {
   type ActionResponse,
 } from "./types.vibe"
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls) name nothing here: a value made
+// only of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; a visible value is returned
+// unmutated apart from trimming the ends. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? trimmed : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. Only a clean, visible id is returned,
+// trimmed of surrounding whitespace.
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = visibleText(value)
+  if (trimmed === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 const URL_PATTERN = /https?:\/\/[^\s<>"']+/giu
 const URL_WEIGHT = 23
 
@@ -116,7 +142,7 @@ export function splitTweetContent(
   firstChunkMaxLength: number = maxLength,
 ): string[] {
   const normalized = text.trim()
-  if (normalized.length === 0) return []
+  if (visibleText(normalized) === undefined) return []
   const firstBudget = Math.max(1, Math.min(firstChunkMaxLength, maxLength))
   if (countTwitterWeightedLength(normalized) <= firstBudget) return [normalized]
 
@@ -127,7 +153,7 @@ export function splitTweetContent(
   const currentLimit = () => (chunks.length === 0 ? firstBudget : maxLength)
   const flush = () => {
     const trimmed = current.trim()
-    if (trimmed.length > 0) chunks.push(trimmed)
+    if (visibleText(trimmed) !== undefined) chunks.push(trimmed)
     current = ""
   }
 
@@ -175,6 +201,7 @@ module node {
 import { segmentGraphemes } from node
 
 export function splitXDirectMessageContent(text: string): string[] {
+  if (visibleText(text) === undefined) return []
   const chunks: string[] = []
   let chunk = ""
   let chunkLength = 0
@@ -225,6 +252,7 @@ function containsWordSubsequence(whole: readonly string[], part: readonly string
 }
 
 export function isDuplicateTweetText(candidate: string, recentPosts: readonly string[]): boolean {
+  if (visibleText(candidate) === undefined) return false
   const trimmed = candidate.trim()
   const candidateWords = normalizeTweetWords(trimmed)
   const candidateSet = new Set(candidateWords)
@@ -291,6 +319,7 @@ export function decimalDigits(value: string): number[] {
 
 export function extractAnswer(text: string): string {
   const cleaned = text.trim()
+  if (visibleText(cleaned) === undefined) return ""
   const jsonStart = cleaned.indexOf("{")
   const jsonEnd = cleaned.lastIndexOf("}")
   if (jsonStart >= 0 && jsonEnd > jsonStart) {
@@ -298,7 +327,7 @@ export function extractAnswer(text: string): string {
       const parsed: unknown = JSON.parse(cleaned.slice(jsonStart, jsonEnd + 1))
       if (parsed && typeof parsed === "object" && "post" in parsed) {
         const post = (parsed as { post?: unknown }).post
-        if (typeof post === "string" && post.trim().length > 0) return post.trim()
+        if (typeof post === "string" && visibleText(post) !== undefined) return post.trim()
       }
     } catch {
       return cleaned
