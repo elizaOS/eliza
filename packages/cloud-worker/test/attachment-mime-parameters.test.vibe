@@ -1,0 +1,12 @@
+// spec/cloud/services/google/mailRead.md, "A message row hints at attachments from the outer MIME part"
+import { assert, it } from "@effect/vitest"
+import { attachmentDescriptor } from "../src/google-read.vibe"
+
+it("an attachment mime type is read past its parameters (spec/cloud/services/google/mailRead.md)", () => {
+  const descriptor = attachmentDescriptor({ partId: "1", filename: "note.txt", mimeType: " Text/Plain ; charset=utf-8", body: { size: 3 } })
+  assert.strictEqual(descriptor.mimeType, "text/plain")
+  assert.isTrue(descriptor.supported)
+  const plain = attachmentDescriptor({ partId: "1", filename: "note.txt", mimeType: "text/plain", body: { size: 3 } })
+  assert.strictEqual(plain.mimeType, "text/plain")
+  assert.isTrue(plain.supported)
+})

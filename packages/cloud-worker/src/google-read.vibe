@@ -252,7 +252,7 @@ export function mailHtmlView(html: string | null | undefined, partsWithinLimit: 
 
 export function attachmentDescriptor(part: MailPart) {
   const filename = part.filename ?? ""
-  const mime = part.mimeType ?? ""
+  const mime = (part.mimeType ?? "").split(";", 1)[0]?.trim() ?? ""
   const mimeType = mimeToken.test(mime) ? mime.toLowerCase() : "application/octet-stream"
   const size = part.body?.size
   const partId = part.partId ?? ""
