@@ -1,0 +1,22 @@
+// spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"
+import { assert, it } from "@effect/vitest"
+import { Option, Schema } from "effect"
+import { MapsPlace, TextSearchRequest, visibleText } from "../src/services/maps.schema.ts"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it("no maps place is searched or named by blank-rendering text", () => {
+  const search = Schema.decodeUnknownOption(TextSearchRequest)
+  assert.isTrue(Option.isSome(search({ query: "cafe" })))
+  assert.isTrue(Option.isNone(search({ query: "\u200b" })))
+  assert.isTrue(Option.isNone(search({ query: "\uFFFC" })))
+  const place = Schema.decodeUnknownOption(MapsPlace)
+  const base = { providerId: "p1", id: "x1", coordinate: { latitude: 0, longitude: 0 }, attribution: "maps", fetchedAt: 1 }
+  assert.isTrue(Option.isSome(place({ ...base, name: "Cafe" })))
+  assert.isTrue(Option.isNone(place({ ...base, name: "\u2800" })))
+  assert.isTrue(Option.isNone(place({ ...base, name: "\u0301" })))
+})
