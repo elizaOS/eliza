@@ -1,0 +1,11 @@
+// run319a-orchestrator-duplicate-lane
+import { assert, it } from "@effect/vitest"
+import { validateLaneDependencyGraph } from "../src/routing.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const lane = (id: string) => ({ id, task: "t", dependencies: [], scopePaths: [], branchName: id, estimatedCostCents: 1 })
+    assert.equal(validateLaneDependencyGraph([lane("lane-1"), lane("lane-1")] as never).valid, false)
+    assert.equal(validateLaneDependencyGraph([lane("lane-1"), lane("lane-2")] as never).valid, true)
+  })
+})
