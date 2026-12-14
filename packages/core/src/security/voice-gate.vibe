@@ -18,12 +18,15 @@ export interface EnsureAgentVoiceOptions {
 let voiceCache: StyleCacheEntry[] = []
 
 function hashText(text: string): string {
-  let h = 0x811c9dc5
+  let fnv = 0x811c9dc5
+  let djb = 5381
   for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i)
-    h = Math.imul(h, 0x01000193)
+    const code = text.charCodeAt(i)
+    fnv ^= code
+    fnv = Math.imul(fnv, 0x01000193)
+    djb = Math.imul(djb, 33) ^ code
   }
-  return (h >>> 0).toString(36)
+  return `${text.length}:${(fnv >>> 0).toString(36)}:${(djb >>> 0).toString(36)}`
 }
 
 function joinLines(...parts: (string | undefined | false)[]): string {

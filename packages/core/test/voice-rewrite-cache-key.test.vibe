@@ -1,0 +1,26 @@
+// spec/core/outboundStyle.md, "Cache hits move to most recent and capacity evicts only the oldest key"
+import { assert, it } from "@effect/vitest"
+import { ensureAgentVoicePromise } from "../src/security/voice-gate.vibe"
+
+it("two messages that collide under one 32-bit hash do not share a cached rewrite (spec/core/outboundStyle.md)", async () => {
+  const first = "message 5z1fh2 2ze047"
+  const second = "message 3drpc4 12ns31"
+  let calls = 0
+  const runtime = {
+    agentId: "voice-cache-key-test-agent",
+    character: { name: "A" },
+    getSetting: () => undefined,
+    reportError: () => undefined,
+    useModel: async (_type: unknown, { prompt }: { prompt: string }) => {
+      calls += 1
+      return prompt.includes(first) ? "first rewrite" : "second rewrite"
+    },
+  }
+  const one = await ensureAgentVoicePromise(runtime as never, { text: first } as never, { source: "test" })
+  const two = await ensureAgentVoicePromise(runtime as never, { text: second } as never, { source: "test" })
+  const again = await ensureAgentVoicePromise(runtime as never, { text: first } as never, { source: "test" })
+  assert.strictEqual(one.text, "first rewrite")
+  assert.strictEqual(two.text, "second rewrite")
+  assert.strictEqual(again.text, "first rewrite")
+  assert.strictEqual(calls, 2)
+})
