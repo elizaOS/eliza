@@ -1,0 +1,15 @@
+// spec/os/android/system.md, "A location fix needs a grant at the time of the read, and a cached fix is never older than asked"
+import { assert, it } from "@effect/vitest"
+import { locationClient } from "../src/bridges/location.vibe"
+
+const clientFor = (coords: Record<string, number>, cached: boolean) => locationClient({
+  getCurrentPosition: async () => ({ coords, cached }),
+  checkPermissions: async () => ({ location: "granted", accuracy: "precise" }),
+} as never)
+
+it("a fix at impossible coordinates or from the future is unavailable (spec/os/android/system.md)", async () => {
+  const now = Date.now()
+  assert.strictEqual((await clientFor({ latitude: 999, longitude: 0, accuracy: 5, timestamp: now }, false).getCurrentPosition()).kind, "unavailable")
+  assert.strictEqual((await clientFor({ latitude: 0, longitude: 0, accuracy: 5, timestamp: now + 3600000 }, true).getCurrentPosition({ maxAge: 60000 })).kind, "unavailable")
+  assert.strictEqual((await clientFor({ latitude: 0, longitude: 0, accuracy: 5, timestamp: now }, false).getCurrentPosition()).kind, "fix")
+})

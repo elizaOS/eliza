@@ -63,6 +63,15 @@ effect function currentPosition(name: string, plugin: LocationPlugin, options: L
   }
   const position = answered.success
   const now = try Clock.currentTimeMillis
+  const coords = position.coords
+  if (
+    !Number.isFinite(coords.latitude) || coords.latitude < -90 || coords.latitude > 90
+    || !Number.isFinite(coords.longitude) || coords.longitude < -180 || coords.longitude > 180
+    || !Number.isFinite(coords.accuracy) || coords.accuracy < 0
+    || !Number.isFinite(coords.timestamp) || coords.timestamp <= 0 || coords.timestamp > now
+  ) {
+    return { kind: "unavailable" as const }
+  }
   const fix: FixFacts = {
     access,
     hasCached: position.cached,
