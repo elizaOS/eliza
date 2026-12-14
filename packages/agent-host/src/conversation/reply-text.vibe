@@ -15,7 +15,7 @@ const cueSchema = { type: "string", description: "Your [promise] cue, per the cu
 
 export function withCue(tool: ToolDefinition): ToolDefinition {
   const parameters = tool.parameters ?? { type: "object", additionalProperties: false }
-  return { ...tool, parameters: { ...parameters, properties: { [cueField]: cueSchema, ...parameters.properties }, required: [cueField, ...parameters.required ?? []] } }
+  return { ...tool, parameters: { ...parameters, properties: { ...parameters.properties, [cueField]: cueSchema }, required: [cueField, ...(parameters.required ?? []).filter((field) => field !== cueField)] } }
 }
 
 export function cueOf(calls: readonly ToolCall[]): { readonly calls: ToolCall[]; readonly cues: (string | undefined)[] } {
