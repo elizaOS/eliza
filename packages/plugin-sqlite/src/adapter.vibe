@@ -979,7 +979,8 @@ module node {
     }
 
     async deleteRelationships(relationshipIds: Core.UUID[]): Promise<void> {
-      this.deleteRowsByIds("eliza_relationships", relationshipIds)
+      if (relationshipIds.length === 0) return
+      this.openDb().prepare(`DELETE FROM eliza_relationships WHERE agent_id = ? AND id IN (${qMarks(relationshipIds.length)})`).run(this.agentId, ...relationshipIds)
     }
 
     async createTasks(tasks: Core.Task[]): Promise<Core.UUID[]> {
