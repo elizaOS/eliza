@@ -37,7 +37,7 @@ function rejectionReason(cause: unknown): string {
 export effect function nativeCall(plugin: string, method: string, call: () => Promise<unknown>): unknown!(BridgeUnavailable | NativeRejection) {
   return try tryPromise({
     try: () => call(),
-    catch: (cause) => rejectionCode(cause) === UNIMPLEMENTED
+    catch: (cause) => rejectionCode(cause)?.trim().toUpperCase() === UNIMPLEMENTED
       ? new BridgeUnavailable({ plugin, method })
       : new NativeRejection({ plugin, method, code: rejectionCode(cause), reason: rejectionReason(cause), cause }),
   })

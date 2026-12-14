@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { BridgeUnavailable, nativeCall, settled } from "../src/bridges/bridge.vibe"
+
+it("A lowercase unimplemented code is still BridgeUnavailable", async () => {
+  for (const code of ["UNIMPLEMENTED", "unimplemented", " Unimplemented "]) {
+    let failure: unknown
+    try {
+      await settled(nativeCall("Example", "ping", async () => { throw { code, message: "not implemented" } }))
+    } catch (cause) { failure = cause }
+    assert.instanceOf(failure, BridgeUnavailable, code)
+  }
+})
