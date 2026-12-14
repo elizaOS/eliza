@@ -174,9 +174,10 @@ export function requirementsFor(layers: readonly RemoteProject[], script: string
   const memoryBytes = Math.round((override.memoryGb ?? merged.memoryGb ?? DEFAULTS.memoryGb) * GB);
   const watch = override.watch ?? (script !== null && WATCHED.test(script));
   const env = (merged.env ?? []).map((entry) => ENV_ENTRY.exec(entry)!);
-  const envValues: Record<string, string> = {};
-  for (const [, name, value] of env) if (value !== undefined) envValues[name!] = value;
-  const envNames = [...new Set(env.flatMap(([, name, value]) => (value === undefined && !(name! in envValues) ? [name!] : [])))];
+  const envValueMap = new Map<string, string>();
+  for (const [, name, value] of env) if (value !== undefined) envValueMap.set(name!, value);
+  const envValues: Record<string, string> = Object.fromEntries(envValueMap);
+  const envNames = [...new Set(env.flatMap(([, name, value]) => (value === undefined && !envValueMap.has(name!) ? [name!] : [])))];
   const commandNames = new Set(layers.flatMap((layer) => Object.keys(layer.commands ?? {})));
   const mergedCommands: CommandOverride[] = [...commandNames].map((name) => Object.assign({}, ...layers.map((layer) => ({ ...layer.commands?.["*"], ...layer.commands?.[name] }))));
   const largestGb = Math.max(merged.memoryGb ?? DEFAULTS.memoryGb, ...mergedCommands.flatMap((command) => (command.local ? [] : [command.memoryGb ?? 0])));
