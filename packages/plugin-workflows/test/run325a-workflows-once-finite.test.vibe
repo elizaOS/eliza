@@ -1,0 +1,10 @@
+// run325a-workflows-once-finite
+import { assert, it } from "@effect/vitest"
+import { nextOccurrence } from "../src/when.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.equal(nextOccurrence({ kind: "once", at: Number.POSITIVE_INFINITY }, 0, () => undefined), undefined)
+    assert.equal(nextOccurrence({ kind: "once", at: 10 }, 0, () => undefined), 10)
+  })
+})
