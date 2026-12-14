@@ -56,8 +56,14 @@ const DESTRUCTIVE_COMMANDS = new Set<string>([
   "browser_execute",
 ])
 
+export function normalizeApprovalMode(value: unknown): ApprovalMode | undefined {
+  if (typeof value !== "string") return undefined
+  const named = value.trim().toLowerCase()
+  return ["full_control", "smart_approve", "approve_all", "off"].includes(named) ? (named as ApprovalMode) : undefined
+}
+
 export function isApprovalMode(value: unknown): value is ApprovalMode {
-  return typeof value === "string" && ["full_control", "smart_approve", "approve_all", "off"].includes(value.trim().toLowerCase())
+  return normalizeApprovalMode(value) !== undefined
 }
 
 export function toSpecApprovalMode(mode: ApprovalMode): SpecApprovalMode {

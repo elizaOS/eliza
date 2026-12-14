@@ -7,7 +7,7 @@ import {
   type Event as BatchEvent,
 } from "../gen/computerUse__batching.effect.vibe"
 import { AppControlCoordinator, AppControlError } from "./app-control.vibe"
-import { ComputerUseApprovalManager, isApprovalMode } from "./approvals.vibe"
+import { ComputerUseApprovalManager, normalizeApprovalMode } from "./approvals.vibe"
 import {
   appendNativeFile,
   base64ToBytes,
@@ -336,7 +336,7 @@ export class ComputerUseService extends Service {
     }
     const envMode = getEnvValue("COMPUTER_USE_APPROVAL_MODE")
     const approvalMode: ApprovalMode = options.config?.approvalMode
-      ?? (isApprovalMode(envMode) ? envMode : "smart_approve")
+      ?? normalizeApprovalMode(envMode) ?? "smart_approve"
     this.computerConfig = {
       enabled: options.config?.enabled ?? getEnvValue("COMPUTER_USE_ENABLED") === "1",
       screenshotAfterAction: options.config?.screenshotAfterAction ?? getEnvValue("COMPUTER_USE_SCREENSHOT_AFTER_ACTION") !== "0",
