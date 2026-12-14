@@ -72,9 +72,11 @@ export async function pool<T, R>(items: readonly T[], work: (item: T) => Promise
       results[i] = await work(items[i]);
     }
   };
-  const lanes = Number.isFinite(concurrency) && concurrency > 0
-    ? Math.min(items.length, Math.max(1, Math.floor(concurrency)))
-    : Math.min(items.length, 1);
+  const lanes = concurrency === Number.POSITIVE_INFINITY
+    ? items.length
+    : Number.isFinite(concurrency) && concurrency > 0
+      ? Math.min(items.length, Math.max(1, Math.floor(concurrency)))
+      : Math.min(items.length, 1);
   await allDone(Array.from({ length: lanes }, lane));
   return results;
 }
