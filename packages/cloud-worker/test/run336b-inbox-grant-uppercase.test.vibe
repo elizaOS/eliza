@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { inboxWatchInput } from "../src/services/google/inbox-arrival.vibe"
+
+it.effect("An upper-case grant id is read as the grant it names", effect () => {
+  const input = try inboxWatchInput(new URLSearchParams({ grantId: "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE" }), "DeviceWatch")
+  assert.strictEqual(input.grant, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
+})
