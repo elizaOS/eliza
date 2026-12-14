@@ -563,6 +563,15 @@ describe("Validation, fail-open, origin safety, and calibrated mock", () => {
 
     const loopbackOrigin = try validateOriginUrl("http://127.0.0.1:8787/", "test")
     assert.strictEqual(loopbackOrigin, "http://127.0.0.1:8787")
+
+    const loopbackRangeOrigin = try validateOriginUrl("http://127.0.0.2:8787/", "test")
+    assert.strictEqual(loopbackRangeOrigin, "http://127.0.0.2:8787")
+
+    const dottedLoopbackOrigin = try validateOriginUrl("http://localhost.:8787/", "test")
+    assert.strictEqual(dottedLoopbackOrigin, "http://localhost.:8787")
+
+    const publicHttpOriginExit = try Effect.exit(validateOriginUrl("http://128.0.0.1:8787", "test"))
+    assert.isTrue(Exit.isFailure(publicHttpOriginExit))
   })
 
   it.live("calibrated mock is deterministic and supports custom resolver overrides", () => effect {
