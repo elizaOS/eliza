@@ -73,6 +73,8 @@ export function blockingSpans(events: readonly CalendarEvent[], timeZone: string
 }
 
 export function openings(window: TimeWindow, durationMs: number, busy: TimeWindow[]): TimeWindow[] {
+  if (!Number.isSafeInteger(window.begin) || !Number.isSafeInteger(window.finish) || window.finish <= window.begin) return []
+  if (!Number.isSafeInteger(durationMs) || durationMs <= 0 || durationMs > window.finish - window.begin) return []
   const found: TimeWindow[] = []
   let start = alignedStart(window.begin)
   while (found.length < 2 && start + durationMs <= window.finish) {

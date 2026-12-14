@@ -1,0 +1,12 @@
+// spec/calendar/actions.md, "Openings are at most two quarter-hour starts of the asked length inside the window"
+import { assert, it } from "@effect/vitest"
+import { openings } from "../src/plugin/free-time.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const window = { begin: 1714003200000, finish: 1714006800000 }
+    assert.deepStrictEqual(openings(window, -900000, []), [])
+    assert.deepStrictEqual(openings(window, Number.NaN, []), [])
+    assert.isTrue(openings(window, 900000, []).length > 0)
+  })
+})
