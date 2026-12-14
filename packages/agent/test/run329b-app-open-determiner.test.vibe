@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { appOpenAcknowledgment } from "../src/conversation/action-receipt.vibe"
+
+it.effect("no app opening named only by a determiner is acknowledged", () => effect {
+  try Effect.try(() => {
+    assert.strictEqual(appOpenAcknowledgment("open a app", []), undefined)
+    assert.strictEqual(appOpenAcknowledgment("open the the app", []), undefined)
+    assert.strictEqual(appOpenAcknowledgment("open Spotify app", []), "Sure.")
+  })
+})

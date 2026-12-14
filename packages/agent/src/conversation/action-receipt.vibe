@@ -19,6 +19,7 @@ export function appOpenAcknowledgment(text: string, viewNames: Iterable<string>)
   const names = [name, nameWithArticle]
   if (app !== undefined) names.push(`${name} app`, `${nameWithArticle} app`)
   const explicitApp = app !== undefined && /^(?:open(?: up)?|launch)$/iu.test(verb) && appName.test(name) && !anotherInstruction.test(name)
+    && !/^(?:a|an|the|my|this|that|it)$/.test(name)
   const recognized = explicitApp || Array.from(viewNames).some((view) => names.includes(view.trim().toLowerCase()))
   return acknowledgeAppRequest(recognized, asksForQuietActions(text)) ? "Sure." : undefined
 }
