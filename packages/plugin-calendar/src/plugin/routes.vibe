@@ -1,6 +1,6 @@
 // spec/calendar/actions.md, "Story: Ask the agent about my calendar and get my active account's events"; spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/seriesScope.md, "A write names its scope: this event, this and following, or all"; spec/calendar/actions.md, "A repeating create carries its reviewed recurrence and reads back with it"; spec/calendar/actions.md, "Only an invitee answers an invitation, and an invitee's delete is a decline"; spec/calendar/actions.md, "Attendees hear of a change only when the owner asked and the calendar can tell them"; spec/calendar/actions.md, "The managed Google calendar is read and changed as one of the active account's calendars"; spec/calendar/actions.md, "Declining an invitation never deletes the event"; spec/calendar/actions.md, "A change that moves only the start keeps the event's length"
 import { cancellationRoute, changedEndMs, clientNoticeRefused } from "../../gen/calendar__actions.effect.vibe"
-import { type CalendarEvent, FieldsRecord, RecurrenceRecord, WriteScopeRecord } from "@elizaos/plugin-calendar-client"
+import { addDaysToLocalDate, buildUtcDateFromLocalParts, knownTimeZone, type CalendarEvent, FieldsRecord, RecurrenceRecord, WriteScopeRecord } from "@elizaos/plugin-calendar-client"
 import { fieldsSpanValid } from "../mutations/provider-port.vibe"
 import { eventVersion } from "./providers.vibe"
 import type { CalendarChangeResult, CalendarFound, CalendarHost, CalendarRefusal } from "./host.vibe"
@@ -62,7 +62,19 @@ const refusalStatus: Partial<Record<CalendarRefusal, number>> = { no_account: 40
 const decodeCreate = Schema.decodeUnknownOption(CreateBody)
 const decodeUpdate = Schema.decodeUnknownOption(UpdateBody)
 const decodeFields = Schema.decodeUnknownOption(FieldsRecord)
-const canonical = (instant: string) => new Date(Date.parse(instant)).toISOString()
+function instantMs(text: string, zone: string): number | undefined {
+  const parts = sentTime.exec(text)
+  if (parts === null || !realInstant(text)) return undefined
+  if (parts[8] !== undefined) return Date.parse(text)
+  const [year, month, day, hour, minute, second] = parts.slice(1, 7).map((part) => Number(part ?? "0"))
+  const wall = hour === 24 ? { ...addDaysToLocalDate({ year, month, day }, 1), hour: 0, minute, second } : { year, month, day, hour, minute, second }
+  const built = knownTimeZone(zone) ? buildUtcDateFromLocalParts(zone, wall, "reject") : undefined
+  return built === undefined ? undefined : built.getTime() + Number((parts[7] ?? "0").padEnd(3, "0"))
+}
+const canonical = (text: string, zone: string) => {
+  const at = instantMs(text, zone)
+  return at === undefined ? "" : new Date(at).toISOString()
+}
 
 const refused = (status: number, code: string, error: string): CalendarRouteReply => ({ status, body: { code, error } })
 
@@ -87,7 +99,7 @@ function changed(ran: Option.Option<CalendarChangeResult>): CalendarRouteReply {
 function span(query: ReadonlyMap<string, string>, now: number, length: number): { readonly timeMin: number; readonly timeMax: number } | undefined {
   const bound = (key: string, fallback: number) => {
     const sent = query.get(key)
-    return sent === undefined ? fallback : realInstant(sent) ? Date.parse(sent) : Number.NaN
+    return sent === undefined ? fallback : instantMs(sent, query.get("timeZone") ?? hostZone()) ?? Number.NaN
   }
   const timeMin = bound("timeMin", now)
   const timeMax = bound("timeMax", timeMin + length)
@@ -176,8 +188,9 @@ export function calendarRoutes(host: () => Promise<CalendarHost | undefined>): r
         const body = decodeCreate(input.body)
         if (Option.isNone(body)) return refused(400, "CALENDAR_REQUEST_INVALID", "The event needs a title, a start, an end and an idempotency key.")
         const request = body.value
+        const zone = request.isAllDay ? "UTC" : request.timeZone ?? hostZone()
         const fields = decodeFields({ title: request.title, description: request.description ?? "", location: request.location ?? "",
-          startAt: canonical(request.startAt), endAt: canonical(request.endAt), isAllDay: request.isAllDay ?? false, timeZone: request.timeZone ?? hostZone(),
+          startAt: canonical(request.startAt, zone), endAt: canonical(request.endAt, zone), isAllDay: request.isAllDay ?? false, timeZone: request.timeZone ?? hostZone(),
           ...(request.attendees === undefined ? {} : { attendees: request.attendees }) })
         if (Option.isNone(fields) || !fieldsSpanValid(fields.value)) return refused(400, "CALENDAR_FIELDS_INVALID", "The event needs a title and a start before its end.")
         const source = await runPromise(calendar.writeTarget(request.calendarId, request.grantId))
@@ -194,9 +207,10 @@ export function calendarRoutes(host: () => Promise<CalendarHost | undefined>): r
         const event = found.event
         const previousStart = Date.parse(event.startAt)
         const previousEnd = Date.parse(event.endAt)
-        const start = request.startAt === undefined ? previousStart : Date.parse(request.startAt)
+        const zone = (request.isAllDay ?? event.isAllDay) ? "UTC" : request.timeZone ?? event.timezone ?? hostZone()
+        const start = request.startAt === undefined ? previousStart : instantMs(request.startAt, zone) ?? Number.NaN
         const end = changedEndMs(previousStart, previousEnd, request.startAt !== undefined, start,
-          request.endAt !== undefined, request.endAt === undefined ? previousEnd : Date.parse(request.endAt))
+          request.endAt !== undefined, request.endAt === undefined ? previousEnd : instantMs(request.endAt, zone) ?? Number.NaN)
         const fields = decodeFields({
           title: request.title ?? event.title, description: request.notes ?? event.description, location: request.location ?? event.location,
           startAt: new Date(start).toJSON(), endAt: new Date(end).toJSON(),
