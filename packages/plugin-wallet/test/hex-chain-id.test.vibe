@@ -1,0 +1,18 @@
+// spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"
+import { assert, it } from "@effect/vitest"
+import { networkPlan } from "../src/networks.vibe"
+
+it('an EVM chain id written in hex plans the chain it names (spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope")', () => {
+  const setting = (values: Record<string, string>) => (key: string) => values[key] ?? ""
+  const sepolia = networkPlan(setting({ WALLET_EVM_RPC_URL: " https://rpc.example ", WALLET_EVM_CHAIN_ID: "0xaa36a7" }), "EvmWallet")
+  assert.strictEqual(sepolia?.chainId, "11155111")
+  assert.strictEqual(sepolia?.label, "Sepolia")
+  assert.strictEqual(sepolia?.rpc, "https://rpc.example")
+  const mainnet = networkPlan(setting({ WALLET_EVM_RPC_URL: "https://rpc.example", WALLET_EVM_CHAIN_ID: " 01 " }), "EvmWallet")
+  assert.strictEqual(mainnet?.chainId, "1")
+  assert.strictEqual(mainnet?.tokens.length, 5)
+  assert.strictEqual(networkPlan(setting({ WALLET_EVM_RPC_URL: "https://rpc.example", WALLET_EVM_CHAIN_ID: "sepolia" }), "EvmWallet"), undefined)
+  assert.strictEqual(networkPlan(setting({ WALLET_EVM_RPC_URL: "https://rpc.example", WALLET_EVM_CHAIN_ID: "1", WALLET_EVM_MAX_FEE_ATOMIC: "0.02" }), "EvmWallet"), undefined)
+  const solana = networkPlan(setting({ WALLET_SOLANA_RPC_URL: "https://rpc.example", WALLET_SOLANA_CHAIN_ID: " 5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d " }), "SolanaWallet")
+  assert.strictEqual(solana?.label, "Solana")
+})
