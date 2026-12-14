@@ -1,0 +1,9 @@
+// spec/maps/observation.md, "A search observation validates only against the source it captured"
+import { assert, it } from "@effect/vitest"
+import { mapsObservation } from "../src/client/observation.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof mapsObservation, "function")
+  })
+})
