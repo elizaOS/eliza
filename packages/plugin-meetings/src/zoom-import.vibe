@@ -618,7 +618,7 @@ export function parseWebVtt(value: string): VttCue[] {
 }
 
 function vttTimestampMs(value: string): number | null {
-  const match = /^(?:(\d{2,}):)?(\d{2,}):(\d{2})[.,](\d{3})$/.exec(value.trim())
+  const match = /^(?:(\d+):)?(\d{2,}):(\d{2})[.,](\d{3})$/.exec(value.trim())
   if (!match) return null
   const hours = Number(match[1] ?? 0)
   const minutes = Number(match[2])

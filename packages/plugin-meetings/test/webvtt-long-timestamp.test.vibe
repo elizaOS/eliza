@@ -8,5 +8,7 @@ it.effect("regression", effect () => {
     assert.strictEqual(cues.length, 2)
     assert.strictEqual(cues[0]?.startMs, 4500000)
     assert.strictEqual(cues[1]?.startMs, 360000000)
+    const singleDigitHour = parseWebVtt("WEBVTT\n\n1:02:03.000 --> 1:02:04.000\nAna: one hour in\n")
+    assert.strictEqual(singleDigitHour[0]?.startMs, 3723000)
   })
 })
