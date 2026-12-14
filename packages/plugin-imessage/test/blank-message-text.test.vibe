@@ -1,0 +1,19 @@
+// spec/imessage/delivery.md, "Every attachment must be validated and bounded before the first chunk is sent"
+import { assert, it } from "@effect/vitest"
+import { executeOutboundDelivery, visibleText } from "../src/delivery.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it("no iMessage is sent by blank-rendering text or target", async () => {
+  const ctx = { transport: "native" } as never
+  const blankText = await executeOutboundDelivery(ctx, "+15550001", "\u200b")
+  const blankTarget = await executeOutboundDelivery(ctx, "\uFFFC", "hello")
+  const paddedBlankTarget = await executeOutboundDelivery(ctx, " \u2800 ", "hello")
+  assert.strictEqual(blankText.success, false)
+  assert.strictEqual(blankTarget.success, false)
+  assert.strictEqual(paddedBlankTarget.success, false)
+})
