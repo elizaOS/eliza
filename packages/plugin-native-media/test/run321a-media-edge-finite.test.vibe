@@ -1,0 +1,19 @@
+// run321a-media-edge-finite
+import { assert, it } from "@effect/vitest"
+import { readReviewedMedia } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  let read = false
+  const device = {
+    libraryAccess: () => Promise.resolve({ scope: "full", images: "granted", videos: "granted" }),
+    readPermitted: () => { read = true; return Promise.resolve({ id: "m1", kind: "image" }) },
+  }
+  const fence = { itemId: "m1", providerRevision: 1, accessEpoch: 1 }
+  const nan = try Effect.result(readReviewedMedia({ id: "m1", reviewed: fence, observed: fence, edge: Number.NaN } as never, device as never))
+  const zero = try Effect.result(readReviewedMedia({ id: "m1", reviewed: fence, observed: fence, edge: 0 } as never, device as never))
+  try Effect.try(() => {
+    assert.equal(nan._tag, "Failure")
+    assert.equal(zero._tag, "Failure")
+    assert.equal(read, false)
+  })
+})
