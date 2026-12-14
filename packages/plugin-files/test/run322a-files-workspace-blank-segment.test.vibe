@@ -1,0 +1,10 @@
+// run322a-files-workspace-blank-segment
+import { assert, it } from "@effect/vitest"
+import { normalizeWorkspacePath } from "../src/workspace.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.equal(normalizeWorkspacePath("docs/ /a.txt"), undefined)
+    assert.equal(normalizeWorkspacePath("docs/a.txt"), "docs/a.txt")
+  })
+})

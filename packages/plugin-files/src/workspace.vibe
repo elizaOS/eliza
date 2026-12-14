@@ -77,6 +77,7 @@ export error WorkspaceRefused { path: string; reason: "invalid_path" | "outside_
 export function normalizeWorkspacePath(input: string, folderCall = false): string | undefined {
   const unified = input.replace(/\\/g, "/")
   const segments = unified.split("/").filter((segment) => segment !== "" && segment !== ".")
+  if (segments.some((segment) => segment.trim() === "")) return undefined
   const admitted = pathAdmitted({
     absolute: unified.startsWith("/") || /^[a-zA-Z]:/.test(segments[0] ?? ""),
     parentSegment: segments.includes(".."),
