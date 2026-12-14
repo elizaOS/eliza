@@ -381,6 +381,16 @@ function seenOf(message: SlackMessageRecord, owner: string): SlackSeen {
   return { ts: slackTsMicros(message.ts), fromOwner: message.user === owner, mentionsOwner: slackMentions(message.text ?? "", owner), system: slackIsSystem(message.subtype) }
 }
 
+// A limit that cannot hold (non-finite or non-positive) refuses the whole
+// list instead of slicing by accident: Infinity returned every conversation
+// (and counted every due conversation in countSome), a negative limit
+// dropped entries from the end (slice(0, -1) keeps all but the last), and
+// NaN emptied only because slice(0, NaN) is []. A finite fractional cap floors.
+export function limitSlackList<T>(items: readonly T[], limit: number): T[] {
+  if (!Number.isFinite(limit) || limit <= 0) return []
+  return items.slice(0, Math.floor(limit))
+}
+
 const cursorPage = (cursor: string | undefined) => {
   const offset = cursor === undefined ? 0 : Number(cursor)
   return Number.isSafeInteger(offset) && offset >= 0 ? offset : 0
@@ -664,7 +674,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     const stale = listedNow
       .filter((conversation) => { const counted = cache.counts.get(conversation.id); return counted !== undefined && !counted.dirty && at - counted.at >= countLife })
       .sort((a, b) => (cache.counts.get(a.id)?.at ?? 0) - (cache.counts.get(b.id)?.at ?? 0))
-    const waiting = [...unsettled, ...stale].slice(0, limit)
+    const waiting = limitSlackList([...unsettled, ...stale], limit)
     let counted = 0
     for (const conversation of waiting) {
       const kept = cache.counts.get(conversation.id)
@@ -754,7 +764,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     },
     conversation: found,
     info: effect (accountId, channel) => try viewOf(accountId, cacheOf(accountId), try found(accountId, channel), try safeOwner(accountId), try safeDirectory(accountId)),
-    recent: effect (accountId, limit) => sorted(cacheOf(accountId), (try listed(accountId)).value).slice(0, limit),
+    recent: effect (accountId, limit) => limitSlackList(sorted(cacheOf(accountId), (try listed(accountId)).value), limit),
     allConversations: effect (accountId) => sorted(cacheOf(accountId), (try listed(accountId)).value),
     selectConversation: conversationSelector(accounts.get, listed, directory),
     countSome,

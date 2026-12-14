@@ -1,0 +1,14 @@
+// spec/slack/activity.md, "A workspace's draft notice opens its newest draft waiting for the owner's review, and leaves once none waits"
+import { assert, it } from "@effect/vitest"
+import { limitSlackList } from "../src/user/workspace.vibe"
+
+it("a non-finite or non-positive Slack list limit refuses the list", () => {
+  const items = [1, 2, 3]
+  assert.deepStrictEqual(limitSlackList(items, 2), [1, 2])
+  assert.deepStrictEqual(limitSlackList(items, 2.5), [1, 2])
+  assert.deepStrictEqual(limitSlackList(items, 0), [])
+  assert.deepStrictEqual(limitSlackList(items, -1), [])
+  assert.deepStrictEqual(limitSlackList(items, Number.NaN), [])
+  assert.deepStrictEqual(limitSlackList(items, Number.POSITIVE_INFINITY), [])
+  assert.deepStrictEqual(limitSlackList(items, Number.NEGATIVE_INFINITY), [])
+})
