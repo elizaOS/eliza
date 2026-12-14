@@ -129,18 +129,38 @@ function repoOf(raw: string | undefined): { owner: string; name: string } | unde
 type Mutating = Exclude<GithubActionInput, { readonly tag: "PrList" | "NotificationTriage" }>
 type Adapter = Sender<"GitHubAdapter">
 
-function given(value: MaybeText): string { return value.tag === "SomeText" ? value.given.trim() : "" }
-function names(value: MaybeNames): string[] { return value.tag === "SomeNames" ? [...value.given] : [] }
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = value?.trim()
+  return trimmed === undefined || trimmed.replace(BLANK_RENDERING, "") !== trimmed ? undefined : trimmed
+}
+
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+function given(value: MaybeText): string { return value.tag === "SomeText" ? visibleText(value.given) ?? "" : "" }
+function names(value: MaybeNames): string[] { return value.tag === "SomeNames" ? value.given.flatMap((name) => visibleId(name) ?? []) : [] }
 function accountOf(value: MaybeAccountKind, otherwise: GitHubAccountKind): "user" | "agent" { return (value.tag === "SomeAccountKind" ? value.given : otherwise) === "UserAccount" ? "user" : "agent" }
 
 function mutationOf(input: Mutating): GitHubMutation {
   switch (input.tag) {
-    case "IssueCreate": return { tag: "CreateIssue", title: input.title.trim(), body: given(input.body), labels: names(input.labels), assignees: names(input.assignees) }
-    case "IssueAssign": return { tag: "AssignIssue", issue: input.number, assignees: [...input.assignees] }
+    case "IssueCreate": return { tag: "CreateIssue", title: visibleText(input.title) ?? "", body: given(input.body), labels: names(input.labels), assignees: names(input.assignees) }
+    case "IssueAssign": return { tag: "AssignIssue", issue: input.number, assignees: input.assignees.flatMap((name) => visibleId(name) ?? []) }
     case "IssueClose": return { tag: "CloseIssue", issue: input.number }
     case "IssueReopen": return { tag: "ReopenIssue", issue: input.number }
-    case "IssueComment": return { tag: "CommentIssue", issue: input.number, body: input.body.trim() }
-    case "IssueLabel": return { tag: "LabelIssue", issue: input.number, labels: [...input.labels] }
+    case "IssueComment": return { tag: "CommentIssue", issue: input.number, body: visibleText(input.body) ?? "" }
+    case "IssueLabel": return { tag: "LabelIssue", issue: input.number, labels: input.labels.flatMap((name) => visibleId(name) ?? []) }
     case "PrReview": return { tag: "ReviewPr", pullRequest: input.number, reviewKind: input.reviewAction, reviewBody: given(input.body) }
   }
 }
