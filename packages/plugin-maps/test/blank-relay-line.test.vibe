@@ -20,5 +20,6 @@ it("no relay scope is keyed by a blank-rendering device id", () => {
   assert.strictEqual(scopeKey(headers("\u200b")), "owner")
   assert.strictEqual(scopeKey(headers("dev\u200bice-1")), "owner")
   assert.strictEqual(scopeKey(headers(" device-1 ")), "device-1")
+  assert.strictEqual(scopeKey(headers("\u0301device-1")), "owner")
   assert.strictEqual(scopeKey(headers(null)), "owner")
 })
