@@ -1,0 +1,29 @@
+// spec/os/agentService/config.md, "Story: Start my agent with my character, policy and model"
+import { assert, it } from "@effect/vitest"
+import { admitAgentBytes, visibleText } from "../src/build/agent-config.vibe"
+
+const HOST = {
+  schema: 1,
+  service: "app.example.AgentService",
+  notification: { channel: "Agent", title: "Agent", text: "Your agent is running", failure: { channel: "Agent alerts", title: "Agent stopped", text: "Open the app" } },
+  routes: [{ method: "GET", path: "/api/status" }],
+  model: { backend: "none" },
+}
+const CHARACTER = { name: "Agent", system: "Answer briefly." }
+const POLICY = { schema: 1, actions: { allowed: ["REPLY"] }, plugins: { load: ["inbox"] } }
+const bytes = (host: object, character: object = CHARACTER, policy: object = POLICY) => ({
+  host: new TextEncoder().encode(JSON.stringify(host)),
+  character: new TextEncoder().encode(JSON.stringify(character)),
+  policy: new TextEncoder().encode(JSON.stringify(policy)),
+})
+
+it.effect('blank-rendering agent config words read as missing', effect () => {
+  const refused = (files: ReturnType<typeof bytes>) => effect {
+    try { try admitAgentBytes(files); return false } catch { return true }
+  }
+  assert.strictEqual(try refused(bytes({ ...HOST, notification: { ...HOST.notification, title: "\u200b" } })), true)
+  assert.strictEqual(try refused(bytes(HOST, { ...CHARACTER, system: "\uFFFC" })), true)
+  assert.strictEqual(try refused(bytes(HOST, CHARACTER, { ...POLICY, actions: { allowed: ["\u200b"] } })), true)
+  assert.strictEqual(try refused(bytes(HOST)), false)
+  assert.strictEqual(visibleText("\u{16FE4}"), undefined)
+})
