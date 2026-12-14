@@ -76,7 +76,7 @@ export function withoutDetails(spot: Spot): Spot {
 }
 
 function keyOf(spot: Spot): string {
-  return spot.id !== "" && spot.providerId !== "" ? `${spot.providerId}/${spot.id}` : `@${spot.at.lat},${spot.at.lng}`
+  return spot.id !== "" && spot.providerId !== "" ? JSON.stringify([spot.providerId, spot.id]) : `@${spot.at.lat},${spot.at.lng}`
 }
 
 function mergeSpot(prior: Spot | undefined, next: Spot): Spot {

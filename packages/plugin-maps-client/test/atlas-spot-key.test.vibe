@@ -1,0 +1,17 @@
+// spec/maps/screen/places.md, "A saved place keeps its name, its coordinates and the provider's identity of it, and nothing else"
+import { assert, it } from "@effect/vitest"
+import { createAtlas, type Spot } from "../src/screen/atlas.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const atlas = createAtlas()
+    const spot = (providerId: string, id: string, name: string): Spot => ({
+      name, category: "", at: { lat: 0, lng: 0 }, providerId, id, google: false,
+    })
+    const first = atlas.numberOf(spot("a/b", "c", "First"))
+    const second = atlas.numberOf(spot("a", "b/c", "Second"))
+    assert.notEqual(first, second)
+    assert.strictEqual(atlas.spot(first)?.name, "First")
+    assert.strictEqual(atlas.spot(second)?.name, "Second")
+  })
+})
