@@ -121,8 +121,8 @@ module walk {
         const fragments: string[] = value instanceof Error ? [formatErrorFragment(value)] : []
         const record = value as Record<string, unknown>
         for (const key in record) {
-          reserveEdge(ctx)
           if (!Object.hasOwn(record, key)) continue
+          reserveEdge(ctx)
           const innerText = flattenTextValuesWithAncestors(
             record[key],
             depth + 1,
