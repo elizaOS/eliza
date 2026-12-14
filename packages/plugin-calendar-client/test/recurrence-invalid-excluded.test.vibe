@@ -1,0 +1,13 @@
+// spec/calendar/actions.md, "A repeating create carries its reviewed recurrence and reads back with it"
+import { assert, it } from "@effect/vitest"
+import { recurrenceLines, reviewedRecurrenceLines } from "../src/series/recurrence-rule.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(
+      reviewedRecurrenceLines({ rule: "daily", until: "not-a-date", excluded: ["not-a-date", "2026-03-01T00:00:00Z"] }),
+      ["RRULE:FREQ=DAILY", "EXDATE:20260301T000000Z"],
+    )
+    assert.deepStrictEqual(recurrenceLines({ repeat: "weekly", excluded: [Number.NaN] }), ["RRULE:FREQ=WEEKLY"])
+  })
+})

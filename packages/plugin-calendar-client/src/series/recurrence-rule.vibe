@@ -17,17 +17,19 @@ function stamp(instant: number): string {
 }
 
 export function rowRecurrence(recurrence: CalendarRecurrence): RowRecurrence {
+  const until = recurrence.until === undefined ? Number.NaN : Date.parse(recurrence.until)
+  const excluded = [...new Set((recurrence.excluded ?? []).map((start) => Date.parse(start)).filter((at) => Number.isFinite(at)))]
   return {
     repeat: recurrence.rule,
-    ...(recurrence.until === undefined ? {} : { until: Date.parse(recurrence.until) + 1 }),
-    ...(recurrence.excluded === undefined || recurrence.excluded.length === 0 ? {} : { excluded: [...new Set(recurrence.excluded.map((start) => Date.parse(start)))] }),
+    ...(Number.isFinite(until) ? { until: until + 1 } : {}),
+    ...(excluded.length === 0 ? {} : { excluded }),
   }
 }
 
 export function recurrenceLines(row: RowRecurrence): string[] {
   if (row.repeat === undefined || row.repeat === "none") return []
-  const rule = rules[row.repeat] + (row.until === undefined ? "" : `;UNTIL=${stamp(row.until - 1)}`)
-  return [rule, ...[...new Set((row.excluded ?? []).map(stamp))].sort().map((at) => `EXDATE:${at}`)]
+  const rule = rules[row.repeat] + (row.until === undefined || !Number.isFinite(row.until) ? "" : `;UNTIL=${stamp(row.until - 1)}`)
+  return [rule, ...[...new Set((row.excluded ?? []).filter((at) => Number.isFinite(at)).map(stamp))].sort().map((at) => `EXDATE:${at}`)]
 }
 
 export function reviewedRecurrenceLines(recurrence: CalendarRecurrence | null): string[] {
