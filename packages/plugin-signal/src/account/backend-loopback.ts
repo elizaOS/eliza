@@ -1502,11 +1502,15 @@ function loopbackMessageMethods(
     },
     async react(chat, message, emoji, signal) {
       return mutateLoopbackMessage(ctx, chat, message, "Message reactions", "/react", { emoji }, (target) => {
-        const cleared = target.reactions.filter((r) => !r.chosen && r.emoji !== emoji)
-        return {
-          ...target,
-          reactions: emoji === "" ? target.reactions.filter((r) => !r.chosen) : [...cleared, { emoji, count: 1, chosen: true }],
+        const rows = target.reactions
+          .map((r) => r.chosen ? { ...r, count: r.count - 1, chosen: false } : r)
+          .filter((r) => r.count > 0)
+        if (emoji !== "") {
+          const at = rows.findIndex((r) => r.emoji === emoji)
+          if (at >= 0) rows[at] = { emoji, count: (rows[at]?.count ?? 0) + 1, chosen: true }
+          else rows.push({ emoji, count: 1, chosen: true })
         }
+        return { ...target, reactions: rows }
       }, signal)
     },
     async edit(chat, message, text, signal) {
