@@ -9,6 +9,10 @@ module browser {
 }
 import { observationId } from browser
 
+export function resultsIdentity(results: readonly string[]): string {
+  return JSON.stringify(results)
+}
+
 export interface MapsSearchSource {
   readonly query: string
   readonly area: string
@@ -48,7 +52,7 @@ export effect function mapsObservation() {
   const current = try Ref.make(try session())
 
   const numbered = (source: MapsSearchSource): SearchSource => ({
-    query: query(source.query), area: area(source.area), results: results(JSON.stringify(source.results)), provider: provider(source.provider), ready: source.ready,
+    query: query(source.query), area: area(source.area), results: results(resultsIdentity(source.results)), provider: provider(source.provider), ready: source.ready,
   })
 
   effect function send(event: Event): MapsObservation!! {
