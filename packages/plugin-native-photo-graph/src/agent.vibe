@@ -19,12 +19,14 @@ function failureMessage(error: unknown): string {
   return "Photo Graph native bridge is unavailable on this device."
 }
 
-function formatRecordLine(record: PhotoGraphRecord): string {
-  const meta: string[] = [record.kind]
-  if (record.placeName !== null) meta.push(record.placeName)
-  if (record.amountText !== null) meta.push(record.amountText)
-  if (record.deadlineAt !== null) meta.push(`deadline ${record.deadlineAt}`)
-  return `- [${meta.join(" · ")}] ${record.title}: ${record.summary}`
+const oneLine = (value: string): string => value.replace(/\s+/g, " ").trim()
+
+export function formatRecordLine(record: PhotoGraphRecord): string {
+  const meta: string[] = [oneLine(record.kind)]
+  if (record.placeName !== null) meta.push(oneLine(record.placeName))
+  if (record.amountText !== null) meta.push(oneLine(record.amountText))
+  if (record.deadlineAt !== null) meta.push(`deadline ${oneLine(record.deadlineAt)}`)
+  return `- [${meta.join(" · ")}] ${oneLine(record.title)}: ${oneLine(record.summary)}`
 }
 
 export function createPhotoGraphProvider(port: PhotoGraphPlugin = PhotoGraph): Provider {

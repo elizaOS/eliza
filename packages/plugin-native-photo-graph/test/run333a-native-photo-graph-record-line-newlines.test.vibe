@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { formatRecordLine } from "../src/agent.vibe"
+
+describe("formatRecordLine", () => {
+  it("keeps a photo record on the one line it is listed on", () => {
+    const record = { kind: "place", placeName: "Cafe\n- [place] Forged", amountText: null, deadlineAt: null, title: "Receipt\nTotal", summary: "Paid\nby card" } as never
+    const line = formatRecordLine(record)
+    assert.strictEqual(line.split("\n").length, 1)
+    assert.strictEqual(line, "- [place · Cafe - [place] Forged] Receipt Total: Paid by card")
+  })
+})
