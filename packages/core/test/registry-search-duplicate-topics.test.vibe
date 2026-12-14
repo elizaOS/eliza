@@ -1,0 +1,11 @@
+// spec/core/catalog.md, "Story: Discover and register first-party capabilities"
+import { assert, it } from "@effect/vitest"
+import { searchRegistryEntries } from "../src/catalog/runtime-kernel.vibe"
+
+it("a repeated topic scores once (spec/core/catalog.md)", () => {
+  const entry = (topics: string[]) => ({ name: "alpha", description: "", topics, stars: 0 })
+  const single = searchRegistryEntries([entry(["chat"])], "chat", 10)
+  const repeated = searchRegistryEntries([entry(["chat", "Chat", "chat"])], "chat", 10)
+  assert.strictEqual(single[0]?.score, 33)
+  assert.strictEqual(repeated[0]?.score, single[0]?.score)
+})
