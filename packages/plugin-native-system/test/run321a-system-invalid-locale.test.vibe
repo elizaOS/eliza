@@ -1,0 +1,14 @@
+// run321a-system-invalid-locale
+import { assert, it } from "@effect/vitest"
+import { readNativeLocale } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  const device = { getLocaleInfo: () => Promise.resolve({ locale: "!!bad!!", hour24: true }) }
+  const fallen = try readNativeLocale(device as never, { fallbackLocale: "fr-FR" })
+  const unreadable = try readNativeLocale(device as never, { registered: false, fallbackLocale: "!!bad!!" })
+  try Effect.try(() => {
+    assert.equal(fallen.locale, "fr-FR")
+    assert.equal(fallen.source, "web-fallback")
+    assert.notEqual(unreadable.locale, "!!bad!!")
+  })
+})
