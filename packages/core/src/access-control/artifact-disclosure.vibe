@@ -50,15 +50,18 @@ function parseArtifactShareRoomSnapshot(
   const roomId = validateUuid(snapshot.roomId)
   if (!roomId) return undefined
   const atMs = snapshot.atMs
-  if (typeof atMs !== "number") return undefined
+  if (typeof atMs !== "number" || !Number.isFinite(atMs) || atMs < 0) return undefined
   const entityIds = snapshot.entityIds
   if (!Array.isArray(entityIds)) return undefined
-  if (!entityIds.every((entityId) => validateUuid(entityId) !== null)) {
-    return undefined
+  const validated: UUID[] = []
+  for (const entityId of entityIds) {
+    const valid = validateUuid(entityId)
+    if (valid === null) return undefined
+    if (!validated.includes(valid)) validated.push(valid)
   }
   return {
     roomId,
-    entityIds: entityIds as UUID[],
+    entityIds: validated,
     atMs,
   }
 }

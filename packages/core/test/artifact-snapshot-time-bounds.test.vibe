@@ -1,0 +1,14 @@
+// spec/core/authorization.md, "Memory and artifact scopes preserve their distinct compatibility decisions"
+import { assert, it } from "@effect/vitest"
+import { parseArtifactShareMetadata } from "../src/access-control/artifact-disclosure.vibe"
+
+const ROOM = "00000000-0000-4000-8000-000000000001"
+const ENTITY = "00000000-0000-4000-8000-000000000002"
+const snapshot = (atMs: number) => ({ share: { grants: [], roomSnapshot: { roomId: ROOM, atMs, entityIds: [ENTITY, ENTITY] } } })
+
+it("a room snapshot is admitted only at a finite, non-negative time (spec/core/authorization.md)", () => {
+  assert.strictEqual(parseArtifactShareMetadata(snapshot(Number.NaN)).roomSnapshot, undefined)
+  assert.strictEqual(parseArtifactShareMetadata(snapshot(Number.POSITIVE_INFINITY)).roomSnapshot, undefined)
+  assert.strictEqual(parseArtifactShareMetadata(snapshot(-1)).roomSnapshot, undefined)
+  assert.deepStrictEqual(parseArtifactShareMetadata(snapshot(1000)).roomSnapshot?.entityIds, [ENTITY])
+})
