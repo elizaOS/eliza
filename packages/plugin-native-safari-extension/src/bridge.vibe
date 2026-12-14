@@ -155,7 +155,7 @@ export effect function updateSafariPolicy(policy: SafariPolicyUpdate, port: Safa
 }
 
 export effect function searchSafariMemory(query: string, limit = 30, port: SafariExtensionPlugin = SafariExtension) {
-  const boundedLimit = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 200) : 30
+  const boundedLimit = Number.isFinite(limit) && limit > 0 ? Math.max(1, Math.min(Math.floor(limit), 200)) : 30
   return try nativeReply("ElizaSafariExtension", "getCapturedPages", SafariPagesReplySchema, () => port.getCapturedPages({
     query: query.trim(),
     limit: boundedLimit,

@@ -1,0 +1,12 @@
+// run321a-safari-search-limit-floor
+import { assert, it } from "@effect/vitest"
+import { searchSafariMemory } from "../src/bridge.vibe"
+
+it.effect("regression", effect () => {
+  let sent: { limit: number } | undefined
+  const port = { getCapturedPages: (ask: { limit: number }) => { sent = ask; return Promise.resolve({ pages: [] }) } }
+  try searchSafariMemory("x", 2.9, port as never)
+  try Effect.try(() => {
+    assert.equal(sent?.limit, 2)
+  })
+})
