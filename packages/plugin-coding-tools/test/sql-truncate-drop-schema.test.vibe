@@ -1,0 +1,13 @@
+// spec/codingTools/shellSession.md, "Emptying a table or dropping a schema is destructive however spelled"
+import { assert, it } from "@effect/vitest"
+import { classifyDestructiveCommand } from "../src/lib/security.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.isTrue(classifyDestructiveCommand('psql -c "truncate users"').destructive)
+    assert.isTrue(classifyDestructiveCommand('psql -c "drop schema public cascade"').destructive)
+    assert.isTrue(classifyDestructiveCommand("mysql -e 'truncate table users'").destructive)
+    assert.isFalse(classifyDestructiveCommand('psql -c "select * from users"').destructive)
+    assert.isFalse(classifyDestructiveCommand('psql -c "delete from users where id = 7"').destructive)
+  })
+})
