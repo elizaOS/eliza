@@ -1,0 +1,10 @@
+// spec/googleWorkspace/index.md, "Story: Use only the Google account and permissions I connected"
+import { assert, it } from "@effect/vitest"
+import { calendarEventBoundary } from "../src/api.vibe"
+
+it('an all-day boundary is sent as a date and a timed boundary as a dateTime (spec/googleWorkspace/index.md, "Story: Use only the Google account and permissions I connected")', () => {
+  assert.deepStrictEqual(calendarEventBoundary("2026-12-20"), { date: "2026-12-20" })
+  assert.deepStrictEqual(calendarEventBoundary(" 2026-12-21 "), { date: "2026-12-21" })
+  assert.deepStrictEqual(calendarEventBoundary("2026-12-20T10:00:00+07:00"), { dateTime: "2026-12-20T10:00:00+07:00" })
+  assert.deepStrictEqual(calendarEventBoundary("2026-12-20T10:00:00Z"), { dateTime: "2026-12-20T10:00:00Z" })
+})
