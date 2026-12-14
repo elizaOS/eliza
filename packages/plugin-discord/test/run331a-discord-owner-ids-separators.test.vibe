@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseDiscordOwnerUserIds } from "../src/access.vibe"
+
+describe("parseDiscordOwnerUserIds separators", () => {
+  it("reads owner user ids separated by spaces or semicolons", () => {
+    assert.deepStrictEqual(
+      parseDiscordOwnerUserIds("111111111111111111 222222222222222222;333333333333333333,444444444444444444"),
+      ["111111111111111111", "222222222222222222", "333333333333333333", "444444444444444444"],
+    )
+  })
+})

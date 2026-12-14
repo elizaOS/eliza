@@ -450,7 +450,7 @@ export function parseDiscordOwnerUserIds(raw: unknown): string[] {
       return []
     }
   }
-  return Array.from(new Set(trimmed.split(",").map((s) => s.trim()).filter(isValidSnowflake)))
+  return Array.from(new Set(trimmed.split(/[\s,;]+/u).map((s) => s.trim()).filter(isValidSnowflake)))
 }
 
 export function extractDiscordOwnerUserIds(runtime: IAgentRuntime): string[] {
