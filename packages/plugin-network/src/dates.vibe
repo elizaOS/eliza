@@ -72,7 +72,7 @@ const cuePatterns: readonly (readonly [AvailabilityCue, RegExp])[] = [
 const negatedBefore = /(?:\bnot|\bnever|\bno longer|\bisn'?t|\baren'?t|\bwasn'?t|\bweren'?t|\bdon'?t|\bdo not|\bcan'?t|\bcannot)(?:\s+(?:really|very|so|too|currently|still|going to be|be|being))*\s*$/u
 
 const windowEndTail = /\b(?:until|till|when|then|after)\b/u
-const datedReturn = /^\s+(?:on|from)\s+(?:the\s+)?(?:\d|mon|tue|wed|thu|fri|sat|sun|next|tomorrow)/u
+const datedReturn = /^\s+(?:(?:on|from)\s+)?(?:the\s+)?(?:\d|mon|tue|wed|thu|fri|sat|sun|next|tomorrow)/u
 
 export function networkAvailabilityCue(text: string): AvailabilityCue {
   const words = text.toLowerCase().replace(/’/gu, "'")

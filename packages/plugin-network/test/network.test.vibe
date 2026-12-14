@@ -191,8 +191,10 @@ describe(`Network availability cue (spec/network/index.md, "Availability uses th
       "I'm busy until I get back from my trip",
       "I'm swamped until the launch is out, then open",
       "I was traveling last week, now I'm back",
+      "I'm traveling next week, back Monday",
+      "Pause matching, back next Tuesday",
     ].map(networkAvailabilityCue), ["BusyCue", "BusyCue", "OpenCue", "OpenCue", "BusyCue", "TravelCue", "PauseCue", "NoCue",
-      "TravelCue", "TravelCue", "TravelCue", "PauseCue", "PauseCue", "BusyCue", "BusyCue", "OpenCue"])
+      "TravelCue", "TravelCue", "TravelCue", "PauseCue", "PauseCue", "BusyCue", "BusyCue", "OpenCue", "TravelCue", "PauseCue"])
   })
 })
 
