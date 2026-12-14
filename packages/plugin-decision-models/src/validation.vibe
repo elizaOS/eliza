@@ -1,11 +1,12 @@
 // spec/core/models.md, "Admission checks the complete request without changing its source bytes"
-import type {
-  DecisionAnswer,
-  DecisionImage,
-  DecisionImageMediaType,
-  DecisionParams,
-  DecisionQuestion,
-  DecisionResult,
+import {
+  isLoopbackHost,
+  type DecisionAnswer,
+  type DecisionImage,
+  type DecisionImageMediaType,
+  type DecisionParams,
+  type DecisionQuestion,
+  type DecisionResult,
 } from "@elizaos/core"
 
 export type DecisionJsonValue = DecisionParams["state"]
@@ -91,8 +92,7 @@ export effect function validateOriginUrl(rawUrl: string, provider: string) {
       retryable: false,
     })
   }
-  const host = parsed.hostname.toLowerCase()
-  const isLoopback = host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]"
+  const isLoopback = isLoopbackHost(parsed.hostname)
   if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLoopback)) {
     throw new DecisionModelFailed({
       provider,
