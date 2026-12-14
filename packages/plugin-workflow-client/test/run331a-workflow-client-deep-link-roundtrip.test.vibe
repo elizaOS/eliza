@@ -1,0 +1,10 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseWorkflowRunDeepLink, workflowRunDeepLink } from "../src/client/notices.vibe"
+
+describe("workflow run deep links", () => {
+  it("parses the workflow run deep link the client itself writes", () => {
+    const route = { runId: "run.1", workflowId: "flow/a", versionId: "v 2" }
+    assert.deepStrictEqual(parseWorkflowRunDeepLink(workflowRunDeepLink(route)), route)
+    assert.isUndefined(parseWorkflowRunDeepLink("eliza://workflows/runs/%zz?workflowId=a&versionId=b"))
+  })
+})
