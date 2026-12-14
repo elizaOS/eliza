@@ -1,0 +1,19 @@
+// spec/assistant/followups.md, "Story: Remind me about approvals I left open, and stop once I answered"; spec/assistant/reminderEscalation.md, "A reminder, nudge or check-in that may have reached the owner is never sent again"; spec/assistant/followups.md, "Each tick reconciles every follow-up against its approval before any is delivered"; spec/assistant/followups.md, "A follow-up is never delivered after its tick saw the approval resolved"; spec/assistant/followups.md, "A follow-up keeps its prompt exactly until it is retired"; spec/assistant/followups.md, "Every resolved approval's follow-up is retired"
+import { assert, it } from "@effect/vitest"
+import { followupActionText, followupActionTitle } from "../src/followups.vibe"
+
+it("blank-rendering follow-up action text reads as unset", () => {
+  assert.strictEqual(followupActionText("\u200b"), undefined)
+  assert.strictEqual(followupActionText("\u0301"), undefined)
+  assert.strictEqual(followupActionText("\uFFFF"), undefined)
+  assert.strictEqual(followupActionText("\uD800"), undefined)
+  assert.strictEqual(followupActionText("\uE000"), undefined)
+  assert.strictEqual(followupActionText("\u0378"), undefined)
+  assert.strictEqual(followupActionText("e\u0301"), "e\u0301")
+})
+
+it("no follow-up is titled by a blank-rendering action", () => {
+  assert.strictEqual(followupActionTitle("\u2800", "\uFFFE"), "an approval")
+  assert.strictEqual(followupActionTitle("\u200b", " \u200bSend the report\uFFFC "), "Send the report")
+  assert.strictEqual(followupActionTitle(" Pay the bill ", "ignored"), "Pay the bill")
+})
