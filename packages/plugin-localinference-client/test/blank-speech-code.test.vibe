@@ -1,0 +1,23 @@
+// spec/localInference/speechRoute.md, "Story: Hear a reply on the admitted speech route"
+import { assert, it } from "@effect/vitest"
+import { serviceLimitOf, speechFailureOf, visibleText } from "../src/speech-route.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it("no speech limit is read from a blank-rendering kind", () => {
+  assert.deepStrictEqual(serviceLimitOf({ kind: " rate-limited ", observedAt: 1000 }, 0), { tag: "LimitedUntil", untilMs: 61000 })
+  assert.deepStrictEqual(serviceLimitOf({ kind: "rate\u200blimited", observedAt: 1000 }, 0), { tag: "LimitedUntilCleared" })
+  assert.deepStrictEqual(serviceLimitOf({ kind: "\u0301rate-limited", observedAt: 1000 }, 0), { tag: "LimitedUntilCleared" })
+})
+
+it("no speech failure is classified by a blank-rendering code", () => {
+  assert.deepStrictEqual(speechFailureOf({ code: " connect " }), { tag: "Offline" })
+  assert.deepStrictEqual(speechFailureOf({ code: "con\u200bnect" }), { tag: "RequestRefused" })
+  assert.deepStrictEqual(speechFailureOf({ code: "\u0301connect" }), { tag: "RequestRefused" })
+  assert.deepStrictEqual(speechFailureOf({ code: " voice-http-429 ", data: { retryAfterSeconds: 2 } }), { tag: "RateLimited", retryAfterMs: 2000 })
+  assert.strictEqual(speechFailureOf({ name: " AbortError " }), undefined)
+})
