@@ -7,5 +7,6 @@ it.effect("regression", effect () => {
     assert.strictEqual(parseLoopbackUrl("http://localhost:8080").hostname, "localhost")
     assert.strictEqual(parseLoopbackUrl("http://bridge.localhost.:8080").port, "8080")
     assert.strictEqual(parseLoopbackUrl("http://[::1]:8080").hostname, "[::1]")
+    assert.strictEqual(parseLoopbackUrl("http://127.0.0.2:8080").hostname, "127.0.0.2")
   })
 })
