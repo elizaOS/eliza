@@ -34,8 +34,16 @@ function isPathStrictlyWithinRoot(rootPath: string, targetPath: string): boolean
   return root !== undefined && target !== undefined && target.length > root.length && isPathWithinRoot(rootPath, targetPath)
 }
 
-function isSafeChildName(name: string): boolean {
+const windowsReservedNames: ReadonlySet<string> = new Set([
+  "CON", "PRN", "AUX", "NUL",
+  "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+  "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+])
+
+export function isSafeChildName(name: string): boolean {
+  const stem = (name.split(".")[0] ?? "").toUpperCase()
   return name.length > 0 && name !== "." && name !== ".." && !name.includes("/") && !name.includes("\\") && !name.includes("\0")
+    && !windowsReservedNames.has(stem) && !/[. ]$/.test(name)
 }
 
 function filesStatusToEffect(status: FilesStatus): FileEffect {

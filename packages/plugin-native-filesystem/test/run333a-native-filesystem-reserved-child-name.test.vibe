@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { isSafeChildName } from "../src/index.vibe"
+
+describe("isSafeChildName", () => {
+  it("makes no directory Windows reads as a reserved device name", () => {
+    assert.isFalse(isSafeChildName("CON"))
+    assert.isFalse(isSafeChildName("con.txt"))
+    assert.isFalse(isSafeChildName("notes. "))
+    assert.isTrue(isSafeChildName("console"))
+    assert.isTrue(isSafeChildName("notes"))
+  })
+})
