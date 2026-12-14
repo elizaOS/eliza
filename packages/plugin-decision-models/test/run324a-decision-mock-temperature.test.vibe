@@ -1,0 +1,12 @@
+// run324a-decision-mock-temperature
+import { assert, it } from "@effect/vitest"
+import { createCalibratedMockDecisionModel } from "../src/mock.vibe"
+
+it.effect("regression", effect () => {
+  const model = createCalibratedMockDecisionModel({ temperature: Number.NaN })
+  const result = try tryPromise(() => model.decide({ state: "the cat sat", questions: { q: { type: "choice", instructions: "pick", criteria: { cat: "a cat", dog: "a dog" } } } } as never))
+  try Effect.try(() => {
+    const answer = result.answers.q as { probabilities: Record<string, number> }
+    assert.equal(Object.values(answer.probabilities).every((p) => Number.isFinite(p)), true)
+  })
+})
