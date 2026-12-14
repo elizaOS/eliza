@@ -335,6 +335,10 @@ describe("The agent's Calendar actions on the phone", () => {
     const fields = { title: "Dentist", description: "", location: "", start: "2026-11-24T09:00:00.000Z", end: "2026-11-24T11:00:00.000Z", timeZone: "UTC" }
     const update = { type: "calendar_named", action: "update", name: " dentist ", fields } as const
     expect(try run({ ...update, name: "Gym" })).toEqual({ kind: "refused", code: "name_differs" })
+    const accentedPhone = try phone({ review: () => Effect.succeed({ status: "applied", result: record }) })
+    try Ref.update(accentedPhone.current, (now) => ({ ...now, row: now.row === undefined ? now.row : { ...now.row, title: "Café lunch" } }))
+    expect(try accentedPhone.run({ ...update, name: "cafe dinner" })).toEqual({ kind: "refused", code: "name_differs" })
+    expect(try accentedPhone.run({ ...update, name: "cafe lunch" })).toEqual({ kind: "applied", result: { version: 1, kind: "calendar_named", action: "update", name: "cafe lunch", basis: "owner-chosen", operation: { type: "calendar_update", target, fields }, record } })
     const updated = try run(update)
     expect(updated).toEqual({ kind: "applied", result: { version: 1, kind: "calendar_named", action: "update", name: " dentist ", basis: "owner-chosen", operation: { type: "calendar_update", target, fields }, record } })
     const invalid = try phone({ review: () => Effect.succeed({ status: "applied", result: { ...record, eventId: "42" } }) })

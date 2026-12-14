@@ -92,6 +92,27 @@ function modelTarget(target: CalendarTarget | undefined): EventTarget {
 }
 
 const fold = (value: string) => value.normalize("NFKC").toLowerCase().trim()
+const latinLetters: Readonly<Record<string, string>> = { "æ": "ae", "œ": "oe", "ø": "o", "ß": "ss", "ł": "l", "đ": "d", "ð": "d", "þ": "th", "ħ": "h", "ŋ": "n" }
+const latinFolded = (text: string) => text.normalize("NFKD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFKC").toLowerCase().replace(/[æœøßłđðþħŋ]/gu, (letter) => latinLetters[letter] ?? letter)
+const accentFolded = (value: string) => latinFolded(value).trim()
+
+// The selected event is already pinned by source, event and revision; the
+// name only corroborates it. A name typed without its accents corroborates
+// the same title, so the folded containment runs when the literal one misses.
+export function titleContainsName(title: string, name: string): boolean {
+  if (fold(title).includes(fold(name))) return true
+  const foldedName = accentFolded(name)
+  return foldedName !== "" && accentFolded(title).includes(foldedName)
+}
+
+export function sameEventTitle(title: string, name: string): boolean {
+  const spaced = (text: string) => text.normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase()
+  if (spaced(title) !== "" && spaced(title) === spaced(name)) return true
+  const foldedTitle = accentFolded(title).replace(/\s+/g, " ")
+  const foldedName = accentFolded(name).replace(/\s+/g, " ")
+  return foldedTitle !== "" && foldedName !== "" && foldedTitle === foldedName
+}
+
 const fail = (summary: string): NamedReadOutcome => ({ status: "failed", summary })
 
 export effect function executeNamedCalendarRead(provider: NamedCalendarReadProvider, operation: unknown, operationId: string,
@@ -132,7 +153,7 @@ export effect function executeNamedCalendarRead(provider: NamedCalendarReadProvi
   }
   const record = decodeRecord(receipt.result)
   const fresh = record._tag === "Some" && record.value.sourceId === target.sourceId && record.value.eventId === target.eventId ? record.value : undefined
-  const titleMatches = fresh !== undefined && fold(fresh.fields.title).includes(fold(requested.name))
+  const titleMatches = fresh !== undefined && titleContainsName(fresh.fields.title, requested.name)
   const delivered = fresh === undefined ? modelTarget(undefined) : { ...modelTarget(target), eventVersion: numbered(fresh.revision) }
   const settled = reads.send({
     type: "accept", ownerId, requestId: started.requestId, target: delivered,
