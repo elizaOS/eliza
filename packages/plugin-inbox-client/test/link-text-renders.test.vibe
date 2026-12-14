@@ -1,0 +1,10 @@
+// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+import { assert, it } from "@effect/vitest"
+import { safeMailLink } from "../src/mailbox/links.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(safeMailLink({ href: "https://example.com/a", text: "\u200b\ufeff" })?.text, "example.com")
+    assert.strictEqual(safeMailLink({ href: "https://example.com/a", text: "Read" })?.text, "Read")
+  })
+})

@@ -21,7 +21,8 @@ export function safeMailLink(value: unknown): GmailLink | null {
   })
   if (!kept || url === null) return null
   const shown = replaceAsciiControlChars(text).replace(/\s+/g, " ").trim().slice(0, 200)
-  return { href: url.href, text: shown === "" ? url.hostname : shown }
+  const renders = shown.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").trim()
+  return { href: url.href, text: renders === "" ? url.hostname : shown }
 }
 
 function trimmed(raw: string): string {
