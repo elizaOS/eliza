@@ -1,0 +1,9 @@
+import { assert, describe, it } from "@effect/vitest"
+import { countKeylessHits } from "../src/browser-search.vibe"
+
+describe("countKeylessHits", () => {
+  it("counts a zero-hit keyless search as zero hits", () => {
+    assert.strictEqual(countKeylessHits("{\"results\":[]}"), 0)
+    assert.strictEqual(countKeylessHits("{\"results\":[{\"title\":\"one\"}]}"), 1)
+  })
+})
