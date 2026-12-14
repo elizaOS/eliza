@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { isoEpochDay, statedNetworkWindow } from "../src/dates.vibe"
+
+describe("stated weekday names", () => {
+  it("reads no window from a weekday name that does not exist", () => {
+    const today = isoEpochDay("2026-10-14")
+    for (const invented of ["tuenesday", "wedday", "friurday", "sunrsday"]) {
+      assert.deepStrictEqual(statedNetworkWindow(`available from ${invented}`, today), { begins: -1, ends: -1 })
+    }
+    for (const real of ["tuesday", "tues", "wednesday", "weds", "thursday", "thurs", "saturday", "monday"]) {
+      assert.isAbove(statedNetworkWindow(`available from ${real}`, today).begins, 0)
+    }
+  })
+})
