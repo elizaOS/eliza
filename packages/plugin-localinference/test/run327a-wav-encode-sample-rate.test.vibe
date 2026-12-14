@@ -1,0 +1,12 @@
+// run327a-wav-encode-sample-rate
+import { assert, it } from "@effect/vitest"
+import { encodeWav } from "../src/wav.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const bytes = encodeWav({ sampleRate: 44100.6, samples: new Float32Array([0]) })
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    assert.strictEqual(view.getUint32(24, true), 44101)
+    assert.strictEqual(view.getUint32(28, true), 88202)
+  })
+})

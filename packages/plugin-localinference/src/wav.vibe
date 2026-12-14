@@ -45,8 +45,9 @@ module pure {
     view.setUint32(16, 16, true)
     view.setUint16(20, 1, true)
     view.setUint16(22, 1, true)
-    view.setUint32(24, pcm.sampleRate, true)
-    view.setUint32(28, pcm.sampleRate * 2, true)
+    const sampleRate = Number.isFinite(pcm.sampleRate) && pcm.sampleRate > 0 ? Math.round(pcm.sampleRate) : 16000
+    view.setUint32(24, sampleRate, true)
+    view.setUint32(28, sampleRate * 2, true)
     view.setUint16(32, 2, true)
     view.setUint16(34, 16, true)
     text(36, "data")
