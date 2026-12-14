@@ -1,0 +1,11 @@
+// run325a-embeddings-base-fragment
+import { assert, it } from "@effect/vitest"
+import { getEmbeddingBaseURL } from "../src/config.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const runtime = (value: string) => ({ getSetting: () => value })
+    assert.equal(getEmbeddingBaseURL(runtime("https://api.example.com/v1#frag") as never), undefined)
+    assert.equal(getEmbeddingBaseURL(runtime("https://api.example.com/v1/") as never), "https://api.example.com/v1")
+  })
+})

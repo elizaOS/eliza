@@ -107,8 +107,15 @@ function nonEmptySetting(runtime: IAgentRuntime, key: string): string | undefine
   return value && value.length > 0 ? value : undefined
 }
 
+function cleanBaseURL(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const parsed = URL.parse(value)
+  if (parsed === null || (parsed.protocol !== "https:" && parsed.protocol !== "http:") || parsed.hostname === "" || parsed.username !== "" || parsed.password !== "" || parsed.search !== "" || parsed.hash !== "") return undefined
+  return value.replace(/\/+$/u, "")
+}
+
 export function getEmbeddingBaseURL(runtime: IAgentRuntime): string | undefined {
-  return nonEmptySetting(runtime, "EMBEDDING_BASE_URL")
+  return cleanBaseURL(nonEmptySetting(runtime, "EMBEDDING_BASE_URL"))
 }
 
 export function getEmbeddingApiKey(runtime: IAgentRuntime): EmbeddingApiKey | undefined {
@@ -120,7 +127,7 @@ export function getEmbeddingModel(runtime: IAgentRuntime): string {
 }
 
 export function getEmbeddingFallbackBaseURL(runtime: IAgentRuntime): string | undefined {
-  return nonEmptySetting(runtime, "EMBEDDING_FALLBACK_BASE_URL")
+  return cleanBaseURL(nonEmptySetting(runtime, "EMBEDDING_FALLBACK_BASE_URL"))
 }
 
 export function getEmbeddingFallbackApiKey(runtime: IAgentRuntime): EmbeddingApiKey | undefined {
