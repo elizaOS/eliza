@@ -215,7 +215,7 @@ export function parseRoleStatuses(status: unknown): AndroidRoleStatus[] {
 }
 
 export function appKey(app: LaunchTarget): string {
-  return app.packageName + (app.activityName ? `/${app.activityName}` : "") + (app.user ? `#${app.user}` : "")
+  return JSON.stringify([app.packageName, app.activityName ?? "", app.user ?? ""])
 }
 
 const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true })

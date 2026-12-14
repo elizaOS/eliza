@@ -1,0 +1,15 @@
+// spec/os/android/home.md, "An admitted built-in view opens in the renderer and never reaches Android"
+import { assert, it } from "@effect/vitest"
+import { appKey } from "../src/bridges/system.vibe"
+
+it("two launcher apps stay apart however their names are split (spec/os/android/home.md)", () => {
+  assert.notStrictEqual(
+    appKey({ packageName: "a/b", activityName: "c" }),
+    appKey({ packageName: "a", activityName: "b/c" }),
+  )
+  assert.notStrictEqual(
+    appKey({ packageName: "a", activityName: "b", user: "c#d" }),
+    appKey({ packageName: "a", activityName: "b#c", user: "d" }),
+  )
+  assert.strictEqual(appKey({ packageName: "a" }), appKey({ packageName: "a" }))
+})
