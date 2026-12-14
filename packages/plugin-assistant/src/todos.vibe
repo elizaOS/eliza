@@ -29,6 +29,9 @@ export function renderTodos(todos: readonly Todo[], includeClosed: boolean): str
 const loosePunctuation = /(?<![\p{L}\p{N}])#|#(?=[\p{L}\p{N}])|(?!#)\p{P}/gu
 export const plain = (text: string) => text.normalize("NFKC").toLowerCase()
   .replace(loosePunctuation, " ").replace(/\s+/gu, " ").trim()
+const latinLetters: Readonly<Record<string, string>> = { "æ": "ae", "œ": "oe", "ø": "o", "ß": "ss", "ł": "l", "đ": "d", "ð": "d", "þ": "th", "ħ": "h", "ŋ": "n" }
+export const latinFolded = (text: string) => text.normalize("NFKD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFKC").toLowerCase().replace(/[æœøßłđðþħŋ]/gu, (letter) => latinLetters[letter] ?? letter)
+export const foldedPlain = (text: string) => latinFolded(plain(text))
 const isOpen = (todo: Todo) => todo.todoStatus === "TodoPending" || todo.todoStatus === "TodoInProgress"
 const wordsOf = (text: string) => new Set(plain(text).split(" ").filter((word) => word !== ""))
 
@@ -45,8 +48,12 @@ function namedTexts(list: Todos, words: string, requestKey: string): readonly st
   const asked = plain(words)
   const loose = [...new Set(list.todos.filter((todo) => plain(todo.content) === asked).map((todo) => todo.content))]
   if (loose.length > 0) return loose
+  const folded = foldedPlain(words)
+  const foldedLoose = folded === "" ? [] : [...new Set(list.todos.filter((todo) => foldedPlain(todo.content) === folded).map((todo) => todo.content))]
+  if (foldedLoose.length > 0) return foldedLoose
   const prefix = words === "" ? "" : requestKey.slice(0, requestKey.length - words.length)
   const recorded = prefix === "" ? undefined : list.mutations.map(({ key }) => key).find((key) => key.startsWith(prefix) && plain(key.slice(prefix.length)) === asked)
+    ?? (folded === "" ? undefined : list.mutations.map(({ key }) => key).find((key) => key.startsWith(prefix) && foldedPlain(key.slice(prefix.length)) === folded))
   return recorded === undefined ? [words] : [recorded.slice(prefix.length)]
 }
 

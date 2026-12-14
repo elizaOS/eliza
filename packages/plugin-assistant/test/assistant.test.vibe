@@ -839,6 +839,44 @@ it.effect(`To-dos change once per request, by text with meaningful symbols prese
   }
 })
 
+it.effect(`Name a to-do past its accents, with a literal text still winning and a folded guess between two texts refused (spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "A change by text applies only when exactly one item matches")`, effect () => {
+  const seen = ports()
+  provide portsLayer(seen) {
+    try changeTodos({ op: "create", content: "Café reservation" }, heard("af-t1", "add café reservation"))
+    try changeTodos({ op: "create", content: "Cafe beans" }, heard("af-t2", "add cafe beans"))
+    try changeTodos({ op: "create", content: "Søren call" }, heard("af-t3", "add søren call"))
+    try changeTodos({ op: "create", content: "Straße walk" }, heard("af-t4", "add straße walk"))
+    const completed = try changeTodos({ op: "complete", target: "cafe reservation" }, heard("af-t5", "done with the cafe reservation"))
+    const reversed = try changeTodos({ op: "complete", target: "café beans" }, heard("af-t6", "done with the café beans"))
+    const deleted = try changeTodos({ op: "delete", target: "soren call" }, heard("af-t7", "delete the soren call"))
+    const renamed = try changeTodos({ op: "rename", target: "strasse walk", content: "Evening walk" }, heard("af-t8", "call the strasse walk the evening walk"))
+    try changeTodos({ op: "create", content: "Café run" }, heard("af-t9", "add café run"))
+    const twinAdded = try changeTodos({ op: "create", content: "Cafe run" }, heard("af-t10", "add cafe run"))
+    const literalFirst = try changeTodos({ op: "complete", target: "cafe run" }, heard("af-t11", "done with the cafe run"))
+    const accentedTwin = try changeTodos({ op: "complete", target: "café run" }, heard("af-t12", "done with the café run"))
+    try changeTodos({ op: "create", content: "Café swim" }, heard("af-t13", "add café swim"))
+    try changeTodos({ op: "create", content: "Cafè swim" }, heard("af-t14", "add cafè swim"))
+    const foldedGuess = try changeTodos({ op: "complete", target: "cafe swim" }, heard("af-t15", "done with the cafe swim"))
+    const missing = try changeTodos({ op: "delete", target: "zzz" }, heard("af-t16", "delete zzz"))
+    try equal({
+      completed: [completed.success, completed.text], reversed: [reversed.success, reversed.text],
+      deleted: [deleted.success, deleted.text], renamed: [renamed.success, renamed.text],
+      twinAdded: twinAdded.success, literalFirst: [literalFirst.success, literalFirst.text],
+      accentedTwin: [accentedTwin.success, accentedTwin.text],
+      foldedGuess: [foldedGuess.success, outcomeOf(foldedGuess).outcome ?? null],
+      missing: [missing.success, outcomeOf(missing).outcome ?? null],
+      todos: (try currentTodos()).todos.map(({ content, todoStatus }) => [content, todoStatus]),
+    }, {
+      completed: [true, '"Café reservation" is now completed.'], reversed: [true, '"Cafe beans" is now completed.'],
+      deleted: [true, 'Deleted "Søren call".'], renamed: [true, 'Renamed "Straße walk" to "Evening walk".'],
+      twinAdded: true, literalFirst: [true, '"Cafe run" is now completed.'],
+      accentedTwin: [true, '"Café run" is now completed.'],
+      foldedGuess: [false, "ambiguous"], missing: [false, "not_found"],
+      todos: [["Café reservation", "TodoCompleted"], ["Cafe beans", "TodoCompleted"], ["Evening walk", "TodoPending"], ["Café run", "TodoCompleted"], ["Cafe run", "TodoCompleted"], ["Café swim", "TodoPending"], ["Cafè swim", "TodoPending"]],
+    })
+  }
+})
+
 it.effect('A request recorded as a no-op still refuses a different change under its key, and a re-start or re-cancel retried after the to-do moved on stays a no-op (spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "A mutation is applied once per idempotency key"; spec/assistant/todos.md, "A change by text applies only when exactly one item matches")', effect () => {
   const seen = ports()
   const receiptOf = (result: ActionResult) => [result.success, result.effectReceipts?.[0]?.outcome, result.data?.outcome ?? null]
