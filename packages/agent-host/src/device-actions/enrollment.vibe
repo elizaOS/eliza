@@ -99,7 +99,7 @@ export function deviceEnrollment(context: Pick<ModuleContext, "runtime" | "launc
       default: throw error;
     }
     if (next === undefined) return failure(409, "registration_refused")
-    return { status: 200, body: { installationId: agentId, enrollmentId: enrollmentId(next), capabilities: offeredCapabilities, viewProfileVersion: 1 } }
+    return { status: 200, body: { installationId: agentId, enrollmentId: enrollmentId(next), capabilities: [...capabilities], viewProfileVersion: 1 } }
   }
 
   effect function revoke(input: RouteInput): Answer!DeviceStoreUnavailable {

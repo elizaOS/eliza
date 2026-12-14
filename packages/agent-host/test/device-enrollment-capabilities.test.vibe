@@ -1,0 +1,29 @@
+// spec/agent/deviceActions/capabilities.md, "Story: Offer the agent only what my device advertised"
+import { assert, it } from "@effect/vitest"
+import { allCapabilities, capabilityName } from "../gen/agent__deviceActions__capabilities.effect.vibe"
+import { call, startInProcess, type Reachable } from "./support/kernel.vibe"
+
+const key = "a".repeat(64)
+const vocabulary = allCapabilities.map(capabilityName)
+
+effect function register(reachable: Reachable, agentId: string, body: Record<string, unknown>) {
+  const found = try call(reachable, {
+    method: "POST",
+    path: "/api/client-devices/register",
+    headers: { "x-eliza-device-id": agentId, "x-eliza-device-key": key },
+    body,
+  })
+  return "status" in found
+    ? { status: found.status, json: found.json as Record<string, unknown> }
+    : try die(new Error(found.refused))
+}
+
+it.live("registration returns the enrolled capability subset (spec/agent/deviceActions/capabilities.md, \"Story: Offer the agent only what my device advertised\")", effect () => {
+  const running = try startInProcess({ launch: { callerRole: "owner", persistMemory: false } })
+  const agentId = running.agent.status.agentId
+  const subset = vocabulary.slice(0, 1)
+  const registered = try register(running, agentId, { workflowProtocol: 1, capabilities: subset })
+  assert.deepStrictEqual([registered.status, registered.json.capabilities], [200, subset])
+  const full = try register(running, agentId, { workflowProtocol: 1 })
+  assert.deepStrictEqual([full.status, full.json.capabilities], [200, vocabulary])
+}, 180_000)
