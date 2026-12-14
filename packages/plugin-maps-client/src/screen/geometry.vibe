@@ -73,10 +73,12 @@ export function measured(p: Point, shape: RouteShape, step: number): Measured {
 }
 
 export function pointIn(text: string): Point | undefined {
-  const found = /^\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*,\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*$/.exec(text)
-  if (found === null) return undefined
-  const lat = Number(found[1])
-  const lng = Number(found[2])
+  const found = /^\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*°?\s*([NS])?(\s*,\s*|\s+)([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*°?\s*([EW])?\s*$/i.exec(text)
+  if (found === null || (!(found[3] ?? "").includes(",") && found[2] === undefined && found[5] === undefined)) return undefined
+  let lat = Number(found[1])
+  let lng = Number(found[4])
+  if (found[2] !== undefined) lat = Math.abs(lat) * (found[2].toUpperCase() === "S" ? -1 : 1)
+  if (found[5] !== undefined) lng = Math.abs(lng) * (found[5].toUpperCase() === "W" ? -1 : 1)
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return undefined
   return { lat: Math.round(lat * 1e6) || 0, lng: Math.round(lng * 1e6) || 0 }
 }
