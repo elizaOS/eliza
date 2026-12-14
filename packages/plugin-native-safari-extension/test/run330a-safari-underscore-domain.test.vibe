@@ -1,0 +1,11 @@
+// run330a-safari-underscore-domain
+import { assert, it } from "@effect/vitest"
+import { domainMatchesPolicyList, normalizeSafariDomain } from "../src/bridge.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(normalizeSafariDomain("foo_bar.example.com"), "")
+    assert.strictEqual(domainMatchesPolicyList("foo_bar.example.com", ["foo_bar.example.com"]), false)
+    assert.strictEqual(domainMatchesPolicyList("example.com", ["example.com"]), true)
+  })
+})
