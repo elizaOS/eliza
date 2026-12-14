@@ -1,0 +1,14 @@
+// spec/health/index.md, "Story: Review recorded sleep and device activity"
+import { assert, it } from "@effect/vitest"
+import { deduplicateObservations } from "../src/connectors.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const kept = deduplicateObservations([
+      { subjectId: "a|b", sourceId: "c", kind: "sleep", span: { fromMs: 1, untilMs: 2 } },
+      { subjectId: "a", sourceId: "b|c", kind: "sleep", span: { fromMs: 1, untilMs: 2 } },
+      { subjectId: "a|b", sourceId: "c", kind: "sleep", span: { fromMs: 1, untilMs: 2 } },
+    ] as never)
+    assert.strictEqual(kept.length, 2)
+  })
+})
