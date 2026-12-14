@@ -36,16 +36,23 @@ export function isDone(event: number[]): boolean {
 }
 
 //@ pure
+function dataLine(line: number[]): number[] {
+  return line[0] === 239 && line[1] === 187 && line[2] === 191 ? line.slice(3) : line
+}
+
+//@ pure
 function isDataField(line: number[]): boolean {
-  return line.length >= 4 && line[0] === 100 && line[1] === 97 && line[2] === 116 && line[3] === 97 && (line.length === 4 || line[4] === 58)
+  const data = dataLine(line)
+  return data.length >= 4 && data[0] === 100 && data[1] === 97 && data[2] === 116 && data[3] === 97 && (data.length === 4 || data[4] === 58)
 }
 
 //@ pure
 function valueOf(line: number[]): number[] {
   //@ requires isDataField(line)
-  if (line.length === 4) return []
-  if (line.length > 5 && line[5] === 32) return line.slice(6)
-  return line.slice(5)
+  const data = dataLine(line)
+  if (data.length === 4) return []
+  if (data.length > 5 && data[5] === 32) return data.slice(6)
+  return data.slice(5)
 }
 
 //@ pure

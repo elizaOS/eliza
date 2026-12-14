@@ -1,0 +1,11 @@
+// spec/cloud/index.md, "A streamed answer sends complete OpenAI frames and settles the same hold"
+import { assert, it } from "@effect/vitest"
+import { feed, segmenter } from "../src/services/sse.ts"
+
+const bytes = (text: string) => [...text].map((char) => char.charCodeAt(0))
+const events = (chunk: number[]) => feed(segmenter(), chunk).events.map((event) => String.fromCharCode(...event))
+
+it("a byte-order mark does not eat the first frame", () => {
+  assert.deepStrictEqual(events([239, 187, 191, ...bytes('data: {"a":1}\n\n')]), ['{"a":1}'])
+  assert.deepStrictEqual(events(bytes('data: {"a":1}\n\n')), ['{"a":1}'])
+})
