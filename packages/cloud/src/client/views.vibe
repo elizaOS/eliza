@@ -57,7 +57,7 @@ const snapshotGrantSchema = Schema.Struct({
   effectiveFrom: millis,
   effectiveUntil: Schema.NullOr(millis),
   revoked: Schema.Boolean
-})
+}).check(Schema.makeFilter((grant) => grant.effectiveUntil === null || grant.effectiveUntil >= grant.effectiveFrom))
 
 const snapshotAllowanceSchema = Schema.Struct({
   state: wireAllowanceStateSchema,

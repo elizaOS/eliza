@@ -1,0 +1,22 @@
+// spec/cloud/client.md, "A balance shows only from a snapshot under five minutes old, and a grant has ended once revoked or past its end"
+import { assert, it } from "@effect/vitest"
+import { snapshotFromResponse } from "../src/client/views.vibe"
+
+const snapshot = (effectiveFrom: number, effectiveUntil: number) => ({
+  data: {
+    schemaVersion: 3, observedAt: 3000, account: { status: "active" },
+    balance: { usdMicros: 0, revision: 0 },
+    plan: { key: "free", source: "free", effectiveUntil: null },
+    subscription: null,
+    grant: { id: "g1", planKey: "plus_monthly", family: "fam", effectiveFrom, effectiveUntil, revoked: false },
+    allowance: null,
+    funding: { inference: "creditsOnly", speech: "creditsOnly", maps: "creditsOnly" },
+  },
+})
+
+it.effect("a grant is read only over a term that can hold (spec/cloud/client.md)", effect () => {
+  const inverted = try snapshotFromResponse(snapshot(2000, 1000)) catch effect () => "refused"
+  assert.strictEqual(inverted, "refused")
+  const sound = try snapshotFromResponse(snapshot(1000, 2000))
+  assert.strictEqual(sound.grant?.id, "g1")
+})
