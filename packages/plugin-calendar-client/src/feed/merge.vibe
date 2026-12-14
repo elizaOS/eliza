@@ -76,8 +76,11 @@ function finite(value: number): number {
 function sequenceOf(event: CalendarEvent): number {
   for (const key of ["icsSequence", "sequence"]) {
     const value = event.metadata[key]
-    if (typeof value === "number" && Number.isFinite(value)) return value
-    if (typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value))) return Number(value)
+    if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return value
+    if (typeof value === "string" && /^\d+$/.test(value.trim())) {
+      const parsed = Number(value.trim())
+      if (Number.isSafeInteger(parsed)) return parsed
+    }
   }
   return 0
 }

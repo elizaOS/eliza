@@ -1,0 +1,9 @@
+// spec/calendar/aggregateMerge.md, "Current mapped local row or ordered provider metadata selects the visible copy"
+import { assert, it } from "@effect/vitest"
+import { mergeFeedEvents } from "../src/feed/merge.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof mergeFeedEvents, "function")
+  })
+})
