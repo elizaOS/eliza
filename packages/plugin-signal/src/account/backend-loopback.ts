@@ -116,6 +116,10 @@ interface LoopbackCtx {
   readonly hydrateOverlays: () => Promise<void>
 }
 
+export function bridgeWordIs(value: string | undefined, word: string): boolean {
+  return value !== undefined && value.trim().toLowerCase() === word
+}
+
 function parseLoopbackUrl(raw: string): URL {
   let parsed: URL
   try {
@@ -279,7 +283,7 @@ function decodeBridgeMessage(raw: unknown, fallbackWireChat: string, state: Loop
   if (rawId === undefined && timestamp === 0 && readStr(rec, "text") === undefined) return undefined
   const id = numericMessageId(rawId, timestamp, state)
   const direction = readStr(rec, "direction")
-  const out = readBool(rec, "out") ?? (direction === "outbound")
+  const out = readBool(rec, "out") ?? bridgeWordIs(direction, "outbound")
   const rawSenderId = readStr(rec, "senderId")?.trim()
   const senderId = rawSenderId !== undefined && rawSenderId !== ""
     ? (BARE_UUID_RE.test(rawSenderId) ? `aci:${rawSenderId.toLowerCase()}` : rawSenderId)
@@ -296,7 +300,7 @@ function decodeBridgeMessage(raw: unknown, fallbackWireChat: string, state: Loop
   const reactions = rawReactions.flatMap((item) => {
     const r = asRecord(item)
     const emoji = readStr(r, "emoji")?.trim()
-    if (emoji === undefined || emoji === "") return []
+    if (emoji === undefined || emoji.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "") === "") return []
     return [{ emoji, count: Math.max(1, Math.trunc(readNum(r, "count") ?? 1)), chosen: readBool(r, "chosen") === true }]
   })
   const replyTo = readNum(rec, "replyTo")
@@ -305,7 +309,7 @@ function decodeBridgeMessage(raw: unknown, fallbackWireChat: string, state: Loop
   const deletedForEveryone = readBool(rec, "deletedForEveryone")
   const deletedForMe = readBool(rec, "deletedForMe")
   const forwarded = readBool(rec, "forwarded")
-  const rawReceipt = readStr(rec, "receiptStatus")
+  const rawReceipt = readStr(rec, "receiptStatus")?.trim().toLowerCase()
   const receiptStatus = rawReceipt === "sending" || rawReceipt === "sent" || rawReceipt === "delivered" || rawReceipt === "read" || rawReceipt === "failed"
     ? rawReceipt
     : (out ? "sent" : undefined)
