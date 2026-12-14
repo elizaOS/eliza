@@ -761,6 +761,7 @@ it.live(`A settled phone read keeps its visible answer but not the private recei
   const sibling = JSON.stringify({ success: true, text: "Ordinary note", data: { state: "done", result: { status: "read" } } })
   const rows = [
     { name: propose, args: { operation: { type: "sms_latest_sender" } }, content: sender },
+    { name: propose, args: { operation: { type: "messages_read_recent" } }, content: JSON.stringify({ success: true, truncated: true, text: "PRIVATE_CUT_PREVIEW" }) },
     { name: "run_action", args: { action: "messages_read_recent", args: { window: "today" } }, content: messages },
     { name: "run_action", args: { action: propose, args: { operation: { type: "calls_read_recent" } } }, content: '{"success":true,"text":"PRIVATE_CUT…' },
     { name: "run_action", args: { action: "sms_compose", args: { operation: { type: "sms_latest_sender" } } }, content: sender },
