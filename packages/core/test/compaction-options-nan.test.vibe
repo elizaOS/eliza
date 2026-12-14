@@ -1,0 +1,25 @@
+// spec/core/context.md, "A host compacts old history in token-budgeted blocks while keeping standing instructions and recent messages verbatim"
+import { assert, it } from "@effect/vitest"
+import { compactHistory } from "../src/runtime/history-window.vibe"
+
+it("history compacts under options that arrive unreadable (spec/core/context.md, 'A host compacts old history in token-budgeted blocks')", () => {
+    const sources = Array.from({ length: 12 }, (_, index) => ({
+        id: `m${index}`,
+        fromUser: index % 2 === 0,
+        text: `message ${index} ${"word ".repeat(40)}`,
+    }))
+    const byBoundary = compactHistory(sources, {
+        compactThresholdTokens: 10,
+        keepRecentTokens: 20,
+        previousBoundary: Number.NaN,
+    })
+    assert.isTrue(byBoundary.compacted)
+    assert.isTrue(byBoundary.boundary > 0)
+    assert.strictEqual(byBoundary.kept[byBoundary.kept.length - 1]?.id, "m11")
+    const long = sources.map((source) => ({ ...source, text: "word ".repeat(4000) }))
+    const byThreshold = compactHistory(long, {
+        compactThresholdTokens: Number.NaN,
+        keepRecentTokens: Number.NaN,
+    })
+    assert.isTrue(byThreshold.compacted)
+})
