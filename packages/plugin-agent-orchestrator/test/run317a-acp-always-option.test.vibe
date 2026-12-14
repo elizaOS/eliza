@@ -1,0 +1,9 @@
+// run317a-agent-orchestrator-acp-always-option
+import { assert, it } from "@effect/vitest"
+import { answerAcpPermission } from "../src/acp.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(answerAcpPermission("autonomous", { options: [{ optionId: "a1", kind: "allow_always" }] }), { outcome: { outcome: "selected", optionId: "a1" } })
+  })
+})
