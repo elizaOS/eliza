@@ -3,7 +3,7 @@ import {
   authorizeOwnerExclusiveDisclosure, buildPlannerToolsFromActions, getTrustedDeliveryAudience, satisfiesRoleGate, validateSchema, wrapExternalContent,
   type Action, type ActionResult, type AgentRuntime, type IAgentRuntime, type JsonSchema, type Memory, type ProviderValue, type RoleGateRole, type State, type ToolDefinition,
 } from "@elizaos/core"
-import { readTurnContext } from "@elizaos/agent"
+import { readTurnContext, type TurnContext } from "@elizaos/agent"
 import { availableNow, negotiatedPart, offeredForms, registeredFamilies } from "../device-actions/proposal/registry.vibe"
 import { deviceTurnFor } from "../device-actions/proposal/turn.vibe"
 
@@ -330,6 +330,39 @@ function isLocalChannelSource(source: string | undefined): boolean {
   return source === undefined || source === "device" || source === "web" || source === "direct" || source === "test"
 }
 
+function isUnattestedLocalTurn(message: Memory): boolean {
+  return isLocalChannelSource(message.content.source) && getTrustedDeliveryAudience(message) === undefined
+}
+
+function ownerDisclosureCheck(
+  runtime: AgentRuntime,
+  message: Memory,
+  callerRoles: readonly RoleGateRole[],
+  group: boolean,
+) {
+  let ownerDisclosureAllowed: boolean | undefined
+  return async (requireStrictAttestation: boolean): Promise<boolean> => {
+    if (group || !callerRoles.includes("OWNER")) return false
+    if (!requireStrictAttestation && isUnattestedLocalTurn(message)) return true
+    if (ownerDisclosureAllowed === undefined) {
+      ownerDisclosureAllowed = (await authorizeOwnerExclusiveDisclosure(runtime, message)).allowed
+    }
+    return ownerDisclosureAllowed
+  }
+}
+
+export async function decisionTurnContext(
+  runtime: AgentRuntime,
+  message: Memory,
+  callerRoles: readonly RoleGateRole[],
+  group: boolean,
+): Promise<TurnContext> {
+  const context = readTurnContext(message)
+  if (context.observation?.sensitive !== false) return {}
+  const checkOwnerExclusive = ownerDisclosureCheck(runtime, message, callerRoles, group)
+  return await checkOwnerExclusive(false) ? context : {}
+}
+
 export function findDeviceOpType(runtime: IAgentRuntime, requested: string): string | undefined {
   const lowered = requested.trim().toLowerCase()
   if (lowered === "") return undefined
@@ -392,7 +425,7 @@ export function collectToolSearchCandidates(
   const profile = plannerProfileOf(runtime)
   const coreSet = new Set(profile.coreTools ?? [])
   const turnContext = readTurnContext(message)
-  const activeView = !group && callerRoles.includes("OWNER") && turnContext.observation?.sensitive !== true
+  const activeView = !group && callerRoles.includes("OWNER") && isUnattestedLocalTurn(message) && turnContext.observation?.sensitive === false
     ? turnContext.observation?.view?.trim().toLowerCase()
     : undefined
   const candidates: ToolSearchCandidate[] = []
@@ -540,16 +573,7 @@ export async function executeGetLiveContext(
   const turnContext = readTurnContext(message)
   const collected: Record<string, unknown> = {}
   const deniedResult = { available: false, reason: "denied_for_role_or_audience" }
-  const localSource = isLocalChannelSource(message.content.source)
-  let ownerDisclosureAllowed: boolean | undefined
-  const checkOwnerExclusive = async (requireStrictAttestation: boolean): Promise<boolean> => {
-    if (group || !callerRoles.includes("OWNER")) return false
-    if (!requireStrictAttestation && localSource && getTrustedDeliveryAudience(message) === undefined) return true
-    if (ownerDisclosureAllowed === undefined) {
-      ownerDisclosureAllowed = (await authorizeOwnerExclusiveDisclosure(runtime, message)).allowed
-    }
-    return ownerDisclosureAllowed
-  }
+  const checkOwnerExclusive = ownerDisclosureCheck(runtime, message, callerRoles, group)
 
   for (const rawScope of scopes) {
     const key = rawScope.trim().toLowerCase()

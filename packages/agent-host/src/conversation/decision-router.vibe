@@ -6,9 +6,9 @@ import {
 } from "@elizaos/core"
 
 type DecisionState = DecisionParams["state"]
-import { readTurnContext } from "@elizaos/agent"
+import type { TurnContext } from "@elizaos/agent"
 import {
-  collectToolSearchCandidates, plannerProfileOf, scoreText, tokenize,
+  collectToolSearchCandidates, decisionTurnContext, plannerProfileOf, scoreText, tokenize,
   type DecisionRoutingConfig, type ToolSearchCandidate,
 } from "./planner-profile.vibe"
 
@@ -356,35 +356,31 @@ function decisionTimeout(config: DecisionRoutingConfig | undefined): number {
 
 function buildSafeTurnState(
   userText: string,
-  message: Memory,
-  callerRoles: readonly RoleGateRole[],
-  group: boolean,
+  turnContext: TurnContext,
   domains: readonly string[],
   enabledControls: readonly { readonly role: string; readonly label: string }[],
 ): DecisionState {
-  const turnContext = readTurnContext(message)
-  const canSharePrivateScreen = !group && callerRoles.includes("OWNER") && turnContext.observation?.sensitive === false
-  const observation = canSharePrivateScreen && turnContext.observation !== undefined
+  const observation = turnContext.observation !== undefined
     ? {
       view: turnContext.observation.view,
       ...(turnContext.observation.selectedObject === undefined ? {} : { selectedObject: turnContext.observation.selectedObject }),
     }
     : null
-  const screen = canSharePrivateScreen && turnContext.screen !== undefined
+  const screen = turnContext.screen !== undefined
     ? {
       view: turnContext.screen.view,
       ...(turnContext.screen.layer === undefined ? {} : { layer: turnContext.screen.layer }),
       ...(turnContext.screen.tab === undefined ? {} : { tab: turnContext.screen.tab }),
       truncated: turnContext.screen.truncated === true,
-      controls: enabledControls.slice(0, MAX_CONTROL_CHOICES).map(({ role, label }) => ({ role, label })),
+      controls: enabledControls.map(({ role, label }, i) => ({ id: `ctrl_${i}`, role, label })),
     }
     : null
   return {
     userMessage: userText,
     ...(observation === null ? {} : { observation }),
     ...(screen === null ? {} : { screen }),
-    hasBrowserPage: canSharePrivateScreen && turnContext.browserPage !== undefined,
-    hasReviewedEmail: canSharePrivateScreen && turnContext.reviewedEmail !== undefined,
+    hasBrowserPage: turnContext.browserPage !== undefined,
+    hasReviewedEmail: turnContext.reviewedEmail !== undefined,
     availableDomains: [...domains],
   } as DecisionState
 }
@@ -419,7 +415,7 @@ export function formatDecisionPreamble(decision: Omit<PreTurnDecisionResult, "pr
     lines.push(`Likely messaging source(s): ${decision.requestedSources.join(", ")} (do not substitute phone SMS/texts).`)
   }
   if (decision.targetScreenControl !== undefined) {
-    lines.push(`Likely visible control: ${JSON.stringify(decision.targetScreenControl.label)} (advisory; verify before proposing).`)
+    lines.push("A visible control may match. Verify it against the current screen before proposing an action.")
   }
   if (decision.shortlistedActions.length > 0) {
     const compact = decision.shortlistedActions.map((item) => ({
@@ -515,10 +511,8 @@ export async function classifyPreTurn(input: {
   }
   const domains = [...domainEntries.keys()].sort().slice(0, MAX_DOMAIN_CHOICES)
 
-  const turnContext = readTurnContext(message)
-  const canUseScreenControls = !group && callerRoles.includes("OWNER")
-    && turnContext.observation?.sensitive === false && turnContext.screen !== undefined
-  const enabledControls = canUseScreenControls
+  const turnContext = await decisionTurnContext(runtime, message, callerRoles, group)
+  const enabledControls = turnContext.screen !== undefined
     ? turnContext.screen.controls
       .filter((control) => control.disabled !== true && control.label.trim() !== "")
       .slice(0, MAX_CONTROL_CHOICES)
@@ -589,7 +583,7 @@ export async function classifyPreTurn(input: {
       instructions: "If the user wants to press, toggle, or fill a specific visible control on the current screen, pick its matching control key; otherwise pick none.",
       criteria: {
         none: "No visible screen control should be pressed or filled.",
-        ...Object.fromEntries(controlChoices.map(({ role, label }, i) => [`ctrl_${i}`, `${role}: ${label}`])),
+        ...Object.fromEntries(controlChoices.map((_, i) => [`ctrl_${i}`, `Control ctrl_${i} in screen.controls`])),
       },
     }
   }
@@ -610,7 +604,7 @@ export async function classifyPreTurn(input: {
     }
   }
 
-  const state = buildSafeTurnState(userText, message, callerRoles, group, domains, enabledControls)
+  const state = buildSafeTurnState(userText, turnContext, domains, controlChoices)
   const call = await callDecisionBounded(runtime, { state, questions }, timeoutMs, signal)
   if (!call.result?.answers) return emptyDecision(call.latencyMs, call.timedOut)
 
@@ -795,10 +789,8 @@ export async function executeToolSearchWithDecision(
     }
   }
 
-  const turnContext = readTurnContext(message)
-  const activeView = !group && callerRoles.includes("OWNER") && turnContext.observation?.sensitive === false
-    ? turnContext.observation?.view
-    : undefined
+  const turnContext = await decisionTurnContext(runtime, message, callerRoles, group)
+  const activeView = turnContext.observation?.view
   const state: DecisionState = {
     query,
     kind,
