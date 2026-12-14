@@ -1,0 +1,167 @@
+// spec/core/plugins.md, "Story: Load and roll back a plugin"
+import { assert, it } from "@effect/vitest"
+import {
+  isValidPluginShape,
+  normalizePluginName,
+  resolvePluginDependencies,
+  resolvePluginsPromise,
+  validatePlugin,
+} from "../src/plugin.vibe"
+import type { Plugin } from "../src/types/plugin.vibe"
+
+it.effect('rejects non-object, array, non-string/blank name, and falsy non-array field values in validatePlugin and isValidPluginShape (spec/core/plugins.md, "Story: Load and roll back a plugin")', effect () => {
+  function namedFunction() {
+    return undefined
+  }
+
+  const fnRes = validatePlugin(namedFunction)
+  assert.strictEqual(fnRes.isValid, false)
+  assert.deepStrictEqual(fnRes.errors, ["Plugin must be an object"])
+
+  const arrWithName = Object.assign([], { name: "array-plugin", description: "bad" })
+  const arrRes = validatePlugin(arrWithName)
+  assert.strictEqual(arrRes.isValid, false)
+  assert.deepStrictEqual(arrRes.errors, ["Plugin must be an object"])
+  assert.strictEqual(isValidPluginShape(arrWithName), false)
+
+  const numNameRes = validatePlugin({ name: 123, description: "numeric name" })
+  assert.strictEqual(numNameRes.isValid, false)
+  assert.include(numNameRes.errors, "Plugin must have a name")
+  assert.strictEqual(isValidPluginShape({ name: 123, description: "numeric name" }), false)
+
+  const blankNameRes = validatePlugin({ name: "   ", description: "blank name" })
+  assert.strictEqual(blankNameRes.isValid, false)
+  assert.include(blankNameRes.errors, "Plugin must have a name")
+  assert.strictEqual(isValidPluginShape({ name: "   ", description: "blank name" }), false)
+
+  const falsyFieldsRes = validatePlugin({
+    name: "bad-fields",
+    actions: false,
+    services: 0,
+    providers: "",
+    evaluators: null,
+  })
+  assert.strictEqual(falsyFieldsRes.isValid, false)
+  assert.include(falsyFieldsRes.errors, "Plugin actions must be an array")
+  assert.include(falsyFieldsRes.errors, "Plugin services must be an array")
+  assert.include(falsyFieldsRes.errors, "Plugin providers must be an array")
+  assert.include(falsyFieldsRes.errors, "Plugin evaluators must be an array")
+
+  const arrayElemRes = validatePlugin({
+    name: "array-elements",
+    actions: [[]],
+    services: [[]],
+  })
+  assert.strictEqual(arrayElemRes.isValid, false)
+  assert.include(arrayElemRes.errors, "Plugin actions must be an array of action objects")
+  assert.include(arrayElemRes.errors, "Plugin services must be an array of service classes or objects")
+
+  const validPlugin: Plugin = { name: "valid-core", description: "Valid plugin" }
+  const resolved = try Effect.tryPromise(() =>
+    resolvePluginsPromise([
+      { name: 123, description: "numeric" } as unknown as Plugin,
+      { name: "   ", description: "blank" } as unknown as Plugin,
+      namedFunction as unknown as Plugin,
+      validPlugin,
+    ]),
+  )
+  assert.deepStrictEqual(resolved.map((p) => p.name), ["valid-core"])
+})
+
+it.effect('indexes normalized plugin names without letting derived aliases overwrite exact plugin names in resolvePluginDependencies (spec/core/plugins.md, "Story: Load and roll back a plugin")', effect () => {
+  const consumer: Plugin = {
+    name: "consumer",
+    description: "Depends on normalized scoped plugin",
+    dependencies: ["auth"],
+  }
+  const aliasKeyedAuth: Plugin = {
+    name: "@myorg/plugin-auth",
+    description: "Scoped auth plugin registered under custom map key",
+  }
+  const aliasMap = new Map<string, Plugin>([
+    ["consumer", consumer],
+    ["custom-auth-key", aliasKeyedAuth],
+  ])
+  const aliasOrder = resolvePluginDependencies(aliasMap)
+  assert.deepStrictEqual(aliasOrder.map((p) => p.name), [
+    "@myorg/plugin-auth",
+    "consumer",
+  ])
+
+  const bareFoo: Plugin = { name: "foo", description: "Bare foo plugin" }
+  const otherScopedFoo: Plugin = {
+    name: "@other/plugin-foo",
+    description: "Other scoped foo plugin",
+  }
+  const elizaScopedFoo: Plugin = {
+    name: "@elizaos/plugin-foo",
+    description: "Eliza scoped foo plugin",
+  }
+
+  const bareThenOther = resolvePluginDependencies(
+    new Map<string, Plugin>([
+      ["foo", bareFoo],
+      ["@other/plugin-foo", otherScopedFoo],
+    ]),
+  )
+  assert.deepStrictEqual(bareThenOther.map((p) => p.name), [
+    "foo",
+    "@other/plugin-foo",
+  ])
+
+  const elizaThenBare = resolvePluginDependencies(
+    new Map<string, Plugin>([
+      ["@elizaos/plugin-foo", elizaScopedFoo],
+      ["foo", bareFoo],
+    ]),
+  )
+  assert.deepStrictEqual(elizaThenBare.map((p) => p.name), [
+    "@elizaos/plugin-foo",
+    "foo",
+  ])
+})
+
+it.effect('preserves null/undefined validation, valid plugin shapes, scoped alias resolution, and testDependencies ordering (spec/core/plugins.md, "Story: Load and roll back a plugin")', effect () => {
+  assert.deepStrictEqual(validatePlugin(null), {
+    isValid: false,
+    errors: ["Plugin is null or undefined"],
+  })
+  assert.deepStrictEqual(validatePlugin(undefined), {
+    isValid: false,
+    errors: ["Plugin is null or undefined"],
+  })
+  assert.strictEqual(normalizePluginName("@elizaos/plugin-sql"), "sql")
+  assert.strictEqual(normalizePluginName("plain"), "plain")
+
+  const base: Plugin = { name: "base", description: "Base plugin" }
+  const testOnly: Plugin = { name: "test-helper", description: "Test helper" }
+  const app: Plugin = {
+    name: "app",
+    description: "App plugin",
+    dependencies: ["@elizaos/plugin-base"],
+    testDependencies: ["test-helper"],
+  }
+
+  assert.strictEqual(isValidPluginShape(base), true)
+  assert.deepStrictEqual(validatePlugin(base), { isValid: true, errors: [] })
+
+  const prodOrder = resolvePluginDependencies(
+    new Map<string, Plugin>([
+      ["app", app],
+      ["base", base],
+      ["test-helper", testOnly],
+    ]),
+    false,
+  )
+  assert.deepStrictEqual(prodOrder.map((p) => p.name), ["base", "app", "test-helper"])
+
+  const testOrder = resolvePluginDependencies(
+    new Map<string, Plugin>([
+      ["app", app],
+      ["base", base],
+      ["test-helper", testOnly],
+    ]),
+    true,
+  )
+  assert.deepStrictEqual(testOrder.map((p) => p.name), ["base", "test-helper", "app"])
+})

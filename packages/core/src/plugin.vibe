@@ -9,12 +9,12 @@ export interface PluginResolver {
 }
 
 export function isValidPluginShape(obj: unknown): obj is Plugin {
-  if (!obj || typeof obj !== "object") {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
     return false
   }
 
   const plugin = obj as Record<string, unknown>
-  if (!plugin.name) {
+  if (typeof plugin.name !== "string" || plugin.name.trim().length === 0) {
     return false
   }
 
@@ -34,23 +34,28 @@ export function validatePlugin(plugin: unknown): {
 } {
   const errors: string[] = []
 
-  if (!plugin) {
+  if (plugin === null || plugin === undefined) {
     errors.push("Plugin is null or undefined")
+    return { isValid: false, errors }
+  }
+
+  if (typeof plugin !== "object" || Array.isArray(plugin)) {
+    errors.push("Plugin must be an object")
     return { isValid: false, errors }
   }
 
   const pluginObj = plugin as Record<string, unknown>
 
-  if (!pluginObj.name) {
+  if (typeof pluginObj.name !== "string" || pluginObj.name.trim().length === 0) {
     errors.push("Plugin must have a name")
   }
 
-  if (pluginObj.actions) {
+  if (pluginObj.actions !== undefined) {
     if (!Array.isArray(pluginObj.actions)) {
       errors.push("Plugin actions must be an array")
     } else {
       const invalidActions = pluginObj.actions.filter(
-        (a) => typeof a !== "object" || !a,
+        (a) => typeof a !== "object" || !a || Array.isArray(a),
       )
       if (invalidActions.length > 0) {
         errors.push("Plugin actions must be an array of action objects")
@@ -58,12 +63,12 @@ export function validatePlugin(plugin: unknown): {
     }
   }
 
-  if (pluginObj.services) {
+  if (pluginObj.services !== undefined) {
     if (!Array.isArray(pluginObj.services)) {
       errors.push("Plugin services must be an array")
     } else {
       const invalidServices = pluginObj.services.filter(
-        (s) => typeof s !== "function" && (typeof s !== "object" || !s),
+        (s) => typeof s !== "function" && (typeof s !== "object" || !s || Array.isArray(s)),
       )
       if (invalidServices.length > 0) {
         errors.push(
@@ -73,11 +78,11 @@ export function validatePlugin(plugin: unknown): {
     }
   }
 
-  if (pluginObj.providers && !Array.isArray(pluginObj.providers)) {
+  if (pluginObj.providers !== undefined && !Array.isArray(pluginObj.providers)) {
     errors.push("Plugin providers must be an array")
   }
 
-  if (pluginObj.evaluators && !Array.isArray(pluginObj.evaluators)) {
+  if (pluginObj.evaluators !== undefined && !Array.isArray(pluginObj.evaluators)) {
     errors.push("Plugin evaluators must be an array")
   }
 
@@ -104,17 +109,32 @@ export function resolvePluginDependencies(
   const visiting = new Set<string>()
 
   const lookupMap = new Map<string, Plugin>()
+  const canonicalNames = new Set<string>()
   for (const [key, plugin] of availablePlugins.entries()) {
-    lookupMap.set(key, plugin)
-    if (plugin.name !== key) {
+    if (!lookupMap.has(key)) {
+      lookupMap.set(key, plugin)
+    }
+  }
+  for (const plugin of availablePlugins.values()) {
+    if (!canonicalNames.has(plugin.name)) {
+      canonicalNames.add(plugin.name)
       lookupMap.set(plugin.name, plugin)
     }
+  }
+  for (const [key, plugin] of availablePlugins.entries()) {
     if (!plugin.name.startsWith("@")) {
-      lookupMap.set(`@elizaos/plugin-${plugin.name}`, plugin)
+      const scopedName = `@elizaos/plugin-${plugin.name}`
+      if (!lookupMap.has(scopedName)) {
+        lookupMap.set(scopedName, plugin)
+      }
     }
     const normalizedKey = normalizePluginName(key)
-    if (normalizedKey !== key) {
+    if (normalizedKey !== key && !lookupMap.has(normalizedKey)) {
       lookupMap.set(normalizedKey, plugin)
+    }
+    const normalizedName = normalizePluginName(plugin.name)
+    if (normalizedName !== plugin.name && !lookupMap.has(normalizedName)) {
+      lookupMap.set(normalizedName, plugin)
     }
   }
 
