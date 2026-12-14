@@ -297,6 +297,26 @@ describe('protection advisory acknowledgement rollback and receipt guards (spec/
     expect((harness.drawnByTab.get(1)?.at(-1) as { marked: boolean }).marked).toBe(true);
   });
 
+  it("refreshes both tabs from the last accepted mark while a change is pending", async () => {
+    for (const marked of [false, true]) {
+      const { harness, releaseTab1, tab1Held, holdNext } = makeHoldableTab1Harness();
+      await harness.advisory.setOwner("acct-1");
+      const latest = (id: number) => harness.drawnByTab.get(id)?.at(-1) as { nonce: string; marked: boolean };
+      if (marked) {
+        expect(await ackTab1(harness, latest(1).nonce, true)).toEqual({ accepted: true });
+        await flushMicrotasks();
+      }
+      holdNext();
+      const pending = ackTab1(harness, latest(1).nonce, !marked);
+      await tab1Held.promise;
+      const refresh = harness.advisory.refreshAll();
+      await flushMicrotasks();
+      releaseTab1.resolve();
+      const [reply] = await Promise.all([pending, refresh]);
+      expect([reply, latest(1).marked, latest(2).marked]).toEqual([{ accepted: false }, marked, marked]);
+    }
+  });
+
   it("does not let a superseded slow tab rollback erase a concurrent same-origin acknowledgement from another tab", async () => {
     const { harness, releaseTab1, tab1Held, holdNext } = makeHoldableTab1Harness();
     await harness.advisory.setOwner("acct-1");
