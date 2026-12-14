@@ -10,3 +10,9 @@ it("no owner zone is read from blank-rendering text", () => {
   assert.strictEqual(ownerZoneText(" \u200bAsia/Jakarta\uFFFC "), "Asia/Jakarta")
   assert.strictEqual(ownerZoneText("e\u0301"), "e\u0301")
 })
+
+it("private-use, unassigned and lone-surrogate text reads as unset", () => {
+  assert.strictEqual(ownerZoneText("\uE000"), undefined)
+  assert.strictEqual(ownerZoneText("\u0378"), undefined)
+  assert.strictEqual(ownerZoneText("\uD800"), undefined)
+})
