@@ -1,0 +1,11 @@
+// spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"
+import { assert, it } from "@effect/vitest"
+import { inferenceCache } from "../src/services/inference-cache.vibe"
+
+it("a local inference cache spelled localhost is reached (spec/cloud/deployment.md)", () => {
+  const env = (url: string) => ({ INFERENCE_CACHE_URL: url, INFERENCE_CACHE_TOKEN: "token" })
+  assert.isDefined(inferenceCache(env("http://localhost:6379"), "deployment", "policy"))
+  assert.isDefined(inferenceCache(env("http://localhost.:6379"), "deployment", "policy"))
+  assert.isDefined(inferenceCache(env("http://127.0.0.1:6379"), "deployment", "policy"))
+  assert.isUndefined(inferenceCache(env("http://cache.example.com:6379"), "deployment", "policy"))
+})

@@ -60,6 +60,7 @@ export function inferenceCache(env: InferenceCacheBindings, deployment: string, 
   const token = env.INFERENCE_CACHE_TOKEN
   if (!endpoint || !token || endpoint.username || endpoint.password || endpoint.hash || endpoint.search) return undefined
   const local = endpoint.hostname === "127.0.0.1" || endpoint.hostname === "[::1]"
+    || endpoint.hostname === "localhost" || endpoint.hostname === "localhost."
   if (endpoint.protocol !== "https:" && !(local && endpoint.protocol === "http:")) return undefined
   const prefix = `inference:{${sha256Hex(deployment)}}:`
   return {
