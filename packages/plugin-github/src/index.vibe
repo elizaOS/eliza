@@ -234,6 +234,12 @@ effect function pullRequests(runtime: IAgentRuntime, message: Memory, input: Ext
   return { text: pulls.length === 0 ? "No matching pull requests." : pulls.map(pr => `- #${pr.number} ${pr.title} (${pr.state}) ${pr.html_url}`).join("\n"), data: { prs: pulls }, filed: [] } satisfies Handled<readonly []>
 }
 
+export function receiptDisplay(receipt: { readonly id: number; readonly number?: number; readonly html_url?: string }, where: string): { readonly number: number | undefined; readonly link: string; readonly resourceId: string } {
+  const number = receipt.number !== undefined && Number.isSafeInteger(receipt.number) && receipt.number > 0 ? receipt.number : undefined
+  const cleanLink = receipt.html_url?.replace(/[\u0000-\u001f\u007f]+/gu, "").trim()
+  return { number, link: cleanLink ? ` ${cleanLink}` : "", resourceId: number === undefined ? `${where}/${receipt.id}` : `${where}#${number}` }
+}
+
 export effect function githubChange(runtime: IAgentRuntime, message: Memory, input: Mutating, by: Adapter, callback: HandlerCallback | undefined) {
   if (!(try configuredOwner(runtime, message))) return { outcome: failed("Only the configured owner may change a GitHub repository.") }
   const account = accountOf(input.account, "AgentAccount")
@@ -316,11 +322,9 @@ export effect function githubChange(runtime: IAgentRuntime, message: Memory, inp
   if (receipt.id <= 0) return { outcome: failed("GitHub did not return a mutation receipt.") }
   const accepted = try journal.observe(proposal, { tag: "GitHubSuccess", providerReceipt: String(receipt.id) }, by)
   const assigned = receipt.assignees?.map(user => user.login) ?? []
-  const receiptNumber = receipt.number !== undefined && Number.isSafeInteger(receipt.number) && receipt.number > 0 ? receipt.number : undefined
-  const cleanLink = receipt.html_url?.replace(/[\u0000-\u001f\u007f]+/gu, "").trim()
-  const link = cleanLink ? ` ${cleanLink}` : ""
+  const { number: receiptNumber, link, resourceId } = receiptDisplay(receipt, where)
   const omitted = omissions({ labels: op.tag === "CreateIssue" ? missingCaseInsensitive(op.labels, receipt.labels?.map(label => label.name) ?? []) : [], assignees: op.tag === "CreateIssue" || op.tag === "AssignIssue" ? missingCaseInsensitive(op.assignees, assigned) : [] })
-  return { accepted, changed: { text: `GitHub confirmed the operation${receiptNumber === undefined ? "" : ` for #${receiptNumber}`}.${omitted.text}${link}`, data: { receiptId: receipt.id, ...omitted.data }, resourceId: receiptNumber === undefined ? `${where}/${receipt.id}` : `${where}#${receiptNumber}` } }
+  return { accepted, changed: { text: `GitHub confirmed the operation${receiptNumber === undefined ? "" : ` for #${receiptNumber}`}.${omitted.text}${link}`, data: { receiptId: receipt.id, ...omitted.data }, resourceId } }
 }
 
 type AcceptedObservation = Extract<Effect.Success<ReturnType<typeof githubChange>>, { readonly accepted: unknown }>["accepted"]
