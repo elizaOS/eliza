@@ -57,6 +57,20 @@ export const PAGE_SOURCE_TIMEOUT_MS = 5_000
 const BLOCKED: PageSource = { blocked: true }
 const REMOVED =
   'script,style,noscript,template,iframe,object,embed,svg,form,input,textarea,select,option,button,frame,nav,aside,header,footer,head,[contenteditable]:not([contenteditable="false"]),[role="navigation"],[role="textbox"],[role="button"],[hidden],[inert],[aria-hidden="true"]'
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 const BLOCK = /^(P|DIV|SECTION|ARTICLE|MAIN|H[1-6]|LI|BR|TR|BLOCKQUOTE|PRE)$/
 const ELEMENT_NODE = 1
 const TEXT_NODE = 3
@@ -89,7 +103,7 @@ export function pageSourceExcerpt(source: string): PageSource | undefined {
     .replace(/ *\n */g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim()
-  return text === "" ? undefined : { text: text.slice(0, MAX_READING_EXCERPT), truncated: text.length > MAX_READING_EXCERPT }
+  return visibleText(text) === undefined ? undefined : { text: text.slice(0, MAX_READING_EXCERPT), truncated: text.length > MAX_READING_EXCERPT }
 }
 
 type Body =
