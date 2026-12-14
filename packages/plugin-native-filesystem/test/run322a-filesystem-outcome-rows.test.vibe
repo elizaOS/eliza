@@ -1,0 +1,16 @@
+// run322a-filesystem-outcome-rows
+import { assert, it } from "@effect/vitest"
+import { moveDeviceFiles } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  const device = (status: string) => ({
+    storageState: () => Promise.resolve({ status: "ready", access: "granted" }),
+    storageTransfer: () => Promise.resolve({ status: "ready", outcomes: [{ status }] }),
+  })
+  const input = { rootPath: "/root", paths: ["/root/a.txt"], dest: "/root/sub" }
+  const conflict = try moveDeviceFiles(input, device("exists") as never)
+  const applied = try moveDeviceFiles(input, device("ready") as never)
+  try Effect.try(() => {
+    assert.notEqual(conflict.outcome, applied.outcome)
+  })
+})
