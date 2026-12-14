@@ -75,7 +75,7 @@ interface ReceiptFacts {
 
 function base({ operation, kind, id, key, at }: ReceiptFacts, replayed: boolean, outcome: string) {
   return {
-    receiptId: `personal-assistant:${operation}:${kind}:${id}:${outcome}:${at}`, operation, resource: { kind, id }, artifacts: [],
+    receiptId: `personal-assistant:${JSON.stringify([operation, kind, id, outcome, at])}`, operation, resource: { kind, id }, artifacts: [],
     idempotency: { key, replayed }, observedAt: new Date(at).toISOString(),
   }
 }

@@ -1,0 +1,11 @@
+// spec/assistant/replies.md, "A claim that something was done needs a result that applied it to that record"
+import { assert, it } from "@effect/vitest"
+import { appliedReceipt } from "../src/replies.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const first = appliedReceipt({ operation: "op", kind: "kind", id: "a:applied:1", key: null, at: 1000 })
+    const second = appliedReceipt({ operation: "op", kind: "kind:a", id: "applied:1", key: null, at: 1000 })
+    assert.notEqual(first.receiptId, second.receiptId)
+  })
+})
