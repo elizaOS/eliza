@@ -1,0 +1,11 @@
+// run328a-reminders-add-civil-days-invalid
+import { assert, it } from "@effect/vitest"
+import { addCivilDays } from "../src/document.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(addCivilDays("2026-01-01", Number.NaN), "2026-01-01")
+    assert.strictEqual(addCivilDays("2026-01-01", 1.5), "2026-01-01")
+    assert.strictEqual(addCivilDays("2026-01-01", 1), "2026-01-02")
+  })
+})
