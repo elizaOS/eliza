@@ -28,21 +28,49 @@ export const DEFAULT_INBOX_TRIAGE_CONFIG: InboxTriageConfig = {
   retentionDays: 30,
 }
 
+function heldNumber(
+  value: unknown,
+  fallback: number,
+  valid: (candidate: number) => boolean,
+): number {
+  return typeof value === "number" && Number.isFinite(value) && valid(value)
+    ? value
+    : fallback
+}
+
 function deepMergeConfig(
   defaults: InboxTriageConfig,
   overrides: Partial<InboxTriageConfig>,
 ): InboxTriageConfig {
+  const autoReply = {
+    ...defaults.autoReply,
+    ...(overrides.autoReply ?? {}),
+  }
   return {
     ...defaults,
     ...overrides,
     autoReply: {
-      ...defaults.autoReply,
-      ...(overrides.autoReply ?? {}),
+      ...autoReply,
+      confidenceThreshold: heldNumber(
+        autoReply.confidenceThreshold,
+        defaults.autoReply.confidenceThreshold,
+        (candidate) => candidate >= 0 && candidate <= 1,
+      ),
+      maxAutoRepliesPerHour: heldNumber(
+        autoReply.maxAutoRepliesPerHour,
+        defaults.autoReply.maxAutoRepliesPerHour,
+        (candidate) => Number.isSafeInteger(candidate) && candidate >= 0,
+      ),
     },
     triageRules: {
       ...defaults.triageRules,
       ...(overrides.triageRules ?? {}),
     },
+    retentionDays: heldNumber(
+      overrides.retentionDays ?? defaults.retentionDays,
+      defaults.retentionDays,
+      (candidate) => Number.isSafeInteger(candidate) && candidate >= 0,
+    ),
   }
 }
 
