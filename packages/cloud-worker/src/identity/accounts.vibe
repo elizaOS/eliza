@@ -37,7 +37,10 @@ function normalEmail(text: string | undefined): string | undefined {
 }
 
 export function domainOfEmail(email: string | undefined): string {
-  return email !== undefined && email.length <= 254 && /^[^@\s]+@[^@\s]+$/.test(email) ? email.split("@")[1] : ""
+  const text = email?.trim().toLowerCase()
+  if (text === undefined || text.length > 254 || !/^[^@\s]+@[^@\s]+$/.test(text)) return ""
+  const domain = text.split("@")[1].replace(/\.$/, "")
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)*$/.test(domain) ? domain : ""
 }
 
 function plain(identity: Identity): Identity {

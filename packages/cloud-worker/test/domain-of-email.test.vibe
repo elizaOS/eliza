@@ -1,0 +1,10 @@
+// spec/cloud/identity/accounts.md, "A deployment may grant lifetime Pro after proof of an email at its configured domain"
+import { assert, it } from "@effect/vitest"
+import { domainOfEmail } from "../src/identity/accounts.vibe"
+
+it("an email domain is read as the domain it names", () => {
+  assert.strictEqual(domainOfEmail("User@Example.COM."), "example.com")
+  assert.strictEqual(domainOfEmail("user@example.com"), "example.com")
+  assert.strictEqual(domainOfEmail("user@.example.com"), "")
+  assert.strictEqual(domainOfEmail("user@example..com"), "")
+})
