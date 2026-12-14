@@ -1,0 +1,10 @@
+// run326a-orchestrator-review-sensitive-pem
+import { assert, it } from "@effect/vitest"
+import { reviewDiff } from "../src/verification.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(reviewDiff({ changedFiles: ["certs/server.pem"], diff: "" }).passed, false)
+    assert.strictEqual(reviewDiff({ changedFiles: ["credentials.json"], diff: "" }).passed, false)
+  })
+})
