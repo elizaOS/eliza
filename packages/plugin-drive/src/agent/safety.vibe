@@ -162,8 +162,17 @@ export function buildDriveApprovalCard(request: DriveApprovalRequest, approvalDi
 }
 
 export function formatStorageBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${bytes} B`
+  const units = ["B", "KB", "MB", "GB"] as const
+  let value = bytes
+  let unit = 0
+  while (unit < units.length - 1 && value >= 1024) {
+    value /= 1024
+    unit += 1
+  }
+  const digits = unit === 3 ? 2 : 1
+  if (unit > 0 && unit < units.length - 1 && Number(value.toFixed(digits)) >= 1024) {
+    value /= 1024
+    unit += 1
+  }
+  return unit === 0 ? `${bytes} B` : `${value.toFixed(unit === 3 ? 2 : 1)} ${units[unit]}`
 }
