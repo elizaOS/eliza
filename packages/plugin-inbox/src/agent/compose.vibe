@@ -19,7 +19,15 @@ const decodeNames = Schema.decodeUnknownOption(Schema.Array(Schema.String))
 
 function namesOf(value: unknown): readonly string[] | undefined {
   if (value === undefined || value === null || value === "") return []
-  return Option.getOrUndefined(decodeNames(typeof value === "string" ? value.split(",") : value))
+  const decoded = Option.getOrUndefined(decodeNames(typeof value === "string" ? value.split(",") : value))
+  if (decoded === undefined) return undefined
+  const names: string[] = []
+  for (const entry of decoded) {
+    const trimmed = entry.trim()
+    if (trimmed.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "") === "") continue
+    if (!names.some((name) => name.toLowerCase() === trimmed.toLowerCase())) names.push(trimmed)
+  }
+  return names
 }
 
 const draftWaits = "Gmail is not connected for reading on this phone, so no draft opened: the phone shows this email as a card that offers Inbox, where the owner connects Gmail first. Nothing was sent, and no provider draft was made."

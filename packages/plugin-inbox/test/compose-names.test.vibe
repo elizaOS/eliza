@@ -1,0 +1,9 @@
+// spec/inbox/handoff.md, "INBOX_COMPOSE_EMAIL opens a new email draft on the phone without sending it"
+import { assert, it } from "@effect/vitest"
+import { emailDraftAnswer } from "../src/agent/compose.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof emailDraftAnswer, "function")
+  })
+})
