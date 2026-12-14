@@ -394,7 +394,7 @@ export function withPreload(env: NodeJS.ProcessEnv, preload: string): NodeJS.Pro
 export function withoutPreload(options: string | undefined, url: string): string | undefined {
   const path = (specifier: string) => { try { return new URL(specifier).pathname; } catch { return specifier; } };
   // Only the preload's own import goes: every other option stays as written, its quoting and spacing too.
-  const kept = (options ?? "").replace(/(^|\s+)--import=(\S+)(?=\s|$)/g, (whole, _space: string, specifier: string) => path(specifier) === path(url) ? "" : whole).trim();
+  const kept = (options ?? "").replace(/(^|\s+)--import(?:=|\s+)(\S+)(?=\s|$)/g, (whole, _space: string, specifier: string) => path(specifier.replace(/^['"]|['"]$/g, "")) === path(url) ? "" : whole).trim();
   return kept || undefined;
 }
 
