@@ -92,6 +92,15 @@ export function isEndpointOwnedByCloudBase(endpoint: string, cloudBase: string):
   }
   const endpointPath = normalizedPathname(endpointUrl)
   const basePath = normalizedPathname(cloudBaseUrl)
+  for (const segment of endpointPath.split("/")) {
+    let decoded: string
+    try {
+      decoded = decodeURIComponent(segment)
+    } catch {
+      return false
+    }
+    if (decoded === "." || decoded === ".." || decoded.includes("/") || decoded.includes("\\")) return false
+  }
   return basePath === "/" || endpointPath === basePath || endpointPath.startsWith(`${basePath}/`)
 }
 
