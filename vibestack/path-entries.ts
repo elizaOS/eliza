@@ -9,7 +9,7 @@ import path from "node:path";
  */
 export function absoluteEntries(value: string | undefined, delimiter = path.delimiter, isAbsolute = path.isAbsolute): string | undefined {
   if (value === undefined) return undefined;
-  const entries = value.split(delimiter);
+  const entries = value.split(delimiter).map((entry) => entry.length > 1 && entry.startsWith('"') && entry.endsWith('"') ? entry.slice(1, -1) : entry);
   const absolute = entries.filter((entry) => isAbsolute(entry));
   return absolute.length === entries.length || absolute.length === 0 ? value : absolute.join(delimiter);
 }
