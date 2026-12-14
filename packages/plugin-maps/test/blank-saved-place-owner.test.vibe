@@ -12,13 +12,13 @@ it.effect("no place is saved under a blank-rendering owner or key", effect () =>
   let stored: string | undefined
   let revision: number | undefined
   const store: AgentSavedPlaceStore = {
-    read: () => stored === undefined ? undefined : { revision: revision ?? 0, text: stored },
-    write: (_owner, expected, text) => {
+    read: () => sync(() => stored === undefined ? undefined : { revision: revision ?? 0, text: stored }),
+    write: (_owner, expected, text) => sync(() => {
       if (expected !== revision) return false
       revision = (revision ?? 0) + 1
       stored = text
       return true
-    },
+    }),
   }
   const saves = agentSaves(store)
   const place = { provider: "test", providerPlaceId: "p1", name: "Cafe", coordinates: { latitude: 0, longitude: 0 } }
