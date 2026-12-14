@@ -153,19 +153,24 @@ function unwrapReceipt(
 function parseFrames(value: unknown): PageFrame[] | "empty" | "incomplete" | "invalid_links" {
   if (!Array.isArray(value) || value.length === 0) return "empty"
   const out: PageFrame[] = []
+  const seenFrameIds = new Set<number>()
   for (const frame of value) {
     if (
       !isRecord(frame) ||
       frame.complete !== true ||
       typeof frame.frameId !== "number" ||
+      !Number.isSafeInteger(frame.frameId) ||
+      frame.frameId < 0 ||
+      seenFrameIds.has(frame.frameId) ||
       typeof frame.url !== "string" ||
       typeof frame.title !== "string" ||
       typeof frame.text !== "string" ||
-      typeof frame.readyState !== "string" ||
+      frame.readyState !== "complete" ||
       !Array.isArray(frame.elements)
     ) {
       return "incomplete"
     }
+    seenFrameIds.add(frame.frameId)
     const elements: PageFrame["elements"] = []
     for (const element of frame.elements) {
       if (
