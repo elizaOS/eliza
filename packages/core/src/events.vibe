@@ -174,7 +174,7 @@ export function normalizeShellNavigateViewPayload(
 ): ShellNavigateViewPayload {
   const views = Array.isArray(data.views)
     ? data.views.filter(
-      (value): value is string => typeof value === "string" && value.length > 0,
+      (value): value is string => typeof value === "string" && value.trim().length > 0,
     )
     : undefined
 
@@ -183,14 +183,14 @@ export function normalizeShellNavigateViewPayload(
   )
 
   return {
-    viewId: typeof data.viewId === "string" ? data.viewId : undefined,
-    viewPath: typeof data.viewPath === "string" ? data.viewPath : undefined,
-    viewLabel: typeof data.viewLabel === "string" ? data.viewLabel : undefined,
+    viewId: readNonEmptyString(data.viewId),
+    viewPath: readNonEmptyString(data.viewPath),
+    viewLabel: readNonEmptyString(data.viewLabel),
     viewType: readViewType(data.viewType),
     source: data.source === "agent" || data.source === "user"
       ? data.source
       : undefined,
-    action: typeof data.action === "string" ? data.action : undefined,
+    action: readNonEmptyString(data.action),
     subview: readNonEmptyString(data.subview),
     views: views && views.length > 0 ? views : undefined,
     layout: readNonEmptyString(data.layout),
