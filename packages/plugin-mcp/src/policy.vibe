@@ -149,6 +149,7 @@ export function validateMcpHttpUrl(rawUrl: string, allowLocalHttp = false): { re
     return { reason: "invalid MCP HTTP URL" }
   }
   if (parsed.username !== "" || parsed.password !== "") return { reason: "MCP HTTP URL must not embed credentials" }
+  if (parsed.hash !== "") return { reason: "MCP HTTP URL must not carry a fragment" }
   const host = normalizeHostLike(parsed.hostname)
   if (host === "") return { reason: "MCP HTTP URL must specify a hostname" }
   const loopback = isLoopbackHost(host)

@@ -1,0 +1,10 @@
+// run320a-mcp-url-fragment
+import { assert, it } from "@effect/vitest"
+import { validateMcpHttpUrl } from "../src/policy.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.ok("reason" in validateMcpHttpUrl("https://example.com/mcp#frag"))
+    assert.ok("url" in validateMcpHttpUrl("https://example.com/mcp"))
+  })
+})
