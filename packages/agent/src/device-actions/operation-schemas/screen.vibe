@@ -72,6 +72,7 @@ function asListed<C extends { readonly label: string; readonly role: string }>(c
 export function chooseScreenControl<C extends { readonly label: string; readonly role: string }>(controls: readonly C[], label: string, fill: boolean): ControlChoice<C> {
   const listed = asListed(controls, label)
   const wanted = spaced(listed.label)
+  if (wanted === "") return { kind: "none", nearest: [] }
   const lower = folded(listed.label)
   const reachable = listed.controls.filter(({ role }) => (role === "field") === fill)
   const exact = reachable.filter((control) => spaced(control.label) === wanted)
