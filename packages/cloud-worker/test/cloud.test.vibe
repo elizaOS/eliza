@@ -1971,6 +1971,7 @@ describe("WP6 Speech batch (spec/cloud/services/speech.md)", () => {
     const otherProvider = try stt({ provider: "elsewhere" })
     const otherLanguage = try stt({ languageCode: "fr" })
     const mislabeled = try cloud.call("/api/v1/voice/stt", { form: try Effect.try(() => recordingForm({}, "audio/mpeg")), headers: caller.headers })
+    const protoMime = try cloud.call("/api/v1/voice/stt", { form: try Effect.try(() => recordingForm({}, "__proto__")), headers: caller.headers })
     const incomplete = try cloud.call("/api/v1/voice/stt", {
       form: try Effect.try(() => recordingForm({}, "audio/wav", oneSecondWav().slice(0, 12))), headers: caller.headers,
     })
