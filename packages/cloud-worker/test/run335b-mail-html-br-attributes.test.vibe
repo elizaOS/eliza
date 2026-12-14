@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { htmlText } from "../src/google-read.vibe"
+
+it("A br with attributes breaks the line it ends", () => {
+  assert.strictEqual(htmlText("first<br class=\"x\">second"), "first\nsecond")
+  assert.strictEqual(htmlText("<p>first</p ><p>second</p>"), "first\nsecond")
+})
