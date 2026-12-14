@@ -1,6 +1,6 @@
 // spec/notes/read.md, "Story: Search private notes and share only what I select"
 import { assert, it } from "@effect/vitest"
-import { noteOriginTitle } from "../src/client.vibe"
+import { noteOriginTitle, visibleText as clientVisibleText } from "../src/client.vibe"
 import { visibleText } from "../src/selected-read.vibe"
 
 it.effect('blank-rendering note text reads as unset', effect () => {
@@ -9,6 +9,8 @@ it.effect('blank-rendering note text reads as unset', effect () => {
     assert.strictEqual(noteOriginTitle({ title: "\uFFFC" }), "Voice note")
     assert.strictEqual(noteOriginTitle({ title: " Groceries " }), "Groceries")
     assert.strictEqual(visibleText("\u{16FE4}"), undefined)
+    assert.strictEqual(noteOriginTitle({ title: "\u200b".repeat(130) + "Groceries" }), "Groceries")
     assert.strictEqual(visibleText(" visible "), "visible")
+    for (const sample of ["\u200b", "\uFFFC", "\u{16FE4}", " visible "]) assert.strictEqual(clientVisibleText(sample), visibleText(sample))
   })
 })
