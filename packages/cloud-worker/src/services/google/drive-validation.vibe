@@ -226,7 +226,7 @@ export effect function buildDriveQuery(filters: StructuredListFilters): string!R
 export effect function admitListPage(rawPageSize: string | null, rawPageToken: string | null): { readonly pageSize: number; readonly pageToken: string | undefined }!Refused {
   const pageSizeGiven = rawPageSize !== null
   const parsedSize = pageSizeGiven ? Number(rawPageSize) : 0
-  if (pageSizeGiven && (!Number.isSafeInteger(parsedSize) || rawPageSize.trim() === "")) throw refused("InvalidRequest")
+  if (pageSizeGiven && (!/^(0|[1-9]\d*)$/.test(rawPageSize) || !Number.isSafeInteger(parsedSize))) throw refused("InvalidRequest")
   const hasPageToken = rawPageToken !== null
   const token = rawPageToken ?? ""
   const outcome = driveListAdmission({

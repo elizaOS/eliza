@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { admitListPage } from "../src/services/google/drive-validation.vibe"
+
+it.effect("a Drive page size is admitted only as written in decimal", () => effect {
+  const hex = try Effect.flip(admitListPage("0x10", null))
+  const exponent = try Effect.flip(admitListPage("1e2", null))
+  const padded = try Effect.flip(admitListPage(" 5", null))
+  const plain = try admitListPage("10", null)
+  try Effect.try(() => {
+    assert.strictEqual(hex.refusal.code, "InvalidRequest")
+    assert.strictEqual(exponent.refusal.code, "InvalidRequest")
+    assert.strictEqual(padded.refusal.code, "InvalidRequest")
+    assert.strictEqual(plain.pageSize, 10)
+  })
+})
