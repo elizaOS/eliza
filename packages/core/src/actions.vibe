@@ -26,7 +26,7 @@ export const composeActionExamples = (
   count: number,
   seed = "actions",
 ): string => {
-  if (!actionsData.length || count <= 0) {
+  if (!actionsData.length || !Number.isFinite(count) || count <= 0) {
     return ""
   }
 
@@ -85,7 +85,9 @@ export function composeActionCallExamples(
   actionsData: Action[],
   maxExamples: number,
 ): string {
-  if (!actionsData.length || maxExamples <= 0) return ""
+  // A non-finite cap lifts the bound (Infinity) or never trips the
+  // blocks.length check (NaN); refuse it like a non-positive cap.
+  if (!actionsData.length || !Number.isFinite(maxExamples) || maxExamples <= 0) return ""
 
   const blocks: string[] = []
   const sorted = [...actionsData].sort((a, b) => a.name.localeCompare(b.name))

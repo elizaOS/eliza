@@ -1,0 +1,22 @@
+// spec/core/actionPlanning.md, "Story: Plan and execute tool calls"
+import { assert, it } from "@effect/vitest"
+import { composeActionCallExamples, composeActionExamples } from "../src/actions.vibe"
+
+const actions = [{
+  name: "alpha",
+  examples: [[{ name: "user", content: { text: "hi" } }]],
+  exampleCalls: [
+    { user: "one", actions: ["alpha"] },
+    { user: "two", actions: ["alpha"] },
+  ],
+}] as never
+
+it("a non-finite action example cap composes nothing instead of every example (spec/core/actionPlanning.md)", () => {
+  assert.isTrue(composeActionCallExamples(actions, 1).includes("one"))
+  assert.isFalse(composeActionCallExamples(actions, 1).includes("two"))
+  assert.strictEqual(composeActionCallExamples(actions, Number.NaN), "")
+  assert.strictEqual(composeActionCallExamples(actions, Number.POSITIVE_INFINITY), "")
+  assert.strictEqual(composeActionExamples(actions, Number.NaN), "")
+  assert.strictEqual(composeActionExamples(actions, Number.POSITIVE_INFINITY), "")
+  assert.strictEqual(composeActionExamples(actions, 0), "")
+})
