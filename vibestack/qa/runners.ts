@@ -1561,27 +1561,18 @@ function parseFoundryDurationMs(raw: FoundryDurationObj | string | number | unde
 /** Parse `forge test --json` output into per-contract-path QA outcomes. */
 export function parseFoundryTestJson(stdout: string): Map<string, QaFileOutcome> {
   const trimmed = stdout.trim();
-  let jsonText: string | undefined;
-  if (trimmed.startsWith("{")) {
-    jsonText = trimmed;
-  } else {
-    const lines = trimmed.split(/\r?\n/);
-    for (let i = lines.length - 1; i >= 0; i--) {
-      if (lines[i]!.trim().startsWith("{")) {
-        jsonText = lines.slice(i).join("\n").trim();
-        break;
-      }
-    }
-  }
+  const lines = trimmed.split(/\r?\n/);
+  const candidates = [trimmed, ...lines.map((_, i) => lines.slice(i).join("\n").trim()).filter((text) => text.startsWith("{"))];
   const out = new Map<string, QaFileOutcome>();
-  if (!jsonText) return out;
 
-  let parsed: Record<string, FoundryContractResultJson>;
-  try {
-    parsed = JSON.parse(jsonText) as Record<string, FoundryContractResultJson>;
-  } catch {
-    return out;
+  let parsed: Record<string, FoundryContractResultJson> | undefined;
+  for (const candidate of candidates) {
+    try {
+      parsed = JSON.parse(candidate) as Record<string, FoundryContractResultJson>;
+      break;
+    } catch { /* a brace-led log line before the JSON */ }
   }
+  if (parsed === undefined) return out;
 
   const byFile = new Map<string, { assertions: QaAssertionResult[]; durationMs: number }>();
   for (const [contractKey, contractRes] of Object.entries(parsed)) {
