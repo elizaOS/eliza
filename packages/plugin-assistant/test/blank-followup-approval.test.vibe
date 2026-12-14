@@ -14,5 +14,7 @@ it("no follow-up is kept under a blank-rendering approval id", () => {
   assert.strictEqual(followupApprovalId("\u2800"), undefined)
   assert.strictEqual(followupApprovalId("approval\uFFFE-1"), undefined)
   assert.strictEqual(followupApprovalId("\u0301approval-1"), undefined)
+  assert.strictEqual(followupApprovalId("approval\u200B-1"), undefined)
+  assert.strictEqual(followupApprovalId("\uD800"), undefined)
   assert.strictEqual(followupApprovalId(" approval-1 "), "approval-1")
 })
