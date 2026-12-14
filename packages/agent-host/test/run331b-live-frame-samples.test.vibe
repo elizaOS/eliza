@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { Base64 } from "effect/encoding"
+import { ModelType } from "@elizaos/core"
+import { liveAsrRoutes } from "../src/voice/live-asr.vibe"
+
+const runtime = {
+  getModelRegistrations: () => [{ modelType: ModelType.TRANSCRIPTION, metadata: { local: true }, provider: "fixture" }],
+  useModel: async () => "heard",
+} as never
+const post = (samples: number) => liveAsrRoutes(runtime)[1].handler({
+  parameters: new Map(), query: new Map(), headers: new Map(),
+  body: { sessionId: "s-1", frames: [{ pcm16: Base64.encode(new Uint8Array(4)), sampleRate: 16_000, channels: 1, samples, timestamp: 0 }] },
+  signal: new AbortController().signal,
+})
+
+it("A live frame is refused when its declared samples are not the audio it carries", async () => {
+  assert.strictEqual((await post(16_000)).status, 400)
+  assert.strictEqual((await post(2)).status, 200)
+})
