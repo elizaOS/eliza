@@ -1,0 +1,10 @@
+// spec/meetings/index.md, "Only spoken cues enter the transcript"
+import { assert, it } from "@effect/vitest"
+import { parseWebVtt } from "../src/zoom-import.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const vtt = "WEBVTT\n\nNOTE\n00:00:01.000 --> 00:00:02.000\nnot speech\n\nSTYLE\n00:00:02.000 --> 00:00:03.000\n::cue { color: red }\n\n00:00:03.000 --> 00:00:04.000\nreal speech\n"
+    assert.deepStrictEqual(parseWebVtt(vtt).map((cue) => cue.text), ["real speech"])
+  })
+})
