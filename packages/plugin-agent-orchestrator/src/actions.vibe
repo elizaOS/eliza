@@ -433,6 +433,7 @@ async function handleCreate(
   if (tasks && !doc) return failResult("create", "TASK_STORE_FAILED", "Could not save the task. No session started.")
   const plannedCost = plan.lanes.reduce((sum, lane) => sum + lane.estimatedCostCents, 0)
   const waveId = waves.openWave(doc?.task.id ?? "create", {
+    roomId: message.roomId,
     maxParallel: plan.maxParallel,
     totalLanes: plan.lanes.length,
     budgetCapCents: requestedBudget ?? plannedCost,
@@ -473,6 +474,7 @@ async function runCreateLanes(
   let waveIndex = 0
   while (remaining.length > 0 && waveIndex < plan.lanes.length + 1) {
     signal?.throwIfAborted()
+    if (waves.getWaveState(waveId).cancelled) break
     waveIndex += 1
     const waveLanes: LaneSpec[] = []
     const overBudget: LaneSpec[] = []
@@ -521,7 +523,8 @@ async function runCreateLanes(
       takenLabels.push(label)
       return { laneId: lane.id, label }
     })
-    const waveResults = await runPromise(dispatchParallelBatch(waveLanes, plan.maxParallel, effect (lane): LaneAttempt!! => {
+    const batch = await runPromise(dispatchParallelBatch(waveLanes, plan.maxParallel, effect (lane): (LaneAttempt | undefined)!! => {
+      if (waves.getWaveState(waveId).cancelled) return undefined
       const label = waveLabels.find((entry) => entry.laneId === lane.id)?.label ?? lane.id
       const res = try spawnForTask(acp, tasks, buildSpawnOptionsFromBag(bag, message, {
         agentType,
@@ -535,6 +538,7 @@ async function runCreateLanes(
       }
       return { ...res, laneId: lane.id, ok: true, output: res.queued ? undefined : cleanForChat(acp.lastTurnOutput(res.sessionId), 1_500) }
     }))
+    const waveResults = batch.filter((result) => result !== undefined)
     for (const item of waveResults) {
       spawned.push(item)
       if (item.ok && item.stopReason === "end_turn") {
@@ -552,7 +556,7 @@ async function runCreateLanes(
         if (lane) unfinishedLanes.push(lane)
       }
     }
-    const dispatchedIds = new Set(waveLanes.map((l) => l.id))
+    const dispatchedIds = new Set(waveResults.map((item) => item.laneId))
     for (let i = remaining.length - 1; i >= 0; i -= 1) {
       if (dispatchedIds.has(remaining[i]!.id)) remaining.splice(i, 1)
     }
@@ -586,7 +590,10 @@ async function runCreateLanes(
       ? `${label} ${s.queued ? "queued" : s.status}${s.stopReason ? ` (${s.stopReason})` : ""}${s.output ? `\n${s.output}` : ""}`
       : `${label} ${s.status}: ${s.reason}`
   })
+  const cancelled = waves.getWaveState(waveId).cancelled
+  if (cancelled) capHeld.clear()
   const notLaunched = remaining.map((lane) => {
+    if (cancelled) return `- ${lane.id} not launched: wave cancelled`
     const held = capHeld.get(lane.id)
     if (held) return `- ${lane.id} not launched: ${held}`
     return `- ${lane.id} not launched: waits on ${lane.dependencies.filter((dep) => !completedLaneIds.has(dep)).join(", ") || "a lane sharing its file scope"} that did not complete`
@@ -594,7 +601,7 @@ async function runCreateLanes(
   const text = [widgetLine, `Started ${admitted - queued}/${plan.lanes.length} session(s), queued ${queued}.`, ...summaryLines, ...notLaunched, verificationNote].filter(Boolean).join("\n")
   const success = succeeded.length > 0
   const partial = success && succeeded.length < plan.lanes.length
-  const error = success ? undefined : failed?.code ?? "ALL_LANES_FAILED"
+  const error = success ? undefined : failed?.code ?? (cancelled ? "WAVE_CANCELLED" : "ALL_LANES_FAILED")
   return {
     success,
     ...(error ? { error } : {}),
@@ -606,6 +613,7 @@ async function runCreateLanes(
       op: "create",
       ...(error ? { ok: false, code: error, message: failed?.reason } : {}),
       partial,
+      ...(cancelled ? { cancelled: true } : {}),
       taskId: current?.task.id,
       taskStatus: current?.task.status,
       ...(verificationNote ? { verificationNote } : {}),
@@ -729,6 +737,7 @@ function directiveResult(
   routed: readonly DirectiveAttempt[],
   message: Memory,
   tasks?: OrchestratorTaskService,
+  cancelledWaveIds: readonly string[] = [],
 ): ActionResult {
   const failedCode = op === "send" ? "SEND_FAILED" : "STOP_FAILED"
   const sessionIds: string[] = []
@@ -762,9 +771,13 @@ function directiveResult(
   }
   if (op !== "send" && sessionIds.length) replies.push(`Stopped the current turn of ${sessionIds.length} session(s): ${sessionIds.join(", ")}`)
   if (cancelledQueueIds.length) replies.push(`Cancelled ${cancelledQueueIds.length} queued spawn(s): ${cancelledQueueIds.join(", ")}`)
+  if (cancelledWaveIds.length) {
+    replies.push(`Cancelled further launches in ${cancelledWaveIds.length} wave(s): ${cancelledWaveIds.join(", ")}`)
+    for (const id of cancelledWaveIds) effectReceipts.push(buildReceipt(op, id, "applied"))
+  }
   for (const failure of failures) replies.push(`${failure.sessionId}: ${failure.reason}`)
-  const data = op === "send" ? { sessionIds, outputs } : { stoppedSessionIds: sessionIds, cancelledQueueIds, notStoppedSessionIds, notCancelledQueueIds }
-  const error = failures.length === routed.length ? failedCode : op === "send" ? "SEND_PARTIAL" : "STOP_PARTIAL"
+  const data = op === "send" ? { sessionIds, outputs } : { stoppedSessionIds: sessionIds, cancelledQueueIds, notStoppedSessionIds, notCancelledQueueIds, ...(cancelledWaveIds.length ? { cancelledWaveIds } : {}) }
+  const error = failures.length === routed.length && !cancelledWaveIds.length ? failedCode : op === "send" ? "SEND_PARTIAL" : "STOP_PARTIAL"
   return {
     success: failures.length === 0,
     ...(failures.length ? { error } : {}),
@@ -862,7 +875,10 @@ async function handleStopOrCancel(
         return false
       })
     : []
-  if (targets.length === 0 && queuedTargets.length === 0) return failResult(op, "SESSION_NOT_FOUND", "No active session to stop.")
+  const cancelledWaveIds = op === "cancel" && (taskId || allFlag)
+    ? serviceOf(runtime, waveSupervisorServiceKey)?.cancelLaunches({ roomId: message.roomId, taskId }) ?? []
+    : []
+  if (!targets.length && !queuedTargets.length && !cancelledWaveIds.length) return failResult(op, "SESSION_NOT_FOUND", "No active session to stop.")
   const attempts: DirectiveAttempt[] = []
   for (const entry of queuedTargets) {
     const dequeued = await runPromise(effect { return acp.cancelQueued(entry.id) catch () => false })
@@ -875,7 +891,7 @@ async function handleStopOrCancel(
     const result = await runPromise(effect { return endChildSession(acp, s.id, op) catch (failure) => ({ failure }) })
     attempts.push({ childId: s.id, sessionId: s.id, ...(result ?? { output: undefined }) })
   }
-  return directiveResult(acp, op, attempts, message, tasks)
+  return directiveResult(acp, op, attempts, message, tasks, cancelledWaveIds)
 }
 
 function matchesHistoryWindow(lastActivityAt: number, window: string | undefined, nowMs: number): boolean {
@@ -1018,6 +1034,7 @@ async function handleControl(
   }
   let current: OrchestratorTaskDocument | undefined = updated
   if (controlAction === "archive" && tasks.getTask(taskId)?.task.archived) {
+    serviceOf(runtime, waveSupervisorServiceKey)?.cancelLaunches({ taskId })
     const stopped = await acp.stopSessions({ taskId })
     current = tasks.getTask(taskId) ?? updated
     if (!stopped) {

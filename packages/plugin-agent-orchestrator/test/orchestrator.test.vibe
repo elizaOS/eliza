@@ -1034,6 +1034,21 @@ it.effect('Queued ACP workers preserve wave membership, verify independent file 
   const { dir, outside, goal, validVerdict, judge, launched, live: resumed, durable, services } = try nativeTaskJourney()
   try Effect.ensuring(effect {
     const shared = initTempGitRepo(makeTempDir("waves-", realPath(dir)))
+    const saved = try Deferred.make<string>()
+    const stopWatching = durable.subscribeTaskChanges((id) => runSync(Deferred.succeed(saved, id)))
+    const preparing = try Effect.try(() => createTaskAction.handler(launched, makeMessage("prepare both"), undefined, {
+      parameters: { agents: goal, workdir: shared },
+    }))
+    const preparingId = try Deferred.await(saved)
+    stopWatching()
+    const withdrawn = try tryPromise(() => tasksAction.handler(launched, makeMessage("cancel"), undefined, {
+      parameters: { action: "cancel", taskId: preparingId },
+    }))
+    const unstarted = try tryPromise(() => preparing)
+    assert.deepStrictEqual([
+      withdrawn.success, withdrawn.effectReceipts?.map((r) => r.outcome), unstarted.error,
+      unstarted.promptData?.notLaunchedLaneIds, resumed.listSessions().length, resumed.getCapacity().queuedCount,
+    ], [true, ["applied"], "WAVE_CANCELLED", ["lane-1", "lane-2"], 0, 0])
     workspaceGit(shared, "config", "diff.noprefix", "true")
     writeTempFile(shared, "README.md", "owner change")
     writeTempFile(shared, "private.ts", "owner notes")
@@ -1580,12 +1595,14 @@ it.effect('Backend routing, Pi credential isolation, multi-lane waves, real git 
 })
 
 it.effect('A create releases the slot of a lane whose session failed, reports a lane held by the concurrency cap as held, and forgets its wave when it returns (spec/agentOrchestrator/lanesAndRouting.md, "Multi-lane wave execution prevents scope collisions and enforces concurrency and budget caps")', effect () => {
+  const interrupted = createDeferredPrompt()
   const flakyTransport = {
     id: "flaky",
     spawn(_session: SessionInfo, _env: Record<string, string>) {
       return { ok: true }
     },
     prompt(session: SessionInfo, input: string): Promise<{ readonly output: string; readonly stopReason: string }> {
+      if (input.includes("wait-owner")) return interrupted.wait()
       if (input.includes("explode")) return Promise.reject(new Error("agent process crashed"))
       return Promise.resolve({ output: `${session.label} did: ${input}`, stopReason: input.includes("cut off") ? "max_tokens" : "end_turn" })
     },
@@ -1601,6 +1618,25 @@ it.effect('A create releases the slot of a lane whose session failed, reports a 
     [WAVE_SUPERVISOR_SERVICE_TYPE]: waves,
   })
   const workdir = try ensureTaskWorkdir("orch-test-waves")
+  const pending = try Effect.try(() => tasksAction.handler(runtime, makeMessage("lanes"), undefined, {
+    parameters: { action: "create", agents: "wait-owner src/first.ts | Update src/second.ts", maxParallel: 1, workdir },
+  }))
+  try tryPromise(() => interrupted.started)
+  const taskId = acp.listSessions().find((session) => session.status === "busy")?.taskId
+  assert.ok(taskId)
+  const elsewhere = makeMessage("cancel", { roomId: "00000000-0000-0000-0000-000000000099" as UUID })
+  const denied = try tryPromise(() => tasksAction.handler(runtime, elsewhere, undefined, { parameters: { action: "cancel", taskId } }))
+  assert.strictEqual(denied.success, false)
+  const cancelled = try tryPromise(() => tasksAction.handler(runtime, makeMessage("cancel"), undefined, { parameters: { action: "cancel", taskId } }))
+  assert.strictEqual(cancelled.success, true)
+  assert.strictEqual(cancelled.effectReceipts?.length, 2)
+  try Effect.try(() => interrupted.fail(new Error("worker closed after cancellation")))
+  const stopped = try tryPromise(() => pending)
+  assert.deepStrictEqual([
+    acp.listSessions().filter((session) => session.taskId === taskId).map((session) => session.status),
+    acp.getCapacity().queuedCount, stopped.promptData?.notLaunchedLaneIds, stopped.promptData?.capHeldLaneIds,
+    waves.getWaveStatuses(),
+  ], [["cancelled"], 0, ["lane-2"], [], []])
   const wide = makeFakeTaskHarness()
   const eight = try tryPromise(() => tasksAction.handler(wide.runtime, makeMessage("run lanes"), undefined, {
     parameters: { action: "create", agents: Array.from({ length: 8 }, (_, i) => `Update src/file-${i}.ts`).join(" | "), maxParallel: 8, workdir },
