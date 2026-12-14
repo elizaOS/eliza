@@ -72,7 +72,7 @@ function parseDataUrlHeader(header: string): { isBase64: boolean; mediaType: str
   const withoutFlag = isBase64
     ? trimmed.replace(DATA_URL_BASE64_SUFFIX_RE, "")
     : trimmed
-  const mediaType = withoutFlag.split(";")[0]?.trim() || undefined
+  const mediaType = withoutFlag.split(";")[0]?.trim().toLowerCase() || undefined
   return { isBase64, mediaType }
 }
 
