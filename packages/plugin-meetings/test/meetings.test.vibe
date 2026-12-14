@@ -404,6 +404,71 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
           "waiting_room",
         ),
       )
+      try Effect.try(() =>
+        assert.strictEqual(
+          classifyZoomPage({
+            title: "Zoom",
+            bodyText: "PLEASE WAIT, THE MEETING HOST WILL LET YOU IN SOON.",
+            leaveButtonVisible: false,
+            meetingAppVisible: true,
+            liveAudioCount: 1,
+            preJoinControlsPresent: false,
+          }),
+          "waiting_room",
+        ),
+      )
+      try Effect.try(() =>
+        assert.strictEqual(
+          classifyZoomPage({
+            title: "Zoom",
+            bodyText: "waiting for the host to start this meeting",
+            leaveButtonVisible: false,
+            meetingAppVisible: true,
+            liveAudioCount: 1,
+            preJoinControlsPresent: false,
+          }),
+          "waiting_room",
+        ),
+      )
+      try Effect.try(() =>
+        assert.strictEqual(
+          classifyZoomPage({
+            title: "Zoom",
+            bodyText: "YOU HAVE BEEN REMOVED",
+            leaveButtonVisible: false,
+            meetingAppVisible: true,
+            liveAudioCount: 1,
+            preJoinControlsPresent: false,
+          }),
+          "removed_or_ended",
+        ),
+      )
+      try Effect.try(() =>
+        assert.strictEqual(
+          classifyZoomPage({
+            title: "Zoom",
+            bodyText: "This Meeting Has Been Ended By Host",
+            leaveButtonVisible: false,
+            meetingAppVisible: true,
+            liveAudioCount: 1,
+            preJoinControlsPresent: false,
+          }),
+          "removed_or_ended",
+        ),
+      )
+      try Effect.try(() =>
+        assert.strictEqual(
+          classifyZoomPage({
+            title: "Zoom",
+            bodyText: "Share your screen to start presenting",
+            leaveButtonVisible: false,
+            meetingAppVisible: true,
+            liveAudioCount: 1,
+            preJoinControlsPresent: false,
+          }),
+          "in_meeting",
+        ),
+      )
 
       const pulseCapture = new PulsePcmCapture({
         device: "sink0",
