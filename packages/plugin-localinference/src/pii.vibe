@@ -202,14 +202,14 @@ export function createLocalPiiController(
       const detector = Effect.runSync(models.piiDetectorModel())
       if (detector === undefined) return null
       const router = routerEnabled ? Effect.runSync(models.piiRouterModel()) : undefined
-      return [
+      return JSON.stringify([
         detector.model.name,
         router?.model.name ?? "",
         routerEnabled ? "r1" : "r0",
         options.routeThreshold ?? "def",
         options.nerThreshold ?? DEFAULT_NER_THRESHOLD,
         options.mode ?? DEFAULT_SCAN_MODE,
-      ].join(":")
+      ])
     },
   })
 

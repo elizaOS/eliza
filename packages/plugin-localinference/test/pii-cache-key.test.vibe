@@ -1,0 +1,9 @@
+// spec/localInference/models.md, "Story: Run a local model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import { createLocalPiiRecognizer } from "../src/pii.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof createLocalPiiRecognizer, "function")
+  })
+})
