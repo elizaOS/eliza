@@ -1,0 +1,11 @@
+// spec/core/environment.md, "Story: Cache environment reads with explicit invalidation"
+import { assert, it } from "@effect/vitest"
+import { resolveSetting } from "../src/utils/environment.vibe"
+
+it("a setting is read only at a number that can hold (spec/core/environment.md)", () => {
+  const env = { K: "from-env" } as NodeJS.ProcessEnv
+  assert.strictEqual(resolveSetting({ getSetting: () => Number.NaN }, "K", { env }), "from-env")
+  assert.strictEqual(resolveSetting({ getSetting: () => Number.POSITIVE_INFINITY }, "K", { env }), "from-env")
+  assert.strictEqual(resolveSetting({ getSetting: () => 42 }, "K", { env }), "42")
+  assert.strictEqual(resolveSetting({ getSetting: () => false }, "K", { env }), "false")
+})
