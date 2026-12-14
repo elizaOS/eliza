@@ -5,6 +5,10 @@ import { refusalErrorOf, refusalReason, visibleText } from "../src/client.vibe"
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(visibleText("\u200b"), undefined)
   assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("\uFFFF"), undefined)
+  assert.strictEqual(visibleText("\uFFFE"), undefined)
+  assert.strictEqual(visibleText("\u{1FFFF}"), undefined)
+  assert.strictEqual(visibleText("\uFDD0"), undefined)
   assert.strictEqual(visibleText("e\u0301"), "e\u0301")
 })
 
@@ -13,6 +17,8 @@ it("no reminder refusal is reported by a blank-rendering error", () => {
   assert.strictEqual(refusalReason(409, "scheduled_task\u200b_kept"), "stale")
   assert.strictEqual(refusalReason(409, "\u0301scheduled_task_kept"), "stale")
   assert.strictEqual(refusalErrorOf("\u2800"), "unknown")
+  assert.strictEqual(refusalErrorOf("\uFFFF"), "unknown")
+  assert.strictEqual(refusalReason(409, "scheduled_task\uFFFF_kept"), "stale")
   assert.strictEqual(refusalErrorOf(" \u200bkept\uFFFC "), "kept")
   assert.strictEqual(refusalErrorOf(undefined), "unknown")
 })
