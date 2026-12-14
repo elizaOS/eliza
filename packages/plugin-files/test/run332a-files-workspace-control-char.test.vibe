@@ -1,0 +1,10 @@
+import { assert, describe, it } from "@effect/vitest"
+import { normalizeWorkspacePath } from "../src/workspace.vibe"
+
+describe("normalizeWorkspacePath control characters", () => {
+  it("keeps control characters out of a workspace path", () => {
+    assert.isUndefined(normalizeWorkspacePath("notes/a\nb.txt"))
+    assert.isUndefined(normalizeWorkspacePath("notes/a\u001bb.txt"))
+    assert.strictEqual(normalizeWorkspacePath("notes/a.txt"), "notes/a.txt")
+  })
+})
