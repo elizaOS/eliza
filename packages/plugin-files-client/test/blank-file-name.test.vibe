@@ -1,0 +1,15 @@
+// spec/files/requests.md, "An empty or complete claim needs a full, known listing"
+import { assert, it } from "@effect/vitest"
+import { validName, validPath, visibleText } from "../src/storage/model.vibe"
+
+it.effect('blank-rendering file text reads as unset', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(validName("\u200b"), undefined)
+    assert.strictEqual(validName("\uFFFC"), undefined)
+    assert.strictEqual(validName("\u{16FE4}"), undefined)
+    assert.strictEqual(validName(" notes.txt "), "notes.txt")
+    assert.strictEqual(validPath("docs/\u200b/report.txt"), undefined)
+    assert.strictEqual(validPath("docs/report.txt"), "docs/report.txt")
+    assert.strictEqual(visibleText("\u3164"), undefined)
+  })
+})

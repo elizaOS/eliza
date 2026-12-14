@@ -2,6 +2,20 @@
 import { allowedSelection, archiveEntries, canRetireDownload, initial, machineOver, type ExportFlight } from "../../gen/files__archive.effect.vibe"
 import { blobOf } from "./images.vibe"
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 export type ArchiveRefusal = "too-many" | "unsafe-path" | "too-large"
 
 const archiveText: Readonly<Record<ArchiveRefusal, string>> = {
@@ -29,7 +43,7 @@ function crc32(bytes: Uint8Array): number {
 }
 
 function safePath(path: string): boolean {
-  return path !== "" && !/[\\\0]/.test(path) && !/^[a-z]:/i.test(path) && path.split("/").every((part) => part.trim() !== "" && ![".", ".."].includes(part.trim()))
+  return path !== "" && !/[\\\0]/.test(path) && !/^[a-z]:/i.test(path) && path.split("/").every((part) => visibleText(part) !== undefined && ![".", ".."].includes(part.trim()))
 }
 
 export effect function fileArchive(files: readonly ArchiveFile[]): Blob!ArchiveRefused {
