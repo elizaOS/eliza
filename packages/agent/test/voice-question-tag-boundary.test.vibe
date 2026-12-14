@@ -1,0 +1,8 @@
+// spec/agent/voice/session.md, "Without a scorer, how an utterance ends says how likely it is finished"
+import { assert, it } from "@effect/vitest"
+import { scoreEndOfTurnHeuristic } from "../src/voice/heuristics.vibe"
+
+it("a word that merely ends in a question tag is not a question tag (spec/agent/voice/session.md)", () => {
+  assert.strictEqual(scoreEndOfTurnHeuristic("that looks bright"), scoreEndOfTurnHeuristic("that looks dim"))
+  assert.notStrictEqual(scoreEndOfTurnHeuristic("is that right"), scoreEndOfTurnHeuristic("that looks bright"))
+})
