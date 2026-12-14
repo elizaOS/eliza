@@ -17,7 +17,7 @@ const named = (value: unknown) => Array.isArray(value) ? value.length > 0 : valu
 
 const decodeNames = Schema.decodeUnknownOption(Schema.Array(Schema.String))
 
-function namesOf(value: unknown): readonly string[] | undefined {
+export function namesOf(value: unknown): readonly string[] | undefined {
   if (value === undefined || value === null || value === "") return []
   const decoded = Option.getOrUndefined(decodeNames(typeof value === "string" ? value.split(",") : value))
   if (decoded === undefined) return undefined
