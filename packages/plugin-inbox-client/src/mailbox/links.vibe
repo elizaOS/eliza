@@ -81,6 +81,9 @@ export function linkTextMismatch(link: GmailLink): boolean {
   const url = URL.parse(link.href)
   if (url === null) return true
   const host = url.hostname.toLowerCase().replace(/\.$/, "").replace(/^www\./, "")
+  const userinfo = /(?:https?:\/\/)?((?:[a-z0-9-]+\.)+[a-z]{2,63})@/.exec(link.text.toLowerCase())
+  const namedHost = userinfo?.[1]?.replace(/\.$/, "").replace(/^www\./, "")
+  if (namedHost !== undefined && namedHost !== host && !host.endsWith(`.${namedHost}`)) return textMismatch(true, false)
   const named = /(?:https?:\/\/)?((?:[a-z0-9-]+\.)+[a-z]{2,63})(?=[/:\s.,;!?)\]'"]|$)/.exec(link.text.toLowerCase())
   const shown = named?.[1]?.replace(/\.$/, "").replace(/^www\./, "")
   return textMismatch(shown !== undefined, shown === host || (shown !== undefined && host.endsWith(`.${shown}`)))
