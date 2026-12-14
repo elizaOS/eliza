@@ -141,12 +141,13 @@ export function formatBoundedTranscriptWindow(
     readonly query?: string
   } = {},
 ): BoundedTranscriptWindowResult {
-  const query = options.query?.trim().toLowerCase() ?? ""
+  const fold = (value: string) => value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()
+  const query = fold(options.query?.trim() ?? "")
   const filtered = query
     ? segments.filter(
         (seg) =>
-          seg.text.toLowerCase().includes(query) ||
-          (seg.speakerLabel ?? "").toLowerCase().includes(query),
+          fold(seg.text).includes(query) ||
+          fold(seg.speakerLabel ?? "").includes(query),
       )
     : [...segments]
   const reqOffset = typeof options.offset === "number" && Number.isSafeInteger(options.offset) ? options.offset : 0

@@ -1,0 +1,10 @@
+// run326a-meetings-transcript-query-fold
+import { assert, it } from "@effect/vitest"
+import { formatBoundedTranscriptWindow } from "../src/transcript-writer.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const out = formatBoundedTranscriptWindow([{ text: "Caf\u00e9 roadmap", speakerLabel: "Ana", startMs: 0 } as never], { query: "\uff43\uff41\uff46\uff45" })
+    assert.strictEqual(out.matchedSegments, 1)
+  })
+})
