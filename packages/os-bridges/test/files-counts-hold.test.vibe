@@ -1,0 +1,15 @@
+// spec/os/android/files/storage.md, "Erasing forever takes the owner's confirmation and is counted only when both data and record are gone"
+import { assert, it } from "@effect/vitest"
+import { filesClient } from "../src/bridges/files.vibe"
+
+it.effect("storage is reported only at sizes and counts that can hold (spec/os/android/files/storage.md)", effect () => {
+  const client = (free: number, total: number) => filesClient({
+    storageState: async () => ({ status: "ready", access: "granted", legacy: false, volumes: [{ id: "primary", name: "Internal storage", primary: true, free, total }] }),
+  } as never)
+  const negative = try promise(() => client(-1, 100).storageState()) catch effect () => "refused"
+  assert.strictEqual(negative, "refused")
+  const overfull = try promise(() => client(200, 100).storageState()) catch effect () => "refused"
+  assert.strictEqual(overfull, "refused")
+  const sound = try promise(() => client(100, 200).storageState())
+  assert.strictEqual(sound.volumes?.[0]?.free, 100)
+})
