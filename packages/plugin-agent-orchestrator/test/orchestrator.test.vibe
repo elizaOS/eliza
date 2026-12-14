@@ -896,6 +896,13 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
     assert.ok(attached && attached.sessionId === failed.promptData?.sessionId && attached.status === "errored")
     assert.deepStrictEqual([failed.success, failed.promptData?.acceptance, failed.effectReceipts?.map((r) => [r.resource.id, r.outcome === "failed" && r.failure.acceptance])],
       [false, "unknown", [[attached.sessionId, "unknown"]]])
+    const failedTaskId = String(failed.promptData?.taskId)
+    const orphan = try tryPromise(() => tasksAction.handler(launched, makeMessage("retry"), undefined, {
+      parameters: { action: "spawn_agent", taskId: failedTaskId, task: "lane-reopen" },
+    }))
+    assert.deepStrictEqual([orphan.error, orphan.promptData?.sessionId, orphan.promptData?.acceptance,
+      durable.getTask(failedTaskId)?.sessions.length],
+      ["TASK_COORDINATOR_UNAVAILABLE", attached.sessionId, "rejected", 1])
     const retryDir = initTempGitRepo(makeTempDir("retry-", realPath(dir)))
     writeTempFile(retryDir, "README.md", "owner edit")
     writeTempFile(retryDir, "notes.ts", "owner notes")
@@ -978,6 +985,13 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
           parameters: { action: "send", sessionId: String(result.promptData?.sessionId), input: "lane-one" },
         }))
         assert.strictEqual(retried.promptData?.taskStatus, "done")
+      } else {
+        const retry = try tryPromise(() => tasksAction.handler(launched, makeMessage("retry"), undefined, {
+          parameters: { action: "spawn_agent", taskId: heldId, task: "lane-reopen" },
+        }))
+        assert.deepStrictEqual([retry.error, retry.promptData?.taskId, durable.getTask(heldId)?.sessions.length,
+          workspaceGit(workdir, "ls-files", "--others", "--", "reopened.ts")],
+          ["TASK_COORDINATOR_UNAVAILABLE", heldId, 1, ""])
       }
     }
     judge.evaluate = async () => validVerdict
@@ -2054,6 +2068,10 @@ it.effect('Detail lookup by task id shows an archived task while plain history s
   const detail = try tryPromise(() => tasksAction.handler(runtime, makeMessage("history"), undefined, { parameters: { action: "history", metric: "detail", taskId } }))
   const sessionDetail = try tryPromise(() => tasksAction.handler(runtime, makeMessage("history"), undefined, { parameters: { action: "history", metric: "detail", sessionId: "coord-1" } }))
   const plain = try tryPromise(() => tasksAction.handler(runtime, makeMessage("history"), undefined, { parameters: { action: "history" } }))
+  const filtered = try tryPromise(() => tasksAction.handler(runtime, makeMessage("history"), undefined, { parameters: { action: "history", statuses: ["archived"] } }))
+  const excluded = try tryPromise(() => tasksAction.handler(runtime, makeMessage("history"), undefined, { parameters: { action: "history", statuses: ["archived"], includeArchived: false } }))
+  const invalid = try tryPromise(() => tasksAction.handler(runtime, makeMessage("history"), undefined, { parameters: { action: "history", statuses: [true] } }))
+  assert.deepStrictEqual([filtered.promptData?.count, excluded.promptData?.count, invalid.error], [1, 0, "INVALID_STATUS"])
   for (let i = 0; i < 105; i += 1) tasks.createTask({ title: `Review module ${i}` })
   const count = try tryPromise(() => taskHistoryAction.handler(runtime, makeMessage("history"), undefined, { parameters: { metric: "count", search: "Review module" } }))
   assert.strictEqual((count.promptData as { count: number }).count, 105)
