@@ -90,7 +90,8 @@ export function networkPlan(setting: Setting, family: WalletFamily): NetworkPlan
   const rpc = setting(`${prefix}_RPC_URL`)
   const chainId = setting(`${prefix}_CHAIN_ID`)
   if (rpc === "" || chainId === "") return undefined
-  const feeCap = setting(`${prefix}_MAX_FEE_ATOMIC`)
+  const feeCap = setting(`${prefix}_MAX_FEE_ATOMIC`).trim()
+  if (feeCap !== "" && validCap(feeCap, feeCap) === undefined) return undefined
   return {
     family,
     name: familyNames[family],

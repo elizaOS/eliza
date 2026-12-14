@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { networkPlan } from "../src/networks.vibe"
+
+describe("networkPlan fee cap", () => {
+  it("plans no network under a fee cap that is not an atomic amount", () => {
+    const setting = (feeCap: string) => (key: string) =>
+      key === "WALLET_EVM_RPC_URL" ? "https://rpc.example" : key === "WALLET_EVM_CHAIN_ID" ? "1" : key === "WALLET_EVM_MAX_FEE_ATOMIC" ? feeCap : ""
+    for (const bad of ["abc", "-5", "1.5", "1e18"]) {
+      assert.isUndefined(networkPlan(setting(bad), "EvmWallet"))
+    }
+    assert.strictEqual(networkPlan(setting(" 2000 "), "EvmWallet")?.feeCap, "2000")
+    assert.strictEqual(networkPlan(setting(""), "EvmWallet")?.feeCap, "20000000000000000")
+  })
+})
