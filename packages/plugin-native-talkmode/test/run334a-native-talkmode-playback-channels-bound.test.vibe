@@ -1,0 +1,27 @@
+import { assert, describe, it } from "@effect/vitest"
+import { observeTalkPlaybackFrames } from "../src/index.vibe"
+
+describe("observeTalkPlaybackFrames channels", () => {
+  it.effect("publishes no playback frame at a channel count that cannot hold", effect () => {
+    let handler: ((frame: unknown) => void) | undefined
+    const port = {
+      addListener: async (_name: string, listener: (frame: unknown) => void) => {
+        handler = listener
+        return { remove: async () => {} }
+      },
+    }
+    const session = {
+      conversationId: "talk-1", ownerSession: true, active: true,
+      captureLease: true, outputFocus: true, onCall: false,
+    }
+    const frames: { channels: number }[] = []
+    try scoped(effect {
+      try observeTalkPlaybackFrames(() => session as never, (frame) => { frames.push(frame) }, port as never)
+      handler?.({ provider: "local-inference", pcm16: "AAAA", sampleRate: 24000, channels: 64, samples: 480, timestamp: 1000, frameIndex: 0 })
+      handler?.({ provider: "local-inference", pcm16: "AAAA", sampleRate: 24000, channels: 2.5, samples: 480, timestamp: 1010, frameIndex: 1 })
+      handler?.({ provider: "local-inference", pcm16: "AAAA", sampleRate: 24000.5, channels: 2, samples: 480.5, timestamp: 1015, frameIndex: 2 })
+      handler?.({ provider: "local-inference", pcm16: "BBBB", sampleRate: 24000, channels: 2, samples: 480, timestamp: 1020, frameIndex: 1 })
+    })
+    try Effect.try(() => assert.deepStrictEqual(frames.map((frame) => frame.channels), [2]))
+  })
+})
