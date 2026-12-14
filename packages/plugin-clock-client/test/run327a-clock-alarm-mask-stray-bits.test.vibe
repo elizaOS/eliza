@@ -1,0 +1,10 @@
+// run327a-clock-alarm-mask-stray-bits
+import { assert, it } from "@effect/vitest"
+import { nextAlarmAt } from "../src/time.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const now = Date.UTC(2026, 0, 1, 8, 0)
+    assert.strictEqual(nextAlarmAt(9, 0, 128, now, "UTC"), Date.UTC(2026, 0, 1, 9, 0))
+  })
+})

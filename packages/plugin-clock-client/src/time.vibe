@@ -55,7 +55,7 @@ module zones {
       const today = civilParts(now, timeZone)
       for (let offset = 0; offset <= 8; offset += 1) {
         const date = new Date(Date.UTC(today.year, today.month - 1, today.day + offset))
-        if (daysMask !== 0 && (daysMask & (1 << date.getUTCDay())) === 0) continue
+        if ((daysMask & 0x7f) !== 0 && (daysMask & (1 << date.getUTCDay())) === 0) continue
         for (const at of wallInstants(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate(), hour, minute, timeZone)) {
           if (at > now) return at
         }
