@@ -118,7 +118,8 @@ export function collapseViewDeclarations(
     const isGui = (view.viewType ?? "gui") === "gui"
     const baseWasGui = (existing.viewType ?? "gui") === "gui"
     const base = isGui && !baseWasGui ? view : existing
-    byId.set(view.id, { ...base, modalities: merged })
+    const viewKind = base.viewKind ?? (base === view ? existing.viewKind : view.viewKind)
+    byId.set(view.id, { ...base, ...(viewKind ? { viewKind } : {}), modalities: merged })
   }
   return Array.from(byId.values())
 }

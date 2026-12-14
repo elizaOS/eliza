@@ -1,0 +1,12 @@
+// spec/core/views.md, "Story: Deliver a completed action to the intended view"
+import { assert, it } from "@effect/vitest"
+import { collapseViewDeclarations, resolveViewKind } from "../src/views/declarations.vibe"
+
+it("collapsing keeps the preview kind a declaration named", () => {
+  const collapsed = collapseViewDeclarations([
+    { id: "dash", viewType: "tui", viewKind: "preview" },
+    { id: "dash", viewType: "gui" },
+  ] as never)
+  assert.strictEqual(collapsed.length, 1)
+  assert.strictEqual(resolveViewKind(collapsed[0]), "preview")
+})
