@@ -1,0 +1,19 @@
+// spec/assistant/reminderEscalation.md, "Story: Chase me about my reminders only as hard as I asked"
+import { assert, it } from "@effect/vitest"
+import { intensityChangeIdentity, intensityTargetText } from "../src/escalation.vibe"
+
+it("blank-rendering intensity target text reads as unset", () => {
+  assert.strictEqual(intensityTargetText("\u200b"), undefined)
+  assert.strictEqual(intensityTargetText("\u0301"), undefined)
+  assert.strictEqual(intensityTargetText("\uFFFF"), undefined)
+  assert.strictEqual(intensityTargetText("e\u0301"), "e\u0301")
+})
+
+it("no reminder intensity is kept under a blank-rendering target or message", () => {
+  assert.strictEqual(intensityChangeIdentity({ kind: "owner" }, "\u200b"), undefined)
+  assert.strictEqual(intensityChangeIdentity({ kind: "reminder", task: { taskId: "\u2800" } as never }, "msg-1"), undefined)
+  assert.strictEqual(intensityChangeIdentity({ kind: "routine", routineId: "routine\uFFFE-1", title: "Stretch" }, "msg-1"), undefined)
+  assert.strictEqual(intensityChangeIdentity({ kind: "routine", routineId: "\u0301routine-1", title: "Stretch" }, "msg-1"), undefined)
+  assert.deepStrictEqual(intensityChangeIdentity({ kind: "routine", routineId: " routine-1 ", title: "Stretch" }, " msg-1 "),
+    { recordKey: "reminder-intensity:routine:routine-1", id: "routine:routine-1", key: "reminder:intensity:msg-1" })
+})

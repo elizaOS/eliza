@@ -109,22 +109,75 @@ export effect function routineNudgeMinutes(routineId: string) {
   return followupsUnder(noEscalation, try followupIntensity(routineIntensityKey(routineId)), false).inAppAfter
 }
 
+
+const INTENSITY_TARGET_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+const INTENSITY_TARGET_BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, noncharacters) name nothing here:
+// a value made only of them counted as given instead of reading as unset like
+// an empty one. Only an all-blank value reads as unset; blank edges are
+// stripped and a visible value is otherwise returned unmutated. Marks are
+// stripped for the emptiness test only, so base-plus-mark values stay visible.
+export function intensityTargetText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(INTENSITY_TARGET_BLANK_EDGE, "")
+  return cleaned.replace(INTENSITY_TARGET_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. A combining mark at the start has no base
+// character, so a mark-prefixed id is refused too; marks after a base stay
+// accepted. Only a clean, visible id is returned, trimmed of whitespace.
+export function intensityTargetId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (intensityTargetText(trimmed) === undefined) return undefined
+  return trimmed.replace(INTENSITY_TARGET_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
+// Intensity is kept under the target's id and receipted under the message id:
+// a blank-rendering, embedded-blank or mark-prefixed target or message id
+// names nothing to keep or cite, so no intensity change is made under it,
+// while padded clean ids are forwarded clean.
+export function intensityChangeIdentity(target: IntensityTarget, messageId: string): { readonly recordKey: string; readonly id: string; readonly key: string } | undefined {
+  const message = intensityTargetId(messageId)
+  if (message === undefined) return undefined
+  const key = `reminder:intensity:${message}`
+  if (target.kind === "owner") return { recordKey: ownerIntensityKey, id: "owner", key }
+  if (target.kind === "reminder") {
+    const id = intensityTargetId(target.task.taskId)
+    return id === undefined ? undefined : { recordKey: intensityKey(id), id, key }
+  }
+  const routineId = intensityTargetId(target.routineId)
+  return routineId === undefined ? undefined : { recordKey: routineIntensityKey(routineId), id: `routine:${routineId}`, key }
+}
+
 export type IntensityTarget =
   | { readonly kind: "owner" }
   | { readonly kind: "reminder"; readonly task: TaskRow }
   | { readonly kind: "routine"; readonly routineId: string; readonly title: string }
 
 export effect function changeIntensity(intensity: IntensityName, target: IntensityTarget, messageId: string) {
+  const identity = intensityChangeIdentity(target, messageId)
+  if (identity === undefined) {
+    return { success: false, text: "That reminder intensity change names no reminder, routine or message, so nothing was changed.", data: { outcome: "REMINDER_INTENSITY_TARGET_INVALID" } } satisfies ActionResult
+  }
   const at = try (try Facts).now()
-  const key = `reminder:intensity:${messageId}`
-  const [recordKey, id, done] = target.kind === "owner" ? [ownerIntensityKey, "owner", `Your reminders are now ${intensityWords[intensity]}.`] as const
-    : target.kind === "reminder" ? [intensityKey(target.task.taskId), target.task.taskId, `Reminder intensity for "${target.task.promptInstructions}" is now ${intensityWords[intensity]}.`] as const
-    : [routineIntensityKey(target.routineId), `routine:${target.routineId}`, `Reminder intensity for the routine "${target.title}" is now ${intensityWords[intensity]}.`] as const
+  const { recordKey, id, key } = identity
+  const done = target.kind === "owner" ? `Your reminders are now ${intensityWords[intensity]}.`
+    : target.kind === "reminder" ? `Reminder intensity for "${intensityTargetText(target.task.promptInstructions) ?? "Untitled reminder"}" is now ${intensityWords[intensity]}.`
+    : `Reminder intensity for the routine "${intensityTargetText(target.title) ?? "Untitled routine"}" is now ${intensityWords[intensity]}.`
   try writeRecord(recordKey, { intensity })
   const receipt = appliedReceipt({ operation: "reminder.intensity", kind: "reminder-intensity", id, key, at })
   return attributed([{ actionName: "OWNER_REMINDERS", success: true, receipts: [receipt] }], `reminder-intensity:${id}`, {
     done, notDone: "The reminder intensity was not changed.", unproven: "I couldn't confirm the reminder intensity was changed.",
-  }, { intensity, taskId: target.kind === "reminder" ? target.task.taskId : null, routineId: target.kind === "routine" ? target.routineId : null })
+  }, { intensity, taskId: target.kind === "reminder" ? id : null, routineId: target.kind === "routine" ? id.slice("routine:".length) : null })
 }
 
 export effect function scheduleEscalation(task: TaskRow) {
