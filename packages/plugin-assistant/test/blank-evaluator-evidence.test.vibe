@@ -7,6 +7,8 @@ it("blank-rendering text reads as unset", () => {
   assert.strictEqual(visibleText("\u0301"), undefined)
   assert.strictEqual(visibleText("\uFFFF"), undefined)
   assert.strictEqual(visibleText("\uFFFE"), undefined)
+  assert.strictEqual(visibleText("\uD800"), undefined)
+  assert.strictEqual(visibleText("\uD83D\uDE00"), "\uD83D\uDE00")
   assert.strictEqual(visibleText("e\u0301"), "e\u0301")
 })
 
@@ -19,5 +21,9 @@ it("no evaluator evidence is staged under a blank-rendering evidence or source i
   assert.strictEqual(evidence.evidenceId, "")
   assert.strictEqual(evidence.selected[0]?.sourceId, "")
   assert.deepStrictEqual(evidence.removed, ["gone-1"])
+  assert.strictEqual(sourceOf(message("msg\uD800-1")).sourceId, "")
+  assert.strictEqual(evidenceOf("\uD800", message("msg-1"), [], [], ["gone\uD800-2"]).evidenceId, "")
+  assert.deepStrictEqual(evidenceOf("evidence-1", message("msg-1"), [], [], ["gone\uD800-2", " gone-1 "]).removed, ["gone-1"])
+  assert.strictEqual(sourceOf(message("msg-\uD83D\uDE00")).sourceId, "msg-\uD83D\uDE00")
   assert.strictEqual(evidenceOf(" evidence-1 ", message("msg-1"), [], [], []).evidenceId, "evidence-1")
 })
