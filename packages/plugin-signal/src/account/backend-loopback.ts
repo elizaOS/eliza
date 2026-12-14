@@ -1549,11 +1549,16 @@ function loopbackMessageMethods(
       const prev = state.chatOverlays.get(wire) ?? {}
       const current = state.chats.get(wire)
       const read = current?.unread ?? 0
-      state.chatOverlays.set(wire, { ...prev, unreadBaseline: (prev.unreadBaseline ?? 0) + read })
-      if (current !== undefined) state.chats.set(wire, { ...current, unread: 0 })
+      const rows = state.messages.get(wire) ?? []
+      const at = rows.findIndex((message) => message.id === upTo)
+      const remaining = at >= 0
+        ? Math.min(read, rows.slice(0, at).filter((message) => !message.out && message.deletedForMe !== true).length)
+        : current?.lastMessage?.id === upTo ? 0 : read
+      state.chatOverlays.set(wire, { ...prev, unreadBaseline: (prev.unreadBaseline ?? 0) + (read - remaining) })
+      if (current !== undefined) state.chats.set(wire, { ...current, unread: remaining })
       await persistOverlays()
       emit({ kind: "read", chat: wire })
-      return { unread: 0, readUpTo: upTo }
+      return { unread: remaining, readUpTo: upTo }
     },
     async sendTyping(chat, typing, signal) {
       if (!state.privacy.typingIndicators) return
