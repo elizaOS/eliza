@@ -208,20 +208,29 @@ function isSensitiveRequestMetadataKey(key: string): boolean {
   )
 }
 
-export function redactSensitiveRequestMetadata(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map((item) => redactSensitiveRequestMetadata(item))
-  }
-
+export function redactSensitiveRequestMetadata(
+  value: unknown,
+  seen: WeakSet<object> = new WeakSet(),
+): unknown {
   if (!value || typeof value !== "object") {
     return value
+  }
+  if (seen.has(value)) return "[circular]"
+  seen.add(value)
+  if (Array.isArray(value)) {
+    return value.map((item) => redactSensitiveRequestMetadata(item, seen))
   }
 
   const redacted: Record<string, unknown> = {}
   for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-    redacted[key] = isSensitiveRequestMetadataKey(key)
-      ? "[redacted]"
-      : redactSensitiveRequestMetadata(item)
+    Object.defineProperty(redacted, key, {
+      value: isSensitiveRequestMetadataKey(key)
+        ? "[redacted]"
+        : redactSensitiveRequestMetadata(item, seen),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
   }
   return redacted
 }

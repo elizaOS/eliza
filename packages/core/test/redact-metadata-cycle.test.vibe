@@ -1,0 +1,14 @@
+// spec/core/authorization.md, "Story: Read only the authorized records"
+import { assert, it } from "@effect/vitest"
+import { redactSensitiveRequestMetadata } from "../src/sensitive-request-policy.vibe"
+
+it("sensitive request metadata that points back at itself still redacts (spec/core/authorization.md, 'Story: Read only the authorized records')", () => {
+    const cyclic: Record<string, unknown> = { name: "req", apiKey: "sekret" }
+    cyclic.self = cyclic
+    const redacted = redactSensitiveRequestMetadata(cyclic) as Record<string, unknown>
+    assert.strictEqual(redacted.name, "req")
+    assert.strictEqual(redacted.apiKey, "[redacted]")
+    assert.strictEqual(redacted.self, "[circular]")
+    const proto = redactSensitiveRequestMetadata(JSON.parse('{"__proto__":{"x":1}}')) as Record<string, unknown>
+    assert.isTrue(Object.hasOwn(proto, "__proto__"))
+})
