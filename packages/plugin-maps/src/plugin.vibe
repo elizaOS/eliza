@@ -647,8 +647,10 @@ function coverageText(offer: MapsOffer): string {
   ].join(" ")
 }
 
-effect function describeCoverage(service: MapsService): ActionResult!Refusal {
-  const offer = try service.offer()
+const coverageNotRead = "I couldn’t verify what Maps currently covers."
+
+effect function describeCoverage(service: MapsService, refresh: boolean): ActionResult!Refusal {
+  const offer = try service.offer(refresh)
   if (coverageAnswer(offer !== undefined) === "NoMapsServed" || offer === undefined) {
     return answered("Cloud Maps serves no maps for your account right now.", "", { status: "unreported" })
   }
@@ -883,7 +885,13 @@ function mapsActions(ports: MapsPluginPorts): Action[] {
       tags: ["domain:maps", "capability:read"],
       describe: {},
       handle: {
-        DescribeCoverage: (_asked, { runtime, message }) => runRead((service) => describeCoverage(service))(runtime, message),
+        DescribeCoverage: async (_asked, { runtime, message }) => {
+          const refresh = requestsCoverage(message)
+          const result = await runRead((service) => describeCoverage(service, refresh))(runtime, message)
+          return refresh && "refused" in result
+            ? { ...result, userFacingText: coverageNotRead, verifiedUserFacing: true as const }
+            : result
+        },
       },
     }),
     defineAction(mapsSavedRemove, {
@@ -974,7 +982,7 @@ export function createMapsPlugin(ports: MapsPluginPorts): AgentPlugin {
       unverifiedClaim: () => true,
       reads: () => true,
       note: "Call MAPS_COVERAGE for the current account. Use only its regions, modes, limits and attribution. A GPS signal does not establish coverage.",
-      notRead: "I couldn’t verify what Maps currently covers.",
+      notRead: coverageNotRead,
     }] : [])
     if (action.name === "MAPS_PLACE") turnReadsFirst.set(action, (_runtime, message) => nearbyLookup(message) ? [{
       requiresSuccess: true,
