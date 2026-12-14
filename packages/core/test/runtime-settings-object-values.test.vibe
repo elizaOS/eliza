@@ -1,0 +1,10 @@
+// spec/core/runtime.md, "Story: Initialize an explicit host composition"
+import { assert, it } from "@effect/vitest"
+import { flattenRuntimeSettings } from "../src/runtime-settings.vibe"
+
+it("object settings do not flatten to placeholder text (spec/core/runtime.md)", () => {
+  const flat = flattenRuntimeSettings({
+    settings: { nested: { a: 1 }, list: ["a", "b"], plain: "x", count: 3, secrets: { TOKEN: "s", nested: { b: 2 } } },
+  } as never, { nested: "from-env" })
+  assert.deepStrictEqual(flat, { nested: "from-env", plain: "x", count: "3", TOKEN: "s" })
+})
