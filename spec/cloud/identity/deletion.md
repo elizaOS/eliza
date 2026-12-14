@@ -180,17 +180,23 @@ pure def sometimesNextConnectionRevoked(d: Deletion): bool = isRunning(d, Revoke
 
 A call fails when the provider refused it for another cause or when it was
 settled as not applied. Each prepared call spends one attempt of the step,
-and an erasure whose transaction failed spends one too. The shell waits
-between attempts on its sweep schedule.
+and an erasure whose transaction failed spends one too. The last failed
+erasure records the need for operator action as it spends the final attempt.
+A retained erasure with no attempts left also needs operator action before
+it can run again. The shell waits between attempts on its sweep schedule.
 
 ```quint
 pure def isActionNeeded(p: DeletionPhase): bool = match p { | ActionNeeded(a) => true | _ => false }
 pure def needsAction(d: Deletion): bool = isActionNeeded(d.phase)
-pure def canEraseFailed(d: Deletion): bool = isRunning(d, EraseData) and d.attempts < d.attemptBudget
-pure def eraseFailed(d: Deletion): Deletion = { ...d, attempts: d.attempts + 1 }
 pure def canRequireAction(d: Deletion): bool =
   d.attempts >= d.attemptBudget and (isRunning(d, EraseData) or (isCalling(d) and callFailed(currentStep(d.phase), d.receipt)))
 pure def requireAction(d: Deletion): Deletion = { ...d, phase: ActionNeeded({ at: currentStep(d.phase) }) }
+pure def erasureAvailable(d: Deletion): bool = isRunning(d, EraseData) and d.attempts < d.attemptBudget
+pure def canEraseFailed(d: Deletion): bool = erasureAvailable(d)
+pure def eraseFailed(d: Deletion): Deletion = {
+  val failed = { ...d, attempts: d.attempts + 1 }
+  if (canRequireAction(failed)) requireAction(failed) else failed
+}
 pure def alwaysAttemptsWithinBudget(d: Deletion): bool =
   d.attempts >= 0 and d.attempts <= d.attemptBudget and (d.phase == NotRequested implies (d.attempts == 0 and d.attemptBudget == 0)) and (d.phase != NotRequested implies d.attemptBudget >= 1)
 pure def sometimesRetriedUnderANewKey(d: Deletion): bool = isCalling(d) and d.attempts >= 2
@@ -215,10 +221,10 @@ Erasure removes the personal compute entitlement and every claimed or pending
 complimentary compute assignment for the verified account, including its retained
 recipient digest. Provider usage and previous ordinary billing keep their audit history.
 
-
-Erasure needs a settled billing result. The same check
-applies to a retained deletion that had already advanced under an earlier
-version. Unresolved billing keeps its recorded phase and receipts.
+Erasure needs a remaining attempt and a settled billing result. The same checks
+apply to a retained deletion that had already advanced under an earlier
+version. When an attempt remains, unresolved billing keeps its recorded
+phase and receipts.
 In the erasing transaction the shell applies `erase` of `identity/accounts`
 to the account (identities and referral code removed, user and organization
 ids kept) and deletes the person's personal data and sealed secrets: device
@@ -229,9 +235,13 @@ retired record keeps an operator's exact repeat from reissuing the offer.
 It keeps the ledger and invoices, keyed by the organization id.
 
 ```quint
-pure def canEraseData(d: Deletion, billingBoundary: BillingBoundary): bool = isRunning(d, EraseData) and billingSettled(billingBoundary)
+pure def canEraseData(d: Deletion, billingBoundary: BillingBoundary): bool = erasureAvailable(d) and billingSettled(billingBoundary)
 pure def eraseData(d: Deletion, billingBoundary: BillingBoundary): DeletionStep =
   { state: { ...d, phase: Erased }, out: List(EraseAccount({ userId: d.userId, organizationId: d.organizationId })) }
+pure def lawErasureStopsAtBudget(d: Deletion): bool =
+  ((canEraseFailed(d) and d.attempts + 1 == d.attemptBudget) implies needsAction(eraseFailed(d)))
+  and ((isRunning(d, EraseData) and d.attempts >= d.attemptBudget) implies
+    (canRequireAction(d) and not(canEraseData(d, BillingSettled)) and not(canEraseFailed(d))))
 pure def stepErasedIsFinal(before: Deletion, after: Deletion): bool = before.phase == Erased implies after == before
 pure def lawUnsettledBillingBlocksProgress(d: Deletion): bool =
   not(canCompleteStep(d, false, BillingUnsettled)) and not(canCompleteStep(d, true, BillingUnsettled)) and not(canEraseData(d, BillingUnsettled))

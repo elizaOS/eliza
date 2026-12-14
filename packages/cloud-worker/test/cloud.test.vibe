@@ -4834,7 +4834,7 @@ describe("WP10 Operator and deletion (spec/cloud/identity/deletion.md, \"Story: 
         "canceled", { phase: "running", step: "revoke_google" }, "expired"]))
   }), 90_000)
 
-  it.live("Keep an in-progress Google receipt when retained billing still needs settlement (spec/cloud/identity/deletion.md, \"Story: Delete an account once the person asked support\")", () => scoped(effect {
+  it.live("Keep an in-progress Google receipt when retained billing still needs settlement and require operator recovery after the last erasure failure (spec/cloud/identity/deletion.md, \"Story: Delete an account once the person asked support\"; spec/cloud/identity/deletion.md, \"A failed call is tried again under a new provider key until the budget is spent, and then the step needs the operator\")", () => scoped(effect {
     const stripe = try sync(() => createStripeFake())
     const cloud = try testCloud({ stripe })
     const owner = { userId: "user-deletion-retained-checkout", organizationId: "org-deletion-retained-checkout" }
@@ -4877,6 +4877,19 @@ describe("WP10 Operator and deletion (spec/cloud/identity/deletion.md, \"Story: 
     const beforeRecovery = try checkoutDeletion(cloud, older)
     const localStripe = stripeClient(fakeSecretKey, `${cloud.fakes.url}/stripe`)
     const canceled = try promise(() => localStripe.subscriptions.cancel(olderPayment.subscription.id))
+    const erasure = effect () => (try sql(cloud, "SELECT phase,attempts FROM deletion_requests WHERE key=$1", [older.userId]))[0]
+    try sql(cloud, "UPDATE deletion_requests SET attempts=11, state=jsonb_set(state, '{attempts}', '11') WHERE key=$1", [older.userId])
+    try sql(cloud, "ALTER TABLE accounts ADD CONSTRAINT hold_erasure CHECK (status <> 'erased') NOT VALID", [])
+    try cloud.inside(sweepDeletions())
+    const blocked = try erasure()
+    try sql(cloud, "ALTER TABLE accounts DROP CONSTRAINT hold_erasure", [])
+    try sql(cloud, "UPDATE deletion_requests SET phase='running', state=jsonb_set(state, '{phase,tag}', to_jsonb('Running'::text)) WHERE key=$1", [older.userId])
+    try cloud.inside(sweepDeletions())
+    const retained = try erasure()
+    try requestRemoval(cloud, older)
+    const resumed = try erasure()
+    const stopped = { phase: "action_needed", attempts: 12 }
+    try check(() => assert.deepStrictEqual([blocked, retained, resumed], [stopped, stopped, { phase: "running", attempts: 0 }]))
     try cloud.inside(sweepDeletions())
     const afterRecovery = try checkoutDeletion(cloud, older)
     try check(() => assert.deepStrictEqual([beforeRecovery, canceled.status, afterRecovery],
