@@ -1,0 +1,18 @@
+// spec/clock/alarms.md, "Alarms are bounded and keep valid wall times, repeat masks, snooze lengths, and ringing phases"
+import { assert, it } from "@effect/vitest"
+import { AlarmIntent, TimerIntent } from "../src/wire.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const alarm = { type: "create", hour: 7, minute: 30, daysMask: 31, snoozeMinutes: 10, vibrate: true, label: "Wake", sound: "Radar" }
+    const decodeAlarm = Schema.decodeUnknownOption(AlarmIntent)
+    assert.strictEqual(Option.isSome(decodeAlarm(alarm)), true)
+    assert.strictEqual(Option.isNone(decodeAlarm({ ...alarm, hour: 25 })), true)
+    assert.strictEqual(Option.isNone(decodeAlarm({ ...alarm, minute: 99 })), true)
+    assert.strictEqual(Option.isNone(decodeAlarm({ ...alarm, daysMask: 999 })), true)
+    assert.strictEqual(Option.isNone(decodeAlarm({ ...alarm, snoozeMinutes: -5 })), true)
+    const decodeTimer = Schema.decodeUnknownOption(TimerIntent)
+    assert.strictEqual(Option.isSome(decodeTimer({ type: "create", durationMs: 60000, autoStart: true, label: "Tea" })), true)
+    assert.strictEqual(Option.isNone(decodeTimer({ type: "create", durationMs: -1000, autoStart: true, label: "Tea" })), true)
+  })
+})

@@ -9,8 +9,9 @@ const Id = Schema.Int.check(Schema.isGreaterThan(0))
 const hasControl = (text: string) => [...text].some((character) => { const code = character.charCodeAt(0); return code < 32 || code === 127 })
 export const ClockLabel = Schema.String.check(Schema.makeFilter((label: string) => clockLabelAdmitted(label.length, hasControl(label))))
 
+const bounded = (minimum: number, maximum: number) => Schema.Int.check(Schema.isBetween({ minimum, maximum }))
 const wall = {
-  hour: Schema.Int, minute: Schema.Int, daysMask: Schema.Int, snoozeMinutes: Schema.Int,
+  hour: bounded(0, 23), minute: bounded(0, 59), daysMask: bounded(0, 127), snoozeMinutes: bounded(1, 60),
   vibrate: Schema.Boolean, label: ClockLabel, sound: Schemas.Sound,
 }
 const target = { id: Id }
@@ -25,7 +26,7 @@ export const AlarmIntent = Schema.Union([
 export type AlarmIntent = typeof AlarmIntent.Type
 
 export const TimerIntent = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("create"), durationMs: Schema.Int, autoStart: Schema.Boolean, label: ClockLabel }),
+  Schema.Struct({ type: Schema.Literal("create"), durationMs: Schema.Int.check(Schema.isGreaterThan(0)), autoStart: Schema.Boolean, label: ClockLabel }),
   Schema.Struct({ type: Schema.Literal("addTime"), ...target, deltaMs: Schema.Int }),
   Schema.Struct({ type: Schema.Literals(["start", "pause", "resume", "dismiss", "reset", "remove"]), ...target }),
 ])
