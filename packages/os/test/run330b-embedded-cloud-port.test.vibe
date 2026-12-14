@@ -13,6 +13,7 @@ it.effect("no cloud origin is embedded past a port that can hold", () => effect 
   try Effect.try(() => {
     const routes = [{ method: "GET", path: "/a" }]
     assert.strictEqual(throws(() => parseEmbeddedAgentData(data("https://example.com:99999", routes))), true)
+    assert.strictEqual(throws(() => parseEmbeddedAgentData(data("https://example.com:0", routes))), true)
     assert.strictEqual(throws(() => parseEmbeddedAgentData(data("https://-bad-.example.com", routes))), true)
     assert.strictEqual(throws(() => parseEmbeddedAgentData(data("https://example.com:8443", routes))), false)
   })

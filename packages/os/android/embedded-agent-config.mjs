@@ -84,7 +84,7 @@ export function parseEmbeddedAgentData({ host, character, policy }) {
   };
   const baseUrl = host.cloud?.baseUrl;
   const origin = typeof baseUrl === "string" ? CLOUD_ORIGIN.exec(baseUrl) : null;
-  if (!origin || (origin[3] !== undefined && Number(origin[3]) > 65535))
+  if (!origin || (origin[3] !== undefined && (Number(origin[3]) === 0 || Number(origin[3]) > 65535)))
     fail("The Eliza Cloud address must be an https origin");
   string(host.cloud, "smallModel");
   string(host.cloud, "largeModel");
