@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { localRead } from "../src/kinds/endpoint.vibe"
+
+const declared = [{ method: "Get", path: "/api/records", does: "listRecords", as: "", machine: { spec: "spec/records.md" } }] as const
+const route = (spec: string) => localRead(declared, { instance: { ...declared[0], machine: { spec } } }, { read: () => ({ ok: true }) })
+const input = { parameters: new Map(), query: new Map(), headers: new Map(), body: undefined, signal: new AbortController().signal }
+
+it("An endpoint bound to another machine spec is not the declared endpoint", async () => {
+  assert.deepStrictEqual(await route("spec/records.md").handler(input), { status: 200, body: { ok: true } })
+  let refused = false
+  try { await route("spec/other.md").handler(input) } catch { refused = true }
+  assert.strictEqual(refused, true)
+})
