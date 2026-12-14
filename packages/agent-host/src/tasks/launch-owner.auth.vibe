@@ -15,7 +15,7 @@ export function taskOwner(context: ModuleContext): TaskOwner | undefined {
 }
 
 export function modelOwner(owner: TaskOwner): Owner {
-  return { agentId: owner.agentId, actorId: owner.actorId, connector: `${owner.connector.source}:${owner.connector.accountId}` }
+  return { agentId: owner.agentId, actorId: owner.actorId, connector: JSON.stringify([owner.connector.source, owner.connector.accountId]) }
 }
 
 export function launchedBy(owner: TaskOwner): Sender<Owner> {

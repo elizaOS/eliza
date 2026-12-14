@@ -1,0 +1,9 @@
+// spec/agent/tasks/index.md, "Every task request comes from the launch account of a started host"
+import { assert, it } from "@effect/vitest"
+import { modelOwner } from "../src/tasks/launch-owner.auth.vibe"
+
+it("two task owners stay apart however their connector is split (spec/agent/tasks/index.md)", () => {
+  const first = modelOwner({ agentId: "a", actorId: "u", connector: { source: "a:b", accountId: "c" } } as never)
+  const second = modelOwner({ agentId: "a", actorId: "u", connector: { source: "a", accountId: "b:c" } } as never)
+  assert.notStrictEqual(first.connector, second.connector)
+})
