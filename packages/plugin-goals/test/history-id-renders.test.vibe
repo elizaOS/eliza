@@ -1,9 +1,13 @@
 // spec/goals/index.md, "A goal's history is scoped to the exact owner and goal identifier"
 import { assert, it } from "@effect/vitest"
-import { goalViewsAction } from "../src/index.vibe"
+import { goalHistoryIdRenders } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof goalViewsAction, "function")
+    assert.strictEqual(goalHistoryIdRenders("\u200b"), false)
+    assert.strictEqual(goalHistoryIdRenders("\u0301"), false)
+    assert.strictEqual(goalHistoryIdRenders("\u2800"), false)
+    assert.strictEqual(goalHistoryIdRenders("goal-1"), true)
+    assert.strictEqual(goalHistoryIdRenders("cafe\u0301"), true)
   })
 })

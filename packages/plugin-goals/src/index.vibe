@@ -83,6 +83,10 @@ function formatHistoryLine(entry: GoalReviewEntry): string {
 
 const ownerRefused: Refused = { refused: "Only the configured owner may view or import goals." }
 
+export function goalHistoryIdRenders(goalId: string): boolean {
+  return goalId.trim().replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff\u2800\u0300-\u036f]/gu, "") !== ""
+}
+
 export const goalViewsAction: Action = defineAction(goalViewsActionInstance, {
   description: "List the owner's active, archived, or all goals, inspect check-in history for a goal, or import an eligible stored goal record.",
   similes: ["LIST_GOAL_VIEWS", "GOAL_HISTORY", "IMPORT_GOAL_RECORD"],
@@ -114,7 +118,7 @@ export const goalViewsAction: Action = defineAction(goalViewsActionInstance, {
       const ownerId = isOwnerMessage(runtime, message)
       if (ownerId === undefined) return ownerRefused
       const goalId = input.goalId.trim()
-      if (goalId.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "") === "") return { refused: "Provide a goal identifier to view its check-in history." }
+      if (!goalHistoryIdRenders(goalId)) return { refused: "Provide a goal identifier to view its check-in history." }
       const directory = await runtimeGoalDirectoryFor(runtime)
       const entries = await runPromise(Effect.orElseSucceed(effect {
         provide GoalDirectory = directory {
