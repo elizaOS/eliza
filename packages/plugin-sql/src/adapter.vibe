@@ -351,9 +351,11 @@ module node {
     return denom === 0 ? -1 : dot / denom
   }
 
-  function levenshtein(left: string, right: string): number {
-    const m = left.length
-    const n = right.length
+  export function levenshtein(left: string, right: string): number {
+    const leftPoints = [...left]
+    const rightPoints = [...right]
+    const m = leftPoints.length
+    const n = rightPoints.length
     if (m === 0) return n
     if (n === 0) return m
     let prev = Array.from({ length: n + 1 }, (_, i) => i)
@@ -361,7 +363,7 @@ module node {
     for (let i = 1; i <= m; i += 1) {
       curr[0] = i
       for (let j = 1; j <= n; j += 1) {
-        const cost = left.charCodeAt(i - 1) === right.charCodeAt(j - 1) ? 0 : 1
+        const cost = leftPoints[i - 1] === rightPoints[j - 1] ? 0 : 1
         curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost)
       }
       const swap = prev
@@ -1905,5 +1907,5 @@ module node {
   }
 }
 
-import { createPgliteClient, createPostgresClient, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, type SqlQueryClient, type SqlQueryResult } from node
-export { createPgliteClient, createPostgresClient, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, type SqlQueryClient, type SqlQueryResult }
+import { createPgliteClient, createPostgresClient, levenshtein, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, type SqlQueryClient, type SqlQueryResult } from node
+export { createPgliteClient, createPostgresClient, levenshtein, SQL_CORE_SCHEMA_SQL, SQL_TENANT_TABLES, SqlDatabaseAdapter, type SqlQueryClient, type SqlQueryResult }

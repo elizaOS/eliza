@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { levenshtein } from "../src/adapter.vibe"
+
+it("fuzzy distance counts a character outside the BMP as one character (spec/sql/index.md, \"Story: Attach a SQL adapter only after its schema is ready\")", () => {
+  assert.strictEqual(levenshtein("🤖", "🚀"), 1)
+  assert.strictEqual(levenshtein("a🤖b", "a🚀b"), 1)
+  assert.strictEqual(levenshtein("🤖🤖", "🤖"), 1)
+  assert.strictEqual(levenshtein("kitten", "sitting"), 3)
+  assert.strictEqual(levenshtein("", "abc"), 3)
+  assert.strictEqual(levenshtein("abc", ""), 3)
+  assert.strictEqual(levenshtein("same", "same"), 0)
+})
