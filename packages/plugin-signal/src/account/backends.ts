@@ -163,12 +163,16 @@ function wsUrlOf(origin: string, path: string): string {
   return `${proto}//${parsed.host}${path}`
 }
 
+export function signalErrorCodeOf(data: Record<string, unknown>): string | undefined {
+  const code = readStr(data, "code")?.trim()
+  return code === undefined || code === "" ? undefined : code.toUpperCase()
+}
+
 function errorFromStatus(status: number, data: Record<string, unknown>, fallbackCode: string, fallbackMessage: string): SignalWireError {
   if (status === 401) return new SignalWireError(401, "UNAUTHORIZED", "Signal session expired or was revoked.")
-  const rawCode = readStr(data, "code")
-  const code = rawCode !== undefined && rawCode !== "" ? rawCode.toUpperCase() : fallbackCode
-  const message = readStr(data, "message") ?? readStr(data, "error") ?? fallbackMessage
-  return new SignalWireError(status, code, message)
+  const code = signalErrorCodeOf(data) ?? fallbackCode
+  const named = [readStr(data, "message"), readStr(data, "error")].map((text) => text?.trim()).find((text) => text !== undefined && text !== "")
+  return new SignalWireError(status, code, named ?? fallbackMessage)
 }
 
 async function readBoundedBytes(response: Response): Promise<Buffer> {
@@ -256,7 +260,7 @@ function makeHttpContext(origin: string, timeoutMs: number, storage: SignalBacke
         { retryAfter: Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 30 },
       )
     }
-    if (response.status === 409 && readStr(data, "code") === "mismatched_identity") {
+    if (response.status === 409 && signalErrorCodeOf(data) === "MISMATCHED_IDENTITY") {
       throw new SignalWireError(409, "SAFETY_NUMBER_CHANGED", "Safety number changed for this contact.")
     }
     return { status: response.status, data, retryAfter: Number.isFinite(retryAfter) ? retryAfter : 0 }

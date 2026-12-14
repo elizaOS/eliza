@@ -1,0 +1,11 @@
+// spec/signal/index.md, "The loopback Signal bridge admits only authenticated local requests"
+import { assert, it } from "@effect/vitest"
+import { signalErrorCodeOf } from "../src/account/backends.ts"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(signalErrorCodeOf({ code: " mismatched_identity " }), "MISMATCHED_IDENTITY")
+    assert.strictEqual(signalErrorCodeOf({ code: "  " }), undefined)
+    assert.strictEqual(signalErrorCodeOf({}), undefined)
+  })
+})
