@@ -1,0 +1,25 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { extractAssistantReplyText } from "../src/utils/assistant-text.vibe"
+
+it('extractAssistantReplyText reads a reply wrapped in a whole code fence (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  assert.deepStrictEqual({
+    json: extractAssistantReplyText("```json\n{\"reply\":\"On it.\"}\n```"),
+    untagged: extractAssistantReplyText("```\n{\"response\":\"Done.\"}\n```"),
+    tilde: extractAssistantReplyText("~~~json\n{\"reply\":\"Sure.\"}\n~~~"),
+    handler: extractAssistantReplyText("```json\n{\"shouldRespond\":\"RESPOND\",\"replyText\":\"Here you go.\"}\n```"),
+    staged: extractAssistantReplyText("```json\n{\"reply\":\"*waves* Hello.\"}\n```"),
+    notReply: extractAssistantReplyText("```json\n{\"count\":3}\n```"),
+    plain: extractAssistantReplyText("```\njust some code\n```"),
+    bare: extractAssistantReplyText("{\"reply\":\"Bare still works.\"}"),
+  }, {
+    json: "On it.",
+    untagged: "Done.",
+    tilde: "Sure.",
+    handler: "Here you go.",
+    staged: "Hello.",
+    notReply: null,
+    plain: null,
+    bare: "Bare still works.",
+  })
+})
