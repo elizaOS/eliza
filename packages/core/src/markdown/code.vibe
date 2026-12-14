@@ -122,7 +122,7 @@ function lastSpanStartingBefore(
   let found = -1
   while (lo <= hi) {
     const mid = (lo + hi) >>> 1
-    if (spans[mid].start < index) {
+    if (spans[mid].start <= index) {
       found = mid
       lo = mid + 1
     } else {
