@@ -16,6 +16,21 @@ import {
   type VideoRun,
 } from "../gen/video.effect.vibe"
 
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 export type MediaFormat = "wav" | "mp3" | "mp4" | "ogg"
 
 export interface VideoServiceOptions {
@@ -32,7 +47,7 @@ module node {
   import { fileURLToPath } from "node:url"
   import { promisify } from "node:util"
   import { fetchRemoteMedia } from "@elizaos/core-node"
-  import type { MediaFormat } from "./index.vibe"
+  import { visibleText, type MediaFormat } from "./index.vibe"
 
   const run = promisify(execFile)
   const convertedAudioMaxBytes = 24 * 1024 * 1024
@@ -46,8 +61,8 @@ module node {
 
   /** @throws {never} */
   export function parseLocalVideoPath(raw: string): string | undefined {
-    const trimmed = raw.trim()
-    if (trimmed === "") return undefined
+    const trimmed = visibleText(raw)
+    if (trimmed === undefined) return undefined
     if (trimmed.startsWith("file://")) {
       try {
         return fileURLToPath(trimmed)
@@ -357,7 +372,7 @@ effect function transcribeResolvedSource(
     const local = try readLocalVideo(source, allowedLocalRoot)
     text = try transcribeMedia(runtime, local.bytes)
   }
-  if (text.trim() === "") throw new VideoFailure({ reason: "The video returned no transcription." })
+  if (visibleText(text) === undefined) throw new VideoFailure({ reason: "The video returned no transcription." })
   return text
 }
 
