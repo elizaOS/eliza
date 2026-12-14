@@ -1,0 +1,10 @@
+// run317a-telegram-retry-after-gate
+import { assert, it } from "@effect/vitest"
+import { extractTelegramRetryAfterSeconds } from "../src/bot-reliability.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(extractTelegramRetryAfterSeconds({ response: { error_code: 400, description: "Bad Request: retry after 5" } }), undefined)
+    assert.strictEqual(extractTelegramRetryAfterSeconds(new Error("429 Too Many Requests: retry after 5 minutes")), 300)
+  })
+})
