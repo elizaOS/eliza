@@ -247,12 +247,14 @@ import { assertLeaseBeforeAttemptSafe, checkOutputComplete, createLeaseGuardSafe
 function toTokenUsage(reported: typeof usageSchema.Type): TokenUsage {
   const cachedTokens = reported.prompt_tokens_details?.cached_tokens
   const reasoningTokens = reported.completion_tokens_details?.reasoning_tokens
+  const promptTokens = Math.max(0, reported.prompt_tokens)
+  const completionTokens = Math.max(0, reported.completion_tokens)
   return {
-    promptTokens: reported.prompt_tokens,
-    completionTokens: reported.completion_tokens,
-    totalTokens: reported.total_tokens,
-    ...(typeof cachedTokens === "number" ? { cacheReadInputTokens: cachedTokens } : {}),
-    ...(typeof reasoningTokens === "number" ? { reasoningTokens } : {}),
+    promptTokens,
+    completionTokens,
+    totalTokens: Math.max(promptTokens + completionTokens, reported.total_tokens),
+    ...(typeof cachedTokens === "number" ? { cacheReadInputTokens: Math.min(promptTokens, Math.max(0, cachedTokens)) } : {}),
+    ...(typeof reasoningTokens === "number" ? { reasoningTokens: Math.min(completionTokens, Math.max(0, reasoningTokens)) } : {}),
   }
 }
 
