@@ -219,4 +219,7 @@ final class VoiceNative {
 
     static native String nativePiiScanUtf8(
             long ctxHandle, byte[] utf8Text, float routeThreshold, float nerThreshold, boolean recallFirst);
+
+    static native String nativePiiScanBatchUtf8(
+            long ctxHandle, byte[][] utf8Texts, float routeThreshold, float nerThreshold, boolean recallFirst);
 }

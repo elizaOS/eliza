@@ -2306,6 +2306,8 @@ using PiiLoadFn = int (*)(EliInferenceContext *, const char *, const char *, int
 using PiiUnloadFn = void (*)(EliInferenceContext *);
 using PiiScanFn = int (*)(EliInferenceContext *, const char *, size_t, const ElizaPiiScanConfigAbi *, ElizaPiiScanResultAbi *, char **);
 using PiiFreeScanResultFn = void (*)(ElizaPiiScanResultAbi *);
+using PiiScanBatchFn = int (*)(EliInferenceContext *, const char * const *, const size_t *, size_t, const ElizaPiiScanConfigAbi *, ElizaPiiScanResultAbi **, char **);
+using PiiFreeScanResultsFn = void (*)(ElizaPiiScanResultAbi *, size_t);
 
 void append_json_escaped(std::string& out, const char* raw) {
     out.push_back('"');
@@ -2444,6 +2446,130 @@ jstring nativePiiScanUtf8(
     return utf8_to_jstring(env, json.data(), json.size());
 }
 
+void append_scan_result_json(std::string& json, const ElizaPiiScanResultAbi& res, bool includeOk) {
+    json += includeOk ? "{\"ok\":true,\"routed\":" : "{\"routed\":";
+    json += res.routed_to_detector ? "true" : "false";
+    if (res.route_scores && res.n_route_scores > 0) {
+        json += ",\"routeScores\":[";
+        for (size_t i = 0; i < res.n_route_scores; ++i) {
+            if (i > 0) json.push_back(',');
+            char num[32];
+            const float score = std::isfinite(res.route_scores[i]) ? res.route_scores[i] : 0.0f;
+            std::snprintf(num, sizeof(num), "%.6f", score);
+            json += num;
+        }
+        json.push_back(']');
+    }
+    json += ",\"spans\":[";
+    for (size_t i = 0; i < res.n_spans; ++i) {
+        if (i > 0) json.push_back(',');
+        const auto& s = res.spans[i];
+        json += "{\"kind\":";
+        append_json_escaped(json, s.label);
+        json += ",\"value\":";
+        append_json_escaped(json, s.text);
+        json += ",\"startByte\":" + std::to_string(s.start_byte);
+        json += ",\"endByte\":" + std::to_string(s.end_byte);
+        char scoreBuf[32];
+        const float spanScore = std::isfinite(s.score) ? s.score : 0.0f;
+        std::snprintf(scoreBuf, sizeof(scoreBuf), "%.6f", spanScore);
+        json += ",\"score\":";
+        json += scoreBuf;
+        json.push_back('}');
+    }
+    json += "]}";
+}
+
+jstring nativePiiScanBatchUtf8(
+    JNIEnv* env,
+    jclass,
+    jlong handle,
+    jobjectArray jUtf8Texts,
+    jfloat routeThreshold,
+    jfloat nerThreshold,
+    jboolean recallFirst) {
+    auto batchFn = reinterpret_cast<PiiScanBatchFn>(dlsym(RTLD_DEFAULT, "eliza_inference_pii_scan_batch"));
+    auto freeBatchFn = reinterpret_cast<PiiFreeScanResultsFn>(dlsym(RTLD_DEFAULT, "eliza_inference_pii_free_scan_results"));
+    auto scanFn = reinterpret_cast<PiiScanFn>(dlsym(RTLD_DEFAULT, "eliza_inference_pii_scan"));
+    auto freeFn = reinterpret_cast<PiiFreeScanResultFn>(dlsym(RTLD_DEFAULT, "eliza_inference_pii_free_scan_result"));
+    if ((!batchFn || !freeBatchFn) && (!scanFn || !freeFn)) {
+        return nullptr;
+    }
+    auto* ctx = reinterpret_cast<EliInferenceContext*>(handle);
+    if (!ctx) {
+        throw_runtime(env, "pii_scan_batch: null context", nullptr);
+        return nullptr;
+    }
+    if (!jUtf8Texts) {
+        return utf8_to_jstring(env, "{\"ok\":true,\"results\":[]}", 24);
+    }
+    const jsize count = env->GetArrayLength(jUtf8Texts);
+    if (count == 0) {
+        return utf8_to_jstring(env, "{\"ok\":true,\"results\":[]}", 24);
+    }
+
+    std::vector<std::string> texts;
+    texts.reserve(static_cast<size_t>(count));
+    for (jsize idx = 0; idx < count; ++idx) {
+        auto jUtf8 = reinterpret_cast<jbyteArray>(env->GetObjectArrayElement(jUtf8Texts, idx));
+        std::string text;
+        const bool okRead = read_utf8(env, jUtf8, "pii_scan_batch", text);
+        if (jUtf8) env->DeleteLocalRef(jUtf8);
+        if (!okRead) return nullptr;
+        texts.push_back(std::move(text));
+    }
+
+    ElizaPiiScanConfigAbi cfg{};
+    cfg.route_threshold = static_cast<float>(routeThreshold);
+    cfg.route_window_tokens = 128;
+    cfg.route_window_overlap = 32;
+    cfg.bypass_non_latin = 1;
+    cfg.force_detect = cfg.route_threshold <= 0.0f ? 1 : 0;
+    cfg.detect.threshold = static_cast<float>(nerThreshold);
+    cfg.detect.recall_first = recallFirst ? 1 : 0;
+    cfg.detect.window_tokens = 480;
+    cfg.detect.window_overlap = 64;
+    cfg.detect.merge_fragments = 1;
+    cfg.detect.clean_spans = 1;
+
+    std::string json = "{\"ok\":true,\"results\":[";
+    if (batchFn && freeBatchFn) {
+        std::vector<const char*> ptrs(texts.size());
+        std::vector<size_t> lens(texts.size());
+        for (size_t i = 0; i < texts.size(); ++i) {
+            ptrs[i] = texts[i].data();
+            lens[i] = texts[i].size();
+        }
+        ElizaPiiScanResultAbi* results = nullptr;
+        char* err = nullptr;
+        const int rc = batchFn(ctx, ptrs.data(), lens.data(), texts.size(), &cfg, &results, &err);
+        if (rc < 0) {
+            throw_runtime(env, "pii_scan_batch", err);
+            return nullptr;
+        }
+        for (size_t i = 0; i < texts.size(); ++i) {
+            if (i > 0) json.push_back(',');
+            append_scan_result_json(json, results[i], false);
+        }
+        freeBatchFn(results, texts.size());
+    } else {
+        for (size_t i = 0; i < texts.size(); ++i) {
+            if (i > 0) json.push_back(',');
+            ElizaPiiScanResultAbi res{};
+            char* err = nullptr;
+            const int rc = scanFn(ctx, texts[i].data(), texts[i].size(), &cfg, &res, &err);
+            if (rc < 0) {
+                throw_runtime(env, "pii_scan_batch", err);
+                return nullptr;
+            }
+            append_scan_result_json(json, res, false);
+            freeFn(&res);
+        }
+    }
+    json += "]}";
+    return utf8_to_jstring(env, json.data(), json.size());
+}
+
 #endif  // ELIZA_VOICE_JNI_FULL
 
 // ── Registration ─────────────────────────────────────────────────────────
@@ -2543,6 +2669,7 @@ const JNINativeMethod kHostMethods[] = {
     ELIZA_NATIVE(nativePiiLoad, "(JLjava/lang/String;Ljava/lang/String;I)I"),
     ELIZA_NATIVE(nativePiiUnload, "(J)V"),
     ELIZA_NATIVE(nativePiiScanUtf8, "(J[BFFZ)Ljava/lang/String;"),
+    ELIZA_NATIVE(nativePiiScanBatchUtf8, "(J[[BFFZ)Ljava/lang/String;"),
 };
 #endif  // ELIZA_VOICE_JNI_FULL
 

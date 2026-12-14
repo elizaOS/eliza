@@ -32,7 +32,7 @@ operation the host does not offer, text generation among them, is
 inside the consumer's model storage, or the request is `PATH_REFUSED`.
 
 ```quint
-type HostOp = OpCapabilities | OpLoad | OpUnload | OpWarmEmbedding | OpEmbed | OpWarmPii | OpUnloadPii | OpPiiScan | OpSynthesize | OpTranscribe | OpCancelSpeech | OpEndOfTurn | OpNotOffered
+type HostOp = OpCapabilities | OpLoad | OpUnload | OpWarmEmbedding | OpEmbed | OpWarmPii | OpUnloadPii | OpPiiScan | OpPiiScanBatch | OpSynthesize | OpTranscribe | OpCancelSpeech | OpEndOfTurn | OpNotOffered
 type RequestVerdict = RequestServed | PeerRefused | FrameTooLarge | OpRefused | PathRefused
 pure val textFrameBytes = 1048576
 pure val audioFrameBytes = 16777216

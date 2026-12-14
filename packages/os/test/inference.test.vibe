@@ -15,7 +15,9 @@ module host {
   export interface Host {
     readonly path: string
     readonly requests: Record<string, unknown>[]
+    readonly connections: number
     hangUps: number
+    closeAfterOneFrame: boolean
     reply: ((request: Record<string, unknown>) => unknown) | undefined
     close(): Promise<void>
   }
@@ -55,6 +57,24 @@ module host {
           spans: [{ kind: "GIVEN_NAME", value: target, startByte, endByte, score: 0.97 }],
         }
       }
+      case "scanPiiBatch": {
+        const texts = Array.isArray(request.texts) ? request.texts.map(String) : []
+        return {
+          ok: true,
+          results: texts.map((text) => {
+            const target = "佐藤花子"
+            const idx = text.indexOf(target)
+            if (idx < 0) return { routed: true, spans: [] }
+            const startByte = Buffer.byteLength(text.slice(0, idx), "utf8")
+            const endByte = startByte + Buffer.byteLength(target, "utf8")
+            return {
+              routed: true,
+              routeScores: [0.05, 0.95],
+              spans: [{ kind: "GIVEN_NAME", value: target, startByte, endByte, score: 0.97 }],
+            }
+          }),
+        }
+      }
       case "synthesize": return { ok: true, sampleRate: 24000, pcmBase64: floatsToBase64(new Float32Array([0.25, -0.5])) }
       case "transcribe": return { ok: true, text: ` heard ${heard(String(request.pcmBase64)).length} samples at ${String(request.sampleRate)} ` }
       case "endOfTurn": return { ok: true, available: true, milli: String(request.transcript).endsWith(".") ? 820 : 310 }
@@ -65,21 +85,34 @@ module host {
   /** @throws {never} */
   export async function startHost(): Promise<Host> {
     const requests: Record<string, unknown>[] = []
+    let connections = 0
     let hangUps = 0
+    let closeAfterOneFrame = false
     let reply: Host["reply"]
     const serve = (socket: Socket) => {
+      connections += 1
       let pending = Buffer.alloc(0)
       let answered = false
       socket.on("data", (chunk: Buffer) => {
         pending = Buffer.concat([pending, chunk])
-        if (pending.length < 4 || pending.length < 4 + pending.readInt32BE(0)) return
-        const request = JSON.parse(pending.subarray(4, 4 + pending.readInt32BE(0)).toString("utf8")) as Record<string, unknown>
-        requests.push(request)
-        if (request.op === "synthesize" && String(request.text).startsWith("hold")) return
-        answered = true
-        const response = encodeFrame(reply === undefined ? answer(request) : reply(request))
-        if (request.op === "synthesize" && reply === undefined) writeSpeechFrame(socket, response)
-        else socket.write(response)
+        while (pending.length >= 4) {
+          const frameLength = pending.readInt32BE(0)
+          if (pending.length < 4 + frameLength) return
+          const request = JSON.parse(pending.subarray(4, 4 + frameLength).toString("utf8")) as Record<string, unknown>
+          pending = pending.subarray(4 + frameLength)
+          requests.push(request)
+          if (request.op === "synthesize" && String(request.text).startsWith("hold")) return
+          answered = true
+          const response = encodeFrame(reply === undefined ? answer(request) : reply(request))
+          if (request.op === "synthesize" && reply === undefined) {
+            writeSpeechFrame(socket, response)
+          } else if (closeAfterOneFrame) {
+            socket.write(response, () => socket.destroy())
+            return
+          } else {
+            socket.write(response)
+          }
+        }
       })
       socket.on("close", () => { if (!answered) hangUps++ })
       socket.on("error", () => undefined)
@@ -88,8 +121,11 @@ module host {
     return {
       path: listener.path,
       requests,
+      get connections() { return connections },
       get hangUps() { return hangUps },
       set hangUps(v) { hangUps = v },
+      get closeAfterOneFrame() { return closeAfterOneFrame },
+      set closeAfterOneFrame(v) { closeAfterOneFrame = v },
       get reply() { return reply },
       set reply(v) { reply = v },
       close: listener.close,
@@ -179,11 +215,11 @@ it.live("Warm and scan PII over UDS with UTF-8 byte-to-UTF-16 offset conversion 
       name: "nym-pii-multilingual-small",
       source: {
         kind: "pinned",
-        files: [{ path: "nym-pii-multilingual-small-q8_0-emb-f16-body.gguf", sha256: "047dca00892e3aff00ccc500095ab6c95d1f42f94da8a40300862bf4abd7ccf9" }],
+        files: [{ path: "nym-pii-multilingual-small-q4_0-emb-q8_0-body.gguf", sha256: "0ad9bebd9d0eb10c7125595fc50df1c2aac7ddac56d2d524b01fdab63eab608c" }],
       },
     },
     directory: "/data/models/model4",
-    files: ["/data/models/model4/nym-pii-multilingual-small-q8_0-emb-f16-body.gguf"],
+    files: ["/data/models/model4/nym-pii-multilingual-small-q4_0-emb-q8_0-body.gguf"],
   }
   const text = "🚀 連絡先: 佐藤花子 (東京)"
   const result = try ensuring(effect {
@@ -218,5 +254,69 @@ it.live("Warm and scan PII over UDS with UTF-8 byte-to-UTF-16 offset conversion 
     assert.strictEqual(span.kind, "GIVEN_NAME")
     assert.strictEqual(span.value, "佐藤花子")
     assert.strictEqual(text.slice(span.start, span.end), "佐藤花子")
+  })
+})
+
+it.live("Reuse keep-alive UDS sockets, batch PII scans via scanPiiBatch, and fall back cleanly to scanPii on OP_REFUSED or one-shot hosts (spec/os/agentService/inference.md, \"Story: Embed, speak and transcribe on my phone through my app alone\")", () => effect {
+  const running = try promise(() => startHost())
+  const detector: InstalledModel = {
+    model: {
+      name: "nym-pii-multilingual-small",
+      source: {
+        kind: "pinned",
+        files: [{ path: "nym-pii-multilingual-small-q4_0-emb-q8_0-body.gguf", sha256: "0ad9bebd9d0eb10c7125595fc50df1c2aac7ddac56d2d524b01fdab63eab608c" }],
+      },
+    },
+    directory: "/data/models/model4",
+    files: ["/data/models/model4/nym-pii-multilingual-small-q4_0-emb-q8_0-body.gguf"],
+  }
+  const texts = ["🚀 連絡先: 佐藤花子 (東京)", "no entities here", "佐藤花子"]
+  const result = try ensuring(effect {
+    provide desktopInferenceLayer(running.path) {
+      const engine = try AndroidInferenceEngine
+      const warmed = try outcome(engine.warmPii({ detector }))
+      const batched = try outcome(engine.scanPiiBatch({ detector, texts, nerThreshold: 0.35, mode: "recall_first" }))
+      const connectionsAfterKeepAlive = running.connections
+      const emptyBatch = try outcome(engine.scanPiiBatch({ detector, texts: [] }))
+
+      running.reply = (request) =>
+        request.op === "scanPiiBatch"
+          ? { ok: false, code: "OP_REFUSED", error: "the operation is not offered" }
+          : request.op === "scanPii"
+          ? { ok: true, routed: true, spans: [] }
+          : { ok: true }
+      const fallback = try outcome(engine.scanPiiBatch({ detector, texts: ["a", "b"] }))
+
+      running.reply = undefined
+      running.closeAfterOneFrame = true
+      const oneShotOne = try outcome(engine.scanPii({ detector, text: texts[0]! }))
+      const oneShotTwo = try outcome(engine.scanPii({ detector, text: texts[2]! }))
+      return {
+        warmed,
+        batched,
+        connectionsAfterKeepAlive,
+        emptyBatch,
+        fallback,
+        oneShotOne,
+        oneShotTwo,
+        ops: running.requests.map((r) => r.op),
+      }
+    }
+  }, promise(() => running.close()))
+
+  try Effect.try(() => {
+    assert.deepStrictEqual(result.warmed, { value: undefined })
+    assert.strictEqual(result.connectionsAfterKeepAlive, 1)
+    assert.deepStrictEqual(result.emptyBatch, { value: { results: [] } })
+    const batchResults = result.batched.value!.results
+    assert.strictEqual(batchResults.length, 3)
+    assert.strictEqual(batchResults[0]!.spans[0]!.value, "佐藤花子")
+    assert.strictEqual(texts[0]!.slice(batchResults[0]!.spans[0]!.start, batchResults[0]!.spans[0]!.end), "佐藤花子")
+    assert.deepStrictEqual(batchResults[1]!.spans, [])
+    assert.strictEqual(batchResults[2]!.spans[0]!.value, "佐藤花子")
+    assert.strictEqual(result.fallback.value!.results.length, 2)
+    assert.strictEqual(result.oneShotOne.value!.spans[0]!.value, "佐藤花子")
+    assert.strictEqual(result.oneShotTwo.value!.spans[0]!.value, "佐藤花子")
+    assert.deepStrictEqual(result.ops, ["warmPii", "scanPiiBatch", "scanPiiBatch", "scanPii", "scanPii", "scanPii", "scanPii"])
   })
 })

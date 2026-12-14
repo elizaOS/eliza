@@ -31,10 +31,19 @@ export async function listenInferenceSocket(
 ): Promise<{ readonly path: string; close(): Promise<void> }> {
   const dir = mkdtempSync(join(tmpdir(), prefix))
   const path = join(dir, "host.sock")
-  const server: Server = createServer(onConnection)
+  const sockets = new Set<Socket>()
+  const server: Server = createServer((socket) => {
+    sockets.add(socket)
+    socket.once("close", () => sockets.delete(socket))
+    onConnection(socket)
+  })
   await new Promise<void>((resolve) => server.listen(path, () => resolve()))
   return {
     path,
-    close: () => new Promise((resolve) => server.close(() => { rmSync(dir, { recursive: true, force: true }); resolve() })),
+    close: () => new Promise((resolve) => {
+      for (const socket of sockets) socket.destroy()
+      sockets.clear()
+      server.close(() => { rmSync(dir, { recursive: true, force: true }); resolve() })
+    }),
   }
 }

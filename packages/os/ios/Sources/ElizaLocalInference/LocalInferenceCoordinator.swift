@@ -194,6 +194,11 @@ public final class LocalInferenceCoordinator {
         loadedPiiInfo?.modelId
     }
 
+    /// True only while the on-device PII detector model is actively loaded in memory.
+    public var isPiiLoaded: Bool {
+        loadedPiiInfo != nil
+    }
+
     public init(
         baseDirectory: URL? = nil,
         downloader: LocalModelDownloader? = nil,

@@ -94,6 +94,7 @@ public final class PasswordUnlock {
     if (ticket == 0) { result.failed("busy"); return; }
     Pending pending = new Pending(activity, access, ticket, result);
     PasswordEditor.dismiss(); // The new challenge revoked the draft's admitting grant.
+    CardEditor.dismiss();
     try {
       BiometricPrompt.Builder builder = new BiometricPrompt.Builder(activity)
         .setTitle(activity.getString(R.string.eliza_passwords_unlock_title))

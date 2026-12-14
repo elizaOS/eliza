@@ -24,6 +24,15 @@ export interface PiiScanRequest {
   readonly mode?: PiiScanMode
 }
 
+export interface PiiBatchScanRequest {
+  readonly router?: InstalledModel
+  readonly detector: InstalledModel
+  readonly texts: readonly string[]
+  readonly routeThreshold?: number
+  readonly nerThreshold?: number
+  readonly mode?: PiiScanMode
+}
+
 export interface PiiDetectedSpan {
   readonly kind: string
   readonly value: string
@@ -36,6 +45,10 @@ export interface PiiScanResult {
   readonly routed: boolean
   readonly routeScores?: readonly number[]
   readonly spans: readonly PiiDetectedSpan[]
+}
+
+export interface PiiBatchScanResult {
+  readonly results: readonly PiiScanResult[]
 }
 
 export interface VectorSpace {
@@ -81,6 +94,7 @@ export service AndroidInferenceEngine {
   warmPii(models: PiiModels): void!(EngineUnavailable | EngineFailed)
   unloadPii(): void!!
   scanPii(request: PiiScanRequest): PiiScanResult!(EngineUnavailable | EngineFailed)
+  scanPiiBatch(request: PiiBatchScanRequest): PiiBatchScanResult!(EngineUnavailable | EngineFailed)
   speechReady(): SpeechReadiness!!
   synthesize(text: string): Pcm!(EngineUnavailable | EngineFailed)
   transcribe(audio: Pcm): string!(EngineUnavailable | EngineFailed)
@@ -103,6 +117,15 @@ schema PiiReply {
   readonly routed: boolean
   readonly routeScores?: readonly number[]
   readonly spans: readonly PiiWireSpan[]
+}
+schema PiiBatchItem {
+  readonly routed: boolean
+  readonly routeScores?: readonly number[]
+  readonly spans: readonly PiiWireSpan[]
+}
+schema PiiBatchReply {
+  readonly ok: true
+  readonly results: readonly PiiBatchItem[]
 }
 schema Speech { readonly ok: true; readonly sampleRate: number; readonly pcmBase64: string }
 schema Transcript { readonly ok: true; readonly text: string }
@@ -200,7 +223,56 @@ function scored(reply: typeof Score.Type): EndOfTurnScore {
   return { available: true, complete: endOfTurnComplete(reply.milli), probability: reply.milli / 1000 }
 }
 
+const PII_BATCH_CHUNK_MAX_UTF8_BYTES = 512 * 1024
+
+function utf8ByteLength(text: string): number {
+  let bytes = 0
+  for (let i = 0; i < text.length;) {
+    const code = text.codePointAt(i) ?? 0
+    bytes += code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4
+    i += code > 0xffff ? 2 : 1
+  }
+  return bytes
+}
+
+function chunkTextsForBatch(texts: readonly string[]): string[][] {
+  const chunks: string[][] = []
+  let current: string[] = []
+  let currentBytes = 0
+  for (const text of texts) {
+    const size = utf8ByteLength(text) + 16
+    if (current.length > 0 && currentBytes + size > PII_BATCH_CHUNK_MAX_UTF8_BYTES) {
+      chunks.push(current)
+      current = []
+      currentBytes = 0
+    }
+    current.push(text)
+    currentBytes += size
+  }
+  if (current.length > 0) chunks.push(current)
+  return chunks
+}
+
 export function androidInferenceEngine(socket: string): AndroidInferenceEngine.Shape {
+  effect function runSingleScanPii(request: PiiScanRequest): PiiScanResult!(EngineUnavailable | EngineFailed) {
+    const modelFields = try piiModelRequest({ router: request.router, detector: request.detector })
+    const reply = try ask(socket, "pii", {
+      op: "scanPii",
+      ...modelFields,
+      text: request.text,
+      ...(request.routeThreshold === undefined ? {} : { routeThreshold: request.routeThreshold }),
+      ...(request.nerThreshold === undefined ? {} : { nerThreshold: request.nerThreshold }),
+      ...(request.mode === undefined ? {} : { mode: request.mode }),
+    }, PiiReply)
+    const spans = decodePiiSpans(request.text, reply.spans)
+    if (spans === undefined) throw new EngineFailed({ capability: "pii", reason: "the inference host returned an invalid PII span" })
+    return {
+      routed: reply.routed,
+      ...(reply.routeScores === undefined ? {} : { routeScores: reply.routeScores }),
+      spans,
+    }
+  }
+
   return {
     load: (model) => mapError(map(ask(socket, "text", { op: "load", bundleDir: model.directory, files: model.files }, Done), () => undefined), (failure) => new EngineFailed({ capability: failure.capability, reason: failure.reason })),
     unload: effect () => map(ask(socket, "text", { op: "unload" }, Done), () => undefined) catch () => undefined,
@@ -223,23 +295,59 @@ export function androidInferenceEngine(socket: string): AndroidInferenceEngine.S
       try ask(socket, "pii", { op: "warmPii", ...request }, Done)
     },
     unloadPii: effect () => map(ask(socket, "pii", { op: "unloadPii" }, Done), () => undefined) catch () => undefined,
-    scanPii: (request) => effect {
+    scanPii: (request) => runSingleScanPii(request),
+    scanPiiBatch: (request) => effect {
+      if (request.texts.length === 0) return { results: [] }
       const modelFields = try piiModelRequest({ router: request.router, detector: request.detector })
-      const reply = try ask(socket, "pii", {
-        op: "scanPii",
-        ...modelFields,
-        text: request.text,
-        ...(request.routeThreshold === undefined ? {} : { routeThreshold: request.routeThreshold }),
-        ...(request.nerThreshold === undefined ? {} : { nerThreshold: request.nerThreshold }),
-        ...(request.mode === undefined ? {} : { mode: request.mode }),
-      }, PiiReply)
-      const spans = decodePiiSpans(request.text, reply.spans)
-      if (spans === undefined) throw new EngineFailed({ capability: "pii", reason: "the inference host returned an invalid PII span" })
-      return {
-        routed: reply.routed,
-        ...(reply.routeScores === undefined ? {} : { routeScores: reply.routeScores }),
-        spans,
+      const chunks = chunkTextsForBatch(request.texts)
+      const allResults: PiiScanResult[] = []
+      for (const chunk of chunks) {
+        const chunkOutcome = try exit(ask(socket, "pii", {
+          op: "scanPiiBatch",
+          ...modelFields,
+          texts: chunk,
+          ...(request.routeThreshold === undefined ? {} : { routeThreshold: request.routeThreshold }),
+          ...(request.nerThreshold === undefined ? {} : { nerThreshold: request.nerThreshold }),
+          ...(request.mode === undefined ? {} : { mode: request.mode }),
+        }, PiiBatchReply))
+        if (Exit.isFailure(chunkOutcome)) {
+          const squashed = Cause.squash(chunkOutcome.cause)
+          const isOpRefused = typeof squashed === "object"
+            && squashed !== null
+            && "_tag" in squashed
+            && squashed._tag === "EngineFailed"
+            && "reason" in squashed
+            && typeof squashed.reason === "string"
+            && squashed.reason.startsWith("OP_REFUSED:")
+          if (!isOpRefused) return try failCause(chunkOutcome.cause)
+          for (const text of chunk) {
+            allResults.push(try runSingleScanPii({
+              router: request.router,
+              detector: request.detector,
+              text,
+              routeThreshold: request.routeThreshold,
+              nerThreshold: request.nerThreshold,
+              mode: request.mode,
+            }))
+          }
+          continue
+        }
+        const reply = chunkOutcome.value
+        if (reply.results.length !== chunk.length) {
+          throw new EngineFailed({ capability: "pii", reason: "the inference host returned a mismatched PII batch size" })
+        }
+        for (let i = 0; i < chunk.length; i += 1) {
+          const item = reply.results[i]
+          const spans = decodePiiSpans(chunk[i], item.spans)
+          if (spans === undefined) throw new EngineFailed({ capability: "pii", reason: "the inference host returned an invalid PII span" })
+          allResults.push({
+            routed: item.routed,
+            ...(item.routeScores === undefined ? {} : { routeScores: item.routeScores }),
+            spans,
+          })
+        }
       }
+      return { results: allResults }
     },
     speechReady: effect () => map(ask(socket, "synthesis", { op: "capabilities" }, Ready), (reply) => speechReadiness(true, reply.synthesis, reply.transcription)) catch () => speechReadiness(false, false, false),
     synthesize: (text) => synthesized(socket, text),

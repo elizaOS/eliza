@@ -159,4 +159,13 @@ public final class HostInferenceNative implements InferenceNative {
   @Override public String scanPii(long session, byte[] utf8, float routeThreshold, float nerThreshold, boolean recallFirst) {
     return VoiceNative.nativePiiScanUtf8(session, utf8, routeThreshold, nerThreshold, recallFirst);
   }
+
+  @Override public String scanPiiBatch(
+      long session, byte[][] utf8Texts, float routeThreshold, float nerThreshold, boolean recallFirst) {
+    try {
+      return VoiceNative.nativePiiScanBatchUtf8(session, utf8Texts, routeThreshold, nerThreshold, recallFirst);
+    } catch (LinkageError missing) {
+      return null;
+    }
+  }
 }

@@ -1114,7 +1114,18 @@ export {
   RegexEntityRecognizer,
   type RegexEntityRecognizerOptions,
   SECRET_PII_ENTITY_KINDS,
+  shouldBypassNeuralPii,
 } from "./security/entity-recognizer.vibe"
+export {
+  AhoCorasickSecretRedactor,
+  type AhoCorasickSecretRedactorOptions,
+  KNOWN_SECRET_REDACTOR_SERVICE,
+  type KnownSecretEntry,
+  type KnownSecretRedactionResult,
+  type KnownSecretRedactor,
+  type KnownSecretRedactorService,
+  type KnownSecretSpan,
+} from "./security/known-secret-redactor.vibe"
 export {
   containsExternalEnvelopeMarkers,
   containsExternalEnvelopeMaterial,

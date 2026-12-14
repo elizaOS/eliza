@@ -1,7 +1,9 @@
 package ai.eliza.plugins.passwords;
 
 import ai.eliza.plugins.securestore.nativeonly.CredentialAccessSession;
+import ai.eliza.plugins.securestore.nativeonly.KnownSecretRedactor;
 import ai.eliza.plugins.securestore.nativeonly.PasswordVaultStore;
+import ai.eliza.plugins.securestore.nativeonly.PaymentCardVaultStore;
 import android.app.Activity;
 import android.app.Application;
 import android.content.Context;
@@ -18,6 +20,7 @@ import android.security.keystore.KeyPermanentlyInvalidatedException;
 import android.security.keystore.UserNotAuthenticatedException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Process-wide native vault custody selected by the trusted Android host.
@@ -27,9 +30,11 @@ public final class PasswordVaultAccess {
   public static final class Locked extends Exception { Locked() { super("Saved passwords are locked", null, false, false); } }
   public static final class KeyInvalidated extends Exception { KeyInvalidated() { super("Saved passwords can no longer be decrypted on this device", null, false, false); } }
   public interface Operation<T> { T run(PasswordVaultStore store) throws Exception; }
+  public interface CardOperation<T> { T run(PaymentCardVaultStore store) throws Exception; }
   /** The host's own rule for whether the vault may be reached now, for example its account owner. */
   public interface Admission { boolean admit(Context context); }
 
+  private static final AtomicLong ADMISSION_GENERATION = new AtomicLong(1);
   private static volatile Admission admission = context -> true;
   /**
    * Registers the host's admission rule, once, from {@code Application#onCreate} (Android runs it
@@ -38,7 +43,12 @@ public final class PasswordVaultAccess {
    * the fill and save screens) or the bridge thread, so it must be fast, must not show UI and
    * returns false when it cannot decide. The default admits.
    */
-  public static void setAdmission(Admission rule) { admission = rule; }
+  public static void setAdmission(Admission rule) {
+    admission = rule;
+    ADMISSION_GENERATION.incrementAndGet();
+    PasswordVaultAccess current = instance;
+    if (current != null) current.invalidateRedactor();
+  }
   static boolean admitted(Context context) { return admission.admit(context); }
 
   private static final String DEVICE_CUSTODY = "device-unlocked-v1";
@@ -78,25 +88,34 @@ public final class PasswordVaultAccess {
   public final PasswordsConfig config;
   public final PasswordRequests requests = new PasswordRequests(SystemClock::elapsedRealtime, new SecureRandom());
   private final PasswordVaultStore store;
+  private final PaymentCardVaultStore cardStore;
   private final CredentialAccessSession grant;
   private final PasswordVaultStore legacyStore;
+  private final PaymentCardVaultStore legacyCardStore;
   private final SharedPreferences custody;
   private final Context context;
+  private final KnownSecretRedactor.Cache redactorCache = new KnownSecretRedactor.Cache();
 
   private PasswordVaultAccess(Context context, PasswordsConfig config) throws Exception {
     this.context = context.getApplicationContext();
     this.config = config;
-    PasswordVaultStore original = new PasswordVaultStore(config.directory, config.alias, config.aad,
-        new PasswordVaultStore.KeyPolicy(config.unlockSeconds, config.biometric));
+    PasswordVaultStore.KeyPolicy timedPolicy = new PasswordVaultStore.KeyPolicy(config.unlockSeconds, config.biometric);
+    PasswordVaultStore original = new PasswordVaultStore(config.directory, config.alias, config.aad, timedPolicy);
+    PaymentCardVaultStore originalCards = new PaymentCardVaultStore(config.directory, config.alias, config.aad, timedPolicy);
     if (deviceCustodyInstalled) {
+      File deviceDir = new File(config.directory, DEVICE_CUSTODY);
+      PasswordVaultStore.KeyPolicy devicePolicy = PasswordVaultStore.KeyPolicy.deviceUnlocked(this.context);
       legacyStore = original;
-      store = new PasswordVaultStore(new File(config.directory, DEVICE_CUSTODY), config.alias + "." + DEVICE_CUSTODY,
-          config.aad, PasswordVaultStore.KeyPolicy.deviceUnlocked(this.context));
+      legacyCardStore = originalCards;
+      store = new PasswordVaultStore(deviceDir, config.alias + "." + DEVICE_CUSTODY, config.aad, devicePolicy);
+      cardStore = new PaymentCardVaultStore(deviceDir, config.alias + "." + DEVICE_CUSTODY, config.aad, devicePolicy);
       custody = this.context.getSharedPreferences("eliza.passwords.custody", Context.MODE_PRIVATE);
       grant = CredentialAccessSession.foregroundWindow();
     } else {
       legacyStore = null;
+      legacyCardStore = null;
       store = original;
+      cardStore = originalCards;
       custody = null;
       grant = new CredentialAccessSession(SystemClock::elapsedRealtime, Math.max(5000L, config.unlockSeconds * 1000L - 2000L));
     }
@@ -104,7 +123,7 @@ public final class PasswordVaultAccess {
 
   public boolean deviceUnlockedCustody() { return custody != null; }
   public boolean needsLegacyAuthorization() {
-    return deviceUnlockedCustody() && legacyStore.exists() && !custody.getBoolean(config.alias, false);
+    return deviceUnlockedCustody() && (legacyStore.exists() || legacyCardStore.exists()) && !custody.getBoolean(config.alias, false);
   }
   boolean activityCurrent(Activity activity) { return activity != null && foreground == activity && !activity.isFinishing() && !activity.isDestroyed(); }
   boolean ownerForeground() {
@@ -117,8 +136,10 @@ public final class PasswordVaultAccess {
     return needsLegacyAuthorization() ? legacyReason() : null;
   }
   String legacyReason() {
-    try { return legacyStore.unrecoverable() ? "legacy-key-unavailable" : "legacy-authorization-required"; }
-    catch (Exception unavailable) { return "legacy-authorization-required"; }
+    try {
+      return (legacyStore.unrecoverable() || (legacyCardStore != null && legacyCardStore.unrecoverable()))
+        ? "legacy-key-unavailable" : "legacy-authorization-required";
+    } catch (Exception unavailable) { return "legacy-authorization-required"; }
   }
   public boolean deviceWindowOpen() { return ownerForeground() && !needsLegacyAuthorization(); }
 
@@ -129,14 +150,17 @@ public final class PasswordVaultAccess {
   }
   synchronized boolean finishLegacyAuthorization(Activity activity, long ticket) throws Exception {
     if (!activityCurrent(activity) || !ownerForeground() || !grant.pending(ticket) || !needsLegacyAuthorization()) return false;
-    legacyStore.migrateToDeviceUnlocked(store);
+    if (legacyStore.exists()) legacyStore.migrateToDeviceUnlocked(store);
+    if (legacyCardStore != null && legacyCardStore.exists()) legacyCardStore.migrateToDeviceUnlocked(cardStore);
     if (!activityCurrent(activity) || !ownerForeground()) return false;
     if (!custody.edit().putBoolean(config.alias, true).commit()) throw new java.io.IOException("Password custody could not be selected");
+    invalidateRedactor();
     return grant.complete(ticket, true);
   }
   private void closeForeground() {
-    synchronized (this) { grant.stop(); }
+    synchronized (this) { grant.stop(); invalidateRedactor(); }
     PasswordEditor.dismiss();
+    CardEditor.dismiss();
     SecretSurfaces.dismiss();
   }
 
@@ -154,8 +178,9 @@ public final class PasswordVaultAccess {
   public synchronized boolean unlocked(long ticket) { return unlocked() && grant.authenticated(ticket); }
   public synchronized long remainingMillis() { return grant.remainingMillis(); }
   public synchronized boolean pending() { return grant.pending(); }
-  public synchronized void lock() { grant.lock(); }
-  public synchronized void lock(long ticket) { grant.lock(ticket); }
+  public synchronized void lock() { grant.lock(); invalidateRedactor(); }
+  public synchronized void lock(long ticket) { grant.lock(ticket); invalidateRedactor(); }
+  void invalidateRedactor() { redactorCache.invalidate(); }
 
   /**
    * For the host's native lifecycle (for example a sign-out): locks, drops pending fill and save
@@ -165,6 +190,7 @@ public final class PasswordVaultAccess {
   public void lockAndClose() {
     synchronized (this) {
       grant.lock();
+      invalidateRedactor();
       requests.clear();
       SecretSurfaces.retireClipboard();
     }
@@ -172,13 +198,13 @@ public final class PasswordVaultAccess {
   }
 
   /** Whether records are stored. Needs no grant and shows no prompt. */
-  public boolean exists() { return store.exists() || needsLegacyAuthorization(); }
+  public boolean exists() { return store.exists() || cardStore.exists() || needsLegacyAuthorization(); }
   /** Whether stored records can never be decrypted again (see {@link #resetUnrecoverable}). Needs no grant. */
-  public boolean unrecoverable() throws Exception { return !needsLegacyAuthorization() && store.unrecoverable(); }
+  public boolean unrecoverable() throws Exception { return !needsLegacyAuthorization() && (store.unrecoverable() || cardStore.unrecoverable()); }
 
   static void closeSurfaces() {
     Runnable dismissReveal = SecretSurfaces.currentDismissal();
-    Runnable close = () -> { PasswordEditor.dismissLocked(); dismissReveal.run(); };
+    Runnable close = () -> { PasswordEditor.dismissLocked(); CardEditor.dismissLocked(); dismissReveal.run(); };
     if (Looper.myLooper() == Looper.getMainLooper()) close.run();
     else new Handler(Looper.getMainLooper()).post(close);
   }
@@ -213,13 +239,102 @@ public final class PasswordVaultAccess {
     }
   }
 
+  synchronized <T> T useCardsForOwner(Context context, long ticket, CardOperation<T> delivery) throws Exception {
+    if (!unlocked(ticket)) throw new Locked();
+    if (!admitted(context)) throw new NotAdmitted();
+    return useCards(ticket, delivery);
+  }
+
+  public synchronized <T> T useCards(CardOperation<T> operation) throws Exception {
+    return useCards(ticket(), operation);
+  }
+
+  public synchronized <T> T useCards(long ticket, CardOperation<T> operation) throws Exception {
+    if (!unlocked(ticket)) throw new Locked();
+    if (!admitted(context)) throw new NotAdmitted();
+    try {
+      T value = operation.run(cardStore);
+      if (!admitted(context)) throw new NotAdmitted();
+      if (deviceUnlockedCustody() && !unlocked(ticket)) throw new Locked();
+      return value;
+    }
+    catch (UserNotAuthenticatedException expired) { lock(); throw new Locked(); }
+    catch (KeyPermanentlyInvalidatedException | PasswordVaultStore.KeyLost invalidated) { lock(); throw new KeyInvalidated(); }
+    catch (Exception failure) {
+      Throwable cause = failure.getCause();
+      if (cause instanceof UserNotAuthenticatedException) { lock(); throw new Locked(); }
+      if (cause instanceof KeyPermanentlyInvalidatedException) { lock(); throw new KeyInvalidated(); }
+      throw failure;
+    }
+  }
+
+  /**
+   * Redacts any known password, payment card, CVV/PIN, note, recovery code, or API key stored in
+   * the native vaults using a cached O(N) {@link KnownSecretRedactor}. Raw secrets never leave
+   * native code.
+   */
+  public synchronized KnownSecretRedactor.RedactionResult redactKnownSecrets(long ticket, String text) throws Exception {
+    if (!unlocked(ticket)) { invalidateRedactor(); throw new Locked(); }
+    if (!admitted(context)) { invalidateRedactor(); throw new NotAdmitted(); }
+    if (text == null || text.isEmpty()) return new KnownSecretRedactor.RedactionResult("", 0);
+    try {
+      long ownerGen = ADMISSION_GENERATION.get();
+      KnownSecretRedactor redactor = redactorCache.getOrCompile(
+        store.mutationVersion(),
+        cardStore.mutationVersion(),
+        ownerGen,
+        () -> new KnownSecretRedactor.VaultSnapshot(store.exportEntries(), cardStore.exportEntries()));
+      if (!admitted(context)) { invalidateRedactor(); throw new NotAdmitted(); }
+      if (deviceUnlockedCustody() && !unlocked(ticket)) { invalidateRedactor(); throw new Locked(); }
+      return redactor.redact(text);
+    }
+    catch (UserNotAuthenticatedException expired) { lock(); throw new Locked(); }
+    catch (KeyPermanentlyInvalidatedException | PasswordVaultStore.KeyLost invalidated) { lock(); throw new KeyInvalidated(); }
+    catch (Exception failure) {
+      Throwable cause = failure.getCause();
+      if (cause instanceof UserNotAuthenticatedException) { lock(); throw new Locked(); }
+      if (cause instanceof KeyPermanentlyInvalidatedException) { lock(); throw new KeyInvalidated(); }
+      throw failure;
+    }
+  }
+
+  /**
+   * Native/agent IPC entry point for redacting known vault secrets without exposing raw secrets.
+   * When locked, not admitted, or unavailable, invalidates any cached trie and returns the input
+   * untouched with zero replacements.
+   */
+  public static KnownSecretRedactor.RedactionResult redactKnownSecrets(Context context, String text) {
+    String safe = text == null ? "" : text;
+    if (context == null || !admitted(context)) {
+      PasswordVaultAccess current = instance;
+      if (current != null) current.invalidateRedactor();
+      return new KnownSecretRedactor.RedactionResult(safe, 0);
+    }
+    try {
+      PasswordVaultAccess access = get(context);
+      if (!access.unlocked()) {
+        access.invalidateRedactor();
+        return new KnownSecretRedactor.RedactionResult(safe, 0);
+      }
+      return access.redactKnownSecrets(access.ticket(), safe);
+    } catch (Exception unavailable) {
+      PasswordVaultAccess current = instance;
+      if (current != null) current.invalidateRedactor();
+      return new KnownSecretRedactor.RedactionResult(safe, 0);
+    }
+  }
+
   /**
    * After the key is lost or invalidated the vault can never be read again. With a fresh unlock,
    * the user may delete it and start over; a readable vault is never deleted here.
    */
   public synchronized void resetUnrecoverable() throws Exception {
     if (!unlocked() || needsLegacyAuthorization()) throw new Locked();
-    store.resetUnrecoverable();
+    boolean resetAny = false;
+    if (store.unrecoverable()) { store.resetUnrecoverable(); resetAny = true; }
+    if (cardStore.unrecoverable()) { cardStore.resetUnrecoverable(); resetAny = true; }
+    if (!resetAny) throw new java.io.IOException("Saved passwords are not damaged");
+    invalidateRedactor();
     requests.clear();
   }
 
@@ -234,10 +349,13 @@ public final class PasswordVaultAccess {
     try {
       synchronized (this) {
         grant.lock();
+        invalidateRedactor();
         requests.clear();
         SecretSurfaces.retireClipboard();
         store.destroy();
+        cardStore.destroy();
         if (legacyStore != null) legacyStore.destroy();
+        if (legacyCardStore != null) legacyCardStore.destroy();
       }
     } finally { closeSurfaces(); }
   }
