@@ -23,7 +23,7 @@ export interface CompactedText {
 }
 
 export function estimateWorkflowTokens(chars: number): number {
-  return chars <= 0 ? 0 : Math.ceil(chars / 3.5)
+  return !Number.isFinite(chars) || chars <= 0 ? 0 : Math.ceil(chars / 3.5)
 }
 
 export function estimateWorkflowCostMicros(tokens: number, tier: ModelTier): number {

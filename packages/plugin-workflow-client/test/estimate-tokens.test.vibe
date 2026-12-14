@@ -1,0 +1,11 @@
+// spec/workflow/budget.md, "Story: Bound workflow tokens, model calls and cost across multi-step runs"
+import { assert, it } from "@effect/vitest"
+import { estimateWorkflowTokens } from "../src/contract/optimization.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(estimateWorkflowTokens(Number.NaN), 0)
+    assert.strictEqual(estimateWorkflowTokens(Number.POSITIVE_INFINITY), 0)
+    assert.strictEqual(estimateWorkflowTokens(7), 2)
+  })
+})
