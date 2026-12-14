@@ -358,11 +358,12 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
         assert.strictEqual(badRes.status, 403)
       })
   }))
-  it.effect('does not record a send-only Gmail grant as GmailWrite, which also gates draft creation (spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes")', () => effect {
+  it.effect('records a send-only Gmail grant as GmailSend only, while compose/modify also record GmailWrite for draft creation (spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes")', () => effect {
       try Effect.try(() => {
-        assert.deepStrictEqual(parseGoogleScopes("https://www.googleapis.com/auth/gmail.send"), [])
-        assert.deepStrictEqual(parseGoogleScopes("https://www.googleapis.com/auth/gmail.compose"), ["GmailWrite"])
-        assert.deepStrictEqual(parseGoogleScopes("https://www.googleapis.com/auth/gmail.modify"), ["GmailRead", "GmailWrite"])
+        assert.deepStrictEqual(parseGoogleScopes("https://www.googleapis.com/auth/gmail.send"), ["GmailSend"])
+        assert.deepStrictEqual(parseGoogleScopes("https://www.googleapis.com/auth/gmail.compose"), ["GmailSend", "GmailWrite"])
+        assert.deepStrictEqual(parseGoogleScopes("https://www.googleapis.com/auth/gmail.modify"), ["GmailRead", "GmailSend", "GmailWrite"])
+        assert.deepStrictEqual(parseGoogleScopes("https://mail.google.com/"), ["GmailRead", "GmailSend", "GmailWrite"])
       })
   }))
 })

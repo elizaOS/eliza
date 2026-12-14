@@ -9,7 +9,7 @@
 The shell keeps OAuth tokens and refresh state with the account credential store. It parses the callback, verifies that it corresponds to the pending account flow and records the scope actually returned by Google. Managed Gmail and Calendar products continue to use their existing account and policy owners.
 
 ```quint
-type GoogleScope = GmailRead | GmailWrite | CalendarRead | CalendarWrite | DriveRead | DriveWrite | MeetRead | ContactsRead
+type GoogleScope = GmailRead | GmailSend | GmailWrite | CalendarRead | CalendarWrite | DriveRead | DriveWrite | MeetRead | ContactsRead
 type WorkspaceAccount = { accountOwner: str, accountId: str, credentialEpoch: int, scopes: Set[GoogleScope], connected: bool }
 type WorkspaceRequest = { callerId: str, requestedAccount: str, seenEpoch: int, permissions: Set[GoogleScope] }
 pure def workspaceAllowed(account: WorkspaceAccount, request: WorkspaceRequest): bool =
@@ -133,7 +133,7 @@ pure val eval_witness_sometimesWorkspaceRevoked = (
 pure val ownerIdValues = Set("", "owner", "other")
 pure val accountIdValues = Set("", "work", "personal")
 pure val stateTokenValues = Set("", "state-1", "state-2")
-pure val grantedScopesValues = Set(Set(), Set(GmailRead), Set(GmailRead, GmailWrite, CalendarRead, CalendarWrite, DriveRead, DriveWrite, MeetRead, ContactsRead))
+pure val grantedScopesValues = Set(Set(), Set(GmailRead), Set(GmailRead, GmailSend, GmailWrite, CalendarRead, CalendarWrite, DriveRead, DriveWrite, MeetRead, ContactsRead))
 pure val expiresAtValues = Set(0, 100, 200)
 pure val nextExpiresAtValues = Set(50, 100, 200, 300)
 ```
