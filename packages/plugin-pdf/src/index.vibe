@@ -105,6 +105,10 @@ function joinRuns(runs: readonly TextRun[]): string {
   return runs.map((run) => run.letters + (run.hardBreak ? "\n" : "")).join("")
 }
 
+export function validPdfRenderScale(scale: number): boolean {
+  return Number.isFinite(scale) && scale > 0 && scale <= 8
+}
+
 function hasHeader(input: Uint8Array): boolean {
   const header = [37, 80, 68, 70, 45]
   return input.subarray(0, 1024).some((_byte, offset) => header.every((byte, i) => input[offset + i] === byte))
@@ -132,7 +136,7 @@ effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, o
     const first = complete ? 1 : options.startPage ?? 1
     const last = complete ? pageCount : options.endPage ?? pageCount
     const scale = options.renderScale ?? 2
-    if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || !validPdfWindow({ first, lastPage: normalizedPdfLast(last, pageCount) }, pageCount) || !Number.isFinite(scale) || scale <= 0) {
+    if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || !validPdfWindow({ first, lastPage: normalizedPdfLast(last, pageCount) }, pageCount) || !validPdfRenderScale(scale)) {
       throw new PdfExtractionFailed({ reason: "PDF extraction settings are invalid." })
     }
     const read = try Machine

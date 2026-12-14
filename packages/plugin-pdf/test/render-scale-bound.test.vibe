@@ -1,0 +1,13 @@
+// spec/pdf/index.md, "Story: Extract a complete document while my request is active"
+import { assert, it } from "@effect/vitest"
+import { validPdfRenderScale } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.isTrue(validPdfRenderScale(2))
+    assert.isTrue(validPdfRenderScale(8))
+    assert.isFalse(validPdfRenderScale(1000))
+    assert.isFalse(validPdfRenderScale(0))
+    assert.isFalse(validPdfRenderScale(Number.NaN))
+  })
+})
