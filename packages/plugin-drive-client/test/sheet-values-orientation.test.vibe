@@ -1,0 +1,13 @@
+// spec/drive/sheets.md, "Sheet values are read in the orientation they were stored"
+import { assert, it } from "@effect/vitest"
+import { formatSheetValuesAsText } from "../src/drive/workspace.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const text = formatSheetValuesAsText({
+      range: "A1:B2", majorDimension: "COLUMNS",
+      values: [["a", "b"], ["c\td", "e\nf"]],
+    })
+    assert.strictEqual(text, "Range: A1:B2\na\tc d\nb\te f")
+  })
+})
