@@ -109,7 +109,15 @@ export interface FailureLike {
   failureProvenance?: ActionFailureProvenance
 }
 
-function getFailureSignature(failure: FailureLike): string | null {
+function serializedFailureError(error: unknown): string {
+  try {
+    return JSON.stringify(error) ?? "failed"
+  } catch {
+    return String(error)
+  }
+}
+
+export function getFailureSignature(failure: FailureLike): string | null {
   if (failure.success !== false && failure.error == null) {
     return null
   }
@@ -121,7 +129,7 @@ function getFailureSignature(failure: FailureLike): string | null {
     ? failure.error
     : failure.error == null
     ? "failed"
-    : JSON.stringify(failure.error)
+    : serializedFailureError(failure.error)
   const normalizedError = toWellFormedUnicode(
     rawError.trim().replace(/\s+/g, " "),
   )

@@ -1,0 +1,21 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { getFailureSignature } from "../src/runtime/limits.vibe"
+
+it("a repeated failure whose error object points back at itself still counts (spec/core/execution.md, 'Story: Settle an action before publishing its callback')", () => {
+    const circular: Record<string, unknown> = { code: "boom" }
+    circular.self = circular
+    assert.strictEqual(
+        getFailureSignature({ toolName: "search", success: false, error: circular }),
+        "search:[object Object]",
+    )
+    assert.strictEqual(
+        getFailureSignature({ toolName: "search", success: false, error: 10n }),
+        "search:10",
+    )
+    assert.strictEqual(
+        getFailureSignature({ toolName: "search", success: false, error: new Error("timed out") }),
+        "search:timed out",
+    )
+    assert.strictEqual(getFailureSignature({ toolName: "search", success: true }), null)
+})
