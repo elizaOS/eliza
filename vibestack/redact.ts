@@ -457,7 +457,7 @@ function redactHeadersObject(
       } else if (entry !== null && typeof entry === "object") {
         out[rawKey] = redactValueInner(entry, seen, rawKey, rawKey);
       } else {
-        out[rawKey] = entry;
+        out[rawKey] = entry === null || entry === undefined ? entry : REDACTED;
       }
     } else if (isUrlHeaderName(lower)) {
       if (typeof entry === "string") {
@@ -516,7 +516,7 @@ function redactValueInner(
         } else if (entry !== null && typeof entry === "object") {
           out[key] = redactValueInner(entry, seen, secretKey, key);
         } else {
-          out[key] = entry;
+          out[key] = entry === null || entry === undefined ? entry : REDACTED;
         }
       } else {
         out[key] = redactValueInner(entry, seen, undefined, key);
@@ -610,7 +610,13 @@ function scanHeaderValue(headerName: string, headerVal: unknown, childPath: stri
     }
     return;
   }
-  if (typeof headerVal !== "string" || isRedactedToken(headerVal)) return;
+  if (typeof headerVal !== "string") {
+    if (headerVal !== null && headerVal !== undefined && isSecretHeaderName(headerName)) {
+      out.push({ path: childPath, reason: `unredacted-secret-header:${headerName}` });
+    }
+    return;
+  }
+  if (isRedactedToken(headerVal)) return;
   if (isSecretHeaderName(headerName)) {
     out.push({ path: childPath, reason: `unredacted-secret-header:${headerName}` });
     return;
@@ -658,7 +664,12 @@ function scanSecretsInner(
     }
     return;
   }
-  if (value === null || typeof value !== "object") return;
+  if (value === null || typeof value !== "object") {
+    if (value !== null && value !== undefined && inheritedSecretKey !== undefined) {
+      out.push({ path: currentPath, reason: `unredacted-secret-field:${inheritedSecretKey}` });
+    }
+    return;
+  }
   if (seen.has(value)) return;
   seen.add(value);
   try {
