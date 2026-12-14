@@ -15,6 +15,9 @@ import {
   driveRecentContextProvider,
   driveShareAction,
   runApprovedDriveAction,
+  agentDriveClient,
+  observeDriveGrants,
+  runReviewedDriveRead,
   wrapUntrustedDriveData,
 } from "../src/index.vibe"
 
@@ -521,4 +524,34 @@ it.effect(`Drive withholds results crossing a relink and binds the broker reques
   const query = new URL(call?.path ?? "/", "https://cloud.local").searchParams
   assert.equal(query.get("expectedAccountId"), "owner-subject")
   assert.equal(query.get("expectedLinkedAt"), "2026-12-10T12:00:00.000Z")
+})
+
+it.effect(`Host-reviewed reads preserve the first link through dispatch and refuse a replacement before reading files (${story.policy})`, effect () => {
+  const server = createFakeDriveServer()
+  const runtime = try createDriveRuntime("bound-reader", new FakeCloudLinkService(server.handler, true))
+  const message = ownerMessage("bound-reader")
+  const observed = try observeDriveGrants(agentDriveClient(runtime)!)
+  const grant = observed.grants[0]!
+  const read = (turn: Memory, accountId = grant.connectionId) => driveReadAction.handler(runtime, turn, {} as State, {
+    parameters: { action: "list_files", limit: 5, accountId },
+  })
+  const seen: Memory[] = []
+  const original = try promise(() => runReviewedDriveRead(grant, message, turn => {
+    seen.push(turn)
+    return read(turn)
+  }))
+  assert.isTrue(original.success)
+  const fileCalls = () => server.state.calls.filter((one) => one.path.includes("/drive/files?")).length
+  assert.equal(fileCalls(), 1)
+  const reuse = try promise(() => read(seen[0]!))
+  assert.equal(reuse.data?.refusal, "grant-revoked")
+  const other = try promise(() => runReviewedDriveRead(grant, message, turn => read(turn, "other")))
+  assert.equal(other.data?.refusal, "grant-revoked")
+  server.state.accounts = [{ ...server.state.accounts[0]!, linkedAt: "2026-12-10T12:00:00.001Z" }]
+  const stale = try promise(() => runReviewedDriveRead(grant, message, read))
+  assert.equal(stale.data?.refusal, "grant-revoked")
+  assert.equal(fileCalls(), 1)
+  const fresh = try promise(() => read(message))
+  assert.isTrue(fresh.success)
+  assert.equal(fileCalls(), 2)
 })

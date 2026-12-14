@@ -119,6 +119,7 @@ export effect function withVerifiedDriveGrant<A>(
     ? grants.find(grant => sameDriveLink(requestedAccount, grant))
     : matchDriveAccount(grants, requestedAccount)
   if (target === undefined) {
+    if (typeof requestedAccount === "object") return { kind: "refused", reason: "grant-revoked" }
     return { kind: "refused", reason: "account-not-found", accounts: grants.map((g) => g.label).filter((l) => l !== "") }
   }
   if (requireWrite && !driveAccountIsWritable(target)) {

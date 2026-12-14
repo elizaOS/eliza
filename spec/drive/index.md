@@ -166,8 +166,12 @@ after the owner confirms, passes it to `runApprovedDriveAction` once. A copied
 card, message metadata and model arguments cannot grant approval. The action
 rechecks the runtime, owner, room, exact Google link, full decoded input
 and current sharing target before acting. Each request names the reviewed
-connection, Google subject and link time. The agent checks that link before
-disclosing results, including recent files and storage usage. An incomplete
+connection, Google subject and link time. A read dispatched by the host for
+a reviewed account must use that link on its first lookup. A missing or
+different link, a different requested account or reuse of a completed
+dispatch cannot fall back to an ordinary account lookup. Ordinary chat
+reads still select a connected account by name or ID. The agent checks
+the link again before disclosing results, including recent files and storage usage. An incomplete
 link or a relink cannot carry over a review, even for the same subject. A different account, revision, payload,
 recipient or decision requires fresh review. High-risk approval cards name
 the exact file, verified target recipient or public badge and applicable role.
