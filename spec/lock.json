@@ -25519,6 +25519,16 @@
         "915604eb153c",
         "c1878a3a5419"
       ],
+      "Story: Install a verified update once / An owner's withdrawal ends with the source build kept once the engine's reset returns": [
+        "6fa77b82cea2",
+        "7530b59c1b04",
+        "ce5de3b25a5e"
+      ],
+      "Story: Install a verified update once / A held restart is requested once the phone, the engine and the offer or a finish decision allow it again and again": [
+        "2be84407ffc6",
+        "02420f217c2a",
+        "ce5de3b25a5e"
+      ],
       "Story: Install a verified update once / After a restart the journal follows the booted build, and an unknown outcome is never replayed": [
         "475801489287",
         "62528eaccc5e",
