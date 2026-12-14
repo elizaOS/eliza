@@ -4,7 +4,7 @@ import { extractBotCommands } from "../src/account/rich-content.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    const commands = extractBotCommands([{ commands: [{ command: "my cmd", description: "a" }, { command: "/ok_cmd", description: "b" }, { command: "bad-cmd!", description: "c" }] }] as never)
+    const commands = extractBotCommands([{ commands: [{ command: "my cmd", description: "a" }, { command: "/ok_cmd", description: "b" }, { command: "bad-cmd!", description: "c" }, { command: "OK_CMD", description: "d" }] }] as never)
     assert.deepEqual(commands.map((entry) => entry.command), ["ok_cmd"])
   })
 })
