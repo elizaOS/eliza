@@ -1,0 +1,15 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { judgeRedactedTranscriptOrThrow } from "../src/audio-redaction-verify.vibe"
+
+it("a sentinel apart from the PII is required (spec/core/protocols.md)", () => {
+  const ok = judgeRedactedTranscriptOrThrow("verifier", "the meeting moved", {
+    piiTexts: ["Ada Lovelace"],
+    sentinelTexts: ["the meeting"],
+  })
+  assert.isTrue(ok.ok)
+  assert.throws(() => judgeRedactedTranscriptOrThrow("verifier", "Ada Lovelace spoke", {
+    piiTexts: ["Ada Lovelace"],
+    sentinelTexts: ["Ada Lovelace spoke"],
+  }))
+})

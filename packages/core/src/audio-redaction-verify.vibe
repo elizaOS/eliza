@@ -184,4 +184,18 @@ effect function assertVerifyExpectation(
       { code: "AUDIO_REDACTION_VERIFY_EXPECTATION_INVALID" },
     )
   }
+  const pii = expectation.piiTexts.map((text) => normalizeSpokenText(text))
+  const sentinels = expectation.sentinelTexts.map((text) => normalizeSpokenText(text))
+  if (
+    new Set(pii).size !== pii.length
+    || new Set(sentinels).size !== sentinels.length
+    || sentinels.some((sentinel) => pii.some(
+      (text) => sentinel.includes(text) || text.includes(sentinel),
+    ))
+  ) {
+    throw new ElizaError(
+      "audio redaction verification requires sentinel texts apart from the PII texts",
+      { code: "AUDIO_REDACTION_VERIFY_EXPECTATION_INVALID" },
+    )
+  }
 }
