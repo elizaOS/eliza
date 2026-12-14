@@ -48,6 +48,7 @@ interface TitledRow {
 
 const TAB_ID = /^[A-Za-z0-9_-]{1,80}$/
 const CONTROLS = /[^\x20-\x7e\x80-\uffff]/g
+const UNPAIRED_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g
 const nativeTabMembership = Schema.decodeUnknownOption(Schema.Struct({
   members: Schema.mutable(Schema.Array(Schema.Int)), chosen: Schema.Int, issued: Schema.Int,
 }))
@@ -68,7 +69,7 @@ function list(value: unknown): readonly unknown[] {
 }
 
 function savedTitle(value: unknown): string {
-  return text(value).replace(CONTROLS, " ").slice(0, DEFAULT_BROWSING_LIMITS.title).trim()
+  return text(value).replace(CONTROLS, " ").slice(0, DEFAULT_BROWSING_LIMITS.title).replace(UNPAIRED_SURROGATE, " ").trim()
 }
 
 function titledRow(id: string, url: string, title: unknown, privateTab: boolean): TitledRow {
