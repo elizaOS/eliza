@@ -1,0 +1,11 @@
+// spec/calendar/residentStore.md, "Story: Keep the calendar events I saved before this version"
+import { assert, it } from "@effect/vitest"
+import { replayedWriteId } from "../src/plugin/providers.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(replayedWriteId({}, "constructor"), undefined)
+    assert.strictEqual(replayedWriteId({}, "toString"), undefined)
+    assert.strictEqual(replayedWriteId({ constructor: "r1.0" }, "constructor"), "r1.0")
+  })
+})

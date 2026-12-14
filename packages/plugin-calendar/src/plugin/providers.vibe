@@ -33,6 +33,10 @@ export interface CalendarProviderPort {
   respond?(account: CalendarAccount, source: CalendarSourceKey, eventId: string, scope: CalendarAnswerScope, response: CalendarInvitationResponse, expectedVersion: string, idempotencyKey: string, notifyAttendees: boolean): CalendarEvent!WriteFailure
 }
 
+export function replayedWriteId(replays: Readonly<Record<string, string>>, idempotencyKey: string): string | undefined {
+  return Object.hasOwn(replays, idempotencyKey) ? replays[idempotencyKey] : undefined
+}
+
 export function eventVersion(event: CalendarEvent): string {
   return typeof event.metadata.etag === "string" && event.metadata.etag !== "" ? event.metadata.etag : event.updatedAt
 }
@@ -192,7 +196,7 @@ export effect function residentCalendar(): CalendarProviderPort!!KeyValueStore.K
     return try serialize(effect {
       if (!isResident(account, source)) throw refused("CALENDAR_SOURCE_NOT_RESIDENT", "That calendar is not this account's resident calendar.")
       const document = try mapError(load(account), () => new CalendarWriteNotAccepted({ failure: { code: "CALENDAR_STORE_UNREADABLE", message: "The resident calendar could not be read.", retryable: true } }))
-      const replayed = document.replays[idempotencyKey]
+      const replayed = replayedWriteId(document.replays, idempotencyKey)
       if (replayed !== undefined) return { document, id: replayed }
       const at = new Date(try Clock.currentTimeMillis).toISOString()
       const revision = document.revision + 1
