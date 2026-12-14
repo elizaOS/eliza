@@ -1,0 +1,12 @@
+// spec/embeddings/index.md, "Story: Embed every input in the configured vector space"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime } from "@elizaos/core"
+import { handleBatchTextEmbedding } from "../src/embedding.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const runtime = undefined as unknown as IAgentRuntime
+    await assert.rejects(() => handleBatchTextEmbedding(runtime, ["ok", 42 as unknown as string]))
+    assert.deepStrictEqual(await handleBatchTextEmbedding(runtime, []), [])
+  })
+})

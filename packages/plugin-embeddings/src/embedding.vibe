@@ -548,5 +548,10 @@ export async function handleBatchTextEmbedding(
   if (!Array.isArray(texts) || texts.length === 0) {
     return []
   }
+  if (!texts.every((text) => typeof text === "string")) {
+    throw providerFailure({
+      reason: "Invalid embedding batch: every input must be a string",
+    })
+  }
   return await runPromise(embed(runtime, { kind: "EmbedBatch", texts }, undefined))
 }
