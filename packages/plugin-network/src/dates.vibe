@@ -18,6 +18,7 @@ export function isoEpochDay(value: string | undefined): number {
   if (value === undefined || value === "") return absentDay
   const match = /^(\d{4}-\d{2}-\d{2})(?:T.*)?$/u.exec(value)
   if (match === null || typeof parseIsoInstant(`${match[1]}T00:00:00Z`) !== "object") return -2
+  if (value.length > 10 && !Number.isFinite(Date.parse(value))) return -2
   const parsed = Date.parse(`${match[1]}T00:00:00Z`)
   return Number.isFinite(parsed) ? Math.floor(parsed / dayMs) : -2
 }

@@ -5,5 +5,7 @@ import { isoEpochDay } from "../src/dates.vibe"
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(isoEpochDay("2026-01-02T00:30:00+14:00"), isoEpochDay("2026-01-02"))
+    assert.strictEqual(isoEpochDay("2026-01-02Tgarbage"), -2)
+    assert.strictEqual(isoEpochDay("2026-01-02T25:99:99Z"), -2)
   })
 })
