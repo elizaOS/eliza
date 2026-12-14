@@ -1,0 +1,14 @@
+// spec/assistant/scheduledDossiers.md, "Story: Prepare my day once, after I am up"; spec/assistant/scheduledDossiers.md, "A change of the dossier's control starts a new generation and drops any admission"; spec/assistant/scheduledDossiers.md, "Only the owner's own foreground or unlock activity is admitted, once per owner day"; spec/assistant/scheduledDossiers.md, "A move of the owner's clock renumbers the stored times onto the new clock"; spec/assistant/scheduledDossiers.md, "The dossier fires automatically only on the day of a current admission, and consumes it"
+import { assert, it } from "@effect/vitest"
+import { dossierPresentText } from "../src/dossier.vibe"
+
+it("blank-rendering dossier presentation text reads as unset", () => {
+  assert.strictEqual(dossierPresentText("\u200b"), undefined)
+  assert.strictEqual(dossierPresentText("\u0301"), undefined)
+  assert.strictEqual(dossierPresentText("\uFFFF"), undefined)
+  assert.strictEqual(dossierPresentText("\uD800"), undefined)
+  assert.strictEqual(dossierPresentText("\uE000"), undefined)
+  assert.strictEqual(dossierPresentText("\u0378"), undefined)
+  assert.strictEqual(dossierPresentText(" \u200bYour day\uFFFC "), "Your day")
+  assert.strictEqual(dossierPresentText("e\u0301"), "e\u0301")
+})
