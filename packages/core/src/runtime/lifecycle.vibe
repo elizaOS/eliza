@@ -304,6 +304,7 @@ type StopTurn =
   | { readonly kind: "stopped" }
   | { readonly kind: "lead"; readonly attempt: Deferred.Deferred<void, LifecycleFailure>; readonly firstRequest: boolean }
 
+// spec/core/runtimeShutdown.md, "Story: Join one active shutdown attempt"
 effect function claimStop(fast: boolean): StopTurn!!Lifecycle {
   const { cells } = try Lifecycle
   return try SynchronizedRef.modifyEffect(cells, effect (current: LifecycleCells): readonly [StopTurn, LifecycleCells]!!Lifecycle => {
@@ -338,6 +339,7 @@ effect function prepareServicesForStop(): void!!RuntimeKernel {
 effect function drainRooms(fast: boolean): void!(ElizaError | Foreign)!RuntimeKernel {
   const { runtime } = try Host
   const queue = runtime.roomHandlerQueue
+  // spec/core/runtimeShutdown.md, "Story: Establish strict quiescence after bounded shutdown"
   const roomDrain = foreign(() => queue.quiesceAll())
   if (!fast || queue.pendingTotal() === 0) {
     try roomDrain

@@ -9,7 +9,7 @@ import type { Input } from "./action.ts";
 import type { Memory } from "./cache.ts";
 import type { Model } from "./gen.ts";
 import type { Param, Transition } from "./gen/classify.ts";
-import { emitDafnyModule, escapeDafny } from "./gen/dafny.ts";
+import { emitDafnyBundle, emitDafnyModule, escapeDafny } from "./gen/dafny.ts";
 import type { Json } from "./gen/types.ts";
 import { isStd, modules, readSpecs } from "./parse.ts";
 import { LIB_FILE, prove, type Unit } from "./prove.ts";
@@ -66,20 +66,34 @@ function loadSpecSource(specRef: string, cwd: string): { text: string; dir?: str
   throw new Error(`spec not found: ${specRef}`);
 }
 
-export function copyLocalImports(specText: string, srcDir: string | undefined, destSpecDir: string, seen = new Set<string>()): void {
+export function copyLocalImports(
+  specText: string,
+  srcDir: string | undefined,
+  destFileDir: string,
+  seen = new Set<string>(),
+  specRootBound = destFileDir,
+): void {
   if (!srcDir) return;
+  const resolvedBound = path.resolve(specRootBound);
   for (const m of specText.matchAll(/\bimport\s+[\w.*]+(?:\s+as\s+\w+)?\s+from\s+"([^"]+)"/g)) {
     const target = m[1];
     if (isStd(target) || target.startsWith("std/")) continue;
-    const rel = target.endsWith(".md") ? target : `${target}.md`;
-    const from = path.resolve(srcDir, rel);
-    if (!fs.existsSync(from) || seen.has(from)) continue;
+    const candidates = target.endsWith(".md") ? [target] : [`${target}.md`, `${target}/index.md`];
+    const matchedRel = candidates.find((rel) => {
+      const candidate = path.resolve(srcDir, rel);
+      return fs.existsSync(candidate) && fs.statSync(candidate).isFile();
+    });
+    if (!matchedRel) continue;
+    const from = path.resolve(srcDir, matchedRel);
+    if (seen.has(from)) continue;
+    const dest = path.resolve(destFileDir, matchedRel);
+    const relFromBound = path.relative(resolvedBound, dest);
+    if (relFromBound.startsWith("..") || path.isAbsolute(relFromBound)) continue;
     seen.add(from);
-    const dest = path.resolve(destSpecDir, rel);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     const importedText = fs.readFileSync(from, "utf8");
     if (!fs.existsSync(dest)) fs.writeFileSync(dest, importedText);
-    copyLocalImports(importedText, path.dirname(from), destSpecDir, seen);
+    copyLocalImports(importedText, path.dirname(from), path.dirname(dest), seen, resolvedBound);
   }
 }
 
@@ -117,6 +131,7 @@ function buildEquiv(
   tA0: Json,
   modelB: Model,
   tB0: Json,
+  depth = 0,
 ): string {
   const andOp = lang === "quint" ? " and " : " && ";
   const orOp = lang === "quint" ? " or " : " || ";
@@ -136,24 +151,70 @@ function buildEquiv(
     if ((eA.kind === eB.kind && ["int", "bool", "str"].includes(eA.kind)) || sameExternalType(modelA, tA.elem, modelB, tB.elem)) {
       return `(${aExpr} == ${bExpr})`;
     }
+    const idx = `_i${depth}`;
+    const elemEq = buildEquiv(lang, `${aExpr}[${idx}]`, `${bExpr}[${idx}]`, modelA, tA.elem, modelB, tB.elem, depth + 1);
+    if (lang === "quint") {
+      return `(${aExpr}.length() == ${bExpr}.length() and (0).to(${aExpr}.length()).forall(${idx} => ${elemEq}))`;
+    }
+    return `(|${aExpr}| == |${bExpr}| && (forall ${idx} :: 0 <= ${idx} < |${aExpr}| ==> ${elemEq}))`;
   }
   if (tA.kind === "fun" && tB.kind === "fun") {
     const kA = resA(tA.arg);
     const kB = resB(tB.arg);
     const vA = resA(tA.res);
     const vB = resB(tB.res);
-    if (kA.kind === kB.kind && vA.kind === vB.kind && ["int", "bool", "str"].includes(kA.kind) && ["int", "bool", "str"].includes(vA.kind)) {
-      return `(${aExpr} == ${bExpr})`;
+    if (kA.kind === kB.kind && ["int", "bool", "str"].includes(kA.kind)) {
+      if ((vA.kind === vB.kind && ["int", "bool", "str"].includes(vA.kind)) || sameExternalType(modelA, tA.res, modelB, tB.res)) {
+        return `(${aExpr} == ${bExpr})`;
+      }
+      const keyVar = `_k${depth}`;
+      if (lang === "quint") {
+        const valEq = buildEquiv(lang, `${aExpr}.get(${keyVar})`, `${bExpr}.get(${keyVar})`, modelA, tA.res, modelB, tB.res, depth + 1);
+        return `(${aExpr}.keys() == ${bExpr}.keys() and ${aExpr}.keys().forall(${keyVar} => ${valEq}))`;
+      }
+      const valEq = buildEquiv(lang, `${aExpr}[${keyVar}]`, `${bExpr}[${keyVar}]`, modelA, tA.res, modelB, tB.res, depth + 1);
+      return `(${aExpr}.Keys == ${bExpr}.Keys && (forall ${keyVar} :: ${keyVar} in ${aExpr} ==> ${valEq}))`;
     }
   }
-  if (tA.kind === "sum" && tB.kind === "sum" && !taggedA(tA) && !taggedB(tB)) {
-    const vA = fieldsA(tA).map((f) => f.fieldName as string);
-    const vB = new Set(fieldsB(tB).map((f) => f.fieldName as string));
-    if (vA.length === vB.size && vA.every((v) => vB.has(v))) {
-      if (lang === "quint") {
-        return `(${vA.map((v) => `(${aExpr} == V1::${v} and ${bExpr} == V2::${v})`).join(orOp)})`;
+  if (tA.kind === "sum" && tB.kind === "sum") {
+    const fA = fieldsA(tA);
+    const fBMap = new Map(fieldsB(tB).map((f) => [f.fieldName as string, f.fieldType]));
+    if (fA.length === fBMap.size && fA.every((f) => fBMap.has(f.fieldName))) {
+      if (!taggedA(tA) && !taggedB(tB)) {
+        const vA = fA.map((f) => f.fieldName as string);
+        if (lang === "quint") {
+          return `(${vA.map((v) => `(${aExpr} == V1::${v} and ${bExpr} == V2::${v})`).join(orOp)})`;
+        }
+        return `(${vA.map((v) => `(${aExpr}.${escapeDafny(v)}? && ${bExpr}.${escapeDafny(v)}?)`).join(orOp)})`;
       }
-      return `(${vA.map((v) => `(${aExpr}.${escapeDafny(v)}? && ${bExpr}.${escapeDafny(v)}?)`).join(orOp)})`;
+      if (lang === "quint") {
+        const arms = fA.map((f) => {
+          const v = f.fieldName as string;
+          const pA = resA(f.fieldType);
+          const pB = resB(fBMap.get(v)!);
+          const isUnitA = pA.kind === "tup" && (!pA.fields?.fields?.length);
+          const isUnitB = pB.kind === "tup" && (!pB.fields?.fields?.length);
+          if (isUnitA && isUnitB) return `| V1::${v} => match ${bExpr} { | V2::${v} => true | _ => false }`;
+          const va = `_a${depth}`;
+          const vb = `_b${depth}`;
+          const bodyEq = buildEquiv(lang, va, vb, modelA, f.fieldType, modelB, fBMap.get(v)!, depth + 1);
+          return `| V1::${v}(${va}) => match ${bExpr} { | V2::${v}(${vb}) => ${bodyEq} | _ => false }`;
+        });
+        return `(match ${aExpr} { ${arms.join(" ")} })`;
+      }
+      const arms = fA.map((f) => {
+        const v = escapeDafny(f.fieldName as string);
+        const pA = resA(f.fieldType);
+        const pB = resB(fBMap.get(f.fieldName)!);
+        const isUnitA = pA.kind === "tup" && (!pA.fields?.fields?.length);
+        const isUnitB = pB.kind === "tup" && (!pB.fields?.fields?.length);
+        if (isUnitA && isUnitB) return `(${aExpr}.${v}? && ${bExpr}.${v}?)`;
+        const va = `_a${depth}`;
+        const vb = `_b${depth}`;
+        const bodyEq = buildEquiv(lang, va, vb, modelA, f.fieldType, modelB, fBMap.get(f.fieldName)!, depth + 1);
+        return `(${aExpr}.${v}? && ${bExpr}.${v}? && (match ${aExpr} { case ${v}(${va}) => match ${bExpr} { case ${v}(${vb}) => ${bodyEq} case _ => false } case _ => false }))`;
+      });
+      return `(${arms.join(orOp)})`;
     }
   }
   if (tA.kind === "rec" && tB.kind === "rec") {
@@ -161,7 +222,7 @@ function buildEquiv(
     const fBMap = new Map(fieldsB(tB).map((f) => [f.fieldName as string, f.fieldType]));
     if (fA.length === fBMap.size && fA.every((f) => fBMap.has(f.fieldName))) {
       const fld = (n: string) => (lang === "dafny" ? escapeDafny(n) : n);
-      const parts = fA.map((f) => buildEquiv(lang, `${aExpr}.${fld(f.fieldName)}`, `${bExpr}.${fld(f.fieldName)}`, modelA, f.fieldType, modelB, fBMap.get(f.fieldName)!));
+      const parts = fA.map((f) => buildEquiv(lang, `${aExpr}.${fld(f.fieldName)}`, `${bExpr}.${fld(f.fieldName)}`, modelA, f.fieldType, modelB, fBMap.get(f.fieldName)!, depth + 1));
       return parts.length === 1 ? parts[0] : `(${parts.join(andOp)})`;
     }
   }
@@ -283,7 +344,7 @@ function buildProductDafny(
   modelB: Model,
   paired: { a: Transition; b: Transition }[],
   customDafnyEquiv?: string,
-): string {
+): { dfy: string; prelude: Set<string> } {
   const seenDeps = new Set<string>();
   const sharedDeps: Model[] = [];
   const collectDeps = (m: Model) => {
@@ -297,6 +358,10 @@ function buildProductDafny(
   };
   collectDeps(modelA);
   collectDeps(modelB);
+
+  const prelude = new Set<string>();
+  for (const h of emitDafnyBundle(sharedDeps, modelA).prelude) prelude.add(h);
+  for (const h of emitDafnyBundle(sharedDeps, modelB).prelude) prelude.add(h);
 
   const chunks: string[] = [
     ...sharedDeps.map((d) => emitDafnyModule(d.ir, { prefix: `${d.name}_`, includeObligations: false })),
@@ -326,6 +391,7 @@ function buildProductDafny(
     const guardPremise = a.guard || b.guard ? ` ==> (${g1} || ${g2})` : "";
     lemmas.push([
       `lemma compare_${escapeDafny(a.name)}_ensures(${paramDecls.join(", ")})`,
+      `  requires v1_inv(v1) && v2_inv(v2)`,
       `  ensures (compare_equivState(v1, v2) ==> (${g1} == ${g2}))`,
       `  ensures (compare_equivState(v1, v2)${guardPremise} ==> (compare_equivState(${next1}, ${next2}) && ${outEq}))`,
       `{`,
@@ -333,7 +399,7 @@ function buildProductDafny(
     ].join("\n"));
   }
 
-  return `${chunks.join("\n\n")}\n\n${lemmas.join("\n\n")}\n`;
+  return { dfy: `${chunks.join("\n\n")}\n\n${lemmas.join("\n\n")}\n`, prelude };
 }
 
 function resolveEquivPredicate(equiv: string | undefined, cwd: string): string | undefined {
@@ -417,13 +483,13 @@ export async function compareSpecs(specAPath: string, specBPath: string, opts: C
 
     let proof: CompareResult["proof"];
     if (runProve) {
-      const dfy = buildProductDafny(models, modelA, modelB, paired, customDafnyEquiv);
+      const { dfy, prelude } = buildProductDafny(models, modelA, modelB, paired, customDafnyEquiv);
       const unit: Unit = {
         unit: "product.ts",
         backend: "direct-dafny",
         dfy,
         importedDfy: "",
-        prelude: new Set(),
+        prelude,
         text: "",
         meaning: dfy,
         src: false,
@@ -476,21 +542,33 @@ export async function runCompareCommand(args: string[], cwd = process.cwd()): Pr
   const noProve = args.includes("--no-prove");
   const noSim = args.includes("--no-sim");
   let equiv: string | undefined;
+  let dafnyEquiv: string | undefined;
+  let samples: number | undefined;
+  let steps: number | undefined;
   const positional: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === "--json" || arg === "--no-prove" || arg === "--no-sim") continue;
     if (arg === "--equiv" && i + 1 < args.length) { equiv = args[++i]; continue; }
     if (arg.startsWith("--equiv=")) { equiv = arg.slice("--equiv=".length); continue; }
+    if (arg === "--dafny-equiv" && i + 1 < args.length) { dafnyEquiv = args[++i]; continue; }
+    if (arg.startsWith("--dafny-equiv=")) { dafnyEquiv = arg.slice("--dafny-equiv=".length); continue; }
+    if (arg === "--samples" && i + 1 < args.length) { samples = Number(args[++i]); continue; }
+    if (arg.startsWith("--samples=")) { samples = Number(arg.slice("--samples=".length)); continue; }
+    if (arg === "--steps" && i + 1 < args.length) { steps = Number(args[++i]); continue; }
+    if (arg.startsWith("--steps=")) { steps = Number(arg.slice("--steps=".length)); continue; }
     if (arg.startsWith("-")) throw new Error(`unknown option for compare: ${arg}`);
     positional.push(arg);
   }
   if (positional.length !== 2) {
-    throw new Error("usage: vibestack compare <specA> <specB> [--equiv <expr|file>] [--no-sim] [--no-prove] [--json]");
+    throw new Error("usage: vibestack compare <specA> <specB> [--equiv <expr|file>] [--dafny-equiv <expr|file>] [--samples <n>] [--steps <n>] [--no-sim] [--no-prove] [--json]");
   }
   const res = await compareSpecs(positional[0], positional[1], {
     cwd,
     equiv,
+    dafnyEquiv,
+    samples,
+    steps,
     simulate: !noSim,
     prove: !noProve,
   });

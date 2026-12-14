@@ -74,6 +74,7 @@ function startFailure(failure: Foreign | ElizaError | ServiceStartAfterStop | Se
   return failure instanceof ServiceStartAfterStop || failure instanceof ServiceUnregisteredDuringStart ? new Error(failure.message) : thrownValue(failure)
 }
 
+// spec/core/eagerServices.md, "Story: Retry transient eager startup without restarting shutdown work"
 effect function startServiceEagerly(serviceType: ServiceTypeName, pluginName: string): void!!RuntimeKernel {
   const { runtime } = try Host
   for (let attempt = 0;; attempt += 1) {
@@ -101,6 +102,7 @@ effect function startServiceEagerly(serviceType: ServiceTypeName, pluginName: st
   }
 }
 
+// spec/core/serviceStopObservation.md, "Story: Continue best-effort shutdown with its failures retained"
 effect function recordStopFailure(serviceType: string, cause: unknown): void!!lifecycle.Lifecycle {
   try lifecycle.recordRetirementFailure(`stop:${serviceType}`, cause, false)
 }
@@ -113,6 +115,7 @@ effect function stopServiceOperation(serviceType: string, service: Service): voi
   }
 }
 
+// spec/core/services.md, "Story: Stop a late or removed service once"
 effect function stopServiceInstance(
   serviceType: string,
   service: Service | null | undefined,
@@ -269,6 +272,7 @@ export effect function ensureServiceStarted(serviceType: ServiceTypeName | strin
     return first
   }
 
+  // spec/core/serviceAcquisitionResult.md, "Story: Explain a service acquisition failure with every original cause"
   const cause = new AggregateError(
     settled.flatMap((settledStart) => Result.isFailure(settledStart) ? [settledStart.failure.cause] : []),
     `All implementations of service ${serviceType} failed`,

@@ -1,15 +1,16 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
-import { detectOwnerLang, loadConfig, type TargetLang } from "./config.ts";
+import os from "node:os";
+import { detectOwnerLang, loadConfig, ownerConfigsFor, type TargetLang } from "./config.ts";
 import { executableDigest, InstallationChanged, isRestoredCiCache, lasting } from "./installed.ts";
 import { exec, findDafny, formatStamp, NEEDS_DAFNY, onPath, stamp } from "./run.ts";
 import { vibestackCommand } from "./skill-links.ts";
+import { PYTHON_BINS, RUST_BINS, rustSettingsFiles, targetEnvironment } from "./targets/stamps.ts";
 import type { TargetBackend, TargetFingerprint } from "./targets/types.ts";
 
 type Stamps = Iterable<readonly [string, string]>;
-export type ParsedStamp = readonly [file: string, empty: boolean, dev: bigint, ino: bigint, size: bigint, mtimeNs: bigint, ctimeNs: bigint];
+export type ParsedStamp = readonly [file: string, empty: boolean, dev: bigint, ino: bigint, size: bigint, mtimeNs: bigint, ctimeNs: bigint, ownerMode: bigint];
 export type GroupedStamps = [dir: string, entries: [name: string, stamp: string][]][];
 
 export function encodeStamps(entries: Stamps): GroupedStamps {
@@ -51,18 +52,18 @@ export function parseStamps(entries: Stamps): ParsedStamp[] {
   const out: ParsedStamp[] = [];
   for (const [file, expected] of entries) {
     if (!expected) {
-      out.push([file, true, 0n, 0n, 0n, 0n, 0n]);
+      out.push([file, true, 0n, 0n, 0n, 0n, 0n, 0n]);
       continue;
     }
     const parts = expected.split(":");
-    if (parts.length !== 5) {
-      out.push([file, false, -1n, -1n, -1n, -1n, -1n]);
+    if (parts.length !== 6) {
+      out.push([file, false, -1n, -1n, -1n, -1n, -1n, -1n]);
       continue;
     }
     try {
-      out.push([file, false, BigInt(parts[0]), BigInt(parts[1]), BigInt(parts[2]), BigInt(parts[3]), BigInt(parts[4])]);
+      out.push([file, false, BigInt(parts[0]), BigInt(parts[1]), BigInt(parts[2]), BigInt(parts[3]), BigInt(parts[4]), BigInt(parts[5])]);
     } catch {
-      out.push([file, false, -1n, -1n, -1n, -1n, -1n]);
+      out.push([file, false, -1n, -1n, -1n, -1n, -1n, -1n]);
     }
   }
   return out;
@@ -72,11 +73,11 @@ export function sameParsed(entries: readonly ParsedStamp[], follow: boolean): bo
   const statFn = follow ? fs.statSync : fs.lstatSync;
   const allowRestored = isRestoredCiCache();
   for (let i = 0; i < entries.length; i++) {
-    const [file, empty, dev, ino, size, mtimeNs, ctimeNs] = entries[i];
+    const [file, empty, dev, ino, size, mtimeNs, ctimeNs, ownerMode] = entries[i];
     let stat: fs.BigIntStats | undefined;
     try { stat = statFn(file, { bigint: true, throwIfNoEntry: false }); } catch { stat = undefined; }
     if (empty) { if (stat !== undefined) return false; }
-    else if (!stat) return false;
+    else if (!stat || (stat.mode & 0o700n) !== ownerMode) return false;
     else if (stat.dev === dev && stat.ino === ino) {
       if (stat.size !== size || stat.mtimeNs !== mtimeNs || stat.ctimeNs !== ctimeNs) return false;
     } else if (!allowRestored) {
@@ -130,8 +131,8 @@ export function packageVersion(dep: string): string {
 
 export function parsedFromStat(file: string, stat: fs.BigIntStats | undefined): ParsedStamp {
   return stat
-    ? [file, false, stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs]
-    : [file, true, 0n, 0n, 0n, 0n, 0n];
+    ? [file, false, stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs, stat.mode & 0o700n]
+    : [file, true, 0n, 0n, 0n, 0n, 0n, 0n];
 }
 
 function recordStat(file: string, follow: boolean, target: Map<string, ParsedStamp>): string {
@@ -194,9 +195,9 @@ function treeFiles(directory: string, layout?: Map<string, ParsedStamp>, layoutH
 
 function portableStampPart(raw: string): string {
   const parts = raw.split(":");
-  if (parts.length !== 5) return raw;
+  if (parts.length !== 6) return raw;
   try {
-    return `${parts[2]}:${BigInt(parts[3]) / 1_000_000_000n}`;
+    return `${parts[2]}:${BigInt(parts[3]) / 1_000_000_000n}:${parts[5]}`;
   } catch {
     return raw;
   }
@@ -453,13 +454,12 @@ export interface ToolchainFingerprintOptions {
   root?: string;
   /** Active target languages; defaults to inferred targets from `root`, or `["vibelang"]` when omitted. */
   targets?: readonly TargetLang[];
-  /** Optional override for resolving a TargetBackend (useful in tests). */
   resolveTarget?: (lang: TargetLang) => Promise<TargetBackend | undefined> | TargetBackend | undefined;
 }
 
 const TARGET_TOOL_BINS: Partial<Record<TargetLang, readonly string[]>> = {
-  rust: ["rustc", "cargo", "cargo-kani", "verus"],
-  python: ["python3", "python", "uv", "pyright", "ruff", "pytest", "semgrep"],
+  rust: RUST_BINS,
+  python: PYTHON_BINS,
   solidity: ["forge", "anvil", "halmos"],
   solana: ["rustc", "cargo", "cargo-build-sbf", "anchor", "cargo-kani"],
   swift: ["swift", "swiftc"],
@@ -473,94 +473,48 @@ const TARGET_EXTRA_MANIFESTS: Partial<Record<TargetLang, readonly string[]>> = {
   solana: ["rust-toolchain.toml", "codama.json"],
 };
 
-const TARGET_MODULES: Partial<Record<TargetLang, { file: string; exportName: string }>> = {
-  rust: { file: "rust", exportName: "rustTarget" },
-  python: { file: "python", exportName: "pythonTarget" },
-  solidity: { file: "solidity", exportName: "solidityTarget" },
-  solana: { file: "solana", exportName: "solanaTarget" },
-};
-
-async function loadTargetBackend(lang: TargetLang): Promise<TargetBackend | undefined> {
-  const ext = path.extname(import.meta.filename);
-  try {
-    const indexUrl = pathToFileURL(path.join(import.meta.dirname, "targets", `index${ext}`)).href;
-    const mod = (await import(indexUrl)) as { getTarget?: (id: TargetLang) => TargetBackend | undefined };
-    const registered = mod.getTarget?.(lang);
-    if (registered) return registered;
-  } catch { /* fall through to direct target module */ }
-  const spec = TARGET_MODULES[lang];
-  if (!spec) return undefined;
-  try {
-    const targetUrl = pathToFileURL(path.join(import.meta.dirname, "targets", `${spec.file}${ext}`)).href;
-    const mod = (await import(targetUrl)) as Record<string, unknown>;
-    const candidate = mod[spec.exportName];
-    return candidate && typeof candidate === "object" ? (candidate as TargetBackend) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function inferActiveTargets(root: string | undefined, explicit?: readonly TargetLang[]): {
-  targets: TargetLang[];
-  ownerDirFor: (lang: TargetLang) => string;
-} {
+async function inferActiveTargets(root: string | undefined, explicit?: readonly TargetLang[]) {
   const resolvedRoot = root ? path.resolve(root) : process.cwd();
-  const dirByLang = new Map<TargetLang, string>();
-  const inferred = new Set<TargetLang>();
-
-  if (root) {
-    try {
-      const config = loadConfig(resolvedRoot);
-      const owners = Object.values(config.spec.ownerConfigs);
-      if (owners.length > 0) {
-        for (const owner of owners) {
-          const ownerAbs = path.join(resolvedRoot, owner.dir);
-          for (const lang of owner.targets) {
-            inferred.add(lang);
-            if (!dirByLang.has(lang)) dirByLang.set(lang, ownerAbs);
-          }
-        }
-      } else {
-        const detected = detectOwnerLang(resolvedRoot);
-        if (detected) {
-          inferred.add(detected);
-          dirByLang.set(detected, resolvedRoot);
-        }
-        for (const lang of config.rootOwner.targets) {
-          inferred.add(lang);
-          if (!dirByLang.has(lang)) dirByLang.set(lang, resolvedRoot);
-        }
-      }
-    } catch {
-      const detected = detectOwnerLang(resolvedRoot);
-      if (detected) {
-        inferred.add(detected);
-        dirByLang.set(detected, resolvedRoot);
-      }
-    }
-  }
-
-  const targets = explicit !== undefined
-    ? [...new Set(explicit)]
-    : inferred.size > 0
-      ? [...inferred]
-      : ["vibelang" as TargetLang];
-
-  return {
-    targets,
-    ownerDirFor: (lang: TargetLang) => dirByLang.get(lang) ?? resolvedRoot,
+  const byLang = new Map<TargetLang, Set<string>>();
+  const add = (lang: TargetLang, dir: string) => {
+    const dirs = byLang.get(lang) ?? new Set<string>();
+    dirs.add(dir);
+    byLang.set(lang, dirs);
   };
+  if (root) {
+    const config = loadConfig(resolvedRoot);
+    const dirs = new Set(Object.values(config.spec.owners));
+    if (fs.existsSync(path.join(resolvedRoot, config.spec.dir))) {
+      const { codeDirs } = await import("./util.ts");
+      for (const dir of codeDirs(resolvedRoot)) dirs.add(dir);
+    }
+    dirs.add("");
+    for (const cfg of ownerConfigsFor(resolvedRoot, [...dirs]).values()) {
+      for (const lang of cfg.targets) add(lang, path.join(resolvedRoot, cfg.dir));
+    }
+    const detected = detectOwnerLang(resolvedRoot);
+    if (detected) add(detected, resolvedRoot);
+  }
+  const targets = [...new Set(explicit ?? (byLang.size ? byLang.keys() : ["vibelang" as TargetLang]))].sort();
+  return { targets, resolvedRoot, dirsFor: (lang: TargetLang) => [...(byLang.get(lang) ?? [resolvedRoot])].sort() };
 }
 
 async function fingerprintTargetCached(
   lang: TargetLang,
   ownerDir: string,
   backend: TargetBackend,
+  root: string,
 ): Promise<TargetFingerprint> {
   const stampEntries: [string, string][] = [];
   const watchedFiles: string[] = [];
 
+  const extraDirs = lang === "python" ? [ownerDir, root].map((dir) => path.join(dir, ".venv", process.platform === "win32" ? "Scripts" : "bin")) : [];
+  if (lang === "rust" || lang === "solana") extraDirs.push(path.join(process.env.CARGO_HOME ?? path.join(os.homedir(), ".cargo"), "bin"));
   for (const binName of TARGET_TOOL_BINS[lang] ?? []) {
+    for (const dir of extraDirs) {
+      const local = path.join(dir, process.platform === "win32" ? `${binName}.exe` : binName);
+      stampEntries.push([local, fileStamp(local)]);
+    }
     const found = onPath(binName);
     if (!found) {
       stampEntries.push([`bin:${binName}`, ""]);
@@ -572,6 +526,9 @@ async function fingerprintTargetCached(
     if (real && watchedFiles.length < 8) watchedFiles.push(real);
   }
 
+  if (lang === "rust" || lang === "solana") {
+    for (const file of rustSettingsFiles(ownerDir, true)) stampEntries.push([file, fileStamp(file)]);
+  }
   const manifestNames = new Set<string>([
     ...backend.manifestFiles,
     ...backend.lockFiles,
@@ -585,7 +542,7 @@ async function fingerprintTargetCached(
   }
 
   const stampDigest = createHash("sha256")
-    .update(JSON.stringify([lang, ownerDir, stampEntries]))
+    .update(JSON.stringify([lang, ownerDir, targetEnvironment(lang), stampEntries]))
     .digest("hex");
   const { value, keep } = lasting(`target-toolchain ${lang} ${ownerDir}`, watchedFiles, stampDigest);
   if (value !== undefined) {
@@ -593,7 +550,7 @@ async function fingerprintTargetCached(
       return JSON.parse(value) as TargetFingerprint;
     } catch { /* recompute */ }
   }
-  const fp = await backend.fingerprint(ownerDir);
+  const fp = await backend.fingerprint(ownerDir, root);
   keep(JSON.stringify(fp));
   return fp;
 }
@@ -604,7 +561,7 @@ export function runtimeToolchainFrom<T extends { dafny: unknown; z3: unknown }>(
 
 export async function toolchainFingerprint(options?: ToolchainFingerprintOptions) {
   const includeFormal = options?.formal !== false;
-  const { targets: activeTargets, ownerDirFor } = inferActiveTargets(options?.root, options?.targets);
+  const { targets: activeTargets, resolvedRoot, dirsFor } = await inferActiveTargets(options?.root, options?.targets);
   const includeVibelang = activeTargets.includes("vibelang");
   const extraTargets = activeTargets
     .filter((lang) => lang !== "vibelang" && lang !== "ts" && lang !== "specs-only")
@@ -637,16 +594,15 @@ export async function toolchainFingerprint(options?: ToolchainFingerprintOptions
 
   let targetToolchains: Record<string, TargetFingerprint> | undefined;
   if (extraTargets.length > 0) {
-    const entries = await Promise.all(extraTargets.map(async (lang): Promise<readonly [TargetLang, TargetFingerprint] | undefined> => {
-      const backend = options?.resolveTarget ? await options.resolveTarget(lang) : await loadTargetBackend(lang);
-      if (!backend) return undefined;
-      const fp = await fingerprintTargetCached(lang, ownerDirFor(lang), backend);
-      return [lang, fp] as const;
+    const entries = await Promise.all(extraTargets.map(async (lang) => {
+      const backend = await options?.resolveTarget?.(lang);
+      if (!backend) throw new Error(`no toolchain for target "${lang}"`);
+      return Promise.all(dirsFor(lang).map(async (dir, index) => {
+        const key = index === 0 ? lang : `${lang}:${path.relative(resolvedRoot, dir).replaceAll(path.sep, "/")}`;
+        return [key, await fingerprintTargetCached(lang, dir, backend, resolvedRoot)] as const;
+      }));
     }));
-    const valid = entries.filter((entry): entry is readonly [TargetLang, TargetFingerprint] => entry !== undefined);
-    if (valid.length > 0) {
-      targetToolchains = Object.fromEntries(valid);
-    }
+    targetToolchains = Object.fromEntries(entries.flat());
   }
 
   return {
@@ -656,6 +612,6 @@ export async function toolchainFingerprint(options?: ToolchainFingerprintOptions
     z3: z3 && { version: z3.version, digest: executableDigest(z3.path) },
     vibelang: compiler ? { version: packageVersion("vibelang"), digest: executableDigest(compiler) } : null,
     packages: ["@informalsystems/quint", "lemmascript", "vibelang-runtime", "vibelang-vite", "typescript", "vitest", "effect", "@effect/platform-node", "@effect/vitest"].map(packageVersion),
-    ...(targetToolchains ? { targetToolchains } : {}),
+    ...(targetToolchains ? { targetToolchains, targetEnvironments: extraTargets.map((lang) => targetEnvironment(lang)) } : {}),
   };
 }
