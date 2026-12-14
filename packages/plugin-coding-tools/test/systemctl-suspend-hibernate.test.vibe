@@ -1,0 +1,16 @@
+// spec/codingTools/shellSession.md, "Changing the machine power state is destructive"
+import { assert, it } from "@effect/vitest"
+import { classifyDestructiveCommand } from "../src/lib/security.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.isTrue(classifyDestructiveCommand("systemctl suspend").destructive)
+    assert.isTrue(classifyDestructiveCommand("systemctl hibernate").destructive)
+    assert.isTrue(classifyDestructiveCommand("systemctl hybrid-sleep").destructive)
+    assert.isTrue(classifyDestructiveCommand("systemctl suspend-then-hibernate").destructive)
+    assert.isTrue(classifyDestructiveCommand("systemctl emergency").destructive)
+    assert.isTrue(classifyDestructiveCommand("systemctl rescue").destructive)
+    assert.isFalse(classifyDestructiveCommand("systemctl status nginx").destructive)
+    assert.isFalse(classifyDestructiveCommand("systemctl restart nginx").destructive)
+  })
+})

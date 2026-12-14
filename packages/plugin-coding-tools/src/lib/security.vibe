@@ -1111,7 +1111,7 @@ function classifyTokens(raw: readonly string[], segment: string, dialect: ShellD
       return { destructive: true, reason: "recursive or forced file deletion (rm)", targets }
     }
   }
-  if (head === "systemctl" && args.some((a) => ["poweroff", "reboot", "halt", "kexec"].includes(a.toLowerCase()))) {
+  if (head === "systemctl" && args.some((a) => ["poweroff", "reboot", "halt", "kexec", "suspend", "hibernate", "hybrid-sleep", "suspend-then-hibernate", "emergency", "rescue"].includes(a.toLowerCase()))) {
     return { destructive: true, reason: "systemctl power state change", targets: args }
   }
   if ((head === "init" || head === "telinit") && args.some((a) => a === "0" || a === "6")) {
