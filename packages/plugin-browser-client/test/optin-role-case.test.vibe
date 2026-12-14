@@ -1,0 +1,13 @@
+// spec/browser/payment-control.md, "A ticked or unclear opt-in box is named whatever case its role uses"
+import { assert, it } from "@effect/vitest"
+import { findReportedOptInBoxes } from "../src/payment-control.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const reported = findReportedOptInBoxes(1, [
+      { ref: "a", tag: "div", role: "Checkbox", label: "Subscribe to marketing", checked: true, formIndex: 1 },
+      { ref: "b", tag: "div", role: " Switch ", label: "Save card for later", checked: true, formIndex: 1 },
+    ])
+    assert.strictEqual(reported.length, 2)
+  })
+})
