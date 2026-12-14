@@ -353,6 +353,7 @@ export const turnNotes = new WeakMap<Action, (runtime: IAgentRuntime, message: M
 
 export interface ReadFirst {
   readonly requiresSuccess?: true
+  readonly singleProposal?: true
   readonly insteadOfView?: string
   readonly note: string
   readonly notRead: string
@@ -1243,8 +1244,9 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
   let askedAfterWork = false
   let askingPromise: string | undefined
   const cueByCall = new WeakMap<ToolCall, string>()
-  let canAcknowledge = input.onPlanningAcknowledgment !== undefined && !asksForQuietActions(message.content.text ?? "")
   const owedReads = actions.flatMap((action) => (turnReadsFirst.get(action)?.(runtime, message) ?? []).map((read) => ({ ...read, action: action.name })))
+  const single = owedReads.find(read => read.singleProposal)
+  let canAcknowledge = !single && input.onPlanningAcknowledgment !== undefined && !asksForQuietActions(message.content.text ?? "")
   const runTools = plannedToolRunner(input, actions, named, steps, conversation, cueByCall, owedReads.find(read => read.insteadOfView !== undefined))
   const called: ToolCall[] = []
   let heldAsked = false
@@ -1268,7 +1270,7 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
     let written = ""
     streamed = ""
     const onStreamChunk = input.onStreamChunk
-    const holdPreview = owedReads.some((read) => read.unverifiedClaim !== undefined && !readSatisfied(read, steps, called, named))
+    const holdPreview = single !== undefined || owedReads.some((read) => read.unverifiedClaim !== undefined && !readSatisfied(read, steps, called, named))
     let given: ReturnType<typeof answerOf>
     try {
       given = await ask({
@@ -1370,6 +1372,19 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
       continue plan
     }
     const rawWork = taken >= maxPlanSteps ? [] : answered.toolCalls.filter(({ name }) => !messageServiceActions.has(name))
+    if (single && rawWork.length > 1) {
+      const equivalent = rawWork.every(call => {
+        const params = paramsOf(call)
+        if (!params) return false
+        const target = unwrapCallTarget(call, params, named)
+        return target.callName === single.action && single.reads(recordedParams(target.action, target.params))
+      })
+      if (!equivalent) {
+        prose = single.notRead
+        break plan
+      }
+      rawWork.splice(1)
+    }
     const { calls: work, cues: writtenCues } = cueOf(rawWork)
     const reply = holdPreview && work.length > 0 ? undefined : dispositions.find(({ name }) => name === "REPLY")
     work.forEach((call, index) => {
@@ -1422,6 +1437,12 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
       })
       cutOff = ran.cutOff
       transcript.push(recordedExchangeOf(batch.content, work, ran.toolResults))
+      if (single && steps.length > earlierSteps) {
+        const step = steps[earlierSteps]
+        prose = step?.action === single.action && step.result.verifiedUserFacing && step.result.userFacingText
+          ? step.result.userFacingText : single.notRead
+        break plan
+      }
       const directReply = oneHopDirectReply(steps.slice(earlierSteps), work.length, steps, cutOff, reply !== undefined)
       if (directReply !== undefined) { prose = directReply; completedInOneHop = true }
       if (!completedInOneHop && typeof batch.content === "string" && reply === undefined && plansOn(cutOff, taken, work.length, false)) conversation.push({ role: "user", content: deliveredCueNote(batch.content, ran.coached) })
