@@ -690,6 +690,17 @@ it.live("HTTP backend wires live WS inbound -> SSE/notices, binary getAttachment
   try Effect.try(() => server.setAcknowledge({ acknowledged: false, verified: false, state: "Changed" }))
   const refusedVerify = try Effect.result(account.verifySafetyNumber("aci:alice"))
   const chatAfterRefusedVerify = try account.chat("aci:alice")
+  try Effect.try(() => server.setAcknowledge({}))
+  const emptyAckVerify = try Effect.result(account.verifySafetyNumber("aci:alice"))
+  const chatAfterEmptyAck = try account.chat("aci:alice")
+  try Effect.try(() => server.setAcknowledge({ acknowledged: "false" }))
+  const wrongTypeAckVerify = try Effect.result(account.verifySafetyNumber("aci:alice"))
+  const chatAfterWrongTypeAck = try account.chat("aci:alice")
+  try Effect.try(() => server.setAcknowledge({ state: "Verified" }))
+  const stateOnlyVerify = try account.verifySafetyNumber("aci:alice")
+  try Effect.try(() => server.setAcknowledge({ state: "Changed", acknowledged: true }))
+  const changedDespiteAckVerify = try Effect.result(account.verifySafetyNumber("aci:alice"))
+  const chatAfterChangedDespiteAck = try account.chat("aci:alice")
   try Effect.try(() => {
     server.setSafetyState("aci:alice", undefined)
     server.setAcknowledge({ acknowledged: true })
@@ -730,8 +741,15 @@ it.live("HTTP backend wires live WS inbound -> SSE/notices, binary getAttachment
       send: sendAfterChangedRead._tag === "Failure" ? sendAfterChangedRead.failure.code : "sent",
       verify: refusedVerify._tag === "Failure" ? refusedVerify.failure.code : "verified",
       safety: chatAfterRefusedVerify?.safetyState,
+      emptyAck: emptyAckVerify._tag === "Failure" ? emptyAckVerify.failure.code : "verified",
+      emptyAckSafety: chatAfterEmptyAck?.safetyState,
+      wrongTypeAck: wrongTypeAckVerify._tag === "Failure" ? wrongTypeAckVerify.failure.code : "verified",
+      wrongTypeAckSafety: chatAfterWrongTypeAck?.safetyState,
+      stateOnly: stateOnlyVerify.state,
+      changedDespiteAck: changedDespiteAckVerify._tag === "Failure" ? changedDespiteAckVerify.failure.code : "verified",
+      changedDespiteAckSafety: chatAfterChangedDespiteAck?.safetyState,
       recovered: verifiedAfterRefusal.state,
-    }, { send: "SAFETY_NUMBER_CHANGED", verify: "SAFETY_VERIFY_FAILED", safety: "Changed", recovered: "Verified" })
+    }, { send: "SAFETY_NUMBER_CHANGED", verify: "SAFETY_VERIFY_FAILED", safety: "Changed", emptyAck: "SAFETY_VERIFY_FAILED", emptyAckSafety: "Changed", wrongTypeAck: "SAFETY_VERIFY_FAILED", wrongTypeAckSafety: "Changed", stateOnly: "Verified", changedDespiteAck: "SAFETY_VERIFY_FAILED", changedDespiteAckSafety: "Changed", recovered: "Verified" })
     assert.strictEqual(afterRevoked.auth.stage, "SessionExpired")
   })
   try Effect.try(() => tmp.cleanup())

@@ -1678,7 +1678,8 @@ function httpGroupSafetyMethods(ctx: HttpServiceCtx): Pick<
       const confirmed = readStr(res.data, "state")
       const acknowledged = readBool(res.data, "acknowledged")
       const verifiedFlag = readBool(res.data, "verified")
-      if (acknowledged === false || verifiedFlag === false || (confirmed !== undefined && confirmed !== "Verified")) {
+      const positivelyConfirmed = acknowledged === true || verifiedFlag === true || confirmed === "Verified"
+      if (acknowledged === false || verifiedFlag === false || (confirmed !== undefined && confirmed !== "Verified") || !positivelyConfirmed) {
         if (confirmed === "Changed") {
           state.safetyNumbers.delete(chat)
           const current = state.chats.get(chat)
