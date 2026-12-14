@@ -953,9 +953,13 @@ const WRAPPER_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
   time: new Set(["-f", "-o", "--format", "--output"]),
   command: new Set(),
   builtin: new Set(),
+  setsid: new Set(),
+  pkexec: new Set(["--user"]),
+  chroot: new Set(["--userspec", "--groups"]),
+  runuser: new Set(["-u", "-g", "-G", "-s", "--user", "--group", "--supp-group", "--shell"]),
 }
 
-const WRAPPER_POSITIONALS: Readonly<Record<string, number>> = { timeout: 1 }
+const WRAPPER_POSITIONALS: Readonly<Record<string, number>> = { timeout: 1, chroot: 1 }
 
 function commandBaseName(token: string): string {
   return (token.split("/").pop() ?? "").toLowerCase()

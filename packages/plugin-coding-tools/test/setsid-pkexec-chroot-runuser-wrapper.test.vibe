@@ -1,0 +1,17 @@
+// spec/codingTools/shellSession.md, "A launcher wrapper does not hide the command it runs"
+import { assert, it } from "@effect/vitest"
+import { classifyDestructiveCommand, isForbiddenCommand } from "../src/lib/security.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.isTrue(classifyDestructiveCommand("setsid rm -rf /").destructive)
+    assert.isTrue(classifyDestructiveCommand("setsid -w rm -rf /tmp/x").destructive)
+    assert.isTrue(classifyDestructiveCommand("pkexec rm -rf /").destructive)
+    assert.isTrue(classifyDestructiveCommand("pkexec --user root rm -rf /tmp/x").destructive)
+    assert.isTrue(classifyDestructiveCommand("chroot /mnt rm -rf /").destructive)
+    assert.isTrue(classifyDestructiveCommand("chroot --userspec=root:root /mnt rm -rf /tmp/x").destructive)
+    assert.isTrue(classifyDestructiveCommand("runuser -u root -- rm -rf /").destructive)
+    assert.notStrictEqual(isForbiddenCommand("setsid rm -rf /"), undefined)
+    assert.isFalse(classifyDestructiveCommand("setsid ls -la").destructive)
+  })
+})
