@@ -21,10 +21,11 @@ function cleanSegments(raw: string): readonly string[] | undefined {
   return parts
 }
 
-function isPathWithinRoot(rootPath: string, targetPath: string): boolean {
+export function isPathWithinRoot(rootPath: string, targetPath: string): boolean {
   const root = cleanSegments(rootPath)
   const target = cleanSegments(targetPath)
-  if (root === undefined || root.length === 0 || target === undefined || target.length < root.length) return false
+  if (root !== undefined && root.length === 0) return /^\/+$/u.test(rootPath.trim()) && target !== undefined
+  if (root === undefined || target === undefined || target.length < root.length) return false
   return root.every((segment, index) => target[index] === segment)
 }
 

@@ -1,0 +1,12 @@
+// run319a-native-filesystem-root
+import { assert, it } from "@effect/vitest"
+import { isPathWithinRoot } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.equal(isPathWithinRoot("/", "/etc/hosts"), true)
+    assert.equal(isPathWithinRoot("/", "/"), true)
+    assert.equal(isPathWithinRoot("", "/etc/hosts"), false)
+    assert.equal(isPathWithinRoot("/home", "/etc/hosts"), false)
+  })
+})
