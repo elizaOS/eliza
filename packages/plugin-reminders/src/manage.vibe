@@ -163,8 +163,9 @@ export function dueSummary(item: ReminderItem, now: number, timeZone: string): s
   const state = item.completed ? "completed" : overdue(item, now, timeZone) ? "overdue" : "pending"
   if (item.dueDate === null) return ` (${state}, no due time)`
   if (item.dueMinute === null) return ` due ${item.dueDate} (${timeZone}; ${state})`
-  const hour = Math.floor(item.dueMinute / 60)
-  return ` due ${item.dueDate} ${hour % 12 === 0 ? 12 : hour % 12}:${String(item.dueMinute % 60).padStart(2, "0")} ${hour >= 12 ? "PM" : "AM"} (${timeZone}; ${state})`
+  const minute = Number.isFinite(item.dueMinute) ? Math.max(0, Math.min(1439, Math.trunc(item.dueMinute))) : 0
+  const hour = Math.floor(minute / 60)
+  return ` due ${item.dueDate} ${hour % 12 === 0 ? 12 : hour % 12}:${String(minute % 60).padStart(2, "0")} ${hour >= 12 ? "PM" : "AM"} (${timeZone}; ${state})`
 }
 
 const givenText = (value: MaybeText) => (value.tag === "SomeText" && value.given.trim() !== "" ? value.given.trim() : undefined)

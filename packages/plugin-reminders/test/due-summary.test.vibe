@@ -1,0 +1,11 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"
+import { assert, it } from "@effect/vitest"
+import { dueSummary } from "../src/manage.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const item = { completed: false, dueDate: "2026-12-20", dueMinute: 1500.5 } as never
+    assert.ok(dueSummary(item, 0, "UTC").includes("11:59 PM"))
+    assert.ok(dueSummary({ completed: false, dueDate: "2026-12-20", dueMinute: Number.NaN } as never, 0, "UTC").includes("12:00 AM"))
+  })
+})
