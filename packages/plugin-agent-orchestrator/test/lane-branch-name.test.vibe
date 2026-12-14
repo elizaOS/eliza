@@ -1,0 +1,15 @@
+// spec/agent-orchestrator/routing.md, "A lane branch name is a valid Git ref"
+import { assert, it } from "@effect/vitest"
+import { sanitizeLaneBranchName } from "../src/routing.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(sanitizeLaneBranchName(".."), "lane")
+    assert.strictEqual(sanitizeLaneBranchName("a..b"), "a.b")
+    assert.strictEqual(sanitizeLaneBranchName("a//b"), "a/b")
+    assert.strictEqual(sanitizeLaneBranchName("a.lock"), "a")
+    assert.strictEqual(sanitizeLaneBranchName("orch/.hidden"), "orch/hidden")
+    assert.strictEqual(sanitizeLaneBranchName("orch/x/"), "orch/x")
+    assert.strictEqual(sanitizeLaneBranchName("orch/Feature One"), "orch/feature-one")
+  })
+})
