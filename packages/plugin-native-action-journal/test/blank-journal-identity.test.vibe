@@ -1,0 +1,21 @@
+// spec/nativeActionJournal/index.md, "A reservation binds the owner scope, proposal, operation and record digest"
+import { assert, it } from "@effect/vitest"
+import { journalReservationIdentity, visibleText } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it("no journal entry is reserved under a blank-rendering identity", () => {
+  const held = { ownerScope: "owner-1", proposalId: "p1", operationId: "op1", operationHash: "hash1" }
+  assert.strictEqual(journalReservationIdentity({ ...held, ownerScope: "\u200b" } as never), undefined)
+  assert.strictEqual(journalReservationIdentity({ ...held, proposalId: "\uFFFC" } as never), undefined)
+  assert.strictEqual(journalReservationIdentity({ ...held, operationId: "op\u200b1" } as never), undefined)
+  assert.strictEqual(journalReservationIdentity({ ...held, operationHash: "\u0301" } as never), undefined)
+  assert.deepStrictEqual(
+    journalReservationIdentity({ ownerScope: " owner-1 ", proposalId: " p1 ", operationId: " op1 ", operationHash: " hash1 " } as never),
+    held,
+  )
+})

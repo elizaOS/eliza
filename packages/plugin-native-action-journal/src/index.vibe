@@ -1,4 +1,31 @@
 // spec/nativeActionJournal/index.md, "Story: Resume an approved operation after the device restarts"; spec/nativeActionJournal/index.md, "A reservation binds the owner scope, proposal, operation and record digest"; spec/nativeActionJournal/index.md, "Only a reservation starts applying and a terminal receipt cannot change"; spec/nativeActionJournal/index.md, "Every non-vacant journal entry holds a valid reservation and applying attempt identity"
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls) name nothing here: a value made
+// only of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; a visible value is returned
+// unmutated apart from trimming the ends. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? trimmed : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. Only a clean, visible id is returned,
+// trimmed of surrounding whitespace.
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = visibleText(value)
+  if (trimmed === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 import type { ActionJournalClient, ActionJournalStatus } from "@elizaos/os-bridges"
 import {
   Machine,
@@ -32,11 +59,27 @@ export effect function currentJournalEntry() {
   return try journal.get()
 }
 
+export function journalReservationIdentity(held: Reservation): Reservation | undefined {
+  const ownerScope = visibleId(held.ownerScope)
+  const proposalId = visibleId(held.proposalId)
+  const operationId = visibleId(held.operationId)
+  const operationHash = visibleId(held.operationHash)
+  return ownerScope === undefined || proposalId === undefined || operationId === undefined || operationHash === undefined
+    ? undefined
+    : { ...held, ownerScope, proposalId, operationId, operationHash }
+}
+
 export effect function reserveJournalEntry(
-  held: Reservation,
+  rawHeld: Reservation,
   client?: ActionJournalClient,
   record: Readonly<Record<string, unknown>> = {},
 ) {
+  const held = journalReservationIdentity(rawHeld)
+  if (held === undefined) {
+    throw new ActionJournalRefused({
+      reason: "Cannot reserve a journal entry under a blank-rendering owner scope, proposal, operation or record digest.",
+    })
+  }
   const journal = try Machine
   const next = journal.send({ type: "reserve", held }) catch effect (error) => {
     throw new ActionJournalRefused({
@@ -55,7 +98,11 @@ export effect function reserveJournalEntry(
   return next
 }
 
-export effect function markJournalEntryApplying(attemptId: string, client?: ActionJournalClient) {
+export effect function markJournalEntryApplying(rawAttemptId: string, client?: ActionJournalClient) {
+  const attemptId = visibleId(rawAttemptId)
+  if (attemptId === undefined) {
+    throw new ActionJournalRefused({ reason: "Cannot mark applying under a blank-rendering attempt identity." })
+  }
   const journal = try Machine
   const next = journal.send({ type: "markApplying", attemptId }) catch effect (error) => {
     throw new ActionJournalRefused({
@@ -73,10 +120,16 @@ export effect function markJournalEntryApplying(attemptId: string, client?: Acti
 }
 
 export effect function finishJournalEntry(
-  receipt: Receipt,
+  rawReceipt: Receipt,
   client?: ActionJournalClient,
   result?: Readonly<Record<string, unknown>>,
 ) {
+  const reserved = journalReservationIdentity(rawReceipt.reserved)
+  const summaryDigest = visibleId(rawReceipt.summaryDigest)
+  if (reserved === undefined || summaryDigest === undefined) {
+    throw new ActionJournalRefused({ reason: "Cannot finish a journal entry under a blank-rendering identity or summary digest." })
+  }
+  const receipt: Receipt = { ...rawReceipt, reserved, summaryDigest }
   const journal = try Machine
   const next = journal.send({ type: "finish", receipt }) catch effect (error) => {
     throw new ActionJournalRefused({
@@ -95,7 +148,10 @@ export effect function finishJournalEntry(
   return next
 }
 
-export effect function readJournalEntry(ownerScope: string, proposalId: string) {
+export effect function readJournalEntry(rawOwnerScope: string, rawProposalId: string) {
+  const ownerScope = visibleId(rawOwnerScope)
+  const proposalId = visibleId(rawProposalId)
+  if (ownerScope === undefined || proposalId === undefined) return Option.none<Entry>()
   const journal = try Machine
   const entry = try journal.get()
   return mayRead(entry, ownerScope, proposalId) ? Option.some(entry) : Option.none<Entry>()
