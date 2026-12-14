@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { resolveFormDefinition } from "../src/definition.vibe"
+
+describe("composite control segments", () => {
+  it.effect("splits a composite control's segments the way its path is split", effect () => {
+    const resolved = try resolveFormDefinition({
+      formId: "checkout",
+      controls: [{ name: "billing.address", children: [{ name: "zip" }] }],
+    })
+    try Effect.try(() => {
+      assert.strictEqual(resolved.fields[0]?.path, "billing.address.zip")
+      assert.deepStrictEqual(resolved.fields[0]?.segments, ["billing", "address", "zip"])
+    })
+  })
+})
