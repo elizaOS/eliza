@@ -363,6 +363,8 @@ function decodeBridgeChat(raw: unknown, state: LoopbackState): SignalChat | unde
   const rec = asRecord(raw)
   const rawId = (readStr(rec, "id") ?? readStr(rec, "chat"))?.trim()
   if (rawId === undefined || rawId === "") return undefined
+  const remote = decodeOverlayRecord(rec)
+  if (rec.requestState !== remote.requestState || rec.safetyState !== remote.safetyState || rec.blocked !== remote.blocked) return undefined
   const wireId = normalizeWireChatId(rawId)
   state.bridgeChatIds.set(wireId, rawId)
   const overlay = state.chatOverlays.get(wireId)
@@ -427,7 +429,7 @@ function decodeBridgeChat(raw: unknown, state: LoopbackState): SignalChat | unde
     muted: overlay?.muted ?? (readBool(rec, "muted") === true),
     ...(overlay?.mutedUntil !== undefined ? { mutedUntil: overlay.mutedUntil } : {}),
     archived: overlay?.archived ?? (readBool(rec, "archived") === true),
-    ...chatAccess(overlay, kind, decodeOverlayRecord(rec)),
+    ...chatAccess(overlay, kind, remote),
     disappearingSeconds: overlay?.disappearingSeconds ?? asDisappearingTimer(readNum(rec, "disappearingSeconds")),
     isMember: readBool(rec, "isMember") ?? true,
     isAdmin: readBool(rec, "isAdmin") ?? (kind === "GroupV2"),
@@ -852,11 +854,18 @@ function loopbackAccountMethods(ctx: LoopbackCtx): Pick<
 async function fetchBridgeChats(ctx: LoopbackCtx, limit: number, signal: AbortSignal): Promise<Map<string, SignalChat>> {
   const { state, bridgeJson, persistOverlays } = ctx
   const body = await bridgeJson("GET", `/chats?limit=${limit}`, undefined, signal)
+  if (!Array.isArray(body.chats)) {
+    throw new SignalWireError(502, "BRIDGE_MALFORMED_RESPONSE", "Signal bridge chat list response is incomplete.")
+  }
   const chats = new Map<string, SignalChat>()
   let changed = false
-  for (const item of Array.isArray(body.chats) ? body.chats : []) {
+  let malformed = false
+  for (const item of body.chats) {
     const chat = decodeBridgeChat(item, state)
-    if (chat === undefined) continue
+    if (chat === undefined) {
+      malformed = true
+      continue
+    }
     chats.set(chat.chat, chat)
     const overlay = state.chatOverlays.get(chat.chat)
     const rotated = chat.safetyState === "Changed" && overlay?.safetyState !== "Changed"
@@ -870,6 +879,7 @@ async function fetchBridgeChats(ctx: LoopbackCtx, limit: number, signal: AbortSi
     changed = true
   }
   if (changed) await persistOverlays()
+  if (malformed) throw new SignalWireError(502, "BRIDGE_MALFORMED_RESPONSE", "Signal bridge returned an invalid chat.")
   return chats
 }
 
@@ -1117,16 +1127,17 @@ function loopbackGroupAndSafetyMethods(ctx: LoopbackCtx): Pick<
       const body = await callBridgeOrUnsupported("Safety numbers", () =>
         bridgeJson("GET", `/safety-number/${encodeURIComponent(bridgeChat)}`, undefined, signal),
       )
+      const rawState = readStr(body, "state")
+      if (rawState === "Changed" && state.chatOverlays.get(wire)?.safetyState !== "Changed") {
+        state.safetyNumbers.delete(wire)
+        applyLoopbackOverlay(state, wire, { safetyState: "Changed" })
+        await persistOverlays()
+      }
       const digits60 = readStr(body, "digits60")
       if (digits60 === undefined || digits60 === "") {
         throw new SignalWireError(502, "BRIDGE_MALFORMED_RESPONSE", "Signal bridge safety number response is incomplete.")
       }
       const fingerprint = readStr(body, "fingerprint")
-      const rawState = readStr(body, "state")
-      if (rawState === "Changed" && state.chatOverlays.get(wire)?.safetyState !== "Changed") {
-        applyLoopbackOverlay(state, wire, { safetyState: "Changed" })
-        await persistOverlays()
-      }
       const current = state.chats.get(wire)
       const access = chatAccess(state.chatOverlays.get(wire), current?.kind, current)
       const safetyState = access.safetyState === "Changed" || (rawState !== "Verified" && rawState !== "Unverified")

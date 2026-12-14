@@ -29,7 +29,8 @@ interface MockBridgeServer {
     failDisconnect: boolean
     failNextSendMediaIncomplete: boolean
     chatUnread: number
-    failChatList?: boolean
+    chatListFailure?: "unavailable" | "incomplete" | "missingId" | "unknownState"
+    incompleteSafetyNumber?: boolean
     incompleteVerification?: boolean
     safetyState?: "Changed" | "Verified"
     requestState?: "PendingRequest" | "Blocked" | "Accepted"
@@ -163,7 +164,7 @@ async function startMockAlphaSignalBridge(largePayloadB64: string, chatCount = 1
         return
       }
       if (req.method === "GET" && path === `/safety-number/${PEER_UUID}` && state.safetyState !== undefined) {
-        sendJson(200, { digits60: "1".repeat(60), state: state.safetyState })
+        sendJson(200, { digits60: state.incompleteSafetyNumber ? undefined : "1".repeat(60), state: state.safetyState })
         return
       }
       if (req.method === "POST" && path === `/safety-number/${PEER_UUID}/verify` && state.safetyState !== undefined) {
@@ -176,8 +177,11 @@ async function startMockAlphaSignalBridge(largePayloadB64: string, chatCount = 1
         return
       }
       if (req.method === "GET" && path === "/chats") {
-        if (state.failChatList) {
-          sendJson(503, { ok: false, code: "LIST_UNAVAILABLE" })
+        if (state.chatListFailure) {
+          if (state.chatListFailure === "unavailable") sendJson(503, { ok: false, code: "LIST_UNAVAILABLE" })
+          else if (state.chatListFailure === "missingId") sendJson(200, { chats: [{ requestState: "PendingRequest" }] })
+          else if (state.chatListFailure === "unknownState") sendJson(200, { chats: [{ id: PEER_UUID, requestState: "Unknown" }] })
+          else sendJson(200, { ok: true })
           return
         }
         sendJson(200, {
@@ -464,6 +468,12 @@ it('Android loopback Signal bridge adapter honors safety events before chat load
     const staleVerification = await send("stale verification")
     await api.verifySafetyNumber(chat, signal)
     bridge.state.safetyState = "Changed"
+    bridge.state.incompleteSafetyNumber = true
+    const missingDigits = await outcome(api.safetyNumber(chat, signal))
+    const blockedAfterMissingDigits = await send("unreadable safety number")
+    bridge.state.incompleteSafetyNumber = false
+    await api.verifySafetyNumber(chat, signal)
+    bridge.state.safetyState = "Changed"
     await api.safetyNumber(chat, signal)
     const changedNumber = await send("changed number")
     bridge.state.incompleteVerification = true
@@ -475,11 +485,17 @@ it('Android loopback Signal bridge adapter honors safety events before chat load
     api = open()
     await api.restore("", signal)
     bridge.state.requestState = "PendingRequest"
-    bridge.state.failChatList = true
+    bridge.state.chatListFailure = "unavailable"
     const unavailable = await outcome(api.chat(chat, signal))
     const unavailableCreation = await outcome(api.createChat(chat, "Alice", signal))
     const unavailableSend = await send("unavailable")
-    bridge.state.failChatList = false
+    bridge.state.chatListFailure = "incomplete"
+    const incompleteList = await send("incomplete chat list")
+    bridge.state.chatListFailure = "missingId"
+    const missingId = await send("missing chat id")
+    bridge.state.chatListFailure = "unknownState"
+    const unknownState = await send("unknown chat access")
+    delete bridge.state.chatListFailure
     const incoming = await api.createChat(chat, "Alice", signal)
     const pending = await refresh()
     const request = await send("pending")
@@ -494,6 +510,7 @@ it('Android loopback Signal bridge adapter honors safety events before chat load
     const blocked = await send("blocked")
     assert.deepStrictEqual({
       cold, restored, safety: rotated.chats[0]?.safetyState, staleVerification, changedNumber, requests: pending.requests,
+      missingDigits, blockedAfterMissingDigits, incompleteList, missingId, unknownState,
       incomplete, unconfirmed, unavailable, unavailableCreation, unavailableSend, incoming: incoming.requestState,
       request, awaitingOwner, accepted, blocked, readUpTo: unread.readUpTo,
       receipts: bridge.requests.filter((r) => r.path === "/read").length,
@@ -501,6 +518,8 @@ it('Android loopback Signal bridge adapter honors safety events before chat load
     }, {
       cold: "SAFETY_NUMBER_CHANGED", restored: "SAFETY_NUMBER_CHANGED", safety: "Changed", staleVerification: "SAFETY_NUMBER_CHANGED", changedNumber: "SAFETY_NUMBER_CHANGED", requests: 1,
       incomplete: "SAFETY_VERIFY_FAILED", unconfirmed: "SAFETY_NUMBER_CHANGED",
+      missingDigits: "BRIDGE_MALFORMED_RESPONSE", blockedAfterMissingDigits: "SAFETY_NUMBER_CHANGED", incompleteList: "BRIDGE_MALFORMED_RESPONSE",
+      missingId: "BRIDGE_MALFORMED_RESPONSE", unknownState: "BRIDGE_MALFORMED_RESPONSE",
       unavailable: "LIST_UNAVAILABLE", unavailableCreation: "LIST_UNAVAILABLE", unavailableSend: "LIST_UNAVAILABLE",
       incoming: "PendingRequest", request: "REQUEST_NOT_ACCEPTED", awaitingOwner: "REQUEST_NOT_ACCEPTED",
       accepted: "allowed", blocked: "REQUEST_NOT_ACCEPTED", readUpTo: 0, receipts: 0,
