@@ -1,0 +1,14 @@
+// spec/video/index.md, "Story: Read metadata and captions from a video"
+import { assert, it } from "@effect/vitest"
+import { supportedVideoPage } from "../src/index.vibe"
+
+it("reads a YouTube Music, youtube-nocookie or Vimeo player page as a video page (spec/video/index.md)", () => {
+  const page = (href: string) => supportedVideoPage(new URL(href))
+  assert.isTrue(page("https://music.youtube.com/watch?v=fixture"))
+  assert.isTrue(page("https://www.youtube-nocookie.com/embed/fixture"))
+  assert.isTrue(page("https://player.vimeo.com/video/12345"))
+  assert.isTrue(page("https://www.youtube.com/watch?v=fixture"))
+  assert.isTrue(page("https://youtu.be/fixture"))
+  assert.isFalse(page("https://example.com/watch?v=fixture"))
+  assert.isFalse(page("https://youtube.com.evil.example/watch?v=fixture"))
+})
