@@ -100,7 +100,10 @@ export function prepareInferenceContent(role: "system" | "user" | "assistant" | 
     return { ok: true, contentKind: "PlainText", redaction: classifyContentRedaction("PlainText"), value: redactTextValue(value, context) }
   }
   if (typeof value === "object") {
-    const walked = walkStructured(value, context, new Set(), 0, context.maxDepth ?? MAX_WALK_DEPTH)
+    const bound = context.maxDepth !== undefined && Number.isInteger(context.maxDepth) && context.maxDepth >= 0
+      ? Math.min(context.maxDepth, 512)
+      : MAX_WALK_DEPTH
+    const walked = walkStructured(value, context, new Set(), 0, bound)
     if (!walked.ok) return { ok: false, contentKind: "UnwalkableStructure", redaction: "StructureRefused", reason: walked.reason }
     return { ok: true, contentKind: "StructuredText", redaction: classifyContentRedaction("StructuredText"), value: walked.value }
   }

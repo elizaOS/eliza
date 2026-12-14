@@ -1,0 +1,12 @@
+// spec/browser/inference.md, "Each call binds one route and credential from the current account, and redacts non-system text, before sending"
+import { assert, it } from "@effect/vitest"
+import { prepareInferenceContent } from "../src/inference.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    let deep: unknown = "leaf"
+    for (let index = 0; index < 40; index += 1) deep = { next: deep }
+    assert.strictEqual(prepareInferenceContent("user", deep, { maxDepth: Number.NaN }).ok, false)
+    assert.strictEqual(prepareInferenceContent("user", { a: { b: "leaf" } }, { maxDepth: Number.NaN }).ok, true)
+  })
+})
