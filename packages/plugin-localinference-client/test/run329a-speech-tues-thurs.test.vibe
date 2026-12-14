@@ -6,5 +6,7 @@ it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(spokenForm("Tues, Jan 5"), "Tuesday, January fifth")
     assert.strictEqual(spokenForm("Thurs, Jan 5"), "Thursday, January fifth")
+    assert.strictEqual(spokenForm("tues, Jan 5"), "Tuesday, January fifth")
+    assert.strictEqual(spokenForm("thurs, Jan 5"), "Thursday, January fifth")
   })
 })
