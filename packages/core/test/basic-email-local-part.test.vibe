@@ -1,0 +1,10 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { basicEmailValid } from "../src/security/basic-email.vibe"
+
+it("an email is read only with a local part that can hold (spec/core/privacy.md)", () => {
+  assert.isFalse(basicEmailValid("a<b>@example.com"))
+  assert.isFalse(basicEmailValid("a[b]@example.com"))
+  assert.isFalse(basicEmailValid(`${"a".repeat(65)}@example.com`))
+  assert.isTrue(basicEmailValid("ada.lovelace+tag@example.com"))
+})
