@@ -1,0 +1,12 @@
+// run321a-safari-policy-dedupe
+import { assert, it } from "@effect/vitest"
+import { updateSafariPolicy } from "../src/bridge.vibe"
+
+it.effect("regression", effect () => {
+  let sent: unknown
+  const port = { updatePolicy: (policy: unknown) => { sent = policy; return Promise.resolve({ ok: true }) } }
+  try updateSafariPolicy({ allowedDomains: ["Example.com", "example.com", "www.example.com"], blockedDomains: ["bad.example", "BAD.example"] }, port as never)
+  try Effect.try(() => {
+    assert.deepEqual(sent, { allowedDomains: ["example.com"], blockedDomains: ["bad.example"] })
+  })
+})
