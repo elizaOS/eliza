@@ -1,0 +1,10 @@
+import { assert, describe, it } from "@effect/vitest"
+import { findCity } from "../src/cities.vibe"
+
+describe("findCity alias with a following place", () => {
+  it("finds the city an alias names when a place follows it", () => {
+    assert.strictEqual(findCity("NYC, USA")?.city, "New York")
+    assert.strictEqual(findCity("delhi, india")?.city, "New Delhi")
+    assert.strictEqual(findCity("New York, USA")?.city, "New York")
+  })
+})
