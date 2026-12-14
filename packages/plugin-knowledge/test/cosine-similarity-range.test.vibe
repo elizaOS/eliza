@@ -1,0 +1,10 @@
+// spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document's removal state"
+import { assert, it } from "@effect/vitest"
+import { cosineSimilarity } from "../src/retrieval.vibe"
+
+it("cosineSimilarity stays inside [-1, 1] for identical and opposite vectors (spec/knowledge/index.md, \"Access follows the document owner, the resolved sharing audience, and the document's removal state\")", () => {
+  assert.strictEqual(cosineSimilarity([1, 1, 1], [1, 1, 1]), 1)
+  assert.strictEqual(cosineSimilarity([1, 1, 1], [-1, -1, -1]), -1)
+  assert.strictEqual(cosineSimilarity([1, 0], [0, 1]), 0)
+  assert.strictEqual(cosineSimilarity([3, 4], [3, 4]) > 0.999, true)
+})
