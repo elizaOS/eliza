@@ -1,0 +1,11 @@
+// spec/nativeCanvas/index.md, "Story: Render and interact with the current canvas only"
+import { assert, it } from "@effect/vitest"
+import { canvasSnapshotReplyValid } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.isTrue(canvasSnapshotReplyValid({ base64: "iVBORw0KGgo=", width: 800, height: 600 }))
+    assert.isFalse(canvasSnapshotReplyValid({ base64: "", width: 800, height: 600 }))
+    assert.isFalse(canvasSnapshotReplyValid({ base64: "iVBORw0KGgo=", width: 0, height: -1 }))
+  })
+})
