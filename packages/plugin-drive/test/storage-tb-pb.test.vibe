@@ -1,0 +1,12 @@
+// spec/drive/index.md, "Storage sizes read in the unit they are sold in"
+import { assert, it } from "@effect/vitest"
+import { formatStorageBytes } from "../src/agent/safety.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(formatStorageBytes(2 * 1024 ** 4), "2.00 TB")
+    assert.strictEqual(formatStorageBytes(3 * 1024 ** 5), "3.00 PB")
+    assert.strictEqual(formatStorageBytes(5 * 1024 ** 3), "5.00 GB")
+    assert.strictEqual(formatStorageBytes(512), "512 B")
+  })
+})
