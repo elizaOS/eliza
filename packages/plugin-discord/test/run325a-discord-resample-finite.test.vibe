@@ -1,0 +1,10 @@
+// run325a-discord-resample-finite
+import { assert, it } from "@effect/vitest"
+import { resampleLinear } from "../src/native.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.equal(resampleLinear(new Float32Array([0, 1]), 48000, Number.NaN).length, 2)
+    assert.equal(resampleLinear(new Float32Array([0, 1, 0, 1]), 48000, 16000).length < 4, true)
+  })
+})
