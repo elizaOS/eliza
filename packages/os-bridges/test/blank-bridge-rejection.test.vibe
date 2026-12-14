@@ -1,0 +1,18 @@
+// spec/os/android/bridge.md, "Story: Report a device change only as Android confirmed it"
+import { assert, it } from "@effect/vitest"
+import { rejectionCode, visibleText } from "../../src/bridges/bridge.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it("a blank-rendering rejection code is no code", () => {
+  assert.strictEqual(rejectionCode({ code: "invalid" }), "invalid")
+  assert.strictEqual(rejectionCode({ code: " invalid " }), "invalid")
+  assert.strictEqual(rejectionCode({ code: "\u200b" }), undefined)
+  assert.strictEqual(rejectionCode({ code: "\uFFFC" }), undefined)
+  assert.strictEqual(rejectionCode({ code: "inv\u200balid" }), undefined)
+  assert.strictEqual(rejectionCode({}), undefined)
+})
