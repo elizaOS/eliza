@@ -1,0 +1,11 @@
+// spec/blocker/index.md, "A requested app is named by the id its device installed, whatever its letter case"
+import { assert, it } from "@effect/vitest"
+import { focusTargetsMatch } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.isTrue(focusTargetsMatch("ApplicationBlock", ["com.slack"], ["COM.SLACK"]))
+    assert.isTrue(focusTargetsMatch("WebsiteBlock", ["https://Social.Example/path"], ["social.example"]))
+    assert.isFalse(focusTargetsMatch("ApplicationBlock", ["com.slack"], ["com.whatsapp"]))
+  })
+})

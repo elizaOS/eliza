@@ -3,6 +3,7 @@ export {
   clearFocus,
   createNativeFocusBackend,
   enableFocus,
+  focusTargetsMatch,
   FocusBackend,
   FocusBackendFailed,
   FocusIdentityMissing,
