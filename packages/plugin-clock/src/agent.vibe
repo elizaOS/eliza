@@ -26,11 +26,13 @@ module wall {
     try {
       return new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }).format(new Date(now))
     } catch {
-      return new Date(now).toISOString()
+      const at = new Date(now)
+      return Number.isNaN(at.getTime()) ? new Date(0).toISOString() : at.toISOString()
     }
   }
 }
 import { clockTime } from wall
+export { clockTime }
 
 type Data = NonNullable<ActionResult["data"]>
 
@@ -48,8 +50,8 @@ function hourMinute(hour: number, minute: number): string {
   return `${hour % 12 === 0 ? 12 : hour % 12}:${pad(minute)} ${hour >= 12 ? "PM" : "AM"}`
 }
 
-function duration(ms: number): string {
-  const total = Math.max(0, Math.ceil(ms / 1000))
+export function duration(ms: number): string {
+  const total = Number.isFinite(ms) ? Math.max(0, Math.ceil(ms / 1000)) : 0
   const hours = Math.trunc(total / 3600)
   const minutes = Math.trunc((total % 3600) / 60)
   const seconds = total % 60

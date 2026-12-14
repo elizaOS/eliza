@@ -1,0 +1,12 @@
+// spec/clock/index.md, "Story: Move between Clock tabs and sheets"
+import { assert, it } from "@effect/vitest"
+import { clockTime, duration } from "../src/agent.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(duration(Number.NaN), "0s")
+    assert.strictEqual(duration(-5000), "0s")
+    assert.strictEqual(duration(90_000), "1m 30s")
+    assert.strictEqual(clockTime(Number.NaN, "UTC"), "1970-01-01T00:00:00.000Z")
+  })
+})
