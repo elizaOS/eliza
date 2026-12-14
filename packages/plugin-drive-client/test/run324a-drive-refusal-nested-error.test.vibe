@@ -1,0 +1,11 @@
+// run324a-drive-refusal-nested-error
+import { assert, it } from "@effect/vitest"
+import { extractCloudRefusalDetails } from "../src/drive/failures.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const details = extractCloudRefusalDetails({ error: { code: 400, message: "stale revision", status: "FAILED_PRECONDITION" } })
+    assert.equal(details.errorCode, "FAILED_PRECONDITION")
+    assert.equal(details.reason, "stale revision")
+  })
+})
