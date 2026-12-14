@@ -1,0 +1,26 @@
+// spec/os/android/files/storage.md, "Story: Change files only as reviewed"; spec/os/android/files/storage.md, "Story: Get back exactly what I trashed"
+import { assert, it } from "@effect/vitest"
+import { filesClient, visibleId, visibleText } from "../src/bridges/files.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\uFFFC"), undefined)
+  assert.strictEqual(visibleText("\u{16FE4}"), undefined)
+  assert.strictEqual(visibleText(" visible "), "visible")
+  assert.strictEqual(visibleId(""), undefined)
+  assert.strictEqual(visibleId("   "), undefined)
+})
+
+it.live("no file is queried, trashed or restored by blank-rendering text", () => effect {
+  let calls = 0
+  let queried: { text?: string } = {}
+  const plugin = {
+    storageQuery: async (input: { text?: string }) => { calls += 1; queried = input; return { status: "ready", entries: [] } },
+    storageRestore: async () => { calls += 1; return { status: "ready", outcomes: [] } },
+  }
+  const files = filesClient(plugin as never, "ElizaFiles")
+  assert.strictEqual((try promise(() => files.storageQuery({ text: "\u200b" }))).status, "ready")
+  assert.strictEqual(queried.text, undefined)
+  assert.strictEqual((try promise(() => files.storageRestore({ ids: ["", " \u2800"] }))).status, "invalid")
+  assert.strictEqual(calls, 1)
+})

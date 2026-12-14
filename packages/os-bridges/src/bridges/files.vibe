@@ -5,6 +5,29 @@ import type { ElizaFilesPlugin, FileOutcomeRow, FilesResult } from "./definition
 
 export type * from "./definitions/files.ts"
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+// An opaque identifier carrying a blank-rendering character anywhere is
+// refused rather than stripped into a different identifier.
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = value?.trim()
+  return trimmed === undefined || trimmed === "" || trimmed.replace(BLANK_RENDERING, "") !== trimmed ? undefined : trimmed
+}
+
+
+
 module capacitor {
   import { registerPlugin } from "@capacitor/core"
   import type { ElizaFilesPlugin } from "./definitions/files.ts"
@@ -66,15 +89,31 @@ export function filesClient(plugin: ElizaFilesPlugin = filesPlugin(), name = "El
     storageRequestAccess: (input) => settled(nativeReply(name, "storageRequestAccess", Answer, () => plugin.storageRequestAccess(input))),
     storageList: (input) => settled(nativeReply(name, "storageList", Listing, () => plugin.storageList(input))),
     storageCategory: (input) => settled(nativeReply(name, "storageCategory", Category, () => plugin.storageCategory(input))),
-    storageQuery: (input) => settled(nativeReply(name, "storageQuery", Listing, () => plugin.storageQuery(input))),
+    storageQuery: (input) => settled(nativeReply(name, "storageQuery", Listing, () => plugin.storageQuery({ ...input, text: visibleText(input.text), mimePrefix: visibleId(input.mimePrefix), folder: visibleId(input.folder) }))),
     storageReviewedIdentities: (input) => settled(nativeReply(name, "storageReviewedIdentities", Reviewed, () => plugin.storageReviewedIdentities(input))),
     storageTransfer: async (input) => receipts(input.copy ? "Copy" : "Move", await settled(nativeReply(name, "storageTransfer", Outcomes, () => plugin.storageTransfer(input)))),
     storageRename: (input) => settled(nativeReply(name, "storageRename", Placed, () => plugin.storageRename(input))),
     storageCreateFolder: (input) => settled(nativeReply(name, "storageCreateFolder", Placed, () => plugin.storageCreateFolder(input))),
-    storageTrash: async (input) => receipts("Trash", await settled(nativeReply(name, "storageTrash", Outcomes, () => plugin.storageTrash(input)))),
+    storageTrash: async (input) => {
+      const paths = input.paths.flatMap((path) => visibleId(path) ?? [])
+      return paths.length === 0
+        ? { status: "invalid" as const, message: "No path to trash renders" }
+        : receipts("Trash", await settled(nativeReply(name, "storageTrash", Outcomes, () => plugin.storageTrash({ ...input, paths }))))
+    },
     storageTrashList: (input) => settled(nativeReply(name, "storageTrashList", Trash, () => plugin.storageTrashList(input))),
-    storageRestore: (input) => settled(nativeReply(name, "storageRestore", Outcomes, () => plugin.storageRestore(input))),
-    storageEmptyTrash: async (input) => input.confirmed ? settled(nativeReply(name, "storageEmptyTrash", Erased, () => plugin.storageEmptyTrash(input))) : UNCONFIRMED,
+    storageRestore: (input) => {
+      const ids = input.ids.flatMap((id) => visibleId(id) ?? [])
+      return ids.length === 0
+        ? Promise.resolve({ status: "invalid" as const, message: "No trash id to restore renders" })
+        : settled(nativeReply(name, "storageRestore", Outcomes, () => plugin.storageRestore({ ...input, ids })))
+    },
+    storageEmptyTrash: async (input) => {
+      if (!input.confirmed) return UNCONFIRMED
+      const ids = input.ids.flatMap((id) => visibleId(id) ?? [])
+      return ids.length === 0
+        ? { status: "invalid" as const, message: "No trash id to erase renders" }
+        : settled(nativeReply(name, "storageEmptyTrash", Erased, () => plugin.storageEmptyTrash({ ...input, ids })))
+    },
     storageShare: (input) => settled(nativeReply(name, "storageShare", Handoff, () => plugin.storageShare(input))),
     storageOpen: (input) => settled(nativeReply(name, "storageOpen", Handoff, () => plugin.storageOpen(input))),
     storageSelect: (input) => settled(nativeReply(name, "storageSelect", Selection, () => plugin.storageSelect(input))),
