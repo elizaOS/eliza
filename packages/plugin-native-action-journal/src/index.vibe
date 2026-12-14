@@ -38,15 +38,16 @@ export effect function reserveJournalEntry(
   record: Readonly<Record<string, unknown>> = {},
 ) {
   const journal = try Machine
-  const next = journal.send({ type: "reserve", held }) catch effect (error) => {
+  const normalized = { ...held, ownerScope: held.ownerScope.trim(), proposalId: held.proposalId.trim() }
+  const next = journal.send({ type: "reserve", held: normalized }) catch effect (error) => {
     throw new ActionJournalRefused({
-      reason: `Cannot reserve proposal "${held.proposalId}" in scope "${held.ownerScope}" from phase ${error.state.tag}.`,
+      reason: `Cannot reserve proposal "${normalized.proposalId}" in scope "${normalized.ownerScope}" from phase ${error.state.tag}.`,
     })
   }
   if (client !== undefined) {
     try tryPromise(() => client.reserve({
-      scope: held.ownerScope,
-      proposalId: held.proposalId,
+      scope: normalized.ownerScope,
+      proposalId: normalized.proposalId,
       operationId: held.operationId,
       operationHash: held.operationHash,
       record,
@@ -98,7 +99,7 @@ export effect function finishJournalEntry(
 export effect function readJournalEntry(ownerScope: string, proposalId: string) {
   const journal = try Machine
   const entry = try journal.get()
-  return mayRead(entry, ownerScope, proposalId) ? Option.some(entry) : Option.none<Entry>()
+  return mayRead(entry, ownerScope.trim(), proposalId.trim()) ? Option.some(entry) : Option.none<Entry>()
 }
 
 export effect function receiveJournalEvent(input: unknown) {

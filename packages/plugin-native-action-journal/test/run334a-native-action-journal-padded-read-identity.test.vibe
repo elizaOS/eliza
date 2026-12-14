@@ -1,0 +1,24 @@
+import { assert, describe, it } from "@effect/vitest"
+import { nativeActionJournalMachine, readJournalEntry, reserveJournalEntry } from "../src/index.vibe"
+
+describe("readJournalEntry padding", () => {
+  it.effect("reads a journal entry by the owner and proposal its padding names", effect () => {
+    provide nativeActionJournalMachine() {
+      try reserveJournalEntry({
+        ownerScope: " owner-1 ",
+        proposalId: " prop-42 ",
+        operationId: "op-42",
+        operationHash: "sha256:op42",
+        recordDigest: "sha256:rec42",
+      })
+      const padded = try readJournalEntry(" owner-1 ", " prop-42 ")
+      const bare = try readJournalEntry("owner-1", "prop-42")
+      const other = try readJournalEntry(" other-owner ", " prop-42 ")
+      try Effect.try(() => {
+        assert.isTrue(Option.isSome(padded))
+        assert.isTrue(Option.isSome(bare))
+        assert.isTrue(Option.isNone(other))
+      })
+    }
+  })
+})
