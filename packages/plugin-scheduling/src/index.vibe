@@ -187,8 +187,8 @@ export function evaluateTrigger(spec: ScheduleTriggerSpec, nowMs: number): Trigg
     return { due, nextFireAtMs: (spec.lastFiredAt ?? 0) === 0 && spec.atMs > nowMs ? spec.atMs : null }
   }
   if (spec.kind === "relative_to_anchor") {
-    const target = spec.anchorTimeMs > 0 ? spec.anchorTimeMs + spec.offsetMs : null
-    return { due, nextFireAtMs: target !== null && target > nowMs ? target : null }
+    const target = spec.anchorTimeMs + spec.offsetMs
+    return { due, nextFireAtMs: target > nowMs ? target : null }
   }
   if (spec.kind === "during_window") {
     return { due, nextFireAtMs: nowMs < spec.windowStartMs ? spec.windowStartMs : null }

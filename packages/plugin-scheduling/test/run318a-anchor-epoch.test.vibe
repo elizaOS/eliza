@@ -1,0 +1,10 @@
+// run318a-scheduling-anchor-epoch
+import { assert, it } from "@effect/vitest"
+import { evaluateTrigger } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const evaluated = evaluateTrigger({ kind: "relative_to_anchor", anchorName: "epoch", anchorTimeMs: 0, offsetMs: 5_000 }, 1_000)
+    assert.equal(evaluated.nextFireAtMs, 5_000)
+  })
+})
