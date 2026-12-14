@@ -1,0 +1,10 @@
+// spec/core/factWrites.md, "Story: Merge every contribution once into its canonical fact"
+import { assert, it } from "@effect/vitest"
+import { mergeStrongerFactMetadata } from "../src/runtime/fact-write-dedupe.vibe"
+
+it("a stronger fact replaces a confidence that never ranked (spec/core/factWrites.md, 'Story: Merge every contribution once into its canonical fact')", () => {
+    const memory = (confidence: number) => ({ content: { text: "fact" }, metadata: { confidence } }) as never
+    assert.strictEqual(mergeStrongerFactMetadata(memory(Number.NaN), memory(0.9))?.confidence, 0.9)
+    assert.strictEqual(mergeStrongerFactMetadata(memory(0.95), memory(0.9)), null)
+    assert.strictEqual(mergeStrongerFactMetadata(memory(0.5), memory(0.9))?.confidence, 0.9)
+})
