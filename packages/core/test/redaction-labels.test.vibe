@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { mergeRedactionSpansOrThrow } from "../src/audio-redaction.vibe"
+
+it("a redaction span is labelled only with a label that reads (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () => {
+    const merged = mergeRedactionSpansOrThrow(
+        [{ startMs: 1000, endMs: 2000, labels: [" pii", "pii", " ", "name"] }],
+        { durationMs: 10_000, padMs: 0 },
+    )
+    assert.deepStrictEqual(merged[0].labels, ["name", "pii"])
+})

@@ -163,12 +163,11 @@ effect function mergeRedactionSpans(
         `span ${span.startMs}..${span.endMs} became empty after clamping`,
       )
     }
+    const labels = [...new Set((span.labels ?? []).map((label) => label.trim()).filter((label) => label !== ""))]
     padded.push({
       startMs: start,
       endMs: end,
-      ...(span.labels && span.labels.length > 0
-        ? { labels: [...span.labels] }
-        : {}),
+      ...(labels.length > 0 ? { labels } : {}),
     })
   }
 
