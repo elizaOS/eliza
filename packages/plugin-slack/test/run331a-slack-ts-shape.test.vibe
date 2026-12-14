@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { slackTsMicros } from "../src/user/web.vibe"
+
+describe("slackTsMicros shapes", () => {
+  it("reads no Slack timestamp from a shape Slack never writes", () => {
+    assert.strictEqual(slackTsMicros("-5.5"), 0)
+    assert.strictEqual(slackTsMicros("1e9.5"), 0)
+    assert.strictEqual(slackTsMicros("1700000000.-5"), 0)
+    assert.strictEqual(slackTsMicros("1700000000.123456"), 1700000000123456)
+    assert.strictEqual(slackTsMicros("1700000000.5"), 1700000000500000)
+  })
+})
