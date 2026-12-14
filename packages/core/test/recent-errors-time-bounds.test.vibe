@@ -1,0 +1,19 @@
+// spec/core/diagnostics.md, "Story: Observe a failure without failing the reporting path"
+import { assert, it } from "@effect/vitest"
+import { recentErrorsProvider } from "../src/runtime/recent-errors-provider.vibe"
+
+it("future-dated and undated reports are not recent errors (spec/core/diagnostics.md)", async () => {
+  const now = Date.now()
+  const runtime = {
+    getRecentReportedErrors: () => [
+      { scope: "test", code: "FUTURE", message: "from tomorrow", at: now + 86400000 },
+      { scope: "test", code: "UNDATED", message: "no time", at: Number.NaN },
+      { scope: "test", code: "FRESH", message: "just now", at: now - 1000 },
+    ],
+    redactSecrets: (text: string) => text,
+  }
+  const result = await recentErrorsProvider.get(runtime as never, {} as never)
+  assert.include(result.text, "FRESH")
+  assert.notInclude(result.text, "FUTURE")
+  assert.notInclude(result.text, "UNDATED")
+})

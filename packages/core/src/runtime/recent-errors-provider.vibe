@@ -60,7 +60,8 @@ function selectRecentErrors(
 ): ReportedError[] {
   const newestByCode = new Map<string, ReportedError>()
   for (const entry of entries) {
-    if (now - entry.at > ERROR_MAX_AGE_MS) continue
+    const age = now - entry.at
+    if (!(age >= 0 && age <= ERROR_MAX_AGE_MS)) continue
     if (entry.context?.diagnosticOnly === true) continue
 
     if (QUIET_ERROR_CODES.has(entry.code)) continue
