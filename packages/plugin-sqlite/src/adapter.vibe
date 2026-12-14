@@ -559,8 +559,8 @@ module node {
     async getRoomsByWorlds(worldIds: Core.UUID[], limit?: number, offset = 0): Promise<Core.Room[]> {
       if (worldIds.length === 0) return []
       const rooms = this.openDb()
-        .prepare(`SELECT data FROM eliza_rooms WHERE world_id IN (${qMarks(worldIds.length)}) ORDER BY created_at, id`)
-        .all(...worldIds)
+        .prepare(`SELECT data FROM eliza_rooms WHERE agent_id = ? AND world_id IN (${qMarks(worldIds.length)}) ORDER BY created_at, id`)
+        .all(this.agentId, ...worldIds)
         .map((r) => decodeJson<Core.Room>(r.data))
       return slicePage(rooms, offset, limit)
     }
