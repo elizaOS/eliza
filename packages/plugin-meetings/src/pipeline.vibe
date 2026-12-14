@@ -218,8 +218,9 @@ export function isHallucination(text: string): boolean {
       return true
     }
   }
-  const words = trimmed.split(/\s+/).map((word) => word.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")).filter((word) => word !== "")
-  if (words.length <= 1 && trimmed.length < 10) return true
+  const rawWords = trimmed.split(/\s+/)
+  const words = rawWords.map((word) => word.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")).filter((word) => word !== "")
+  if (rawWords.length <= 1 && trimmed.length < 10) return true
   if (words.length >= 9) {
     for (let len = 3; len <= 6; len++) {
       const phrase = words.slice(0, len).join(" ")

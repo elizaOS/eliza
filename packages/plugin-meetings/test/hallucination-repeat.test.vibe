@@ -6,5 +6,7 @@ it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(isHallucination("Thank you very much. Thank you very much. Thank you very much."), true)
     assert.strictEqual(isHallucination("We agreed to ship the report on Friday after the review meeting ends"), false)
+    assert.strictEqual(isHallucination("Agreed \u2014"), false)
+    assert.strictEqual(isHallucination("hello"), true)
   })
 })
