@@ -4,7 +4,7 @@ import { canActionRun, ContextRegistry, resolveActionContexts, type Action, type
 import { activityLabel, deviceOwner, deviceTurnPort, offeredActions, registerDeviceProposalFamily } from "@elizaos/agent-host"
 import { capabilitiesHeader, type DeviceOperation } from "@elizaos/agent"
 import { BROWSER_CONTROL_DIRECT_TYPES, BROWSER_FIND_CAPABILITY, BROWSER_RELOAD_WITHHELD_REFUSAL, BROWSER_NO_TABS_TO_CLOSE_NOTICE, BROWSER_OPEN_NEW_TAB_CAPABILITY, BROWSER_TABS_CAPABILITY, BROWSER_TABS_CLOSE_ALL_CAPABILITY, BROWSER_TABS_UNLISTED_NOTICE, browserCloseAllApprovable, browserCloseAllNotice, browserControlCapabilityAvailable, BROWSER_TABS_SHOW_CAPABILITY, browserControlFormAvailable, browserControlRefusal, browserControlReviewNotice, browserControlRunsUnreviewed, browserNavigationAvailable, describeBrowserControl, parseBrowserControl, parseBrowserNavigate, browserDestinationMatches, browserSearchQueryMatches, besideBrowserOpen, directBrowserDestination, directBrowserSearchQuery, directBrowserSiteSearch, groundBrowserDestination, groundBrowserSearchQuery, spokenBrowserDestination, typedBrowserWords, observedTabCurrent, parseNativeHistoryCommand, selectGuideComposition, validateBoardAnswerList, WEBSITE_EXPIRED_MESSAGE, WEBSITE_RESULT_RETENTION_MS } from "@elizaos/plugin-browser-client"
-import { browserAction, browserOpenAction, browserPlugin, evaluatePaymentControl, makeBrowserArbitrator, makeClipboardLease, makeInferenceSession, makeManualActivityGuide, makePairedRemoteBrowserController, makeWebsiteGoalCoordinator, opensOnScreen, withScopedClipboardLease, type BrowserPeerPort, type ClipboardBackendPort, type RenderedControlElement } from "../src/index.vibe"
+import { browserAction, browserOpenAction, browserPlugin, evaluatePaymentControl, extractPaymentEvidence, makeBrowserArbitrator, makeClipboardLease, makeInferenceSession, makeManualActivityGuide, makePairedRemoteBrowserController, makeWebsiteGoalCoordinator, opensOnScreen, withScopedClipboardLease, type BrowserPeerPort, type ClipboardBackendPort, type RenderedControlElement } from "../src/index.vibe"
 import { browserProposalFamily } from "../src/proposal.vibe"
 import { BROWSER_VIEW, type BrowserViewAsked, type BrowserViewAsker, type BrowserViewWait } from "../src/native-browser.vibe"
 
@@ -1006,7 +1006,10 @@ it.effect(`Classify payment controls, report ticked or unclear opt-in boxes, gat
     optInAnswered: true,
     moneyAnswerCurrent: false,
   })
+  const suffixAmounts = ["Confirm 42 USD", "42 dollars", "5000 JPY"].map((label) =>
+    extractPaymentEvidence({ ref: "btn-suffix", tag: "button", type: "submit", label, formIndex: 1 }, [], "").ownMoney)
   try Effect.try(() => {
+    assert.deepStrictEqual(suffixAmounts, [true, true, true])
     assert.strictEqual(askOptIn.consequence, "GuideMoney")
     assert.strictEqual(askOptIn.handoff, "AskAboutOptIns")
     assert.isFalse(askOptIn.agentMayPress)
