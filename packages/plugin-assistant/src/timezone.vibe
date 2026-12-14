@@ -22,6 +22,7 @@ const aliases: Readonly<Record<string, string>> = {
   mt: "America/Denver", mst: "America/Denver", mdt: "America/Denver", mountain: "America/Denver",
   ct: "America/Chicago", cst: "America/Chicago", cdt: "America/Chicago", central: "America/Chicago",
   et: "America/New_York", est: "America/New_York", edt: "America/New_York", eastern: "America/New_York",
+  wib: "Asia/Jakarta", wita: "Asia/Makassar", wit: "Asia/Jayapura",
 }
 
 export function resolveZone(named: string): string | undefined {
@@ -29,7 +30,10 @@ export function resolveZone(named: string): string | undefined {
   if (plain === "" || plain.length > 64) return undefined
   const alias = plain.toLowerCase()
   if (Object.hasOwn(aliases, alias)) return aliases[alias]
-  if (/^[+-](?:[01]\d|2[0-3]):[0-5]\d$/u.test(plain)) return ianaZone(plain)
+  const offset = /^(?:utc|gmt)?\s*([+-])(\d{1,2})(?::([0-5]\d))?$/iu.exec(plain)
+  if (offset !== null && Number(offset[2]) <= 23) {
+    return ianaZone(`${offset[1]}${offset[2].padStart(2, "0")}:${offset[3] ?? "00"}`)
+  }
   return /^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+){0,3}$/u.test(plain) ? ianaZone(plain) : undefined
 }
 
