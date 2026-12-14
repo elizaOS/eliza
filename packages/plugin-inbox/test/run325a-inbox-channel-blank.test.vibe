@@ -1,0 +1,10 @@
+// run325a-inbox-channel-blank
+import { assert, it } from "@effect/vitest"
+import { resolveChannelName } from "../src/inbox/deep-links.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.equal(resolveChannelName("discord", "  ", "Ada"), "Ada (discord)")
+    assert.equal(resolveChannelName("discord", " Room "), "Room")
+  })
+})
