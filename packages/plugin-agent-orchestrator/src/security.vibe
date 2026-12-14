@@ -447,7 +447,7 @@ export effect function assertSafeGitRemote(remote: string): string!UnsafeGitRemo
   if (parsed.protocol !== "https:") {
     throw new UnsafeGitRemoteError({ remote, reason: "https_required" })
   }
-  if (!ALLOWED_REPO_HOSTS.has(parsed.hostname.toLowerCase())) {
+  if (!ALLOWED_REPO_HOSTS.has(parsed.hostname.toLowerCase().replace(/\.+$/u, ""))) {
     throw new UnsafeGitRemoteError({ remote, reason: `disallowed_host_${parsed.hostname}` })
   }
   if (parsed.username !== "" || parsed.password !== "") {
