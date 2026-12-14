@@ -91,7 +91,7 @@ export function ipv4Valid(value: string): boolean {
 
 export function ipv6Valid(value: string): boolean {
   if (!value.includes(":")) return false
-  const lower = value.toLowerCase()
+  let lower = value.toLowerCase()
   if (
     lower === "::"
     || lower === "::1"
@@ -101,6 +101,14 @@ export function ipv6Valid(value: string): boolean {
     return false
   }
   if (/^[0-9a-f]{2}(?::[0-9a-f]{2}){5}$/.test(lower)) return false
+  const embedded = /^(.*):(\d{1,3}(?:\.\d{1,3}){3})$/.exec(lower)
+  if (embedded !== null) {
+    if (!ipv4Valid(embedded[2] ?? "")) return false
+    const octets = (embedded[2] ?? "").split(".").map(Number)
+    lower = `${embedded[1]}:${(((octets[0] ?? 0) << 8) | (octets[1] ?? 0)).toString(16)}:${(((octets[2] ?? 0) << 8) | (octets[3] ?? 0)).toString(16)}`
+  } else if (lower.includes(".")) {
+    return false
+  }
   const halves = lower.split("::")
   if (halves.length > 2) return false
   const left = halves[0] ? halves[0].split(":") : []
@@ -109,7 +117,8 @@ export function ipv6Valid(value: string): boolean {
   if (halves.length === 1) {
     if (groups.length !== 8) return false
   } else {
-    if (groups.length < 2 || groups.length > 7) return false
+    if (groups.length < 1 || groups.length > 7) return false
+    if (lower.endsWith("::") && groups.every((group) => /^\d{1,2}$/.test(group))) return false
   }
   return groups.every((group) => /^[0-9a-f]{1,4}$/.test(group))
 }
@@ -332,7 +341,7 @@ function findIpv4Spans(text: string): Array<{ value: string; start: number; end:
 }
 
 const IPV6_CANDIDATE_PATTERN =
-  /(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{1,4}:){2,7}[0-9A-Fa-f]{1,4}(?![0-9A-Fa-f:])|(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{1,4}:){1,6}:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,5}(?![0-9A-Fa-f:])/g
+  /(?<![0-9A-Fa-f:.])(?:(?:[0-9A-Fa-f]{1,4}:){1,6}:?(?:\d{1,3}\.){3}\d{1,3}|::(?:[0-9A-Fa-f]{1,4}:){0,5}(?:\d{1,3}\.){3}\d{1,3}|::(?:[0-9A-Fa-f]{1,4}:){0,6}[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){1,6}:|(?:[0-9A-Fa-f]{1,4}:){2,7}[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){1,6}:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,5})(?![0-9A-Fa-f:])/g
 
 function findIpv6Spans(text: string): Array<{ value: string; start: number; end: number }> {
   if (!text.includes(":")) return []
