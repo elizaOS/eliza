@@ -1,0 +1,28 @@
+// spec/os/image/product.md, "Story: Compose my product from a pinned device profile"
+import { assert, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { rewriteFstabAvbOwners } from "../src/image/verified-boot.vibe"
+
+const mounts = ["system", "system_dlkm", "system_ext", "product", "vendor", "vendor_dlkm", "boot", "init_boot"]
+const table = (extra = "") => mounts
+  .map((mount) => `/dev/block/by-name/${mount} /${mount} ext4 ro,avb=vbmeta 0 0`)
+  .join("\n") + extra
+
+it("each AVB mount rewrites once (spec/os/image/product.md)", async () => {
+  const rewritten = await Effect.runPromise(rewriteFstabAvbOwners(table(), "fstab"))
+  assert.include(rewritten, "avb=vbmeta_system")
+  let refused = false
+  try {
+    await Effect.runPromise(rewriteFstabAvbOwners(table("\n/dev/block/by-name/system /system ext4 ro,avb=vbmeta 0 0"), "fstab"))
+  } catch {
+    refused = true
+  }
+  assert.isTrue(refused)
+  refused = false
+  try {
+    await Effect.runPromise(rewriteFstabAvbOwners(table().replace("ro,avb=vbmeta", "ro,avb=vbmeta,avb=evil"), "fstab"))
+  } catch {
+    refused = true
+  }
+  assert.isTrue(refused)
+})
