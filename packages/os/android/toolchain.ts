@@ -20,16 +20,22 @@ export function resolveAndroidSdkRoot(env: NodeJS.ProcessEnv = process.env): str
   ]);
 }
 
+function majorOf(reported: string): number {
+  const [first, second] = reported.split(".");
+  // Legacy releases name the major version second: 1.8 is Java 8, not Java 1.
+  return first === "1" && second !== undefined ? Number.parseInt(second, 10) : Number.parseInt(first ?? "", 10);
+}
+
 export function javaMajorVersion(javaHome: string | null | undefined): number | null {
   if (!javaHome || !fs.existsSync(javaHome)) return null;
   const releaseFile = path.join(javaHome, "release");
-  const release = fs.existsSync(releaseFile) ? /JAVA_VERSION="?(\d+)/.exec(fs.readFileSync(releaseFile, "utf8")) : null;
-  if (release) return Number.parseInt(release[1], 10);
+  const release = fs.existsSync(releaseFile) ? /JAVA_VERSION="?(\d+(?:\.\d+)?)/.exec(fs.readFileSync(releaseFile, "utf8")) : null;
+  if (release) return majorOf(release[1]);
   const javaBin = path.join(javaHome, "bin", "java");
   if (!fs.existsSync(javaBin)) return null;
   const result = spawnSync(javaBin, ["-version"], { encoding: "utf8" });
-  const reported = /version "?(\d+)/.exec(`${result.stderr ?? ""}${result.stdout ?? ""}`);
-  return reported ? Number.parseInt(reported[1], 10) : null;
+  const reported = /version "?(\d+(?:\.\d+)?)/.exec(`${result.stderr ?? ""}${result.stdout ?? ""}`);
+  return reported ? majorOf(reported[1]) : null;
 }
 
 export function resolveJavaHome(env: NodeJS.ProcessEnv = process.env): string | null {
