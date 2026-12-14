@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { parseEmbeddedAgentData } from "../android/embedded-agent-config.mjs"
+
+const data = (baseUrl, routes) => ({
+  host: { schema: 1, service: "com.example.Service", notification: { channel: "c", title: "t", text: "x" },
+    cloud: { baseUrl }, routes },
+  character: { name: "Eliza", system: "help" },
+  policy: { schema: 1, actions: { allowed: { READ: true } }, plugins: { load: [] } }
+})
+const throws = (work) => { try { work(); return false } catch { return true } }
+
+it.effect("no cloud origin is embedded past a port that can hold", () => effect {
+  try Effect.try(() => {
+    const routes = [{ method: "GET", path: "/a" }]
+    assert.strictEqual(throws(() => parseEmbeddedAgentData(data("https://example.com:99999", routes))), true)
+    assert.strictEqual(throws(() => parseEmbeddedAgentData(data("https://-bad-.example.com", routes))), true)
+    assert.strictEqual(throws(() => parseEmbeddedAgentData(data("https://example.com:8443", routes))), false)
+  })
+})

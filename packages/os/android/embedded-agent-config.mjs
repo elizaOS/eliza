@@ -34,7 +34,7 @@ const LAUNCH_SETTINGS = new Set([
   "EMBEDDING_BASE_URL",
 ]);
 const CLOUD_ORIGIN =
-  /^https:\/\/[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*(:[0-9]{1,5})?$/;
+  /^https:\/\/[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*(:([0-9]{1,5}))?$/;
 const string = (object, key) => {
   const value = object?.[key];
   if (value === undefined) return "";
@@ -83,7 +83,8 @@ export function parseEmbeddedAgentData({ host, character, policy }) {
     text: text(host.notification, "text"),
   };
   const baseUrl = host.cloud?.baseUrl;
-  if (typeof baseUrl !== "string" || !CLOUD_ORIGIN.test(baseUrl))
+  const origin = typeof baseUrl === "string" ? CLOUD_ORIGIN.exec(baseUrl) : null;
+  if (!origin || (origin[3] !== undefined && Number(origin[3]) > 65535))
     fail("The Eliza Cloud address must be an https origin");
   string(host.cloud, "smallModel");
   string(host.cloud, "largeModel");
