@@ -94,7 +94,32 @@ progress { width: 100%; accent-color: var(--primary) }
 <pre>expect(total([])).toBe(0)
 expect(total([50])).toBe(50)
 expect(total([60])).toBe(54)</pre></details>
-<nav><a href="#running" data-proto-id="start" data-story='spec/agentOrchestrator/lanesAndRouting.md, "Story: Route coding tasks to authorized adapters, coordinate parallel lanes safely, and compact context within budget"' data-quint="launchLane">Start both tasks</a><a href="#stale">File changed</a><a href="#denied">No write access</a></nav>
+<nav><a href="#running" data-proto-id="start" data-story='spec/agentOrchestrator/lanesAndRouting.md, "Story: Route coding tasks to authorized adapters, coordinate parallel lanes safely, and compact context within budget"' data-quint="launchLane">Start both tasks</a><a href="#sequential" data-proto-id="start-sequence">Start in sequence</a><a href="#stale">File changed</a><a href="#denied">No write access</a></nav>
+</section>
+<section id="sequential" data-proto-id="sequential" data-story='spec/agentOrchestrator/lanesAndRouting.md, "Story: Route coding tasks to authorized adapters, coordinate parallel lanes safely, and compact context within budget"' data-quint="launchLane">
+<h1>Working on the cart total</h1>
+<p>One worker at a time. The regression test will start when the implementation finishes.</p>
+<div class="row"><strong class="agent">Editing</strong><code>src/cart.ts</code></div>
+<div class="row"><strong>Waiting</strong><code>test/cart.test.ts</code></div>
+<nav><a href="#running">Continue to checks</a><a href="#cancelled" data-proto-id="cancel-wave" data-quint="cancelWave">Cancel task</a></nav>
+</section>
+<section id="cancelled" data-proto-id="cancelled" data-story='spec/agentOrchestrator/lanesAndRouting.md, "Story: Route coding tasks to authorized adapters, coordinate parallel lanes safely, and compact context within budget"' data-quint="cancelWave">
+<h1>Task cancelled</h1>
+<p>The first worker stopped. The test worker never started. No checks ran.</p>
+<details open><summary>Saved change <small>src/cart.ts</small></summary>
+<pre><del>− const sum = items.reduce(add)</del><ins>+ const sum = items.reduce(add, 0)</ins></pre></details>
+<p>The discount still needs work. Archive this task and reopen it to assign a new coordinator.</p>
+<nav><a href="#archived" data-proto-id="archive-task">Archive task</a><a href="#task">Back to project</a></nav>
+</section>
+<section id="archived" data-proto-id="archived" data-story='spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion"' data-quint="archiveTask">
+<h1>Task archived</h1>
+<details open><summary>Fix the empty cart total</summary><p>The change to <code>src/cart.ts</code> remains in your workspace. The previous worker stopped before verification.</p></details>
+<nav><a href="#reopened" data-proto-id="reopen-task">Reopen task</a><a href="#task">Back to project</a></nav>
+</section>
+<section id="reopened" data-proto-id="reopened" data-story='spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion"' data-quint="reopenTask">
+<h1>Ready to resume</h1>
+<p>The new coordinator will pick up the saved cart change, finish the discount rule and run the tests in this workspace.</p>
+<nav><a href="#running" data-proto-id="new-coordinator" data-quint="activateTask">Start new coordinator</a><a href="#archived">Archive again</a></nav>
 </section>
 <section id="running" data-proto-id="running" data-story='spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion"' data-quint="isInFlightTaskStatus">
 <h1>Checking the fix</h1>
