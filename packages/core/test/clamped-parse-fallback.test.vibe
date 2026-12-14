@@ -1,0 +1,30 @@
+// spec/core/numbers.md, "Canonical integers reject signs, leading zeroes, padding, fractions and unsafe values"
+import { assert, it } from "@effect/vitest"
+import { parseClampedFloat, parseClampedInteger } from "../src/utils/number-parsing.vibe"
+
+it("a clamped parse fallback stays inside the bounds and a NaN bound is unbounded (spec/core/numbers.md)", () => {
+  assert.deepStrictEqual(
+    {
+      intEmptyAboveMax: parseClampedInteger("", { min: 1, max: 10, fallback: 999 }),
+      intInvalidBelowMin: parseClampedInteger("abc", { min: 1, max: 10, fallback: -5 }),
+      floatEmptyAboveMax: parseClampedFloat(null, { min: 0, max: 1, fallback: 42 }),
+      floatNanMin: parseClampedFloat("5", { min: Number.NaN, max: 10 }),
+      intNanMax: parseClampedInteger("5", { min: 1, max: Number.NaN }),
+      intInRange: parseClampedInteger("7", { min: 1, max: 10, fallback: 999 }),
+      intAboveMax: parseClampedInteger("99", { min: 1, max: 10 }),
+      floatFallbackInRange: parseClampedFloat("", { min: 0, max: 1, fallback: 0.5 }),
+      intNoFallback: parseClampedInteger("x", { min: 1, max: 10 }),
+    },
+    {
+      intEmptyAboveMax: 10,
+      intInvalidBelowMin: 1,
+      floatEmptyAboveMax: 1,
+      floatNanMin: 5,
+      intNanMax: 5,
+      intInRange: 7,
+      intAboveMax: 10,
+      floatFallbackInRange: 0.5,
+      intNoFallback: undefined,
+    },
+  )
+})
