@@ -82,9 +82,11 @@ export function decodePng(bytes: Uint8Array): RawImage | undefined {
   const bitDepth = bytes[24] ?? 0
   const colorType = bytes[25] ?? 0
   if (bitDepth !== 8) return undefined
-  const channels = colorType === 6 ? 4 : colorType === 2 ? 3 : colorType === 0 ? 1 : colorType === 4 ? 2 : 0
+  const channels = colorType === 6 ? 4 : colorType === 2 ? 3 : colorType === 0 || colorType === 3 ? 1 : colorType === 4 ? 2 : 0
   if (channels === 0) return undefined
   const idatChunks: Uint8Array[] = []
+  let palette: Uint8Array | undefined
+  let paletteAlpha: Uint8Array | undefined
   let offset = 8
   while (offset + 8 <= bytes.length) {
     const length = readU32BE(bytes, offset)
@@ -94,6 +96,10 @@ export function decodePng(bytes: Uint8Array): RawImage | undefined {
     if (dataEnd > bytes.length) break
     if (type === "IDAT") {
       idatChunks.push(bytes.subarray(dataStart, dataEnd))
+    } else if (type === "PLTE") {
+      palette = bytes.subarray(dataStart, dataEnd)
+    } else if (type === "tRNS") {
+      paletteAlpha = bytes.subarray(dataStart, dataEnd)
     } else if (type === "IEND") {
       break
     }
@@ -134,7 +140,21 @@ export function decodePng(bytes: Uint8Array): RawImage | undefined {
       raw[rowOut + x] = recon
     }
   }
-  return { width: dims.width, height: dims.height, channels, data: raw }
+  if (colorType !== 3) return { width: dims.width, height: dims.height, channels, data: raw }
+  if (palette === undefined || palette.length === 0 || palette.length % 3 !== 0) return undefined
+  const outChannels = paletteAlpha === undefined ? 3 : 4
+  const data = new Uint8Array(dims.width * dims.height * outChannels)
+  for (let pixel = 0; pixel < raw.length; pixel += 1) {
+    const index = raw[pixel] ?? 0
+    const base = index * 3
+    if (base + 2 >= palette.length) return undefined
+    const at = pixel * outChannels
+    data[at] = palette[base] ?? 0
+    data[at + 1] = palette[base + 1] ?? 0
+    data[at + 2] = palette[base + 2] ?? 0
+    if (outChannels === 4) data[at + 3] = paletteAlpha?.[index] ?? 255
+  }
+  return { width: dims.width, height: dims.height, channels: outChannels, data }
 }
 
 function lumaAt(img: RawImage, x: number, y: number): number {
