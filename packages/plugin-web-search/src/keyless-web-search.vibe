@@ -315,6 +315,18 @@ module node {
     return outcome.text
   }
 
+  export function transportBounds(
+    options: Pick<KeylessWebSearchOptions, "timeoutMs" | "maxResponseBytes">,
+    defaultTimeoutMs: number,
+  ): { readonly timeoutMs: number; readonly maxResponseBytes: number } {
+    return {
+      timeoutMs: options.timeoutMs !== undefined && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
+        ? options.timeoutMs : defaultTimeoutMs,
+      maxResponseBytes: options.maxResponseBytes !== undefined && Number.isFinite(options.maxResponseBytes) && options.maxResponseBytes > 0
+        ? Math.floor(options.maxResponseBytes) : DEFAULT_RESPONSE_BYTES,
+    }
+  }
+
   function optionalSessionParam(sessionId?: string): Record<string, string> {
     return sessionId && /^[A-Za-z0-9_-]{1,100}$/.test(sessionId) ? { session_id: sessionId } : {}
   }
@@ -328,8 +340,7 @@ module node {
     const transport = {
       fetchImpl:
         options.fetchImpl ?? ((input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init)),
-      timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-      maxResponseBytes: options.maxResponseBytes ?? DEFAULT_RESPONSE_BYTES,
+      ...transportBounds(options, DEFAULT_TIMEOUT_MS),
       signal: options.signal,
     }
     const text = await callMcp(
@@ -404,8 +415,7 @@ module node {
       },
       {
         fetchImpl: options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init)),
-        timeoutMs: options.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS,
-        maxResponseBytes: options.maxResponseBytes ?? DEFAULT_RESPONSE_BYTES,
+        ...transportBounds(options, DEFAULT_FETCH_TIMEOUT_MS),
         signal: options.signal,
       },
     )
@@ -418,6 +428,7 @@ import {
   isKeylessWebSearchUnavailableError,
   KeylessWebSearchUnavailableError,
   searchKeylessWeb,
+  transportBounds,
 } from node
 
 export {
@@ -425,4 +436,5 @@ export {
   isKeylessWebSearchUnavailableError,
   KeylessWebSearchUnavailableError,
   searchKeylessWeb,
+  transportBounds,
 }

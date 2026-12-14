@@ -1,0 +1,14 @@
+// spec/webSearch/edge.md, "Provider outages stay distinct from zero-hit searches and prompt projections stay bounded"
+import { assert, it } from "@effect/vitest"
+import { transportBounds } from "../src/keyless-web-search.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(transportBounds({ timeoutMs: Number.NaN, maxResponseBytes: Number.NaN }, 15000),
+      { timeoutMs: 15000, maxResponseBytes: 256 * 1024 })
+    assert.deepStrictEqual(transportBounds({ timeoutMs: Number.POSITIVE_INFINITY, maxResponseBytes: -1 }, 5000),
+      { timeoutMs: 5000, maxResponseBytes: 256 * 1024 })
+    assert.deepStrictEqual(transportBounds({ timeoutMs: 2000, maxResponseBytes: 1024.9 }, 15000),
+      { timeoutMs: 2000, maxResponseBytes: 1024 })
+  })
+})
