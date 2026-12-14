@@ -1,0 +1,11 @@
+// spec/core/models.md, "A failure is eligible only as a refused connection, a busy or failing provider or a spent retry budget, and never for speech"
+import { assert, it } from "@effect/vitest"
+import { isInsufficientCreditsMessage } from "../src/security/model-failure.vibe"
+
+it("a bare quota mention is not an exhausted quota (spec/core/models.md)", () => {
+  assert.strictEqual(isInsufficientCreditsMessage("Your quota resets tomorrow, try again then."), false)
+  assert.strictEqual(isInsufficientCreditsMessage("quota is fine on this account"), false)
+  assert.strictEqual(isInsufficientCreditsMessage("insufficient_quota"), true)
+  assert.strictEqual(isInsufficientCreditsMessage("quota exceeded for this key"), true)
+  assert.strictEqual(isInsufficientCreditsMessage("insufficient credits"), true)
+})
