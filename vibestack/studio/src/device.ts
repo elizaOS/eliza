@@ -40,9 +40,9 @@ const PYTHON_DEFAULT_PORTS = [8000] as const;
 const API_DEFAULT_PORTS = [3000, 8080] as const;
 const DEFAULT_APP = "apps/app";
 
-function parseCommandPort(command: string | undefined): number | undefined {
+export function parseCommandPort(command: string | undefined): number | undefined {
   if (!command) return undefined;
-  const match = /(?:^|\s)(?:--port|-p)(?:\s+|=)(\d+)\b/.exec(command);
+  const match = /(?:^|\s)(?:--port|-p)(?:\s+|=)(\d+)(?![\w.])/.exec(command);
   if (!match) return undefined;
   const port = Number(match[1]);
   return Number.isInteger(port) && port > 0 && port <= 65535 ? port : undefined;
