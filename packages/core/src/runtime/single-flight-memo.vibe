@@ -13,10 +13,13 @@ export class SingleFlightMemo<V, Meta = undefined> {
     { at: number; meta: Meta; promise: Promise<V> }
   >()
 
-  constructor(
-    private readonly ttlMs: number,
-    private readonly maxEntries: number,
-  ) {}
+  private readonly ttlMs: number
+  private readonly maxEntries: number
+
+  constructor(ttlMs: number, maxEntries: number) {
+    this.ttlMs = Number.isFinite(ttlMs) && ttlMs > 0 ? ttlMs : 0
+    this.maxEntries = Number.isSafeInteger(maxEntries) && maxEntries > 0 ? maxEntries : 1
+  }
 
   peek(key: string): { meta: Meta; promise: Promise<V> } | null {
     const entry = this.entries.get(key)

@@ -1,0 +1,14 @@
+// spec/core/memo.md, "Live entries expire as monotonic time advances"
+import { assert, it } from "@effect/vitest"
+import { SingleFlightMemo } from "../src/runtime/single-flight-memo.vibe"
+
+it("a memo expires and bounds only within limits that can hold (spec/core/memo.md)", () => {
+  const expiring = new SingleFlightMemo<number>(Number.NaN, 4)
+  expiring.put("a", undefined, Promise.resolve(1))
+  assert.isNull(expiring.peek("a"))
+  const bounded = new SingleFlightMemo<number>(60_000, Number.NaN)
+  bounded.put("a", undefined, Promise.resolve(1))
+  bounded.put("b", undefined, Promise.resolve(2))
+  assert.isNull(bounded.peek("a"))
+  assert.isNotNull(bounded.peek("b"))
+})
