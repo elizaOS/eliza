@@ -1,0 +1,47 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseKeyValueXml } from "../src/utils.vibe"
+
+it("parseKeyValueXml keeps fields whose tag names carry Unicode letters (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  // Accented and CJK field names used to be truncated or skipped entirely,
+  // so the field silently vanished from the parsed result.
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<response><café>crème</café><text>yo</text></response>",
+    ),
+    { café: "crème", text: "yo" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<response><名前>太郎</名前><text>yo</text></response>",
+    ),
+    { 名前: "太郎", text: "yo" },
+  )
+  // A Unicode wrapper element is recognised without a <response> envelope.
+  assert.deepStrictEqual(
+    parseKeyValueXml("<名前><café>x</café></名前>"),
+    { café: "x" },
+  )
+  // Decomposed accents (combining mark) and astral-plane letters survive.
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<response><café>x</café><text>yo</text></response>",
+    ),
+    { "café": "x", text: "yo" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<response><𐍈abc>x</𐍈abc><text>yo</text></response>",
+    ),
+    { "𐍈abc": "x", text: "yo" },
+  )
+  // ASCII fields, list splitting, and non-XML input are unchanged.
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<response><thought>hi</thought><actions>REPLY, IGNORE</actions></response>",
+    ),
+    { thought: "hi", actions: ["REPLY", "IGNORE"] },
+  )
+  assert.strictEqual(parseKeyValueXml("hello world"), null)
+  assert.strictEqual(parseKeyValueXml(""), null)
+})
