@@ -67,7 +67,7 @@ function listParams(query: ReadonlyMap<string, string>): ListParams {
   }
 }
 
-function nativeQuery(query: ReadonlyMap<string, string>): NativeNotificationQuery {
+export function nativeQuery(query: ReadonlyMap<string, string>): NativeNotificationQuery {
   const epoch = query.get("nativeEpoch")
   const limit = query.get("limit")
   const after = query.get("afterSequence")
