@@ -180,7 +180,10 @@ export function evaluateScoreAnswer(
   answer: DecisionAnswer | undefined,
   criteriaCount?: number,
 ): ScoreEvaluation {
-  const fallbackMax = Math.max(1, (criteriaCount ?? 2) - 1)
+  const criteria = criteriaCount !== undefined && Number.isInteger(criteriaCount) && criteriaCount >= 2
+    ? criteriaCount
+    : undefined
+  const fallbackMax = Math.max(1, (criteria ?? 2) - 1)
   if (!answer || (answer.type === "score" && (!answer.probabilities || !answer.legend))) {
     return {
       expectedScore: 0,
@@ -220,7 +223,7 @@ export function evaluateScoreAnswer(
     }
   }
 
-  let maxLevel = criteriaCount !== undefined && criteriaCount >= 2 ? criteriaCount - 1 : 0
+  let maxLevel = criteria !== undefined ? criteria - 1 : 0
   const probEntries: Array<{ readonly level: number; readonly prob: number }> = []
   let totalProb = 0
   let probExpected = 0

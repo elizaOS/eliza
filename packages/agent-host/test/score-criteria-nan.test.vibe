@@ -1,0 +1,10 @@
+// spec/agent/conversation/planning.md, "Only a private device turn of the launch owner may use coding tools"
+import { assert, it } from "@effect/vitest"
+import { evaluateScoreAnswer } from "../src/conversation/decision-router.vibe"
+
+it("a decision answer is scored against a whole number of criteria (spec/agent/conversation/planning.md)", () => {
+  assert.strictEqual(evaluateScoreAnswer(undefined, Number.NaN).maxLevel, 1)
+  assert.strictEqual(evaluateScoreAnswer(undefined, 2.5).maxLevel, 1)
+  assert.strictEqual(evaluateScoreAnswer(undefined, 5).maxLevel, 4)
+  assert.strictEqual(evaluateScoreAnswer(undefined).maxLevel, 1)
+})
