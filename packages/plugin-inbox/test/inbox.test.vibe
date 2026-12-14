@@ -1249,6 +1249,8 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
 
   const scores = try scoreInboxMessages(runtime, [{ id: "m1", senderName: "Alice", channel: "gmail", snippet: "Urgent invoice" }])
   assert.equal(scores.get("m1")?.score, 92)
+  const unusableConcurrency = try scoreInboxMessages(runtime, [{ id: "m2", senderName: "Bob", channel: "gmail", snippet: "Urgent invoice" }], { concurrency: Number.NaN })
+  assert.equal(unusableConcurrency.get("m2")?.score, 92)
   const cyclic: unknown[] = []
   cyclic.push(cyclic)
   const cycleErr = Effect.as(parseFlagsEffect(cyclic), "ok") catch (err) => err.reason
