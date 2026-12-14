@@ -1,0 +1,14 @@
+// spec/agent/deviceActions/surfaces.md, "A named camera is captured only as the owner requested and the phone supports"
+import { assert, it } from "@effect/vitest"
+import { cameraWords } from "../src/device-actions/proposal/surfaces/camera-request.ts"
+
+it("a named camera overrides the selfie noun (spec/agent/deviceActions/surfaces.md)", () => {
+  const back = cameraWords("take a selfie with the back camera", "eliza")
+  assert.strictEqual(back.commanded, true)
+  assert.strictEqual(back.front, false)
+  assert.strictEqual(back.back, true)
+  assert.strictEqual(cameraWords("take a selfie", "eliza").front, true)
+  const both = cameraWords("take a picture with the front and back cameras", "eliza")
+  assert.strictEqual(both.front, true)
+  assert.strictEqual(both.back, true)
+})

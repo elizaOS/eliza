@@ -40,7 +40,7 @@ export function cameraWords(text: string, assistantName: string): CameraWords {
     units: text.length,
     hasControl,
     commanded: match !== null,
-    front: noun.toLowerCase() === "selfie" || FRONT.test(camera) || FRONT.test(otherCamera),
+    front: (camera === "" && otherCamera === "" && noun.toLowerCase() === "selfie") || FRONT.test(camera) || FRONT.test(otherCamera),
     back: BACK.test(camera) || BACK.test(otherCamera),
   };
 }
