@@ -1,0 +1,11 @@
+// spec/nativeActivityTracker/index.md, "Only a valid line from the current collector is an observation"
+import { assert, it } from "@effect/vitest"
+import { collectorLine } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(collectorLine({ ts: -1, event: "hid_idle", idleSeconds: 2 }), { tag: "MalformedLine" })
+    assert.deepStrictEqual(collectorLine({ ts: 1714000020000, event: "hid_idle", idleSeconds: -2 }), { tag: "MalformedLine" })
+    assert.deepStrictEqual(collectorLine({ ts: 1714000020000, event: "hid_idle", idleSeconds: 1.25 }), { tag: "IdleSample", sampledAtMs: 1714000020000, idleMs: 1250 })
+  })
+})
