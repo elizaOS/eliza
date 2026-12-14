@@ -10,7 +10,8 @@ export function normalizeChatIdempotencyKey(
 ): string | null {
   if (typeof value !== "string") return null
   const normalized = value.trim()
-  return normalized.length > 0 && normalized.length <= maxKeyLength
+  const cap = Number.isFinite(maxKeyLength) ? Math.floor(maxKeyLength) : 128
+  return normalized.length > 0 && normalized.length <= cap
     ? normalized
     : null
 }
