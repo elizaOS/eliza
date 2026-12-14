@@ -1,0 +1,22 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { telegramAccountClient, visibleText } from "../src/client.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it.effect("no Telegram message is sent, edited or reacted by blank-rendering text", effect () => {
+  let calls = 0
+  const transport = { request: () => { calls += 1; return Effect.succeed({ status: 200, body: {} }) } }
+  const client = telegramAccountClient(transport as never)
+  const sent = try Effect.flip(client.send("chat", "\u200b", "key"))
+  const edited = try Effect.flip(client.edit("chat", 1, "\uFFFC"))
+  const reacted = try Effect.flip(client.react("chat", 1, "\u0301"))
+  assert.strictEqual(sent.code, "TELEGRAM_BLANK_TEXT")
+  assert.strictEqual(edited.code, "TELEGRAM_BLANK_TEXT")
+  assert.strictEqual(reacted.code, "TELEGRAM_BLANK_TEXT")
+  assert.strictEqual(calls, 0)
+})

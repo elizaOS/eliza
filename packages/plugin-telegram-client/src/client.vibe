@@ -4,6 +4,33 @@ import {
   type AccountEvent, type Change, type ChatFilter, type ChatPage, type Marked, type MessagePage, type Muted, type Person, type Proposals, type SearchPage, type Status, type TelegramBotCallbackAnswer, type TelegramBotCommands, type TelegramChatPhoto, type TelegramForwardResult, type TelegramMediaData, type TelegramMeProfile, type TelegramPeerProfile, type TelegramPinResult, type TelegramProfilePhotoUpload, type TelegramSendMediaKind, type TelegramSendMediaMime, type TelegramWebApp,
 } from "./wire.schema.vibe"
 
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls) name nothing here: a value made
+// only of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; a visible value is returned
+// unmutated apart from trimming the ends. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? trimmed : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. Only a clean, visible id is returned,
+// trimmed of surrounding whitespace.
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = visibleText(value)
+  if (trimmed === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 export const telegramAccountRoot = "/api/telegram/account"
 export const telegramAccountEvent = "telegram:account"
 export const telegramAccountFeed = "module"
@@ -149,11 +176,11 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
     messageMedia: (chat, message, id) => Effect.map(call(MessageMediaReplyWire, "GET", `/media${query({ chat, message, id })}`), (reply) => reply.media),
     history: (chat, cursor, limit) => call(MessagePageWire, "GET", `/history${query({ chat, cursor, limit })}`),
     search: (text, chat, cursor, limit) => call(SearchPageWire, "GET", `/search${query({ query: text, chat, cursor, limit })}`),
-    send: (chat, text, key, replyTo) => call(ChangeWire, "POST", "/send", { chat, text, key, ...(replyTo === undefined ? {} : { replyTo }) }),
+    send: (chat, text, key, replyTo) => visibleText(text) === undefined ? Effect.fail(new TelegramAccountRefused({ status: 400, code: "TELEGRAM_BLANK_TEXT", message: "Write a message first." })) : call(ChangeWire, "POST", "/send", { chat, text, key, ...(replyTo === undefined ? {} : { replyTo }) }),
     sendMedia: (input) => call(ChangeWire, "POST", "/send-media", input),
-    edit: (chat, message, text) => call(ChangeWire, "POST", "/edit", { chat, message, text }),
+    edit: (chat, message, text) => visibleText(text) === undefined ? Effect.fail(new TelegramAccountRefused({ status: 400, code: "TELEGRAM_BLANK_TEXT", message: "Write a message first." })) : call(ChangeWire, "POST", "/edit", { chat, message, text }),
     remove: (chat, messages) => call(ChangeWire, "POST", "/delete", { chat, messages }),
-    react: (chat, message, emoji) => call(ChangeWire, "POST", "/react", { chat, message, emoji }),
+    react: (chat, message, emoji) => visibleText(emoji) === undefined ? Effect.fail(new TelegramAccountRefused({ status: 400, code: "TELEGRAM_BLANK_TEXT", message: "Choose a reaction first." })) : call(ChangeWire, "POST", "/react", { chat, message, emoji }),
     forward: (input) => call(ForwardResultWire, "POST", "/forward", input),
     pin: (input) => call(PinResultWire, "POST", "/pin", input),
     botCallback: (input) => call(BotCallbackAnswerWire, "POST", "/bot-callback", input),
