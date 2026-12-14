@@ -1,0 +1,10 @@
+// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+import { assert, it } from "@effect/vitest"
+import { buildDeepLink } from "../src/index.vibe"
+
+it("opens a WhatsApp chat from a device-suffixed JID (spec/inbox/display.md)", () => {
+  assert.strictEqual(buildDeepLink({ source: "whatsapp", room: { jid: "6281234567890:3@s.whatsapp.net" } }), "https://wa.me/6281234567890")
+  assert.strictEqual(buildDeepLink({ source: "whatsapp", room: { jid: "6281234567890@s.whatsapp.net" } }), "https://wa.me/6281234567890")
+  assert.strictEqual(buildDeepLink({ source: "whatsapp", room: { jid: "120363012345678901@g.us" } }), null)
+  assert.strictEqual(buildDeepLink({ source: "whatsapp", room: { jid: "6281234567890:3@lid" } }), null)
+})
