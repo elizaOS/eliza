@@ -337,6 +337,16 @@ it.effect("REMINDERS_MANAGE refuses an unknown list on create, toggles only the 
     await run({ op: "create_list", name: "Home" })
     const beforeAmbiguous = await run({ op: "list_reminders" })
     const homeIds = ((beforeAmbiguous.data as { readonly lists: readonly { readonly id: string; readonly name: string }[] }).lists).filter((list) => list.name === "Home").map((list) => list.id)
+    // A third list named with the first Home list's id: naming the
+    // first list by its exact id still resolves to it alone.
+    const firstHomeId = homeIds[0] ?? ""
+
+    await run({ op: "create_list", name: firstHomeId })
+
+    const exactIdCreate = await run({ op: "create", title: "By id", listName: firstHomeId })
+
+    const exactIdQuery = await run({ op: "query", listName: firstHomeId })
+
     const ambiguousCreate = await run({ op: "create", title: "Water plants", listName: "Home" })
     const ambiguousQuery = await run({ op: "query", listName: "Home" })
     const ambiguousListDelete = await run({ op: "delete_list", listName: "Home" })
@@ -346,6 +356,11 @@ it.effect("REMINDERS_MANAGE refuses an unknown list on create, toggles only the 
       afterMissingCount: ((afterMissing.data as { readonly items: readonly ReminderItem[] }).items).length,
       created: created.success,
       toggled: { success: toggled.success, subtasks },
+
+      exactIdCreate: { success: exactIdCreate.success },
+
+      exactIdQuery: { success: exactIdQuery.success, titles: ((exactIdQuery.data as { readonly items: readonly ReminderItem[] }).items).map((item) => item.title).sort() },
+
       ambiguousCreate: { success: ambiguousCreate.success, textMatches: ambiguousCreate.text === `More than one list matches "Home". Name it by id: ${homeIds.map((id) => `"Home" (${id})`).join(", ")}.` },
       ambiguousQuery: { success: ambiguousQuery.success },
       ambiguousListDelete: { success: ambiguousListDelete.success, textMatches: ambiguousListDelete.text === `More than one list matches "Home". Name it by id: ${homeIds.map((id) => `"Home" (${id})`).join(", ")}.` },
@@ -364,11 +379,15 @@ it.effect("REMINDERS_MANAGE refuses an unknown list on create, toggles only the 
         { title: "Milk", done: true },
       ],
     },
+    exactIdCreate: { success: true },
+
+    exactIdQuery: { success: true, titles: ["By id"] },
+
     ambiguousCreate: { success: false, textMatches: true },
     ambiguousQuery: { success: false },
     ambiguousListDelete: { success: false, textMatches: true },
     homeListsAfter: 2,
-    titlesAfter: ["Shop"],
+    titlesAfter: ["By id", "Shop"],
   }))
 })
 
