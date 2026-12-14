@@ -1,0 +1,10 @@
+// run322a-discord-diff-duplicates
+import { assert, it } from "@effect/vitest"
+import { diffOverwrites, diffRolePermissions } from "../src/access.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepEqual(diffRolePermissions([], ["ManageRoles", "ManageRoles"]).added, ["ManageRoles"])
+    assert.deepEqual(diffOverwrites({ allow: [], deny: [] } as never, { allow: ["ViewChannel", "ViewChannel"], deny: [] } as never).addedAllow, ["ViewChannel"])
+  })
+})
