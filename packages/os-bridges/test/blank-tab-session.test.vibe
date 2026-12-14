@@ -1,0 +1,19 @@
+// spec/os/browser/tabHost/document.md, "A tab reserves an identity only in the session the host bound"
+import { assert, it } from "@effect/vitest"
+import { BrowserTabSession, visibleText } from "../src/bridges/tab-host.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\uFFFC"), undefined)
+  assert.strictEqual(visibleText("\u{16FE4}"), undefined)
+})
+
+it.live("no tab session binds under a blank-rendering session id", () => effect {
+  const blank = new BrowserTabSession({ session: "\u200b" })
+  let refused = false
+  try { try promise(() => blank.ensure("tab1", false, async () => undefined)) } catch { refused = true }
+  assert.strictEqual(refused, true)
+  const session = new BrowserTabSession({ session: "s1" })
+  assert.strictEqual(session.notice({ session: "s1", id: "tab1", message: "\u2800" }), undefined)
+  assert.strictEqual(session.notice({ session: "s1", id: "tab1", message: "hello" }), "hello")
+})
