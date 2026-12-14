@@ -1,0 +1,18 @@
+// spec/browser/control.md, "Story: Open an address on the screen I asked from"
+import { assert, it } from "@effect/vitest"
+import { screenOpenClientId, screenOpenText } from "../src/screen-open.vibe"
+
+it("blank-rendering screen-open text reads as unset", () => {
+  assert.strictEqual(screenOpenText("\u200b"), undefined)
+  assert.strictEqual(screenOpenText("\u0301"), undefined)
+  assert.strictEqual(screenOpenText("\uFFFF"), undefined)
+  assert.strictEqual(screenOpenText("\uD800"), undefined)
+  assert.strictEqual(screenOpenText("e\u0301"), "e\u0301")
+})
+
+it("no address is opened on a blank-rendering screen client", () => {
+  assert.strictEqual(screenOpenClientId("\u2800"), undefined)
+  assert.strictEqual(screenOpenClientId("client\uFFFE-1"), undefined)
+  assert.strictEqual(screenOpenClientId("\u0301client-1"), undefined)
+  assert.strictEqual(screenOpenClientId(" client-1 "), "client-1")
+})
