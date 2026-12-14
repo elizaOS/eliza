@@ -1,0 +1,20 @@
+// spec/core/retrieval.md, "Story: Ranked retrieval"
+import { assert, it } from "@effect/vitest"
+import { BM25 } from "../src/retrieval.vibe"
+
+it("a non-finite or fractional BM25 topK is refused or floored, never crashes or over-admits (spec/core/retrieval.md)", () => {
+  const index = new BM25([
+    { text: "alpha beta gamma" },
+    { text: "alpha beta" },
+    { text: "alpha" },
+    { text: "delta epsilon zeta" },
+  ])
+  assert.strictEqual(index.search("alpha", 2).length, 2)
+  assert.strictEqual(index.search("alpha", 2.5).length, 2)
+  assert.deepStrictEqual(index.search("alpha", Number.NaN), [])
+  assert.deepStrictEqual(index.search("alpha", Number.POSITIVE_INFINITY), [])
+  assert.deepStrictEqual(index.search("alpha", 0), [])
+  assert.strictEqual(index.searchPhrase("alpha beta", 1).length, 1)
+  assert.deepStrictEqual(index.searchPhrase("alpha beta", Number.NaN), [])
+  assert.deepStrictEqual(index.searchPhrase("alpha beta", Number.POSITIVE_INFINITY), [])
+})
