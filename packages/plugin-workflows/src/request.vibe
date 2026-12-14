@@ -10,8 +10,10 @@ export function normalizeWorkflowName(value: string): string {
   return value.normalize("NFKC").toLowerCase().replace(/[“”"‘’']/g, "").replace(/\s+/g, " ").trim()
 }
 
+const latinLetters: Readonly<Record<string, string>> = { "æ": "ae", "œ": "oe", "ø": "o", "ß": "ss", "ł": "l", "đ": "d", "ð": "d", "þ": "th", "ħ": "h", "ŋ": "n" }
+
 function foldLatinMarks(value: string): string {
-  return value.normalize("NFKD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFKC")
+  return value.normalize("NFKD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFKC").toLowerCase().replace(/[æœøßłđðþħŋ]/gu, (letter) => latinLetters[letter] ?? letter)
 }
 
 function withoutFiller(value: string): string {

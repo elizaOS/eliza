@@ -1,0 +1,21 @@
+// spec/workflow/lifecycle.md, "A search ranks workflows by how many of its words their name or description holds"
+import { assert, it } from "@effect/vitest"
+import { searchWorkflows, type WorkflowView } from "../src/request.vibe"
+import { spokenName } from "../src/when.vibe"
+
+const view = (id: string, name: string): WorkflowView => ({
+  id, name, description: "", active: true, versionId: id, createdAt: "2030-01-01T00:00:00.000Z", updatedAt: "2030-01-01T00:00:00.000Z",
+  removed: false, origin: "manual", steps: [],
+})
+
+it("finds a workflow named with a letter that has no decomposition (spec/workflow/lifecycle.md)", () => {
+  const workflows = [view("soren", "Søren digest"), view("strasse", "Straße walk"), view("lukasz", "Łukasz call"), view("aesop", "Æsop fables"), view("cafe", "Café digest")]
+  assert.deepStrictEqual(searchWorkflows(workflows, "soren").map((workflow) => workflow.id), ["soren"])
+  assert.deepStrictEqual(searchWorkflows(workflows, "strasse").map((workflow) => workflow.id), ["strasse"])
+  assert.deepStrictEqual(searchWorkflows(workflows, "lukasz").map((workflow) => workflow.id), ["lukasz"])
+  assert.deepStrictEqual(searchWorkflows(workflows, "aesop").map((workflow) => workflow.id), ["aesop"])
+  assert.deepStrictEqual(searchWorkflows(workflows, "cafe").map((workflow) => workflow.id), ["cafe"])
+  assert.deepStrictEqual(searchWorkflows(workflows, "plumber"), [])
+  assert.strictEqual(spokenName("Søren digest"), spokenName("Soren digest"))
+  assert.strictEqual(spokenName("Straße walk"), "strasse walk")
+})
