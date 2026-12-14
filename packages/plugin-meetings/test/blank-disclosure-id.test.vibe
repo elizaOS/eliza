@@ -15,6 +15,8 @@ it("no transcript is scoped to a blank-rendering entity", () => {
   assert.strictEqual(scopedEntityIdOf(embedded), "owner-1")
   const padded = { entityId: "owner-1", metadata: { scopedToEntityId: " owner-2 " } } as never
   assert.strictEqual(scopedEntityIdOf(padded), "owner-2")
+  const markPrefixed = { entityId: "owner-1", metadata: { scopedToEntityId: "\u0301owner-2" } } as never
+  assert.strictEqual(scopedEntityIdOf(markPrefixed), "owner-1")
 })
 
 it("no session is disclosed under a blank-rendering transcript id", async () => {
@@ -25,4 +27,6 @@ it("no session is disclosed under a blank-rendering transcript id", async () => 
   assert.strictEqual("transcriptId" in lone, false)
   const visible = await selectSessionForViewer(runtime, undefined, { id: "s1", transcriptId: " t1 " } as never)
   assert.strictEqual(visible.transcriptId, "t1")
+  const markPrefixed = await selectSessionForViewer(runtime, undefined, { id: "s1", transcriptId: "\u0301t1" } as never)
+  assert.strictEqual("transcriptId" in markPrefixed, false)
 })
