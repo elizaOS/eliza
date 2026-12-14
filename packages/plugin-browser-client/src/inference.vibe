@@ -27,6 +27,10 @@ export type PreparedContent =
 
 const DEFAULT_SECRET_PATTERNS: readonly RegExp[] = [
   /\b(?:sk|pk|rk|ghp|gho|glpat|xox[baprsoe])-[A-Za-z0-9_-]{8,}\b/gu,
+  /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/gu,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/gu,
+  /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/gu,
+  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/gu,
   /\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*\b/giu,
   /\b(?:\d[ -]?){13,19}\b/gu,
 ]
