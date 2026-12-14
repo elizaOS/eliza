@@ -1,0 +1,11 @@
+// spec/health/index.md, "Story: Review recorded sleep and device activity"
+import { assert, it } from "@effect/vitest"
+import { parseTimestampMs } from "../src/connectors.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(parseTimestampMs("2026-02-30T00:00:00Z"), undefined)
+    assert.strictEqual(parseTimestampMs("2026-02-28T00:00:00Z"), Date.UTC(2026, 1, 28))
+    assert.strictEqual(parseTimestampMs("2024-02-29T00:00:00Z"), Date.UTC(2024, 1, 29))
+  })
+})

@@ -196,7 +196,7 @@ function normalizeSourceSegment(raw: string | undefined, fallback: string): stri
   return cleaned === "" ? fallback : cleaned
 }
 
-function parseTimestampMs(raw: string | number | undefined): number | undefined {
+export function parseTimestampMs(raw: string | number | undefined): number | undefined {
   if (typeof raw === "number") return Number.isSafeInteger(raw) ? raw : Number.isFinite(raw) ? Math.trunc(raw) : undefined
   if (typeof raw !== "string") return undefined
   const trimmed = raw.trim()
@@ -204,6 +204,14 @@ function parseTimestampMs(raw: string | number | undefined): number | undefined 
   if (/^-?\d+$/.test(trimmed)) {
     const parsed = Number.parseInt(trimmed, 10)
     return Number.isSafeInteger(parsed) ? parsed : undefined
+  }
+  const isoDay = /^(\d{4})-(\d{2})-(\d{2})(?:[Tt ]|$)/.exec(trimmed)
+  if (isoDay !== null) {
+    const year = Number(isoDay[1])
+    const month = Number(isoDay[2])
+    const day = Number(isoDay[3])
+    const probe = new Date(Date.UTC(year, month - 1, day))
+    if (probe.getUTCFullYear() !== year || probe.getUTCMonth() !== month - 1 || probe.getUTCDate() !== day) return undefined
   }
   const parsed = Date.parse(trimmed)
   return Number.isFinite(parsed) ? Math.trunc(parsed) : undefined
