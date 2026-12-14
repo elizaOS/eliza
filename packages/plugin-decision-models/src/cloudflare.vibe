@@ -35,7 +35,7 @@ export interface CloudflareClefAdapterOptions {
 }
 
 effect function normalizeClefModelSelector(raw: string | undefined) {
-  const trimmed = (raw ?? DEFAULT_CLOUDFLARE_CLEF_MODEL).trim()
+  const trimmed = (raw ?? DEFAULT_CLOUDFLARE_CLEF_MODEL).trim().toLowerCase()
   const withoutPrefix = trimmed.startsWith("@cf/cloudflare/") ? trimmed.slice("@cf/cloudflare/".length) : trimmed
   if (withoutPrefix === "clef-2" || withoutPrefix === "clef-flash" || withoutPrefix === "clef-omni") {
     return withoutPrefix as CloudflareClefModelSelector
@@ -87,9 +87,9 @@ export function createCloudflareClefAdapter(options: CloudflareClefAdapterOption
   const rawBaseUrl = options.baseUrl ?? DEFAULT_CLOUDFLARE_AI_BASE_URL
   const rawDefaultModel = options.model ?? DEFAULT_CLOUDFLARE_CLEF_MODEL
   const defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_DECISION_TIMEOUT_MS
-  const cleanedLabel = rawDefaultModel.trim().startsWith("@cf/cloudflare/")
-    ? rawDefaultModel.trim()
-    : `@cf/cloudflare/${rawDefaultModel.trim() || DEFAULT_CLOUDFLARE_CLEF_MODEL}`
+  const cleanedLabel = rawDefaultModel.trim().toLowerCase().startsWith("@cf/cloudflare/")
+    ? rawDefaultModel.trim().toLowerCase()
+    : `@cf/cloudflare/${rawDefaultModel.trim().toLowerCase() || DEFAULT_CLOUDFLARE_CLEF_MODEL}`
 
   const decideEffect = effect (params: DecisionParams): DecisionResult!DecisionModelFailed => {
     if (accountId === "") {

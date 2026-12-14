@@ -1,0 +1,10 @@
+// run330a-decision-clef-case
+import { assert, it } from "@effect/vitest"
+import { createCloudflareClefAdapter } from "../src/cloudflare.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(createCloudflareClefAdapter({ accountId: "a", apiToken: "t", model: "@CF/Cloudflare/CLEF-2" }).model, "@cf/cloudflare/clef-2")
+    assert.strictEqual(createCloudflareClefAdapter({ accountId: "a", apiToken: "t", model: "CLEF-FLASH" }).model, "@cf/cloudflare/clef-flash")
+  })
+})
