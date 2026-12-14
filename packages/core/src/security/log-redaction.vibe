@@ -32,6 +32,8 @@ const SENSITIVE_KEY_SUBSTRINGS: readonly string[] = [
   "verificationcode",
   "onetimecode",
   "authcode",
+  "seedphrase",
+  "pincode",
   "webhook",
   "connectionstring",
   "cookie",
