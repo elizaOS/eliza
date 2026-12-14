@@ -1,0 +1,17 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { completeUserReferenceView, describeUserReference, userReferenceLogView } from "../src/utils/reference-echo.vibe"
+
+it("a quoted user reference escapes quotes and backslashes and refuses control characters (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.strictEqual(describeUserReference("Alice", "target"), '\"Alice\"')
+  assert.strictEqual(describeUserReference('a"b', "target"), '\"a\\\"b\"')
+  assert.strictEqual(describeUserReference("a\\b", "target"), '\"a\\\\b\"')
+  assert.strictEqual(describeUserReference("a\u001b[31mred", "target"), "target")
+  assert.strictEqual(describeUserReference("a\tb", "target"), "target")
+})
+
+it("log views of a user reference carry no terminal control characters (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.strictEqual(userReferenceLogView("a\u001b[31mb"), "a [31mb")
+  assert.strictEqual(completeUserReferenceView("a\u0007b"), "a b")
+  assert.strictEqual(userReferenceLogView("  Alice   Bob  "), "Alice Bob")
+})
