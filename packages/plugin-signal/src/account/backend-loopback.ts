@@ -300,7 +300,6 @@ function decodeBridgeMessage(raw: unknown, fallbackWireChat: string, state: Loop
   const timestamp = Math.max(0, Math.trunc(readNum(rec, "timestamp") ?? 0))
   const rawId = rec.id ?? rec.messageId
   if (rawId === undefined && timestamp === 0 && readStr(rec, "text") === undefined) return undefined
-  const id = numericMessageId(rawId, timestamp, state)
   const direction = readStr(rec, "direction")
   const out = readBool(rec, "out") ?? (direction === "outbound")
   const rawSenderId = readStr(rec, "senderId")?.trim()
@@ -309,6 +308,13 @@ function decodeBridgeMessage(raw: unknown, fallbackWireChat: string, state: Loop
     : (out ? state.profile?.aci ?? "aci:self" : wireChat)
   const senderName = readStr(rec, "senderName")?.trim()
   const text = readStr(rec, "text") ?? ""
+  const hasId = (typeof rawId === "number" && Number.isSafeInteger(rawId) && rawId > 0)
+    || (typeof rawId === "string" && rawId.trim() !== "")
+  const id = numericMessageId(
+    hasId ? rawId : `no-id:${JSON.stringify([wireChat, senderId, timestamp, out, text])}`,
+    timestamp,
+    state,
+  )
   const rawAttachments = Array.isArray(rec.attachments) ? rec.attachments : []
   const attachments: SignalAttachment[] = []
   for (const item of rawAttachments) {
