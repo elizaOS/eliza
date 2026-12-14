@@ -64,6 +64,7 @@ module node {
     maxBytes: number,
     allowedRoot?: string,
   ): Promise<{ readonly sourceRef: string; readonly bytes: Uint8Array }> {
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new Error("Local video byte budget cannot hold.")
     const resolved = await realpath(candidatePath)
     if (allowedRoot !== undefined) {
       const root = await realpath(allowedRoot)
