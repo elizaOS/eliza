@@ -1,0 +1,11 @@
+// run330a-files-image-type-case
+import { assert, it } from "@effect/vitest"
+import { imageAdmitted } from "../src/documents/images.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(imageAdmitted({ type: "image/JPEG", size: 1024 }), true)
+    assert.strictEqual(imageAdmitted({ type: "image/jpeg; charset=binary", size: 1024 }), true)
+    assert.strictEqual(imageAdmitted({ type: "image/gif", size: 1024 }), false)
+  })
+})
