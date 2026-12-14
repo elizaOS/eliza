@@ -1,9 +1,17 @@
 // spec/webSearch/index.md, "Browser reads stay on the dispatched target profile and tab"
 import { assert, it } from "@effect/vitest"
-import { canSearchInBrowser } from "../src/browser-search.vibe"
+import { parseFrames } from "../src/browser-search.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof canSearchInBrowser, "function")
+    const frame = (frameId: number, readyState: string) => ({
+      complete: true, frameId, url: "https://example.com/", title: "t", text: "x", readyState, elements: [],
+    })
+    assert.strictEqual(parseFrames([frame(1, "complete"), frame(1, "complete")]), "incomplete")
+    assert.strictEqual(parseFrames([frame(1.5, "complete")]), "incomplete")
+    assert.strictEqual(parseFrames([frame(-1, "complete")]), "incomplete")
+    assert.strictEqual(parseFrames([frame(1, "loading")]), "incomplete")
+    const ok = parseFrames([frame(1, "complete"), frame(2, "complete")])
+    assert.strictEqual(Array.isArray(ok) && ok.length, 2)
   })
 })

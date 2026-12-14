@@ -150,7 +150,7 @@ function unwrapReceipt(
   return input.value.result
 }
 
-function parseFrames(value: unknown): PageFrame[] | "empty" | "incomplete" | "invalid_links" {
+export function parseFrames(value: unknown): PageFrame[] | "empty" | "incomplete" | "invalid_links" {
   if (!Array.isArray(value) || value.length === 0) return "empty"
   const out: PageFrame[] = []
   const seenFrameIds = new Set<number>()
