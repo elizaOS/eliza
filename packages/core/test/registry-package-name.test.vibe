@@ -1,0 +1,12 @@
+// spec/core/catalog.md, "Story: Discover and register first-party capabilities"
+import { assert, it } from "@effect/vitest"
+import { isValidRegistryPackageName } from "../src/catalog/runtime-kernel.vibe"
+
+it("a package is registered only under a name that can be published (spec/core/catalog.md)", () => {
+  assert.isFalse(isValidRegistryPackageName("a..b"))
+  assert.isFalse(isValidRegistryPackageName("a-"))
+  assert.isFalse(isValidRegistryPackageName("a."))
+  assert.isFalse(isValidRegistryPackageName("@scope/pkg-"))
+  assert.isTrue(isValidRegistryPackageName("@elizaos/plugin-x"))
+  assert.isTrue(isValidRegistryPackageName("plugin-x"))
+})
