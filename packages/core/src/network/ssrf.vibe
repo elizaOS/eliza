@@ -417,12 +417,15 @@ module pinning {
       const candidates = requestedFamily === 4 || requestedFamily === 6
         ? records.filter((entry) => entry.family === requestedFamily)
         : records
-      const usable = candidates.length > 0 ? candidates : records
-      if (opts.all) {
-        cb(null, usable)
+      if (candidates.length === 0) {
+        cb(Object.assign(new Error(requestedFamily === 4 || requestedFamily === 6 ? `No pinned IPv${requestedFamily} address for ${normalizedHost}` : `No pinned address for ${normalizedHost}`), { code: "ENOTFOUND" }), [])
         return
       }
-      const chosen = usable[index % usable.length]
+      if (opts.all) {
+        cb(null, candidates)
+        return
+      }
+      const chosen = candidates[index % candidates.length]
       index += 1
       cb(null, chosen.address, chosen.family)
     }
