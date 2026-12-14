@@ -1,0 +1,13 @@
+// spec/openai/index.md, "An attempt can change upstream only before publishing any output"
+import { assert, it } from "@effect/vitest"
+import { parseToolCallArguments, parseWireToolCalls } from "../src/schema.vibe"
+
+it('a no-argument tool call sent with empty arguments reads as an empty object (spec/openai/index.md, "An attempt can change upstream only before publishing any output")', () => {
+  assert.deepStrictEqual(parseToolCallArguments(""), {})
+  assert.deepStrictEqual(parseToolCallArguments("  "), {})
+  assert.deepStrictEqual(parseToolCallArguments("null"), {})
+  assert.deepStrictEqual(parseToolCallArguments('{"city":"Jakarta"}'), { city: "Jakarta" })
+  assert.strictEqual(parseToolCallArguments("{not json"), "{not json")
+  const calls = parseWireToolCalls([{ id: "call_1", function: { name: "ping", arguments: "" } }], new Map())
+  assert.deepStrictEqual(calls[0]?.arguments, {})
+})
