@@ -1,0 +1,38 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseKeyValueXml } from "../src/utils.vibe"
+
+it("parseKeyValueXml canonicalises capitalised canonical field names (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<response><Thought>hi</Thought><Text>yo</Text></response>",
+    ),
+    { thought: "hi", text: "yo" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<response><THOUGHT>hi</THOUGHT><TEXT>yo</TEXT></response>",
+    ),
+    { thought: "hi", text: "yo" },
+  )
+  // Capitalised list fields split like their lowercase spelling.
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<response><Actions>REPLY, IGNORE</Actions><Providers>a, b</Providers><Evaluators>c</Evaluators></response>",
+    ),
+    {
+      actions: ["REPLY", "IGNORE"],
+      providers: ["a", "b"],
+      evaluators: ["c"],
+    },
+  )
+  // Lowercase fields, custom camelCase keys, and non-XML input are unchanged.
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<response><thought>hi</thought><agentId>abc</agentId><CustomField>x</CustomField></response>",
+    ),
+    { thought: "hi", agentId: "abc", CustomField: "x" },
+  )
+  assert.strictEqual(parseKeyValueXml("hello world"), null)
+  assert.strictEqual(parseKeyValueXml(""), null)
+})
