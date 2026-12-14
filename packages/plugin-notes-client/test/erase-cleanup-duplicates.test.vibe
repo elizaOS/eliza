@@ -1,0 +1,17 @@
+// spec/notes/trash.md, "A recording's cleanup is acknowledged only with the device's proof that the audio is gone"
+import { assert, it } from "@effect/vitest"
+import { createNotesClient } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  const receipt = { operationId: "op-1", noteId: "note-1", audioId: "audio-1", deletedAt: "2026-03-10T00:00:00.000Z" }
+  const client = createNotesClient({
+    fetch: () => Promise.resolve({
+      success: true,
+      data: { erased: 1, recordingCleanup: [receipt, receipt], state: { notes: [], revision: 1 } },
+    }),
+  })
+  const exit = try Effect.exit(tryPromise(() => client.eraseTrash({ scope: "all", expectedRevision: 1 })))
+  try Effect.try(() => {
+    assert.isTrue(Exit.isFailure(exit))
+  })
+})

@@ -135,6 +135,11 @@ export function createNotesClient(api: NotesTransport) {
     },
     async eraseTrash(review: NotesTrashErase, signal?: AbortSignal): Promise<{ erased: number; recordingCleanup: NotesTrashRecordingCleanup[]; state: NotesSnapshot }> {
       const result = await run(erasedOf(await data("/api/notes/trash/erase", review, signal)))
+      const operationIds = result.recordingCleanup.map((entry) => entry.operationId)
+      if (new Set(operationIds).size !== operationIds.length
+        || result.recordingCleanup.some((entry) => entry.operationId.trim() === "" || entry.noteId.trim() === "" || entry.audioId.trim() === "")) {
+        throw new NotesClientRefused({ message: "Notes trash erase returned duplicate or unnamed recording cleanup receipts." })
+      }
       return {
         erased: result.erased,
         recordingCleanup: result.recordingCleanup.map((entry) => ({ ...entry })),
