@@ -1,0 +1,10 @@
+// spec/cloud/returnPages.md, "Story: Bring me back to the app when its link did not open"
+import { assert, it } from "@effect/vitest"
+import { styleHashes } from "../src/pages/forward-script.vibe"
+
+it("a return page style is hashed however its tag is written", () => {
+  const bare = styleHashes("<style>a{color:red}</style>")
+  assert.strictEqual(bare.length, 1)
+  assert.deepStrictEqual(styleHashes('<style type="text/css">a{color:red}</style>'), bare)
+  assert.deepStrictEqual(styleHashes("<STYLE >a{color:red}</STYLE>"), bare)
+})
