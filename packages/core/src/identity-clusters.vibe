@@ -91,7 +91,14 @@ effect function verifiedClusterIds(runtime: IAgentRuntime, entityId: UUID) {
   if (!resolver?.getVerifiedMemberEntityIds) return [entityId]
   const getVerifiedMemberEntityIds = resolver.getVerifiedMemberEntityIds.bind(resolver)
   const relatedEntityIds = try foreign(() => getVerifiedMemberEntityIds(entityId))
-  return Array.from(new Set([entityId, ...relatedEntityIds]))
+  return Array.from(
+    new Set([
+      entityId,
+      ...relatedEntityIds.filter(
+        (id) => typeof id === "string" && id.length > 0,
+      ),
+    ]),
+  )
 }
 
 export effect function getVerifiedRelatedEntityIds(

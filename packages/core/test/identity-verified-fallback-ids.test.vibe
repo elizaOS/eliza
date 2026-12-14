@@ -1,0 +1,21 @@
+// spec/core/entities.md, "Each mutation invalidates exactly the affected cache families"
+import { assert, it } from "@effect/vitest"
+import { getVerifiedRelatedEntityIdsPromise } from "../src/identity-clusters.vibe"
+
+it("fallback cluster ids are verified before they are trusted (spec/core/entities.md)", async () => {
+  const entityId = "11111111-1111-4111-8111-111111111111"
+  const memberId = "22222222-2222-4222-8222-222222222222"
+  const runtime = {
+    agentId: "33333333-3333-4333-8333-333333333333",
+    getService: (key: string) =>
+      key === "relationships"
+        ? {
+            getVerifiedMemberEntityIds: async () => [memberId, "", 123, null],
+          }
+        : null,
+  }
+  assert.deepStrictEqual(
+    await getVerifiedRelatedEntityIdsPromise(runtime as never, entityId as never),
+    [entityId, memberId],
+  )
+})
