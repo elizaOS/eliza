@@ -28,6 +28,12 @@ export interface RunTerminalState {
 }
 
 export effect function recordRunActionResult(state: RunTerminalState, result: ActionResult) {
+  if (state.terminalRequest) {
+    throw new ElizaError("Run action results cannot be recorded after terminalization was requested", {
+      code: "RUN_EFFECT_AFTER_TERMINAL",
+      context: { runId: state.runId, messageId: state.message.id },
+    })
+  }
   state.settledEffects = try mergeEffectReceipts(state.settledEffects, result.effectReceipts)
 }
 

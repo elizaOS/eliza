@@ -1,0 +1,20 @@
+// spec/core/terminal.md, "The first request freezes complete outcome evidence and owns one scheduled task"
+import { assert, it } from "@effect/vitest"
+import { RunTerminalOwner } from "../src/runtime/run-terminal-owner.vibe"
+
+it("no action result is recorded after the freeze (spec/core/terminal.md)", async () => {
+  const runtime = {
+    agentId: "agent-1",
+    reportError: () => undefined,
+    emitEvent: () => undefined,
+  }
+  const owner = new RunTerminalOwner(
+    runtime as never,
+    "run-1" as never,
+    { id: "message-1", roomId: "room-1", entityId: "entity-1" } as never,
+    Date.now(),
+  )
+  owner.recordActionResult({ effectReceipts: [] } as never)
+  await owner.request({ status: "completed", effects: [] } as never)
+  assert.throws(() => owner.recordActionResult({ effectReceipts: [] } as never))
+})
