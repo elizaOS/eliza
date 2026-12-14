@@ -1,0 +1,17 @@
+// spec/os/agentService/channel.md, "Story: Ask the agent only on the routes my app allows"
+import { assert, it } from "@effect/vitest"
+import { agentClient } from "../src/bridges/agent.vibe"
+
+it.effect("the agent is reported only at counts and statuses that can hold (spec/os/agentService/channel.md)", effect () => {
+  const client = (status: unknown, response: unknown) => agentClient({
+    getStatus: async () => status,
+    request: async () => response,
+  } as never)
+  const sound = { available: true, state: "running", epoch: 1, requestBodyLimit: 1024 }
+  const negative = try promise(() => client({ ...sound, epoch: -1 }, { status: 200, data: null }).getStatus()) catch effect () => "refused"
+  assert.strictEqual(negative, "refused")
+  const impossible = try promise(() => client(sound, { status: 999, data: null }).request({} as never)) catch effect () => "refused"
+  assert.strictEqual(impossible, "refused")
+  assert.strictEqual((try promise(() => client(sound, { status: 200, data: null }).getStatus())).epoch, 1)
+  assert.strictEqual((try promise(() => client(sound, { status: 200, data: null }).request({} as never))).status, 200)
+})
