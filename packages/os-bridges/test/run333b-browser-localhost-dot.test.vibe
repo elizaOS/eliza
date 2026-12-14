@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { addressFacts } from "../src/browser/address.ts"
+
+it("localhost with a trailing dot reads as loopback", () => {
+  assert.strictEqual(addressFacts("localhost.:3000", "DefaultHttps").localHost, true)
+  assert.strictEqual(addressFacts("localhost.", "DefaultHttps").localHost, true)
+  assert.strictEqual(addressFacts("localhost.example.com", "DefaultHttps").localHost, false)
+})
