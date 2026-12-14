@@ -1,0 +1,11 @@
+// run325a-coding-output-quantum
+import { assert, it } from "@effect/vitest"
+import { outputPage } from "../src/lib/format.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const content = "a".repeat(20_000)
+    const page = outputPage(content, 0, content.length, (next) => `next ${next}`, 0)
+    assert.equal(page.nextOffset > 0, true)
+  })
+})
