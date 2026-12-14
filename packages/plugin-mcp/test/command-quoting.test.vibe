@@ -1,0 +1,12 @@
+// spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport"
+import { assert, it } from "@effect/vitest"
+import { isAllowedStdioCommand, normalizeMcpCommand } from "../src/policy.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(normalizeMcpCommand('"node"'), "node")
+    assert.strictEqual(normalizeMcpCommand("'python3'"), "python3")
+    assert.strictEqual(isAllowedStdioCommand('"node"'), true)
+    assert.strictEqual(normalizeMcpCommand('"node;rm"'), "")
+  })
+})

@@ -74,7 +74,9 @@ const BLOCKED_METADATA_HOSTS = new Set(["metadata.google.internal", "metadata.go
 export function normalizeMcpCommand(command: string): string {
   const trimmed = command.trim()
   if (trimmed === "" || /[\0\r\n;|&$`<>]/.test(trimmed)) return ""
-  const baseName = trimmed.replace(/\\/g, "/").split("/").pop() ?? ""
+  const unquoted = /^"[^"]+"$/.test(trimmed) || /^'[^']+'$/.test(trimmed) ? trimmed.slice(1, -1).trim() : trimmed
+  if (unquoted === "" || /[\0\r\n;|&$`<>]/.test(unquoted)) return ""
+  const baseName = unquoted.replace(/\\/g, "/").split("/").pop() ?? ""
   return baseName.replace(/\.(exe|cmd|bat)$/i, "").toLowerCase()
 }
 
