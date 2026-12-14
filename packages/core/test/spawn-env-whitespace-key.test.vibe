@@ -1,0 +1,14 @@
+// spec/core/security.md, "A spawned process never inherits a blocked environment key"
+import { assert, it } from "@effect/vitest"
+import { isBlockedSpawnEnvKey, sanitizeSpawnEnv } from "../src/security/spawn-env-policy.vibe"
+
+it("a spawn env key carrying whitespace is blocked (spec/core/security.md)", () => {
+  assert.isTrue(isBlockedSpawnEnvKey(" FOO"))
+  assert.isTrue(isBlockedSpawnEnvKey("FOO "))
+  assert.isTrue(isBlockedSpawnEnvKey("FOO BAR"))
+  assert.isTrue(isBlockedSpawnEnvKey("FOO\tBAR"))
+  assert.deepStrictEqual(
+    sanitizeSpawnEnv({ " FOO": "1", "FOO BAR": "2", GOOD: "3" }),
+    { GOOD: "3" },
+  )
+})

@@ -104,7 +104,12 @@ export function isBlockedSpawnEnvKey(key: string): boolean {
     return true
   }
   const trimmed = key.trim()
-  if (trimmed.length === 0 || key.includes("=") || key.includes("\0")) {
+  if (
+    trimmed.length === 0
+    || key !== trimmed
+    || /[\s\u0000-\u001f\u007f]/.test(key)
+    || key.includes("=")
+  ) {
     return true
   }
   const upper = trimmed.toUpperCase()
