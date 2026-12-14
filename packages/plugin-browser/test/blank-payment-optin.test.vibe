@@ -1,0 +1,20 @@
+// spec/browser/paymentControl.md, "Story: Distinguish a control that may pay from entry, navigation and other sends"; spec/browser/paymentControl.md, "Story: Ask before guiding the person to a payment control"; spec/browser/paymentControl.md, "The structural classifier gives the control's own evidence precedence"; spec/browser/paymentControl.md, "Direct guidance and an agent handoff have distinct inputs"; spec/browser/paymentControl.md, "Independently established payment evidence is money in both paths"; spec/browser/paymentControl.md, "Opt-in boxes that are ticked or unclear are named, never called clear"; spec/browser/paymentControl.md, "A payment control gets a pointer for the person only after the money question, and never an agent press"
+import { assert, it } from "@effect/vitest"
+import { paymentOptInBoxes, paymentOptInText } from "../src/payment-control.vibe"
+
+it("blank-rendering payment opt-in text reads as unset", () => {
+  assert.strictEqual(paymentOptInText("\u200b"), undefined)
+  assert.strictEqual(paymentOptInText("\u0301"), undefined)
+  assert.strictEqual(paymentOptInText("\uFFFF"), undefined)
+  assert.strictEqual(paymentOptInText("\uD800"), undefined)
+  assert.strictEqual(paymentOptInText("\uE000"), undefined)
+  assert.strictEqual(paymentOptInText("\u0378"), undefined)
+  assert.strictEqual(paymentOptInText("e\u0301"), "e\u0301")
+})
+
+it("no payment opt-in box is named by blank-rendering text", () => {
+  assert.deepStrictEqual(paymentOptInBoxes([{ ref: "box-1", name: "\u2800", state: "BoxTicked" } as never]),
+    [{ ref: "box-1", name: "Unnamed opt-in box", state: "BoxTicked" }])
+  assert.deepStrictEqual(paymentOptInBoxes([{ ref: "box-2", name: " \u200bMarketing emails\uFFFC ", state: "BoxUnclear" } as never]),
+    [{ ref: "box-2", name: "Marketing emails", state: "BoxUnclear" }])
+})
