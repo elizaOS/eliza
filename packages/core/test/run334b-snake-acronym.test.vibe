@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { snake } from "../src/kinds/action.vibe"
+
+it("An acronym stays one snake_case word", () => {
+  assert.strictEqual(snake("HTTPServer"), "http_server")
+  assert.strictEqual(snake("parseURLValue"), "parse_url_value")
+  assert.strictEqual(snake("CamelCase"), "camel_case")
+})
