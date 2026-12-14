@@ -117,17 +117,23 @@ export interface ResolveIdentityDeliveryClaimRequest {
   connectorAccountId?: UUID
 }
 
+function compareCodeUnits(left: string, right: string): number {
+  if (left < right) return -1
+  if (left > right) return 1
+  return 0
+}
+
 export function orderIdentityDeliveryClaims(
   claims: readonly IdentityClaim[],
 ): IdentityClaim[] {
-  const keyed = claims.map((claim) => ({
-    claim,
-    key: `${claim.connectorId}\u0000${claim.connectorAccountId}\u0000${
-      claim.handle ?? ""
-    }\u0000${claim.externalSubjectId}\u0000${claim.id}`,
-  }))
-  keyed.sort((left, right) => left.key.localeCompare(right.key))
-  return keyed.map((entry) => entry.claim)
+  return [...claims].sort(
+    (left, right) =>
+      compareCodeUnits(left.connectorId, right.connectorId)
+      || compareCodeUnits(left.connectorAccountId, right.connectorAccountId)
+      || compareCodeUnits(left.handle ?? "", right.handle ?? "")
+      || compareCodeUnits(left.externalSubjectId, right.externalSubjectId)
+      || compareCodeUnits(left.id, right.id),
+  )
 }
 
 export type IdentityDeliveryClaimResolution =
@@ -402,16 +408,63 @@ effect function resolveDeliveryClaim(
       && (claim.verification === "verified" || claim.verification === "owner_bound"),
   )
   if (verified.length === 0) return noClaim(canonicalPrincipalId, generation, "no_active_verified_claim")
-  const connectorId = request.connectorId?.trim().toLowerCase()
-  const connectorClaims = connectorId
-    ? verified.filter((claim) => claim.connectorId.trim().toLowerCase() === connectorId)
-    : verified
+  let connectorClaims = verified
+  if (request.connectorId != null) {
+    const connectorId = typeof request.connectorId === "string"
+      ? request.connectorId.trim().toLowerCase()
+      : ""
+    if (connectorId.length === 0) {
+      return noClaim(canonicalPrincipalId, generation, "no_connector_claim")
+    }
+    connectorClaims = verified.filter(
+      (claim) =>
+        typeof claim.connectorId === "string"
+        && claim.connectorId.trim().toLowerCase() === connectorId,
+    )
+  }
   if (connectorClaims.length === 0) return noClaim(canonicalPrincipalId, generation, "no_connector_claim")
-  const accountClaims = request.connectorAccountId
-    ? connectorClaims.filter((claim) => claim.connectorAccountId === request.connectorAccountId)
-    : connectorClaims
+  let accountClaims = connectorClaims
+  if (request.connectorAccountId != null) {
+    const connectorAccountId = typeof request.connectorAccountId === "string"
+      ? request.connectorAccountId.trim()
+      : ""
+    if (connectorAccountId.length === 0) {
+      return noClaim(canonicalPrincipalId, generation, "no_account_claim")
+    }
+    accountClaims = connectorClaims.filter(
+      (claim) =>
+        typeof claim.connectorAccountId === "string"
+        && claim.connectorAccountId.trim() === connectorAccountId,
+    )
+  }
   if (accountClaims.length === 0) return noClaim(canonicalPrincipalId, generation, "no_account_claim")
-  const eligibleClaims = try foreign(() => filterEligible(request.agentId, accountClaims))
+  const rawEligible = try foreign(() => filterEligible(request.agentId, accountClaims))
+  const allowedById = new Map<UUID, IdentityClaim>()
+  for (const candidate of accountClaims) {
+    if (!allowedById.has(candidate.id)) {
+      allowedById.set(candidate.id, candidate)
+    }
+  }
+  const seenEligibleIds = new Set<UUID>()
+  const eligibleClaims: IdentityClaim[] = []
+  if (Array.isArray(rawEligible)) {
+    for (let i = 0; i < rawEligible.length; i += 1) {
+      if (!Object.hasOwn(rawEligible, i)) continue
+      const candidate = rawEligible[i]
+      if (
+        candidate === null
+        || typeof candidate !== "object"
+        || Array.isArray(candidate)
+        || !Object.hasOwn(candidate, "id")
+      ) {
+        continue
+      }
+      const matched = allowedById.get(candidate.id)
+      if (!matched || seenEligibleIds.has(matched.id)) continue
+      seenEligibleIds.add(matched.id)
+      eligibleClaims.push(matched)
+    }
+  }
   if (eligibleClaims.length === 0) return noClaim(canonicalPrincipalId, generation, "connector_account_ineligible")
   const ordered = orderIdentityDeliveryClaims(eligibleClaims)
   const claim = ordered[0]

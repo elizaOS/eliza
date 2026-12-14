@@ -1,0 +1,390 @@
+// spec/core/index.md, "Compatibility translates asynchronous results without losing failures"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  IDENTITY_AUTHORITY_CONTRACT_VERSION,
+  orderIdentityDeliveryClaims,
+  PrincipalService,
+  type IdentityCanonicalResolution,
+  type IdentityClaim,
+  type IdentityCluster,
+  type IdentityJournalPage,
+  type IdentityMergeConfirmation,
+  type IdentityMergePlan,
+  type IdentityPersonLinkAttestation,
+  type IdentityPersonLinkVerification,
+  type MergeJournal,
+  type OwnerBindingEvaluation,
+  type UUID,
+} from "../src/protocol.vibe"
+
+const AGENT_ID = "11111111-1111-4111-8111-111111111111" as UUID
+const PRINCIPAL_ID = "22222222-2222-4222-8222-222222222222" as UUID
+const CANONICAL_ID = "33333333-3333-4333-8333-333333333333" as UUID
+const ACCOUNT_A = "44444444-4444-4444-8444-444444444444" as UUID
+const ACCOUNT_B = "55555555-5555-4555-8555-555555555555" as UUID
+
+function makeClaim(overrides: Partial<IdentityClaim> & { id: UUID }): IdentityClaim {
+  return {
+    contractVersion: IDENTITY_AUTHORITY_CONTRACT_VERSION,
+    agentId: AGENT_ID,
+    principalEntityId: CANONICAL_ID,
+    namespace: "delivery",
+    connectorId: "discord",
+    connectorAccountId: ACCOUNT_A,
+    externalSubjectId: "user-1",
+    handle: "@alice",
+    displayName: "Alice",
+    verification: "verified",
+    status: "active",
+    confidence: 1,
+    ownerBindingId: null,
+    provenance: {},
+    evidence: {},
+    firstSeenAt: "2026-01-01T00:00:00.000Z",
+    lastSeenAt: "2026-01-01T00:00:00.000Z",
+    verifiedAt: "2026-01-01T00:00:00.000Z",
+    revokedAt: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    ...overrides,
+  }
+}
+
+class TestPrincipalService extends PrincipalService {
+  private readonly cluster: IdentityCluster | null
+  private readonly eligibilityFn: (
+    agentId: UUID,
+    claims: readonly IdentityClaim[],
+  ) => Promise<readonly IdentityClaim[]>
+
+  constructor(
+    cluster: IdentityCluster | null,
+    eligibilityFn: (
+      agentId: UUID,
+      claims: readonly IdentityClaim[],
+    ) => Promise<readonly IdentityClaim[]> = (_agentId, claims) => Promise.resolve(claims),
+  ) {
+    super()
+    this.cluster = cluster
+    this.eligibilityFn = eligibilityFn
+  }
+
+  stop(): Promise<void> {
+    return Promise.resolve()
+  }
+
+  resolveCanonicalPrincipal(): Promise<IdentityCanonicalResolution> {
+    return Promise.reject(new Error("unused"))
+  }
+
+  resolveForDisplay(): Promise<IdentityCanonicalResolution> {
+    return Promise.reject(new Error("unused"))
+  }
+
+  resolveForDataAccess(): Promise<IdentityCanonicalResolution> {
+    return Promise.reject(new Error("unused"))
+  }
+
+  resolveClaim(): Promise<IdentityClaim | null> {
+    return Promise.resolve(null)
+  }
+
+  getCluster(): Promise<IdentityCluster | null> {
+    return Promise.resolve(this.cluster)
+  }
+
+  resolveVerifiedDeliveryClaims(): Promise<readonly IdentityClaim[]> {
+    return Promise.resolve([])
+  }
+
+  protected filterConnectorAccountEligibleClaims(
+    agentId: UUID,
+    claims: readonly IdentityClaim[],
+  ): Promise<readonly IdentityClaim[]> {
+    return this.eligibilityFn(agentId, claims)
+  }
+
+  evaluateOwnerBinding(): Promise<OwnerBindingEvaluation> {
+    return Promise.resolve({ decision: "unavailable", reason: "not_implemented" })
+  }
+
+  attestPersonLink(): Promise<IdentityPersonLinkAttestation> {
+    return Promise.reject(new Error("unused"))
+  }
+
+  verifyPersonLink(): Promise<IdentityPersonLinkVerification> {
+    return Promise.reject(new Error("unused"))
+  }
+
+  proposeMerge(): Promise<IdentityMergePlan> {
+    return Promise.reject(new Error("unused"))
+  }
+
+  confirmMerge(): Promise<IdentityMergeConfirmation> {
+    return Promise.reject(new Error("unused"))
+  }
+
+  commitMerge(): Promise<MergeJournal> {
+    return Promise.reject(new Error("unused"))
+  }
+
+  split(): Promise<MergeJournal> {
+    return Promise.reject(new Error("unused"))
+  }
+
+  getJournal(): Promise<MergeJournal | null> {
+    return Promise.resolve(null)
+  }
+
+  listRedirects(): Promise<readonly []> {
+    return Promise.resolve([])
+  }
+
+  listJournal(): Promise<IdentityJournalPage> {
+    return Promise.resolve({ items: [], nextCursor: null })
+  }
+}
+
+describe("identity delivery claim ordering and resolution", () => {
+  it('orders delivery claims deterministically by field boundaries without locale collation collisions (spec/core/index.md, "Compatibility translates asynchronous results without losing failures")', () => {
+    const shortAcc = makeClaim({
+      id: "00000000-0000-4000-8000-000000000001" as UUID,
+      connectorId: "discord",
+      connectorAccountId: "acc1" as UUID,
+      handle: "z-handle",
+      externalSubjectId: "subj-1",
+    })
+    const longerAcc = makeClaim({
+      id: "00000000-0000-4000-8000-000000000002" as UUID,
+      connectorId: "discord",
+      connectorAccountId: "acc10" as UUID,
+      handle: "a-handle",
+      externalSubjectId: "subj-1",
+    })
+
+    const orderedAB = orderIdentityDeliveryClaims([shortAcc, longerAcc])
+    const orderedBA = orderIdentityDeliveryClaims([longerAcc, shortAcc])
+    assert.deepStrictEqual(
+      orderedAB.map((c) => c.id),
+      [shortAcc.id, longerAcc.id],
+    )
+    assert.deepStrictEqual(
+      orderedBA.map((c) => c.id),
+      [shortAcc.id, longerAcc.id],
+    )
+
+    const boundaryLeft = makeClaim({
+      id: "00000000-0000-4000-8000-000000000003" as UUID,
+      connectorId: "slack",
+      connectorAccountId: "a" as UUID,
+      handle: "z",
+      externalSubjectId: "1",
+    })
+    const boundaryRight = makeClaim({
+      id: "00000000-0000-4000-8000-000000000004" as UUID,
+      connectorId: "slack",
+      connectorAccountId: "az" as UUID,
+      handle: null,
+      externalSubjectId: "1",
+    })
+    assert.deepStrictEqual(
+      orderIdentityDeliveryClaims([boundaryLeft, boundaryRight]).map((c) => c.id),
+      [boundaryLeft.id, boundaryRight.id],
+    )
+    assert.deepStrictEqual(
+      orderIdentityDeliveryClaims([boundaryRight, boundaryLeft]).map((c) => c.id),
+      [boundaryLeft.id, boundaryRight.id],
+    )
+
+    const embeddedNullA = makeClaim({
+      id: "00000000-0000-4000-8000-000000000005" as UUID,
+      connectorId: "a\u0000b",
+      connectorAccountId: "c" as UUID,
+      handle: "",
+      externalSubjectId: "1",
+    })
+    const embeddedNullB = makeClaim({
+      id: "00000000-0000-4000-8000-000000000006" as UUID,
+      connectorId: "a",
+      connectorAccountId: "b\u0000c" as UUID,
+      handle: "",
+      externalSubjectId: "1",
+    })
+    assert.deepStrictEqual(
+      orderIdentityDeliveryClaims([embeddedNullA, embeddedNullB]).map((c) => c.id),
+      [embeddedNullB.id, embeddedNullA.id],
+    )
+    assert.deepStrictEqual(
+      orderIdentityDeliveryClaims([embeddedNullB, embeddedNullA]).map((c) => c.id),
+      [embeddedNullB.id, embeddedNullA.id],
+    )
+  })
+
+  it('rejects explicit blank connector/account filters, trims connectorAccountId, and constrains eligibility results to verified account claims (spec/core/index.md, "Compatibility translates asynchronous results without losing failures")', async () => {
+    const discordClaim = makeClaim({
+      id: "00000000-0000-4000-8000-000000000010" as UUID,
+      connectorId: "discord",
+      connectorAccountId: ACCOUNT_A,
+    })
+    const revokedClaim = makeClaim({
+      id: "00000000-0000-4000-8000-000000000011" as UUID,
+      connectorId: "discord",
+      connectorAccountId: ACCOUNT_A,
+      status: "revoked",
+    })
+    const unverifiedClaim = makeClaim({
+      id: "00000000-0000-4000-8000-000000000012" as UUID,
+      connectorId: "discord",
+      connectorAccountId: ACCOUNT_A,
+      verification: "observed",
+    })
+    const cluster: IdentityCluster = {
+      contractVersion: IDENTITY_AUTHORITY_CONTRACT_VERSION,
+      agentId: AGENT_ID,
+      canonicalPrincipalId: CANONICAL_ID,
+      principalIds: [PRINCIPAL_ID, CANONICAL_ID],
+      claims: [discordClaim, revokedClaim, unverifiedClaim],
+      generation: 7,
+      readAt: "2026-01-01T00:00:00.000Z",
+    }
+
+    const svc = new TestPrincipalService(cluster)
+
+    const blankConnector = await svc.resolveIdentityDeliveryClaim({
+      agentId: AGENT_ID,
+      principalId: PRINCIPAL_ID,
+      connectorId: "   ",
+    })
+    assert.deepStrictEqual(blankConnector, {
+      decision: "no_claim",
+      requestedPrincipalId: PRINCIPAL_ID,
+      canonicalPrincipalId: CANONICAL_ID,
+      generation: 7,
+      reason: "no_connector_claim",
+    })
+
+    const emptyConnector = await svc.resolveIdentityDeliveryClaim({
+      agentId: AGENT_ID,
+      principalId: PRINCIPAL_ID,
+      connectorId: "",
+    })
+    assert.strictEqual(emptyConnector.decision, "no_claim")
+    if (emptyConnector.decision === "no_claim") {
+      assert.strictEqual(emptyConnector.reason, "no_connector_claim")
+    }
+
+    const blankAccount = await svc.resolveIdentityDeliveryClaim({
+      agentId: AGENT_ID,
+      principalId: PRINCIPAL_ID,
+      connectorAccountId: "" as UUID,
+    })
+    assert.strictEqual(blankAccount.decision, "no_claim")
+    if (blankAccount.decision === "no_claim") {
+      assert.strictEqual(blankAccount.reason, "no_account_claim")
+    }
+
+    const paddedAccount = await svc.resolveIdentityDeliveryClaim({
+      agentId: AGENT_ID,
+      principalId: PRINCIPAL_ID,
+      connectorId: "  DISCORD ",
+      connectorAccountId: `  ${ACCOUNT_A}  ` as UUID,
+    })
+    assert.strictEqual(paddedAccount.decision, "resolved")
+    if (paddedAccount.decision === "resolved") {
+      assert.strictEqual(paddedAccount.claim.id, discordClaim.id)
+    }
+
+    const injectedAndDuplicated = new TestPrincipalService(
+      cluster,
+      () => Promise.resolve([discordClaim, { ...discordClaim }, revokedClaim, unverifiedClaim]),
+    )
+    const constrained = await injectedAndDuplicated.resolveIdentityDeliveryClaim({
+      agentId: AGENT_ID,
+      principalId: PRINCIPAL_ID,
+      connectorId: "discord",
+      connectorAccountId: ACCOUNT_A,
+    })
+    assert.strictEqual(constrained.decision, "resolved")
+    if (constrained.decision === "resolved") {
+      assert.strictEqual(constrained.claim.id, discordClaim.id)
+    }
+
+    const injectedOnly = new TestPrincipalService(
+      cluster,
+      () => Promise.resolve([revokedClaim]),
+    )
+    const refusedInjected = await injectedOnly.resolveIdentityDeliveryClaim({
+      agentId: AGENT_ID,
+      principalId: PRINCIPAL_ID,
+      connectorId: "discord",
+    })
+    assert.strictEqual(refusedInjected.decision, "no_claim")
+    if (refusedInjected.decision === "no_claim") {
+      assert.strictEqual(refusedInjected.reason, "connector_account_ineligible")
+    }
+  })
+
+  it('preserves standard cluster resolution, refusal reasons, and multi-claim ambiguity handling (spec/core/index.md, "Compatibility translates asynchronous results without losing failures")', async () => {
+    const missingSvc = new TestPrincipalService(null)
+    assert.deepStrictEqual(
+      await missingSvc.resolveIdentityDeliveryClaim({
+        agentId: AGENT_ID,
+        principalId: PRINCIPAL_ID,
+      }),
+      {
+        decision: "no_claim",
+        requestedPrincipalId: PRINCIPAL_ID,
+        canonicalPrincipalId: null,
+        generation: null,
+        reason: "principal_not_found",
+      },
+    )
+
+    const claimA = makeClaim({
+      id: "00000000-0000-4000-8000-000000000020" as UUID,
+      connectorId: "discord",
+      connectorAccountId: ACCOUNT_A,
+      verification: "owner_bound",
+    })
+    const claimB = makeClaim({
+      id: "00000000-0000-4000-8000-000000000021" as UUID,
+      connectorId: "slack",
+      connectorAccountId: ACCOUNT_B,
+      verification: "verified",
+    })
+    const multiCluster: IdentityCluster = {
+      contractVersion: IDENTITY_AUTHORITY_CONTRACT_VERSION,
+      agentId: AGENT_ID,
+      canonicalPrincipalId: CANONICAL_ID,
+      principalIds: [PRINCIPAL_ID, CANONICAL_ID],
+      claims: [claimB, claimA],
+      generation: 3,
+      readAt: "2026-01-01T00:00:00.000Z",
+    }
+
+    const svc = new TestPrincipalService(multiCluster)
+    const ambiguous = await svc.resolveIdentityDeliveryClaim({
+      agentId: AGENT_ID,
+      principalId: PRINCIPAL_ID,
+    })
+    assert.strictEqual(ambiguous.decision, "ambiguous")
+    if (ambiguous.decision === "ambiguous") {
+      assert.strictEqual(ambiguous.reason, "multiple_verified_claims")
+      assert.deepStrictEqual(
+        ambiguous.claims.map((c) => c.id),
+        [claimA.id, claimB.id],
+      )
+    }
+
+    const single = await svc.resolveIdentityDeliveryClaim({
+      agentId: AGENT_ID,
+      principalId: PRINCIPAL_ID,
+      connectorId: "slack",
+      connectorAccountId: ACCOUNT_B,
+    })
+    assert.strictEqual(single.decision, "resolved")
+    if (single.decision === "resolved") {
+      assert.strictEqual(single.claim.id, claimB.id)
+    }
+  })
+})
