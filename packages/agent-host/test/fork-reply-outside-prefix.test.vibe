@@ -1,0 +1,48 @@
+// spec/agent/conversation/conversations.md, "A fork copies every message before the chosen one, and only those, before it is listed"
+import { assert, it } from "@effect/vitest"
+import { forkService } from "../src/conversation/fork.vibe"
+
+it("a forked reply keeps no link to a message outside the copied prefix (spec/agent/conversation/conversations.md)", async () => {
+  const owner = "11111111-1111-4111-8111-111111111111"
+  const sourceRoom = "22222222-2222-4222-8222-222222222222"
+  const targetRoom = "33333333-3333-4333-8333-333333333333"
+  const first = "44444444-4444-4444-8444-444444444444"
+  const second = "55555555-5555-4555-8555-555555555555"
+  const boundary = "66666666-6666-4666-8666-666666666666"
+  const outside = "77777777-7777-4777-8777-777777777777"
+  const memories = [
+    { id: first, roomId: sourceRoom, entityId: owner, createdAt: 1, content: { text: "hi" } },
+    { id: second, roomId: sourceRoom, entityId: owner, createdAt: 2, content: { text: "re", inReplyTo: outside } },
+    { id: boundary, roomId: sourceRoom, entityId: owner, createdAt: 3, content: { text: "edit me", inReplyTo: first } },
+  ]
+  const written: { memory: { id: string; content: { text?: string; inReplyTo?: string } } }[] = []
+  const runtime = {
+    adapter: {
+      getMemories: async () => memories,
+      getMemoriesByIds: async () => [],
+      getCaches: async () => new Map(),
+      setCaches: async () => undefined,
+      upsertMemories: async (rows: typeof written) => { written.push(...rows) },
+    },
+    roomHandlerQueue: { withLease: (_room: string, work: () => Promise<unknown>) => work() },
+  }
+  const pending = { id: "fork-1", roomId: targetRoom, title: "Chat · edit", createdAt: 4, updatedAt: 4, seq: 2, publication: "ForkPending" }
+  const store = {
+    createPending: async () => pending,
+    find: async () => undefined,
+    findPending: async () => pending,
+    publish: async () => ({ ...pending, publication: "Published" }),
+    list: async () => [],
+    findByRoom: async () => undefined,
+    touch: async () => undefined,
+    create: async () => pending,
+  }
+  const source = { id: "chat-1", roomId: sourceRoom, title: "Chat", createdAt: 1, updatedAt: 3, seq: 1, publication: "Published" }
+  const result = await forkService(runtime as never, store as never, owner as never)
+    .begin(source as never, { messageId: boundary, requestId: "req-1", expectedText: "edit me" })
+  assert.strictEqual(result.kind, "forked")
+  const copies = written.map(({ memory }) => memory)
+  assert.strictEqual(copies.length, 2)
+  assert.isUndefined(copies.find((copy) => copy.content.text === "re")?.content.inReplyTo)
+  assert.notInclude(copies.map((copy) => copy.content.inReplyTo), outside)
+})

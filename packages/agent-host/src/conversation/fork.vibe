@@ -116,7 +116,7 @@ module node {
     const ids = new Map(prefix.map((memory) => [memory.id, copyOf(memory.id)]))
     const copies = prefix.map(({ embedding: _embedding, similarity: _similarity, ...memory }): Memory => {
       const { inReplyTo, chatIdempotency: _chatIdempotency, ...content } = memory.content
-      const replyTo = inReplyTo === undefined ? undefined : ids.get(inReplyTo) ?? inReplyTo
+      const replyTo = inReplyTo === undefined ? undefined : ids.get(inReplyTo)
       return {
         ...memory, id: copyOf(memory.id), roomId: target.roomId,
         content: replyTo === undefined ? content : { ...content, inReplyTo: replyTo },
