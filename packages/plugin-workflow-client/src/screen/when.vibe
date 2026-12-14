@@ -11,6 +11,20 @@ module words {
     return minute === 0 ? `${String(h12)}${half}` : `${String(h12)}:${String(minute).padStart(2, "0")}${half}`
   }
 
+  function days(field: string): number[] | undefined {
+    if (field === "*") return [0, 1, 2, 3, 4, 5, 6]
+    const found = new Set<number>()
+    for (const part of field.split(",")) {
+      const range = /^(\d)(?:-(\d))?$/.exec(part)
+      if (!range) return undefined
+      const from = Number(range[1])
+      const to = range[2] === undefined ? from : Number(range[2])
+      if (from > 7 || to > 7) return undefined
+      for (let day = from; day <= to; day++) found.add(day % 7)
+    }
+    return [...found]
+  }
+
   export function cadence(expression: string): string | undefined {
     const parts = expression.trim().split(/\s+/)
     if (parts.length !== 5) return undefined
@@ -25,25 +39,15 @@ module words {
     if (minute === "0" && hour === "*" && date === "*" && weekday === "*") return "Every hour"
     if (!/^\d+$/.test(minute) || !/^\d+$/.test(hour) || date !== "*" || Number(minute) > 59 || Number(hour) > 23) return undefined
     const time = clockWords(Number(hour), Number(minute))
-    if (weekday === "*") return `Every day at ${time}`
-    if (weekday === "1-5") return `Every weekday at ${time}`
-    if (weekday === "0,6") return `Every weekend at ${time}`
-    if (/^[0-7]$/.test(weekday)) return `Every ${dayNames[Number(weekday) % 7] ?? ""} at ${time}`
-    return undefined
-  }
-
-  function days(field: string): number[] | undefined {
-    if (field === "*") return [0, 1, 2, 3, 4, 5, 6]
-    const found = new Set<number>()
-    for (const part of field.split(",")) {
-      const range = /^(\d)(?:-(\d))?$/.exec(part)
-      if (!range) return undefined
-      const from = Number(range[1])
-      const to = range[2] === undefined ? from : Number(range[2])
-      if (from > 7 || to > 7) return undefined
-      for (let day = from; day <= to; day++) found.add(day % 7)
-    }
-    return [...found]
+    const chosen = days(weekday)
+    if (chosen === undefined || chosen.length === 0) return undefined
+    const ordered = [...chosen].sort((left, right) => left - right)
+    if (ordered.length === 7) return `Every day at ${time}`
+    if (ordered.join(",") === "1,2,3,4,5") return `Every weekday at ${time}`
+    if (ordered.join(",") === "0,6") return `Every weekend at ${time}`
+    const names = ordered.map((day) => dayNames[day] ?? "")
+    const listed = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
+    return `Every ${listed} at ${time}`
   }
 
   function offsetMinutes(at: number, zone: string): number {
