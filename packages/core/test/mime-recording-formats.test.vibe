@@ -1,0 +1,17 @@
+// spec/core/media.md, "Specific sniffed types win and generic containers defer to a known extension"
+import { assert, it } from "@effect/vitest"
+import { detectMimePromise, extensionForMime } from "../src/media/mime.vibe"
+
+it("recording and media formats resolve in both directions (spec/core/media.md)", async () => {
+  assert.strictEqual(extensionForMime("audio/wav"), ".wav")
+  assert.strictEqual(extensionForMime("audio/flac"), ".flac")
+  assert.strictEqual(extensionForMime("audio/opus"), ".opus")
+  assert.strictEqual(extensionForMime("audio/aac"), ".aac")
+  assert.strictEqual(extensionForMime("image/avif"), ".avif")
+  assert.strictEqual(extensionForMime("video/webm"), ".webm")
+  assert.strictEqual(await detectMimePromise({ filePath: "voice-note.opus" }), "audio/opus")
+  assert.strictEqual(await detectMimePromise({ filePath: "recording.wav" }), "audio/wav")
+  assert.strictEqual(await detectMimePromise({ filePath: "photo.avif" }), "image/avif")
+  assert.strictEqual(await detectMimePromise({ filePath: "clip.webm" }), "video/webm")
+  assert.strictEqual(await detectMimePromise({ headerMime: "application/octet-stream", filePath: "take.flac" }), "audio/flac")
+})
