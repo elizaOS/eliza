@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { trimActionResultForPromptState } from "../src/utils/action-results.vibe"
+
+it("trimming twice keeps one full-output line (spec/core/protocols.md)", () => {
+  const once = trimActionResultForPromptState({ text: "done", error: "boom", data: { fullOutputPath: "/tmp/full.txt", fullErrorPath: "/tmp/err.txt" } } as never)
+  const twice = trimActionResultForPromptState(once)
+  assert.strictEqual(twice.text, "done\n\nFull output: /tmp/full.txt")
+  assert.strictEqual(twice.error, "boom\n\nFull error: /tmp/err.txt")
+})
