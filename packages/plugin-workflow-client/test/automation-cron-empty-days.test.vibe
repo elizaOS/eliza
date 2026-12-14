@@ -1,0 +1,10 @@
+// spec/workflow/screen/automations.md, "Story: Create or edit an automation on a schedule"
+import { assert, it } from "@effect/vitest"
+import { automationCronExpression } from "../src/screen/automations.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(automationCronExpression({ preset: "Custom", hour: 9, minute: 0, zone: 0, days: [] }), "0 9 * * *")
+    assert.strictEqual(automationCronExpression({ preset: "Custom", hour: 9, minute: 30, zone: 0, days: [5, 1, 1] }), "30 9 * * 1,5")
+  })
+})

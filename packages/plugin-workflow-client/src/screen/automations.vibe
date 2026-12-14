@@ -269,8 +269,13 @@ function sameTiming(receipt: Prompt, asked: PromptTiming): boolean {
   }
 }
 
+export function automationCronExpression(when: When): string {
+  const days = [...new Set(when.days)].sort((a, b) => a - b)
+  return `${when.minute} ${when.hour} * * ${when.preset === "Daily" || days.length === 0 ? "*" : days.join(",")}`
+}
+
 function cron(when: When): string {
-  return `${when.minute} ${when.hour} * * ${when.preset === "Daily" ? "*" : [...when.days].sort().join(",")}`
+  return automationCronExpression(when)
 }
 
 error AutomationNoLongerCurrent
