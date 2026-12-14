@@ -11,3 +11,9 @@ it("no check-in fact is named by blank-rendering text", () => {
   assert.strictEqual(checkinFactTitle(" \u200bDentist\uFFFC ", "Untitled event"), "Dentist")
   assert.strictEqual(checkinFactTitle("e\u0301", "Untitled goal"), "e\u0301")
 })
+
+it("private-use, unassigned and lone-surrogate text reads as unset", () => {
+  assert.strictEqual(checkinFactText("\uE000"), undefined)
+  assert.strictEqual(checkinFactText("\u0378"), undefined)
+  assert.strictEqual(checkinFactText("\uD800"), undefined)
+})
