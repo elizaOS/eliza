@@ -1,0 +1,10 @@
+// spec/anthropic/index.md, "Provider errors classify retryability and failover without retrying credit or auth failures"
+import { assert, it } from "@effect/vitest"
+import { classifyAnthropicErrorKind } from "../src/errors.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(classifyAnthropicErrorKind({ statusCode: 429.5, status: 429 }), "RateLimitError")
+    assert.notStrictEqual(classifyAnthropicErrorKind({ status: 999 }), "ServerRetryableError")
+  })
+})

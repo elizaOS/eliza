@@ -103,8 +103,10 @@ function readProviderErrorMessage(error: unknown): string | undefined {
 
 function getStatusCode(error: unknown): number | undefined {
   const shape = asShape(error)
-  if (typeof shape?.statusCode === "number" && Number.isFinite(shape.statusCode)) return shape.statusCode
-  if (typeof shape?.status === "number" && Number.isFinite(shape.status)) return shape.status
+  const readable = (value: unknown): value is number =>
+    typeof value === "number" && Number.isInteger(value) && value >= 100 && value <= 599
+  if (readable(shape?.statusCode)) return shape.statusCode
+  if (readable(shape?.status)) return shape.status
   return undefined
 }
 
@@ -343,7 +345,9 @@ export function formatModelError(operationName: string, error: unknown): Anthrop
     ...(shape?.responseHeaders && typeof shape.responseHeaders === "object"
       ? { responseHeaders: shape.responseHeaders as Record<string, string> }
       : {}),
-    ...(typeof shape?.retryAfterMs === "number" ? { retryAfterMs: shape.retryAfterMs } : {}),
+    ...(typeof shape?.retryAfterMs === "number" && Number.isFinite(shape.retryAfterMs) && shape.retryAfterMs >= 0
+      ? { retryAfterMs: shape.retryAfterMs }
+      : {}),
     ...(typeof shape?.responseBody === "string" ? { responseBody: shape.responseBody } : {}),
     ...(shape?.data !== undefined ? { data: shape.data } : {}),
     ...(typeof shape?.url === "string" ? { url: shape.url } : {}),
