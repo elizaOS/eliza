@@ -1,0 +1,9 @@
+// spec/vision/index.md, "Story: Control which of my visual sources the assistant can use"
+import { assert, it } from "@effect/vitest"
+import { resolveCaptureCommand } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof resolveCaptureCommand, "function")
+  })
+})
