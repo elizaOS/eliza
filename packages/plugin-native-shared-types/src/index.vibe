@@ -59,7 +59,7 @@ export function changedSpeechResults(event: SpeechRecognitionResultEvent): Recog
     const segment: RecognitionSegment = {
       transcript: entry[0].transcript.trim(),
       stability: entry.isFinal ? "FinalSpeech" : "InterimSpeech",
-      confidenceMillionths: Math.round(entry[0].confidence * 1000000),
+      confidenceMillionths: Number.isFinite(entry[0].confidence) ? Math.round(entry[0].confidence * 1000000) : 0,
     }
     if (Number.isSafeInteger(segment.confidenceMillionths) && validSegment(segment)) changed.push(segment)
   }

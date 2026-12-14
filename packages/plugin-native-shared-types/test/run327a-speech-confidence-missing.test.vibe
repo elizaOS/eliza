@@ -1,0 +1,12 @@
+// run327a-speech-confidence-missing
+import { assert, it } from "@effect/vitest"
+import { changedSpeechResults } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const event = { resultIndex: 0, results: { length: 1, 0: { isFinal: true, 0: { transcript: "hello", confidence: Number.NaN } } } } as never
+    const out = changedSpeechResults(event)
+    assert.strictEqual(out.length, 1)
+    assert.strictEqual(out[0]?.confidenceMillionths, 0)
+  })
+})
