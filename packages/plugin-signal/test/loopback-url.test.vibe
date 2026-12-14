@@ -1,0 +1,11 @@
+// spec/signal/index.md, "The loopback Signal bridge admits only authenticated local requests"
+import { assert, it } from "@effect/vitest"
+import { parseLoopbackUrl } from "../src/account/backend-loopback.ts"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(parseLoopbackUrl("http://localhost:8080").hostname, "localhost")
+    assert.strictEqual(parseLoopbackUrl("http://bridge.localhost.:8080").port, "8080")
+    assert.strictEqual(parseLoopbackUrl("http://[::1]:8080").hostname, "[::1]")
+  })
+})

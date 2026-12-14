@@ -116,15 +116,17 @@ interface LoopbackCtx {
   readonly hydrateOverlays: () => Promise<void>
 }
 
-function parseLoopbackUrl(raw: string): URL {
+export function parseLoopbackUrl(raw: string): URL {
   let parsed: URL
   try {
     parsed = new URL(raw.trim())
   } catch {
     throw new SignalWireError(500, "SIGNAL_INVALID_BRIDGE_URL", "Signal bridge URL is not valid.")
   }
-  if (parsed.protocol !== "http:" || parsed.hostname !== "127.0.0.1" || parsed.username !== "" || parsed.password !== "") {
-    throw new SignalWireError(500, "SIGNAL_INVALID_BRIDGE_URL", "Signal bridge URL must target http://127.0.0.1:<port>.")
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, "")
+  const loopback = host === "localhost" || host.endsWith(".localhost") || host === "[::1]" || /^127(?:\.[0-9]{1,3}){3}$/.test(host)
+  if (parsed.protocol !== "http:" || !loopback || parsed.username !== "" || parsed.password !== "") {
+    throw new SignalWireError(500, "SIGNAL_INVALID_BRIDGE_URL", "Signal bridge URL must target a loopback http host with a port.")
   }
   const port = Number(parsed.port)
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
