@@ -28,12 +28,16 @@ export service WorkflowRunRefs {
   read(id: number): (Anchored | undefined)!!
 }
 
+export function workflowRunRefKey(owner: string, runId: string): string {
+  return JSON.stringify([owner, runId])
+}
+
 export const workflowRunRefs = Layer.sync(WorkflowRunRefs, () => {
   const ids = new Map<string, number>()
   const records = new Map<number, Anchored>()
   return {
     number: (owner: string, run: WorkflowRun) => sync(() => {
-      const key = `${owner}/${run.id}`
+      const key = workflowRunRefKey(owner, run.id)
       const number = ids.get(key) ?? ids.size + 1
       ids.set(key, number)
       records.set(number, { owner, run })

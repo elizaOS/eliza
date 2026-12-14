@@ -1,0 +1,10 @@
+// spec/workflow/screen/runs.md, "Story: Keep runs to their owner and through a restart"
+import { assert, it } from "@effect/vitest"
+import { workflowRunRefKey } from "../src/screen/runs.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.notEqual(workflowRunRefKey("a/b", "c"), workflowRunRefKey("a", "b/c"))
+    assert.equal(workflowRunRefKey("owner", "run-1"), workflowRunRefKey("owner", "run-1"))
+  })
+})
