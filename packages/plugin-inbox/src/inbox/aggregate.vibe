@@ -243,6 +243,6 @@ export function buildGmailReplyPreviewLines(bodyText: string): string[] {
 }
 
 export effect function createGmailMessageId(agentId: string, side: string, grantId: string, externalMessageId: string): string!! {
-  const digest = try sha256Hex(`${agentId}:google:${side}:gmail:${grantId}:${externalMessageId}`)
+  const digest = try sha256Hex(JSON.stringify(["google", "gmail", agentId, side, grantId, externalMessageId]))
   return `life-gmail-${digest.slice(0, 32)}`
 }

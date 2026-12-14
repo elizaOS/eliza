@@ -1,0 +1,9 @@
+// spec/inbox/aggregate.md, "Each Gmail identity field stays inside its own boundary"
+import { assert, it } from "@effect/vitest"
+import { createGmailMessageId } from "../src/inbox/aggregate.vibe"
+
+it.effect("regression", effect () => {
+  const first = try createGmailMessageId("agent", "read", "g:x", "y")
+  const second = try createGmailMessageId("agent", "read", "g", "x:y")
+  try Effect.try(() => assert.notStrictEqual(first, second))
+})
