@@ -113,19 +113,19 @@ export function canSearchInBrowser(options?: SearchOptions): boolean {
   )
 }
 
-function resolveBrowserSelection(saved: unknown, runtime: IAgentRuntime): BrowserSelection {
+export function resolveBrowserSelection(saved: unknown, runtime: IAgentRuntime): BrowserSelection {
   if (isRecord(saved) && saved.disabled === true) return { tag: "Disabled" }
   if (saved !== undefined) {
     if (
       !isRecord(saved) ||
       typeof saved.profileId !== "string" ||
-      !saved.profileId.trim() ||
+      saved.profileId.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").trim() === "" ||
       typeof saved.targetId !== "string" ||
-      !saved.targetId.trim()
+      saved.targetId.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").trim() === ""
     ) {
       return { tag: "Invalid" }
     }
-    return { tag: "Ready", targetId: saved.targetId, profileId: saved.profileId }
+    return { tag: "Ready", targetId: saved.targetId.trim(), profileId: saved.profileId.trim() }
   }
   const profileId = settingsString(runtime, "WEB_SEARCH_BROWSER_PROFILE_ID")
   if (!profileId) return { tag: "Missing" }

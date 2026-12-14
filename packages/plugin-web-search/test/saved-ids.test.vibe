@@ -1,0 +1,10 @@
+// spec/webSearch/index.md, "Story: Search the web for the owner"
+import { assert, it } from "@effect/vitest"
+import { resolveBrowserSelection } from "../src/browser-search.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(resolveBrowserSelection({ profileId: " profile-1 ", targetId: " target-1 " }, {} as never), { tag: "Ready", targetId: "target-1", profileId: "profile-1" })
+    assert.deepStrictEqual(resolveBrowserSelection({ profileId: "\u200b", targetId: "target-1" }, {} as never), { tag: "Invalid" })
+  })
+})
