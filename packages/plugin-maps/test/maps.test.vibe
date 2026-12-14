@@ -1184,6 +1184,51 @@ function memoryStore(): AgentSavedPlaceStore {
   }
 }
 
+it.live('An earlier successful Maps lookup cannot supply coverage after the service goes offline (spec/maps/routing.md, "Asked where Maps works, the reply states only what Cloud Maps reports")', effect () => {
+  const { link } = linkFake()
+  let calls = 0
+  const account: MapsCloudLink = {
+    async request(request) {
+      if (request.path === "/api/v1/maps/capabilities" && ++calls > 1) throw new Error("offline")
+      return await link.request(request)
+    },
+  }
+  const act = actionRunner(createMapsPlugin({ cloud: () => account, navigation: () => sync(() => undefined), savedPlaces: () => undefined }))
+  const first = try act("MAPS_COVERAGE", ownerTurn("Where does Maps work?"), {})
+  const next = try act("MAPS_COVERAGE", ownerTurn("What countries does Cloud Maps cover?"), {})
+  try Effect.try(() => {
+    assert.isTrue(first.success)
+    assert.include(first.text ?? "", "World")
+    assert.strictEqual(calls, 2)
+    assert.isFalse(next.success)
+    assert.notInclude(next.text ?? "", "World")
+  })
+})
+
+it.live('A failed Maps coverage call cannot release an unsupported reply (spec/maps/routing.md, "Asked where Maps works, the reply states only what Cloud Maps reports")', effect () => {
+  const { link, bodies } = linkFake({})
+  const chat = try acquireRelease(tryPromise(() => mapsChat(mapsPlugin, link.request)), (running) => promise(() => running.close()))
+  const opened = try tryPromise(() => chat.post("/api/conversations", {}))
+  const { conversation } = try Schema.decodeUnknownEffect(Schema.Struct({ conversation: Schema.Struct({ id: Schema.String }) }))(opened.body)
+  const claim = "Maps covers every country with a GPS signal."
+  try Effect.try(() => chat.script(
+    { content: "", tool_calls: [
+      ...mapsToolCall("MAPS_COVERAGE", {}).tool_calls ?? [],
+      ...mapsToolCall("REPLY", { text: claim }).tool_calls ?? [],
+    ] },
+    { content: claim },
+    { content: claim },
+  ))
+  const response = try tryPromise(() => chat.post(`/api/conversations/${conversation.id}/messages`, { text: "Where does Maps work?" }))
+  const { text } = try Schema.decodeUnknownEffect(Schema.Struct({ text: Schema.String }))(response.body)
+  try Effect.try(() => {
+    assert.strictEqual(response.status, 200)
+    assert.isTrue(bodies.some(({ path }) => path.endsWith("/maps/capabilities")))
+    assert.strictEqual(text, "I couldn’t verify what Maps currently covers.")
+    assert.notInclude(JSON.stringify([response.body, chat.prompts]), claim)
+  })
+})
+
 it.effect('A direct question about where Maps works needs this turn’s coverage receipt (spec/maps/routing.md, "Asked where Maps works, the reply states only what Cloud Maps reports")', effect () => {
   const coverage = mapsPlugin.actions?.find(({ name }) => name === "MAPS_COVERAGE")
   if (coverage === undefined) return try die("Missing coverage action")
