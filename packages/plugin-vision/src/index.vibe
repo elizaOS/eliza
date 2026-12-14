@@ -165,6 +165,10 @@ module node {
       readonly windowsScreenTool?: { readonly bin: string; readonly args: (file: string) => readonly string[] }
     },
   ): CaptureCommandSpec {
+    const cameraName = camera.trim()
+    if (source !== "ScreenSource" && cameraName === "") {
+      throw new Error("Camera capture requires a camera name.")
+    }
     if (source === "ScreenSource") {
       if (targetPlatform === "darwin") {
         return { bin: "/usr/sbin/screencapture", args: ["-x", "-t", "png", file] }
@@ -184,14 +188,14 @@ module node {
       throw new Error("Desktop screen capture is not supported on this platform.")
     }
     if (targetPlatform === "darwin") {
-      return { bin: "ffmpeg", args: ["-nostdin", "-f", "avfoundation", "-i", camera, "-frames:v", "1", file] }
+      return { bin: "ffmpeg", args: ["-nostdin", "-f", "avfoundation", "-i", cameraName, "-frames:v", "1", file] }
     }
     if (targetPlatform === "win32") {
-      const dshowInput = camera.startsWith("video=") ? camera : `video=${camera}`
+      const dshowInput = cameraName.startsWith("video=") ? cameraName : `video=${cameraName}`
       return { bin: "ffmpeg", args: ["-nostdin", "-f", "dshow", "-i", dshowInput, "-frames:v", "1", file] }
     }
     if (targetPlatform === "linux") {
-      return { bin: "ffmpeg", args: ["-nostdin", "-f", "v4l2", "-i", camera, "-frames:v", "1", file] }
+      return { bin: "ffmpeg", args: ["-nostdin", "-f", "v4l2", "-i", cameraName, "-frames:v", "1", file] }
     }
     throw new Error("Camera capture is not supported on this platform.")
   }
