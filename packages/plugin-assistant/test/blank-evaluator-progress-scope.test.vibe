@@ -1,0 +1,19 @@
+// spec/assistant/evaluatorProgress.md, "Durable staging retains the first output and its binding until settlement"
+import { assert, it } from "@effect/vitest"
+import { progressOutputKey, progressScopeKey, progressScopeText } from "../src/evaluators/progress.vibe"
+
+it("blank-rendering evaluator progress scope text reads as unset", () => {
+  assert.strictEqual(progressScopeText("\u200b"), undefined)
+  assert.strictEqual(progressScopeText("\u0301"), undefined)
+  assert.strictEqual(progressScopeText("\uFFFF"), undefined)
+  assert.strictEqual(progressScopeText("\uD800"), undefined)
+  assert.strictEqual(progressScopeText("e\u0301"), "e\u0301")
+})
+
+it("no evaluator output is staged under a blank-rendering scope or binding", () => {
+  const scope = { agentId: "\uFFFF", roomId: "room\u200b-1", entityId: "\u0301owner-1", evaluator: " \u2800 ", schemaVersion: 1 }
+  assert.strictEqual(progressScopeKey(scope), "evaluator-progress::::v1")
+  assert.strictEqual(progressOutputKey(scope, "binding\uFFFE-1"), "evaluator-progress::::v1:output:")
+  const clean = { agentId: " agent-1 ", roomId: "room-1", entityId: "owner-1", evaluator: "alpha", schemaVersion: 1 }
+  assert.strictEqual(progressOutputKey(clean, " binding-1 "), "evaluator-progress:agent-1:room-1:owner-1:alpha:v1:output:binding-1")
+})
