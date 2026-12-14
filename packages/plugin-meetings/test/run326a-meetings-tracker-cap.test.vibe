@@ -1,0 +1,11 @@
+// run326a-meetings-tracker-cap
+import { assert, it } from "@effect/vitest"
+import { SpecMachineTracker } from "../src/types.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const tracker = new SpecMachineTracker(0, () => true, (s: number) => s + 1, Number.NaN)
+    for (let i = 0; i < 600; i += 1) tracker.stepMachine(`k${i}`, undefined as never)
+    assert.ok(tracker.size() <= 500)
+  })
+})

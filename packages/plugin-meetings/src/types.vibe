@@ -131,7 +131,7 @@ export class SpecMachineTracker<S, E> {
     this.initialState = initialState
     this.isEnabled = isEnabled
     this.applyStep = applyStep
-    this.maxEntries = Math.max(1, maxEntries)
+    this.maxEntries = Number.isSafeInteger(maxEntries) && maxEntries > 0 ? maxEntries : DEFAULT_MAX_TRACKER_ENTRIES
   }
 
   size(): number {
