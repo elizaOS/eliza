@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { blockGridFromImage, diffBlocks } from "../src/scene.vibe"
+
+it("block grid hashes the edge strip when the frame does not divide evenly (spec/computerUse/observation.md, \"Story: Minimize vision tokens while keeping coordinates and history strictly bounded\")", () => {
+  const width = 11
+  const height = 8
+  const bright = new Uint8Array(width * height).fill(255)
+  const darkEdge = new Uint8Array(bright)
+  for (let y = 0; y < height; y += 1) darkEdge[y * width + width - 1] = 0
+  const before = blockGridFromImage({ width, height, channels: 1, data: bright }, 2, 1)
+  const after = blockGridFromImage({ width, height, channels: 1, data: darkEdge }, 2, 1)
+  assert.strictEqual(before.hashes.length, 2)
+  assert.notStrictEqual(after.hashes[1], before.hashes[1])
+  assert.strictEqual(diffBlocks(before, after, 0).length, 1)
+})
