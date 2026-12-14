@@ -234,7 +234,9 @@ export function pendingDeletionNotices(entries: readonly DeferredDeletionEntry[]
 }
 
 export function deletionNoticeSignature(entries: readonly DeferredDeletionEntry[]): string {
-  return entries.map((entry) => [recordKindOf(entry.kind), entry.id, entry.phase].join(",")).join("|")
+  return entries
+    .map((entry) => JSON.stringify([recordKindOf(entry.kind), entry.id, entry.phase, entry.window, entry.hold, entry.expiresAt, entry.record, entry.title]))
+    .join("|")
 }
 
 export function deletionReviewRefusal(status: string): string | undefined {

@@ -1,0 +1,12 @@
+// spec/os/android/deletionWindow.md, "The notice offers Undo only while Undo can still win, and never for an uncertain outcome"
+import { assert, it } from "@effect/vitest"
+import { deletionNoticeSignature } from "../src/bridges/deletion-window.vibe"
+
+const entry = { kind: "MessageRecord", id: "a1", phase: "Queued", window: "WindowOpen", hold: "NotHeld", expiresAt: null, title: null, record: "m1" }
+
+it("the signature moves when the window or hold moves (spec/os/android/deletionWindow.md)", () => {
+  const open = deletionNoticeSignature([entry] as never)
+  assert.notStrictEqual(deletionNoticeSignature([{ ...entry, window: "WindowExpired" }] as never), open)
+  assert.notStrictEqual(deletionNoticeSignature([{ ...entry, hold: "HeldOwnerChanged" }] as never), open)
+  assert.strictEqual(deletionNoticeSignature([entry] as never), open)
+})
