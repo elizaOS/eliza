@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { ownKeyBaseUrl } from "../src/models/own-key-provider.vibe"
+
+it("A trailing slash on the base url names the same endpoint", () => {
+  assert.strictEqual(ownKeyBaseUrl("https://api.example.com/v1/") + "/chat/completions", "https://api.example.com/v1/chat/completions")
+  assert.strictEqual(ownKeyBaseUrl("https://api.example.com/v1///"), "https://api.example.com/v1")
+  assert.strictEqual(ownKeyBaseUrl("https://api.example.com/v1"), "https://api.example.com/v1")
+})
