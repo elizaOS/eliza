@@ -172,18 +172,16 @@ function utf8ByteOffsetsToUtf16(text: string): Map<number, number> {
   return offsets
 }
 
-function decodePiiSpans(text: string, wireSpans: readonly (typeof PiiWireSpan.Type)[]): PiiDetectedSpan[] {
+function decodePiiSpans(text: string, wireSpans: readonly (typeof PiiWireSpan.Type)[]): PiiDetectedSpan[] | undefined {
   if (wireSpans.length === 0) return []
   const offsets = utf8ByteOffsetsToUtf16(text)
   const spans: PiiDetectedSpan[] = []
   for (const span of wireSpans) {
-    if (!Number.isSafeInteger(span.startByte) || !Number.isSafeInteger(span.endByte) || span.endByte <= span.startByte) continue
-    if (!Number.isFinite(span.score)) continue
     const start = offsets.get(span.startByte)
     const end = offsets.get(span.endByte)
-    if (start === undefined || end === undefined || end <= start) continue
+    if (start === undefined || end === undefined || end <= start || !Number.isFinite(span.score) || !span.kind.trim()) return undefined
     const slice = text.slice(start, end)
-    if (slice !== span.value) continue
+    if (slice !== span.value) return undefined
     spans.push({ kind: span.kind, value: slice, start, end, score: span.score })
   }
   return spans
@@ -235,10 +233,12 @@ export function androidInferenceEngine(socket: string): AndroidInferenceEngine.S
         ...(request.nerThreshold === undefined ? {} : { nerThreshold: request.nerThreshold }),
         ...(request.mode === undefined ? {} : { mode: request.mode }),
       }, PiiReply)
+      const spans = decodePiiSpans(request.text, reply.spans)
+      if (spans === undefined) throw new EngineFailed({ capability: "pii", reason: "the inference host returned an invalid PII span" })
       return {
         routed: reply.routed,
         ...(reply.routeScores === undefined ? {} : { routeScores: reply.routeScores }),
-        spans: decodePiiSpans(request.text, reply.spans),
+        spans,
       }
     },
     speechReady: effect () => map(ask(socket, "synthesis", { op: "capabilities" }, Ready), (reply) => speechReadiness(true, reply.synthesis, reply.transcription)) catch () => speechReadiness(false, false, false),

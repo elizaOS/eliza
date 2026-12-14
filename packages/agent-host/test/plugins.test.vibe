@@ -1,12 +1,12 @@
 // spec/agent/plugins/profile.md, "Story: Load only the plugins my product lists"; spec/agent/plugins/profile.md, "Story: Register my product's own actions and routes"
 import { assert, it } from "@effect/vitest"
-import { addLogListener, type LogEntry } from "@elizaos/core"
+import { addLogListener, ModelType, type LogEntry } from "@elizaos/core"
 import { builtinModules, cloudLinkPlugin, privacyPlugin, storagePlugin } from "../gen/agent__plugins__profile.ts"
 import { parseLaunch } from "../src/host/launch.vibe"
 import type { AgentPlugin } from "../src/host/module.vibe"
 import { startAgent, type StartAgentInput } from "../src/host/process.vibe"
 import { builtinModuleFactories, bundledPluginMap } from "../src/plugins/profile.vibe"
-import { boot, host, ready, scratch } from "./support/kernel.vibe"
+import { boot, host, ready, scratch, startCloudOwner } from "./support/kernel.vibe"
 import productPlugin, { claimingProductPlugin, productActionName } from "./support/product-plugin/index.ts"
 import { launchDocument, launchFrame, type LaunchOptions } from "./support/scratch.ts"
 import { request } from "./support/socket-client.ts"
@@ -230,4 +230,13 @@ it.effect(`Plugins register as storage, the cloud link, the privacy service in t
   const running = try acquireRelease(startAgent(input), (agent) => orDie(host("retire agent", () => agent.stop())))
   const swaps = ["ELIZA_SECRET_SWAP_ENABLED", "ELIZA_PII_SWAP_ENABLED"].map((key) => running.runtime.getSetting(key))
   try Effect.try(() => assert.deepStrictEqual({ ready: running.status.ready, registered, swaps }, { ready: true, registered: order, swaps: [true, false] }))
+}, 120_000)
+
+it.live('Local PII redaction alone protects the prompt sent to the cloud (spec/agent/plugins/profile.md, "Storage loads first, then the cloud link, the privacy service, the listed plugins in order and the product plugin last"; spec/core/pseudonymSession.md, "Story: Keep substitutions reversible across repeated model calls")', effect () => {
+  const { cloud, agent } = try startCloudOwner({ privacy: { secretSwap: false, piiSwap: false, localPiiRedaction: true } })
+  const address = "742 Evergreen Terrace"
+  try host("send a private address", () => agent.agent.runtime.useModel(ModelType.TEXT_SMALL, { prompt: `Deliver to ${address}.` }))
+  const requestBody = JSON.stringify(cloud.calls.find((call) => call.path.endsWith("/chat/completions"))?.body)
+  assert.include(requestBody, "Deliver to")
+  assert.notInclude(requestBody, address)
 }, 120_000)

@@ -9,6 +9,15 @@ Per-turn pseudonyms of `security/pii-pseudonymizer.ts`: exact real-value and sur
 
 New real values may collide with old surrogates, so those entries are reminted and the retired surrogate is retained as a known fictional token. Replacement tables are invalidated by every mapping change and rebuilt before use. The private defensive remint helper is retained as a pure operation, rather than an externally selectable event: current learning rejects surrogate-only incoming values and candidate generation excludes the full incoming namespace, so ordinary admission cannot manufacture that collision.
 
+### A surrogate never reveals the real value it replaces
+
+A surrogate never contains the real value it stands for, and shares no word with it that could identify the person, organisation or place, compared case-insensitively word by word, where a word is a run of letters, marks and digits. A word is identifying when it is drawn from the fictional first names, surnames, organisation names, cities or street names surrogates are built from; generic organisation and street suffixes, initials, and the fixed format of each kind (an `example.com` domain, a reserved number range) identify nothing and are not compared. So real "Lena Okafor" is never sent as "Lena Ivanov" or "Felix Okafor", which would show the model the real name inside its replacement. Generation always ends, because the fallback reference tried after the drawn candidates holds no identifying word and never contains the value. How text is split into words is not modelled: the model requires only that no surrogate it admits reveals its value.
+
+```quint
+const revealsValue: (str, str) => bool
+pure def alwaysNoSurrogateRevealsItsValue(s: Pseudonyms): bool = s.entries.every(entry => not(revealsValue(entry.value, entry.surrogate)))
+```
+
 ### Learning real values precedes publishing collision-free mappings
 
 ```quint
@@ -31,10 +40,10 @@ pure def learn(s: Pseudonyms, spans: List[LearningSpan], tokens: Set[str]): Pseu
   { ...s, knownSpans: accepted.foldl(s.knownSpans, (known, span) => if (known.some(existing => existing.value == span.value)) known else known.append(span)), knownValues: accepted.foldl(s.knownValues, (values, span) => values.union(Set(span.value))), corpusSubstrings: s.corpusSubstrings.union(tokens), dirty: true }
 }
 pure def lawSurrogateOnlySpansAreSkipped(s: Pseudonyms, spans: List[LearningSpan], tokens: Set[str]): bool = spans.every(span => onlySurrogates(s, span)) implies (learn(s, spans, tokens).knownValues.subseteq(s.knownValues) and s.knownValues.subseteq(learn(s, spans, tokens).knownValues))
-pure def candidateAvailable(s: Pseudonyms, surrogate: str): bool = surrogate != "" and not(s.knownValues.contains(surrogate)) and not(s.corpusSubstrings.contains(surrogate)) and not(s.entries.some(entry => entry.surrogate == surrogate)) and not(s.knownSpans.some(span => span.atoms.some(atom => atom.text == surrogate)))
-pure def canAssignPseudonym(s: Pseudonyms, value: str, surrogate: str, kind: str): bool = s.knownValues.contains(value) and s.knownSpans.some(span => span.value == value) and not(s.entries.some(entry => entry.value == value or entry.valueAtoms.some(atom => atom.text == surrogate))) and candidateAvailable(s, surrogate) and kind != ""
+pure def candidateAvailable(s: Pseudonyms, value: str, surrogate: str): bool = surrogate != "" and not(revealsValue(value, surrogate)) and not(s.knownValues.contains(surrogate)) and not(s.corpusSubstrings.contains(surrogate)) and not(s.entries.some(entry => entry.surrogate == surrogate)) and not(s.knownSpans.some(span => span.atoms.some(atom => atom.text == surrogate)))
+pure def canAssignPseudonym(s: Pseudonyms, value: str, surrogate: str, kind: str): bool = s.knownValues.contains(value) and s.knownSpans.some(span => span.value == value) and not(s.entries.some(entry => entry.value == value or entry.valueAtoms.some(atom => atom.text == surrogate))) and candidateAvailable(s, value, surrogate) and kind != ""
 pure def assignPseudonym(s: Pseudonyms, value: str, surrogate: str, kind: str): Pseudonyms = { ...s, entries: s.entries.append({ value: value, surrogate: surrogate, kind: kind, valueAtoms: s.knownSpans.select(span => span.value == value).nthOr(0, { value: "", atoms: List() }).atoms, ordinal: s.entries.length() }), mappingVersion: s.mappingVersion + 1, dirty: true }
-pure def remintEligible(s: Pseudonyms, value: str, surrogate: str): bool = s.entries.some(entry => entry.value == value and s.knownValues.contains(entry.surrogate)) and candidateAvailable(s, surrogate)
+pure def remintEligible(s: Pseudonyms, value: str, surrogate: str): bool = s.entries.some(entry => entry.value == value and s.knownValues.contains(entry.surrogate)) and candidateAvailable(s, value, surrogate)
 pure def addRetiredSurrogate(retired: Set[str], entry: PseudonymEntry): Set[str] = retired.union(Set(entry.surrogate))
 pure def retiredAfterRemint(s: Pseudonyms, value: str): Set[str] = s.entries.select(entry => entry.value == value).foldl(s.retired, (retired, entry) => addRetiredSurrogate(retired, entry))
 pure def remintValue(value: str, surrogate: str, s: Pseudonyms): Pseudonyms = { ...s, entries: s.entries.listMap(entry => if (entry.value == value) { ...entry, surrogate: surrogate } else entry), retired: retiredAfterRemint(s, value), mappingVersion: s.mappingVersion + 1, dirty: true }
