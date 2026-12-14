@@ -13,3 +13,8 @@ it("a blank-rendering page excerpt reads as no excerpt", () => {
   assert.strictEqual(pageSourceExcerpt("\u200b \u2800"), undefined)
   assert.strictEqual(pageSourceExcerpt("hello")?.text, "hello")
 })
+
+it("a leading blank-rendering run longer than the excerpt cap yields the visible text", () => {
+  assert.strictEqual(pageSourceExcerpt("\u200b".repeat(100000) + "hello")?.text, "hello")
+  assert.strictEqual(pageSourceExcerpt("\u2800".repeat(100000)), undefined)
+})

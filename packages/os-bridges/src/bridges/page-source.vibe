@@ -103,7 +103,8 @@ export function pageSourceExcerpt(source: string): PageSource | undefined {
     .replace(/ *\n */g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim()
-  return visibleText(text) === undefined ? undefined : { text: text.slice(0, MAX_READING_EXCERPT), truncated: text.length > MAX_READING_EXCERPT }
+  const visible = text.replace(/^[\s\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]+/u, "")
+  return visibleText(visible) === undefined ? undefined : { text: visible.slice(0, MAX_READING_EXCERPT), truncated: visible.length > MAX_READING_EXCERPT }
 }
 
 type Body =
