@@ -1,0 +1,11 @@
+// spec/cloud/services/google/drive.md, "Sheets v4 reads bound explicit A1 windows, and Slides v1 thumbnails expire after thirty minutes"
+import { assert, it } from "@effect/vitest"
+import { parseBoundedSheetRange } from "../src/drive/validation.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(parseBoundedSheetRange("ZZZZ1"), null)
+    assert.strictEqual(parseBoundedSheetRange("A9999999"), null)
+    assert.deepStrictEqual(parseBoundedSheetRange("A1:B2"), { rows: 2, cols: 2 })
+  })
+})
