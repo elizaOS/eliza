@@ -82,8 +82,8 @@ function sequenceOf(event: CalendarEvent): number {
   return 0
 }
 
-function accessRank(role: string): number {
-  switch (role.toLowerCase()) {
+export function accessRank(role: string): number {
+  switch (role.trim().toLowerCase()) {
     case "owner": return 5
     case "writer": return 4
     case "reader": return 3
@@ -93,14 +93,15 @@ function accessRank(role: string): number {
   }
 }
 
-function providerRank(provider: CalendarProvider): number {
-  switch (provider) {
+export function providerRank(provider: CalendarProvider): number {
+  switch (provider.trim().toLowerCase()) {
     case "eliza":
     case "google":
     case "microsoft": return 3
     case "apple_calendar":
     case "device": return 2
     case "ics": return 1
+    default: return 0
   }
 }
 

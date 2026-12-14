@@ -1,0 +1,12 @@
+// spec/calendar/aggregateMerge.md, "Story: See one occurrence with its precise source evidence"
+import { assert, it } from "@effect/vitest"
+import { accessRank, providerRank } from "../src/feed/merge.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(accessRank(" owner "), 5)
+    assert.strictEqual(accessRank("freeBusyReader"), 2)
+    assert.strictEqual(providerRank(" Google " as never), 3)
+    assert.strictEqual(providerRank("carrier-pigeon" as never), 0)
+  })
+})
