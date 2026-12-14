@@ -1,0 +1,13 @@
+// spec/assistant/travel.md, "Story: Keep my trip to the day I said I am back"
+import { assert, it } from "@effect/vitest"
+import { hasOwnerTravelCue } from "../src/travel.vibe"
+
+it("hears a return named by its day, not only back home (spec/assistant/travel.md)", () => {
+  assert.strictEqual(hasOwnerTravelCue("I'll be back Monday"), true)
+  assert.strictEqual(hasOwnerTravelCue("back at the office tomorrow"), true)
+  assert.strictEqual(hasOwnerTravelCue("I return on Friday"), true)
+  assert.strictEqual(hasOwnerTravelCue("we get back next week"), true)
+  assert.strictEqual(hasOwnerTravelCue("I'm traveling until November 21st"), true)
+  assert.strictEqual(hasOwnerTravelCue("take me back home"), false)
+  assert.strictEqual(hasOwnerTravelCue("what's for dinner"), false)
+})
