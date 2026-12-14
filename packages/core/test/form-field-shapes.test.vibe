@@ -1,0 +1,31 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { parseInteractionBlocks } from "../src/messaging/interaction-parse.vibe"
+
+it('a form keeps fields and options written in the shapes models write (spec/core/messaging.md, "Story: Dispatch through a selected connector account")', () => {
+  const body = JSON.stringify({
+    id: "signup",
+    fields: [
+      { name: "email", type: "email", label: "Email" },
+      { name: "password", type: "password", label: "Password" },
+      { name: "plan", type: "dropdown", label: "Plan", options: ["Free", "Pro"] },
+      { name: "seats", type: "Select", label: "Seats", options: [{ value: 1, label: "One" }, { value: 2 }, { value: "", label: "None" }] },
+      { name: "start", type: "datetime-local", label: "Start" },
+      { name: "agree", type: "boolean", label: "Agree" },
+    ],
+  })
+  const blocks = parseInteractionBlocks(`[FORM]\n${body}\n[/FORM]`).blocks
+  assert.deepStrictEqual(blocks, [{
+    kind: "form",
+    id: "signup",
+    submitLabel: "Submit",
+    fields: [
+      { name: "email", type: "text", label: "Email" },
+      { name: "password", type: "secret", label: "Password" },
+      { name: "plan", type: "select", label: "Plan", options: [{ value: "Free", label: "Free" }, { value: "Pro", label: "Pro" }] },
+      { name: "seats", type: "select", label: "Seats", options: [{ value: "1", label: "One" }, { value: "2", label: "2" }, { value: "", label: "None" }] },
+      { name: "start", type: "datetime", label: "Start" },
+      { name: "agree", type: "checkbox", label: "Agree" },
+    ],
+  }])
+})
