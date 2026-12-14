@@ -71,13 +71,9 @@ export effect function listMirroredNotifications(
     return { outcome, items: [], scope: listed.scope, totalRows: listed.items.length }
   }
   const previewsEnabled = context.previewsEnabled !== false
-  const seenRows = new Set<string>()
-  const uniqueRows = listed.items.filter((row) => {
-    const key = `${row.id}\^@${row.revision}`
-    if (seenRows.has(key)) return false
-    seenRows.add(key)
-    return true
-  })
+  const latestById = new Map<string, (typeof listed.items)[number]>()
+  for (const row of listed.items) latestById.set(row.id, row)
+  const uniqueRows = [...latestById.values()]
   const items = uniqueRows.map((row) => {
     const access = context.rowAccess === undefined ? defaultRowAccess(row) : context.rowAccess(row)
     return projectNoticePreview(row, access, appAllowsPreview(status, row, previewsEnabled))
