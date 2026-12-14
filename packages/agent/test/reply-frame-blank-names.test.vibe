@@ -1,0 +1,14 @@
+// spec/agent/conversation/replyStream.md, "Story: See a reply as it is written"
+import { assert, it } from "@effect/vitest"
+import { Option, Schema } from "effect"
+import { ReplyFrame } from "../src/client/reply-frame.schema.vibe"
+
+const decode = Schema.decodeUnknownOption(ReplyFrame)
+
+it("a reply frame is shown only under a readable name (spec/agent/conversation/replyStream.md)", () => {
+  assert.isTrue(Option.isSome(decode({ type: "status", activity: "thinking" })))
+  assert.isTrue(Option.isNone(decode({ type: "status", activity: "  " })))
+  assert.isTrue(Option.isNone(decode({ type: "tool", name: "" })))
+  assert.isTrue(Option.isNone(decode({ type: "steps", steps: [{ name: "plan", label: " ", status: "running" }] })))
+  assert.isTrue(Option.isNone(decode({ type: "error", code: "failed", message: " " })))
+})
