@@ -95,6 +95,21 @@ export type SendHandlerResult = Promise<
 
 export type PostHandlerResult = Promise<Memory | Memory[] | undefined | void>
 
+function isMemoryRecord(value: unknown): value is Memory {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
+  const candidate = value as Record<string, unknown>
+  const content = candidate.content
+  return (
+    typeof candidate.entityId === "string"
+    && candidate.entityId.trim().length > 0
+    && typeof candidate.roomId === "string"
+    && candidate.roomId.trim().length > 0
+    && typeof content === "object"
+    && content !== null
+    && !Array.isArray(content)
+  )
+}
+
 function isStringArray(value: unknown): value is readonly string[] {
   return (
     Array.isArray(value)
@@ -183,12 +198,14 @@ export function isSendHandlerOutcome(
     return (
       isSendHandlerReceipt(candidate.receipt)
       && Array.isArray(candidate.memories)
+      && candidate.memories.every(isMemoryRecord)
     )
   }
   if (candidate.kind === "partially_delivered") {
     return (
       isSendHandlerReceipt(candidate.receipt)
       && Array.isArray(candidate.memories)
+      && candidate.memories.every(isMemoryRecord)
       && typeof candidate.code === "string"
       && typeof candidate.message === "string"
     )
@@ -273,6 +290,12 @@ export function inspectSendHandlerResult(
     }
   }
   if (!isSendHandlerOutcome(value)) {
+    if (!isMemoryRecord(value)) {
+      return {
+        kind: "unknown",
+        message: "The connector returned no delivery evidence; provider acceptance is unknown.",
+      }
+    }
     return {
       kind: "delivered",
       replayed: false,

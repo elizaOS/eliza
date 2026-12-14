@@ -1,0 +1,13 @@
+// spec/core/index.md, "Compatibility translates asynchronous results without losing failures"
+import { assert, it } from "@effect/vitest"
+import { inspectSendHandlerResult } from "../src/types/messaging.vibe"
+
+const receipt = { providerMessageIds: ["m1"], acceptedAt: 1, persistence: { status: "persisted", memoryIds: [] } }
+const memory = { entityId: "entity-1", roomId: "room-1", content: { text: "hi" } }
+
+it("a send counts delivered only on memory-shaped evidence (spec/core/index.md)", () => {
+  assert.strictEqual(inspectSendHandlerResult({} as never).kind, "unknown")
+  assert.strictEqual(inspectSendHandlerResult({ kind: "delivered", receipt, memories: [null] } as never).kind, "unknown")
+  assert.strictEqual(inspectSendHandlerResult({ kind: "delivered", receipt, memories: [memory] } as never).kind, "delivered")
+  assert.strictEqual(inspectSendHandlerResult(memory as never).kind, "delivered")
+})
