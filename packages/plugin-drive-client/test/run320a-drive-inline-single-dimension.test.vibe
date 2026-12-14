@@ -1,0 +1,15 @@
+// run320a-drive-inline-single-dimension
+import { assert, it } from "@effect/vitest"
+import { buildDocInsertInlineImage } from "../src/drive/workspace.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const byWidth = buildDocInsertInlineImage(1, "https://example.com/i.png", 120) as { insertInlineImage: { objectSize?: { width?: { magnitude: number }; height?: unknown } } }
+    assert.equal(byWidth.insertInlineImage.objectSize?.width?.magnitude, 120)
+    assert.equal(byWidth.insertInlineImage.objectSize?.height, undefined)
+    const byHeight = buildDocInsertInlineImage(1, "https://example.com/i.png", undefined, 80) as { insertInlineImage: { objectSize?: { height?: { magnitude: number } } } }
+    assert.equal(byHeight.insertInlineImage.objectSize?.height?.magnitude, 80)
+    const unsized = buildDocInsertInlineImage(1, "https://example.com/i.png") as { insertInlineImage: { objectSize?: unknown } }
+    assert.equal(unsized.insertInlineImage.objectSize, undefined)
+  })
+})

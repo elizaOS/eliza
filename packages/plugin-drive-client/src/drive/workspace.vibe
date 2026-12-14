@@ -135,9 +135,12 @@ export function buildDocReplaceAllText(findText: string, replaceText: string, ma
 }
 
 export function buildDocInsertInlineImage(index: number, uri: string, widthPt?: number, heightPt?: number, tabId?: string): DocBatchRequest {
-  const objectSize = widthPt !== undefined && heightPt !== undefined
-    ? { width: { magnitude: widthPt, unit: "PT" }, height: { magnitude: heightPt, unit: "PT" } }
-    : undefined
+  const objectSize = widthPt === undefined && heightPt === undefined
+    ? undefined
+    : {
+        ...(widthPt === undefined ? {} : { width: { magnitude: widthPt, unit: "PT" } }),
+        ...(heightPt === undefined ? {} : { height: { magnitude: heightPt, unit: "PT" } }),
+      }
   return {
     insertInlineImage: {
       uri,
