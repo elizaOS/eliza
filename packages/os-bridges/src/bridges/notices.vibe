@@ -58,6 +58,32 @@ import { approvalIdentityOf } from digest
 
 const PLUGIN = "ElizaNotifications"
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: a value made only of them
+// counted as given instead of reading as unset like an empty one. Only an
+// all-blank value reads as unset; a visible value is returned unmutated
+// apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. Only a clean, visible id is returned,
+// trimmed of surrounding whitespace.
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = visibleText(value)
+  if (trimmed === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
+
 export error InvalidApprovalNotice { proposalId: string }
 export error NoticeTapAborted { reason: unknown }
 export error NoticeTapReadFailed { cause: unknown }
@@ -211,9 +237,11 @@ export function noticesClient(options: NoticesClientOptions = {}): NoticesClient
   return {
     presentsWorkflow: () => settled(call("workflowPresentationCapabilities", Presentation, () => plugin.workflowPresentationCapabilities())).then((reply) => presentsWorkflowNotices(reply.protocol)),
     pendingTap: () => settled(call("pendingWorkflowTap", Tap, () => plugin.pendingWorkflowTap())) as Promise<Partial<PendingNoticeTap>>,
-    consumeTap: (input) => done("consumeWorkflowTap", () => plugin.consumeWorkflowTap(input)),
-    postWorkflow: (input) => status("postWorkflow", () => plugin.postWorkflow(input)),
-    workflowReceipt: (input) => status("workflowReceipt", () => plugin.workflowReceipt(input)),
+    consumeTap: (input) => visibleId(input.token) === undefined ? Promise.resolve(undefined) : done("consumeWorkflowTap", () => plugin.consumeWorkflowTap(input)),
+    postWorkflow: (input) => visibleId(input.operationId) === undefined || visibleId(input.bindingHash) === undefined || visibleText(input.title) === undefined || visibleText(input.body) === undefined
+      ? Promise.resolve("failed" as const) : status("postWorkflow", () => plugin.postWorkflow(input)),
+    workflowReceipt: (input) => visibleId(input.operationId) === undefined || visibleId(input.bindingHash) === undefined || visibleText(input.title) === undefined || visibleText(input.body) === undefined
+      ? Promise.resolve("failed" as const) : status("workflowReceipt", () => plugin.workflowReceipt(input)),
     publishOwner: (owner) => settled(call("noticeOwner", OwnerFence, () => plugin.noticeOwner({ owner }))),
     postApproval: (input) => settled(effect {
       if (!approvalOffered(pendingApproval(input.phase))) return "not-pending" as const
@@ -222,20 +250,23 @@ export function noticesClient(options: NoticesClientOptions = {}): NoticesClient
       return reply.status as never
     }),
     resumeApproval: (notice) => status("resumeWorkflowApproval", () => plugin.resumeWorkflowApproval(notice)),
-    withdrawApproval: (id) => done("withdrawWorkflowApproval", () => plugin.withdrawWorkflowApproval({ id })),
+    withdrawApproval: (id) => visibleId(id) === undefined ? Promise.resolve(undefined) : done("withdrawWorkflowApproval", () => plugin.withdrawWorkflowApproval({ id })),
     delivery: () => settled(call("status", Delivery, () => plugin.status())),
-    openChannelSettings: (id) => done("openChannelSettings", () => plugin.openChannelSettings({ id })),
+    openChannelSettings: (id) => visibleId(id) === undefined ? Promise.resolve(undefined) : done("openChannelSettings", () => plugin.openChannelSettings({ id })),
     mirrorStatus: () => settled(call("crossAppStatus", Mirror, () => plugin.crossAppStatus())),
     mirrorChoices: () => settled(call("notificationApps", Choices, () => plugin.notificationApps())).then((reply) => reply.apps),
     setMirrorPolicy: (change) => settled(call("setNotificationPolicy", Mirror, () => plugin.setNotificationPolicy(change))),
     resumeMirror: (expectedRevision) => settled(call("resumeCrossApp", Mirror, () => plugin.resumeCrossApp({ expectedRevision }))),
     openNotificationAccess: () => done("openNotificationAccess", () => plugin.openNotificationAccess()),
     mirrorHistory: () => settled(call("notificationHistory", History, () => plugin.notificationHistory())).then((reply) => reply.items),
-    clearMirrorHistory: (expectedRevision) => done("clearNotificationHistory", () => plugin.clearNotificationHistory({ expectedRevision })),
+    clearMirrorHistory: (expectedRevision) => visibleId(expectedRevision) === undefined ? Promise.resolve(undefined) : done("clearNotificationHistory", () => plugin.clearNotificationHistory({ expectedRevision })),
     list: () => settled(call("list", Rows, () => plugin.list())),
-    open: (row) => done("open", () => plugin.open(row)),
-    dismiss: (row) => done("dismiss", () => plugin.dismiss(row)),
-    clear: (rows) => settled(call("clear", Outcomes, () => plugin.clear({ items: rows }))).then((reply) => reply.outcomes),
+    open: (row) => visibleId(row.id) === undefined || visibleId(row.revision) === undefined ? Promise.resolve(undefined) : done("open", () => plugin.open(row)),
+    dismiss: (row) => visibleId(row.id) === undefined || visibleId(row.revision) === undefined ? Promise.resolve(undefined) : done("dismiss", () => plugin.dismiss(row)),
+    clear: (rows) => {
+      const named = rows.filter((row) => visibleId(row.id) !== undefined && visibleId(row.revision) !== undefined)
+      return named.length === 0 ? Promise.resolve([]) : settled(call("clear", Outcomes, () => plugin.clear({ items: named }))).then((reply) => reply.outcomes)
+    },
     onPendingTap: (listener) => plugin.addListener(PENDING_WORKFLOW_TAP_EVENT, listener),
   }
 }
