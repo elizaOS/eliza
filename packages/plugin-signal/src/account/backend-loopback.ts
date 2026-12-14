@@ -220,10 +220,13 @@ function mergeCachedMessages(existing: readonly SignalMessage[], incoming: reado
   return [...byId.values()].sort((a, b) => b.timestamp - a.timestamp).slice(0, MAX_CACHED_MESSAGES_PER_CHAT)
 }
 
-function decodeOverlayRecord(raw: unknown): LoopbackChatOverlay {
+export function decodeOverlayRecord(raw: unknown): LoopbackChatOverlay {
   const rec = asRecord(raw)
-  const req = readStr(rec, "requestState")
-  const safety = readStr(rec, "safetyState")
+  const spelled = (value: string | undefined): string => (value ?? "").trim().toLowerCase().replace(/[-_\s]/g, "")
+  const reqWord = spelled(readStr(rec, "requestState"))
+  const req = reqWord === "accepted" ? "Accepted" : reqWord === "pendingrequest" ? "PendingRequest" : reqWord === "blocked" ? "Blocked" : undefined
+  const safetyWord = spelled(readStr(rec, "safetyState"))
+  const safety = safetyWord === "unverified" ? "Unverified" : safetyWord === "verified" ? "Verified" : safetyWord === "changed" ? "Changed" : undefined
   const timer = readNum(rec, "disappearingSeconds")
   const mutedUntil = readNum(rec, "mutedUntil")
   const pinnedMessageId = readNum(rec, "pinnedMessageId")
