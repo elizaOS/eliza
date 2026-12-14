@@ -508,7 +508,8 @@ module node {
     }
 
     async deleteComponents(componentIds: Core.UUID[]): Promise<void> {
-      this.deleteRowsByIds("eliza_components", componentIds)
+      if (componentIds.length === 0) return
+      this.openDb().prepare(`DELETE FROM eliza_components WHERE agent_id = ? AND id IN (${qMarks(componentIds.length)})`).run(this.agentId, ...componentIds)
     }
 
     async getAllWorlds(): Promise<Core.World[]> {
