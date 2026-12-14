@@ -2,13 +2,13 @@ import { createHash } from "node:crypto";
 import { type FSWatcher, existsSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, watch } from "node:fs";
 import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve, sep } from "node:path";
 import { writeWhole } from "../run.ts";
-import { type Found, type Lookup, type Prop, analyze, beside, compare, isComponentSource, modelFile, modelTags, packageOf, programs, sources } from "./analyze.ts";
+import { type Found, type Lookup, type Prop, analyze, beside, compare, componentSpec, isComponentSource, modelFile, modelTags, packageOf, programs, sources } from "./analyze.ts";
 import { type Plan, type Story, plan } from "./variants.ts";
 
 export type { Prop, Story };
 
 /** Part of every hash: raise it when the same inputs would be written differently. */
-const VERSION = 14;
+const VERSION = 15;
 
 export interface Component {
   id: string;
@@ -442,6 +442,8 @@ export function generator({ root, out = outOf(root), cap = 12 }: Options): (obse
       observe?.(absolute);
       const content = read(absolute);
       if (file === component && content) {
+        const location = componentSpec(packageOf(dirname(absolute)).dir, observe);
+        sum.update(`specDir\0${location.specDir}\0${location.root ? rel(location.root) : "-"}\0`);
         for (const spec of modelTags(content)) {
           const model = modelFile(absolute, spec, observe);
           if (model) sum.update(`model\0${spec}\0${rel(model)}\0`);

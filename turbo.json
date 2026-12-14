@@ -107,6 +107,7 @@
       "env": [
         "ANDROID_HOME",
         "ANDROID_SDK_ROOT",
+        "ANDROID_SERIAL",
         "CI",
         "JAVA_HOME",
         "VIBESTACK_QUINT_EVALUATOR"
@@ -248,6 +249,7 @@
     },
     "//#test": {
       "dependsOn": [
+        "//#build",
         "//#gen",
         "^build"
       ],
@@ -730,6 +732,7 @@
       "passThroughEnv": [
         "ANDROID_HOME",
         "ANDROID_SDK_ROOT",
+        "ANDROID_SERIAL",
         "CHROME",
         "CI",
         "JAVA_HOME"

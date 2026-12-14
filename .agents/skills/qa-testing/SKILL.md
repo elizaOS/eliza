@@ -32,12 +32,23 @@ During authoring and triage, **you** (the coding agent) already provide the reas
 
 ## Incremental cached QA workflow
 
+- Run `pnpm qa trace --json` before editing. Follow each affected [story](../../../SPEC.md#story-links)
+  through the rule, Quint definition, source, interface and active journey.
+  Repair missing links for implemented stories. Keep pure models separate.
+- Put the exact story ID in `data-story` and its action in `data-quint` on the
+  prototype and rendered control. Exercise the control through the real shell.
+  Update both controls, source citation and test together when a heading moves.
+- Run `pnpm qa plan --changed --json`, then `pnpm qa run --changed --json`.
+  Follow the reported next command, repair failures and rerun the trace.
+  Report linked stories separately from current automated passes. Skipped cases,
+  stale receipts and manual checks cannot certify a journey.
+
 ### 1. Scope to what changed
 
 Plan the minimal set of affected stories first:
 
 ```bash
-pnpm exec vibestack qa plan --changed --json
+pnpm qa plan --changed --json
 ```
 
 (In this repository, `node vibestack/spec.ts qa plan --changed --json` runs the same command directly from source. Use `--base <ref>` to diff against a base branch, `--story <query>` to target specific stories, `--all` for a full sweep, or `--summary` on `plan`, `run`, or `status` for compact JSON without the full per-story list.)
@@ -69,7 +80,7 @@ pnpm exec vibestack emulate status --json
 Run automated tests strictly for the selected non-cached stories:
 
 ```bash
-pnpm exec vibestack qa run --changed --json
+pnpm qa run --changed --json
 ```
 
 - When every selected story is `cached`, `qa run` skips Vitest completely in milliseconds.
@@ -98,12 +109,12 @@ If a check fails during exploratory QA, write a structured evidence bundle via `
 2. **Crystallize every finding into deterministic coverage:** extend the existing story-cited Vitest/Playwright journey test (or add a `defineStoryFlow` flow) per [AGENTS.md, "Tests"](../../../AGENTS.md#tests). Target controls by accessible role and exact accessible name (`getByRole("button", { name: "..." })`) — never brittle selectors, markup snapshots, or screenshot diffs.
 3. **Re-run `pnpm check`** (and the [sync skill](../sync/SKILL.md) if any spec changed).
 4. **Stamp passing receipts** so unchanged stories stay cached on subsequent runs:
-   - Re-run `pnpm exec vibestack qa run --changed --json` so automated story receipts match the final code.
+   - Re-run `pnpm qa run --changed --json` so automated story receipts match the final code.
    - After completing exploratory and UX QA on a story, record its verified receipt against its current fingerprint:
      ```bash
-     pnpm exec vibestack qa record --story "<spec/path.md, \"Story: Title\">" --status pass [--evidence <path>] [--note "<what was verified>"] --json
+     pnpm qa record --story "<spec/path.md, \"Story: Title\">" --status pass [--evidence <path>] [--note "<what was verified>"] --json
      ```
-   - Inspect overall coverage and cache health with `pnpm exec vibestack qa status --json` (use `pnpm exec vibestack qa clean --json` only when intentionally clearing `.cache/qa/`).
+   - Inspect overall coverage and cache health with `pnpm qa status --json` (use `pnpm qa clean --json` only when intentionally clearing `.cache/qa/`).
 
 ## Report
 
