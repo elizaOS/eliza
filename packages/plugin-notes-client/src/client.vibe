@@ -14,6 +14,20 @@ module browser {
 import { sha256 } from browser
 import { encode, run } from "./json.vibe"
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 export error NotesClientRefused { message: string }
 
 export interface NotesTransport {
@@ -81,9 +95,9 @@ function snapshot(state: typeof Snapshot.Type): NotesSnapshot {
 }
 
 function failureText(value: { readonly error?: unknown; readonly result?: unknown }): string {
-  if (typeof value.error === "string" && value.error.trim() !== "") return value.error
+  if (typeof value.error === "string" && visibleText(value.error) !== undefined) return value.error
   const result = value.result
-  if (typeof result === "object" && result !== null && "text" in result && typeof result.text === "string" && result.text.trim() !== "") return result.text
+  if (typeof result === "object" && result !== null && "text" in result && typeof result.text === "string" && visibleText(result.text) !== undefined) return result.text
   return "Notes returned an invalid broker failure result."
 }
 
@@ -344,7 +358,7 @@ export function resolveNoteLink(value: unknown, notes: readonly unknown[]): Note
 
 export function noteOriginTitle(note: unknown, fallback = "Voice note"): string {
   const title = typeof note === "object" && note !== null && "title" in note && typeof note.title === "string" ? note.title : ""
-  return replaceControlsWithSpace(title).trim().slice(0, 120) || fallback
+  return visibleText(replaceControlsWithSpace(title))?.slice(0, 120) ?? fallback
 }
 
 export type NoteScheduleKind = "event" | "reminder"
@@ -365,7 +379,7 @@ export type NoteScheduleDraftResult =
 function openItems(value: NoteJson | undefined): string[] {
   if (!Array.isArray(value)) return []
   return value.flatMap((item) => typeof item === "object" && item !== null && !Array.isArray(item) && item.done !== true
-    && typeof item.t === "string" && item.t.trim() !== "" ? [item.t.trim()] : [])
+    && typeof item.t === "string" && visibleText(item.t) !== undefined ? [item.t.trim()] : [])
 }
 
 export function noteScheduleText(note: StickyNote): string {
@@ -374,7 +388,7 @@ export function noteScheduleText(note: StickyNote): string {
   if (actions.length > 0) return actions.join("\n")
   const items = openItems(data.items)
   if (items.length > 0) return items.join("\n")
-  return note.body.trim()
+  return visibleText(note.body) ?? ""
 }
 
 export async function noteScheduleDraft(note: StickyNote, kind: NoteScheduleKind): Promise<NoteScheduleDraftResult> {

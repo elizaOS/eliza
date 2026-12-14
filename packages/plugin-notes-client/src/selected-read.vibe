@@ -2,11 +2,25 @@
 import { canRetireQuery, initial, machineOver, notesBasis, transferFieldsAdmitted, type Event, type NoteRead } from "../gen/notes__read.effect.vibe"
 import { decodeDocument, digest, type Note } from "./document.vibe"
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 const Id = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/))
 const Revision = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
 const TitleQuerySchema = Schema.Struct({
   kind: Schema.Literal("title"),
-  text: Schema.String.check(Schema.isMaxLength(256), Schema.makeFilter((text) => text.trim() !== "" && !text.includes("\0"))),
+  text: Schema.String.check(Schema.isMaxLength(256), Schema.makeFilter((text) => visibleText(text) !== undefined && !text.includes("\0"))),
 })
 schema LatestQuery { kind: "latest"; by: "created" | "updated" }
 export const NotesTargetSchema = Schema.Struct({ sourceId: Id, sourceRevision: Revision, noteId: Id, revision: Revision })
@@ -138,7 +152,7 @@ function fields(note: Note): Fields {
 
 effect function reviewedFields(note: Note): Fields!NotesReadRefused {
   const value = fields(note)
-  if (note.kind === "list" || (value.title.trim() === "" && value.body.trim() === "")) throw new NotesReadRefused({ code: "not_shareable" })
+  if (note.kind === "list" || (visibleText(value.title) === undefined && visibleText(value.body) === undefined)) throw new NotesReadRefused({ code: "not_shareable" })
   if (!transferFieldsAdmitted(value.title.length, value.body.length, new TextEncoder().encode(JSON.stringify(value)).byteLength,
     !value.title.includes("\0") && !value.body.includes("\0"))) throw new NotesReadRefused({ code: "oversize" })
   return value
