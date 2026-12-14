@@ -1038,7 +1038,11 @@ function plannedToolRunner(input: PlanInput, allActions: readonly Action[], name
     } else if (item.kind === "meta") {
       settlements.set(item.identity, "ToolOpen")
     }
-    const content = toolMessage(result, coaching, failedStep, lookedNowhere)
+    // Search text repeats the structured result. Sending both can cut the JSON in half.
+    const wire = item.kind === "meta" && item.call.name === TOOL_SEARCH_NAME && result.success
+      ? { success: true, data: result.data }
+      : result
+    const content = toolMessage(wire, coaching, failedStep, lookedNowhere)
     batchResults.push({ toolCallId: item.call.id, name: item.call.name, content })
     conversation.push({ role: "tool", toolCallId: item.call.id, name: item.call.name, content })
     return { cutOff: stoppedAtModelMaximum(result), coached: coaching }

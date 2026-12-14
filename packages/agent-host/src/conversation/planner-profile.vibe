@@ -104,7 +104,7 @@ export function hasDeferredToolProfile(runtime: IAgentRuntime): boolean {
 
 const toolSearchTool: ToolDefinition = {
   name: TOOL_SEARCH_NAME,
-  description: "Search deferred registered actions, rare device operations, or official app guide sections. Returns exact schemas or guide text in the tool result without mutating top-level tools.",
+  description: "Search deferred registered actions, rare device operations, or official app guide sections. Returns schemas or guide text. Oversized hits are marked truncated and omit the schema. Never guess missing arguments.",
   parameters: {
     type: "object",
     additionalProperties: false,
@@ -360,6 +360,55 @@ export function validateDeviceOperation(runtime: IAgentRuntime, operation: unkno
   return bestErrors ?? []
 }
 
+export function toolSearchResult(
+  query: string,
+  kind: string,
+  ranked: readonly Record<string, unknown>[],
+  fallback?: "lexical",
+): ActionResult {
+  const limit = 2_800
+  const results = [...ranked]
+  let echo = query
+  const payload = () => ({
+    query: echo, kind, count: results.length, results,
+    ...(fallback === undefined ? {} : { fallback }),
+  })
+  let text = JSON.stringify(payload())
+  if (text.length > limit && query.length > 128) {
+    echo = query.slice(0, 128) + "…"
+    text = JSON.stringify(payload())
+  }
+  while (text.length > limit && results.length > 1) {
+    results.pop()
+    text = JSON.stringify(payload())
+  }
+  if (text.length > limit && results.length === 1) {
+    // Keep identifiers exact and omit an oversized schema in full.
+    const hit = results[0]!
+    const preview: Record<string, unknown> = { truncated: true }
+    for (const key of ["kind", "name", "deferred", "action", "type", "family", "id"]) {
+      if (Object.hasOwn(hit, key)) preview[key] = hit[key]
+    }
+    results[0] = preview
+    if (JSON.stringify(payload()).length > limit) results.pop()
+    else {
+      for (const key of ["content", "description", "guidance", "title", "heading"]) {
+        if (!Object.hasOwn(hit, key)) continue
+        const value = hit[key]
+        if (typeof value !== "string") continue
+        preview[key] = value.length > 256 ? value.slice(0, 256) + "…" : value
+        if (JSON.stringify(payload()).length > limit) delete preview[key]
+      }
+    }
+    text = JSON.stringify(payload())
+  }
+  return {
+    success: true,
+    text,
+    data: { readOnlyOperation: true, ...payload(), results: results as unknown as ProviderValue },
+  }
+}
+
 export function executeToolSearch(
   runtime: AgentRuntime,
   message: Memory,
@@ -464,18 +513,7 @@ export function executeToolSearch(
   }
 
   const ranked = hits.sort((left, right) => right.score - left.score).slice(0, limit).map(({ entry }) => entry)
-  const maxSearchPayloadChars = 2_800
-  const fitted = [...ranked]
-  let payload = JSON.stringify({ query, kind, count: fitted.length, results: fitted })
-  while (fitted.length > 1 && payload.length > maxSearchPayloadChars) {
-    fitted.pop()
-    payload = JSON.stringify({ query, kind, count: fitted.length, results: fitted })
-  }
-  return {
-    success: true,
-    text: payload,
-    data: { readOnlyOperation: true, query, kind, count: fitted.length },
-  }
+  return toolSearchResult(query, kind, ranked)
 }
 
 export async function executeGetLiveContext(
