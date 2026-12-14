@@ -250,6 +250,12 @@ describe("Health connectors, interval summaries, and screen-time classification 
       androidLauncher: classifyScreenSignal({ platform: "android", appId: "com.android.launcher" }),
       unconfirmed: classifyScreenSignal({ platform: "ios", appId: "com.example.notes" }),
       foreground: classifyScreenSignal({ platform: "ios", appId: "com.example.notes", foreground: true }),
+      namedLocked: classifyScreenSignal({ platform: "ios", classification: "DeviceLocked", foreground: true }),
+      namedBlank: classifyScreenSignal({ platform: "ios", classification: "ScreenBlank", foreground: true }),
+      namedInactivity: classifyScreenSignal({ platform: "ios", classification: "InactivityPlaceholder", foreground: true }),
+      namedForeground: classifyScreenSignal({ platform: "ios", classification: "ForegroundUse" }),
+      camelLocked: classifyScreenSignal({ platform: "android", classification: "deviceLocked", foreground: true }),
+      camelBlank: classifyScreenSignal({ platform: "android", classification: "screenOff", foreground: true }),
     }
     const breakdown = screenBreakdown(ownerId, window, [
       { subjectId: ownerId, sourceId: "ios", fromMs: 1000, untilMs: 4000, appId: "com.example.notes", foreground: true },
@@ -271,6 +277,12 @@ describe("Health connectors, interval summaries, and screen-time classification 
       assert.strictEqual(classified.androidLauncher, "InactivityPlaceholder")
       assert.strictEqual(classified.unconfirmed, "UnconfirmedUse")
       assert.strictEqual(classified.foreground, "ForegroundUse")
+      assert.strictEqual(classified.namedLocked, "DeviceLocked")
+      assert.strictEqual(classified.namedBlank, "ScreenBlank")
+      assert.strictEqual(classified.namedInactivity, "InactivityPlaceholder")
+      assert.strictEqual(classified.namedForeground, "ForegroundUse")
+      assert.strictEqual(classified.camelLocked, "DeviceLocked")
+      assert.strictEqual(classified.camelBlank, "ScreenBlank")
       assert.strictEqual(screenSignalIsActive("ForegroundUse"), true)
       assert.strictEqual(screenSignalIsActive("DeviceLocked"), false)
       assert.strictEqual(screenSignalIsActive("ScreenBlank"), false)
