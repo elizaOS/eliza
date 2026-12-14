@@ -1,0 +1,19 @@
+// spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"
+import { assert, it } from "@effect/vitest"
+import { decodeAppleHealthPayload } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  const sample = (value: string | number, hour: number) => ({
+    type: "HKCategoryTypeIdentifierSleepAnalysis",
+    value,
+    startDate: Date.UTC(2026, 2, 10, hour),
+    endDate: Date.UTC(2026, 2, 10, hour + 1),
+  })
+  const decoded = try decodeAppleHealthPayload("owner-1", {
+    samples: [sample("unknown", 0), sample(6, 1), sample("notSleeping", 2), sample("awake", 3), sample("asleepDeep", 4)],
+  })
+  try Effect.try(() => {
+    assert.strictEqual(decoded.observations.length, 1)
+    assert.strictEqual(decoded.observations[0]?.span.fromMs, Date.UTC(2026, 2, 10, 4))
+  })
+})
