@@ -195,10 +195,10 @@ export function buildInferenceFlowBreakdown(
   summary: InferenceTurnSummary,
 ): InferenceFlowBreakdown {
   const totalMs = summary.totalMs
-  if (totalMs === null || totalMs < 0) {
+  if (totalMs === null || !Number.isFinite(totalMs) || totalMs < 0) {
     return {
       turnId: summary.turnId,
-      totalMs,
+      totalMs: totalMs !== null && !Number.isFinite(totalMs) ? null : totalMs,
       timeToFirstVisibleMs: summary.timeToFirstVisibleMs,
       stages: [],
     }
