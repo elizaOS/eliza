@@ -1,4 +1,4 @@
-// spec/os/release.md, "Story: Update only from a manifest that names the release"
+// spec/os/image/product.md, "Story: Enroll my product's update channel"
 import { assert, it } from "@effect/vitest"
 import { validateApkReleaseManifest, validateOsOtaManifest, visibleText } from "../src/release/manifest.vibe"
 
