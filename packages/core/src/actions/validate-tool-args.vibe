@@ -346,6 +346,12 @@ export function validateSchema(
         )
         return value
       }
+      if (schema.minItems !== undefined && value.length < schema.minItems) {
+        errors.push(
+          `Argument '${formatPath(path)}' has ${value.length} items, below minimum ${schema.minItems}`,
+        )
+        return value
+      }
       if (schema.maxItems !== undefined && value.length > schema.maxItems) {
         errors.push(
           `Argument '${formatPath(path)}' has ${value.length} items, exceeding maximum ${schema.maxItems}`,
