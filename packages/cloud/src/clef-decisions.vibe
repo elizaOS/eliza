@@ -67,12 +67,13 @@ export function combineActionMode(floor: ActionMode, suggestion: ActionMode | nu
   return floor === "ask" || suggestion === "ask" ? "ask" : "tell"
 }
 
-const incomplete = /(?:^|\s)(?:and|or|but|so|um+|uh+|er+|like|because|the|a|an|to|of|my|your|for|with|then|point)$/i
+const incomplete = /(?:^|\s)(?:and|or|but|so|um+|uh+|er+|like|because|the|a|an|to|of|my|your|for|with|then)$/i
+const decimalPoint = /(?:^|\s)(?:\d+|two|three|four|five|six|seven|eight|nine|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million)\s+point$/i
 export function turnLooksComplete(transcript: string): boolean {
   const raw = transcript.trim()
   if (!raw || /(?:\.\.\.|…|-|–|—|\$|\d,)$/u.test(raw)) return false
   const words = raw.replace(/[\s,;:.!?]+$/u, "")
-  return words.length > 0 && !incomplete.test(words)
+  return words.length > 0 && !incomplete.test(words) && !decimalPoint.test(words)
 }
 
 export function decodeClefResult(request: ClefDecisionRequest, raw: unknown): ClefDecisionResult | undefined {

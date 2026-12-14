@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { turnLooksComplete } from "../src/clef-decisions.vibe"
+
+it.effect("a turn ending in the point is complete and a decimal point is not", () => effect {
+  try Effect.try(() => {
+    assert.strictEqual(turnLooksComplete("I want to make the point"), true)
+    assert.strictEqual(turnLooksComplete("at one point"), true)
+    assert.strictEqual(turnLooksComplete("the price is forty five point"), false)
+    assert.strictEqual(turnLooksComplete("the price is 3 point"), false)
+  })
+})
