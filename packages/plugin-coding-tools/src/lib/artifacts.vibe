@@ -155,6 +155,10 @@ export interface ShellOutputArtifactPage {
 const DEFAULT_ARTIFACT_TTL_MS = 30 * 60 * 1000
 const ARTIFACT_PAGE_DEFAULT_CHARS = 12_000
 const ARTIFACT_PAGE_MAX_CHARS = 20_000
+
+export function boundedArtifactTtlMs(ttlMs: number | undefined): number {
+  return ttlMs !== undefined && Number.isFinite(ttlMs) ? Math.max(60_000, Math.floor(ttlMs)) : DEFAULT_ARTIFACT_TTL_MS
+}
 const artifactRegistry = new Map<string, ShellOutputArtifact>()
 
 function measureStream(text: string): ShellStreamMetrics {
@@ -191,7 +195,7 @@ export async function persistShellOutputArtifact(options: {
     throw new Error("Could not persist tool output artifact")
   }
   const contentRevision = sha256Hex(`${options.stdout}\0${options.stderr}`).slice(0, 16)
-  const ttl = Math.max(60_000, options.ttlMs ?? DEFAULT_ARTIFACT_TTL_MS)
+  const ttl = boundedArtifactTtlMs(options.ttlMs)
   const artifact: ShellOutputArtifact = {
     handle,
     conversationId: options.conversationId,
@@ -274,7 +278,7 @@ export function renewShellOutputArtifactLease(options: {
   if (!artifact || artifact.conversationId !== options.conversationId || artifact.expiresAt <= now) {
     return { ok: false, message: `artifact unavailable: ${options.handle}` }
   }
-  const expiresAt = now + Math.max(60_000, options.ttlMs ?? DEFAULT_ARTIFACT_TTL_MS)
+  const expiresAt = now + boundedArtifactTtlMs(options.ttlMs)
   artifactRegistry.set(options.handle, { ...artifact, expiresAt })
   return { ok: true, expiresAt }
 }

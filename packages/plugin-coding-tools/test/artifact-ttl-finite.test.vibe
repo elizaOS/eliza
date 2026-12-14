@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { boundedArtifactTtlMs } from "../src/lib/artifacts.vibe"
+
+describe("bounded artifact ttl", () => {
+  it("falls back on a non-finite artifact ttl", () => {
+    assert.strictEqual(boundedArtifactTtlMs(undefined), 1_800_000)
+    assert.strictEqual(boundedArtifactTtlMs(120_000), 120_000)
+    assert.strictEqual(boundedArtifactTtlMs(120_000.9), 120_000)
+    assert.strictEqual(boundedArtifactTtlMs(1), 60_000)
+    assert.strictEqual(boundedArtifactTtlMs(Number.NaN), 1_800_000)
+    assert.strictEqual(boundedArtifactTtlMs(Number.POSITIVE_INFINITY), 1_800_000)
+    assert.strictEqual(boundedArtifactTtlMs(Number.NEGATIVE_INFINITY), 1_800_000)
+  })
+})
