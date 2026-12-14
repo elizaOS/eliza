@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { composeMailboxAddress } from "../src/google-read.vibe"
+
+it("A mailbox with a comma in its unquoted display name composes to its address", () => {
+  assert.strictEqual(composeMailboxAddress("Doe, John <john@example.org>"), "john@example.org")
+  assert.strictEqual(composeMailboxAddress("john@example.org, jane@example.org"), undefined)
+})
