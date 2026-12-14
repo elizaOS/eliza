@@ -1,0 +1,12 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { normalizeProviderUsage, summarizeProviderError } from "../src/utils.vibe"
+
+it("provider usage is counted only in whole tokens (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () => {
+    const usage = normalizeProviderUsage({ promptTokens: 10.5, completionTokens: 4, totalTokens: 3.2 })
+    assert.strictEqual(usage.promptTokens, 0)
+    assert.strictEqual(usage.completionTokens, 4)
+    assert.strictEqual(usage.totalTokens, 4)
+    const error = Object.assign(new Error("boom"), { status: 200.5 })
+    assert.strictEqual(summarizeProviderError(error).status, undefined)
+})
