@@ -27,6 +27,7 @@ module node {
     const method = (init.method ?? "GET").toUpperCase()
     const headers = new Headers(init.headers)
     headers.delete("host")
+    if (!headers.has("accept-encoding")) headers.set("accept-encoding", "identity")
     if (init.body === undefined || init.body === null) return { method, headers, body: undefined }
     const serialized = new Response(init.body)
     const contentType = serialized.headers.get("content-type")

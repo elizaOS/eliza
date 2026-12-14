@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/plugin-todos",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "User-scoped persistent todos with CRUD. Single TODO umbrella action (op-based: write/create/update/complete/cancel/delete/list/clear) and a currentTodosProvider that surfaces the user's pending + in-progress todos to the planner each turn. Backed by drizzle pgSchema('todos').",
   "license": "MIT",

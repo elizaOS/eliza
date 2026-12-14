@@ -117,9 +117,11 @@ final class ElizaLocalInferenceTests: XCTestCase {
     // MARK: - 1. Catalog Integrity & Hardware Fit
 
     func testPinnedCatalogMatchesCrossPlatformManifest() {
-        XCTAssertEqual(LocalLlmCatalog.entries.count, 4)
+        XCTAssertEqual(LocalLlmCatalog.entries.count, 6)
         XCTAssertEqual(LocalLlmCatalog.defaultModelId, "gemma-4-e2b-it-q4")
         XCTAssertEqual(LocalLlmCatalog.defaultEmbeddingId, "bge-small-en-v1.5")
+        XCTAssertEqual(LocalLlmCatalog.defaultPiiRouterId, "bert-tiny-pii-router")
+        XCTAssertEqual(LocalLlmCatalog.defaultPiiDetectorId, "nym-pii-multilingual-small")
 
         let expectedPins: [(id: String, sha256: String, size: Int64, family: LocalModelFamily, role: LocalModelRole)] = [
             (
@@ -149,6 +151,20 @@ final class ElizaLocalInferenceTests: XCTestCase {
                 67_308_128,
                 .embedding,
                 .embedding
+            ),
+            (
+                "bert-tiny-pii-router",
+                "906d9bc01a8928f158e0ef8779365e759723368aaa867580e6291f1af22fa294",
+                12_933_824,
+                .bert,
+                .piiRouter
+            ),
+            (
+                "nym-pii-multilingual-small",
+                "047dca00892e3aff00ccc500095ab6c95d1f42f94da8a40300862bf4abd7ccf9",
+                154_836_832,
+                .modernBert,
+                .piiDetector
             ),
         ]
 
@@ -675,8 +691,8 @@ final class ElizaLocalInferenceTests: XCTestCase {
             }
         }
 
-        // Pre-stage local GGUF placeholders for chat models + bge-small-en-v1.5.
-        for modelId in ["qwen3.5-4b-q4", "gemma-4-e2b-it-q4", "bge-small-en-v1.5"] {
+        // Pre-stage local GGUF placeholders for chat models + bge-small-en-v1.5 + PII detector.
+        for modelId in ["qwen3.5-4b-q4", "gemma-4-e2b-it-q4", "bge-small-en-v1.5", "nym-pii-multilingual-small"] {
             let entry = try XCTUnwrap(LocalLlmCatalog.entry(id: modelId))
             let fileURL = LocalLlmCatalog.modelFileURL(for: entry, baseDirectory: tempDir)
             try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -691,11 +707,13 @@ final class ElizaLocalInferenceTests: XCTestCase {
             cannedRawOutput: #"<tool_call>{"name":"VIEWS","arguments":{"viewId":"notes"}}</tool_call>"#
         )
         let embedBackend = MockInferenceBackend(cannedEmbedding: unit384)
+        let piiBackend = MockInferenceBackend()
 
         let coordinator = LocalInferenceCoordinator(
             baseDirectory: tempDir,
             chatBackend: chatBackend,
-            embeddingBackend: embedBackend
+            embeddingBackend: embedBackend,
+            piiBackend: piiBackend
         )
 
         // 1. Activate chat model Qwen 3.5 4B.
@@ -765,5 +783,18 @@ final class ElizaLocalInferenceTests: XCTestCase {
         try await coordinator.delete(modelId: "bge-small-en-v1.5")
         XCTAssertEqual(coordinator.activeModelId, "qwen3.5-4b-q4")
         XCTAssertNil(coordinator.activeEmbeddingModelId)
+
+        // 8. PII slot loads and unloads independently without disturbing active chat model.
+        XCTAssertNil(coordinator.activePiiModelId)
+        let piiWarmed = await coordinator.ensurePiiModelLoaded(verifyChecksum: false)
+        XCTAssertTrue(piiWarmed)
+        XCTAssertEqual(coordinator.activePiiModelId, "nym-pii-multilingual-small")
+        XCTAssertEqual(coordinator.activeModelId, "qwen3.5-4b-q4")
+        await coordinator.unloadPii()
+        XCTAssertNil(coordinator.activePiiModelId)
+        XCTAssertEqual(coordinator.activeModelId, "qwen3.5-4b-q4")
+        let piiMetrics = await piiBackend.metrics()
+        XCTAssertEqual(piiMetrics.loads, ["nym-pii-multilingual-small"])
+        XCTAssertEqual(piiMetrics.unloads, 1)
     }
 }

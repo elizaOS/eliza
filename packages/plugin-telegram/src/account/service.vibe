@@ -1,9 +1,10 @@
-// spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/account.md, "A revocation or a sign-out wipes the stored session, advances the credential revision and stops the update loop"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"; spec/telegram/conversation.md, "A send, an edit, a reviewed delete or a reaction is one attempt at a time, under its own number, with an honest outcome"; spec/telegram/chats.md, "Muting or unmuting a chat is one attempt at a time, and the switch follows only Telegram's confirmed answer"
+// spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/account.md, "A revocation or a sign-out wipes the stored session, advances the credential revision and stops the update loop"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"; spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"; spec/telegram/conversation.md, "A send, an edit, a reviewed delete or a reaction is one attempt at a time, under its own number, with an honest outcome"; spec/telegram/chats.md, "Muting or unmuting a chat is one attempt at a time, and the switch follows only Telegram's confirmed answer"
 // spec/telegram/account.md, "A Telegram photo is returned only while the credential under which it was requested still holds"
 // spec/telegram/agent.md, "A day recap reads bounded Telegram history both ways for the same signed-in owner and reports partial coverage"
 import type {
   AccountEvent, Change, ChatFilter, ChatPage, Marked, MessagePage, Muted, Person, SearchPage, Status, TelegramBotCallbackAnswer, TelegramBotCommands, TelegramChat, TelegramChatPhoto, TelegramForwardResult, TelegramMediaData, TelegramMeProfile, TelegramPeerProfile, TelegramPinResult, TelegramWebApp,
 } from "@elizaos/plugin-telegram-client"
+import { truncateWellFormed } from "@elizaos/core"
 import { canBeginRestore, canCodeVerified, canPasswordChecked, canQrAnswered, holdsTelegramCredential, initial as signedOut, machineOver as accountOver, qrCheckAt, type AuthOutcome, type Event as AuthEvent, type Machine as AccountMachine, type Moved, Schemas as AccountSchemas, type SendOutcome } from "../../gen/telegram__account.effect.vibe"
 import { initial as quiet, machineOver as noticesOver, mayNotify, type ChatKind, type Event as NoticeEvent, type Incoming, type Noticed, type Notices } from "../../gen/telegram__notices.effect.vibe"
 import { fileReceipt, type Proven } from "../../gen/_machine.ts"
@@ -317,7 +318,7 @@ export effect function openTelegramNotices(port: NoticePort | undefined): Telegr
     for (const effect of moved.out) {
       let done = true
       switch (effect.tag) {
-        case "PostNotice": done = try carried(() => port.post(effect.chat, title, body.slice(0, noticeLength))); break
+        case "PostNotice": done = try carried(() => port.post(effect.chat, title, truncateWellFormed(body, noticeLength))); break
         case "WithdrawChat": done = try carried(() => port.withdraw(effect.chat)); break
         case "WithdrawAll": for (const chat of upChats) done = (try carried(() => port.withdraw(chat))) && done; break
       }

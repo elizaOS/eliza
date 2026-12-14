@@ -1,0 +1,175 @@
+// spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"; spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"; spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"; spec/signal/notices.md, "Story: Hear about new Signal messages without noise"
+import type {
+  AccountMode,
+  ChatKind,
+  SignalAccountProfile,
+  SignalAttachmentData,
+  SignalAttachmentMime,
+  SignalChat,
+  SignalChatPage,
+  SignalDevice,
+  SignalDisappearingTimer,
+  SignalFilter,
+  SignalGroupInviteLink,
+  SignalGroupInviteLinkInput,
+  SignalMessage,
+  SignalMessagePage,
+  SignalPinStatus,
+  SignalPrivacySettings,
+  SignalSafetyNumber,
+  SignalSearchPage,
+  SignalUpdatePrivacyInput,
+  SignalUpdateProfileInput,
+  Transport,
+} from "@elizaos/plugin-signal-client"
+
+export interface SignalCodeDelivery {
+  readonly sessionId: string
+  readonly needsCaptcha: boolean
+  readonly resendAfterSeconds: number
+}
+
+export interface SignalAuthResult {
+  readonly profile: SignalAccountProfile
+  readonly linkedDevices: readonly SignalDevice[]
+  readonly session: string
+}
+
+export interface SignalQrProvisioning {
+  readonly provisioningUuid: string
+  readonly provisioningUri: string
+  readonly expiresAt: number
+}
+
+export interface SignalTransferStartResult {
+  readonly transferId: string
+  readonly sasCode: string
+  readonly qrUri: string
+}
+
+export interface SignalChatQuery {
+  readonly filter: SignalFilter
+  readonly query: string
+  readonly cursor: string
+  readonly limit: number
+}
+
+export interface SignalIncomingUpdate {
+  readonly point: number
+  readonly message: SignalMessage
+  readonly kind: ChatKind
+  readonly isPendingRequest: boolean
+}
+
+export type SignalAccountUpdate =
+  | { readonly kind: "message"; readonly update: SignalIncomingUpdate }
+  | { readonly kind: "changed"; readonly chat: string }
+  | { readonly kind: "read"; readonly chat: string }
+  | { readonly kind: "typing"; readonly chat: string; readonly typing: boolean }
+  | { readonly kind: "safety"; readonly chat: string; readonly state: "Changed" | "Verified" }
+  | { readonly kind: "devices" }
+  | { readonly kind: "revoked" }
+
+export interface SignalTrouble {
+  readonly code: string
+  readonly seconds: number
+  readonly status?: number
+  readonly message?: string
+}
+
+export type SignalObserveSendReceipt = (messageId: number) => void
+
+export interface SignalUserApi {
+  registerStart(phone: string, transport: Transport, signal: AbortSignal): Promise<SignalCodeDelivery>
+  registerCaptcha(token: string, signal: AbortSignal): Promise<SignalCodeDelivery>
+  registerResend(transport: Transport, signal: AbortSignal): Promise<SignalCodeDelivery>
+  registerVerify(code: string, signal: AbortSignal): Promise<void>
+  registerIdentity(signal: AbortSignal): Promise<void>
+  saveProfilePin(displayName: string, pin: string, regLock: boolean, signal: AbortSignal): Promise<SignalAuthResult>
+  startLinkQr(deviceName: string, signal: AbortSignal): Promise<SignalQrProvisioning>
+  pollProvisioning(signal: AbortSignal): Promise<boolean>
+  finishLink(deviceName: string, signal: AbortSignal): Promise<SignalAuthResult>
+  listDevices(signal: AbortSignal): Promise<readonly SignalDevice[]>
+  sendProvisionEnvelope(uri: string, signal: AbortSignal): Promise<readonly SignalDevice[]>
+  unlinkDevice(deviceId: number, signal: AbortSignal): Promise<readonly SignalDevice[]>
+  submitSvr2Pin(pin: string, phone: string | undefined, signal: AbortSignal): Promise<SignalAuthResult>
+  startTransferSession(signal: AbortSignal): Promise<SignalTransferStartResult>
+  applyTransfer(signal: AbortSignal): Promise<SignalAuthResult>
+  abortTransfer(): Promise<void>
+  importBackup(passphrase: string, payload: string, mac: string, signal: AbortSignal): Promise<SignalAuthResult>
+  cancelOnboarding(): Promise<void>
+  probeLinkedSession?(signal: AbortSignal): Promise<SignalAuthResult | undefined>
+  restore(session: string, signal: AbortSignal): Promise<SignalAuthResult>
+  updateProfile?(update: SignalUpdateProfileInput, signal: AbortSignal): Promise<SignalAccountProfile>
+  privacy?(signal: AbortSignal): Promise<SignalPrivacySettings>
+  updatePrivacy?(update: SignalUpdatePrivacyInput, signal: AbortSignal): Promise<SignalPrivacySettings>
+  updatePin?(input: { readonly pin?: string; readonly currentPin?: string; readonly regLock?: boolean; readonly removePin?: boolean }, signal: AbortSignal): Promise<SignalPinStatus>
+  signOut(): Promise<void>
+  forget(): Promise<void>
+  close(): Promise<void>
+  trouble(cause: unknown): SignalTrouble
+  chats(query: SignalChatQuery, signal: AbortSignal): Promise<SignalChatPage>
+  chat(chat: string, signal: AbortSignal): Promise<SignalChat | undefined>
+  createChat(recipient: string, title: string | undefined, signal: AbortSignal): Promise<SignalChat>
+  pinChat(chat: string, pinned: boolean, signal: AbortSignal): Promise<void>
+  muteChat(chat: string, muted: boolean, mutedUntil: number | undefined, signal: AbortSignal): Promise<void>
+  archiveChat(chat: string, archived: boolean, signal: AbortSignal): Promise<void>
+  blockChat?(chat: string, blocked: boolean, signal: AbortSignal): Promise<void>
+  clearChat?(chat: string, signal: AbortSignal): Promise<void>
+  deleteChat?(chat: string, signal: AbortSignal): Promise<void>
+  pinMessage?(chat: string, message: number | null, pinnedUntil: number | undefined, signal: AbortSignal): Promise<void>
+  respondRequest(chat: string, decision: "accept" | "delete" | "block", signal: AbortSignal): Promise<void>
+  setDisappearing(chat: string, seconds: SignalDisappearingTimer, signal: AbortSignal): Promise<void>
+  history(chat: string, cursor: string, limit: number, signal: AbortSignal): Promise<SignalMessagePage>
+  search(text: string, chat: string, cursor: string, limit: number, signal: AbortSignal): Promise<SignalSearchPage>
+  send(chat: string, text: string, key: string, attachmentIds: readonly string[], signal: AbortSignal, observeReceipt?: SignalObserveSendReceipt): Promise<SignalMessage>
+  reply(chat: string, replyTo: number, text: string, key: string, attachmentIds: readonly string[], signal: AbortSignal, observeReceipt?: SignalObserveSendReceipt): Promise<SignalMessage>
+  forward?(fromChat: string, toChat: string, message: number, signal: AbortSignal): Promise<SignalMessage>
+  react(chat: string, message: number, emoji: string, signal: AbortSignal): Promise<SignalMessage>
+  edit(chat: string, message: number, text: string, signal: AbortSignal): Promise<SignalMessage>
+  remove(chat: string, message: number, forEveryone: boolean, signal: AbortSignal): Promise<void>
+  markRead(chat: string, upTo: number, signal: AbortSignal): Promise<{ readonly unread: number; readonly readUpTo: number }>
+  sendTyping(chat: string, typing: boolean, signal: AbortSignal): Promise<void>
+  uploadAttachment(mime: SignalAttachmentMime, base64: string, fileName: string | undefined, options: { readonly voiceNote?: boolean; readonly caption?: string } | undefined, signal: AbortSignal): Promise<SignalAttachmentData>
+  getAttachment(id: string, signal: AbortSignal): Promise<SignalAttachmentData>
+  createGroup(title: string, members: readonly string[], disappearingSeconds: SignalDisappearingTimer, adminOnly: boolean, signal: AbortSignal): Promise<SignalChat>
+  updateGroup(id: string, update: { readonly title?: string; readonly description?: string; readonly adminOnly?: boolean; readonly promoteAdmin?: string; readonly demoteAdmin?: string }, signal: AbortSignal): Promise<SignalChat>
+  addGroupMembers(id: string, members: readonly string[], signal: AbortSignal): Promise<SignalChat>
+  removeGroupMember(id: string, aci: string, signal: AbortSignal): Promise<SignalChat>
+  leaveGroup(id: string, signal: AbortSignal): Promise<void>
+  setGroupInviteLink?(id: string, input: SignalGroupInviteLinkInput, signal: AbortSignal): Promise<SignalGroupInviteLink>
+  joinGroupByLink?(inviteLink: string, signal: AbortSignal): Promise<SignalChat>
+  safetyNumber(chat: string, signal: AbortSignal): Promise<SignalSafetyNumber>
+  verifySafetyNumber(chat: string, signal: AbortSignal): Promise<SignalSafetyNumber>
+  catchUp(signal: AbortSignal): Promise<{ readonly point: number }>
+  listen(receive: (update: SignalAccountUpdate) => void): Promise<() => void>
+}
+
+export function troubleOf(cause: unknown): SignalTrouble {
+  if (typeof cause === "object" && cause !== null) {
+    const code = "code" in cause && typeof cause.code === "string" ? cause.code.toUpperCase() : undefined
+    const retryAfter = "retryAfter" in cause && typeof cause.retryAfter === "number" ? cause.retryAfter : 0
+    const status = "status" in cause && typeof cause.status === "number" ? cause.status : undefined
+    const message = "message" in cause && typeof cause.message === "string" && cause.message.trim() !== "" ? cause.message.trim() : undefined
+    if (code !== undefined) {
+      return {
+        code,
+        seconds: retryAfter,
+        ...(status === undefined ? {} : { status }),
+        ...(message === undefined ? {} : { message }),
+      }
+    }
+  }
+  return { code: "UNREACHABLE", seconds: 0 }
+}
+
+export const revokedCodes: ReadonlySet<string> = new Set([
+  "SESSION_REVOKED",
+  "AUTH_KEY_INVALID",
+  "DEVICE_UNLINKED",
+  "UNAUTHORIZED",
+])
+
+export function modeOf(raw: string | undefined): AccountMode {
+  return raw === "PrimaryDevice" ? "PrimaryDevice" : raw === "LinkedDevice" ? "LinkedDevice" : "NoMode"
+}

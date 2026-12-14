@@ -152,6 +152,8 @@ it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-d
     const unsupportedStart = Effect.scoped(observeMobileSignals(() => grants, () => undefined, undefined, unsupportedPort)) catch (error) => error instanceof MobileMonitorRefused ? "unsupported" : "other"
 
     let healthDeniedWhileLocked = ""
+    let combinedSeenUnderSingleGrant = -1
+    let screenTimeSnapshotWithHealthData = ""
     let healthAllowedWhenUnlocked = false
     let deviceSnapshotOk = false
 
@@ -168,6 +170,14 @@ it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-d
 
       const lockedResult = readMobileSignalSnapshot(() => grants, "HealthSignal", port) catch (error) => error instanceof MobileObservationRefused ? "protected-denied" : "other"
       healthDeniedWhileLocked = typeof lockedResult === "string" ? lockedResult : "unexpected"
+
+      grants = { deviceAllowed: true, screenTimeAllowed: false, healthAllowed: true, protectedDataAvailable: true }
+      emitSignal(healthBase)
+      grants = { deviceAllowed: true, screenTimeAllowed: true, healthAllowed: false, protectedDataAvailable: false }
+      emitSignal(healthBase)
+      combinedSeenUnderSingleGrant = seen.length
+      const screenTimeResult = readMobileSignalSnapshot(() => grants, "ScreenTimeSignal", port) catch (error) => error instanceof MobileObservationRefused ? "health-denied" : "other"
+      screenTimeSnapshotWithHealthData = typeof screenTimeResult === "string" ? screenTimeResult : "unexpected"
 
       grants = { deviceAllowed: true, screenTimeAllowed: true, healthAllowed: true, protectedDataAvailable: true }
       emitSignal(screenTimeSignal)
@@ -193,6 +203,8 @@ it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-d
       unsupportedStart,
       seen,
       healthDeniedWhileLocked,
+      combinedSeenUnderSingleGrant,
+      screenTimeSnapshotWithHealthData,
       healthAllowedWhenUnlocked,
       deviceSnapshotOk,
       afterRunning: afterStop.running,
@@ -204,6 +216,8 @@ it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-d
       unsupportedStart: "unsupported",
       seen: ["DeviceWake", "DeviceLock", "DeviceBattery", "ScreenTimeSignal", "HealthSignal"],
       healthDeniedWhileLocked: "protected-denied",
+      combinedSeenUnderSingleGrant: 3,
+      screenTimeSnapshotWithHealthData: "health-denied",
       healthAllowedWhenUnlocked: true,
       deviceSnapshotOk: true,
       afterRunning: false,

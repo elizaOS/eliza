@@ -96,7 +96,9 @@ pure def lawNoCapabilityNeedsManagedGoogle(setup: CloudSetup, wanted: CloudCapab
 `Authorization`, `Content-Type`, `X-Request-ID`, `Traceparent` and
 `Tracestate`; a route's `headers` names the others it admits:
 `Idempotency-Key` on subscription checkout, redeem, chat completions,
-every metered maps operation and calendar create, `If-Match` on calendar change and delete,
+every metered maps operation, calendar create, and Drive upload/copy,
+`If-Match` on calendar change and delete and Drive content update,
+`Range` on Drive binary content read,
 `X-Renewed-Credential-Id` on the device key's sign-out. The
 auth classes are those of the cloud's request authentication. Enrollment
 and confirmation use a signed session. Their handlers apply the
@@ -104,7 +106,7 @@ and confirmation use a signed session. Their handlers apply the
 or a recent step-up for later changes. A sign-in
 route marked `Public` carries its proof in the body (code, verifier,
 challenge or refresh token, or a device lease's refresh as its bearer).
-`Mail` covers Google mail and calendar read, status, account, and browser
+`Mail` covers Google mail, calendar and Drive read, status, account, and browser
 connect initiation routes: it admits a session or the tablet's device lease
 and refuses the device key, so the native shell sends it with the lease's
 access token (Google write routes, and reading a mail operation's state,
@@ -118,6 +120,7 @@ webhook and the loopback test inbox are not device routes.
 ```quint
 pure val idempotencyKey = "Idempotency-Key"
 pure val ifMatch = "If-Match"
+pure val rangeHeader = "Range"
 pure val renewedCredential = "X-Renewed-Credential-Id"
 pure val baseHeaders = Set("Authorization", "Content-Type", "X-Request-ID", "Traceparent", "Tracestate")
 pure def lits(names: List[str]): List[Segment] = names.listMap(n => Literal({ text: n }))
@@ -125,8 +128,10 @@ pure def api(names: List[str]): List[Segment] = List(Literal({ text: "api" }), L
 pure def apiWith(names: List[str], rest: List[Segment]): List[Segment] = api(names).concat(rest)
 pure def route(method: HttpMethod, path: List[Segment], auth: AuthClass): DeviceRoute = { method: method, path: path, auth: auth, headers: Set() }
 pure def keyed(method: HttpMethod, path: List[Segment], headers: Set[str]): DeviceRoute = { method: method, path: path, auth: KeyOrSession, headers: headers }
+pure def mailHeaders(method: HttpMethod, path: List[Segment], headers: Set[str]): DeviceRoute = { method: method, path: path, auth: Mail, headers: headers }
 pure def sessionHeaders(method: HttpMethod, path: List[Segment], headers: Set[str]): DeviceRoute = { method: method, path: path, auth: Session, headers: headers }
 pure def google(names: List[str]): List[Segment] = api(List("eliza", "google").concat(names))
+pure def drivePath(rest: List[Segment]): List[Segment] = google(List("drive")).concat(rest)
 pure val signInRoutes: List[DeviceRoute] = List(
   route(Get, lits(List("api", "public", "service")), Public),
   route(Get, api(List("auth", "methods")), Public),
@@ -207,7 +212,7 @@ pure val serviceRoutes: List[DeviceRoute] = List(
   keyed(Post, api(List("maps", "routes")), Set("Idempotency-Key")),
   route(Post, api(List("maps", "tiles", "viewport")), KeyOrSession),
   keyed(Get, apiWith(List("maps", "tiles"), List(Param({ name: "z" }), Param({ name: "x" }), Param({ name: "y" }))), Set("Idempotency-Key")))
-pure val googleRoutes: List[DeviceRoute] = List(
+pure val googleCoreRoutes: List[DeviceRoute] = List(
   route(Get, google(List("status")), Mail),
   route(Get, google(List("accounts")), Mail),
   route(Post, google(List("connect", "initiate")), Mail),
@@ -232,6 +237,53 @@ pure val googleRoutes: List[DeviceRoute] = List(
   sessionHeaders(Post, google(List("calendar", "events")), Set("Idempotency-Key")),
   sessionHeaders(Patch, google(List("calendar", "events")).concat(List(Param({ name: "eventId" }))), Set("If-Match")),
   sessionHeaders(Delete, google(List("calendar", "events")).concat(List(Param({ name: "eventId" }))), Set("If-Match")))
+pure val driveFileRoutes: List[DeviceRoute] = List(
+  route(Get, drivePath(lits(List("about"))), Mail),
+  route(Get, drivePath(lits(List("drives"))), Mail),
+  route(Get, drivePath(lits(List("files"))), Mail),
+  route(Get, drivePath(List(Literal({ text: "files" }), Param({ name: "fileId" }))), Mail),
+  mailHeaders(Get, drivePath(List(Literal({ text: "files" }), Param({ name: "fileId" }), Literal({ text: "content" }))), Set(rangeHeader)),
+  route(Get, drivePath(List(Literal({ text: "files" }), Param({ name: "fileId" }), Literal({ text: "export" }))), Mail),
+  route(Post, drivePath(List(Literal({ text: "files" }), Param({ name: "fileId" }), Literal({ text: "download" }))), Mail),
+  route(Post, drivePath(lits(List("files"))), Session),
+  sessionHeaders(Post, drivePath(lits(List("files", "upload"))), Set(idempotencyKey)),
+  sessionHeaders(Post, drivePath(lits(List("uploads", "sessions"))), Set(idempotencyKey)),
+  route(Post, drivePath(lits(List("uploads", "chunks"))), Session),
+  route(Patch, drivePath(List(Literal({ text: "files" }), Param({ name: "fileId" }))), Session),
+  sessionHeaders(Patch, drivePath(List(Literal({ text: "files" }), Param({ name: "fileId" }), Literal({ text: "content" }))), Set(ifMatch)),
+  sessionHeaders(Post, drivePath(List(Literal({ text: "files" }), Param({ name: "fileId" }), Literal({ text: "copy" }))), Set(idempotencyKey)),
+  route(Delete, drivePath(List(Literal({ text: "files" }), Param({ name: "fileId" }))), Session),
+  route(Delete, drivePath(lits(List("trash"))), Session))
+pure val driveCollabRoutes: List[DeviceRoute] = List(
+  route(Get, drivePath(List(Literal({ text: "files" }), Param({ name: "fileId" }), Literal({ text: "permissions" }))), Mail),
+  route(Post, drivePath(List(Literal({ text: "files" }), Param({ name: "fileId" }), Literal({ text: "permissions" }))), Session),
+  route(Patch, drivePath(List(Literal({ text: "files" }), Param({ name: "fileId" }), Literal({ text: "permissions" }), Param({ name: "permissionId" }))), Session),
+  route(Delete, drivePath(List(Literal({ text: "files" }), Param({ name: "fileId" }), Literal({ text: "permissions" }), Param({ name: "permissionId" }))), Session),
+  route(Get, drivePath(List(Literal({ text: "files" }), Param({ name: "fileId" }), Literal({ text: "access-proposals" }))), Mail),
+  route(Post, drivePath(List(Literal({ text: "files" }), Param({ name: "fileId" }), Literal({ text: "access-proposals" }), Param({ name: "proposalId" }), Literal({ text: "resolve" }))), Session),
+  route(Get, drivePath(List(Literal({ text: "files" }), Param({ name: "fileId" }), Literal({ text: "comments" }))), Mail),
+  route(Post, drivePath(List(Literal({ text: "files" }), Param({ name: "fileId" }), Literal({ text: "comments" }))), Session),
+  route(Patch, drivePath(List(Literal({ text: "files" }), Param({ name: "fileId" }), Literal({ text: "comments" }), Param({ name: "commentId" }))), Session),
+  route(Delete, drivePath(List(Literal({ text: "files" }), Param({ name: "fileId" }), Literal({ text: "comments" }), Param({ name: "commentId" }))), Session),
+  route(Post, drivePath(List(Literal({ text: "files" }), Param({ name: "fileId" }), Literal({ text: "comments" }), Param({ name: "commentId" }), Literal({ text: "replies" }))), Session),
+  route(Patch, drivePath(List(Literal({ text: "files" }), Param({ name: "fileId" }), Literal({ text: "comments" }), Param({ name: "commentId" }), Literal({ text: "replies" }), Param({ name: "replyId" }))), Session),
+  route(Delete, drivePath(List(Literal({ text: "files" }), Param({ name: "fileId" }), Literal({ text: "comments" }), Param({ name: "commentId" }), Literal({ text: "replies" }), Param({ name: "replyId" }))), Session),
+  route(Get, drivePath(List(Literal({ text: "files" }), Param({ name: "fileId" }), Literal({ text: "revisions" }))), Mail),
+  route(Get, drivePath(List(Literal({ text: "files" }), Param({ name: "fileId" }), Literal({ text: "revisions" }), Param({ name: "revisionId" }))), Mail))
+pure val driveEditorRoutes: List[DeviceRoute] = List(
+  route(Get, drivePath(List(Literal({ text: "docs" }), Param({ name: "fileId" }))), Mail),
+  route(Post, drivePath(List(Literal({ text: "docs" }), Param({ name: "fileId" }), Literal({ text: "batch-update" }))), Session),
+  route(Get, drivePath(List(Literal({ text: "sheets" }), Param({ name: "fileId" }))), Mail),
+  route(Get, drivePath(List(Literal({ text: "sheets" }), Param({ name: "fileId" }), Literal({ text: "values" }))), Mail),
+  route(Post, drivePath(List(Literal({ text: "sheets" }), Param({ name: "fileId" }), Literal({ text: "values" }), Literal({ text: "update" }))), Session),
+  route(Post, drivePath(List(Literal({ text: "sheets" }), Param({ name: "fileId" }), Literal({ text: "values" }), Literal({ text: "append" }))), Session),
+  route(Post, drivePath(List(Literal({ text: "sheets" }), Param({ name: "fileId" }), Literal({ text: "values" }), Literal({ text: "clear" }))), Session),
+  route(Post, drivePath(List(Literal({ text: "sheets" }), Param({ name: "fileId" }), Literal({ text: "batch-update" }))), Session),
+  route(Get, drivePath(List(Literal({ text: "slides" }), Param({ name: "fileId" }))), Mail),
+  route(Get, drivePath(List(Literal({ text: "slides" }), Param({ name: "fileId" }), Literal({ text: "pages" }), Param({ name: "pageObjectId" }), Literal({ text: "thumbnail" }))), Mail),
+  route(Post, drivePath(List(Literal({ text: "slides" }), Param({ name: "fileId" }), Literal({ text: "batch-update" }))), Session))
+pure val googleDriveRoutes: List[DeviceRoute] = joinRouteGroups(joinRouteGroups(driveFileRoutes, driveCollabRoutes), driveEditorRoutes)
+pure val googleRoutes: List[DeviceRoute] = joinRouteGroups(googleCoreRoutes, googleDriveRoutes)
 pure def joinRouteGroups(earlier: List[DeviceRoute], later: List[DeviceRoute]): List[DeviceRoute] = earlier.concat(later)
 pure val deviceRoutes: List[DeviceRoute] = joinRouteGroups(joinRouteGroups(signInRoutes, billingRoutes), joinRouteGroups(serviceRoutes, googleRoutes))
 pure def admitsHeader(r: DeviceRoute, header: str): bool = baseHeaders.contains(header) or r.headers.contains(header)

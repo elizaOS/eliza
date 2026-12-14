@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/plugin-slack",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Slack bot installation and the owner's own Slack accounts: sign-in, reads, reviewed sends and activity notices.",
   "license": "MIT",

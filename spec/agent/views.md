@@ -196,6 +196,16 @@ no prepared handoff. The renderer applies the navigation only after the
 reply is shown, and a screen that cannot show the view stays where it is,
 so the show action's text says the view opens once the reply is shown and
 is not open yet: the reply then never says the view already opened.
+
+When the prepared destination is the app's `updates` view and the action
+answers in one hop, the owner's enrolled phone may report what its last
+check found. Use only validated `phoneStatus.app` from that same live
+turn and renderer with an explicitly non-sensitive screen. The reply may
+name a higher build by number, distinguishing a different signing key,
+or report that the last check failed or found nothing newer. It never
+quotes status text or says a new check or installation has finished.
+Without that evidence, keep the ordinary navigation reply.
+
 When the turn's renderer says which views it can show now (`uiViews`,
 `spec/agent/conversation/turnContext.md`), a view outside that list, a
 saved Notes editor included as the Notes view, is refused before anything

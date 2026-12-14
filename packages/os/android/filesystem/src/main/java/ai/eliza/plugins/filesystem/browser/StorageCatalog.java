@@ -131,7 +131,7 @@ public final class StorageCatalog {
  /** Every visible row of a category, counted, and grouped by folder (newest row first seen). */
  static final class Tally{int count;final java.util.LinkedHashMap<String,Object[]> folders=new java.util.LinkedHashMap<>();}
  /** Candidates for the agent's read-only filter; the renderer applies the exact filter rules. */
- public static JSArray query(ContentResolver resolver,String text,String mimePrefix,boolean documents,String folder,long from,long to){
+ public static JSObject query(ContentResolver resolver,String text,String mimePrefix,boolean documents,String folder,long from,long to){
   List<String> clauses=new ArrayList<>(),args=new ArrayList<>();
   // Documents are a set of types, so the newest rows of other types never crowd them out.
   if(documents){StringBuilder in=new StringBuilder();for(int i=0;i<DOCUMENT_TYPES.length;i++){in.append(i==0?"?":",?");args.add(DOCUMENT_TYPES[i]);}clauses.add(MediaStore.MediaColumns.MIME_TYPE+" IN ("+in+")");}
@@ -141,7 +141,11 @@ public final class StorageCatalog {
   if(from>0){clauses.add(MediaStore.MediaColumns.DATE_MODIFIED+" >= ?");args.add(String.valueOf(from/1000));}
   if(to>0){clauses.add(MediaStore.MediaColumns.DATE_MODIFIED+" <= ?");args.add(String.valueOf(to/1000));}
   clauses.add(MediaStore.MediaColumns.MIME_TYPE+" IS NOT NULL");
-  return rows(resolver,MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),String.join(" AND ",clauses),args.toArray(new String[0]),QUERY_MAX,null);
+  JSArray found=rows(resolver,MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),String.join(" AND ",clauses),args.toArray(new String[0]),QUERY_MAX+1,null);
+  boolean truncated=found.length()>QUERY_MAX;
+  JSArray entries=new JSArray();
+  for(int i=0;i<Math.min(found.length(),QUERY_MAX);i++)entries.put(found.opt(i));
+  JSObject out=new JSObject();out.put("entries",entries);out.put("truncated",truncated);return out;
  }
  /** Rows newest first, at most `limit`; with a tally every row is read so counts are not capped. */
  private static JSArray rows(ContentResolver resolver,Uri uri,String selection,String[] args,int limit,Tally tally){

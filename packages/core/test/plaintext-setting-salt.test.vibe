@@ -1,0 +1,143 @@
+// spec/core/settingsKeys.md, "The ephemeral-key warning is emitted once until explicit cache clearing"; spec/core/settings.md, "Resolution preserves precedence and valid false zero and empty values"
+import { assert, it } from "@effect/vitest"
+import {
+  addLogListener,
+  AgentRuntime,
+  clearSaltCache,
+  ElizaError,
+  encryptStringValue,
+  Foreign,
+  type LogEntry,
+  removeLogListener,
+} from "../src/index.vibe"
+import { Schemas as SettingsSchemas } from "../gen/core__settings.effect.vibe"
+import { processEnv } from "../src/utils/environment.vibe"
+
+it.live('Plaintext runtime settings read without requesting SECRET_SALT or emitting the ephemeral salt warning, while encrypted envelopes still enforce salt resolution (spec/core/settingsKeys.md, "The ephemeral-key warning is emitted once until explicit cache clearing"; spec/core/settings.md, "Resolution preserves precedence and valid false zero and empty values")', () => effect {
+  const env = processEnv()
+  const previousSalt = env.SECRET_SALT
+  const previousNodeEnv = env.NODE_ENV
+  const warnings: string[] = []
+  const listener = (entry: LogEntry) => {
+    if (entry.msg.includes("SECRET_SALT is not set")) {
+      warnings.push(entry.msg)
+    }
+  }
+  const run = effect {
+    const privateSalt = "plaintext-salt-regression-private-salt"
+    const sealedSecret = try Effect.try({
+      try: () => encryptStringValue("top-secret-token", privateSalt),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    const runtime = try Effect.try({
+      try: () => new AgentRuntime({
+        character: {
+          name: "Alpha",
+          bio: ["test"],
+          settings: {
+            PLAIN_URL: "https://cloud.alphacompute.ai",
+            FLAG_TEXT: "true",
+            SEALED_CONFIG: sealedSecret,
+          },
+          secrets: {
+            PLAIN_SECRET: "plain-runtime-secret",
+          },
+        },
+      }),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    const sealedDeclaration = { key: "PLAIN_SECRET", aliases: [], secret: true, fromProcess: false } as const
+    try Effect.tryPromise({
+      try: () => runtime.registerPlugin({
+        name: "plaintext-salt-check",
+        description: "Verify plaintext settings skip salt resolution",
+        settings: [sealedDeclaration],
+      }),
+      catch: (cause) => new Foreign({ cause }),
+    })
+
+    addLogListener(listener)
+    delete env.SECRET_SALT
+    delete env.NODE_ENV
+    clearSaltCache()
+    const unsetEnvUrl = try Effect.try({
+      try: () => runtime.getSetting("PLAIN_URL"),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    const unsetEnvFlag = try Effect.try({
+      try: () => runtime.getSetting("FLAG_TEXT"),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    const unsetEnvSecret = String(try Effect.try({
+      try: () => runtime.getSecret(sealedDeclaration, SettingsSchemas.SecretSettingText),
+      catch: (cause) => new Foreign({ cause }),
+    }))
+
+    env.NODE_ENV = "production"
+    clearSaltCache()
+    const prodPlainUrl = try Effect.try({
+      try: () => runtime.getSetting("PLAIN_URL"),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    const warningsAfterPlaintext = warnings.length
+
+    const prodFailure = (try Effect.flip(Effect.try({
+      try: () => runtime.getSetting("SEALED_CONFIG"),
+      catch: (cause) => new Foreign({ cause }),
+    }))).cause
+    const prodEncryptedError = prodFailure instanceof Error ? prodFailure.message : String(prodFailure)
+
+    env.NODE_ENV = "test"
+    clearSaltCache()
+    const ephemeralFailure = (try Effect.flip(Effect.try({
+      try: () => runtime.getSetting("SEALED_CONFIG"),
+      catch: (cause) => new Foreign({ cause }),
+    }))).cause
+    const ephemeralCode = ephemeralFailure instanceof ElizaError ? (ephemeralFailure.code ?? "") : String(ephemeralFailure)
+    const warningsAfterEncrypted = warnings.length
+
+    env.SECRET_SALT = privateSalt
+    clearSaltCache()
+    const decrypted = try Effect.try({
+      try: () => runtime.getSetting("SEALED_CONFIG"),
+      catch: (cause) => new Foreign({ cause }),
+    })
+
+    assert.deepStrictEqual(
+      {
+        unsetEnvUrl,
+        unsetEnvFlag,
+        unsetEnvSecret,
+        prodPlainUrl,
+        warningsAfterPlaintext,
+        prodEncryptedError,
+        ephemeralCode,
+        warningsAfterEncrypted,
+        decrypted,
+      },
+      {
+        unsetEnvUrl: "https://cloud.alphacompute.ai",
+        unsetEnvFlag: true,
+        unsetEnvSecret: "<redacted>",
+        prodPlainUrl: "https://cloud.alphacompute.ai",
+        warningsAfterPlaintext: 0,
+        prodEncryptedError: "SECRET_SALT must be set to a non-default value in production.",
+        ephemeralCode: "SETTING_DECRYPTION_FAILED",
+        warningsAfterEncrypted: 1,
+        decrypted: "top-secret-token",
+      },
+    )
+  }
+
+  try Effect.ensuring(
+    run,
+    Effect.sync(() => {
+      removeLogListener(listener)
+      if (previousSalt === undefined) delete env.SECRET_SALT
+      else env.SECRET_SALT = previousSalt
+      if (previousNodeEnv === undefined) delete env.NODE_ENV
+      else env.NODE_ENV = previousNodeEnv
+      clearSaltCache()
+    }),
+  )
+})

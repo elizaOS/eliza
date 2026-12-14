@@ -7,7 +7,7 @@ android {
     namespace = "ai.eliza.plugins.phone"
     compileSdk project.hasProperty('compileSdkVersion') ? rootProject.ext.compileSdkVersion : 34
     defaultConfig {
-        minSdkVersion project.hasProperty('minSdkVersion') ? rootProject.ext.minSdkVersion : 23
+        minSdkVersion Math.max(26, project.hasProperty('minSdkVersion') ? (rootProject.ext.minSdkVersion as int) : 26)
         targetSdkVersion project.hasProperty('targetSdkVersion') ? rootProject.ext.targetSdkVersion : 34
     }
     compileOptions {

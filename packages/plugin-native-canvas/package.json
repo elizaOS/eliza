@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/capacitor-canvas",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Creates interactive canvases with layers, drawing primitives, and A2UI integration.",
   "license": "MIT",

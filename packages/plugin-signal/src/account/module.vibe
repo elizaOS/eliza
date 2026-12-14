@@ -1,0 +1,217 @@
+// spec/signal/index.md, "Loopback bridge and keystore secrets leave only to their named sinks"; spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"; spec/signal/notices.md, "Story: Hear about new Signal messages without noise"; spec/signal/agent.md, "Story: Control Signal agentically with strict anti-injection boundaries"
+import { createUniqueUuid, notificationServiceKey, Service, serviceOf, type IAgentRuntime, type Memory, type NotificationService, type ServiceClass } from "@elizaos/core"
+import { showsApp, type AgentModule, type ModuleFactory } from "@elizaos/agent-host"
+import { signalAccountEvent, signalChatDeepLink, signalProposalDeepLink, type SignalAccountEvent } from "@elizaos/plugin-signal-client"
+import { instances as signalSettings, Schemas as SignalSchemas, signalBridgeToken, signalStoreKey } from "../../gen/signal.effect.vibe"
+import {
+  openSignalAgent,
+  signalAccountProvider,
+  signalActions,
+  signalContext,
+  signalInboundTriageEvaluator,
+  signalOpLabel,
+  signalThreadContextProvider,
+  type SignalProposalNotices,
+} from "./agent.vibe"
+import type { SignalUserApi } from "./api.vibe"
+import { createSignalServiceHttpApi, type SignalBackendStorage, type SignalStoreCipher } from "./backends.ts"
+import { registerSignalAccountConnector, signalAccountId, unregisterSignalAccountConnector } from "./connector.vibe"
+import { signalAccountRoutes } from "./routes.vibe"
+import { openSignalAccount, type SignalAccount, type SignalNoticePort } from "./service.vibe"
+import { androidLoopbackSignalApi, openLocalStore, sealLocalStore } from "./sign-in.egress.vibe"
+
+export const signalAccountModuleName = "@elizaos/plugin-signal/account"
+export const signalAccountServiceType = "signal_account"
+
+export interface SignalAccountOptions {
+  readonly api?: SignalUserApi
+  readonly stateDirectory?: string
+}
+
+function setting(runtime: IAgentRuntime, key: string): string {
+  const value = runtime.getSetting(key)
+  return typeof value === "string" ? value.trim() : typeof value === "number" ? String(value) : ""
+}
+
+function storeCipherFor(runtime: IAgentRuntime): SignalStoreCipher | undefined {
+  const key = runtime.getSecret(signalStoreKey.instance, SignalSchemas.SecretSignalStoreKey)
+  if (key === undefined) return undefined
+  return {
+    seal: (plaintext: string) => sealLocalStore(plaintext, key),
+    open: (encoded: string) => openLocalStore(encoded, key),
+  }
+}
+
+export function configuredSignalApi(runtime: IAgentRuntime, storage?: SignalBackendStorage): SignalUserApi | undefined {
+  const bridgeUrl = setting(runtime, "ALPHA_SIGNAL_BRIDGE_URL")
+  const bridgeToken = runtime.getSecret(signalBridgeToken.instance, SignalSchemas.SecretSignalBridgeToken)
+  if (bridgeUrl !== "" && bridgeToken !== undefined) {
+    return androidLoopbackSignalApi(bridgeUrl, bridgeToken, undefined, storage)
+  }
+  const serviceUrl = setting(runtime, "SIGNAL_SERVICE_URL")
+  if (serviceUrl !== "") {
+    return createSignalServiceHttpApi(serviceUrl, undefined, storage)
+  }
+  return createSignalServiceHttpApi("https://chat.signal.org", undefined, storage)
+}
+
+function notificationsOf(runtime: IAgentRuntime): NotificationService | undefined {
+  return serviceOf(runtime, notificationServiceKey) ?? undefined
+}
+
+const proposalNotices = "signal:proposal"
+const noticeLength = 200
+const noticeWaits = 60
+
+function proposalNoticePort(runtime: IAgentRuntime): SignalProposalNotices {
+  return {
+    async show(proposal) {
+      await notificationsOf(runtime)?.notify({
+        title: `${signalOpLabel(proposal.opKind)} for ${proposal.title}`,
+        body: proposal.text.slice(0, noticeLength),
+        category: "message",
+        source: "signal",
+        groupKey: proposalNotices,
+        deepLink: signalProposalDeepLink(proposal.id),
+      })
+    },
+    async withdraw() {
+      await notificationsOf(runtime)?.markReadByGroupKey(proposalNotices)
+    },
+  }
+}
+
+function noticePort(runtime: IAgentRuntime): SignalNoticePort {
+  const service = () => notificationsOf(runtime)
+  return {
+    available: () => service() !== undefined,
+    async post(chat, title, body) {
+      await service()?.notify({
+        title,
+        body,
+        category: "message",
+        source: "signal",
+        groupKey: `signal:${chat}`,
+        deepLink: signalChatDeepLink(chat),
+      })
+    },
+    async withdraw(chat) {
+      await service()?.markReadByGroupKey(`signal:${chat}`)
+    },
+  }
+}
+
+export class SignalService extends Service {
+  static override serviceType = signalAccountServiceType
+  override capabilityDescription = "The owner's Signal account with onboarding, messaging, groups, safety numbers, and owner-reviewed actions"
+  constructor(runtime?: IAgentRuntime, readonly closeAccount: () => Promise<void> = () => Promise.resolve()) {
+    super(runtime)
+  }
+  static override start(runtime: IAgentRuntime): Promise<Service> {
+    return Promise.resolve(new SignalService(runtime))
+  }
+  override stop(): Promise<void> {
+    return this.closeAccount()
+  }
+}
+
+function accountServiceClass(account: SignalAccount): ServiceClass {
+  return class HostedSignalService extends SignalService {
+    static override start(runtime: IAgentRuntime): Promise<Service> {
+      return Promise.resolve(new HostedSignalService(runtime, () => runPromise(account.close())))
+    }
+  }
+}
+
+export function signalAccountModuleWith(options: SignalAccountOptions = {}): ModuleFactory<never> {
+  return effect (context) => {
+    const runtime = context.runtime
+    const publish = (event: SignalAccountEvent) => context.publishEvent?.(signalAccountEvent, event)
+    const directory = `${options.stateDirectory ?? context.stateDirectory}/signal`
+    const cipher = storeCipherFor(runtime)
+    const backendStorage: SignalBackendStorage = {
+      stateFile: `${directory}/account-state.json`,
+      ...(cipher === undefined ? {} : { cipher }),
+    }
+    const account = try openSignalAccount({
+      api: options.api ?? configuredSignalApi(runtime, backendStorage),
+      sessionFile: `${directory}/account-session.json`,
+      ...(cipher === undefined ? {} : { cipher }),
+      publish,
+      notices: noticePort(runtime),
+    })
+    const agent = try openSignalAgent(account, publish, proposalNoticePort(runtime), {
+      file: `${directory}/agent-policy.json`,
+      ...(cipher === undefined ? {} : { cipher }),
+    })
+    const triage = signalInboundTriageEvaluator(account, agent)
+    const registered = try Ref.make<string | undefined>(undefined)
+    const session = { signedIn: false }
+    try account.onSession(effect (signedIn) => {
+      session.signedIn = signedIn
+      const prior = try Ref.getAndSet(registered, undefined)
+      if (prior !== undefined) Effect.try(() => unregisterSignalAccountConnector(runtime, prior)) catch () => undefined
+      if (!signedIn) return
+      const profile = (try account.status()).profile
+      if (profile === undefined) return
+      const accountId = signalAccountId(profile.aci)
+      Effect.try(() => registerSignalAccountConnector(runtime, account, accountId)) catch () => undefined
+      try Ref.set(registered, accountId)
+    })
+    try account.onInbound(effect (update) => {
+      if (update.kind !== "message") return
+      const msg = update.update.message
+      if (msg.out || update.update.isPendingRequest) return
+      const id = Effect.try(() => createUniqueUuid(runtime, `signal:inbound:${msg.chat}:${msg.id}`)) catch () => undefined
+      const entityId = Effect.try(() => createUniqueUuid(runtime, `signal:sender:${msg.senderId}`)) catch () => undefined
+      const roomId = Effect.try(() => createUniqueUuid(runtime, `signal:chat:${msg.chat}`)) catch () => undefined
+      if (id === undefined || entityId === undefined || roomId === undefined) return
+      const memory: Memory = {
+        id,
+        entityId,
+        roomId,
+        agentId: runtime.agentId,
+        createdAt: msg.timestamp,
+        content: { text: msg.text, source: "signal", ...(msg.senderName === undefined ? {} : { name: msg.senderName }) },
+        metadata: { type: "message", chat: msg.chat, messageId: String(msg.id), untrustedRemote: true },
+      }
+      tryPromise(async () => {
+        const ctx = { runtime, message: memory, state: { values: {}, data: {}, text: "" }, options: {}, prepared: undefined }
+        if (await triage.shouldRun(ctx)) {
+          const output = triage.resolveOutput?.(ctx)
+          if (output !== undefined && triage.processors !== undefined) {
+            for (const proc of triage.processors) {
+              await proc.process({ ...ctx, output, evaluatorName: triage.name })
+            }
+          }
+        }
+      }) catch () => undefined
+    })
+    const actions = signalActions(account, agent, () => session.signedIn)
+    for (const action of actions) showsApp(action, signalContext.id)
+    return {
+      name: signalAccountModuleName,
+      plugin: {
+        name: signalAccountModuleName,
+        description: "The owner's Signal account: onboarding, linking, migration, messaging, groups, safety numbers, notices, and owner-reviewed actions",
+        contexts: [signalContext.id],
+        settings: signalSettings.Setting,
+        init: async (_config, started) => {
+          started.contexts.tryRegister(signalContext)
+          runFork(account.restore())
+          runFork(effect {
+            for (let tries = 0; tries < noticeWaits && notificationsOf(runtime) === undefined; tries++) try sleep("1 second")
+            try agent.withdrawStaleNotice()
+          })
+        },
+        services: [accountServiceClass(account)],
+        actions: [...actions],
+        providers: [signalAccountProvider(account, agent), signalThreadContextProvider(account)],
+        evaluators: [triage],
+        routes: signalAccountRoutes(account, agent),
+      },
+    } satisfies AgentModule
+  }
+}
+
+export const signalAccountModule: ModuleFactory<never> = signalAccountModuleWith()

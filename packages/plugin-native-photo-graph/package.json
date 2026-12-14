@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/capacitor-photo-graph",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Indexes iPhone screenshots and photos on-device with Apple Vision OCR, FoundationModels entity extraction, local SQLite FTS5, and CoreLocation geofence pings.",
   "license": "MIT",

@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/plugin-inbox-client",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Browser-safe mailbox listing, grants, drafts, background notices, the managed Gmail client and the Inbox screen's machines.",
   "license": "MIT",

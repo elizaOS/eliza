@@ -1,5 +1,5 @@
 // spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked"
-import { authoredNoteText } from "@elizaos/plugin-notes-client"
+import { authoredNoteText, canonicalJson } from "@elizaos/plugin-notes-client"
 import { reconstructNoteContent, type StickyNote } from "@elizaos/plugin-notes-client"
 
 module edge {
@@ -63,6 +63,17 @@ export function lookupMatches(notes: readonly StickyNote[], selector: NoteSelect
     : queryMatches(notes, value)
 }
 
+function textDataKey(note: StickyNote): string {
+  if (note.format === undefined || note.format.kind !== "text") return ""
+  const { folderId: _folderId, ...rest } = note.format.data
+  const encoded = canonicalJson(rest)
+  return encoded === "{}" ? "" : encoded
+}
+
+export function plainNoteContentKey(title: string, body: string, color: string): string {
+  return ["", title, body, color, ""].join("\u0000")
+}
+
 export function noteContentKey(note: StickyNote): string {
-  return [note.format === undefined ? "" : note.id, note.title, note.body, note.color].join("\u0000")
+  return [(note.format === undefined || note.format.kind === "text") ? "" : note.id, note.title, note.body, note.color, textDataKey(note)].join("\u0000")
 }

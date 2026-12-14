@@ -9,8 +9,8 @@ import {
 import {
   BrowserLibrary, BrowserPage, BrowserPages, BrowserReader, BrowserReadingHost, BrowserScreenHost, BrowserShare, BrowserSite, BrowserTabHost, BrowserTabs, BrowserWebStore, LibraryRows, PageReading, Reviewing,
   WebBrowsingStoreFailed, approve, browserScreenRunning, browserTabId, clearSiteShown, confirmExternal, confirmQuestion, decline, deviceTabHost, markPage,
-  offerNativeHandoff, offerShare, openAgentPage, openApproved, openFindFromMenu, pageInFront, pageOf, reviewPage, setMark, siteShown, submitTyped, tellPage, toggleDesktopSite,
-  webTabHost, type PagePlace, type PageStage, type ViewIntentDetail,
+  offerNativeHandoff, offerShare, openAgentPage, openApproved, openFindFromMenu, pageInFront, pageOf, readingLabelOf, reviewPage, setMark, siteShown, submitTyped, tellPage, toggleDesktopSite,
+  truncateCodePoints, webTabHost, type PagePlace, type PageStage, type ViewIntentDetail,
 } from "../src/screen/index.vibe"
 
 module native {
@@ -1093,6 +1093,17 @@ it.effect(`Drive client-side browser screen kinds, page load/private/reading hel
 
   const inference = try makeInferenceModel()
   const redacted = prepareInferenceContent("user", "Token sk-client1234567890", {})
+  const slackLegacy = ["xoxo-", "123456789012-", "abcdefghij1234"].join("")
+  const slackRefresh = ["xoxe-", "1-", "abcdefghij1234567890"].join("")
+  const slackBot = ["xoxb-", "123456789012-", "1234567890123-", "AbCdEfGhIjKlMnOpQrStUv"].join("")
+  const slackRedacted = [slackLegacy, slackRefresh, slackBot].every((token) => {
+    const prepared = prepareInferenceContent("user", `Token ${token} end`, {})
+    return prepared.ok && typeof prepared.value === "string" && !prepared.value.includes(token)
+  })
+  const slackShort = prepareInferenceContent("user", "Token xoxe-1-abc end", {})
+  const slackWord = prepareInferenceContent("user", "say xoxo to your friends", {})
+  const slackKept = (slackShort.ok && slackShort.value === "Token xoxe-1-abc end")
+    && (slackWord.ok && slackWord.value === "say xoxo to your friends")
   const prepared = try inference.prepareInference(1, 1, redacted.contentKind)
   const sent = try inference.sendInference()
   const settled = try inference.reportInference("ReplyObject", true, true)
@@ -1110,6 +1121,8 @@ it.effect(`Drive client-side browser screen kinds, page load/private/reading hel
   })
   const parsedActivity = parseBrowserActivity({ events: [], overflow: false, captureGap: false })
   const payEvidence = extractPaymentEvidence({ ref: "pay-1", tag: "button", type: "submit", label: "Pay $19.99", formIndex: 0 }, [], "Order total: $19.99")
+  const cjkPayWords = ["支払う", "購入", "支付", "购买", "결제"].map((label) => extractPaymentEvidence({ ref: "pay-cjk", tag: "button", type: "submit", label, formIndex: 0 }, [], "").payWords)
+  const repaymentPayWords = extractPaymentEvidence({ ref: "pay-2", tag: "button", type: "button", label: "Repayment schedule", formIndex: 0 }, [], "").payWords
   const normalPage = BrowserPage.initial
   const privatePage = BrowserPage.bePrivate(normalPage)
   const readingQuestion = BrowserReader.handed(true, true, "Committed", "Visible")
@@ -1117,20 +1130,37 @@ it.effect(`Drive client-side browser screen kinds, page load/private/reading hel
 
   try checked(
     [
+      truncateCodePoints("a".repeat(1999) + "\u{1F600}", 2000),
+      truncateCodePoints("a".repeat(11999) + "\u{1F600}", 12000),
+      truncateCodePoints("a".repeat(4999) + "\u{1F600}", 5000),
+      truncateCodePoints("a".repeat(120) + "\u{1F600}", 120),
+      truncateCodePoints("Example", 2000),
       begun?.phase, chosen?.phase, bound?.boundPeer,
       admitted?.phase, switched?.current, finished?.lastCleanup,
-      redacted.ok, prepared?.phase, sent?.attempts, settled?.result,
+      redacted.ok, slackRedacted, slackKept, prepared?.phase, sent?.attempts, settled?.result,
       remoteDone?.phase, (try goal.state()).rowKind,
       contract?.segments.length, parsedActivity.valid, classifyPaymentCommit(payEvidence),
+      cjkPayWords, repaymentPayWords,
       normalPage.kind, privatePage.kind, readingQuestion, readingAloud.state.phase,
+      readingLabelOf("a".repeat(119) + "\u{1F600}", "https://example.com/"),
+      readingLabelOf("a".repeat(120) + "\u{1F600}", "https://example.com/"),
+      readingLabelOf(undefined, "https://example.com/"), readingLabelOf("Example", "https://example.com/"),
     ],
     [
+      "a".repeat(1999) + "\u{1F600}",
+      "a".repeat(11999) + "\u{1F600}",
+      "a".repeat(4999) + "\u{1F600}",
+      "a".repeat(120),
+      "Example",
       "NeedPage", "PeerCall", "EmbeddedPeer",
       "LeaseActive", 1, 0,
-      true, "Ready", 1, "AcceptedObject",
+      true, true, true, "Ready", 1, "AcceptedObject",
       "RemoteSucceeded", "absent",
       1, true, true,
+      [true, true, true, true, true], false,
       "Normal", "Private", "WithText", "Reading",
+      "a".repeat(119) + "\u{1F600}", "a".repeat(120),
+      "https://example.com/", "Example",
     ],
   )
 })

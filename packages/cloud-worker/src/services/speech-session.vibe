@@ -9,7 +9,7 @@ import { signed, type Signed } from "../http/request-auth.vibe"
 import { json, jsonBody, type Route, type RouteContext, type Sweep } from "../http/routes.vibe"
 import type { RelaySession, SessionEnd, WindowAdmission, WindowUsage } from "./speech-relay.vibe"
 import { Deployment } from "@elizaos/cloud"
-import { hasAccountCompute } from "../billing/policy.vibe"
+import { computeIncludedFor } from "../billing/policy.vibe"
 import { activateSpeechDay, applySpeechDayReceipt, claimSpeechDay, holdRows, lockLegacySpeechDay, markDispatchedIn, releaseSpeechDay, reserveIn, settleIn, type HoldOwner, type MeteringFailure, type Settlement } from "../shared/metering.vibe"
 import { newId, sameText, secretText, tokenDigest } from "../shared/sealing.vibe"
 import { loadRow, machineRows, stepRow, type RowConflict, type RowCorrupt } from "../store/rows.vibe"
@@ -266,7 +266,7 @@ effect function admitIn(tx: Tx, id: string, window: number, rates: Rates): Admit
   const expiresAt = nextWindowDeadline(current.state, window, now)
   if (!windowRequestAdmitted(current.state, window, expiresAt, now)) throw refused("SessionClosed")
   const used = try lockLegacySpeechDay(tx, { userId: current.userId, day, now })
-  const allowanceAvailable = realtimeSpeechAdmits(used, windowLength, try hasAccountCompute(tx, current, now))
+  const allowanceAvailable = realtimeSpeechAdmits(used, windowLength, try computeIncludedFor(tx, current, now))
   if (!allowanceAvailable) return { admission: { kind: "short", shortfall: "AllowanceShort" }, reserved: [] }
   const holds = try reserveWindow(tx, { organizationId: current.organizationId, userId: current.userId }, id, window, rates, now)
   if (!holds.funded) throw refused("ServiceUnavailable", "NoReason", now + 5000)
@@ -722,7 +722,7 @@ effect function cachedMint(context: RouteContext, access: CachedInference, calle
   const keys = [socketKey(access.cache, id), daily, inferenceDrainKey(access.cache)]
   if (source.kind === "nonce") keys.push(consentKey(access.cache, source.nonce))
   const result = try cacheCommand(access.cache, ["EVAL", mintTicket, keys.length, ...keys,
-    consentOwner(caller, credential), JSON.stringify(ticket), caller.userId, expiresAt, expiresAt + consentLifetime, prior, windowLength, realtimeSpeechPerDay, now, access.grant.complimentaryCompute ? "complimentary" : "ordinary", access.readOnly ? "observed" : "reserved"])
+    consentOwner(caller, credential), JSON.stringify(ticket), caller.userId, expiresAt, expiresAt + consentLifetime, prior, windowLength, realtimeSpeechPerDay, now, access.grant.complimentaryCompute || access.grant.includedPlanUsage ? "complimentary" : "ordinary", access.readOnly ? "observed" : "reserved"])
   if (result === "consent") throw refused("SpeechConsentRequired")
   if (result === "allowance") throw refused("AllowanceExhausted", "NoReason", realtimeSpeechResetsAt(now))
   if (result !== "minted") throw refused("ServiceUnavailable", "NoReason", now + 1000)
@@ -864,7 +864,7 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
       if (grant.allowanceAvailable === undefined || grant.creditAvailable === undefined || grant.speechUsedToday === undefined) throw refused("ServiceUnavailable")
       const prior = grant.speechUsageDay === day ? grant.speechUsedToday : 0
       const used = Math.max(prior, socket.used, localUsage?.day === day ? localUsage.used : 0)
-      if (!realtimeSpeechAdmits(used, windowLength, grant.complimentaryCompute === true)) {
+      if (!realtimeSpeechAdmits(used, windowLength, grant.complimentaryCompute === true || grant.includedPlanUsage === true)) {
         return { kind: "short", shortfall: "AllowanceShort" } satisfies WindowAdmission
       }
       const quote = quoteOf("Transcribe", rates) + quoteOf("Synthesize", rates)
@@ -1054,7 +1054,7 @@ effect function mint(context: RouteContext) {
       )
       if (consumed.length !== 1) throw refused("SpeechConsentRequired")
     }
-    if (!realtimeSpeechAdmits(try usedToday(tx, caller.userId, utcDayStart(now), false), windowLength, try hasAccountCompute(tx, caller, now))) {
+    if (!realtimeSpeechAdmits(try usedToday(tx, caller.userId, utcDayStart(now), false), windowLength, try computeIncludedFor(tx, caller, now))) {
       throw refused("AllowanceExhausted", "NoReason", realtimeSpeechResetsAt(now))
     }
     if (source.kind === "explicit") try recordConsent(tx, { caller, nonce: consentNonce, now, spent: true })

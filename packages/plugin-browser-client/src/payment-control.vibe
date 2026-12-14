@@ -40,7 +40,7 @@ export interface RenderedControlElement {
 
 const AMOUNT_PATTERN = /(?:[$€£¥₹₩]|USD|EUR|GBP|CAD|AUD|JPY)\s*\d[\d,]*(?:\.\d{1,2})?|\d[\d,]*(?:\.\d{1,2})\s*(?:USD|EUR|GBP|CAD|AUD|dollars?|euros?|pounds?)/iu
 const PREPARATION_PATTERN = /\b(?:continue\s+to\s+payment(?:\s+information)?|proceed\s+to\s+(?:checkout|payment)|review\s+(?:payment|order)|enter\s+payment|payment\s+(?:details|information|method)|next:\s*payment)\b/iu
-const PAYMENT_WORDS_PATTERN = /\b(?:pay|purchase|buy\s+now|place\s+order|complete\s+(?:order|purchase|payment)|confirm\s+(?:order|payment|purchase)|checkout|charge|donate|tip|subscribe|send\s+money|transfer\s+funds|pagar|comprar|payer|acheter|bezahlen|kaufen|支払う|購入|支付|购买|결제)\b/iu
+const PAYMENT_WORDS_PATTERN = /(?:\b(?:pay|purchase|buy\s+now|place\s+order|complete\s+(?:order|purchase|payment)|confirm\s+(?:order|payment|purchase)|checkout|charge|donate|tip|subscribe|send\s+money|transfer\s+funds|pagar|comprar|payer|acheter|bezahlen|kaufen)\b|支払う|購入|支付|购买|결제)/iu
 const SECTION_WORDS_PATTERN = /\b(?:payment\s+(?:settings|methods?|options?|history|info|information|details)|billing(?:\s+(?:settings|history|info|details))?|orders?\s+history)\b/iu
 const NON_COMMIT_PATTERN = /\b(?:sign\s*in|log\s*in|lookup|look\s+up|search|verify|verification|help|support|cancel|back|close|dismiss|reset|clear)\b/iu
 const ADD_TO_CART_PATTERN = /\b(?:add\s+to\s+(?:cart|bag|basket))\b/iu

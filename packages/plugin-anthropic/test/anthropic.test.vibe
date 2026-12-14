@@ -544,6 +544,8 @@ describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spe
         ["anthropic/claude-opus-4.7", "xhigh"],
         ["anthropic.claude-opus-4-8", "xhigh"],
         ["claude-opus-4.8junk", "high"],
+        ["claude-opus-4-20250514", "high"],
+        ["anthropic.claude-opus-4-20250514-v1:0", "high"],
       ] as const
       const firstEffortRequest = server.requests.length
       for (const [model] of effortModels) {

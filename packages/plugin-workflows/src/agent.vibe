@@ -1,8 +1,8 @@
 // spec/workflow/lifecycle.md, "The day summary uses the full set of matching schedules and names unread sources"
 // spec/workflow/lifecycle.md, "The workflow status and the active workflows are offered to administrators"; spec/workflow/admission.md, "Activation commits against the exact reviewed version and names the version it produced"; spec/workflow/lifecycle.md, "A retained mutation has the same receipt after later definition changes"; spec/workflow/index.md, "A saved request and an admitted execution preserve their separate identities"; spec/workflow/lifecycle.md, "Story: Change the workflow I named in my own words"; spec/workflow/lifecycle.md, "A workflow change runs as the planner proposed it, which is the model's reading of the owner's request"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name"; spec/workflow/lifecycle.md, "A remove or rename acts only on what the owner's own words name"; spec/workflow/lifecycle.md, "A workflow the owner names never shares its name"; spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"; spec/workflow/lifecycle.md, "Story: Hear from chat what my workflows are and what happened to them"; spec/workflow/lifecycle.md, "A search ranks workflows by how many of its words their name or description holds"; spec/workflow/lifecycle.md, "Only a change refused before it wrote says nothing changed, and an unread list is never an empty one"; spec/workflow/hostedDigest.md, "Story: Get my on-demand dossier in chat from the phone source I chose"; spec/workflow/hostedDigest.md, "A chat dossier reads only the one current reviewed phone source the owner chose"; spec/workflow/hostedDigest.md, "A chat dossier is one run for each owner message and answers with its finished briefing"
-import { deviceConversation, showsApp } from "@elizaos/agent-host"
-import { defineProvider, type Action, type ActionResult, type ContextDefinition, type EffectReceipt, type IAgentRuntime, type Memory } from "@elizaos/core"
-import { activeWorkflowsProvider as activeWorkflowsProviderInstance, createdName, currentWorkflowConfirmation, daySummary, failureReport, ownerConfirmed, retryAllowed, workflowListing, workflowStatusProvider as workflowStatusProviderInstance, type ReferenceOp } from "../gen/workflow__lifecycle.effect.vibe"
+import { deviceConversation, showsApp, turnReadsFirst } from "@elizaos/agent-host"
+import { defineProvider, unwrapUserMessageText, type Action, type ActionResult, type ContextDefinition, type EffectReceipt, type IAgentRuntime, type Memory } from "@elizaos/core"
+import { activeWorkflowsProvider as activeWorkflowsProviderInstance, createdName, currentWorkflowConfirmation, daySummary, failureReport, ownerConfirmed, retryAllowed, scheduleDay, scheduleMove, workflowListing, workflowStatusProvider as workflowStatusProviderInstance, type ReferenceOp } from "../gen/workflow__lifecycle.effect.vibe"
 import { dossierReply, dossierSource, dossierStarts } from "../gen/workflow__hostedDigest.effect.vibe"
 import { digestSourceState, phoneTimeTriggerCron, typedStepsText, workflowSha, workflowUuid } from "@elizaos/plugin-workflow-client"
 import {
@@ -266,6 +266,7 @@ effect function consumeConfirmation(ask: Asking): boolean!! {
 
 effect function confirmChange(ask: Asking, target: ConfirmTarget, change: StrictChange, matches?: readonly WorkflowMatch[]): (ActionResult | undefined)!! {
   const answer = confirmationAnswer(ask.words, target.name)
+  // spec/workflow/index.md, "Story: Change only the workflow I named in chat"
   if (ownerConfirmed(true, matches === undefined && answer !== "declined" && namedInWords(target.name, ask.words), false)) return undefined
   const replyName = matches === undefined ? undefined : nameMatchTier(target.name, ask.words)
   const answersQuestion = answer === "yes" || (answer === "none" && (replyName === "exact" || replyName === "bare"))
@@ -522,13 +523,22 @@ effect function perform(
   const at = new Date(nowMs).toISOString()
   const request = typeof message.content.text === "string" ? message.content.text : ""
   const zone = ownerZone(runtime, message)
+  const schedule = requestedSchedule(message)
+  if (schedule !== undefined) {
+    const today = askedDay(undefined, nowMs, zone)
+    const tomorrow = new Date(Date.parse(today + "T00:00:00Z") + 86_400_000).toISOString().slice(0, 10)
+    const date = scheduleDay(schedule, text(params.date) ?? "", today, tomorrow)
+    const move = scheduleMove(op === "list", askedDay(date, nowMs, zone) === date)
+    if (move === "RequireWorkflowList") return notApplied("WORKFLOW_LIST_REQUIRED", "Only list the requested schedule. Nothing was changed or run.")
+    if (move === "AskForScheduleDate") return notApplied("WORKFLOW_DATE_INVALID", "Ask for a valid schedule date.", "Which date do you mean?")
+    return try listWorkflows(runtime, service, "list", { ...params, date }, zone, nowMs)
+  }
   const reading = { timeZone: zone }
   const ask = try asking(runtime, message, try ownerWords(message), nowMs)
   if (ask.answer === "declined" && ask.pending !== undefined && op !== "remove" && op !== "rename" && op !== "activate" && op !== "modify") {
     try consumeConfirmation(ask)
-    if (!READ_OPS.includes(op)) return unconfirmedChange()
   }
-  if (ask.pending !== undefined && confirmationLive(ask.pending, ask.nowMs) && ask.answer !== "none" && !READ_OPS.includes(op)
+  if (ask.pending !== undefined && confirmationLive(ask.pending, ask.nowMs) && ask.answer !== "none" && ask.answer !== "declined" && !READ_OPS.includes(op)
     && op !== "remove" && op !== "rename" && op !== "activate" && op !== "modify") return unconfirmedChange()
   switch (op) {
     case "list":
@@ -841,6 +851,32 @@ export const workflowAction: Action = {
 }
 
 showsApp(workflowAction, workflowsContext.id)
+
+function requestedSchedule(message: Memory): string | undefined {
+  if (message.content.source !== "device" || message.content.task !== undefined) return undefined
+  const words = unwrapUserMessageText(message).trim().toLowerCase().replace(/\s+/gu, " ").replace(/[.!?]+$/, "")
+    .replace(/^(?:(?:can|could|would) you )?(?:please )?/, "")
+  const scope = /^(?:which|what|show(?: me)?|list|check|do i have any|are there any|are any) (?:of )?(?:all )?(?:(?:my|our|the) )?(scheduled |today['’]s |tomorrow['’]s )?(?:workflows|automations)\b(.*)$/.exec(words)
+  if (scope === null) return undefined
+  const suffix = scope[2]
+  const day = / (?:for |on )?(today|tonight|tomorrow|\d{4}-\d{2}-\d{2})$/.exec(suffix)
+  const question = day === null ? suffix : suffix.slice(0, day.index)
+  if (question === "" && scope[1] === undefined && day === null) return undefined
+  if (question !== "" && !/^ (?:(?:are )?(?:scheduled|due|set)(?: to run)?|(?:will )?run|(?:are )?running)$/.test(question)) return undefined
+  if (day !== null) return day[1]
+  if (scope[1]?.startsWith("tomorrow")) return "tomorrow"
+  return scope[1]?.startsWith("today") ? "today" : ""
+}
+
+turnReadsFirst.set(workflowAction, (runtime, message) => {
+  if (!workflowInstances.has(runtime) || requestedSchedule(message) === undefined) return []
+  return [{
+    requiresSuccess: true,
+    reads: (params) => params.action === "list",
+    note: "The owner asked for the current workflow schedule. Call WORKFLOW with action=list for the requested day (omit date for today). Use this turn's scheduled items and unread sources. Do not create, change or run anything.",
+    notRead: "I couldn't verify your workflow schedule.",
+  }]
+})
 
 effect function statusText(service: WorkflowService, others: OtherAutomations): { readonly text: string; readonly discoveryText: string }!WorkflowRefused {
   const workflows = sortedWorkflows((try service.list(false)) as WorkflowView[])

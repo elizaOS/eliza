@@ -16,24 +16,18 @@ module zones {
     return Date.UTC(local.year, local.month - 1, local.day, local.hour, local.minute, local.second) - instant
   }
 
-  function wallInstant(year: number, month: number, day: number, hour: number, minute: number, timeZone: string): number {
+  function wallInstants(year: number, month: number, day: number, hour: number, minute: number, timeZone: string): readonly number[] {
     const wall = Date.UTC(year, month - 1, day, hour, minute)
-    const wallOffset = offsetAt(wall, timeZone)
-    const first = wall - wallOffset
-    const firstOffset = offsetAt(first, timeZone)
-    if (firstOffset === wallOffset) return first
-    const second = wall - firstOffset
-    if (offsetAt(second, timeZone) === firstOffset) return second
-
-    const offsets = [offsetAt(wall - dayMs, timeZone), wallOffset, offsetAt(wall + dayMs, timeZone)]
+    const offsets = [offsetAt(wall - dayMs, timeZone), offsetAt(wall, timeZone), offsetAt(wall + dayMs, timeZone)]
     const candidates = [...new Set(offsets.map((offset) => wall - offset))].sort((left, right) => left - right)
+    const exact = candidates.filter((candidate) => candidate + offsetAt(candidate, timeZone) === wall)
+    if (exact.length > 0) return exact
     let forward: { readonly instant: number; readonly shift: number } | undefined
     for (const candidate of candidates) {
       const shift = candidate + offsetAt(candidate, timeZone) - wall
-      if (shift === 0) return candidate
       if (shift > 0 && (forward === undefined || shift < forward.shift)) forward = { instant: candidate, shift }
     }
-    return forward?.instant ?? first
+    return [forward?.instant ?? candidates[0]]
   }
 
   /** @throws {never} */
@@ -62,8 +56,9 @@ module zones {
       for (let offset = 0; offset <= 8; offset += 1) {
         const date = new Date(Date.UTC(today.year, today.month - 1, today.day + offset))
         if (daysMask !== 0 && (daysMask & (1 << date.getUTCDay())) === 0) continue
-        const at = wallInstant(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate(), hour, minute, timeZone)
-        if (at > now) return at
+        for (const at of wallInstants(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate(), hour, minute, timeZone)) {
+          if (at > now) return at
+        }
       }
     } catch {
       return now + dayMs

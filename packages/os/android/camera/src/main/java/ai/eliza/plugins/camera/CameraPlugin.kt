@@ -2373,7 +2373,7 @@ class CameraPlugin : Plugin() {
         call.resolve(JSObject().apply {
             put("camera", permissionString(cameraStatus))
             put("microphone", permissionString(micStatus))
-            put("photos", "granted")
+            put("photos", photosPermission())
         })
     }
 
@@ -2390,9 +2390,13 @@ class CameraPlugin : Plugin() {
         call.resolve(JSObject().apply {
             put("camera", permissionString(cameraStatus))
             put("microphone", permissionString(micStatus))
-            put("photos", "granted")
+            put("photos", photosPermission())
         })
     }
+
+    private fun photosPermission(): String =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) "granted"
+        else permissionString(getPermissionState("storage"))
 
     private fun permissionString(status: com.getcapacitor.PermissionState?): String {
         return when (status) {

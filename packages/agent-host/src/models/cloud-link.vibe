@@ -30,15 +30,20 @@ interface Link {
   readonly credential: () => Redacted.Redacted<string>
 }
 
-const operationOf = { gmail_change: "GmailChange", calendar_edit: "CalendarEdit", read: "GoogleRead" } as const satisfies Record<GoogleChange, GoogleOperation>
+const operationOf = { gmail_change: "GmailChange", calendar_edit: "CalendarEdit", drive_change: "DriveChange", read: "GoogleRead" } as const satisfies Record<GoogleChange, GoogleOperation>
 
 const managedGoogle = "/api/v1/eliza/google/"
+const driveDownloadPath = /^drive\/files\/[^/]+\/download$/
 
 function googleChangeOf(method: CloudLinkRequest["method"], pathname: string): GoogleChange | undefined {
   if (!pathname.startsWith(managedGoogle)) return undefined
   if (method === "GET") return "read"
-  const area = pathname.slice(managedGoogle.length).split("/")[0]
-  return area === "gmail" ? "gmail_change" : area === "calendar" ? "calendar_edit" : "read"
+  const rest = pathname.slice(managedGoogle.length)
+  const area = rest.split("/")[0]
+  if (area === "gmail") return "gmail_change"
+  if (area === "calendar") return "calendar_edit"
+  if (area === "drive") return method === "POST" && driveDownloadPath.test(rest) ? "read" : "drive_change"
+  return "read"
 }
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
@@ -49,6 +54,7 @@ effect function send(link: Link, request: CloudLinkRequest, target: URL) {
     accept: "application/json",
     ...(request.idempotencyKey === undefined ? {} : { "idempotency-key": request.idempotencyKey }),
     ...(request.ifMatch === undefined ? {} : { "if-match": request.ifMatch }),
+    ...(request.range === undefined ? {} : { range: request.range }),
   }
   const bare = HttpClientRequest.make(request.method)(target, { headers })
   const encoded = request.body === undefined ? undefined : try Effect.try({
@@ -81,12 +87,16 @@ import { targetOf } from edge
 export function cloudLinkServices(launch: LaunchDocument, credential: () => Redacted.Redacted<string>): ServiceClass[] {
   const backend = backendOf(launch.model)
   if (backend.tag !== "CloudBackend") return []
-  const link: Link = { backend, origin: new URL(backend.baseUrl).origin, google: launch.google ?? { gmailChanges: false, calendarEdits: false }, credential }
+  const link: Link = {
+    backend, origin: new URL(backend.baseUrl).origin,
+    google: { gmailChanges: launch.google?.gmailChanges ?? false, calendarEdits: launch.google?.calendarEdits ?? false, driveChanges: launch.google?.driveChanges ?? false },
+    credential,
+  }
   const admitGoogle = (operation: GoogleChange): GoogleAdmission =>
     googleAdmitted(link.backend, link.google, operationOf[operation]) ? { kind: "admitted" } : { kind: "refused", reason: "changes-off" }
   return [class CloudLink extends Service implements CloudLinkService {
     static override serviceType = cloudServiceType
-    override capabilityDescription = "The owner's authenticated cloud link, with managed Gmail and calendar changes only where the owner consented"
+    override capabilityDescription = "The owner's authenticated cloud link, with managed Gmail, calendar and Drive changes only where the owner consented"
 
     static override start(runtime: IAgentRuntime): Promise<Service> {
       return Promise.resolve(new CloudLink(runtime))

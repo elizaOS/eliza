@@ -71,7 +71,7 @@ function extractAsciiToken(value: string): string | null {
     value,
     isAsciiLocalChar,
     isAsciiDomainChar,
-    (local, domain) => local.length > 0 && local.length <= 64 && isValidDomain(domain),
+    (local, domain) => local.length > 0 && local.length <= 64 && !local.startsWith(".") && !local.endsWith(".") && !local.includes("..") && isValidDomain(domain),
   )
 }
 

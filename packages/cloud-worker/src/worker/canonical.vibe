@@ -205,7 +205,7 @@ export effect function computeRuntime(env: ProfileBindings, keepAlive: (work: Pr
     const organizationId = decision.grant.caller.organizationId
     try primeInferenceReplay(cache, organizationId)
     if (afterReply !== undefined) return decision
-    const leaseId = refreshInferenceFunding(cache, organizationId) catch effect (failure) => {
+    const leaseId = decision.grant.includedPlanUsage ? undefined : refreshInferenceFunding(cache, organizationId) catch effect (failure) => {
       try annotateLogs(logWarning("inference funding awaits its ledger"), { organizationId, failure: failure._tag })
       throw failure
     }

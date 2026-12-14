@@ -245,4 +245,24 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
       assert.strictEqual(routeHistory.status, 200)
     })
   })
+
+  it.effect("Reports the goals overview as unavailable when stored goal rows are corrupt", () => effect {
+    const runtime = try Effect.try(() => makeRuntime(ownerId))
+    const ownerMsg = messageFrom(ownerId, "show my goals")
+    const emptyState: State = { values: {}, data: {}, text: "" }
+    const emptyOverview = try tryPromise(() => goalsOverviewProvider.get(runtime, ownerMsg, emptyState))
+    try tryPromise(() => runtime.setCache("goals:directory:" + ownerId + ":rows", [{ id: "not-a-goal" }]))
+    const overview = try tryPromise(() => goalsOverviewProvider.get(runtime, ownerMsg, emptyState))
+    try Effect.try(() => {
+      assert.strictEqual(emptyOverview.text, "")
+      assert.strictEqual(emptyOverview.data?.total, 0)
+      assert.strictEqual(emptyOverview.data?.unavailable, undefined)
+      assert.strictEqual(
+        overview.text,
+        "The owner's goals overview is unavailable because goal storage could not be read.",
+      )
+      assert.strictEqual(overview.data?.unavailable, true)
+      assert.strictEqual(overview.data?.total, 0)
+    })
+  })
 })

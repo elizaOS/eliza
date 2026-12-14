@@ -61,12 +61,15 @@ export function buildDeepLink(args: {
   }
 
   if (source === "telegram") {
-    const username = str(room.username) ?? str(world.username)
+    const username = [str(room.username), str(world.username)]
+      .map((candidate) => candidate?.trim().replace(/^@+/, ""))
+      .find((candidate) => candidate !== undefined && /^[A-Za-z0-9_]+$/.test(candidate))
     if (username) {
       return args.messageId ? `https://t.me/${encodeURIComponent(username)}/${encodeURIComponent(args.messageId)}` : `https://t.me/${encodeURIComponent(username)}`
     }
-    const chatId = str(room.chatId) ?? telegramChatIdFromChannelId(room.channelId)
-    if (chatId && chatId.startsWith("-100")) {
+    const chatId = [str(room.chatId), telegramChatIdFromChannelId(room.channelId)]
+      .find((candidate) => candidate !== null && /^-100\d+$/.test(candidate))
+    if (chatId) {
       const bare = chatId.slice(4)
       return args.messageId ? `https://t.me/c/${bare}/${encodeURIComponent(args.messageId)}` : `https://t.me/c/${bare}`
     }

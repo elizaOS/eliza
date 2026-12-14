@@ -418,6 +418,7 @@ module node {
     readonly documentListQueryCapability = 4 as const
 
     private closed = false
+    private txDepth = 0
     private embeddingDimension: number | undefined
 
     constructor(
@@ -484,6 +485,9 @@ module node {
 
     async close(): Promise<void> {
       if (this.closed) return
+      if (this.txDepth > 0) {
+        throw new ElizaError("Cannot close SQL database while a transaction is active", { code: "SQL_TX_ACTIVE" })
+      }
       this.closed = true
       if (this.ownsClient) await this.db.close()
     }
@@ -494,15 +498,25 @@ module node {
 
     async transaction<T>(callback: (tx: IDatabaseAdapter<SqlQueryClient>) => Promise<T>): Promise<T> {
       const client = this.requireOpen()
-      return client.transaction(async (txClient) => {
-        await txClient.query("SELECT set_config('app.tenant_id', $1, true), set_config('app.agent_id', $2, true)", [
-          this.actor.tenantId,
-          this.actor.agentId,
-        ])
-        const txAdapter = new SqlDatabaseAdapter(txClient, this.actor, false)
-        txAdapter.embeddingDimension = this.embeddingDimension
-        return callback(txAdapter)
-      })
+      this.txDepth += 1
+      try {
+        return await client.transaction(async (txClient) => {
+          await txClient.query("SELECT set_config('app.tenant_id', $1, true), set_config('app.agent_id', $2, true)", [
+            this.actor.tenantId,
+            this.actor.agentId,
+          ])
+          const txAdapter = new SqlDatabaseAdapter(txClient, this.actor, false)
+          txAdapter.embeddingDimension = this.embeddingDimension
+          txAdapter.txDepth = 1
+          try {
+            return await callback(txAdapter)
+          } finally {
+            txAdapter.txDepth = 0
+          }
+        })
+      } finally {
+        this.txDepth -= 1
+      }
     }
 
     async getAgents(): Promise<Partial<Agent>[]> {

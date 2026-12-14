@@ -8,6 +8,7 @@ import type { State } from "../types/state.vibe"
 import { runExtractorPipeline } from "./extractor-pipeline.vibe"
 import { parseJsonModelRecord } from "./json-model-output.vibe"
 import { recentConversationTextsFromState } from "./recent-context.vibe"
+import { DEFAULT_SUBACTION_KEYS, normalizeSubaction } from "./subaction-dispatch.vibe"
 import { isNonEmptyString, asTrimmedString } from "../utils/type-guards.vibe"
 
 export interface SubactionSpec<TParams = Record<string, unknown>> {
@@ -80,11 +81,49 @@ function getMessageText(message: Memory): string {
   return typeof text === "string" ? text.trim() : ""
 }
 
-function isSubactionKey<TSubaction extends string>(
+function matchSubactionKey<TSubaction extends string>(
   value: unknown,
   subactions: SubactionsMap<TSubaction>,
-): value is TSubaction {
-  return typeof value === "string" && Object.hasOwn(subactions, value)
+): TSubaction | null {
+  if (typeof value !== "string") {
+    return null
+  }
+  if (Object.hasOwn(subactions, value)) {
+    return value as TSubaction
+  }
+  const trimmed = value.trim()
+  if (trimmed.length === 0) {
+    return null
+  }
+  if (Object.hasOwn(subactions, trimmed)) {
+    return trimmed as TSubaction
+  }
+  const normalized = normalizeSubaction(trimmed)
+  if (!normalized) {
+    return null
+  }
+  for (const key of Object.keys(subactions) as TSubaction[]) {
+    if (normalizeSubaction(key) === normalized) {
+      return key
+    }
+  }
+  return null
+}
+
+function readKnownSubaction<TSubaction extends string>(
+  record: Record<string, unknown>,
+  subactions: SubactionsMap<TSubaction>,
+): TSubaction | null {
+  for (const key of DEFAULT_SUBACTION_KEYS) {
+    if (!Object.hasOwn(record, key)) {
+      continue
+    }
+    const matched = matchSubactionKey(record[key], subactions)
+    if (matched !== null) {
+      return matched
+    }
+  }
+  return null
 }
 
 function missingRequiredKeys<TSubaction extends string>(
@@ -172,19 +211,31 @@ function describeSubactionsForPrompt<TSubaction extends string>(
 function buildExtractionPrompt<TSubaction extends string>(args: {
   actionName: string
   subactions: SubactionsMap<TSubaction>
+  pinnedSubaction?: TSubaction | null
   defaultSubaction?: TSubaction
   intent: string
   intentHint?: string
   recentConversation: string
 }): string {
-  const { actionName, subactions, defaultSubaction, intent, intentHint } = args
+  const {
+    actionName,
+    subactions,
+    pinnedSubaction,
+    defaultSubaction,
+    intent,
+    intentHint,
+  } = args
   const lines: string[] = [
     `Pick the correct action value for the ${actionName} umbrella and extract its parameters.`,
     "Action values (with their required + optional parameter keys):",
     describeSubactionsForPrompt(subactions),
     "",
   ]
-  if (defaultSubaction) {
+  if (pinnedSubaction) {
+    lines.push(
+      `The subaction is already fixed to "${pinnedSubaction}"; set action="${pinnedSubaction}" and extract its parameters.`,
+    )
+  } else if (defaultSubaction) {
     lines.push(
       `If the intent is on-topic but ambiguous between subactions, prefer "${defaultSubaction}".`,
     )
@@ -239,10 +290,7 @@ function parseExtractionEnvelope<TSubaction extends string>(
     return null
   }
 
-  const subactionRaw = parsed.action ?? parsed.subaction
-  const subaction = isSubactionKey(subactionRaw, subactions)
-    ? subactionRaw
-    : null
+  const subaction = readKnownSubaction(parsed, subactions)
 
   const params = parsed.params
       && typeof parsed.params === "object"
@@ -290,10 +338,7 @@ export effect function resolveActionArgs<
     ? (options.parameters as Record<string, unknown>)
     : {}
 
-  const plannerSubactionRaw = plannerParams.action ?? plannerParams.subaction
-  const plannerSubaction = isSubactionKey(plannerSubactionRaw, subactions)
-    ? plannerSubactionRaw
-    : null
+  const plannerSubaction = readKnownSubaction(plannerParams, subactions)
   if (plannerSubaction) {
     const missingFromPlanner = missingRequiredKeys(
       plannerSubaction,
@@ -315,6 +360,7 @@ export effect function resolveActionArgs<
   const prompt = buildExtractionPrompt({
     actionName,
     subactions,
+    pinnedSubaction: plannerSubaction,
     defaultSubaction,
     intent,
     intentHint,
@@ -346,8 +392,14 @@ export effect function resolveActionArgs<
     }
   }
 
-  const extractedParams = parsed.subaction === null || parsed.subaction === chosen
-    ? parsed.params
+  const extractorMissing = new Set(parsed.missing)
+  const extractedParams =
+    plannerSubaction !== null
+      || parsed.subaction === null
+      || parsed.subaction === chosen
+    ? Object.fromEntries(
+      Object.entries(parsed.params).filter(([key]) => !extractorMissing.has(key)),
+    )
     : {}
   const allowedExtracted = pickKnownParams(chosen, subactions, extractedParams)
   const allowedPlanner = pickKnownParams(chosen, subactions, plannerParams)
@@ -356,12 +408,12 @@ export effect function resolveActionArgs<
     ...allowedPlanner,
   }
 
-  const missing = missingRequiredKeys(chosen, subactions, mergedParams)
-  const finalMissing = missing.length > 0
-    ? missing
-    : parsed.missing.filter((key) => (subactions[chosen].required as readonly string[]).includes(key))
+  const finalMissing = missingRequiredKeys(chosen, subactions, mergedParams)
 
-  if (parsed.confidence < MIN_CONFIDENCE || finalMissing.length > 0) {
+  if (
+    (plannerSubaction === null && parsed.confidence < MIN_CONFIDENCE)
+    || finalMissing.length > 0
+  ) {
     return {
       ok: false,
       missing: finalMissing.length > 0 ? finalMissing : ["subaction"],

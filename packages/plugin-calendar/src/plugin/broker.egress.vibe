@@ -1,0 +1,11 @@
+// spec/calendar/managedFeed.md, "The calendar broker's bearer leaves only to its shape check and the authorization header of a broker read"
+import { HttpClientRequest } from "effect/http"
+import { declassifyToCalendarBrokerAuthorization, declassifyToCalendarBrokerBearerShape, type SecretCalendarBrokerBearer } from "../../gen/calendar__managedFeed.effect.vibe"
+
+export function calendarBrokerBearerWellFormed(bearer: Redacted.Redacted<SecretCalendarBrokerBearer>): boolean {
+  return /^[A-Za-z0-9_-]{64}$/.test(declassifyToCalendarBrokerBearerShape(Redacted.value(bearer)))
+}
+
+export function calendarBrokerAuthorized(request: HttpClientRequest.HttpClientRequest, bearer: Redacted.Redacted<SecretCalendarBrokerBearer>): HttpClientRequest.HttpClientRequest {
+  return HttpClientRequest.setHeader(request, "authorization", `Bearer ${declassifyToCalendarBrokerAuthorization(Redacted.value(bearer))}`)
+}

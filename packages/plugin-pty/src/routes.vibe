@@ -21,7 +21,7 @@ module node {
   } from "./eliza-code-spec.vibe"
   import { routeOperator } from "./senders.auth.vibe"
   import { ptyServiceKey, type PtyService } from "./service.vibe"
-  import type { PtyRoute, PtyRouteContext, PtyRouteResult, PtySpawnSpec } from "./types.vibe"
+  import type { PtyLocalRoute, PtyRoute, PtyRouteContext, PtyRouteInput, PtyRouteResult, PtySpawnSpec } from "./types.vibe"
   import {
     buildClaudeCliSpec,
     buildCodexCliSpec,
@@ -354,7 +354,29 @@ module node {
       routeHandler: stopHandler,
     },
   ]
+
+  export function ptyLocalRoutes(resolveRuntime: () => IAgentRuntime | undefined): readonly PtyLocalRoute[] {
+    return ptyRoutes.map((route) => ({
+      method: route.type,
+      path: route.path.replaceAll(":id", "{id}"),
+      handler: async (input: PtyRouteInput) => {
+        const runtime = resolveRuntime()
+        if (runtime === undefined) return json(503, { error: "PTY runtime is not available." })
+        return route.routeHandler({
+          body: input.body,
+          params: Object.fromEntries(input.parameters),
+          query: Object.fromEntries(input.query),
+          headers: Object.fromEntries(input.headers),
+          method: route.type,
+          path: route.path,
+          runtime,
+          inProcess: false,
+          isTrustedLocal: false,
+        })
+      },
+    }))
+  }
 }
 
-import { ptyRoutes } from node
-export { ptyRoutes }
+import { ptyLocalRoutes, ptyRoutes } from node
+export { ptyLocalRoutes, ptyRoutes }

@@ -326,7 +326,7 @@ effect function bundleFiles(bundleDir: string) {
   for (const required of ["agent.mjs", "manifest.json"]) {
     if (!names.includes(required)) throw new PayloadInputInvalid({ reason: `The agent bundle has no ${required}` })
   }
-  const reserved = names.find((name) => name === "inventory.json" || name.startsWith("workflow-worker/") || name === "notices" || name === NODE_NOTICE_DIR || name.startsWith(`${NODE_NOTICE_DIR}/`))
+  const reserved = names.find((name) => name === "inventory.json" || name === "workflow-worker" || name.startsWith("workflow-worker/") || name === "notices" || name === NODE_NOTICE_DIR || name.startsWith(`${NODE_NOTICE_DIR}/`))
   if (reserved !== undefined) throw new PayloadInputInvalid({ reason: `The agent bundle carries ${reserved}, a path the payload reserves` })
   const facts = try decodeJson(BundleFacts, path.join(bundleDir, "manifest.json"))
   const out: Staged[] = []

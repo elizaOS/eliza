@@ -35,6 +35,52 @@ unexpected argument, or an action whose own check declines the message,
 > tell me truthfully what each one did, so that I never hear success for an
 > action that failed, nor a failure the agent already fixed.
 
+### Only a private device turn of the launch owner may use coding tools
+
+A tool declaring the code context without general is allowed only when the
+launch grants it to its owner, the private device message belongs to that
+owner and world, and the resolved caller is still the owner. A promoted
+operation also needs its parent grant. A private coding parent is never
+itself a callable tool. Message text, claimed roles and
+requested contexts confer no authority. Only those admitted tools execute
+in code context. Their plugins' public static code providers supply quoted
+reference material for this turn alone. On-demand code providers need the
+same admission and their own role and disclosure checks. A direct coding
+profile offers `get_live_context` only for those on-demand names. The deferred
+profile lists the permitted coding names in stable order without exposing
+their values. Both profiles bind the exact name to the provider registered by
+the admitted plugin. A custom reader, device scope or differently cased name
+cannot substitute for that provider. If the registration changes, the grant
+no longer applies. A tool call whose arguments cannot be decoded as an
+object never runs, including a call to a promoted operation. Notes and tool forms are resolved only for permitted actions.
+A command that needs approval remains refused. The host adds the bound
+confirmation prompt directly to the private owner's settled reply. Its
+one-use token never goes to a model, including on a later turn when the
+owner replies or the agent reads history. Only the original incoming
+message can provide that token to a tool. A coding action's instructions
+to resume a confirmed operation apply only to that message. They stay out
+of the stored transcript. Quoted text hides tokens before shortening.
+
+```quint
+pure def admitsCodingTurn(owner: bool, deviceTurn: bool, group: bool): bool =
+  owner and deviceTurn and not(group)
+
+pure def lawCodingNeedsPrivateOwner(owner: bool, deviceTurn: bool, group: bool): bool =
+  (not(owner) or not(deviceTurn) or group) implies not(admitsCodingTurn(owner, deviceTurn, group))
+pure def lawPrivateOwnerCanUseGrantedTools(group: bool): bool =
+  admitsCodingTurn(true, true, group) == not(group)
+
+pure def admitsLiveScope(deferred: bool, codingName: bool, granted: bool, stillRegistered: bool): bool =
+  if (granted) codingName and stillRegistered
+  else deferred and not(codingName)
+
+pure def lawCodingScopesNeedCurrentGrant(deferred: bool, granted: bool, stillRegistered: bool): bool =
+  admitsLiveScope(deferred, true, granted, stillRegistered) == (granted and stillRegistered)
+
+pure def lawOtherScopesRequireDeferredProfile(deferred: bool, granted: bool, stillRegistered: bool): bool =
+  admitsLiveScope(deferred, false, granted, stillRegistered) == (deferred and not(granted))
+```
+
 ### A turn offers the model only registered actions the launch allows, and plans at most eight steps
 
 The message service's own `REPLY`, `IGNORE`, `NONE` and `RESTORE_CONTEXT`
@@ -446,7 +492,11 @@ reads, a reply whose turn ran at least one step comes after that record,
 written as the model writes a turn's work: when the stored record carries the
 verbatim wire tool exchange (`transcript`) from that turn, it replays those
 exact assistant tool-call and tool-result messages byte-for-byte until
-compaction so the prompt prefix stays cached across turns; for legacy records
+compaction so the prompt prefix stays cached across turns. The transcript
+is kept only if the entire JSON array fits in 16,384 UTF-8 bytes, including
+arguments. Tool results substitute the tool's prompt data when it requests
+replacement, keep verification evidence and mark shortened JSON results
+as truncated. For large exchanges and legacy records
 without a verbatim transcript, it replays one assistant message calling each
 recorded step's tool with its arguments, under ids that are the reply's own
 (`history_<reply id>_<index>`), then one tool message for each call that says
@@ -491,6 +541,7 @@ decides.
 
 ```quint
 type RecordedOutcome = RecordedDone | RecordedUnchanged | RecordedProposed | RecordedFailed | RecordedPartly | RecordedRefused
+pure val maxTranscriptBytes = 16384
 pure val maxRecordedSteps = 6
 pure val maxRecordedValueChars = 40
 pure val maxRecordedArguments = 6
@@ -644,7 +695,8 @@ pure def lawATerminalRepairUsesOneRemainingStep(terminalDecisions: int, terminal
 
 ### An identical call runs at most once per model response, and a settled effect is never repeated in the turn
 
-Two calls with the same tool name and canonical arguments in one response
+Direct calls and calls through `run_action` use the resolved tool name
+and its arguments. Two calls with the same tool name and canonical arguments in one response
 are one operation even when the model gave them different ids. The second
 receives a tool result saying that it did not run. A later response can
 repeat an observation without effect-capable tags when it declares itself
@@ -654,6 +706,16 @@ operation that succeeded, applied an effect, or has a non-retryable
 failure from its provenance, typed data or effect receipts. A receipt
 with unknown acceptance also prevents repeating the operation. A different operation or
 corrected arguments still go through the usual admission checks.
+
+A direct coding check also depends on the revision of its working directory.
+After a fresh, versioned local write or edit commits under that directory,
+a later response can explicitly request the check on the new revision.
+The earlier call must have one fresh applied foreground shell receipt,
+a successful exit and a test, build, lint or typecheck result. An owner
+confirmation cannot be reused. Other commands stay settled. A device write,
+a failed or replayed edit and a write outside the directory leave the check
+settled. Every new request goes through normal admission. Nothing reruns
+automatically and duplicate calls within the same response still count once.
 
 ```quint
 type ToolSettlement = ToolOpen | ToolSucceeded | ToolNonretryable
@@ -966,9 +1028,10 @@ A call that only reads, by the same test that lets calls run together
 connected, a source not set up on this phone, a search the service refused.
 Its tool result tells the model that this place could not be looked in, and
 that before its reply says nothing was found it looks with the other
-actions the turn offers that hold the same kind of thing, such as the
-phone's own messages when Slack is not connected. Whatever it finds there,
-the failure is still reported as above. A call that may change something is
+actions the turn offers within the sources the owner asked for. If a Slack
+lookup fails, another Slack lookup can still help. Phone texts cannot
+stand in for a Slack conversation. Whenever another source was also
+requested, the failure of the first is still reported as above. A call that may change something is
 never told to look elsewhere, since trying another place could make the
 change twice, and a call that ran is told nothing of this, even when it
 found nothing.
@@ -2065,7 +2128,7 @@ texts or calls when, after optional `hey`, `ok`, `okay`, `so`, `and`,
 `messages`, `call` or `calls` with a word that makes them the owner's (`my`,
 `me`, `I`, `received`, `unread`, `new`, `missed`, `recent`, `latest`,
 `last`, `today`, `yesterday`, `tonight`, `this morning`, `this week` or
-`from`). A message that names another channel (Slack, Telegram, email,
+`from`). A message that names another channel (Slack or Slackbot, Telegram, email,
 mail, Gmail, inbox, Discord, WhatsApp, Signal, a DM or channel, a
 voicemail or a note), that asks whether something was sent or delivered or
 went through (it starts with `did`, `was`, `were`, `has`, `have`, `is` or
@@ -2073,7 +2136,16 @@ went through (it starts with `did`, `was`, `were`, `has`, `have`, `is` or
 `delivery`, `went through` or `go through`, so `Who did I send messages to
 yesterday?` still asks about texts), or that asks what the agent itself did (`did you`, `have
 you`), names no read, and one that names a next, upcoming or scheduled
-call, a meeting, Zoom or the calendar names no read of the call log. When the model gives its answer, as text or through
+call, a meeting, Zoom or the calendar names no read of the call log.
+
+The phone's recent texts, selected conversation and latest text sender
+are separate from other messaging services. When the owner names another
+inbox, a proposed phone read is handed back to the model before the phone
+receives it, even when the other service is unavailable. The owner may
+explicitly request both sources together. Mentioning SMS as the subject
+of a Slack message does not request a second source.
+
+When the model gives its answer, as text or through
 `REPLY`, while no call of the turn asked for a named read and a tool can
 still be called, the answer is not delivered: the model is asked once
 more with that read's host note, which says the message asks about the
@@ -2087,6 +2159,12 @@ that read's sentence that the texts or calls were not read in this turn
 and that the owner can ask again.
 
 ```quint
+pure def phoneTextsInScope(anotherInbox: bool, bothRequested: bool): bool =
+  not(anotherInbox) or bothRequested
+pure def lawAnotherInboxAloneCannotAuthorizePhoneTexts(anotherInbox: bool): bool =
+  phoneTextsInScope(anotherInbox, false) iff not(anotherInbox)
+pure def lawBothSourcesKeepTheRequestedPhoneRead(anotherInbox: bool): bool =
+  phoneTextsInScope(anotherInbox, true)
 pure def phoneReadMatches(required: str, proposed: str): bool =
   (required == "messages_read_recent" and (proposed == required or proposed == "sms_latest_sender")) or
   (required == "calls_read_recent" and proposed == required)

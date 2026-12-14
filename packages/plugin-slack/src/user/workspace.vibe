@@ -15,7 +15,7 @@ import {
   safeSlackHttpsUrl,
   slackMessagePermalink,
 } from "./rich.vibe"
-import { SlackLost, slackMethod, slackTsMicros, slackTsOf, slackUploadBytes, type SlackFailure, type SlackWeb } from "./web.vibe"
+import { SlackLost, slackMethod, slackReadMethod, slackTsMicros, slackTsOf, slackUploadBytes, type SlackFailure, type SlackWeb } from "./web.vibe"
 
 export const OptString = Schema.optionalKey(Schema.NullOr(Schema.String))
 const ChannelText = Schema.optionalKey(Schema.NullOr(Schema.Struct({ value: OptString })))
@@ -140,9 +140,19 @@ interface Counted {
   readonly at: number
 }
 
+interface InFlight<T> {
+  readonly result: Deferred.Deferred<WorkspaceSnapshot<T>, SlackFailure | SlackNoAccount>
+  readonly fiber: Fiber.Fiber<void, never>
+  waiters: number
+}
+
 interface Cache {
   conversations?: WorkspaceSnapshot<readonly SlackConversation[]>
+  conversationsEpoch: number
+  conversationsInFlight?: InFlight<readonly SlackConversation[]>
   users?: WorkspaceSnapshot<UserDirectory>
+  usersEpoch: number
+  usersInFlight?: InFlight<UserDirectory>
   readonly strangers: Map<string, DirectoryUser | undefined>
   readonly counts: Map<string, Counted>
   readonly threadReplies: Map<string, number>
@@ -399,6 +409,7 @@ export interface SlackWorkspaces {
   conversation(accountId: string, channel: string): SlackConversation!(SlackFailure | SlackNoAccount)
   info(accountId: string, channel: string): SlackConversationView!(SlackFailure | SlackNoAccount)
   recent(accountId: string, limit: number): readonly SlackConversation[]!(SlackFailure | SlackNoAccount)
+  allConversations(accountId: string): readonly SlackConversation[]!(SlackFailure | SlackNoAccount)
   selectConversation(owner: Pick<SlackAccount, "accountId" | "userId">, destination: string): ConversationSelection!(SlackFailure | SlackNoAccount)
   countSome(accountId: string, limit: number): number!(SlackFailure | SlackNoAccount)
   noteActivity(accountId: string, channel: string, ts: string, ownerThreadReply: boolean): void!!
@@ -511,6 +522,17 @@ effect function uploadWorkspaceFile(
   })
 }
 
+effect function invalidateInventory(cache: Cache): void!! {
+  const flight = cache.conversationsInFlight
+  cache.conversations = undefined
+  cache.conversationsEpoch += 1
+  cache.conversationsInFlight = undefined
+  if (flight !== undefined) {
+    try Deferred.fail(flight.result, new SlackLost({ stage: "interrupted" }))
+    fork.detached Fiber.interrupt(flight.fiber)
+  }
+}
+
 effect function runWorkspaceCommand(
   web: SlackWeb,
   accounts: SlackUserAccounts,
@@ -531,14 +553,15 @@ effect function runWorkspaceCommand(
     return { ok: true as const, kind: "posted" as const, message: "Sent shrug message.", ts: posted.ts }
   }
   if (command === "SlackCmdTopic") {
+    const cache = cacheOf(accountId)
     try accounts.withToken(accountId, (account) => slackMethod(web, "conversations.setTopic", { channel, topic: trimmed }, account.token, Done))
-    cacheOf(accountId).conversations = undefined
+    try invalidateInventory(cache)
     return { ok: true as const, kind: "updated" as const, message: "Updated channel topic." }
   }
   if (command === "SlackCmdLeave") {
-    try accounts.withToken(accountId, (account) => slackMethod(web, "conversations.leave", { channel }, account.token, Done))
     const cache = cacheOf(accountId)
-    cache.conversations = undefined
+    try accounts.withToken(accountId, (account) => slackMethod(web, "conversations.leave", { channel }, account.token, Done))
+    try invalidateInventory(cache)
     cache.counts.delete(channel)
     cache.threadReplies.delete(channel)
     return { ok: true as const, kind: "left" as const, message: "Left conversation." }
@@ -566,47 +589,120 @@ function formatSearchMatches(
   return { matches, total: found.messages.total }
 }
 
-export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): SlackWorkspaces {
+function workspaceDirectory(web: SlackWeb, accounts: SlackUserAccounts) {
   const caches = new Map<string, Cache>()
-  const counting = new Map<string, Semaphore.Semaphore>()
   const cacheOf = (accountId: string): Cache => {
     const known = caches.get(accountId)
     if (known !== undefined) return known
-    const made: Cache = { strangers: new Map(), counts: new Map(), threadReplies: new Map() }
+    const made: Cache = { conversationsEpoch: 0, usersEpoch: 0, strangers: new Map(), counts: new Map(), threadReplies: new Map() }
     caches.set(accountId, made)
     return made
   }
-  const call = <A, I>(account: SlackAccount, method: string, fields: Readonly<Record<string, string | number | boolean | undefined>>, shape: Schema.Codec<A, I>) =>
-    slackMethod(web, method, fields, account.token, shape)
+  const readCall = <A, I>(account: SlackAccount, method: string, fields: Readonly<Record<string, string | number | boolean | undefined>>, shape: Schema.Codec<A, I>) =>
+    slackReadMethod(web, method, fields, account.token, shape)
 
-  effect function listed(accountId: string, userId?: string): WorkspaceSnapshot<readonly SlackConversation[]>!(SlackFailure | SlackNoAccount) {
+  effect function dedupedSnapshot<T>(
+    accountId: string,
+    userId: string | undefined,
+    lifeMs: number,
+    readCache: (cache: Cache) => WorkspaceSnapshot<T> | undefined,
+    writeCache: (cache: Cache, snapshot: WorkspaceSnapshot<T>) => void,
+    readEpoch: (cache: Cache) => number,
+    readInFlight: (cache: Cache) => InFlight<T> | undefined,
+    writeInFlight: (cache: Cache, flight: InFlight<T> | undefined) => void,
+    load: () => WorkspaceSnapshot<T>!(SlackFailure | SlackNoAccount),
+  ): WorkspaceSnapshot<T>!(SlackFailure | SlackNoAccount) {
     const cache = cacheOf(accountId)
     const at = try Clock.currentTimeMillis
-    const known = cache.conversations
-    if (known !== undefined && at - known.at < listLife && (userId === undefined || known.userId === userId)) return known
-    const inventory = try accounts.withToken(accountId, effect (account) => {
-      const pages = try everyPage((cursor) => Effect.map(
-        call(account, "users.conversations", { types: "public_channel,private_channel,mpim,im", exclude_archived: true, limit: 200, cursor }, ChannelsPage),
-        (answer) => ({ items: answer.channels.map(conversationOf), next: answer.response_metadata?.next_cursor ?? undefined })))
-      return { at, userId: account.userId, complete: pages.complete, value: pages.items }
+    const known = readCache(cache)
+    if (known !== undefined && at - known.at < lifeMs && (userId === undefined || known.userId === userId)) return known
+    const snapshot = try uninterruptibleMask((restore) => effect {
+      const existing = readInFlight(cache)
+      let flight: InFlight<T>
+      if (existing !== undefined) {
+        existing.waiters += 1
+        flight = existing
+      } else {
+        const result = Deferred.makeUnsafe<WorkspaceSnapshot<T>, SlackFailure | SlackNoAccount>()
+        const startEpoch = readEpoch(cache)
+        let settled = false
+        let created: InFlight<T> | undefined
+        const worker = Effect.uninterruptible(effect {
+          const outcome = try Effect.exit(Effect.interruptible(load()))
+          settled = true
+          const ownsRead = readInFlight(cache) === created
+          if (ownsRead) writeInFlight(cache, undefined)
+          if (!ownsRead || caches.get(accountId) !== cache || readEpoch(cache) !== startEpoch) {
+            try Deferred.fail(result, new SlackLost({ stage: "interrupted" }))
+          } else if (Exit.isSuccess(outcome)) {
+            writeCache(cache, outcome.value)
+            try Deferred.succeed(result, outcome.value)
+          } else {
+            const failure = Cause.findErrorOption(outcome.cause)
+            if (Option.isSome(failure)) try Deferred.fail(result, failure.value)
+            else try Deferred.fail(result, new SlackLost({ stage: "interrupted" }))
+          }
+        })
+        const fiber = fork.detached worker
+        created = { result, fiber, waiters: 1 }
+        flight = created
+        if (!settled) writeInFlight(cache, created)
+      }
+      return try Effect.ensuring(restore(Deferred.await(flight.result)), effect {
+        flight.waiters -= 1
+        if (flight.waiters === 0 && readInFlight(cache) === flight) {
+          writeInFlight(cache, undefined)
+          try Deferred.fail(flight.result, new SlackLost({ stage: "interrupted" }))
+          fork.detached Fiber.interrupt(flight.fiber)
+        }
+      })
     })
-    cache.conversations = inventory
-    return inventory
+    if (userId === undefined || snapshot.userId === userId) return snapshot
+    return try load()
+  }
+
+  effect function listed(accountId: string, userId?: string): WorkspaceSnapshot<readonly SlackConversation[]>!(SlackFailure | SlackNoAccount) {
+    return try dedupedSnapshot(
+      accountId,
+      userId,
+      listLife,
+      (cache) => cache.conversations,
+      (cache, snapshot) => { cache.conversations = snapshot },
+      (cache) => cache.conversationsEpoch,
+      (cache) => cache.conversationsInFlight,
+      (cache, flight) => { cache.conversationsInFlight = flight },
+      effect () => {
+        const at = try Clock.currentTimeMillis
+        return try accounts.withToken(accountId, effect (account) => {
+          const pages = try everyPage((cursor) => Effect.map(
+            readCall(account, "users.conversations", { types: "public_channel,private_channel,mpim,im", exclude_archived: true, limit: 200, cursor }, ChannelsPage),
+            (answer) => ({ items: answer.channels.map(conversationOf), next: answer.response_metadata?.next_cursor ?? undefined })))
+          return { at, userId: account.userId, complete: pages.complete, value: pages.items }
+        })
+      },
+    )
   }
 
   effect function directory(accountId: string, userId?: string): WorkspaceSnapshot<UserDirectory>!(SlackFailure | SlackNoAccount) {
-    const cache = cacheOf(accountId)
-    const at = try Clock.currentTimeMillis
-    const known = cache.users
-    if (known !== undefined && at - known.at < usersLife && (userId === undefined || known.userId === userId)) return known
-    const people = try accounts.withToken(accountId, effect (account) => {
-      const pages = try everyPage((cursor) => Effect.map(
-        call(account, "users.list", { limit: 200, cursor }, UsersPage),
-        (answer) => ({ items: answer.members.map((user) => directoryEntry(user)), next: answer.response_metadata?.next_cursor ?? undefined })))
-      return { at, userId: account.userId, complete: pages.complete, value: indexUsers(pages.items) }
-    })
-    cache.users = people
-    return people
+    return try dedupedSnapshot(
+      accountId,
+      userId,
+      usersLife,
+      (cache) => cache.users,
+      (cache, snapshot) => { cache.users = snapshot },
+      (cache) => cache.usersEpoch,
+      (cache) => cache.usersInFlight,
+      (cache, flight) => { cache.usersInFlight = flight },
+      effect () => {
+        const at = try Clock.currentTimeMillis
+        return try accounts.withToken(accountId, effect (account) => {
+          const pages = try everyPage((cursor) => Effect.map(
+            readCall(account, "users.list", { limit: 200, cursor }, UsersPage),
+            (answer) => ({ items: answer.members.map((user) => directoryEntry(user)), next: answer.response_metadata?.next_cursor ?? undefined })))
+          return { at, userId: account.userId, complete: pages.complete, value: indexUsers(pages.items) }
+        })
+      },
+    )
   }
 
   effect function safeDirectory(accountId: string): UserDirectory!! {
@@ -617,7 +713,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     const listedUser = (try safeDirectory(accountId)).byId.get(user)
     const cache = cacheOf(accountId)
     if (listedUser !== undefined || cache.strangers.has(user)) return listedUser ?? cache.strangers.get(user)
-    const found = accounts.withToken(accountId, (account) => Effect.map(call(account, "users.info", { user }, UserInfo), (answer) => directoryEntry(answer.user))) catch effect (failure) => {
+    const found = accounts.withToken(accountId, (account) => Effect.map(readCall(account, "users.info", { user }, UserInfo), (answer) => directoryEntry(answer.user))) catch effect (failure) => {
       if (failure._tag === "SlackRefused" && unknownMember.has(failure.code)) return undefined
       throw failure
     }
@@ -633,16 +729,24 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     return new Map((inventory?.value ?? []).map((conversation) => [conversation.id, conversation]))
   }
 
+  return { caches, cacheOf, readCall, listed, directory, safeDirectory, member, safeOwner, channelMap }
+}
+
+export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): SlackWorkspaces {
+  const { caches, cacheOf, readCall, listed, directory, safeDirectory, member, safeOwner, channelMap } = workspaceDirectory(web, accounts)
+  const counting = new Map<string, Semaphore.Semaphore>()
+  const call = <A, I>(account: SlackAccount, method: string, fields: Readonly<Record<string, string | number | boolean | undefined>>, shape: Schema.Codec<A, I>) =>
+    slackMethod(web, method, fields, account.token, shape)
   const newerTs = (known: string, candidate: string) => slackTsMicros(candidate) > slackTsMicros(known) ? candidate : known
 
   effect function count(accountId: string, conversation: SlackConversation): void!(SlackFailure | SlackNoAccount) {
     const cache = cacheOf(accountId)
     const observed = cache.counts.get(conversation.id)
     const counted = try accounts.withToken(accountId, effect (account) => {
-      const info = try call(account, "conversations.info", { channel: conversation.id }, ChannelInfo)
+      const info = try readCall(account, "conversations.info", { channel: conversation.id }, ChannelInfo)
       const lastRead = info.channel.last_read ?? "0"
       const lastReadAt = slackTsMicros(lastRead)
-      const page = try call(account, "conversations.history", { channel: conversation.id, oldest: lastReadAt > 0 ? lastRead : undefined, limit: countWindow }, MessagesPage)
+      const page = try readCall(account, "conversations.history", { channel: conversation.id, oldest: lastReadAt > 0 ? lastRead : undefined, limit: countWindow }, MessagesPage)
       const seen = page.messages.map((message) => seenOf(message, account.userId))
       return {
         lastRead, unread: slackUnreadOf(lastReadAt, seen), unreadAtLeast: page.has_more === true, mentions: slackMentionsOf(slackModelKind(conversation.kind), lastReadAt, seen),
@@ -706,13 +810,16 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
   }
 
   effect function page(accountId: string, channel: string, method: string, fields: Readonly<Record<string, string | number | undefined>>): SlackMessagesPage!(SlackFailure | SlackNoAccount) {
-    const answer = try accounts.withToken(accountId, (account) => Effect.map(call(account, method, fields, MessagesPage), (found) => ({ found, owner: account.userId })))
+    const cache = cacheOf(accountId)
+    const answer = try accounts.withToken(accountId, (account) => Effect.map(readCall(account, method, fields, MessagesPage), (found) => ({ found, owner: account.userId })))
+    if (caches.get(accountId) !== cache) throw new SlackLost({ stage: "interrupted" })
     const people = try safeDirectory(accountId)
     const needsChannels = answer.found.messages.some((message) =>
       hasBareChannelMention(fallbackMessageText(message))
       || (message.attachments ?? []).some((item) => hasBareChannelMention(item.text ?? "") || hasBareChannelMention(item.pretext ?? ""))
       || (message.blocks !== undefined && message.blocks !== null && message.blocks.length > 0))
     const channels = needsChannels ? try channelMap(accountId) : new Map<string, SlackConversation>()
+    if (caches.get(accountId) !== cache) throw new SlackLost({ stage: "interrupted" })
     const messages = answer.found.messages.map((message) => buildMessageView(accountId, channel, answer.owner, message, people, channels))
     const next = answer.found.response_metadata?.next_cursor ?? undefined
     return { messages, ...(next === undefined || next === "" ? {} : { nextCursor: next }) }
@@ -721,7 +828,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
   effect function found(accountId: string, channel: string): SlackConversation!(SlackFailure | SlackNoAccount) {
     const known = (try listed(accountId)).value.find((conversation) => conversation.id === channel)
     if (known !== undefined) return known
-    const info = try accounts.withToken(accountId, (account) => call(account, "conversations.info", { channel }, ChannelInfo))
+    const info = try accounts.withToken(accountId, (account) => readCall(account, "conversations.info", { channel }, ChannelInfo))
     return conversationOf(info.channel)
   }
 
@@ -736,6 +843,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
   return {
     conversations: effect (accountId, section, query, cursor) => {
       const cache = cacheOf(accountId)
+      const epoch = cache.conversationsEpoch
       const { value: list } = try listed(accountId)
       const owner = try safeOwner(accountId)
       const people = try safeDirectory(accountId)
@@ -747,6 +855,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
         if (wanted !== "" && !view.title.toLowerCase().includes(wanted) && !conversation.name.toLowerCase().includes(wanted)) continue
         views.push(view)
       }
+      if (caches.get(accountId) !== cache || cache.conversationsEpoch !== epoch) throw new SlackLost({ stage: "interrupted" })
       const offset = cursorPage(cursor)
       const shown = views.slice(offset, offset + pageSize)
       return { conversations: shown, ...(offset + pageSize < views.length ? { nextCursor: String(offset + pageSize) } : {}) }
@@ -754,6 +863,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     conversation: found,
     info: effect (accountId, channel) => try viewOf(accountId, cacheOf(accountId), try found(accountId, channel), try safeOwner(accountId), try safeDirectory(accountId)),
     recent: effect (accountId, limit) => sorted(cacheOf(accountId), (try listed(accountId)).value).slice(0, limit),
+    allConversations: effect (accountId) => sorted(cacheOf(accountId), (try listed(accountId)).value),
     selectConversation: conversationSelector(accounts.get, listed, directory),
     countSome,
     noteActivity: effect (accountId, channel, ts, ownerThreadReply) => {
@@ -767,9 +877,9 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
       cacheOf(accountId).threadReplies.delete(channel)
       return try page(accountId, channel, "conversations.replies", { channel, ts: thread, cursor, limit: limit ?? pageSize })
     },
-    rawSince: (accountId, channel, oldest, limit) => accounts.withToken(accountId, (account) => Effect.map(call(account, "conversations.history", { channel, oldest, limit }, MessagesPage), (found) => found.messages)),
+    rawSince: (accountId, channel, oldest, limit) => accounts.withToken(accountId, (account) => Effect.map(readCall(account, "conversations.history", { channel, oldest, limit }, MessagesPage), (found) => found.messages)),
     ownerInThread: (accountId, channel, thread) => accounts.withToken(accountId, (account) => Effect.map(
-      call(account, "conversations.replies", { channel, ts: thread, limit: 200 }, MessagesPage),
+      readCall(account, "conversations.replies", { channel, ts: thread, limit: 200 }, MessagesPage),
       (found) => found.messages.some((message) => message.user === account.userId))),
     markRead: effect (accountId, channel, ts) => {
       const cache = cacheOf(accountId)
@@ -783,7 +893,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
       cache.counts.set(channel, { lastRead: ts, unread: 0, unreadAtLeast: false, mentions: 0, latestTs, dirty: dirty || counted?.refused === true, refused: false, at: counted?.at ?? 0 })
       cache.threadReplies.delete(channel)
     },
-    lastRead: (accountId, channel) => accounts.withToken(accountId, (account) => Effect.map(call(account, "conversations.info", { channel }, ChannelInfo), (info) => info.channel.last_read ?? "0")),
+    lastRead: (accountId, channel) => accounts.withToken(accountId, (account) => Effect.map(readCall(account, "conversations.info", { channel }, ChannelInfo), (info) => info.channel.last_read ?? "0")),
     users: effect (accountId, query) => {
       const person = slackMemberId.test(query.trim()) ? (member(accountId, query.trim()) catch () => undefined) : undefined
       if (person !== undefined) return [person.view]
@@ -796,9 +906,11 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     },
     userName: nameOf,
     openDirect: effect (accountId, user) => {
-      const id = try accounts.withToken(accountId, (account) => Effect.map(call(account, "conversations.open", { users: user }, Opened), (opened) => opened.channel.id))
       const cache = cacheOf(accountId)
-      if (cache.conversations !== undefined && !cache.conversations.value.some((conversation) => conversation.id === id)) cache.conversations = undefined
+      const id = try accounts.withToken(accountId, (account) => Effect.map(call(account, "conversations.open", { users: user }, Opened), (opened) => opened.channel.id))
+      if (cache.conversationsInFlight !== undefined || (cache.conversations !== undefined && !cache.conversations.value.some((conversation) => conversation.id === id))) {
+        try invalidateInventory(cache)
+      }
       return id
     },
     send: (accountId, channel, text, threadTs, broadcast) => settle(
@@ -807,7 +919,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     ),
     uploadFile: (accountId, channelId, input) => uploadWorkspaceFile(web, accounts, accountId, channelId, input),
     findPosted: (accountId, channel, text, since, threadTs) => accounts.withToken(accountId, (account) => Effect.map(
-      call(account, threadTs === undefined ? "conversations.history" : "conversations.replies", { channel, ts: threadTs, oldest: slackTsOf(since), limit: pageSize }, MessagesPage),
+      readCall(account, threadTs === undefined ? "conversations.history" : "conversations.replies", { channel, ts: threadTs, oldest: slackTsOf(since), limit: pageSize }, MessagesPage),
       (page) => page.messages.find((message) => message.user === account.userId && slackTsMicros(message.ts) >= since && [text.trim(), slackPlain(text)].includes(slackPlain(message.text ?? "")))?.ts)),
     edit: (accountId, channel, ts, text) => Effect.asVoid(accounts.withToken(accountId, (account) => call(account, "chat.update", { channel, ts, text }, Done))),
     remove: (accountId, channel, ts) => Effect.asVoid(accounts.withToken(accountId, (account) => call(account, "chat.delete", { channel, ts }, Done))),
@@ -823,10 +935,31 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
         try accounts.get(accountId)
         return { matches: [], total: 0 }
       }
-      const found = try accounts.withToken(accountId, (account) => call(account, "search.messages", { query, count: 20, page: page ?? 1 }, Found), connection)
-      return formatSearchMatches(found, try safeOwner(accountId), try safeDirectory(accountId), try channelMap(accountId))
+      const cache = cacheOf(accountId)
+      const found = try accounts.withToken(accountId, (account) => readCall(account, "search.messages", { query, count: 20, page: page ?? 1 }, Found), connection)
+      if (caches.get(accountId) !== cache) throw new SlackLost({ stage: "interrupted" })
+      const result = formatSearchMatches(found, try safeOwner(accountId), try safeDirectory(accountId), try channelMap(accountId))
+      if (caches.get(accountId) !== cache) throw new SlackLost({ stage: "interrupted" })
+      return result
     },
     runCommand: (accountId, channel, command, text, threadTs) => runWorkspaceCommand(web, accounts, cacheOf, accountId, channel, command, text, threadTs),
-    forget: effect (accountId) => { caches.delete(accountId) },
+    forget: effect (accountId) => {
+      const cache = caches.get(accountId)
+      caches.delete(accountId)
+      if (cache !== undefined) {
+        const listFlight = cache.conversationsInFlight
+        const userFlight = cache.usersInFlight
+        cache.conversationsInFlight = undefined
+        cache.usersInFlight = undefined
+        if (listFlight !== undefined) {
+          try Deferred.fail(listFlight.result, new SlackLost({ stage: "interrupted" }))
+          fork.detached Fiber.interrupt(listFlight.fiber)
+        }
+        if (userFlight !== undefined) {
+          try Deferred.fail(userFlight.result, new SlackLost({ stage: "interrupted" }))
+          fork.detached Fiber.interrupt(userFlight.fiber)
+        }
+      }
+    },
   }
 }

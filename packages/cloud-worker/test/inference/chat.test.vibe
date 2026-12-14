@@ -1,5 +1,9 @@
 // spec/cloud/services/inference.md, "Story: Answer a chat completion once and charge it once"; spec/cloud/services/inference.md, "Story: Stream a reply in the shape clients read"
 import { assert, describe, it } from "@effect/vitest"
+import { s256, secretText } from "../../src/shared/credential-crypto.vibe"
+import { latestCode } from "../support/inbox.ts"
+import { initial as noSubscription } from "../../gen/cloud__billing__subscriptions.ts"
+import { googleMapsFake } from "../support/maps-fake.ts"
 import { utcDayStart, realtimeSpeechPerDay } from "../../gen/cloud__billing__plans.effect.vibe"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { openGrantMonths } from "../../src/billing/allowance.vibe"
@@ -25,12 +29,15 @@ import { testDatabaseIdentity, testProfile } from "../support/profile.ts"
 const prompt = "Please say hello to me now, thank you ok"
 const request = { model: "test-chat", messages: [{ role: "user", content: prompt }], max_tokens: 16 }
 
-effect function chatCloud(additionalOffers = false) {
+effect function chatCloud(additionalOffers = false, planIncludesUsage = false) {
   const secondUpstream = "@cf/qwen/qwen3.8-27b"
   const llm: LlmFake = try sync(() => llmFake([upstreamModel, secondUpstream]))
   const edit = (profile: ReturnType<typeof testProfile>) => {
-    if (!additionalOffers) return profile
     const staging = profile.environments.staging
+    if (planIncludesUsage) return { ...profile, environments: { ...profile.environments, staging: {
+      ...staging, billing: { ...staging.billing, planIncludesUsage, lifetimeProEmailDomain: "work.example" }
+    } } }
+    if (!additionalOffers) return profile
     const inference = {
       ...staging.inference,
       models: [...staging.inference.models,
@@ -105,6 +112,67 @@ effect function hangUpAfterFirstBytes(url: string, key: string) {
 }
 
 describe("WP5 Inference: chat completions", () => {
+  it.live('Cover chat, speech and Maps at zero balance for a current subscription and a verified lifetime Pro account (spec/cloud/billing/entitlements.md, "A deployment can include inference, speech and Maps throughout a paid plan")', () => scoped(effect {
+    const { cloud, chat } = try chatCloud(false, true)
+    const listed = try cloud.call("/api/v1/subscriptions/plans")
+    const offers = try Schema.decodeUnknownEffect(Schema.Struct({ plans: Schema.Array(Schema.Struct({ key: Schema.String, includedPlanUsage: Schema.Literal(true) })) }))(listed.body)
+    try check(() => assert.deepStrictEqual(offers.plans.map((plan) => plan.key), ["plus_monthly", "pro_monthly"]))
+    const served = try acquireRelease(promise(() => serveInferenceCache()), (fixture) => promise(() => fixture.close()))
+    const cache = inferenceCache({ INFERENCE_CACHE_URL: served.url, INFERENCE_CACHE_TOKEN: served.token }, "included-plan-test", "default")
+    if (cache === undefined) return try Effect.die("invalid test cache")
+    const speech = try sync(() => speechFake())
+    const maps = try sync(() => googleMapsFake())
+    try sync(() => { speech.install(cloud.fakes); cloud.fakes.mount("/maps/", maps.handler) })
+    const paid = try signedIn(cloud, "subscriber@example.test")
+    const email = "subscriber@work.example"
+    const verifier = secretText("", 32, "base64url")
+    try cloud.call("/api/v1/auth/email/code/send", { json: { email, clientId: "app.test", codeChallenge: s256(verifier), codeChallengeMethod: "S256" } })
+    const code = try latestCode(cloud, email)
+    const verified = try cloud.call("/api/v1/auth/email/code/verify", { json: { email, clientId: "app.test", codeVerifier: verifier, code } })
+    const staff = try Schema.decodeUnknownEffect(Schema.Struct({ accessToken: Schema.String, organizationId: Schema.String, user: Schema.Struct({ id: Schema.String }) }))(verified.body)
+    const now = try Clock.currentTimeMillis
+    for (const owner of [paid, staff]) {
+      const subscription = { ...noSubscription, status: "Active", subscriptionId: "sub_" + owner.organizationId,
+        customer: { tag: "PinnedCustomer", customerId: "cus_" + owner.organizationId }, planKey: "PlusMonthly",
+        periodStart: now - 60000, periodEnd: now + 3600000, revision: 1 }
+      try sql(cloud, "INSERT INTO subscriptions (key,state,revision,status,plan_key,period_end,updated_at) VALUES ($1,$2,1,'active','plus_monthly',$3,$4)", [owner.organizationId, JSON.stringify(subscription), subscription.periodEnd, now])
+      const headers = { authorization: "Bearer " + owner.accessToken }
+      const limits = try snapshotFromResponse((try cloud.call("/api/v1/billing/limits", { headers })).body)
+      const cached = try cloud.inside(loadInferenceGrant(headers.authorization, true))
+      const response = try chat(request, {}, owner.accessToken)
+      const audio = try cloud.call("/api/v1/voice/tts", { headers, json: { text: "Hello" } })
+      const geocode = try cloud.call("/api/v1/maps/geocode", { headers: { ...headers, "idempotency-key": "included-map" }, json: { query: "Brandenburger Tor" } })
+      try settledCount(cloud, owner.organizationId, 3)
+      const records = try sql(cloud, "SELECT service, charged, from_allowance, from_credits, sponsored_cost FROM usage_records WHERE organization_id=$1 ORDER BY service", [owner.organizationId])
+      const isStaff = owner.user.id === staff.user.id
+      try check(() => assert.deepStrictEqual([
+        limits.plan, limits.subscription?.planKey, limits.balance.usdMicros, limits.includedPlanUsage, limits.sponsoredInference, limits.sponsoredMaps, limits.complimentaryCompute,
+        accountUsable(limits), cached.kind === "allowed" && [cached.grant.inference, cached.grant.speech, cached.grant.maps],
+        response.status, audio.status, geocode.status, records.map((r) => [r.service, Number(r.charged), Number(r.from_allowance), Number(r.from_credits), Number(r.sponsored_cost) > 0])
+      ], [
+        { key: isStaff ? "pro_monthly" : "plus_monthly", source: isStaff ? "grant" : "subscription", effectiveUntil: isStaff ? null : subscription.periodEnd },
+        "plus_monthly", 0, true, true, true, undefined, true, ["SponsoredInference", "SponsoredSpeech", "SponsoredMaps"],
+        200, 200, 200, [["inference", 0, 0, 0, true], ["maps", 0, 0, 0, true], ["speech", 0, 0, 0, true]]
+      ]))
+      if (cached.kind !== "allowed") return try Effect.die("subscriber denied cache admission")
+      const checkedAt = try Clock.currentTimeMillis
+      const pending: Array<void!{ readonly _tag: string }!Store> = []
+      const access: CachedInference = { grant: { ...cached.grant, checkedAt }, cache, background: (work) => { pending.push(work) } }
+      const cachedKey: HoldKey = { service: "MeteredInference", requestId: "included-call", caller: owner.organizationId, part: { tag: "WholeRequest" } }
+      try cloud.inside(primeInferenceReplay(cache, owner.organizationId))
+      const admitted = try cachedDispatch(access, cachedKey, 1000, checkedAt)
+      try finishInference(access, admitted.key, { kind: "known", actual: 600 })
+      for (const work of pending) try cloud.inside(work)
+      try cloud.inside(flushInferenceUsage(cache))
+      const [receipt] = try sql(cloud, "SELECT charged,sponsored_cost FROM usage_records WHERE hold_key=$1", [admitted.key])
+      try check(() => assert.deepStrictEqual([Number(receipt?.charged), Number(receipt?.sponsored_cost)], [0, 600]))
+      try sql(cloud, "UPDATE subscriptions SET state=$2,period_end=$3 WHERE key=$1", [owner.organizationId, JSON.stringify({ ...subscription, periodEnd: now }), now])
+      const ended = try snapshotFromResponse((try cloud.call("/api/v1/billing/limits", { headers })).body)
+      const after = try chat(request, {}, owner.accessToken)
+      try check(() => assert.deepStrictEqual([ended.includedPlanUsage, after.status], [isStaff || undefined, isStaff ? 200 : 402]))
+    }
+  }), 120_000)
+
   it.live('Keep a personal grant through an upgrade without changing ordinary Pro or its allowance (spec/cloud/billing/entitlements.md, "A personal complimentary compute grant funds only its verified owner’s inference and speech")', () => scoped(effect {
     const cloud = try testCloud()
     const owner = try signedIn(cloud, "upgrade@example.test")

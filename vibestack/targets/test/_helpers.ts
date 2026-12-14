@@ -8,8 +8,6 @@ import * as quintReporting from "@informalsystems/quint/dist/src/cliReporting.js
 import type { Memory } from "../../cache.ts";
 import type { ResolvedOwnerConfig, TargetLang, TestsStageMode, TypesStageMode } from "../../config.ts";
 import { generate, type Model } from "../../gen.ts";
-import { emitPythonOwner } from "../../gen/python.ts";
-import { emitRustOwner } from "../../gen/rust.ts";
 import { parseIrJson } from "../../gen/types.ts";
 import { readSpecs, type Spec } from "../../parse.ts";
 
@@ -85,16 +83,15 @@ export async function typecheckSpecsWithQuint(
   let mainTyped: any;
   for (const s of specs) {
     const input = path.join(dir, `${s.name}.qnt`);
-    const out = path.join(dir, `${s.name}.ir.json`);
-    const loaded = await quintCli.load(options?.passMain ? { input, out, main: s.name } : { input, out });
+    const loaded = await quintCli.load({ input, verbosity: 0, main: options?.passMain ? s.name : undefined });
     const parsed = await loaded.asyncChain(quintCli.parse);
     const typed = await parsed.asyncChain(quintCli.typecheck);
-    quintReporting.writeOutputToJson(out, typed.isRight() ? typed.value : typed.value.stage);
+    const ir = quintReporting.outputJson(typed.isRight() ? typed.value : typed.value.stage);
     if (!typed.isRight()) {
-      throw new Error(`Quint typecheck failed for ${s.name}: ${fs.readFileSync(out, "utf8")}`);
+      throw new Error(`Quint typecheck failed for ${s.name}: ${ir}`);
     }
     if (options?.mainModule && s.name === options.mainModule) mainTyped = typed.value;
-    irs.set(s.name, parseIrJson(fs.readFileSync(out, "utf8")));
+    irs.set(s.name, parseIrJson(ir));
   }
   return { irs, mainTyped };
 }
@@ -175,58 +172,6 @@ export function runCargoTestWithFallback(
       throw new Error(`${errorLabel}:\n${output}`, { cause: err });
     }
   }
-}
-
-export function emitAndPrepareRustRoot(
-  root: string,
-  specs: Spec[],
-  models: Map<string, Model>,
-  needed: readonly string[],
-  namespace: string,
-): string {
-  const emitted = emitRustOwner({
-    root,
-    ownerDir: root,
-    namespace,
-    owner: makeTestOwnerConfig("rust", "cargo", "cargo"),
-    specs,
-    models,
-    needed,
-  });
-  const genDir = path.join(root, "gen");
-  writeEmittedFiles(genDir, emitted.files);
-  return genDir;
-}
-
-export function emitAndRunPythonScript(
-  root: string,
-  specs: Spec[],
-  models: Map<string, Model>,
-  needed: readonly string[],
-  namespace: string,
-  script: string,
-  extraArgs: string[],
-  errorLabel: string,
-): string {
-  const emitted = emitPythonOwner({
-    root,
-    ownerDir: root,
-    namespace,
-    owner: makeTestOwnerConfig("python", "pyright", "pytest"),
-    specs,
-    models,
-    needed,
-  });
-  writeEmittedFiles(path.join(root, "gen"), emitted.files);
-  const r = spawnSync("python3", ["-c", script, ...extraArgs], {
-    cwd: root,
-    encoding: "utf8",
-    env: { ...process.env, PYTHONPATH: root, PYTHONDONTWRITEBYTECODE: "1" },
-  });
-  if (r.status !== 0) {
-    throw new Error(`${errorLabel} (exit ${r.status}):\nSTDOUT:\n${r.stdout}\nSTDERR:\n${r.stderr}`);
-  }
-  return r.stdout;
 }
 
 export const HAS_FORGE = spawnSync("forge", ["--version"], { stdio: "ignore" }).status === 0;

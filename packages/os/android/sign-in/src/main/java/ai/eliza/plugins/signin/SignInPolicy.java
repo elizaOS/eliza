@@ -576,7 +576,7 @@ public final class SignInPolicy {
   public static long instant(Object reported) {
     if (reported instanceof Number number) return number.longValue();
     if (reported instanceof String text) {
-      try { return Instant.parse(text).toEpochMilli(); } catch (DateTimeParseException invalid) { return 0; }
+      try { return Instant.parse(text).toEpochMilli(); } catch (DateTimeParseException | ArithmeticException invalid) { return 0; }
     }
     return 0;
   }

@@ -45,6 +45,7 @@ export function numericBounds(kind: NumericKind): NumericBounds {
 
 /** Parse Quint IR JSON without losing precision on integer literals beyond 2^53 - 1. */
 export function parseIrJson(text: string): Json {
+  if (!/\d{16}/.test(text)) return JSON.parse(text);
   const reviver = (key: string, value: unknown, context?: { source?: string }): unknown => {
     if (key === "value" && typeof value === "number" && !Number.isSafeInteger(value)) {
       const src = context?.source;

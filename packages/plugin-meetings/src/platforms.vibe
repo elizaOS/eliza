@@ -895,13 +895,13 @@ export class GoogleSpeakerIdentity {
     for (const [id, entry] of next) {
       if (!this.roster.has(id) && !this.announced.has(id)) {
         this.announced.add(id)
-        this.sink.participantJoined({ id, displayName: entry.displayName, joinedAtMs: Math.max(0, this.now() - this.startedAt) })
+        this.sink.participantJoined({ id, displayName: entry.displayName, joinedAtMs: this.now() })
       }
     }
-    const elapsedMs = Math.max(0, this.now() - this.startedAt)
     for (const [id] of this.roster) {
       if (!next.has(id)) {
-        this.sink.participantLeft(id, elapsedMs)
+        this.announced.delete(id)
+        this.sink.participantLeft(id, this.now())
         for (const track of this.lastAudioMs.keys()) {
           if (this.table.getLocked(track) === id) this.table.invalidate(track)
         }

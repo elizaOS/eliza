@@ -124,18 +124,19 @@ pure def lawAKeyRouteWithoutAKeyIsNotSent(h: Holding, d: DeviceRoute): bool =
 
 ### A Mail route is sent only with the lease, never with the device key
 
-The agent holds the device key and reads untrusted mail, so the cloud
-refuses that key on its mail routes (`spec/cloud/identity/requestAuth.md`,
-`MailRoute`), and the device never sends it there. The mail routes are the
-device routes the cloud's client lists as `Mail` (`spec/cloud/client.md`):
-Google status, accounts, and browser connect initiation (`connect/initiate`),
-the Gmail reads (triage, search, read, history, thread, capabilities, drafts,
-draft and attachment), and the calendar list, feed and event read. These carry
-the lease's access token after one shared refresh when necessary
-(`./credential.md`). Native Google connect, disconnect, mail operations and
-calendar event writes are not mail routes: native connect and disconnecting
-take the device key, and mail operations and calendar event writes take the
-account session.
+The agent holds the device key and reads untrusted content, so the cloud
+[refuses that key](../../cloud/identity/requestAuth.md) on every route the
+[cloud client](../../cloud/client.md) marks `Mail`. These routes cover
+Google status, accounts and browser connect initiation (`connect/initiate`),
+Gmail reads (triage, search, read, history, thread, capabilities, drafts,
+draft and attachment), the calendar list, feed and event read, and Drive
+reads. Drive reads include exports, Docs, Sheets and Slides reads, and
+`POST /api/v1/eliza/google/drive/files/{fileId}/download`. The device
+sends the lease's access token after one shared refresh when necessary
+(`./credential.md`). Mail operations, calendar event writes and all Drive
+mutations require the account session. Drive reads remain outside
+`hostMailReads` and the agent's mail broker.
+
 A device with an active key and no lease gets `MailLeaseUpgradeRequired`.
 The native bridge returns `mail-lease-upgrade-required` before it sends the
 request. The host can offer the user a one-time sign-in to the same account.
@@ -158,8 +159,11 @@ The existing key stays available for its usual routes while the user decides
 or cancels. The page sends a new request after the sign-in. A device without
 a live key or lease gets `SignInRequired`. If a refresh ends the lease, the
 native shell uses the current key and lease state to choose the refusal.
-Native Google connect, disconnect and inbox arrival keep the device key. Only
-mail routes carry the lease.
+Only `Mail` routes carry the lease. Native Google connect, disconnect and
+inbox arrival keep the device key. On the [Grace Google mount](../../cloud/deployment.md),
+native connect and disconnect with a device key require the same live
+owner at the time of the write. Grace handles browser connect initiation
+through the browser session.
 
 ```quint
 pure def mailRoute(d: DeviceRoute): bool = d.auth == Mail
@@ -191,7 +195,7 @@ pure def lawAHostMailReadIsAMailRouteRead(readPath: List[str], readFields: List[
 ### A request is sent only to the deployment origin, admitted by the gate, with headers its route admits
 
 The page's headers pass unchanged when each is one its device route admits
-(the client's base headers, and `Idempotency-Key` or `If-Match` where the
+(the client's base headers, and `Idempotency-Key`, `If-Match` or `Range` where the
 route lists it), `Accept`, or `If-None-Match` on a read (the shell compares names without
 case); `Authorization`
 from the page, a cookie or any other header refuses the request, and
@@ -376,7 +380,7 @@ credential identity that the mail rule above describes, so it carries the
 lease and never the key, and it hands the agent only the reply. Sockets,
 HTTP and the bearer stay in the Java shell; the source is the old line's
 `managed-google-agent-broker.ts`, whose sends, mailbox changes and calendar
-reads this does not keep.
+writes this does not keep.
 
 ### The agent reaches the broker only by a bodiless GET on the loopback host, without an origin, with the current launch's bearer
 
@@ -427,32 +431,43 @@ pure def lawAForeignAskIsNeverTreatedAsTheAgent(ask: BrokerAsk): bool =
   (ask.origin or not(ask.loopbackHost)) implies brokerAskVerdict(ask) == NotPrivate
 ```
 
-### The broker forwards only the owner's Gmail account list and search, with the lease, while the launch's owner holds it
+### The broker forwards only the owner's Gmail and Calendar reads, with the lease, while the launch's owner holds it
 
 The broker forwards `GET /api/v1/eliza/google/accounts` with at most `side`,
-and `GET /api/v1/eliza/google/gmail/search` with at most `side`, `grantId`,
-`query`, `maxResults` and `pageToken`; any other path or query field reads
-nothing. A read is bound to the account the launch was started for: the
-owner holds it while the device's active key belongs to that account, and
-it is sent only while the device's mail authority, the lease of that key,
-belongs to it too, and its reply is dropped if that authority changes
-before the reply arrives. The broker plans each read with `brokerPlan`,
-from one reading of the device's credentials, before it takes the lease:
-the route's own call, so it carries the lease and never the device key or
-a session; a device signed in to that owner without a lease of its active
-key reads nothing, for want of the lease.
+`GET /api/v1/eliza/google/gmail/search` with at most `side`, `grantId`,
+`query`, `maxResults` and `pageToken`, `GET /api/v1/eliza/google/calendar/calendars`
+with at most `side`, `grantId` and `expectedAccountId`,
+`GET /api/v1/eliza/google/calendar/feed` with at most `side`, `grantId`,
+`calendarId`, `expectedAccountId`, `timeMin`, `timeMax` and `timeZone`, and
+`GET /api/v1/eliza/google/calendar/events/:eventId` (for an event id matching
+`[A-Za-z0-9_-]{1,1024}`) with at most `side`, `grantId`, `calendarId` and
+`expectedAccountId`; any other path or query field reads nothing. A read is
+bound to the account the launch was started for: the owner holds it while the
+device's active key belongs to that account, and it is sent only while the
+device's mail authority, the lease of that key, belongs to it too, and its
+reply is dropped if that authority changes before the reply arrives. The broker
+plans each read with `brokerPlan`, from one reading of the device's
+credentials, before it takes the lease: the route's own call, so it carries the
+lease and never the device key or a session; a device signed in to that owner
+without a lease of its active key reads nothing, for want of the lease.
 
 ```quint
-type BrokerRead = AccountList | MailSearch | NotBrokered
+type BrokerRead = AccountList | MailSearch | CalendarList | CalendarFeed | CalendarEventRead | NotBrokered
 type BrokerCall = { read: BrokerRead, fields: List[str], ownerHolds: bool }
 pure def brokerParts(read: BrokerRead): List[str] = match read {
   | AccountList => List("api", "v1", "eliza", "google", "accounts")
   | MailSearch => List("api", "v1", "eliza", "google", "gmail", "search")
+  | CalendarList => List("api", "v1", "eliza", "google", "calendar", "calendars")
+  | CalendarFeed => List("api", "v1", "eliza", "google", "calendar", "feed")
+  | CalendarEventRead => List("api", "v1", "eliza", "google", "calendar", "events", "eventId")
   | NotBrokered => List()
 }
 pure def brokerFields(read: BrokerRead): Set[str] = match read {
   | AccountList => Set("side")
   | MailSearch => Set("side", "grantId", "query", "maxResults", "pageToken")
+  | CalendarList => Set("side", "grantId", "expectedAccountId")
+  | CalendarFeed => Set("side", "grantId", "calendarId", "expectedAccountId", "timeMin", "timeMax", "timeZone")
+  | CalendarEventRead => Set("side", "grantId", "calendarId", "expectedAccountId")
   | NotBrokered => Set()
 }
 pure def brokered(call: BrokerCall): bool = call.read != NotBrokered and call.fields.every(f => brokerFields(call.read).contains(f))
@@ -469,6 +484,11 @@ pure val callValues: Set[BrokerCall] = Set({ read: AccountList, fields: List("si
   { read: MailSearch, fields: List("side", "grantId", "query", "maxResults"), ownerHolds: true },
   { read: MailSearch, fields: List("side", "grantId", "query", "maxResults"), ownerHolds: false },
   { read: MailSearch, fields: List("side", "messageId"), ownerHolds: true }, { read: AccountList, fields: List("grantId"), ownerHolds: true },
+  { read: CalendarList, fields: List("grantId", "expectedAccountId"), ownerHolds: true },
+  { read: CalendarFeed, fields: List("grantId", "calendarId", "expectedAccountId", "timeMin", "timeMax", "timeZone"), ownerHolds: true },
+  { read: CalendarFeed, fields: List("grantId", "query"), ownerHolds: true },
+  { read: CalendarEventRead, fields: List("grantId", "calendarId", "expectedAccountId"), ownerHolds: true },
+  { read: CalendarEventRead, fields: List("grantId", "timeMin"), ownerHolds: true },
   { read: NotBrokered, fields: List(), ownerHolds: true })
 pure def lawABrokerReadCarriesOnlyTheLease(h: Holding, call: BrokerCall): bool = sendsLeaseOnly(brokerPlan(h, call))
 pure def lawABrokerReadIsSentOnlyForTheLaunchOwnerAndAListedRead(h: Holding, call: BrokerCall): bool =

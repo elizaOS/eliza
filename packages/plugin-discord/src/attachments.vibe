@@ -1,8 +1,9 @@
-// spec/discord/index.md, "Outbound payload limits enforce message length and attachment bounds"
+// spec/discord/index.md, "Outbound payload limits enforce message length and attachment bounds"; spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
 import {
   assertPublicHttpsEndpoint,
   ElizaError,
   ModelType,
+  truncateWellFormed,
   type IAgentRuntime,
   type Media,
 } from "@elizaos/core"
@@ -235,7 +236,7 @@ export class AttachmentManager {
   private async processPlaintextAttachment(attachment: Attachment, mime: string): Promise<Media> {
     try {
       const fetched = await fetchRemoteMedia({ url: attachment.url, maxBytes: 256 * 1024 })
-      const preview = new TextDecoder("utf-8", { fatal: false }).decode(fetched.buffer).slice(0, 4000)
+      const preview = truncateWellFormed(new TextDecoder("utf-8", { fatal: false }).decode(fetched.buffer), 4000)
       return {
         id: attachment.id,
         url: attachment.url,

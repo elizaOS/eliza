@@ -1,8 +1,9 @@
-// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"; spec/discord/coordination.md, "Disconnecting an account disables only the fingerprinted token"
+// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"; spec/discord/coordination.md, "Disconnecting an account disables only the fingerprinted token"; spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
 import {
   createUniqueUuid,
   SENSITIVE_REQUEST_DISPATCH_REGISTRY_SERVICE,
   Service,
+  truncateWellFormed,
   type ConnectorAccount,
   type ConnectorAccountProvider,
   type ConnectorOAuthCallbackResult,
@@ -90,9 +91,10 @@ export function createDiscordConnectorAccountProvider(
       }
     },
     async startOAuth(): Promise<ConnectorOAuthStartResult> {
-      const appId = String(runtime.getSetting("DISCORD_APPLICATION_ID") ?? "")
+      const appId = String(runtime.getSetting("DISCORD_APPLICATION_ID") ?? "").trim()
+      if (!appId) throw new Error("DISCORD_APPLICATION_ID is not set.")
       return {
-        authUrl: generateInviteUrl(appId || "0", PERMISSIONS_BASIC),
+        authUrl: generateInviteUrl(appId, PERMISSIONS_BASIC),
         metadata: {
           note: "Install the Discord bot to your server, then run /eliza-pair in Discord to link ownership.",
         },
@@ -165,7 +167,7 @@ export function mapDiscordMemoryToRef(memory: Memory): DiscordTriageRef {
     source: "discord",
     channelId,
     senderName,
-    preview: text.slice(0, 240),
+    preview: truncateWellFormed(text, 240),
     timestamp: memory.createdAt ?? Date.now(),
   }
 }

@@ -24,10 +24,12 @@ it.effect('Read the listener and stop it only on a confirmed reply (spec/os/voic
       parseListenerStatus(absent),
       parseListenerStatus({ available: true, state: "DREAMING" }),
       parseListenerStatus({ available: true, state: "PAUSED_SHADE", label: "Paused", consented: true, listening: true, microphoneOpen: false }),
+      parseListenerStatus({ available: true, state: "OFF", label: "Listening is off because its settings could not be saved. Restart the phone, then turn listening on again.", consented: false, listening: false, microphoneOpen: false }),
     ], [
       { available: false, reason: "not-installed" },
       { available: false },
       { available: true, state: "PAUSED_SHADE", label: "Paused", consented: true, listening: false, microphoneOpen: false },
+      { available: true, state: "OFF", label: "Listening is off because its settings could not be saved. Restart the phone, then turn listening on again.", consented: false, listening: false, microphoneOpen: false },
     ])
     assert.deepStrictEqual([
       parseListenerStopReceipt(stopped("PAUSED_USER"), "pause").available,

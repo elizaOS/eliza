@@ -46,10 +46,10 @@ module node {
         current.selectors.push(certificate(value("signature")))
       } else if (current && name === "package" && parent === "signer") {
         scope = value("name")
-        if (!/^[.\w]+$/.test(scope) || current.assignments.some((grant) => grant.scope === scope || !grant.scope)) invalid()
+        if (!/^[.\w]+$/.test(scope) || current.assignments.some((grant) => grant.scope === scope)) invalid()
       } else if (current && name === "seinfo" && (parent === "package" || parent === "signer")) {
         const seinfo = value("value")
-        if (!/^[.\w]+$/.test(seinfo) || current.assignments.some((grant) => grant.scope === scope || !scope || !grant.scope)) invalid()
+        if (!/^[.\w]+$/.test(seinfo) || current.assignments.some((grant) => grant.scope === scope)) invalid()
         current.assignments.push({ scope, seinfo })
       } else invalid()
       path.push(name)

@@ -1,0 +1,5 @@
+// spec/signal/chats.md, "Chat list mutations run one at a time, and deleting a request or blocking a sender requires the Owner"; spec/signal/conversation.md, "Safety number changes block sends until the Owner's verification is confirmed; replies, sends (including captionless attachments), reactions, bounded edits, timers, deletes and Group V2 mutations run one attempt at a time and commit state changes only on confirmed answers"
+import { type Sender, authenticated } from "../gen/_machine.ts"
+
+export const owner: Sender<"Owner"> = authenticated("Owner")
+export const service: Sender<"Service"> = authenticated("Service")

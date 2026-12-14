@@ -118,6 +118,10 @@ it.effect('Domain matching enforces exact vs subdomain scope and explicit allow 
   const exactSame = matchesDomain("Example.COM.", "example.com", "ExactDomain")
   const includeSub = matchesDomain("m.example.com", "example.com", "IncludeSubdomains")
   const unrelated = matchesDomain("notexample.com", "example.com", "IncludeSubdomains")
+  const unicodeDotSame = matchesDomain("example\u3002com", "example.com", "ExactDomain")
+  const idnSame = matchesDomain("m\u00fcnchen.de", "xn--mnchen-3ya.de", "ExactDomain")
+  const leadingDotSame = matchesDomain(".example.com", "example.com", "ExactDomain")
+  const emptyLabel = matchesDomain("example..com", "example..com", "ExactDomain")
 
   const rootBlocked = try blockWebsite("example.com", port)
   const subBlocked = try blockWebsite("news.example.com", port)
@@ -129,6 +133,10 @@ it.effect('Domain matching enforces exact vs subdomain scope and explicit allow 
     exactSame,
     includeSub,
     unrelated,
+    unicodeDotSame,
+    idnSame,
+    leadingDotSame,
+    emptyLabel,
     rootBlocked,
     subBlocked,
     allowedNotBlocked,
@@ -138,6 +146,10 @@ it.effect('Domain matching enforces exact vs subdomain scope and explicit allow 
     exactSame: true,
     includeSub: true,
     unrelated: false,
+    unicodeDotSame: true,
+    idnSame: true,
+    leadingDotSame: true,
+    emptyLabel: false,
     rootBlocked: true,
     subBlocked: true,
     allowedNotBlocked: false,
@@ -163,6 +175,9 @@ it.effect('Policy installation, expiry reflection, and stopBlock enforce grants,
   const locked = createFakeWebsiteBlocker(makeStatus({ status: "active", active: true, canUnblockEarly: false }))
   const lockedStopRefused = stopBlock(locked.port) catch (error) => error instanceof WebsiteBlockSelectionRefused ? "refused" : "unexpected"
 
+  const idnStarted = try applyWebsiteBlock({ domains: ["m\u00fcnchen.de", "example\u3002com"] }, port)
+  const emptyLabelRefused = applyWebsiteBlock({ domains: ["example..com"] }, port) catch (error) => error instanceof WebsiteBlockSelectionRefused ? "refused" : "unexpected"
+
   try equal({
     startedSuccess: started.success,
     blockedNow,
@@ -173,6 +188,9 @@ it.effect('Policy installation, expiry reflection, and stopBlock enforce grants,
     stoppedSuccess: stopped.success,
     deniedRefused,
     lockedStopRefused,
+    idnStartedSuccess: idnStarted.success,
+    idnStartedNormalized: calls.includes("startBlock:xn--mnchen-3ya.de,example.com:indefinite"),
+    emptyLabelRefused,
     startedNormalized: calls.includes("startBlock:social.example:10"),
   }, {
     startedSuccess: true,
@@ -184,6 +202,9 @@ it.effect('Policy installation, expiry reflection, and stopBlock enforce grants,
     stoppedSuccess: true,
     deniedRefused: "refused",
     lockedStopRefused: "refused",
+    idnStartedSuccess: true,
+    idnStartedNormalized: true,
+    emptyLabelRefused: "refused",
     startedNormalized: true,
   })
 })

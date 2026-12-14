@@ -46,7 +46,7 @@ for (const task of process.argv.slice(2)) {
   const variant = found[1].slice(0, 1).toLowerCase() + found[1].slice(1)
   const release = found[2] === "Release"
   if (release && mode === "missing" && variant === "sideload") continue
-  const source = !release ? variant + "-debug" : mode.startsWith("unsigned") ? variant + "-unsigned" : mode === "mixed" && variant === "sideload" ? "sideload-other" : mode === "model" && variant === "launcher" ? "launcher-model" : variant + "-release"
+  const source = !release ? variant + "-debug" : mode.startsWith("unsigned") ? variant + "-unsigned" : mode === "mixed" && variant === "sideload" ? "sideload-other" : mode === "model" && variant === "launcher" ? "launcher-model" : mode === "modeldir" && variant === "launcher" ? "launcher-modeldir" : variant + "-release"
   const directory = path.join("app/build/outputs/apk", variant, release ? "release" : "debug")
   mkdirSync(directory, { recursive: true })
   copyFileSync(path.join(env.FIXTURE_PREBUILT, source + ".apk"), path.join(directory, "app-" + variant + (release ? "-release" : "-debug") + (release && mode.startsWith("unsigned") ? "-unsigned" : "") + ".apk"))
@@ -162,6 +162,7 @@ effect function consumer(apks: "standard" | "with-rejections") {
     const other = try Effect.try(() => testSigner(tools, work, "other"))
     try apk("sideload-other", other, { "variant.txt": "sideload release" })
     try apk("launcher-model", signer, { "variant.txt": "launcher release", "models/tiny.gguf": "GGUF" })
+    try apk("launcher-modeldir", signer, { "variant.txt": "launcher release", "Models/config.json": "{}" })
   }
   try writeTree(work, { "gradle.mjs": GRADLE, "verify.mjs": VERIFY })
   const repo = try scratchRepo("android-build-consumer", {
@@ -255,6 +256,7 @@ it.effect.skipIf(skipped !== null)(`Refuse bad requests before Gradle and replac
       ["signed", "none", "ReleaseUnsigned"],
       ["mixed", "all", "VerificationFailed"],
       ["model", "all", "VerificationFailed"],
+      ["modeldir", "all", "VerificationFailed"],
       ["stale", "all", "VerificationFailed"],
       ["crossed", "all", "VerificationFailed"],
       ["malformed-manifest", "all", "VerificationFailed"],

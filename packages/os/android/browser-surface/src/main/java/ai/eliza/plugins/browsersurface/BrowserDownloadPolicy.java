@@ -96,6 +96,21 @@ public final class BrowserDownloadPolicy {
     return raw != null && raw.regionMatches(true, 0, "data:", 0, 5);
   }
 
+  static boolean dataWithinCapture(String raw) {
+    if (!isData(raw))
+      return false;
+    int fragment = raw.indexOf('#');
+    int end = fragment < 0 ? raw.length() : fragment;
+    if (end > MAX_CAPTURE * 4 / 3 + 1024)
+      return false;
+    for (int i = 0; i < raw.length(); i++) {
+      char c = raw.charAt(i);
+      if (c < 0x20 || c == 0x7f)
+        return false;
+    }
+    return true;
+  }
+
   /** The declared media type of a {@code data:} URL, lower case, or null. */
   public static String dataMime(String raw) {
     if (!isData(raw))

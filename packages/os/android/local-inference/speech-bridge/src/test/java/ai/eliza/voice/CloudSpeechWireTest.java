@@ -51,6 +51,14 @@ public final class CloudSpeechWireTest {
     require(refused(() -> CloudSpeechWire.phrases(" ")), "blank text");
     require(refused(() -> CloudSpeechWire.phrases("a".repeat(4097))), "text limit");
     require(refused(() -> CloudSpeechWire.phrases("a".repeat(2000))), "a word longer than a phrase");
+    // Newlines and tabs are word boundaries too: a reply formatted with them
+    // must split, not be refused as one overlong word.
+    for (String separator : new String[] {"\n", "\t", "\r\n"}) {
+      String lined = ("word" + separator).repeat(300);
+      List<String> split = CloudSpeechWire.phrases(lined);
+      require(String.join("", split).equals(lined), "whole lined text kept");
+      for (String part : split) require(part.length() <= CloudSpeechWire.MAX_PHRASE && !part.trim().isEmpty(), "bounded, not blank");
+    }
   }
 
   @Test public void paceIsAPercentFromFiftyToTwoHundred() {

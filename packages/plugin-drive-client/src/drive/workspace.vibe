@@ -1,0 +1,427 @@
+// spec/cloud/services/google/drive.md, "Docs v1 and Slides v1 edits require native Workspace files and an exact requiredRevisionId"; spec/cloud/services/google/drive.md, "Sheets v4 reads bound explicit A1 windows, and Slides v1 thumbnails expire after thirty minutes"
+import type { DriveDocDocument, DriveSheetValueRange, DriveSlidePresentation } from "./types.vibe"
+
+export type DocBatchRequest = Readonly<Record<string, unknown>>
+export type SheetBatchRequest = Readonly<Record<string, unknown>>
+export type SlideBatchRequest = Readonly<Record<string, unknown>>
+
+export interface RgbColor {
+  readonly red: number
+  readonly green: number
+  readonly blue: number
+}
+
+export function buildDocInsertText(index: number, text: string, tabId?: string): DocBatchRequest {
+  return {
+    insertText: {
+      location: { index, ...(tabId === undefined ? {} : { tabId }) },
+      text,
+    },
+  }
+}
+
+export function buildDocDeleteRange(startIndex: number, endIndex: number, tabId?: string): DocBatchRequest {
+  return {
+    deleteContentRange: {
+      range: { startIndex, endIndex, ...(tabId === undefined ? {} : { tabId }) },
+    },
+  }
+}
+
+export function buildDocUpdateTextStyle(
+  startIndex: number,
+  endIndex: number,
+  style: {
+    readonly bold?: boolean
+    readonly italic?: boolean
+    readonly underline?: boolean
+    readonly strikethrough?: boolean
+    readonly fontSizePt?: number
+    readonly fontFamily?: string
+    readonly foregroundColor?: RgbColor
+    readonly backgroundColor?: RgbColor
+    readonly linkUrl?: string
+  },
+  tabId?: string,
+): DocBatchRequest {
+  const fields: string[] = []
+  const textStyle: Record<string, unknown> = {}
+  if (style.bold !== undefined) { textStyle.bold = style.bold; fields.push("bold") }
+  if (style.italic !== undefined) { textStyle.italic = style.italic; fields.push("italic") }
+  if (style.underline !== undefined) { textStyle.underline = style.underline; fields.push("underline") }
+  if (style.strikethrough !== undefined) { textStyle.strikethrough = style.strikethrough; fields.push("strikethrough") }
+  if (style.fontSizePt !== undefined) { textStyle.fontSize = { magnitude: style.fontSizePt, unit: "PT" }; fields.push("fontSize") }
+  if (style.fontFamily !== undefined) { textStyle.weightedFontFamily = { fontFamily: style.fontFamily }; fields.push("weightedFontFamily") }
+  if (style.foregroundColor !== undefined) { textStyle.foregroundColor = { color: { rgbColor: style.foregroundColor } }; fields.push("foregroundColor") }
+  if (style.backgroundColor !== undefined) { textStyle.backgroundColor = { color: { rgbColor: style.backgroundColor } }; fields.push("backgroundColor") }
+  if (style.linkUrl !== undefined) { textStyle.link = { url: style.linkUrl }; fields.push("link") }
+  return {
+    updateTextStyle: {
+      range: { startIndex, endIndex, ...(tabId === undefined ? {} : { tabId }) },
+      textStyle,
+      fields: fields.join(","),
+    },
+  }
+}
+
+export function buildDocUpdateParagraphStyle(
+  startIndex: number,
+  endIndex: number,
+  style: {
+    readonly namedStyleType?: string
+    readonly alignment?: "START" | "CENTER" | "END" | "JUSTIFIED"
+    readonly lineSpacing?: number
+    readonly indentStartPt?: number
+  },
+  tabId?: string,
+): DocBatchRequest {
+  const fields: string[] = []
+  const paragraphStyle: Record<string, unknown> = {}
+  if (style.namedStyleType !== undefined) { paragraphStyle.namedStyleType = style.namedStyleType; fields.push("namedStyleType") }
+  if (style.alignment !== undefined) { paragraphStyle.alignment = style.alignment; fields.push("alignment") }
+  if (style.lineSpacing !== undefined) { paragraphStyle.lineSpacing = style.lineSpacing; fields.push("lineSpacing") }
+  if (style.indentStartPt !== undefined) { paragraphStyle.indentStart = { magnitude: style.indentStartPt, unit: "PT" }; fields.push("indentStart") }
+  return {
+    updateParagraphStyle: {
+      range: { startIndex, endIndex, ...(tabId === undefined ? {} : { tabId }) },
+      paragraphStyle,
+      fields: fields.join(","),
+    },
+  }
+}
+
+export function buildDocCreateBullets(startIndex: number, endIndex: number, bulletPreset = "BULLET_DISC_CIRCLE_SQUARE", tabId?: string): DocBatchRequest {
+  return {
+    createParagraphBullets: {
+      range: { startIndex, endIndex, ...(tabId === undefined ? {} : { tabId }) },
+      bulletPreset,
+    },
+  }
+}
+
+export function buildDocDeleteBullets(startIndex: number, endIndex: number, tabId?: string): DocBatchRequest {
+  return {
+    deleteParagraphBullets: {
+      range: { startIndex, endIndex, ...(tabId === undefined ? {} : { tabId }) },
+    },
+  }
+}
+
+export function buildDocInsertTable(index: number, rows: number, columns: number, tabId?: string): DocBatchRequest {
+  return {
+    insertTable: {
+      rows,
+      columns,
+      location: { index, ...(tabId === undefined ? {} : { tabId }) },
+    },
+  }
+}
+
+export function buildDocInsertPageBreak(index: number, tabId?: string): DocBatchRequest {
+  return {
+    insertPageBreak: {
+      location: { index, ...(tabId === undefined ? {} : { tabId }) },
+    },
+  }
+}
+
+export function buildDocReplaceAllText(findText: string, replaceText: string, matchCase = false): DocBatchRequest {
+  return {
+    replaceAllText: {
+      containsText: { text: findText, matchCase },
+      replaceText,
+    },
+  }
+}
+
+export function buildDocInsertInlineImage(index: number, uri: string, widthPt?: number, heightPt?: number, tabId?: string): DocBatchRequest {
+  const objectSize = widthPt !== undefined && heightPt !== undefined
+    ? { width: { magnitude: widthPt, unit: "PT" }, height: { magnitude: heightPt, unit: "PT" } }
+    : undefined
+  return {
+    insertInlineImage: {
+      uri,
+      location: { index, ...(tabId === undefined ? {} : { tabId }) },
+      ...(objectSize === undefined ? {} : { objectSize }),
+    },
+  }
+}
+
+export function buildSheetAddTab(title: string): SheetBatchRequest {
+  return { addSheet: { properties: { title } } }
+}
+
+export function buildSheetDuplicateTab(sourceSheetId: number, newSheetName: string, insertSheetIndex?: number): SheetBatchRequest {
+  return {
+    duplicateSheet: {
+      sourceSheetId,
+      newSheetName,
+      ...(insertSheetIndex === undefined ? {} : { insertSheetIndex }),
+    },
+  }
+}
+
+export function buildSheetDeleteTab(sheetId: number): SheetBatchRequest {
+  return { deleteSheet: { sheetId } }
+}
+
+export function buildSheetRenameTab(sheetId: number, title: string): SheetBatchRequest {
+  return {
+    updateSheetProperties: {
+      properties: { sheetId, title },
+      fields: "title",
+    },
+  }
+}
+
+export function buildSheetFreezeRows(sheetId: number, frozenRowCount: number): SheetBatchRequest {
+  return {
+    updateSheetProperties: {
+      properties: { sheetId, gridProperties: { frozenRowCount } },
+      fields: "gridProperties.frozenRowCount",
+    },
+  }
+}
+
+export function buildSheetInsertDimension(sheetId: number, dimension: "ROWS" | "COLUMNS", startIndex: number, endIndex: number): SheetBatchRequest {
+  return {
+    insertDimension: {
+      range: { sheetId, dimension, startIndex, endIndex },
+      inheritFromBefore: startIndex > 0,
+    },
+  }
+}
+
+export function buildSheetDeleteDimension(sheetId: number, dimension: "ROWS" | "COLUMNS", startIndex: number, endIndex: number): SheetBatchRequest {
+  return {
+    deleteDimension: {
+      range: { sheetId, dimension, startIndex, endIndex },
+    },
+  }
+}
+
+export function buildSheetMergeCells(
+  sheetId: number,
+  startRowIndex: number,
+  endRowIndex: number,
+  startColumnIndex: number,
+  endColumnIndex: number,
+  mergeType: "MERGE_ALL" | "MERGE_COLUMNS" | "MERGE_ROWS" = "MERGE_ALL",
+): SheetBatchRequest {
+  return {
+    mergeCells: {
+      range: { sheetId, startRowIndex, endRowIndex, startColumnIndex, endColumnIndex },
+      mergeType,
+    },
+  }
+}
+
+export function buildSheetSortRange(
+  sheetId: number,
+  startRowIndex: number,
+  endRowIndex: number,
+  startColumnIndex: number,
+  endColumnIndex: number,
+  dimensionIndex: number,
+  sortOrder: "ASCENDING" | "DESCENDING" = "ASCENDING",
+): SheetBatchRequest {
+  return {
+    sortRange: {
+      range: { sheetId, startRowIndex, endRowIndex, startColumnIndex, endColumnIndex },
+      sortSpecs: [{ dimensionIndex, sortOrder }],
+    },
+  }
+}
+
+export function buildSheetAutoResize(sheetId: number, dimension: "ROWS" | "COLUMNS", startIndex: number, endIndex: number): SheetBatchRequest {
+  return {
+    autoResizeDimensions: {
+      dimensions: { sheetId, dimension, startIndex, endIndex },
+    },
+  }
+}
+
+export function buildSlideCreate(insertionIndex?: number, layoutId?: string, objectId?: string): SlideBatchRequest {
+  return {
+    createSlide: {
+      ...(objectId === undefined ? {} : { objectId }),
+      ...(insertionIndex === undefined ? {} : { insertionIndex }),
+      ...(layoutId === undefined ? {} : { slideLayoutReference: { layoutId } }),
+    },
+  }
+}
+
+export function buildSlideDuplicate(objectId: string): SlideBatchRequest {
+  return { duplicateObject: { objectId } }
+}
+
+export function buildSlideDelete(objectId: string): SlideBatchRequest {
+  return { deleteObject: { objectId } }
+}
+
+export function buildSlideReorder(slideObjectIds: readonly string[], insertionIndex: number): SlideBatchRequest {
+  return {
+    updateSlidesPosition: {
+      slideObjectIds: [...slideObjectIds],
+      insertionIndex,
+    },
+  }
+}
+
+export function buildSlideInsertText(objectId: string, text: string, insertionIndex = 0): SlideBatchRequest {
+  return { insertText: { objectId, insertionIndex, text } }
+}
+
+export function buildSlideDeleteText(objectId: string, startIndex?: number, endIndex?: number): SlideBatchRequest {
+  const textRange = startIndex === undefined
+    ? { type: "ALL" }
+    : { type: "FIXED_RANGE", startIndex, ...(endIndex === undefined ? {} : { endIndex }) }
+  return { deleteText: { objectId, textRange } }
+}
+
+export function buildSlideSetBackground(pageObjectId: string, color: RgbColor): SlideBatchRequest {
+  return {
+    updatePageProperties: {
+      objectId: pageObjectId,
+      pageProperties: {
+        pageBackgroundFill: {
+          solidFill: { color: { rgbColor: color } },
+        },
+      },
+      fields: "pageBackgroundFill.solidFill.color",
+    },
+  }
+}
+
+export function buildSlideCreateImage(pageObjectId: string, url: string): SlideBatchRequest {
+  return {
+    createImage: {
+      url,
+      elementProperties: { pageObjectId },
+    },
+  }
+}
+
+export function buildSlideReplaceAllText(findText: string, replaceText: string, matchCase = false): SlideBatchRequest {
+  return {
+    replaceAllText: {
+      containsText: { text: findText, matchCase },
+      replaceText,
+    },
+  }
+}
+
+function asRecord(value: unknown): Readonly<Record<string, unknown>> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Readonly<Record<string, unknown>>) : null
+}
+
+function extractDocBodyElements(elements: unknown, chunks: string[]): void {
+  if (!Array.isArray(elements)) return
+  for (const raw of elements) {
+    const item = asRecord(raw)
+    if (item === null) continue
+    const paragraph = asRecord(item.paragraph)
+    if (paragraph !== null && Array.isArray(paragraph.elements)) {
+      for (const part of paragraph.elements) {
+        const run = asRecord(asRecord(part)?.textRun)
+        if (run !== null && typeof run.content === "string") chunks.push(run.content)
+      }
+    }
+    const table = asRecord(item.table)
+    if (table !== null && Array.isArray(table.tableRows)) {
+      for (const rawRow of table.tableRows) {
+        const row = asRecord(rawRow)
+        if (row === null || !Array.isArray(row.tableCells)) continue
+        const rowChunks: string[] = []
+        for (const rawCell of row.tableCells) {
+          const cell = asRecord(rawCell)
+          if (cell === null) continue
+          const cellChunks: string[] = []
+          extractDocBodyElements(cell.content, cellChunks)
+          rowChunks.push(cellChunks.join("").trim())
+        }
+        chunks.push(`${rowChunks.join("\t")}\n`)
+      }
+    }
+  }
+}
+
+export function extractDocPlainText(doc: DriveDocDocument): string {
+  const chunks: string[] = []
+  if (doc.tabs.length > 0) {
+    for (const tab of doc.tabs) {
+      const props = asRecord(tab.tabProperties)
+      const title = typeof props?.title === "string" ? props.title : ""
+      const docTab = asRecord(tab.documentTab)
+      const body = asRecord(docTab?.body)
+      if (title !== "" && doc.tabs.length > 1) chunks.push(`# ${title}\n`)
+      extractDocBodyElements(body?.content, chunks)
+    }
+  } else {
+    extractDocBodyElements(doc.body?.content, chunks)
+  }
+  return chunks.join("").trim()
+}
+
+export function formatSheetValuesAsText(valueRange: DriveSheetValueRange): string {
+  const lines: string[] = [`Range: ${valueRange.range}`]
+  for (const row of valueRange.values) {
+    lines.push(row.map((cell) => (cell === null ? "" : String(cell))).join("\t"))
+  }
+  return lines.join("\n")
+}
+
+function extractTextFromElements(elements: unknown): string {
+  if (!Array.isArray(elements)) return ""
+  const parts: string[] = []
+  for (const raw of elements) {
+    const element = asRecord(raw)
+    if (element === null) continue
+    const shape = asRecord(element.shape)
+    const text = asRecord(shape?.text)
+    if (text !== null && Array.isArray(text.textElements)) {
+      for (const rawTe of text.textElements) {
+        const run = asRecord(asRecord(rawTe)?.textRun)
+        if (run !== null && typeof run.content === "string") parts.push(run.content)
+      }
+    }
+    const table = asRecord(element.table)
+    if (table !== null && Array.isArray(table.tableRows)) {
+      for (const rawRow of table.tableRows) {
+        const row = asRecord(rawRow)
+        if (row === null || !Array.isArray(row.tableCells)) continue
+        const rowParts: string[] = []
+        for (const rawCell of row.tableCells) {
+          const cell = asRecord(rawCell)
+          const cellText = asRecord(cell?.text)
+          const cellChunks: string[] = []
+          if (cellText !== null && Array.isArray(cellText.textElements)) {
+            for (const rawTe of cellText.textElements) {
+              const run = asRecord(asRecord(rawTe)?.textRun)
+              if (run !== null && typeof run.content === "string") cellChunks.push(run.content)
+            }
+          }
+          rowParts.push(cellChunks.join("").trim())
+        }
+        parts.push(`${rowParts.join("\t")}\n`)
+      }
+    }
+  }
+  return parts.join("").trim()
+}
+
+export function extractSlideTextAndNotes(presentation: DriveSlidePresentation): string {
+  const sections: string[] = []
+  presentation.slides.forEach((slide, index) => {
+    const bodyText = extractTextFromElements(slide.raw.pageElements)
+    const slideProps = asRecord(slide.raw.slideProperties)
+    const notesPage = asRecord(slideProps?.notesPage)
+    const notesText = extractTextFromElements(notesPage?.pageElements)
+    const header = `Slide ${index + 1} (${slide.objectId})${slide.isSkipped ? " [skipped]" : ""}`
+    const lines = [header]
+    if (bodyText !== "") lines.push(bodyText)
+    if (notesText !== "") lines.push(`Speaker notes: ${notesText}`)
+    sections.push(lines.join("\n"))
+  })
+  return sections.join("\n\n")
+}

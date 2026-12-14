@@ -1,0 +1,43 @@
+// spec/core/packageExports.md, "Story: Speak only the prose of a reply"; spec/core/packageExports.md, "Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions"
+import { assert, it } from "@effect/vitest"
+import { sanitizeSpeechText } from "../src/spoken-text.vibe"
+
+it.effect("sanitizeSpeechText drops markdown image markup without speaking a leading exclamation while preserving alt and link text (spec/core/packageExports.md, \"Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions\")", effect () => {
+  assert.deepStrictEqual({
+    altWord: sanitizeSpeechText("See ![diagram](https://x.io/a.png) below."),
+    altPhrase: sanitizeSpeechText(
+      "Here is the chart ![sales chart](https://x.io/c.png) you asked for.",
+    ),
+    altWithTitle: sanitizeSpeechText(
+      "See ![diagram](https://x.io/a.png \"Diagram\") below.",
+    ),
+    parenthesizedUrl: sanitizeSpeechText(
+      "See ![diagram](https://x.io/a_(1).png) below.",
+    ),
+    parenthesizedUrlWithTitle: sanitizeSpeechText(
+      "See ![diagram](https://x.io/a_(1).png \"Diagram\") below.",
+    ),
+    adjacentAlt: sanitizeSpeechText("Wow![x](https://x.io/a.png) ok."),
+    emptyAlt: sanitizeSpeechText("See ![](https://x.io/a.png) below."),
+    adjacentEmptyAlt: sanitizeSpeechText("Hello![](https://x.io/a.png)world."),
+    linkedBadge: sanitizeSpeechText(
+      "Status: [![CI passing](https://x.io/b.svg)](https://x.io/ci) today.",
+    ),
+    link: sanitizeSpeechText("Read [the guide](https://x.io/g) now."),
+    exclamationBeforeLink: sanitizeSpeechText(
+      "Wow! [the guide](https://x.io/g) is out.",
+    ),
+  }, {
+    altWord: "See diagram below.",
+    altPhrase: "Here is the chart sales chart you asked for.",
+    altWithTitle: "See diagram below.",
+    parenthesizedUrl: "See diagram below.",
+    parenthesizedUrlWithTitle: "See diagram below.",
+    adjacentAlt: "Wow x ok.",
+    emptyAlt: "See below.",
+    adjacentEmptyAlt: "Hello world.",
+    linkedBadge: "Status: CI passing today.",
+    link: "Read the guide now.",
+    exclamationBeforeLink: "Wow! the guide is out.",
+  })
+})

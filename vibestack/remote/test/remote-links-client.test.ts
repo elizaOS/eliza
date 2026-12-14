@@ -9,7 +9,7 @@ import { boxFor, finish, git, jobKey, laptopFor, read, registerCleanup, sleep, s
 registerCleanup();
 
 describe("run links: client and transport", () => {
-  it("stops a check that has written nothing for its stallMinutes though the runner wrote about it meanwhile: only the command's own output is its progress", async () => {
+  it.concurrent("stops a check that has written nothing for its stallMinutes though the runner wrote about it meanwhile: only the command's own output is its progress", async () => {
     const { dir, home, request, advance, worktree } = boxFor("echo started; sleep 200; touch late");
     const project = parseRemoteProject({ setup: [], include: [], node: process.versions.node, commands: { check: { stallMinutes: 0.15 } } }, "vibestack.json: remote", "strict");
     const check = await startRun(home, "quiet-1", { ...request, script: "check", needs: requirementsFor([project], "check"), job: jobKey("e1") });
@@ -29,7 +29,7 @@ describe("run links: client and transport", () => {
       .toEqual({ outcome: "cancelled", stoppedAtItsWindow: true, late: false });
   }, 600_000);
 
-  it("wakes a boat box that answers but is shutting down and runs the command once it is back, reports a box that stays down as unavailable, having run nothing on either, and runs on a VM over ssh that only looks like one", async () => {
+  it.concurrent("wakes a boat box that answers but is shutting down and runs the command once it is back, reports a box that stays down as unavailable, having run nothing on either, and runs on a VM over ssh that only looks like one", async () => {
     // A boat sandbox whose user lingers, with a boat CLI that cannot say what state the sandbox is in.
     const lingers = (home: string) => {
       write(home, `linger/${os.userInfo().username}`, "");
@@ -39,28 +39,25 @@ describe("run links: client and transport", () => {
     const sshEnv = 'VS_LINGER_DIR="$BOX/linger" XDG_RUNTIME_DIR="$BOX/run"';
     const boxEnv = `BOAT_ID=bx_test PATH="$BOX/fakebin:$PATH" ${sshEnv}`;
     const command = 'echo ran; echo once >> "$HOME/ran"';
-    // Dropping the connection and asking for the box again brings it back up.
     const woken = laptopFor({}, { boxEnv, control: '[ "$2" != exit ] || { mkdir -p "$BOX/run" && : > "$BOX/run/bus"; }' });
-    lingers(woken.home);
-    const run = woken.client(command);
-    expect({ code: await run.code, out: run.said.out, ran: read(woken.home, "ran") }).toEqual({ code: 0, out: "ran\n", ran: "once\n" });
-    expect(run.said.err).toContain("[remote] the box is shutting down: its user services are gone; waking it and starting over");
-
     const stuck = laptopFor({}, { boxEnv });
+    const vm = laptopFor({}, { boxEnv: sshEnv });
+    lingers(woken.home);
     lingers(stuck.home);
+    lingers(vm.home);
+    const run = woken.client(command);
     const refused = stuck.client(command);
-    expect({ code: await refused.code, out: refused.said.out, ran: fs.existsSync(path.join(stuck.home, "ran")), runs: fs.existsSync(path.join(stuck.home, ".vibestack", "runs")) })
+    const plain = vm.client(command);
+    const [runCode, refusedCode, plainCode] = await Promise.all([run.code, refused.code, plain.code]);
+    expect({ code: runCode, out: run.said.out, ran: read(woken.home, "ran") }).toEqual({ code: 0, out: "ran\n", ran: "once\n" });
+    expect(run.said.err).toContain("[remote] the box is shutting down: its user services are gone; waking it and starting over");
+    expect({ code: refusedCode, out: refused.said.out, ran: fs.existsSync(path.join(stuck.home, "ran")), runs: fs.existsSync(path.join(stuck.home, ".vibestack", "runs")) })
       .toEqual({ code: EXIT_UNAVAILABLE, out: "", ran: false, runs: false });
     expect(refused.said.err).toContain("[remote] no box available: the box is shutting down: its user services are gone");
-
-    // A VM over ssh whose user lingers with no user bus is not shutting down: it runs the command, unscoped.
-    const vm = laptopFor({}, { boxEnv: sshEnv });
-    lingers(vm.home);
-    const plain = vm.client(command);
-    expect({ code: await plain.code, out: plain.said.out, ran: read(vm.home, "ran") }).toEqual({ code: 0, out: "ran\n", ran: "once\n" });
+    expect({ code: plainCode, out: plain.said.out, ran: read(vm.home, "ran") }).toEqual({ code: 0, out: "ran\n", ran: "once\n" });
   }, 300_000);
 
-  it("prepares a box once when two commands reach it unprepared at the same time, and clears the git index and ref locks a stopped box left", async () => {
+  it.concurrent("prepares a box once when two commands reach it unprepared at the same time, and clears the git index and ref locks a stopped box left", async () => {
     const { home, dir, client, boxWorktree } = laptopFor({}, {
       prepared: false,
       before: 'case "$*" in "bash -s --"*) echo bootstrap >> "$BOX/bootstraps"; cat > /dev/null; sleep 2; echo ok; exit 0 ;; esac',

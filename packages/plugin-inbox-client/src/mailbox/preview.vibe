@@ -1,4 +1,4 @@
-// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"; spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
 
 const PADDING_RUN = /[\u00a0\u061c\u115f\u1160\u180e\u2000-\u200c\u200e\u200f\u2028-\u202f\u205f-\u206f\u2800\u3000\u3164\ufeff\uffa0\s]+/gu
 const COMBINING_PADDING = /(?:\u034f|\u17b4|\u17b5|\u200d)+/gu
@@ -82,5 +82,7 @@ export function compactMailSnippet(text: string, maxChars = 180): string {
   const plain = stripHtmlToPlainText(text)
   if (plain.length <= maxChars) return plain
   const clamped = Math.max(16, maxChars)
-  return `${plain.slice(0, clamped - 1).trimEnd()}…`
+  const cut = plain.slice(0, clamped - 1).trimEnd()
+  const last = cut.charCodeAt(cut.length - 1)
+  return `${last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut}…`
 }

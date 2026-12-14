@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/capacitor-passwords",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "On-device password vault, Android Autofill provider and metadata-only vault client for Eliza apps.",
   "license": "MIT",

@@ -20,7 +20,7 @@ public final class CloudRequestPolicy {
   public static final long INLINE_LIMIT = 8_388_608L;
   public static final long REPLY_LIMIT = 67_108_864L;
   public static final List<String> PROVIDER_HOSTS = List.of("checkout.stripe.com", "billing.stripe.com", "invoice.stripe.com", "accounts.google.com");
-  public static final String IDEMPOTENCY_KEY = "Idempotency-Key", IF_MATCH = "If-Match", IF_NONE_MATCH = "If-None-Match", ACCEPT = "Accept", AUTHORIZATION = "Authorization", RENEWED_CREDENTIAL = "X-Renewed-Credential-Id";
+  public static final String IDEMPOTENCY_KEY = "Idempotency-Key", IF_MATCH = "If-Match", IF_NONE_MATCH = "If-None-Match", RANGE = "Range", ACCEPT = "Accept", AUTHORIZATION = "Authorization", RENEWED_CREDENTIAL = "X-Renewed-Credential-Id";
   public static final List<String> BASE_HEADERS = List.of(AUTHORIZATION, "Content-Type", "X-Request-ID", "Traceparent", "Tracestate");
 
   public enum Auth { PUBLIC, KEY_OR_SESSION, MAIL, SESSION, SESSION_FAMILY, FRESH_SESSION, STEP_UP }
@@ -60,7 +60,7 @@ public final class CloudRequestPolicy {
   public static final DeviceRoute NO_DEVICE_ROUTE = new DeviceRoute(Method.GET, List.of(), Auth.PUBLIC, List.of());
   public static final List<DeviceRoute> DEVICE_ROUTES = deviceRoutes();
 
-  private static final List<String> KNOWN_HEADERS = List.of(AUTHORIZATION, "Content-Type", "X-Request-ID", "Traceparent", "Tracestate", ACCEPT, IF_NONE_MATCH, IF_MATCH, IDEMPOTENCY_KEY);
+  private static final List<String> KNOWN_HEADERS = List.of(AUTHORIZATION, "Content-Type", "X-Request-ID", "Traceparent", "Tracestate", ACCEPT, IF_NONE_MATCH, IF_MATCH, IDEMPOTENCY_KEY, RANGE);
   private static final Pattern HEADER_VALUE = Pattern.compile("[\\x20-\\x7e\\t]*");
   private static final Pattern REASON = Pattern.compile("[a-z_]{1,64}");
 
@@ -84,10 +84,11 @@ public final class CloudRequestPolicy {
       List<String> keys = queriesFor.apply("/" + String.join("/", route.path()));
       if (route.method() != Method.GET || !mailRoute(route) || keys == null) continue;
       reads.add(new RouteGate.Route(Method.GET, RouteGate.Delivery.BUFFERED,
-        route.path().stream().map(RouteGate.Piece::new).toList(),
+        route.path().stream().map(segment -> segment.startsWith(":") ? RouteGate.Piece.PARAM : new RouteGate.Piece(segment)).toList(),
         keys.stream().map(key -> new RouteGate.QueryRule(key, RouteGate.Accept.ANY)).toList(), null));
     }
-    return new CloudRequestPolicy(List.of(new RouteGate.Group(List.of(google()), "", reads)));
+    boolean parameterized = reads.stream().anyMatch(r -> r.path().stream().anyMatch(RouteGate.Piece::isParam));
+    return new CloudRequestPolicy(List.of(new RouteGate.Group(List.of(google()), parameterized ? GoogleBrokerPolicy.EVENT_ID_PATTERN : "", reads)));
   }
 
   public boolean loaded() { return gate.table() == RouteGate.Table.LOADED; }
@@ -258,9 +259,17 @@ public final class CloudRequestPolicy {
     return path;
   }
 
+  private static List<String> drive(String... names) {
+    List<String> path = google("drive");
+    path.addAll(List.of(names));
+    return path;
+  }
+
   private static DeviceRoute route(Method method, List<String> path, Auth auth) { return new DeviceRoute(method, path, auth, List.of()); }
 
   private static DeviceRoute keyed(Method method, List<String> path, String header) { return new DeviceRoute(method, path, Auth.KEY_OR_SESSION, List.of(header)); }
+
+  private static DeviceRoute mailHeaders(Method method, List<String> path, String header) { return new DeviceRoute(method, path, Auth.MAIL, List.of(header)); }
 
   private static DeviceRoute sessionHeaders(Method method, List<String> path, String header) { return new DeviceRoute(method, path, Auth.SESSION, List.of(header)); }
 
@@ -368,6 +377,48 @@ public final class CloudRequestPolicy {
       route(get, google("calendar", "events", ":eventId"), mail),
       sessionHeaders(post, google("calendar", "events"), IDEMPOTENCY_KEY),
       sessionHeaders(patch, google("calendar", "events", ":eventId"), IF_MATCH),
-      sessionHeaders(delete, google("calendar", "events", ":eventId"), IF_MATCH));
+      sessionHeaders(delete, google("calendar", "events", ":eventId"), IF_MATCH),
+      route(get, drive("about"), mail),
+      route(get, drive("drives"), mail),
+      route(get, drive("files"), mail),
+      route(get, drive("files", ":fileId"), mail),
+      mailHeaders(get, drive("files", ":fileId", "content"), RANGE),
+      route(get, drive("files", ":fileId", "export"), mail),
+      route(post, drive("files", ":fileId", "download"), mail),
+      route(post, drive("files"), session),
+      sessionHeaders(post, drive("files", "upload"), IDEMPOTENCY_KEY),
+      sessionHeaders(post, drive("uploads", "sessions"), IDEMPOTENCY_KEY),
+      route(post, drive("uploads", "chunks"), session),
+      route(patch, drive("files", ":fileId"), session),
+      sessionHeaders(patch, drive("files", ":fileId", "content"), IF_MATCH),
+      sessionHeaders(post, drive("files", ":fileId", "copy"), IDEMPOTENCY_KEY),
+      route(delete, drive("files", ":fileId"), session),
+      route(delete, drive("trash"), session),
+      route(get, drive("files", ":fileId", "permissions"), mail),
+      route(post, drive("files", ":fileId", "permissions"), session),
+      route(patch, drive("files", ":fileId", "permissions", ":permissionId"), session),
+      route(delete, drive("files", ":fileId", "permissions", ":permissionId"), session),
+      route(get, drive("files", ":fileId", "access-proposals"), mail),
+      route(post, drive("files", ":fileId", "access-proposals", ":proposalId", "resolve"), session),
+      route(get, drive("files", ":fileId", "comments"), mail),
+      route(post, drive("files", ":fileId", "comments"), session),
+      route(patch, drive("files", ":fileId", "comments", ":commentId"), session),
+      route(delete, drive("files", ":fileId", "comments", ":commentId"), session),
+      route(post, drive("files", ":fileId", "comments", ":commentId", "replies"), session),
+      route(patch, drive("files", ":fileId", "comments", ":commentId", "replies", ":replyId"), session),
+      route(delete, drive("files", ":fileId", "comments", ":commentId", "replies", ":replyId"), session),
+      route(get, drive("files", ":fileId", "revisions"), mail),
+      route(get, drive("files", ":fileId", "revisions", ":revisionId"), mail),
+      route(get, drive("docs", ":fileId"), mail),
+      route(post, drive("docs", ":fileId", "batch-update"), session),
+      route(get, drive("sheets", ":fileId"), mail),
+      route(get, drive("sheets", ":fileId", "values"), mail),
+      route(post, drive("sheets", ":fileId", "values", "update"), session),
+      route(post, drive("sheets", ":fileId", "values", "append"), session),
+      route(post, drive("sheets", ":fileId", "values", "clear"), session),
+      route(post, drive("sheets", ":fileId", "batch-update"), session),
+      route(get, drive("slides", ":fileId"), mail),
+      route(get, drive("slides", ":fileId", "pages", ":pageObjectId", "thumbnail"), mail),
+      route(post, drive("slides", ":fileId", "batch-update"), session));
   }
 }

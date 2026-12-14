@@ -6,13 +6,14 @@ export interface ShiftedClock {
   advance(milliseconds: number): void;
 }
 
-export function shiftedClock(): ShiftedClock {
+export function shiftedClock(wallTime: () => number = Date.now): ShiftedClock {
   let offset = 0;
   const live = Effect.runSync(Clock.Clock);
-  const nanos = () => BigInt(Date.now() + offset) * 1_000_000n;
+  const now = () => wallTime() + offset;
+  const nanos = () => BigInt(now()) * 1_000_000n;
   const clock: Clock.Clock = {
-    currentTimeMillisUnsafe: () => Date.now() + offset,
-    currentTimeMillis: Effect.sync(() => Date.now() + offset),
+    currentTimeMillisUnsafe: now,
+    currentTimeMillis: Effect.sync(now),
     currentTimeNanosUnsafe: nanos,
     currentTimeNanos: Effect.sync(nanos),
     monotonicTimeNanosUnsafe: () => process.hrtime.bigint(),

@@ -44,12 +44,17 @@ lemma lawStrongerAccessImpliesWeaker_ensures(scopes: seq<GoogleScope>)
 {
   CapabilityMembership(scopes, CalendarWrite);
   CapabilityMembership(scopes, CalendarRead);
+  CapabilityMembership(scopes, DriveWrite);
+  CapabilityMembership(scopes, DriveRead);
   CapabilityMembership(scopes, GmailManage);
   CapabilityMembership(scopes, GmailMailbox);
   CapabilityMembership(scopes, GmailTriage);
   CapabilityMembership(scopes, GmailDrafts);
   if grantsCapability(scopes, CalendarWrite) {
     assert ScopeCalendarEvents in scopes || ScopeCalendar in scopes;
+  }
+  if grantsCapability(scopes, DriveWrite) {
+    assert ScopeDrive in scopes;
   }
   if grantsCapability(scopes, GmailMailbox) {
     assert ScopeGmailModify in scopes;

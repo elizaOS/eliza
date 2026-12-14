@@ -61,7 +61,7 @@ public class PasswordSaveActivity extends Activity {
     PasswordSheet.IO.execute(() -> {
       boolean saved;
       try {
-        String label = PasswordSheet.subject(this, value);
+        String label = PasswordVaultStore.derivedLabel(PasswordSheet.subject(this, value));
         saved = access.use(owner, store -> {
           // Same binding and username: update that entry's password instead of duplicating it.
           JSONArray entries = store.entries();

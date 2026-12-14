@@ -155,26 +155,31 @@ pure def lawEveryCodeHasAClassStatus(code: RefusalCode): bool = statusOf(code) !
 `authentication_required` always carries a credential reason; a missing or
 malformed bearer is `credential_unknown`. `account_inactive` answers an action
 on an account that is not Active (the operator adding credits, a redeem).
-`device_key_not_allowed` answers a device key on a mail or calendar route,
-which only a session or a device lease may call, except the few the device
-itself calls with its key (`cloud`). A `rate_limited` reason
-identifies the limit's source. `provider_rate_limited` names the model
-provider, and `cloud_gate_rate_limited` names Cloud's own request gate.
+`device_key_not_allowed` answers a device key on a `Mail` route, including
+Gmail, calendar and Drive reads. Only a session or a device lease may call
+those routes. `abuse_confirmation_required` refines `access_denied` when
+Google flagged a Drive download for malware or abuse and the owner has yet
+to confirm it. `export_size_limit_exceeded` refines `content_too_large` for a
+Workspace export over Google's 10 MiB export limit. A `rate_limited` reason
+identifies the limit's source. `provider_rate_limited` names an upstream
+provider, including Google Drive, and `cloud_gate_rate_limited` names
+Cloud's own request gate.
 
 ```quint
 type RefusalReason =
   NoReason | GrantRequired | UnsupportedField
   | CredentialExpired | CredentialRevoked | CredentialUnknown
-  | ChallengeLocked | GoogleAccountChanged | AccountInactive | CapabilityMissing
-  | GoogleNotConfigured | DeviceKeyNotAllowed | ProviderRateLimited | CloudGateRateLimited
+  | ChallengeLocked | GoogleAccountChanged | AccountInactive | CapabilityMissing | AbuseConfirmationRequired
+  | GoogleNotConfigured | DeviceKeyNotAllowed | ProviderRateLimited | CloudGateRateLimited | ExportSizeLimitExceeded
 pure def isCredentialReason(reason: RefusalReason): bool = Set(CredentialExpired, CredentialRevoked, CredentialUnknown).contains(reason)
 pure def reasonFits(code: RefusalCode, reason: RefusalReason): bool =
   if (code == AuthenticationRequired) isCredentialReason(reason)
   else if (reason == NoReason) true
   else if (code == InvalidRequest) Set(GrantRequired, UnsupportedField).contains(reason)
-  else if (code == AccessDenied) Set(ChallengeLocked, GoogleAccountChanged, AccountInactive, CapabilityMissing, DeviceKeyNotAllowed).contains(reason)
+  else if (code == AccessDenied) Set(ChallengeLocked, GoogleAccountChanged, AccountInactive, CapabilityMissing, AbuseConfirmationRequired, DeviceKeyNotAllowed).contains(reason)
   else if (code == ProviderUnavailable) reason == GoogleNotConfigured
   else if (code == RateLimited) Set(ProviderRateLimited, CloudGateRateLimited).contains(reason)
+  else if (code == ContentTooLarge) reason == ExportSizeLimitExceeded
   else false
 ```
 
@@ -219,12 +224,20 @@ pure def waitFits(r: Refusal): bool = {
 
 ### A refusal is well formed when its reason and its time fit it
 
+A retry time preserves the refusal's reason. A refusal with a retry time stays
+well formed when its reason fits its code, the code is retryable, and the
+reason is not `google_not_configured`.
+
 ```quint
 pure def wellFormed(r: Refusal): bool = reasonFits(r.code, r.reason) and waitFits(r)
 pure def refuse(code: RefusalCode): Refusal = { code: code, reason: NoReason, wait: NoWait }
 pure def refuseFor(code: RefusalCode, reason: RefusalReason): Refusal = { code: code, reason: reason, wait: NoWait }
-pure def refuseUntil(code: RefusalCode, at: Millis): Refusal = { code: code, reason: NoReason, wait: RetryAt({ retryAtMs: at }) }
+pure def refuseUntilFor(code: RefusalCode, reason: RefusalReason, at: Millis): Refusal = { code: code, reason: reason, wait: RetryAt({ retryAtMs: at }) }
+pure def refuseUntil(code: RefusalCode, at: Millis): Refusal = refuseUntilFor(code, NoReason, at)
 pure def refuseAllowance(resetsAt: Millis): Refusal = { code: AllowanceExhausted, reason: NoReason, wait: ResetsAt({ resetsAtMs: resetsAt }) }
+pure def lawRetryTimePreservesReason(code: RefusalCode, reason: RefusalReason, at: Millis): bool =
+  refuseUntilFor(code, reason, at).reason == reason
+    and ((reasonFits(code, reason) and isRetryable(code) and reason != GoogleNotConfigured) implies wellFormed(refuseUntilFor(code, reason, at)))
 ```
 
 ### Retry-After never sends a client back before its retry time

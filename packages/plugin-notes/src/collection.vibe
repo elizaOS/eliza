@@ -4,7 +4,7 @@ import { checklistCreationAdmitted, copyFate, creationForcesNew, creationReturns
 import {
   authoredNoteText, editAuthoredNoteFormat, parseNoteFormat, type AuthoredNoteEdit, noteLimits, recordingIdPattern, type CreateRequest, type ImportReceipt, type UpdateRequest, type NoteFormat, type NotesSnapshot, type NotesTrashErase, type NotesTrashRecordingCleanup, type StickyColor, type StickyNote, type TrashedNote,
 } from "@elizaos/plugin-notes-client"
-import { lookupMatches, noteContentKey, sameTitle, type NoteSelector } from "./lookup.vibe"
+import { lookupMatches, noteContentKey, plainNoteContentKey, sameTitle, type NoteSelector } from "./lookup.vibe"
 
 export interface NotesDocument {
   schemaVersion: 1
@@ -115,7 +115,7 @@ export effect function createIn(document: NotesDocument, request: CreateRequest,
   const kept = createdId === undefined ? undefined
     : document.notes.find((note) => note.id === createdId) ?? document.trash.find((entry) => entry.note.id === createdId)?.note
   const plain = format === undefined
-    ? document.notes.find((note) => note.format === undefined && note.title === parts.title && note.body === parts.body && note.color === color)
+    ? document.notes.find((note) => noteContentKey(note) === plainNoteContentKey(parts.title, parts.body, color))
     : undefined
   const replay = {
     creationKnown: createdId !== undefined,

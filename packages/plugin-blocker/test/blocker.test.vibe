@@ -84,8 +84,10 @@ it.effect('A website block lowercases its domains and never reads the installed 
     effect installedApps() { asked.push("installedApps"); return ["com.Slack"] },
   }
   provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, backend) {
-    const block = try enableFocus({ ownerId: owner("owner-1"), blockKind: "WebsiteBlock", targets: [" Social.Example ", "social.example"], deadline: 30 * 60_000 })
-    try equal({ phase: block.phase, targets: block.targets, asked }, { phase: "Blocking", targets: ["social.example"], asked: ["apply:social.example"] })
+    const block = try enableFocus({ ownerId: owner("owner-1"), blockKind: "WebsiteBlock", targets: [" https://Social.Example./path?q=1 ", "social.example"], deadline: 30 * 60_000 })
+    const relative = try enableFocus({ ownerId: owner("owner-2"), blockKind: "WebsiteBlock", targets: ["//Video.Example/watch?v=1"], deadline: 30 * 60_000 })
+    const bareScheme = try enableFocus({ ownerId: owner("owner-3"), blockKind: "WebsiteBlock", targets: ["https:News.Example/story"], deadline: 30 * 60_000 })
+    try equal({ phase: block.phase, targets: block.targets, relativeTargets: relative.targets, bareSchemeTargets: bareScheme.targets, asked }, { phase: "Blocking", targets: ["social.example"], relativeTargets: ["video.example"], bareSchemeTargets: ["news.example"], asked: ["apply:social.example", "apply:video.example", "apply:news.example"] })
   }
 })
 

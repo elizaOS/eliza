@@ -29,11 +29,15 @@ function trimmed(raw: string): string {
   let roundClose = 0
   let squareOpen = 0
   let squareClose = 0
+  let curlyOpen = 0
+  let curlyClose = 0
   for (const char of raw) {
     if (char === "(") roundOpen++
     else if (char === ")") roundClose++
     else if (char === "[") squareOpen++
     else if (char === "]") squareClose++
+    else if (char === "{") curlyOpen++
+    else if (char === "}") curlyClose++
   }
   let end = raw.length
   while (end > 0 && closing.includes(raw[end - 1] ?? "")) {
@@ -44,6 +48,9 @@ function trimmed(raw: string): string {
     } else if (last === "]") {
       if (squareOpen >= squareClose) break
       squareClose--
+    } else if (last === "}") {
+      if (curlyOpen >= curlyClose) break
+      curlyClose--
     }
     end--
   }

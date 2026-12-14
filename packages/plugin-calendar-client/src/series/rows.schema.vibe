@@ -26,7 +26,11 @@ export const CalendarRowRecord = Schema.Struct({
 
 export const WriteScopeRecord = Schema.Literals(["instance", "this_and_following", "series"])
 
-const Utc = Schema.String.check(Schema.makeFilter((text) => /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(text) && Number.isFinite(Date.parse(text))))
+const Utc = Schema.String.check(Schema.makeFilter((text) => {
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(text)) return false
+  const parsed = Date.parse(text)
+  return Number.isFinite(parsed) && new Date(parsed).toISOString() === (text.includes(".") ? text : `${text.slice(0, -1)}.000Z`)
+}))
 
 export const RecurrenceRecord = Schema.Struct({
   rule: Schema.Literals(["daily", "weekdays", "weekly"]),

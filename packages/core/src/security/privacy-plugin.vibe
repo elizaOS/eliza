@@ -1,11 +1,13 @@
 // spec/agent/plugins/profile.md, "Storage loads first, then the cloud link, the privacy service, the listed plugins in order and the product plugin last"
 import type { Plugin } from "../types/plugin.vibe"
+import { LOCAL_PII_REDACTION_ENABLED_SETTING } from "./entity-recognizer.vibe"
 import { PII_SWAP_ENABLED_SETTING } from "./pii-pseudonymizer.vibe"
 import { SECRET_SWAP_ENABLED_SETTING } from "./secret-swap.vibe"
 
 export interface PrivacyMode {
   readonly secretSwap: boolean
   readonly piiSwap: boolean
+  readonly localPiiRedaction?: boolean
 }
 
 export function privacyPlugin(mode: PrivacyMode): Plugin {
@@ -15,6 +17,7 @@ export function privacyPlugin(mode: PrivacyMode): Plugin {
     config: {
       [SECRET_SWAP_ENABLED_SETTING]: mode.secretSwap,
       [PII_SWAP_ENABLED_SETTING]: mode.piiSwap,
+      ...(mode.localPiiRedaction === undefined ? {} : { [LOCAL_PII_REDACTION_ENABLED_SETTING]: mode.localPiiRedaction }),
     },
     init: (config, runtime) => {
       for (const [key, value] of Object.entries(config)) runtime.setSetting(key, value)

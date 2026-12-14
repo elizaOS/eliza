@@ -92,6 +92,17 @@ export function meetingsRoutes(target: MeetingsRouteTarget): LocalRoute[] {
           body: { error: `platform mismatch: URL is a ${parsed.platform} link, request says ${body.platform}` },
         }
       }
+      for (const field of ["botName", "language", "calendarEventId"] as const) {
+        if (body[field] !== undefined && typeof body[field] !== "string") {
+          return { status: 400, body: { error: `${field} must be a string` } }
+        }
+      }
+      if (body.retainAudio !== undefined && typeof body.retainAudio !== "boolean") {
+        return { status: 400, body: { error: "retainAudio must be boolean" } }
+      }
+      if (body.maxDurationMs !== undefined && (!Number.isSafeInteger(body.maxDurationMs) || body.maxDurationMs <= 0)) {
+        return { status: 400, body: { error: "maxDurationMs must be a positive safe integer" } }
+      }
       const request: MeetingJoinRequest = {
         platform: parsed.platform,
         meetingUrl: body.meetingUrl,

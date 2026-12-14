@@ -196,8 +196,10 @@ public final class PasswordVaultAccess {
   /** One operation starts under one live grant, serialized with lock and new challenges. */
   public synchronized <T> T use(long ticket, Operation<T> operation) throws Exception {
     if (!unlocked(ticket)) throw new Locked();
+    if (!admitted(context)) throw new NotAdmitted();
     try {
       T value = operation.run(store);
+      if (!admitted(context)) throw new NotAdmitted();
       if (deviceUnlockedCustody() && !unlocked(ticket)) throw new Locked();
       return value;
     }

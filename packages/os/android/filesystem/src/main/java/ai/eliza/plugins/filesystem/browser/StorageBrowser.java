@@ -52,7 +52,7 @@ public final class StorageBrowser {
   if(relative==null||relative.length()>1024)throw new IllegalArgumentException("Invalid path");
   String path=relative.replaceAll("^/+|/+$","");
   if(path.isEmpty()){if(allowRoot)return root;throw new IllegalArgumentException("Invalid path");}
-  if(path.equals(trashFolder)||path.startsWith(trashFolder+"/"))throw new IllegalArgumentException("Invalid path");
+  if(path.split("/",2)[0].equalsIgnoreCase(trashFolder))throw new IllegalArgumentException("Invalid path");
   File file=root;
   for(String part:path.split("/")){
    file=new File(file,validName(part));
@@ -112,7 +112,7 @@ public final class StorageBrowser {
   try{return parent!=null&&!parent.getCanonicalFile().equals(root.getCanonicalFile());}catch(IOException e){return false;}
  }
  private int children(File folder,boolean hidden){
-  int count=0;File[] kids=folder.listFiles();if(kids!=null)for(File k:kids)if(shown(k,hidden))count++;return count;
+  int count=0;File[] kids=folder.listFiles();if(kids!=null)for(File k:kids)if(shown(k,hidden)&&!isLink(k))count++;return count;
  }
  /** The files directly in `path`, newest first (the Downloads category); a missing folder has none. */
  List<Row> files(String path,int max)throws IOException{

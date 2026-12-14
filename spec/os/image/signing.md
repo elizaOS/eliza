@@ -26,6 +26,14 @@ what a release APK is. The channel is checked against the
 > manifest names and recorded by digest, so that no default, test or
 > unmapped key reaches a release and no key material leaves my key store.
 
+A release owner can also package an incremental update between two already
+signed releases with `packageRetainedIncremental`. Each original release
+record, full OTA and signed target-files archive is identified by digest.
+The package uses the channel's OTA key and the original target's unsigned
+archive. It writes the incremental OTA and its compatibility record together.
+The installed source fingerprint, final target fingerprint and target AVB
+identity must match the original releases.
+
 ### The key set comes only from the consumer manifest, as x509-pk8 or avb-rsa keys of RSA-4096 or ed25519 keys
 
 A manifest has schema version 1 and at least one key; each key has a name

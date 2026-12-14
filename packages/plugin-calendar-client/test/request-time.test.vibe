@@ -1,6 +1,6 @@
 // spec/calendar/readClock.md, "A stated clock time is refused only where the owner's words give another"; spec/calendar/readClock.md, "The owner's words are read for a free-time window only to note one they seem to give otherwise"
 import { describe, expect, it } from "@effect/vitest"
-import { parseStatedClockTimes, windowWordsOf } from "../src/index.vibe"
+import { parseStatedClockTimes, windowWordsOf, zoneNamedIn } from "../src/index.vibe"
 
 describe("parseStatedClockTimes", () => {
   it("reads word-clock endpoints on both sides of a range", () => {
@@ -63,5 +63,14 @@ describe("windowWordsOf", () => {
     expect(windowWordsOf("today's review 9 thru 5 pm")?.ends[0]?.clocks).toEqual([{ hour: 17, minute: 0 }])
     expect(windowWordsOf("today's between 2 and 4 pm sync")?.ranges[0]?.phrase).toBe("between 2 and 4 pm")
     expect(windowWordsOf("today's between 2 and 4 pm sync")?.ends[0]?.clocks).toEqual([{ hour: 16, minute: 0 }])
+  })
+})
+
+describe("zoneNamedIn", () => {
+  it("refuses UTC offsets with no Etc/GMT zone instead of naming an unknown zone", () => {
+    expect(zoneNamedIn("Meet 9am UTC-13")).toEqual({ kind: "unknown"})
+    expect(zoneNamedIn("Meet 9am UTC-14")).toEqual({ kind: "unknown"})
+    expect(zoneNamedIn("Meet 9am UTC-12")).toEqual({ kind: "zone", zone: "Etc/GMT+12"})
+    expect(zoneNamedIn("Meet 9am UTC+14")).toEqual({ kind: "zone", zone: "Etc/GMT-14"})
   })
 })

@@ -1,9 +1,9 @@
 // spec/cloud/client.md, "Story: Use the cloud from the device as configured"
 import type { AuthClass, DeviceRoute, HttpMethod, RouteLookup, Segment } from "../../gen/cloud__client.ts"
-import { admitsHeader as tableAdmitsHeader, baseHeaders, deviceRoutes, idempotencyKey, ifMatch, renewedCredential, routeFor } from "../../gen/cloud__client.effect.vibe"
+import { admitsHeader as tableAdmitsHeader, baseHeaders, deviceRoutes, idempotencyKey, ifMatch, rangeHeader, renewedCredential, routeFor } from "../../gen/cloud__client.effect.vibe"
 
 export type { AuthClass, DeviceRoute, HttpMethod, RouteLookup, Segment }
-export { baseHeaders, deviceRoutes, idempotencyKey, ifMatch, renewedCredential }
+export { baseHeaders, deviceRoutes, idempotencyKey, ifMatch, rangeHeader, renewedCredential }
 
 type SegmentParam<S extends string> = S extends `:${infer Name}` ? Name : never
 
@@ -47,6 +47,11 @@ function on<const P extends `/${string}`>(method: HttpMethod, pattern: P): Named
 const google = "/api/v1/eliza/google"
 const events = `${google}/calendar/events` as const
 const inbox = `${google}/gmail/inbox-v1` as const
+const drive = `${google}/drive` as const
+const driveFiles = `${drive}/files` as const
+const driveDocs = `${drive}/docs` as const
+const driveSheets = `${drive}/sheets` as const
+const driveSlides = `${drive}/slides` as const
 
 export const routesByName = {
   publicService: on("Get", "/api/public/service"),
@@ -145,7 +150,49 @@ export const routesByName = {
   calendarEvent: on("Get", `${events}/:eventId`),
   calendarEventCreate: on("Post", events),
   calendarEventChange: on("Patch", `${events}/:eventId`),
-  calendarEventDelete: on("Delete", `${events}/:eventId`)
+  calendarEventDelete: on("Delete", `${events}/:eventId`),
+  driveAbout: on("Get", `${drive}/about`),
+  driveDrives: on("Get", `${drive}/drives`),
+  driveFilesList: on("Get", driveFiles),
+  driveFileGet: on("Get", `${driveFiles}/:fileId`),
+  driveFileContent: on("Get", `${driveFiles}/:fileId/content`),
+  driveFileExport: on("Get", `${driveFiles}/:fileId/export`),
+  driveFileDownload: on("Post", `${driveFiles}/:fileId/download`),
+  driveFileCreate: on("Post", driveFiles),
+  driveFileUpload: on("Post", `${driveFiles}/upload`),
+  driveUploadSessionCreate: on("Post", `${drive}/uploads/sessions`),
+  driveUploadChunk: on("Post", `${drive}/uploads/chunks`),
+  driveFileUpdate: on("Patch", `${driveFiles}/:fileId`),
+  driveFileContentUpdate: on("Patch", `${driveFiles}/:fileId/content`),
+  driveFileCopy: on("Post", `${driveFiles}/:fileId/copy`),
+  driveFileDelete: on("Delete", `${driveFiles}/:fileId`),
+  driveEmptyTrash: on("Delete", `${drive}/trash`),
+  drivePermissionsList: on("Get", `${driveFiles}/:fileId/permissions`),
+  drivePermissionCreate: on("Post", `${driveFiles}/:fileId/permissions`),
+  drivePermissionUpdate: on("Patch", `${driveFiles}/:fileId/permissions/:permissionId`),
+  drivePermissionDelete: on("Delete", `${driveFiles}/:fileId/permissions/:permissionId`),
+  driveAccessProposalsList: on("Get", `${driveFiles}/:fileId/access-proposals`),
+  driveAccessProposalResolve: on("Post", `${driveFiles}/:fileId/access-proposals/:proposalId/resolve`),
+  driveCommentsList: on("Get", `${driveFiles}/:fileId/comments`),
+  driveCommentCreate: on("Post", `${driveFiles}/:fileId/comments`),
+  driveCommentUpdate: on("Patch", `${driveFiles}/:fileId/comments/:commentId`),
+  driveCommentDelete: on("Delete", `${driveFiles}/:fileId/comments/:commentId`),
+  driveReplyCreate: on("Post", `${driveFiles}/:fileId/comments/:commentId/replies`),
+  driveReplyUpdate: on("Patch", `${driveFiles}/:fileId/comments/:commentId/replies/:replyId`),
+  driveReplyDelete: on("Delete", `${driveFiles}/:fileId/comments/:commentId/replies/:replyId`),
+  driveRevisionsList: on("Get", `${driveFiles}/:fileId/revisions`),
+  driveRevisionGet: on("Get", `${driveFiles}/:fileId/revisions/:revisionId`),
+  driveDocGet: on("Get", `${driveDocs}/:fileId`),
+  driveDocBatchUpdate: on("Post", `${driveDocs}/:fileId/batch-update`),
+  driveSheetGet: on("Get", `${driveSheets}/:fileId`),
+  driveSheetValuesGet: on("Get", `${driveSheets}/:fileId/values`),
+  driveSheetValuesUpdate: on("Post", `${driveSheets}/:fileId/values/update`),
+  driveSheetValuesAppend: on("Post", `${driveSheets}/:fileId/values/append`),
+  driveSheetValuesClear: on("Post", `${driveSheets}/:fileId/values/clear`),
+  driveSheetBatchUpdate: on("Post", `${driveSheets}/:fileId/batch-update`),
+  driveSlideGet: on("Get", `${driveSlides}/:fileId`),
+  driveSlideThumbnail: on("Get", `${driveSlides}/:fileId/pages/:pageObjectId/thumbnail`),
+  driveSlideBatchUpdate: on("Post", `${driveSlides}/:fileId/batch-update`)
 } as const
 
 export type DeviceRouteName = keyof typeof routesByName

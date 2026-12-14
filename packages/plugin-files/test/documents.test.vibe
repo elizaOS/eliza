@@ -211,6 +211,10 @@ it.effect(`Turn a scanned poster into a Calendar draft I review (spec/files/scan
   const repeating = details("Yoga\nEvery Tuesday\n6 PM")
   try check(() => {
     assert.deepEqual(suggestScanEvent("Open studio\nOctober 10, 2026\nTime: 6:30 p.m.\nVenue: Main hall"), { title: "Open studio", date: "2026-10-10", time: "18:30", minutes: 60, location: "Main hall" })
+    const astralTitle = suggestScanEvent(`${"x".repeat(199)}\u{1F600}${"y".repeat(50)}\nOctober 10, 2026\n6 PM`).title
+    assert.strictEqual(astralTitle, "x".repeat(199))
+    assert.strictEqual(astralTitle.isWellFormed(), true)
+    assert.strictEqual(suggestScanEvent(`${"x".repeat(200)}\nOctober 10, 2026\n6 PM`).title, "x".repeat(200))
     assert.deepEqual(suggestScanEvent("Studio\nOctober 10, 2026\nTime: 6 PM - 8 PM"), { title: "Studio", date: "2026-10-10", time: "18:00", minutes: 120, location: "" })
     assert.deepEqual(suggestScanEvent("Studio\nOctober 10, 2026\nStarts at 6 PM"), { title: "Studio", date: "2026-10-10", time: "18:00", minutes: 60, location: "" })
     assert.deepEqual(suggestScanEvent("Studio\nOctober 10, 2026\nStarts: 6 PM"), { title: "Studio", date: "2026-10-10", time: "18:00", minutes: 60, location: "" })

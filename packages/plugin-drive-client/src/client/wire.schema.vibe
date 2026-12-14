@@ -1,0 +1,359 @@
+// spec/drive/index.md, "Story: Connect and read Google Drive incrementally without leaking across accounts"; spec/cloud/services/google/drive.md, "Story: List, search, read, stream and export Drive files safely within bounds"
+
+const Text = Schema.String
+const Texts = Schema.Array(Schema.String)
+const OptNullText = Schema.optionalKey(Schema.NullOr(Text))
+const OptBool = Schema.optionalKey(Schema.Boolean)
+const OptNum = Schema.optionalKey(Schema.NullOr(Schema.Number))
+const AnyRecord = Schema.Record(Schema.String, Schema.Unknown)
+const OptStringMap = Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Text)))
+const OptStringListMap = Schema.optionalKey(Schema.Record(Schema.String, Texts))
+
+export const DriveConnectionWire = Schema.Struct({
+  configured: Schema.Boolean,
+  connected: Schema.Boolean,
+  reason: Text,
+  identity: Schema.NullOr(Schema.Struct({ email: Text, name: Schema.optionalKey(Schema.NullOr(Text)) })),
+  grantedCapabilities: Texts,
+  connectionId: Schema.NullOr(Text),
+})
+
+export const DriveAccountsWire = Schema.Array(DriveConnectionWire)
+
+export const DriveConnectWire = Schema.Struct({ authUrl: Text })
+
+export const DriveDisconnectWire = Schema.Struct({ ok: Schema.Literal(true) })
+
+export const DriveUserWire = Schema.Struct({
+  displayName: Schema.optionalKey(Text),
+  emailAddress: OptNullText,
+  photoLink: OptNullText,
+  me: OptBool,
+})
+
+export const DriveFileCapabilitiesWire = Schema.Struct({
+  canEdit: OptBool,
+  canComment: OptBool,
+  canShare: OptBool,
+  canCopy: OptBool,
+  canDelete: OptBool,
+  canTrash: OptBool,
+  canUntrash: OptBool,
+  canDownload: OptBool,
+  canRename: OptBool,
+  canMoveItemWithinDrive: OptBool,
+  canAddChildren: OptBool,
+  canDeleteChildren: OptBool,
+})
+
+export const DriveShortcutDetailsWire = Schema.Struct({
+  targetId: Text,
+  targetMimeType: OptNullText,
+})
+
+export const DriveFileWire = Schema.Struct({
+  id: Text,
+  name: Text,
+  mimeType: Text,
+  size: Schema.optionalKey(Schema.NullOr(Schema.Union([Schema.Number, Text]))),
+  parents: Schema.optionalKey(Texts),
+  driveId: OptNullText,
+  starred: OptBool,
+  trashed: OptBool,
+  shared: OptBool,
+  ownedByMe: OptBool,
+  createdTime: OptNullText,
+  modifiedTime: OptNullText,
+  modifiedByMeTime: OptNullText,
+  viewedByMeTime: OptNullText,
+  sharedWithMeTime: OptNullText,
+  headRevisionId: OptNullText,
+  description: OptNullText,
+  folderColorRgb: OptNullText,
+  webViewLink: OptNullText,
+  iconLink: OptNullText,
+  thumbnailLink: OptNullText,
+  hasThumbnail: OptBool,
+  quotaBytesUsed: Schema.optionalKey(Schema.NullOr(Schema.Union([Schema.Number, Text]))),
+  owners: Schema.optionalKey(Schema.Array(DriveUserWire)),
+  lastModifyingUser: Schema.optionalKey(Schema.NullOr(DriveUserWire)),
+  capabilities: Schema.optionalKey(Schema.NullOr(DriveFileCapabilitiesWire)),
+  shortcutDetails: Schema.optionalKey(Schema.NullOr(DriveShortcutDetailsWire)),
+  exportLinks: OptStringMap,
+})
+
+export const DriveFileEnvelopeWire = Schema.Struct({ file: DriveFileWire })
+
+export const DriveFileListWire = Schema.Struct({
+  files: Schema.Array(DriveFileWire),
+  nextPageToken: Schema.optionalKey(Schema.NullOr(Text)),
+  incompleteSearch: OptBool,
+})
+
+export const DriveSharedDriveCapabilitiesWire = Schema.Struct({
+  canAddChildren: OptBool,
+  canCopy: OptBool,
+  canDeleteChildren: OptBool,
+  canDeleteDrive: OptBool,
+  canDownload: OptBool,
+  canEdit: OptBool,
+  canManageMembers: OptBool,
+  canRename: OptBool,
+  canRenameDrive: OptBool,
+  canShare: OptBool,
+  canTrashChildren: OptBool,
+})
+
+export const DriveSharedDriveWire = Schema.Struct({
+  id: Text,
+  name: Text,
+  colorRgb: OptNullText,
+  createdTime: OptNullText,
+  hidden: OptBool,
+  capabilities: Schema.optionalKey(Schema.NullOr(DriveSharedDriveCapabilitiesWire)),
+})
+
+export const DriveSharedDriveListWire = Schema.Struct({
+  drives: Schema.Array(DriveSharedDriveWire),
+  nextPageToken: Schema.optionalKey(Schema.NullOr(Text)),
+})
+
+export const DriveStorageQuotaWire = Schema.Struct({
+  limit: Schema.optionalKey(Schema.NullOr(Schema.Union([Schema.Number, Text]))),
+  usage: Schema.optionalKey(Schema.Union([Schema.Number, Text])),
+  usageInDrive: Schema.optionalKey(Schema.Union([Schema.Number, Text])),
+  usageInDriveTrash: Schema.optionalKey(Schema.Union([Schema.Number, Text])),
+})
+
+export const DriveAboutWire = Schema.Struct({
+  user: Schema.optionalKey(Schema.NullOr(DriveUserWire)),
+  storageQuota: Schema.optionalKey(Schema.NullOr(DriveStorageQuotaWire)),
+  canCreateDrives: OptBool,
+  folderColorPalette: Schema.optionalKey(Texts),
+  exportFormats: OptStringListMap,
+  importFormats: OptStringListMap,
+})
+
+const PermissionTypeWire = Schema.Literals(["user", "group", "domain", "anyone"])
+const PermissionRoleWire = Schema.Literals(["owner", "organizer", "fileOrganizer", "writer", "commenter", "reader"])
+
+export const DrivePermissionWire = Schema.Struct({
+  id: Text,
+  type: PermissionTypeWire,
+  role: PermissionRoleWire,
+  emailAddress: OptNullText,
+  domain: OptNullText,
+  displayName: OptNullText,
+  photoLink: OptNullText,
+  allowFileDiscovery: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  expirationTime: OptNullText,
+  deleted: OptBool,
+  pendingOwner: OptBool,
+})
+
+export const DrivePermissionEnvelopeWire = Schema.Struct({ permission: DrivePermissionWire })
+
+export const DrivePermissionsListWire = Schema.Struct({
+  permissions: Schema.Array(DrivePermissionWire),
+  nextPageToken: Schema.optionalKey(Schema.NullOr(Text)),
+})
+
+export const DriveAccessProposalWire = Schema.Struct({
+  proposalId: Text,
+  fileId: Text,
+  requesterEmailAddress: Text,
+  recipientEmailAddress: OptNullText,
+  requestMessage: OptNullText,
+  createTime: OptNullText,
+  rolesAndViews: Schema.optionalKey(Schema.Array(Schema.Struct({
+    role: PermissionRoleWire,
+    view: OptNullText,
+  }))),
+})
+
+export const DriveAccessProposalsListWire = Schema.Struct({
+  accessProposals: Schema.Array(DriveAccessProposalWire),
+  nextPageToken: Schema.optionalKey(Schema.NullOr(Text)),
+})
+
+export const DriveReplyWire = Schema.Struct({
+  id: Text,
+  content: Text,
+  htmlContent: OptNullText,
+  author: Schema.optionalKey(Schema.NullOr(DriveUserWire)),
+  createdTime: OptNullText,
+  modifiedTime: OptNullText,
+  action: OptNullText,
+  deleted: OptBool,
+})
+
+export const DriveReplyEnvelopeWire = Schema.Struct({ reply: DriveReplyWire })
+
+export const DriveCommentWire = Schema.Struct({
+  id: Text,
+  content: Text,
+  htmlContent: OptNullText,
+  quotedFileContent: Schema.optionalKey(Schema.NullOr(Schema.Struct({
+    mimeType: OptNullText,
+    value: Text,
+  }))),
+  anchor: OptNullText,
+  author: Schema.optionalKey(Schema.NullOr(DriveUserWire)),
+  createdTime: OptNullText,
+  modifiedTime: OptNullText,
+  resolved: OptBool,
+  deleted: OptBool,
+  replies: Schema.optionalKey(Schema.Array(DriveReplyWire)),
+})
+
+export const DriveCommentEnvelopeWire = Schema.Struct({ comment: DriveCommentWire })
+
+export const DriveCommentsListWire = Schema.Struct({
+  comments: Schema.Array(DriveCommentWire),
+  nextPageToken: Schema.optionalKey(Schema.NullOr(Text)),
+})
+
+export const DriveRevisionWire = Schema.Struct({
+  id: Text,
+  mimeType: OptNullText,
+  modifiedTime: OptNullText,
+  keepForever: OptBool,
+  size: Schema.optionalKey(Schema.NullOr(Schema.Union([Schema.Number, Text]))),
+  lastModifyingUser: Schema.optionalKey(Schema.NullOr(DriveUserWire)),
+  exportLinks: OptStringMap,
+})
+
+export const DriveRevisionEnvelopeWire = Schema.Struct({ revision: DriveRevisionWire })
+
+export const DriveRevisionsListWire = Schema.Struct({
+  revisions: Schema.Array(DriveRevisionWire),
+  nextPageToken: Schema.optionalKey(Schema.NullOr(Text)),
+})
+
+export const DriveBinaryPayloadWire = Schema.Struct({
+  fileId: Text,
+  mimeType: Text,
+  size: Schema.Number,
+  totalBytes: Schema.Number,
+  rangeStart: Schema.Number,
+  rangeEnd: Schema.Number,
+  partial: Schema.Boolean,
+  dataBase64: Text,
+  sha256: Text,
+})
+
+export const DriveExportPayloadWire = Schema.Struct({
+  fileId: Text,
+  sourceMimeType: OptNullText,
+  mimeType: Text,
+  size: Schema.Number,
+  dataBase64: Text,
+  sha256: Text,
+})
+
+export const DriveDownloadPayloadWire = Schema.Struct({
+  fileId: Text,
+  mimeType: Text,
+  size: Schema.Number,
+  dataBase64: Text,
+  sha256: Text,
+})
+
+export const DriveResumableSessionWire = Schema.Struct({
+  sessionToken: Text,
+  totalBytes: Schema.Number,
+  chunkQuantum: Schema.Number,
+  maxChunkBytes: Schema.Number,
+})
+
+export const DriveUploadChunkWire = Schema.Struct({
+  complete: Schema.Boolean,
+  uploadedBytes: Schema.Number,
+  file: Schema.optionalKey(Schema.NullOr(DriveFileWire)),
+})
+
+export const DriveOkWire = Schema.Struct({
+  ok: Schema.Literal(true),
+})
+
+export const DriveDocEnvelopeWire = Schema.Struct({
+  document: AnyRecord,
+})
+
+export const DriveDocBatchUpdateWire = Schema.Struct({
+  documentId: Text,
+  writeControl: Schema.optionalKey(Schema.NullOr(Schema.Struct({
+    requiredRevisionId: OptNullText,
+    targetRevisionId: OptNullText,
+  }))),
+  replies: Schema.optionalKey(Schema.Array(AnyRecord)),
+})
+
+export const DriveSheetEnvelopeWire = Schema.Struct({
+  spreadsheet: AnyRecord,
+})
+
+const SheetCellWire = Schema.NullOr(Schema.Union([Schema.String, Schema.Number, Schema.Boolean]))
+
+export const DriveSheetValueRangeWire = Schema.Struct({
+  range: Text,
+  majorDimension: Schema.optionalKey(Schema.Literals(["ROWS", "COLUMNS"])),
+  values: Schema.optionalKey(Schema.Array(Schema.Array(SheetCellWire))),
+})
+
+export const DriveSheetValuesGetWire = Schema.Struct({
+  spreadsheetId: Schema.optionalKey(Text),
+  valueRanges: Schema.optionalKey(Schema.Array(DriveSheetValueRangeWire)),
+  range: Schema.optionalKey(Text),
+  values: Schema.optionalKey(Schema.Array(Schema.Array(SheetCellWire))),
+})
+
+export const DriveSheetValuesUpdateWire = Schema.Struct({
+  spreadsheetId: Text,
+  updatedRange: OptNullText,
+  updatedRows: OptNum,
+  updatedColumns: OptNum,
+  updatedCells: OptNum,
+})
+
+export const DriveSheetValuesAppendWire = Schema.Struct({
+  spreadsheetId: Text,
+  tableRange: OptNullText,
+  updates: Schema.optionalKey(Schema.NullOr(DriveSheetValuesUpdateWire)),
+})
+
+export const DriveSheetValuesClearWire = Schema.Struct({
+  spreadsheetId: Text,
+  clearedRange: OptNullText,
+})
+
+export const DriveSheetBatchUpdateWire = Schema.Struct({
+  spreadsheetId: Text,
+  replies: Schema.optionalKey(Schema.Array(AnyRecord)),
+})
+
+export const DriveSlideEnvelopeWire = Schema.Struct({
+  presentation: AnyRecord,
+})
+
+export const DriveSlideThumbnailWire = Schema.Struct({
+  fileId: Text,
+  pageObjectId: Text,
+  size: Schema.Number,
+  mimeType: Text,
+  width: Schema.Number,
+  height: Schema.Number,
+  dataBase64: Text,
+  sha256: Text,
+  issuedAt: Schema.Number,
+  expiresAt: Schema.Number,
+})
+
+export const DriveSlideBatchUpdateWire = Schema.Struct({
+  presentationId: Text,
+  writeControl: Schema.optionalKey(Schema.NullOr(Schema.Struct({
+    requiredRevisionId: OptNullText,
+    targetRevisionId: OptNullText,
+  }))),
+  replies: Schema.optionalKey(Schema.Array(AnyRecord)),
+})

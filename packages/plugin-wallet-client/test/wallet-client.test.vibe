@@ -19,6 +19,7 @@ it.effect(`Format and parse exact chain amounts and decode spend-limit schemas w
   const parsed = atomicOf(human, 18)
   const lamports = atomicOf("1.25", 9)
   const tooFine = atomicOf("0.0000000001", 9)
+  const trailingZeros = [atomicOf("1.500", 2), atomicOf("2.0", 0), atomicOf("1.501", 2), atomicOf("0.0000001000", 6)]
   const limits = try Schema.decodeUnknownEffect(WalletSpendLimits)({
     globalRequest: "500000000000000000",
     serviceRequest: "250000000000000000",
@@ -36,8 +37,8 @@ it.effect(`Format and parse exact chain amounts and decode spend-limit schemas w
     autonomousTradesToday: 3,
   })
   try Effect.try(() => assert.deepStrictEqual(
-    [parsed, lamports, tooFine, room.service, room.remaining.serviceDay, room.autonomousTradesToday],
-    [maxUint256, "1250000000", undefined, "inference", "1000000000000000000", 3],
+    [parsed, lamports, tooFine, trailingZeros, room.service, room.remaining.serviceDay, room.autonomousTradesToday],
+    [maxUint256, "1250000000", undefined, ["150", "2", undefined, undefined], "inference", "1000000000000000000", 3],
   ))
 })
 

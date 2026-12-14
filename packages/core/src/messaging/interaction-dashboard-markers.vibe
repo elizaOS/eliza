@@ -39,8 +39,8 @@ function checklistBodyToPlainText(body: string): string | null {
     const content = raw.content.trim()
     if (!content) continue
     const glyph = typeof raw.status === "string"
-      ? (CHECKLIST_STATUS_GLYPHS[raw.status]
-        ?? CHECKLIST_STATUS_GLYPHS.pending)
+      && Object.hasOwn(CHECKLIST_STATUS_GLYPHS, raw.status)
+      ? CHECKLIST_STATUS_GLYPHS[raw.status]
       : CHECKLIST_STATUS_GLYPHS.pending
     lines.push(`- ${glyph} ${content}`)
   }

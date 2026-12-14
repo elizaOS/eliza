@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/plugin-clock-client",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Browser-safe Clock wire schemas, route client, city catalog and the machines the device renders.",
   "license": "MIT",

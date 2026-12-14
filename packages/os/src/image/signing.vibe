@@ -16,7 +16,7 @@ import { apkSource, embeddedApks, matchingEmbeddedApks, packageBytes, presigned,
 import { archiveDigest, archiveEntries, archiveEntry, chainedPartitions, packageRows, properties, stallionSigningMetadata, stockBootAuthority, verifiedBoot } from "./signing-archive.vibe"
 import { canonicalDirectives, macDirectives } from "./signing-mac.vibe"
 import { loadKeyManifest, readSigningJson, SigningRefused, type KeyManifestRow } from "./signing-keys.vibe"
-import { channelDistributionProblems, compatibilityRecord, recordWithAuthority, releaseArtifact, releaseChannel, releaseDescriptorProblems } from "./signing-record.vibe"
+import { channelDistributionProblems, compatibilityRecord, loadReleaseRecord, recordWithAuthority, releaseArtifact, releaseChannel, releaseDescriptorProblems } from "./signing-record.vibe"
 import { verifySource, type VerifySourceOptions } from "./source-lock.vibe"
 
 export { generate, decrypt } from "./key-ceremony.vibe"
@@ -80,6 +80,13 @@ export interface SignReleaseOptions {
   readonly env?: Environment
   readonly managed?: ManagedSigning
   readonly incrementalFrom?: { readonly file: string; readonly sha256: string }
+  readonly additionalIncrementalSources?: readonly PinnedFile[]
+  readonly retainedIncremental?: {
+    readonly source: PinnedFile
+    readonly unsignedTarget: PinnedFile
+    readonly signedTarget: PinnedFile
+    readonly releaseRecord: PinnedFile
+  }
   readonly threads?: number
   readonly dryRun?: boolean
 }
@@ -151,6 +158,7 @@ const signingThreads = Schema.Number.check(
   Schema.isLessThanOrEqualTo(maxSigningThreads),
 )
 schema pinnedFile { readonly file: pathText; readonly sha256: digest }
+type PinnedFile = typeof pinnedFile.Type
 const decodeSignRequest = Schema.decodeUnknownEffect(Schema.Struct({
   descriptor: pathText, product: pathText, channel: pathText, keyManifest: pathText, keysDir: pathText, releasetools: pathText,
   targetFiles: pathText, targetFilesSha256: digest, out: pathText,
@@ -166,6 +174,8 @@ const decodeSignRequest = Schema.decodeUnknownEffect(Schema.Struct({
   managed: Schema.optionalKey(Schema.Struct({ pkcs11Config: pathText, avbSigningHelper: pathText, payloadSigner: pathText,
     payloadSignerSignatureSize: Schema.Number, payloadSignerArgs: Schema.optionalKey(Schema.Array(Schema.String)) })),
   incrementalFrom: Schema.optionalKey(pinnedFile),
+  additionalIncrementalSources: Schema.optionalKey(Schema.Array(pinnedFile)),
+  retainedIncremental: Schema.optionalKey(Schema.Struct({ source: pinnedFile, unsignedTarget: pinnedFile, signedTarget: pinnedFile, releaseRecord: pinnedFile })),
   threads: Schema.optionalKey(signingThreads),
 }), { onExcessProperty: "error" })
 const decodeRecordRequest = Schema.decodeUnknownEffect(Schema.Struct({
@@ -398,6 +408,69 @@ effect function execute(operation: Operation) {
   if (result.code !== 0) throw new SigningRefused({ reason: `${operation.tool} exited ${result.code}: ${result.stderr.trim().slice(-2048)}` })
 }
 
+const historicalRelease = Schema.Struct({ targets: pinnedFile, record: pinnedFile, ota: pinnedFile })
+const decodeRetainedPair = Schema.decodeUnknownEffect(Schema.Struct({
+  source: historicalRelease, target: historicalRelease, unsignedTarget: pinnedFile, channel: pathText, factory: Schema.optionalKey(pathText),
+  keysDir: pathText, releasetools: pathText, out: pathText,
+}), { onExcessProperty: "error" })
+
+export effect function packageRetainedIncremental(raw: unknown) {
+  const files = try FileSystem.FileSystem
+  const path = try Path.Path
+  const pair = try mapError(decodeRetainedPair(raw), (cause) => new SigningRefused({ reason: `Invalid retained pair: ${cause.message}` }))
+  const { model: channel } = try releaseChannel((try readSigningJson(pair.channel)).value)
+  const load = (item: typeof historicalRelease.Type) => effect {
+    const original = try loadReleaseRecord(item.record.file, channel, "history")
+    if (original.sha256 !== item.record.sha256 || original.record.artifacts.ota.type !== "full" ||
+        original.record.artifacts.ota.sha256 !== item.ota.sha256 || original.record.artifacts.signedTargetFiles?.sha256 !== item.targets.sha256 ||
+        (try releaseArtifact(item.ota.file)).sha256 !== item.ota.sha256 || (try releaseArtifact(item.targets.file)).sha256 !== item.targets.sha256) {
+      throw new SigningRefused({ reason: "A retained input differs from its original full release" })
+    }
+    return original.record
+  }
+  const source = try load(pair.source)
+  const target = try load(pair.target)
+  if (!target.inputs || target.inputs.unsignedTargetFilesSha256 !== pair.unsignedTarget.sha256 ||
+      (try releaseArtifact(pair.unsignedTarget.file)).sha256 !== pair.unsignedTarget.sha256 ||
+      pair.source.targets.sha256 === pair.target.targets.sha256 || source.build.fingerprint === target.build.fingerprint ||
+      Number(target.build.dateUtc) <= Number(source.build.dateUtc)) {
+    throw new SigningRefused({ reason: "The retained pair must advance to the original reviewed target" })
+  }
+  const keys = try files.realPath(pair.keysDir)
+  if (!keyStoreAdmitted({ insideWorkTree: !(try outsideGit(keys)), existed: true, ownerOnly: try ownerDirectory(keys) }, 0)) {
+    throw new SigningRefused({ reason: "The retained OTA needs an owner-only key directory outside Git" })
+  }
+  const releaseKey = path.join(keys, "releasekey")
+  try ownerKey(releaseKey + ".pk8")
+  const pem = try files.readFile(releaseKey + ".x509.pem")
+  const cert = try Effect.try({ try: () => certificate(pem), catch: refused })
+  if (cert.testOnly || channel.otaCertificate.tag !== "Sha256" || cert.sha256 !== channel.otaCertificate.hex) throw new SigningRefused({ reason: "The OTA certificate differs from the production channel" })
+  const tools = try files.realPath(pair.releasetools)
+  const tool = path.join(tools, "ota_from_target_files")
+  const binary = try files.stat(tool)
+  if (binary.type !== "File" || (binary.mode & 0o111) === 0) throw new SigningRefused({ reason: "The enrolled ota_from_target_files is not executable" })
+  const output = path.resolve(pair.out)
+  if (try files.exists(output)) throw new SigningRefused({ reason: "Release output already exists" })
+  const inputs = target.inputs
+  const stem = `incremental-${pair.source.targets.sha256}-${pair.target.targets.sha256}`
+  return try scoped(effect {
+    const scratch = try files.makeTempDirectoryScoped({ directory: path.dirname(output), prefix: ".retained-ota-" })
+    const packed = path.join(scratch, "package")
+    try files.makeDirectory(packed, { mode: 0o700 })
+    const ota = path.join(packed, stem + ".zip")
+    try execute({ tool, args: ["-p", path.dirname(tools), "-k", releaseKey, "-i", path.resolve(pair.source.targets.file), path.resolve(pair.target.targets.file), ota], cwd: scratch })
+    const record = try compatibilityRecord({ unsignedTargetFiles: pair.unsignedTarget.file, signedTargetFiles: pair.target.targets.file, ota,
+      channel, inputs, certificates: target.certificates, incrementalFrom: pair.source.targets,
+      ...(pair.factory === undefined ? {} : { factory: pair.factory }), ...(target.build.androidRelease == null ? {} : { androidRelease: target.build.androidRelease }),
+      ...(target.macPermissions === undefined ? {} : { macPermissions: target.macPermissions }) })
+    if (record.build.fingerprint !== target.build.fingerprint || record.artifacts.signedTargetFiles.sha256 !== pair.target.targets.sha256 ||
+        record.payload.metadata["pre-build"] !== source.build.fingerprint) throw new SigningRefused({ reason: "Packaged OTA differs from the retained source or target" })
+    try files.writeFile(path.join(packed, stem + ".json"), rowText.encode(`${JSON.stringify(record, null, 2)}\n`), { mode: 0o600, flag: "wx" })
+    try files.rename(packed, output)
+    return { ota: path.join(output, stem + ".zip"), record: path.join(output, stem + ".json") }
+  })
+}
+
 export effect function signRelease(options: SignReleaseOptions) {
   const files = try FileSystem.FileSystem
   const path = try Path.Path
@@ -526,7 +599,19 @@ export effect function signRelease(options: SignReleaseOptions) {
     if (!managedKeyFilesAdmitted(managedKeys)) throw new SigningRefused({ reason: "Managed signing keeps no private key file and hands avbtool only public keys that encode to their reviewed metadata" })
   }
   const previous = options.incrementalFrom
-  if (previous !== undefined && (try releaseArtifact(previous.file)).sha256 !== previous.sha256) throw new SigningRefused({ reason: "Previous target files differ from their reviewed digest" })
+  const additional = options.additionalIncrementalSources ?? []
+  const retained = options.retainedIncremental
+  if (previous !== undefined && (additional.length > 0 || retained !== undefined)) throw new SigningRefused({ reason: "Additional incremental OTAs require a full OTA as the primary release" })
+  if (new Set(additional.map((source) => source.sha256)).size !== additional.length) throw new SigningRefused({ reason: "Each additional incremental source must be distinct" })
+  for (const artifact of [...(previous === undefined ? additional : [previous]), ...(retained === undefined ? [] : [retained.source, retained.signedTarget, retained.unsignedTarget])]) {
+    if ((try releaseArtifact(artifact.file)).sha256 !== artifact.sha256) throw new SigningRefused({ reason: "Previous target files differ from their reviewed digest" })
+  }
+  const historic = retained === undefined ? undefined : try loadReleaseRecord(retained.releaseRecord.file, channel, "history")
+  if (retained !== undefined && (historic === undefined || historic.sha256 !== retained.releaseRecord.sha256 || historic.record.artifacts.ota.type !== "full" ||
+      historic.record.artifacts.signedTargetFiles?.sha256 !== retained.signedTarget.sha256 ||
+      historic.record.inputs?.unsignedTargetFilesSha256 !== retained.unsignedTarget.sha256 || retained.source.sha256 === retained.signedTarget.sha256)) {
+    throw new SigningRefused({ reason: "The retained target must match its original reviewed full release" })
+  }
   const sourceRoot = try files.realPath(options.source.sourceRoot)
   const replacements = try sourceReplacements(sourceRoot, verifiedSource.lock.projects, misc.default_system_dev_certificate ?? defaultDevCertificate,
     [...new Set(requiredApk)], options.keyMap, certificates, keys, dir, options.apkSourceCertificateSha256)
@@ -547,6 +632,9 @@ export effect function signRelease(options: SignReleaseOptions) {
     }
     const work = options.dryRun === true ? output : scratch
     const authority = try stockBootAuthority(channel.device, options.source.factory, channel.stockFactoryImage.tag === "Sha256" ? channel.stockFactoryImage.hex : undefined)
+    if (retained !== undefined) {
+      try verifiedBoot(retained.signedTarget.file, channel.device, descriptor.avb.publicKeySha256, descriptor.avb.algorithm, authority)
+    }
     if (channel.device === "stallion") {
       const unsignedBoot = try verifiedBoot(unsigned, channel.device, undefined, descriptor.avb.algorithm, authority)
       const root = unsignedBoot.rollbackIndexes.find((row) => row.partition === "vbmeta")
@@ -574,23 +662,45 @@ export effect function signRelease(options: SignReleaseOptions) {
     const threads = options.threads ?? (managed === undefined ? defaultKeyFileThreads(defaultMaxKeyFileThreads) : minSigningThreads)
     const sign: Operation = { tool: path.join(tools, "sign_target_files_apks"), args: ["-p", path.dirname(tools), "--threads", String(threads), ...token, "-o", "-d", dir, ...apkArgs, ...apexArgs, ...apexHelper, ...boot,
       "--package_key", otaKey, ...signerArgs, unsigned, signed], cwd: sourceRoot }
-    const pack: Operation = { tool: path.join(tools, "ota_from_target_files"), args: ["-p", path.dirname(tools), ...token, "-k", otaKey, ...signerArgs,
-      ...(previous === undefined ? [] : ["-i", path.resolve(previous.file)]), signed, ota], cwd: sourceRoot }
-    const commands = [sign, pack]
+    const target = { signed, unsigned, historic: undefined }
+    const retainedStem = retained === undefined ? "" : `incremental-${retained.source.sha256}-${retained.signedTarget.sha256}`
+    const packagesToBuild = [
+      { source: previous, ota, recordName: "release-record.json", target },
+      ...additional.map((source) => ({ source, ota: path.join(work, `incremental-${source.sha256}.zip`), recordName: `incremental-${source.sha256}.json`, target })),
+      ...(retained === undefined || historic === undefined ? [] : [{
+        source: retained.source, ota: path.join(work, `${retainedStem}.zip`), recordName: `${retainedStem}.json`,
+        target: { signed: path.resolve(retained.signedTarget.file), unsigned: path.resolve(retained.unsignedTarget.file), historic: historic.record },
+      }]),
+    ]
+    const payloadsToPack = packagesToBuild.map((entry) => ({
+      ...entry,
+      operation: { tool: path.join(tools, "ota_from_target_files"), args: ["-p", path.dirname(tools), ...token, "-k", otaKey, ...signerArgs,
+        ...(entry.source === undefined ? [] : ["-i", path.resolve(entry.source.file)]), entry.target.signed, entry.ota], cwd: sourceRoot },
+    }))
+    const commands = [sign, ...payloadsToPack.map((entry) => entry.operation)]
     if (options.dryRun === true) return { ran: false, dryRun: true, commands, signingMode, distributionProblems, record: null }
     try execute(sign)
     const macPermissions = try trustedMacPermissions(unsigned, signed, replacements, certificates.get("platform") ?? "")
     try matchingPackages(unsigned, signed, packages, certificates, options, payloads, dir, { entry: launcher.entry, certificate: application.hex })
     try verifiedBoot(signed, channel.device, descriptor.avb.publicKeySha256, descriptor.avb.algorithm, authority)
-    try execute(pack)
-    const record = try recordWithAuthority({ unsignedTargetFiles: unsigned, signedTargetFiles: signed, ota, channel, certificates: Object.fromEntries(certificates), macPermissions,
-      inputs: { unsignedTargetFilesSha256: input.sha256, productDescriptorSha256: release.sha256, sourceLockSha256: verifiedSource.lock.digest, signingMode },
-      androidRelease: descriptor.device.androidRelease, ...(previous === undefined ? {} : { incrementalFrom: previous }) }, authority)
+    for (const entry of payloadsToPack) {
+      try execute(entry.operation)
+      const priorRecord = entry.target.historic
+      const recordedMac = priorRecord === undefined ? macPermissions : priorRecord.macPermissions
+      const androidRelease = priorRecord === undefined ? descriptor.device.androidRelease : priorRecord.build.androidRelease
+      const record = try recordWithAuthority({ unsignedTargetFiles: entry.target.unsigned, signedTargetFiles: entry.target.signed, ota: entry.ota, channel,
+        certificates: priorRecord?.certificates ?? Object.fromEntries(certificates),
+        ...(recordedMac === undefined ? {} : { macPermissions: recordedMac }),
+        inputs: priorRecord?.inputs ?? { unsignedTargetFilesSha256: input.sha256, productDescriptorSha256: release.sha256, sourceLockSha256: verifiedSource.lock.digest, signingMode },
+        ...(androidRelease == null ? {} : { androidRelease }), ...(entry.source === undefined ? {} : { incrementalFrom: entry.source }) }, authority)
+      if (priorRecord !== undefined && (record.artifacts.signedTargetFiles?.sha256 !== priorRecord.artifacts.signedTargetFiles?.sha256 ||
+          record.build.fingerprint !== priorRecord.build.fingerprint)) throw new SigningRefused({ reason: "The retained signed target changed while packaging its incremental OTA" })
+      try files.writeFile(path.join(scratch, entry.recordName), rowText.encode(`${JSON.stringify(record, null, 2)}\n`), { mode: 0o600, flag: "wx" })
+    }
     try files.writeFile(path.join(scratch, "avb_pkmd.bin"), avb, { mode: 0o600, flag: "wx" })
-    try files.writeFile(path.join(scratch, "release-record.json"), rowText.encode(`${JSON.stringify(record, null, 2)}\n`), { mode: 0o600, flag: "wx" })
     try files.makeDirectory(output, { mode: 0o700 })
     try Effect.onError(effect {
-      for (const name of [path.basename(signed), path.basename(ota), "avb_pkmd.bin", "release-record.json"]) {
+      for (const name of [path.basename(signed), "avb_pkmd.bin", ...payloadsToPack.flatMap((entry) => [path.basename(entry.ota), entry.recordName])]) {
         try files.rename(path.join(scratch, name), path.join(output, name))
       }
     }, () => ignore(files.remove(output, { recursive: true, force: true })))

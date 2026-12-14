@@ -293,6 +293,10 @@ it.effect("Ship the agent with a pinned Node runtime and only the files my build
     assert.deepStrictEqual(withWorker.workflowWorker, { runtimeDir: "agent/workflow-worker", executable: "worker.mjs", sha256: workerSha })
     assert.includeMembers(withWorker.inventory.map((row) => row.path), ["assets/agent/workflow-worker/worker.mjs", "assets/agent/workflow-worker/lib/helper.mjs"])
 
+    const workerPathBundle = path.join(root, "worker-path-bundle")
+    try writeTree(workerPathBundle, { "agent.mjs": agentText, "manifest.json": JSON.stringify({ ...manifest, workflowWorkerSha256: workerSha }), "workflow-worker": "stray file at the worker runtime path" })
+    assert.strictEqual(try refusal({ ...base, bundleDir: workerPathBundle, workflowWorker, output: out("worker-path") }), "PayloadInputInvalid")
+
     const leftovers = (try files.readDirectory(path.join(root, "out"))).sort()
     assert.deepStrictEqual(leftovers, ["admitted", "both-abis", "built", "sounds", "worker"])
   }

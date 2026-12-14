@@ -20,7 +20,10 @@ connection per (organization, Google subject).
 ### Each capability asks for its scopes from one table, and a grant's capabilities come from its granted scopes alone
 
 `google.basic_identity` is always asked for. Calendar read and write ask for
-`calendar.events` and `calendar.calendarlist.readonly`. Triage asks for
+`calendar.events` and `calendar.calendarlist.readonly`. Drive read asks for
+`drive.readonly` and Drive write asks for `drive` (which also grants Drive
+read); browser OAuth initiation passes `include_granted_scopes=true` so
+adding Drive keeps already-granted Gmail and Calendar scopes intact. Triage asks for
 `gmail.readonly`, drafts for `gmail.compose`, mailbox and manage for
 `gmail.modify`, and send for `gmail.send` (a granted `gmail.compose`
 scope also reports `google.gmail.triage` in `capabilitiesOf`, while triage
@@ -39,33 +42,34 @@ holding only `calendar.events` keeps its primary-calendar access.
 import types.* from "../../shared/types"
 import oauth as O from "../../../core/oauth"
 import registry as N from "../../nativeClients/registry"
-type GoogleCapability = BasicIdentity | GmailTriage | GmailSend | GmailManage | GmailDrafts | GmailMailbox | CalendarRead | CalendarWrite
-type GoogleScope = ScopeOpenId | ScopeUserinfoEmail | ScopeUserinfoProfile | ScopeCalendarReadonly | ScopeCalendarEvents | ScopeCalendarListReadonly | ScopeCalendar | ScopeGmailMetadata | ScopeGmailReadonly | ScopeGmailCompose | ScopeGmailModify | ScopeGmailSend
-pure val allCapabilities: List[GoogleCapability] = List(BasicIdentity, GmailTriage, GmailSend, GmailManage, GmailDrafts, GmailMailbox, CalendarRead, CalendarWrite)
-pure val allScopes: List[GoogleScope] = List(ScopeOpenId, ScopeUserinfoEmail, ScopeUserinfoProfile, ScopeCalendarReadonly, ScopeCalendarEvents, ScopeCalendarListReadonly, ScopeCalendar, ScopeGmailMetadata, ScopeGmailReadonly, ScopeGmailCompose, ScopeGmailModify, ScopeGmailSend)
+type GoogleCapability = BasicIdentity | GmailTriage | GmailSend | GmailManage | GmailDrafts | GmailMailbox | CalendarRead | CalendarWrite | DriveRead | DriveWrite
+type GoogleScope = ScopeOpenId | ScopeUserinfoEmail | ScopeUserinfoProfile | ScopeCalendarReadonly | ScopeCalendarEvents | ScopeCalendarListReadonly | ScopeCalendar | ScopeGmailMetadata | ScopeGmailReadonly | ScopeGmailCompose | ScopeGmailModify | ScopeGmailSend | ScopeDriveReadonly | ScopeDrive
+pure val allCapabilities: List[GoogleCapability] = List(BasicIdentity, GmailTriage, GmailSend, GmailManage, GmailDrafts, GmailMailbox, CalendarRead, CalendarWrite, DriveRead, DriveWrite)
+pure val allScopes: List[GoogleScope] = List(ScopeOpenId, ScopeUserinfoEmail, ScopeUserinfoProfile, ScopeCalendarReadonly, ScopeCalendarEvents, ScopeCalendarListReadonly, ScopeCalendar, ScopeGmailMetadata, ScopeGmailReadonly, ScopeGmailCompose, ScopeGmailModify, ScopeGmailSend, ScopeDriveReadonly, ScopeDrive)
 pure def scopesFor(k: GoogleCapability): List[GoogleScope] =
   if (k == BasicIdentity) List(ScopeUserinfoEmail, ScopeUserinfoProfile) else if (k == GmailTriage) List(ScopeGmailReadonly) else if (k == GmailSend) List(ScopeGmailSend)
-  else if (k == GmailDrafts) List(ScopeGmailCompose) else if (k == GmailManage or k == GmailMailbox) List(ScopeGmailModify) else List(ScopeCalendarEvents, ScopeCalendarListReadonly)
+  else if (k == GmailDrafts) List(ScopeGmailCompose) else if (k == GmailManage or k == GmailMailbox) List(ScopeGmailModify) else if (k == DriveRead) List(ScopeDriveReadonly) else if (k == DriveWrite) List(ScopeDrive) else List(ScopeCalendarEvents, ScopeCalendarListReadonly)
 pure def requestedScopes(asked: List[GoogleCapability]): List[GoogleScope] = allScopes.select(s => asked.append(BasicIdentity).some(k => scopesFor(k).includes(s)))
 pure def calendarListGranted(scopes: List[GoogleScope]): bool =
   scopes.includes(ScopeCalendarListReadonly) or scopes.includes(ScopeCalendarReadonly) or scopes.includes(ScopeCalendar)
 pure def grantsCapability(scopes: List[GoogleScope], k: GoogleCapability): bool = {
   val enough = if (k == BasicIdentity) List(ScopeOpenId, ScopeUserinfoEmail, ScopeUserinfoProfile) else if (k == CalendarRead) List(ScopeCalendarReadonly, ScopeCalendarEvents, ScopeCalendar)
     else if (k == CalendarWrite) List(ScopeCalendarEvents, ScopeCalendar) else if (k == GmailTriage) List(ScopeGmailMetadata, ScopeGmailReadonly, ScopeGmailModify, ScopeGmailCompose)
-    else if (k == GmailDrafts) List(ScopeGmailCompose, ScopeGmailModify) else if (k == GmailSend) List(ScopeGmailSend) else List(ScopeGmailModify)
+    else if (k == GmailDrafts) List(ScopeGmailCompose, ScopeGmailModify) else if (k == GmailSend) List(ScopeGmailSend) else if (k == DriveRead) List(ScopeDriveReadonly, ScopeDrive)
+    else if (k == DriveWrite) List(ScopeDrive) else List(ScopeGmailModify)
   enough.some(s => scopes.includes(s))
 }
 pure def capabilitiesOf(scopes: List[GoogleScope]): List[GoogleCapability] = allCapabilities.select(k => grantsCapability(scopes, k))
 pure def scopesOf(granted: List[GoogleScope]): List[GoogleScope] = allScopes.select(s => granted.includes(s))
-pure val askedValues = Set(List(), List(GmailTriage), List(GmailSend, CalendarWrite), List(GmailManage, GmailDrafts), List(GmailMailbox, CalendarRead))
-pure val scopesValues = Set(List(), List(ScopeCalendarListReadonly), List(ScopeGmailModify), List(ScopeCalendarReadonly, ScopeGmailCompose), List(ScopeCalendar, ScopeGmailMetadata, ScopeGmailSend), List(ScopeOpenId))
+pure val askedValues = Set(List(), List(GmailTriage), List(GmailSend, CalendarWrite), List(GmailManage, GmailDrafts), List(GmailMailbox, CalendarRead), List(DriveRead), List(DriveWrite, GmailTriage))
+pure val scopesValues = Set(List(), List(ScopeCalendarListReadonly), List(ScopeGmailModify), List(ScopeCalendarReadonly, ScopeGmailCompose), List(ScopeCalendar, ScopeGmailMetadata, ScopeGmailSend), List(ScopeOpenId), List(ScopeDriveReadonly), List(ScopeDrive))
 pure def lawCalendarListScopeGrantsOnlyCalendarList(scopes: List[GoogleScope]): bool =
   (scopes == List(ScopeCalendarListReadonly)) implies
     (calendarListGranted(scopes) and not(grantsCapability(scopes, CalendarRead)) and not(grantsCapability(scopes, CalendarWrite)))
 pure def lawEveryAskedCapabilityIsGrantedByItsScopes(asked: List[GoogleCapability]): bool = asked.every(k => capabilitiesOf(requestedScopes(asked)).includes(k))
 pure def lawStrongerAccessImpliesWeaker(scopes: List[GoogleScope]): bool = {
   val held = capabilitiesOf(scopes)
-  (held.includes(CalendarWrite) implies held.includes(CalendarRead)) and (held.includes(GmailManage) iff held.includes(GmailMailbox)) and (held.includes(GmailMailbox) implies (held.includes(GmailTriage) and held.includes(GmailDrafts)))
+  (held.includes(CalendarWrite) implies held.includes(CalendarRead)) and (held.includes(DriveWrite) implies held.includes(DriveRead)) and (held.includes(GmailManage) iff held.includes(GmailMailbox)) and (held.includes(GmailMailbox) implies (held.includes(GmailTriage) and held.includes(GmailDrafts)))
 }
 ```
 

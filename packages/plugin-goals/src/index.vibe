@@ -168,12 +168,19 @@ export const goalsOverviewProvider: Provider = defineProvider(goalsOverviewProvi
       provide GoalDirectory = directory {
         return try listGoals(ownerId, "ActiveGoals")
       }
-    }, () => [] as GoalViewRow[]))
+    }, () => null as GoalViewRow[] | null))
     const archivedGoals = await runPromise(Effect.orElseSucceed(effect {
       provide GoalDirectory = directory {
         return try listGoals(ownerId, "ArchivedGoals")
       }
-    }, () => [] as GoalViewRow[]))
+    }, () => null as GoalViewRow[] | null))
+    if (activeGoals === null || archivedGoals === null) {
+      return {
+        text: "The owner's goals overview is unavailable because goal storage could not be read.",
+        values: {},
+        data: { ownerId, activeGoals: [], archivedGoals: [], total: 0, unavailable: true },
+      }
+    }
     const lines = [
       ...(activeGoals.length === 0 ? [] : ["# Active goals", ...activeGoals.map(formatGoalLine)]),
       ...(archivedGoals.length === 0 ? [] : ["# Archived goals", ...archivedGoals.map(formatGoalLine)]),

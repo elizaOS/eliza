@@ -26,7 +26,7 @@ export type PreparedContent =
   | { readonly ok: false; readonly contentKind: "UnwalkableStructure"; readonly redaction: "StructureRefused"; readonly reason: string }
 
 const DEFAULT_SECRET_PATTERNS: readonly RegExp[] = [
-  /\b(?:sk|pk|rk|ghp|gho|glpat|xox[baprs])-[A-Za-z0-9_-]{8,}\b/gu,
+  /\b(?:sk|pk|rk|ghp|gho|glpat|xox[baprsoe])-[A-Za-z0-9_-]{8,}\b/gu,
   /\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*\b/giu,
   /\b(?:\d[ -]?){13,19}\b/gu,
 ]

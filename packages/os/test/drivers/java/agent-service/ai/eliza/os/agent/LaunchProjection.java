@@ -39,7 +39,7 @@ public final class LaunchProjection {
     AgentCredentials.Account owner = account == null ? null : new AgentCredentials.Account((String) account.get("userId"), (String) account.get("organizationId"));
     String document = config.launchDocument(owner,
       worker == null ? null : new AgentConfig.WorkflowWorker((String) worker.get("runtimeDir"), (String) worker.get("executable"), (String) worker.get("sha256")),
-      google == null ? null : new AgentConfig.GoogleConsent((Boolean) google.get("gmailChanges"), (Boolean) google.get("calendarEdits")));
+      google == null ? null : new AgentConfig.GoogleConsent((Boolean) google.get("gmailChanges"), (Boolean) google.get("calendarEdits"), Boolean.TRUE.equals(google.get("driveChanges"))));
     Map<String, Object> held = frame == null ? null : (Map<String, Object>) frame.get("credential");
     LaunchFrame first = frame == null ? null : config.initialFrame(
       (String) frame.get("token"), ((BigDecimal) frame.get("epoch")).longValueExact(),

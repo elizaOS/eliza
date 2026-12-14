@@ -8,7 +8,11 @@ This specification defines the durable 9-status task state machine, coordinator 
 
 ### A task transitions only along valid lifecycle edges and respects coordinator authority
 
-Tasks begin in `TaskOpen` with zero retries and zero verification attempts. Only the elected coordinator session may submit a task into `TaskValidating`; contributor receipts never advance the task into validation. Terminal states (`TaskDone`, `TaskFailed`, `TaskArchived`) never resume work directly without an explicit reopen or restart transition.
+Tasks begin in `TaskOpen` with zero retries and zero verification attempts. Reopening clears the prior coordinator. The first worker to occupy that role in the new generation can submit the corrected work for verification. Only the elected coordinator session may submit a task into `TaskValidating`; contributor receipts never advance the task into validation. Terminal states (`TaskDone`, `TaskFailed`, `TaskArchived`) never resume work directly without an explicit reopen or restart transition.
+
+If the elected coordinator stopped, was cancelled or exited with an error, asking for another worker cannot replace it. The owner inspects the interrupted work, archives the task and reopens it to elect a new coordinator. A completed coordinator can still supply its saved report when a queued wave finishes.
+
+A task bound to a project keeps that directory across retries and reopening. The shell checks the directory before attaching or dispatching a worker and before taking its coordinator’s evidence. An owner working in a different project starts a separate task. For a native multi-lane change, the coordinator submits the combined work only after all planned lanes finish their turns. Queued workers keep their lane assignments and the original comparison baseline. Cancelling a lane cannot certify the remaining subset.
 
 ```quint
 type TaskStatus = TaskOpen | TaskActive | TaskWaitingOnUser | TaskBlocked | TaskValidating | TaskDone | TaskFailed | TaskArchived | TaskInterrupted
@@ -81,7 +85,9 @@ pure val eval_witness_sometimesInterrupted = ("activateTask", "pauseTask")
 
 ### Verification and crash retries are strictly bounded and archive or reopen preserve generation monotonicity
 
-Validation passes move a `TaskValidating` task to `TaskDone`. Validation failure either returns the task to `TaskActive` while under `maxAutoVerify` or transitions to `TaskFailed` once the budget is exhausted. A human override with evidence may pass or fail validation explicitly. Crash retries increment `retryCount` up to `maxRetries` before transitioning to `TaskFailed`. Archiving moves any non-archived task to `TaskArchived`; reopening or restarting increments the task generation and clears terminal validation so stale evidence cannot apply.
+Validation passes move a `TaskValidating` task to `TaskDone`. Validation failure either returns the task to `TaskActive` while under `maxAutoVerify` or transitions to `TaskFailed` once the budget is exhausted. A human override with evidence may pass or fail validation explicitly. Crash retries increment `retryCount` up to `maxRetries` before transitioning to `TaskFailed`. Archiving moves any non-archived task to `TaskArchived`; reopening or restarting increments the task generation and clears terminal validation so stale evidence cannot apply. Reopening clears the coordinator election. A late review cannot change a later generation or verification attempt, and validation cannot use the evidence of a failed review.
+
+Archiving through the task controls withdraws the task’s queue entries and stops its live workers. The owner can still inspect their history. Ordinary history hides archived tasks. A request for their status includes them unless the owner explicitly excludes them. Looking up an archived task or its session in detail still shows it. An invalid status filter is refused. If an owner cancels a participating session during evaluation, or the reviewed files change before a passing verdict is applied, the current attempt follows the failed-validation transition. The stale result supplies no decision or evidence. A caller disconnecting after a completed turn can leave its independent review running.
 
 ```quint
 pure def canPassValidation(t: TaskLifecycle): bool =
@@ -114,11 +120,13 @@ pure def archiveTask(t: TaskLifecycle): TaskLifecycle =
 pure def canReopenTask(t: TaskLifecycle): bool =
   isTerminalTaskStatus(t.status)
 pure def reopenTask(t: TaskLifecycle): TaskLifecycle =
-  { ...t, status: TaskOpen, archived: false, paused: false, validated: false, retryCount: 0, autoVerifyAttempts: 0, generation: t.generation + 1 }
+  { ...t, status: TaskOpen, archived: false, paused: false, hasCoordinator: false, validated: false, retryCount: 0, autoVerifyAttempts: 0, generation: t.generation + 1 }
 pure def canRestartTask(t: TaskLifecycle): bool =
   t.status != TaskArchived
 pure def restartTask(t: TaskLifecycle): TaskLifecycle =
   { ...t, status: TaskActive, archived: false, paused: false, validated: false, retryCount: 0, autoVerifyAttempts: 0, hasCoordinator: true, generation: t.generation + 1 }
+pure def stepReopenRequiresNewCoordinator(before: TaskLifecycle, via: str, after: TaskLifecycle): bool =
+  via == "reopenTask" implies not(after.hasCoordinator)
 pure def stepGenerationNeverDecreases(before: TaskLifecycle, after: TaskLifecycle): bool =
   after.generation >= before.generation
 pure def lawContributorNeverEntersValidation(t: TaskLifecycle): bool =

@@ -4,17 +4,17 @@ import type { HttpClientResponse } from "effect/http"
 export error ProviderBodyTooLarge
 export error ProviderBodyUnavailable
 
-function joined(chunks: ReadonlyArray<Uint8Array>, size: number): string {
+function joinedBytes(chunks: ReadonlyArray<Uint8Array>, size: number): Uint8Array {
   const bytes = new Uint8Array(size)
   let offset = 0
   for (const chunk of chunks) {
     bytes.set(chunk, offset)
     offset += chunk.length
   }
-  return new TextDecoder().decode(bytes)
+  return bytes
 }
 
-export effect function boundedText(response: HttpClientResponse.HttpClientResponse, maxBytes: number): string!(ProviderBodyTooLarge | ProviderBodyUnavailable) {
+export effect function boundedBytes(response: HttpClientResponse.HttpClientResponse, maxBytes: number): Uint8Array!(ProviderBodyTooLarge | ProviderBodyUnavailable) {
   const declared = Number(response.headers["content-length"] ?? "0")
   if (declared > maxBytes) throw new ProviderBodyTooLarge()
   const read = try Stream.runFoldEffect(
@@ -26,5 +26,10 @@ export effect function boundedText(response: HttpClientResponse.HttpClientRespon
       return succeed({ size: seen.size + chunk.length, chunks: seen.chunks })
     }
   )
-  return joined(read.chunks, read.size)
+  return joinedBytes(read.chunks, read.size)
+}
+
+export effect function boundedText(response: HttpClientResponse.HttpClientResponse, maxBytes: number): string!(ProviderBodyTooLarge | ProviderBodyUnavailable) {
+  const bytes = try boundedBytes(response, maxBytes)
+  return new TextDecoder().decode(bytes)
 }

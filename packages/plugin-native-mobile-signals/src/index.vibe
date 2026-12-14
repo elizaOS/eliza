@@ -6,10 +6,12 @@ import {
   Rejected,
   machine,
   mayObserveSignal,
+  type MobileMonitor,
   type MobileSignal,
   type SignalGrants,
 } from "../gen/nativeMobileSignals.effect.vibe"
 import type {
+  MobileSignalsHealthSnapshot,
   MobileSignalsPlugin,
   MobileSignalsSignal,
   MobileSignalsStartOptions,
@@ -109,6 +111,27 @@ export function classifyMobileSignal(signal: MobileSignalsSignal): MobileSignal 
   return "DeviceWake"
 }
 
+function healthDataPresent(health: Pick<MobileSignalsHealthSnapshot, "permissions" | "sleep" | "biometrics">): boolean {
+  return health.permissions.sleep || health.permissions.biometrics ||
+    health.sleep.available || health.sleep.asleepAt !== null || health.sleep.awakeAt !== null ||
+    health.biometrics.heartRateBpm !== null || health.biometrics.restingHeartRateBpm !== null ||
+    health.biometrics.heartRateVariabilityMs !== null || health.biometrics.respiratoryRate !== null ||
+    health.biometrics.bloodOxygenPercent !== null
+}
+
+function screenTimeDataPresent(signal: MobileSignalsSignal): boolean {
+  return signal.source === "mobile_health" && (
+    signal.screenTime.reportAvailable || signal.screenTime.coarseSummaryAvailable ||
+    (signal.screenTime.android?.totalTimeForegroundMs ?? null) !== null
+  )
+}
+
+function mayPublishSignal(monitor: MobileMonitor, generation: number, grants: SignalGrants, signal: MobileSignalsSignal): boolean {
+  return mayObserveSignal(monitor, generation, grants, classifyMobileSignal(signal)) &&
+    (signal.source !== "mobile_health" || !healthDataPresent(signal) || mayObserveSignal(monitor, generation, grants, "HealthSignal")) &&
+    (!screenTimeDataPresent(signal) || mayObserveSignal(monitor, generation, grants, "ScreenTimeSignal"))
+}
+
 export effect function currentMobileMonitor() {
   const monitor = try Machine
   return try monitor.get()
@@ -167,7 +190,7 @@ export effect function observeMobileSignals(
     tryPromise(() => port.addListener("signal", (signal) => {
       const current = runSync(monitor.get())
       const kind = classifyMobileSignal(signal)
-      if (mayObserveSignal(current, generation, grants(), kind)) {
+      if (mayPublishSignal(current, generation, grants(), signal)) {
         onSignal(signal, kind)
       }
     })),
@@ -195,6 +218,9 @@ export effect function readMobileSignalSnapshot(
   }
   if (signalKind === "HealthSignal" || signalKind === "ScreenTimeSignal") {
     if (reply.healthSnapshot === undefined || reply.healthSnapshot === null) {
+      throw new MobileObservationRefused()
+    }
+    if (healthDataPresent(reply.healthSnapshot) && !mayObserveSignal(after, before.generation, grants(), "HealthSignal")) {
       throw new MobileObservationRefused()
     }
     return reply.healthSnapshot

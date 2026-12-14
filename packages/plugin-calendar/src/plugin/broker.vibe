@@ -1,0 +1,122 @@
+// spec/calendar/managedFeed.md, "The agent reads managed calendars through the device's broker when the host names one, and otherwise through its cloud link"; spec/calendar/managedFeed.md, "The calendar broker's bearer leaves only to its shape check and the authorization header of a broker read"
+import type { CloudLinkReply, CloudLinkRequest } from "@elizaos/agent"
+import type { IAgentRuntime } from "@elizaos/core"
+import type { CloudCalendarLink } from "@elizaos/plugin-calendar-client"
+import { FetchHttpClient, HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
+import { calendarReaderOf, managedCalendarReadBrokerToken, Schemas, type SecretCalendarBrokerBearer } from "../../gen/calendar__managedFeed.effect.vibe"
+import { calendarBrokerAuthorized, calendarBrokerBearerWellFormed } from "./broker.egress.vibe"
+
+const brokerPath = "/__owner-gmail"
+const googlePrefix = "/api/v1/eliza/google/"
+const brokerReplyLimit = 8_388_608
+const brokerTimeout = "120 seconds"
+const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
+
+const brokerRefusalStatus: ReadonlyMap<string, number> = new Map<string, number>([
+  ["not-private", 400],
+  ["request-too-large", 400],
+  ["not-brokered", 400],
+  ["not-authorized", 401],
+  ["sign-in-required", 401],
+  ["mail-lease-upgrade-required", 403],
+  ["reply-too-large", 502],
+  ["cloud-unreachable", 503],
+])
+
+error CalendarBrokerUnreachable { detail: string }
+
+function calendarBrokerPrivate(endpoint: string, bearer: Redacted.Redacted<SecretCalendarBrokerBearer> | undefined): boolean {
+  const url = URL.parse(endpoint)
+  return url !== null && url.href === endpoint && url.protocol === "http:" && url.hostname === "127.0.0.1" && url.port !== "" && url.pathname === brokerPath
+    && url.search === "" && url.hash === "" && url.username === "" && url.password === "" && bearer !== undefined && calendarBrokerBearerWellFormed(bearer)
+}
+
+function brokerReasonOf(status: number, body: unknown): string | undefined {
+  if (status < 400 || typeof body !== "object" || body === null || "error" in body || !("reason" in body) || typeof body.reason !== "string") return undefined
+  return brokerRefusalStatus.has(body.reason) ? body.reason : undefined
+}
+
+function safeReadPath(path: string): boolean {
+  if (!path.startsWith(googlePrefix) || path.startsWith("//")) return false
+  const parsed = URL.parse(path, "http://127.0.0.1")
+  return parsed !== null && parsed.origin === "http://127.0.0.1" && parsed.pathname.startsWith(googlePrefix)
+}
+
+effect function boundedText(response: HttpClientResponse.HttpClientResponse): string!CalendarBrokerUnreachable {
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for try (const chunk of Stream.mapError(response.stream, () => new CalendarBrokerUnreachable({ detail: "stream failed" }))) {
+    size += chunk.length
+    if (size > brokerReplyLimit) break
+    chunks.push(chunk)
+  }
+  if (size > brokerReplyLimit) throw new CalendarBrokerUnreachable({ detail: "reply-too-large" })
+  const bytes = new Uint8Array(size)
+  chunks.reduce((offset, chunk) => { bytes.set(chunk, offset); return offset + chunk.length }, 0)
+  return new TextDecoder().decode(bytes)
+}
+
+export function calendarBrokerLink(
+  endpoint: string,
+  bearer: Redacted.Redacted<SecretCalendarBrokerBearer>,
+  http: Layer.Layer<HttpClient.HttpClient>,
+  writeLink?: CloudCalendarLink,
+): CloudCalendarLink {
+  return {
+    request(request: CloudLinkRequest): Promise<CloudLinkReply> {
+      if (request.method !== "GET" || request.body !== undefined) {
+        return writeLink !== undefined
+          ? writeLink.request(request)
+          : Promise.resolve({ kind: "changes-off", operation: "calendar_edit" })
+      }
+      if (!safeReadPath(request.path)) {
+        return Promise.resolve({ kind: "refused", status: 400, body: { reason: "not-brokered" } })
+      }
+      const exchange = effect {
+        const prepared = HttpClientRequest.setHeader(calendarBrokerAuthorized(HttpClientRequest.get(endpoint + request.path), bearer), "accept", "application/json")
+        const response = Effect.provideService(HttpClient.execute(prepared), FetchHttpClient.RequestInit, { redirect: "error" })
+          catch effect () => { throw new CalendarBrokerUnreachable({ detail: "transport failed" }) }
+        const raw = boundedText(response) catch effect (failure) => {
+          if (failure.detail === "reply-too-large") return undefined
+          throw failure
+        }
+        if (raw === undefined) return { kind: "refused", status: 502, body: { reason: "reply-too-large" } } satisfies CloudLinkReply
+        const decoded = decodeJson(raw)
+        const body = decoded._tag === "Some" ? decoded.value : undefined
+        const reason = brokerReasonOf(response.status, body)
+        if (reason === "cloud-unreachable") throw new CalendarBrokerUnreachable({ detail: "cloud-unreachable" })
+        if (reason !== undefined) return { kind: "refused", status: brokerRefusalStatus.get(reason) ?? response.status, body } satisfies CloudLinkReply
+        if (response.status >= 200 && response.status < 300) {
+          if (body === undefined) throw new CalendarBrokerUnreachable({ detail: "invalid-response" })
+          return { kind: "answered", status: response.status, body } satisfies CloudLinkReply
+        }
+        return { kind: "refused", status: response.status, body: body ?? raw } satisfies CloudLinkReply
+      }
+      const run = effect {
+        provide http {
+          return try timeoutOrElse(exchange, { duration: brokerTimeout, orElse: () => fail(new CalendarBrokerUnreachable({ detail: "timeout" })) })
+        }
+      }
+      return runPromise(run, request.signal === undefined ? undefined : { signal: request.signal })
+    },
+  }
+}
+
+export function calendarLinkOf(
+  endpoint: string,
+  bearer: Redacted.Redacted<SecretCalendarBrokerBearer> | undefined,
+  http: Layer.Layer<HttpClient.HttpClient>,
+  cloudLink: CloudCalendarLink | undefined,
+): CloudCalendarLink | undefined {
+  switch (calendarReaderOf(endpoint !== "", calendarBrokerPrivate(endpoint, bearer), cloudLink !== undefined)) {
+    case "DeviceCalendarBroker": return bearer === undefined ? undefined : calendarBrokerLink(endpoint, bearer, http, cloudLink)
+    case "CloudCalendarLinkMode": return cloudLink
+    case "CalendarNotOffered": return undefined
+  }
+}
+
+export effect function agentCalendarLink(runtime: IAgentRuntime, cloudLink: CloudCalendarLink | undefined): (CloudCalendarLink | undefined)!! {
+  const endpoint = try orDie(Config.withDefault(Config.String("ELIZA_MANAGED_CALENDAR_READ_BROKER"), ""))
+  const bearer = runtime.getSecret(managedCalendarReadBrokerToken.instance, Schemas.SecretCalendarBrokerBearer)
+  return calendarLinkOf(endpoint, bearer, FetchHttpClient.layer, cloudLink)
+}

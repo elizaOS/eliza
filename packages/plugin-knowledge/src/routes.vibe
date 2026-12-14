@@ -95,7 +95,7 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
     },
     {
       method: "GET",
-      path: `${base}/documents/:docId`,
+      path: `${base}/documents/{docId}`,
       handler: (input) => withDoc(input, async (service, viewer, docId) => {
         const detail = await service.readDocument(viewer, docId)
         if (detail === undefined) return refused(404, "KNOWLEDGE_NOT_FOUND", "Document was not found or is not accessible.")
@@ -156,7 +156,7 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
     },
     {
       method: "PATCH",
-      path: `${base}/documents/:docId/pin`,
+      path: `${base}/documents/{docId}/pin`,
       maxBodyBytes: 4_096,
       handler: (input) => withService(input.principalId, async (service, viewer) => {
         const docId = (input.parameters.get("docId") ?? "").trim()
@@ -172,7 +172,7 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
     },
     {
       method: "PATCH",
-      path: `${base}/documents/:docId/share`,
+      path: `${base}/documents/{docId}/share`,
       maxBodyBytes: 16_384,
       handler: (input) => withService(input.principalId, async (service, viewer) => {
         const docId = (input.parameters.get("docId") ?? "").trim()
@@ -188,7 +188,7 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
     },
     {
       method: "DELETE",
-      path: `${base}/documents/:docId`,
+      path: `${base}/documents/{docId}`,
       handler: (input) => withDoc(input, async (service, viewer, docId) => {
         const removed = await service.removeDocument(viewer, docId).catch(() => undefined)
         if (removed === undefined) return refused(403, "KNOWLEDGE_REMOVE_REFUSED", "Document removal was refused.")

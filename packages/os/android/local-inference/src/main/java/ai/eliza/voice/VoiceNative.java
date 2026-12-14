@@ -210,4 +210,13 @@ final class VoiceNative {
 
     static native String nativeDescribeImage(
             long ctxHandle, byte[] imageBytes, String mmprojPath, String prompt);
+
+    static native int nativePiiSupported();
+
+    static native int nativePiiLoad(long ctxHandle, String routerPathOrNull, String detectorPath, int nGpuLayers);
+
+    static native void nativePiiUnload(long ctxHandle);
+
+    static native String nativePiiScanUtf8(
+            long ctxHandle, byte[] utf8Text, float routeThreshold, float nerThreshold, boolean recallFirst);
 }

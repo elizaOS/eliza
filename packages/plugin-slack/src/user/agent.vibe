@@ -77,7 +77,7 @@ effect function destinationOf(workspaces: SlackWorkspaces, account: SlackAccount
     const [one, ...others] = matches
     if (one === undefined) throw new SlackAsked({ text: `No one named "${person}" in ${account.teamName}.`, reason: "unknown-person" })
     if (others.length > 0) throw new SlackAsked({ text: `Several people match "${person}": ${matches.slice(0, 5).map((user) => user.realName || user.name).join(", ")}. Say which.`, reason: "several-people" })
-    const direct = (try workspaces.recent(account.accountId, 1000)).find((conversation) => conversation.kind === "direct" && conversation.peer === one.id)
+    const direct = (try workspaces.allConversations(account.accountId)).find((conversation) => conversation.kind === "direct" && conversation.peer === one.id)
     if (direct === undefined && !opening) throw new SlackAsked({ text: `You have no direct messages with ${one.realName || one.name} in ${account.teamName}.`, reason: "no-direct" })
     return { channel: direct?.id ?? (try workspaces.openDirect(account.accountId, one.id)), label: one.realName || one.name, ...threaded }
   }

@@ -16,7 +16,7 @@ import org.json.JSONArray;
     @Permission(alias = "notifications", strings = {Manifest.permission.POST_NOTIFICATIONS})
 })
 public final class ClockAlertsPlugin extends Plugin {
-    private JSObject pending = new JSObject();
+    private final ClockPendingTaps pending = new ClockPendingTaps();
 
     private void accept(Intent intent) {
         if (intent == null || !ClockAlerts.OPEN.equals(intent.getAction())) return;
@@ -27,7 +27,8 @@ public final class ClockAlertsPlugin extends Plugin {
             try {
                 var opened = new ClockAlerts(getContext()).tap(token, false);
                 if (!opened.has("token")) return;
-                pending = JSObject.fromJSONObject(opened);
+                pending.offer(new ClockPendingTaps.Tap(
+                    opened.getString("kind"), opened.getString("remoteId"), opened.getString("token")));
                 getBridge().executeOnMainThread(() -> notifyListeners("clockAlertOpen", new JSObject(), true));
             } catch (Exception failure) { Log.w(ClockAlerts.LOG, "Could not read Clock notification"); }
         });
@@ -72,16 +73,20 @@ public final class ClockAlertsPlugin extends Plugin {
     }
 
     @PluginMethod public void pendingTap(PluginCall call) {
-        ClockAlertReceiver.WORK.execute(() -> call.resolve(pending));
+        ClockAlertReceiver.WORK.execute(() -> {
+            var tap = pending.peek();
+            call.resolve(tap == null ? new JSObject()
+                : new JSObject().put("kind", tap.kind()).put("remoteId", tap.remoteId()).put("token", tap.token()));
+        });
     }
 
     @PluginMethod public void consumeTap(PluginCall call) {
         String token = call.getString("token");
         ClockAlertReceiver.WORK.execute(() -> {
             try {
-                if (token != null && token.equals(pending.getString("token"))) {
+                if (token != null) {
                     new ClockAlerts(getContext()).tap(token, true);
-                    pending = new JSObject();
+                    pending.consume(token);
                 }
                 call.resolve();
             } catch (Exception failure) { call.reject("Could not acknowledge Clock alert", failure); }

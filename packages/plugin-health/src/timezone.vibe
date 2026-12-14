@@ -100,11 +100,14 @@ function localMidnightUtcMs(year: number, month: number, day: number, timeZone: 
   const firstOffset = zoneOffsetMs(wallUtc, timeZone)
   if (firstOffset === undefined) return undefined
   let candidate = wallUtc - firstOffset
+  const seen = new Set<number>([candidate])
   for (let step = 0; step < 3; step += 1) {
     const offset = zoneOffsetMs(candidate, timeZone)
     if (offset === undefined) return undefined
     const refined = wallUtc - offset
     if (refined === candidate) break
+    if (seen.has(refined)) return Math.max(candidate, refined)
+    seen.add(refined)
     candidate = refined
   }
   return candidate

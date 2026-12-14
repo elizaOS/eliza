@@ -1,4 +1,4 @@
-// spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"; spec/discord/index.md, "Every accepted Discord event keeps the captured account and channel"; spec/discord/index.md, "A stale response is tagged, suppressed, or left alone by its policy"; spec/discord/index.md, "Each Discord reply part is stored once even when its send is repeated"; spec/discord/debouncer.md, "Story: Batch inbound Discord bursts and drain active turns cleanly on shutdown"
+// spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"; spec/discord/index.md, "Every accepted Discord event keeps the captured account and channel"; spec/discord/index.md, "A stale response is tagged, suppressed, or left alone by its policy"; spec/discord/index.md, "Each Discord reply part is stored once even when its send is repeated"; spec/discord/debouncer.md, "Story: Batch inbound Discord bursts and drain active turns cleanly on shutdown"; spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
 import {
   ChannelType,
   createUniqueUuid,
@@ -8,6 +8,8 @@ import {
   logger,
   requireConfirmedSendHandlerDelivery,
   Service,
+  toWellFormedUnicode,
+  truncateWellFormed,
   type Content,
   type IAgentRuntime,
   type Media,
@@ -230,7 +232,7 @@ export effect function dispatchDiscordInteraction(
   }, From.gateway) catch () => undefined
   if (admitted === undefined) {
     const denial = dmAccess?.replyMessage ?? "Not authorized to run commands here."
-    tryPromise(() => chat.reply({ content: denial.slice(0, MAX_MESSAGE_LENGTH), ephemeral: true })) catch () => undefined
+    tryPromise(() => chat.reply({ content: truncateWellFormed(denial, MAX_MESSAGE_LENGTH), ephemeral: true })) catch () => undefined
     return
   }
   const opts: Record<string, string | number | boolean | undefined> = {}
@@ -250,9 +252,9 @@ export effect function dispatchDiscordInteraction(
     options: opts,
     reply: async (text, ephemeral) => {
       if (chat.replied || chat.deferred) {
-        await chat.followUp({ content: text.slice(0, MAX_MESSAGE_LENGTH), ephemeral: ephemeral === true })
+        await chat.followUp({ content: truncateWellFormed(text, MAX_MESSAGE_LENGTH), ephemeral: ephemeral === true })
       } else {
-        await chat.reply({ content: text.slice(0, MAX_MESSAGE_LENGTH), ephemeral: ephemeral === true })
+        await chat.reply({ content: truncateWellFormed(text, MAX_MESSAGE_LENGTH), ephemeral: ephemeral === true })
       }
     },
   })) catch () => undefined
@@ -990,7 +992,10 @@ export class DiscordService extends Service {
   async editConnectorMessage(channelId: string, messageId: string, text: string, accountId?: string): Promise<boolean> {
     const msg = await this.fetchChannelMessage(channelId, messageId, accountId)
     if (!msg) return false
-    const clean = chunkDiscordText(text, { maxChars: MAX_MESSAGE_LENGTH })[0]
+    if (toWellFormedUnicode(text).length > MAX_MESSAGE_LENGTH) return false
+    const chunks = chunkDiscordText(text, { maxChars: MAX_MESSAGE_LENGTH, maxLines: Number.MAX_SAFE_INTEGER })
+    if (chunks.length !== 1) return false
+    const clean = chunks[0]
     if (!clean) return false
     await msg.edit({ content: clean, allowedMentions: { parse: [] } })
     return true
@@ -1023,7 +1028,7 @@ export class DiscordService extends Service {
     const threads: unknown = ch.threads
     if (!hasThreadCreator(threads)) return null
     const created = await threads.create({
-      name: params.name.trim().slice(0, 100),
+      name: truncateWellFormed(params.name.trim(), 100),
       ...(params.messageId ? { startMessage: params.messageId } : {}),
     })
     return { id: created.id, name: created.name }

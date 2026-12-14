@@ -3,7 +3,7 @@ import { BGE_SMALL_VECTOR_SPACE } from "@elizaos/core"
 import { catalog, initial, modelOf, type ModelRole } from "../gen/localInference__models.effect.vibe"
 import type { VectorSpace } from "../gen/localInference__textAndEmbeddings.effect.vibe"
 
-export type CatalogId = "model1" | "model2"
+export type CatalogId = "model1" | "model2" | "model3" | "model4"
 
 export interface PublishedFile {
   readonly path: string
@@ -31,6 +31,8 @@ export interface CatalogModel {
 const eliza1Bundle = "https://huggingface.co/elizaos/eliza-1/resolve/main/bundles/e2b"
 const bgeRevision = "d32f8c040ea3b516330eeb75b72bcc2d3a780ab7"
 const bgeFile = "bge-small-en-v1.5-f16.gguf"
+const piiRouterFile = "bert-tiny-pii-router-q8_0.gguf"
+const piiDetectorFile = "nym-pii-multilingual-small-q8_0-emb-f16-body.gguf"
 
 export type Catalog = Readonly<Record<CatalogId, CatalogModel>>
 
@@ -54,6 +56,32 @@ export const curatedModels: Catalog = {
       }],
     },
     embedding: { space: { spaceModel: "BAAI/bge-small-en-v1.5", dimensions: 384, pooling: "ClsPooling" }, spaceId: BGE_SMALL_VECTOR_SPACE },
+  },
+  model3: {
+    id: "model3",
+    name: "bert-tiny-pii-router",
+    role: modelOf(initial, "model3").role,
+    source: {
+      kind: "pinned",
+      files: [{
+        path: piiRouterFile,
+        url: `https://huggingface.co/elizaos/pii-models-gguf/resolve/main/${piiRouterFile}`,
+        sha256: "906d9bc01a8928f158e0ef8779365e759723368aaa867580e6291f1af22fa294",
+      }],
+    },
+  },
+  model4: {
+    id: "model4",
+    name: "nym-pii-multilingual-small",
+    role: modelOf(initial, "model4").role,
+    source: {
+      kind: "pinned",
+      files: [{
+        path: piiDetectorFile,
+        url: `https://huggingface.co/elizaos/pii-models-gguf/resolve/main/${piiDetectorFile}`,
+        sha256: "047dca00892e3aff00ccc500095ab6c95d1f42f94da8a40300862bf4abd7ccf9",
+      }],
+    },
   },
 }
 

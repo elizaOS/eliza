@@ -74,7 +74,7 @@ export function parseListenerStatus(raw: unknown): ListenerStatus {
   if (value.available !== true) return absentListener(value) ? { available: false, reason: "not-installed" } : { available: false }
   const state = listenerState(value.state)
   if (state === undefined) return { available: false }
-  const label = typeof value.label === "string" && value.label.length > 0 && value.label.length <= 80 ? value.label : "Listening off"
+  const label = typeof value.label === "string" && value.label.length > 0 && value.label.length <= 128 ? value.label : "Listening off"
   return { available: true, state, label, consented: value.consented === true, listening: state === "LISTENING" && value.listening === true, microphoneOpen: value.microphoneOpen === true }
 }
 

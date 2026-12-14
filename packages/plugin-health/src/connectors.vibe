@@ -393,7 +393,7 @@ export effect function decodeGoogleFitPayload(ownerId: string, payload: unknown)
       const dataType = (point.dataTypeName ?? datasetSource ?? "").toLowerCase()
       if (dataType.includes("sleep")) {
         const segmentCode = point.value?.[0]?.intVal
-        if (segmentCode === 1) continue
+        if (segmentCode === 1 || segmentCode === 3) continue
         observations.push({ subjectId, sourceId, kind: "SleepInterval", span })
       } else if (dataType.includes("screen")) {
         const label = point.value?.[0]?.stringVal

@@ -16,7 +16,7 @@ import {
 
 const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
 
-function makeFakeTasksPort(options: { scheduled?: boolean; processingScheduled?: boolean } = {}) {
+function makeFakeTasksPort(options: { scheduled?: boolean; processingScheduled?: boolean; cancelled?: boolean; cancelThrows?: boolean } = {}) {
   let listener: ((event: ElizaTasksWakeEvent) => void) | undefined
   let removed = 0
   let cancelCalls = 0
@@ -45,7 +45,8 @@ function makeFakeTasksPort(options: { scheduled?: boolean; processingScheduled?:
     },
     async cancelAll() {
       cancelCalls += 1
-      return { cancelled: true }
+      if (options.cancelThrows === true) throw new Error("cancelAll unavailable")
+      return { cancelled: options.cancelled ?? true }
     },
     async addListener(_name, fn) {
       listener = fn
@@ -163,6 +164,43 @@ it.effect('Wake listener consumes scheduled slots, enforces APNs opt-in for remo
       processingPending: true,
       hasFired: true,
       lastFiredAt: dueAt + 100,
+    })
+  }
+})
+
+it.effect('A failed or refused platform cancellation keeps both wake slots pending so cancellation can be retried (spec/nativeElizaTasks/index.md, "Refresh and processing have separate pending slots")', effect () => {
+  const { port } = makeFakeTasksPort()
+  const { port: refusingPort } = makeFakeTasksPort({ cancelled: false })
+  const { port: throwingPort } = makeFakeTasksPort({ cancelThrows: true })
+
+  provide elizaTasksMachine() {
+    const scheduled = try scheduleTaskWake({ earliestBeginSec: 15, alsoProcessing: true }, port)
+    const refusedCancel = cancelTaskWakes(refusingPort) catch (error) => error instanceof TaskScheduleRefused ? "refused" : "other"
+    const afterRefused = try currentTaskSchedule()
+    const throwingCancel = cancelTaskWakes(throwingPort) catch (error) => error instanceof TaskScheduleRefused ? "other" : "native-failed"
+    const afterThrow = try currentTaskSchedule()
+    const retried = try cancelTaskWakes(port)
+
+    try equal({
+      refusedCancel,
+      refreshKeptAfterRefused: afterRefused.refreshAt === scheduled.schedule.refreshAt,
+      processingKeptAfterRefused: afterRefused.processingAt === scheduled.schedule.processingAt,
+      throwingCancel,
+      refreshKeptAfterThrow: afterThrow.refreshAt === scheduled.schedule.refreshAt,
+      processingKeptAfterThrow: afterThrow.processingAt === scheduled.schedule.processingAt,
+      retriedCancelled: retried.cancelled,
+      afterRetryRefresh: retried.schedule.refreshAt,
+      afterRetryProcessing: retried.schedule.processingAt,
+    }, {
+      refusedCancel: "refused",
+      refreshKeptAfterRefused: true,
+      processingKeptAfterRefused: true,
+      throwingCancel: "native-failed",
+      refreshKeptAfterThrow: true,
+      processingKeptAfterThrow: true,
+      retriedCancelled: true,
+      afterRetryRefresh: 0,
+      afterRetryProcessing: 0,
     })
   }
 })

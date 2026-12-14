@@ -1,0 +1,21 @@
+// spec/agent/voice/session.md, "A turn taken back before its reply started is carried into the utterance in progress, and the next turn names the one it replaces"
+import { assert, it } from "@effect/vitest"
+import { voiceNetworkPorts, type JsonRequest } from "../src/voice/agent-ports.vibe"
+import type { VoiceTurn } from "../src/voice/ports.vibe"
+
+it('A rejoined voice turn names the turn it replaces on the wire (spec/agent/voice/session.md, "A turn taken back before its reply started is carried into the utterance in progress, and the next turn names the one it replaces")', async () => {
+  const posts: Array<{ path: string; body: unknown }> = []
+  const request: JsonRequest = async (_method, path, body) => {
+    posts.push({ path, body })
+    return { status: 200, body: { messageId: "reply-1", text: "ok" } }
+  }
+  const ports = voiceNetworkPorts("conversation-1", request)
+  const first: VoiceTurn = { text: "Text Sam", channelType: "DM", metadata: {}, clientMessageId: "client-1" }
+  const rejoined: VoiceTurn = { text: "Text Sam that I'm running late", channelType: "DM", metadata: {}, clientMessageId: "client-2", supersedes: "client-1" }
+  await ports.turns.send(first, new AbortController().signal)
+  await ports.turns.send(rejoined, new AbortController().signal)
+  assert.deepStrictEqual(posts.map(({ body }) => body), [
+    { text: "Text Sam", channelType: "DM", metadata: {}, clientMessageId: "client-1" },
+    { text: "Text Sam that I'm running late", channelType: "DM", metadata: {}, clientMessageId: "client-2", supersedes: "client-1" },
+  ])
+})

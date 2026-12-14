@@ -4,14 +4,14 @@ import { serviceContractKey, serviceOf } from "../kinds/service.vibe"
 import { declassifyProfileRevision, Machine, machine, type Event as SecretProfileEvent, type Rejected as SecretProfileRejected, type SecretProfile } from "../../gen/core__secretProfile.effect.vibe"
 import type { ElizaError } from "../errors.vibe"
 import { own, type Owned } from "../owned.vibe"
-import { CompositeEntityRecognizer, PII_ENTITY_RECOGNIZER_SERVICE, type PiiEntityRecognizer, type PiiEntityRecognizerService, RegexEntityRecognizer } from "../security/entity-recognizer.vibe"
+import { CompositeEntityRecognizer, LOCAL_PII_REDACTION_ENABLED_SETTING, PII_ENTITY_RECOGNIZER_SERVICE, type PiiEntityRecognizer, type PiiEntityRecognizerService, RegexEntityRecognizer } from "../security/entity-recognizer.vibe"
 import { locateConfiguredSecretFragmentTaint as locateFragmentTaint, type SecretFragment, type SecretFragmentTaintProfile } from "../security/fragment-redaction.vibe"
 import { DEFAULT_PSEUDONYM_BLOCKLIST, PII_SWAP_DISABLED_KINDS_SETTING, PII_SWAP_ENABLED_SETTING, PII_SWAP_EXEMPT_VALUES_SETTING, PseudonymSession, parsePiiSwapList } from "../security/pii-pseudonymizer.vibe"
 import { redactWithSecrets } from "../security/redact.vibe"
 import { createSecretSwapStableKey, parseSecretSwapExemptValues, pseudonymSaltFromStableKey, SECRET_SWAP_ENABLED_SETTING, SECRET_SWAP_EXEMPT_VALUES_SETTING, SecretSwapSession } from "../security/secret-swap.vibe"
 import { deriveKnownSecrets } from "../security/secrets.vibe"
 import { readSecretSetting, SecretSettingRefused, sealedBy, settingNames, type SecretSettingInput, type SecretSettingInstance, type SettingInstance } from "../kinds/setting.vibe"
-import { decryptStringValue, getSalt, type UnsafeProductionSalt } from "../settings.vibe"
+import { decryptStringValue, envelopeKind, getSalt, type UnsafeProductionSalt } from "../settings.vibe"
 import type { Agent, Character } from "../types/agent.vibe"
 import type { LLMModeType } from "../types/model.vibe"
 import type { Service } from "../types/service.vibe"
@@ -142,10 +142,11 @@ effect function storedSetting(key: string): (string | boolean | number | null)!S
   const value = resolveSetting(runtime.character, try runtimeSettings(), key)
   if (typeof value === "number" || typeof value === "boolean") return value
   if (typeof value !== "string") return null
+  if (envelopeKind(value) === "Plaintext") return value
   return try decryptStringValue(value, try getSalt())
 }
 
-effect function sealedKeys(): ReadonlySet<string>!!RuntimeKernel {
+export effect function sealedKeys(): ReadonlySet<string>!!RuntimeKernel {
   const { sealed } = try Settings
   return try Ref.get(sealed)
 }
@@ -155,6 +156,14 @@ export effect function declareSettings(settings: readonly SettingInstance[]): vo
   try Ref.update(sealed, (current) => sealedBy(current, settings))
 }
 
+export effect function restoreSealedKeys(before: ReadonlySet<string>, settings: readonly SettingInstance[]): void!!RuntimeKernel {
+  const { sealed } = try Settings
+  const added = new Set([...sealedBy(before, settings)].filter((key) => !before.has(key)))
+  if (added.size === 0) return
+  try Ref.update(sealed, (current) => new Set([...current].filter((key) => !added.has(key))))
+}
+
+// spec/core/settings.md, "Story: Isolate settings between agents and keys"
 export effect function getSetting(key: string): (string | boolean | number | null)!SettingsFailure!RuntimeKernel {
   if ((try sealedKeys()).has(key)) throw new SecretSettingRefused({ key })
   const value = try storedSetting(key)
@@ -259,10 +268,11 @@ export effect function redactSecrets(text: string): string!!RuntimeKernel {
 
 export effect function getSecretsForRedaction(): Record<string, string>!!RuntimeKernel {
   const { runtime } = try Host
-  const secrets = runtime.character.settings?.secrets
   const result: Record<string, string> = {}
-  for (const [key, value] of Object.entries(secrets && typeof secrets === "object" ? secrets : {})) {
-    if (isCredentialKey(key) && typeof value === "string" && value.length > 0) result[key] = value
+  for (const source of [runtime.character.settings?.secrets, runtime.character.secrets]) {
+    for (const [key, value] of Object.entries(source && typeof source === "object" ? source : {})) {
+      if (isCredentialKey(key) && typeof value === "string" && value.length > 0) result[key] = value
+    }
   }
   for (const key of try sealedKeys()) {
     const value = storedSetting(key) catch () => null
@@ -323,7 +333,8 @@ export effect function createSecretSwapSession(conversation?: string): SecretSwa
 }
 
 export effect function isPiiSwapEnabled(): boolean!SettingsFailure!RuntimeKernel {
-  return try swapEnabled(PII_SWAP_ENABLED_SETTING)
+  if (try swapEnabled(PII_SWAP_ENABLED_SETTING)) return true
+  return try swapEnabled(LOCAL_PII_REDACTION_ENABLED_SETTING)
 }
 
 const piiRecognizerServiceKey = serviceContractKey(

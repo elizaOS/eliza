@@ -5,8 +5,8 @@ Records its arguments in calls.jsonl and writes a target-files shaped like the r
 tool's output: apkcerts.txt rows point at the mapped release keys, nested APK/APEX
 entries carry a CERT entry holding the digest of the certificate the mapped release
 key would sign with, re-signed APEXes carry the release payload key, and IMAGES/
-holds minimal AVB vbmeta structs (header and chain-partition descriptors only, no
-signature) with the configured rollback index. Each *_mac_permissions.xml has every
+holds AVB vbmeta images with the configured rollback index. signedVbmeta signs the
+images and chain descriptors with the temporary RSA key the test generated. Each *_mac_permissions.xml has every
 mapped source certificate replaced as the real tool's ReplaceCerts does: the source is
 read relative to the working directory and skipped silently when it is not there.
 mock.json can skip a package, keep an APEX's test payload key, keep the mac_permissions
@@ -20,6 +20,7 @@ import os
 import re
 import shutil
 import struct
+import subprocess
 import sys
 import xml.etree.ElementTree as ET
 import zipfile
@@ -86,12 +87,23 @@ def repack(data, changes):
 
 def vbmeta(index, location=0, chains=()):
     """AvbVBMetaImageHeader plus chain-partition descriptors in the auxiliary block."""
+    verified = cfg.get('signedVbmeta', False)
+    key = open(os.path.join(keys, 'avb_pkmd.bin'), 'rb').read() if verified else b'release-avb-public-key'
     descriptors = b''
     for name, chain_location in chains:
-        encoded, key = name.encode(), b'release-avb-public-key'
+        encoded = name.encode()
         body = struct.pack('>IIII', chain_location, len(encoded), len(key), 0) + b'\0' * 60 + encoded + key
         body += b'\0' * ((-len(body)) % 8)
         descriptors += struct.pack('>QQ', 4, len(body)) + body
+    if verified:
+        auxiliary = key + descriptors
+        auxiliary += b'\0' * (-len(auxiliary) % 64)
+        header = bytearray(256)
+        struct.pack_into('>4sIIQQI', header, 0, b'AVB0', 1, 0, 576, len(auxiliary), 2)
+        struct.pack_into('>11QII', header, 32, 0, 32, 32, 512, 0, len(key), 0, 0, len(key), len(descriptors), index, 0, location)
+        material = header + auxiliary
+        signature = subprocess.run(['openssl', 'dgst', '-sha256', '-sign', os.path.join(keys, 'avb.pem')], input=material, stdout=subprocess.PIPE, check=True).stdout
+        return header + hashlib.sha256(material).digest() + signature + bytes(32) + auxiliary
     header = b'AVB0' + struct.pack('>II', 1, 0) + struct.pack('>QQ', 0, len(descriptors)) + struct.pack('>I', 1)
     header += struct.pack('>8Q', *([0] * 8)) + struct.pack('>QQ', 0, len(descriptors))
     header += struct.pack('>QII', index, 0, location)

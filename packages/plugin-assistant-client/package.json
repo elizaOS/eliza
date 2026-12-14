@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/plugin-assistant-client",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Browser-safe foreground review operations of the personal assistant.",
   "license": "MIT",

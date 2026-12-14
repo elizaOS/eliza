@@ -99,8 +99,23 @@ export interface PtyRoute {
   routeHandler: (ctx: PtyRouteContext) => Promise<PtyRouteResult>
 }
 
+export interface PtyRouteInput {
+  readonly parameters: ReadonlyMap<string, string>
+  readonly query: ReadonlyMap<string, string>
+  readonly headers: ReadonlyMap<string, string>
+  readonly body: unknown
+  readonly rawBodyBytes?: number
+  readonly signal: AbortSignal
+}
+
+export interface PtyLocalRoute {
+  readonly method: "GET" | "POST" | "DELETE"
+  readonly path: string
+  readonly handler: (input: PtyRouteInput) => Promise<PtyRouteResult>
+}
+
 export interface PtyPlugin extends Plugin {
-  readonly routes: readonly PtyRoute[]
+  readonly routes: readonly PtyLocalRoute[]
 }
 
 export interface BoundedOutputOptions {

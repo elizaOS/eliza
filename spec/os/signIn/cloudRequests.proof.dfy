@@ -163,15 +163,15 @@ lemma ServiceNotEliza(r: cloud__client_DeviceRoute)
   }
 }
 
-lemma GoogleShortGetIsMail(r: cloud__client_DeviceRoute)
+lemma GoogleBrokerGetIsMail(r: cloud__client_DeviceRoute)
   requires r in cloud__client_googleRoutes
   requires r.method_.Get?
-  requires |r.path| <= 6
+  requires |r.path| <= 6 || (|r.path| == 7 && r.path[4] == cloud__client_Segment.Literal("calendar"))
   ensures r.auth.Mail?
 {
   var i :| 0 <= i < |cloud__client_googleRoutes| && cloud__client_googleRoutes[i] == r;
   if i == 8 {
-    assert |r.path| == 7;
+    assert r.path[4] == cloud__client_Segment.Literal("gmail");
   } else if i == 17 {
     assert |r.path| == 8;
   }
@@ -179,7 +179,11 @@ lemma GoogleShortGetIsMail(r: cloud__client_DeviceRoute)
 
 lemma BrokerRouteIsMail(r: cloud__client_DeviceRoute, parts: seq<string>)
   requires r in cloud__client_deviceRoutes
-  requires parts == ["api", "v1", "eliza", "google", "accounts"] || parts == ["api", "v1", "eliza", "google", "gmail", "search"]
+  requires parts == ["api", "v1", "eliza", "google", "accounts"]
+    || parts == ["api", "v1", "eliza", "google", "gmail", "search"]
+    || parts == ["api", "v1", "eliza", "google", "calendar", "calendars"]
+    || parts == ["api", "v1", "eliza", "google", "calendar", "feed"]
+    || parts == ["api", "v1", "eliza", "google", "calendar", "events", "eventId"]
   requires cloud__client_routeMatches(r, cloud__client_HttpMethod.Get, parts)
   ensures r.auth.Mail?
 {
@@ -193,7 +197,18 @@ lemma BrokerRouteIsMail(r: cloud__client_DeviceRoute, parts: seq<string>)
   } else if r in cloud__client_serviceRoutes {
     ServiceNotEliza(r);
   } else {
-    GoogleShortGetIsMail(r);
+    if |parts| == 7 {
+      assert parts[4] == "calendar";
+      assert cloud__client_segmentMatches(r.path[4], "calendar");
+      var i :| 0 <= i < |cloud__client_googleRoutes| && cloud__client_googleRoutes[i] == r;
+      if i == 8 {
+        assert r.path[4] == cloud__client_Segment.Literal("gmail");
+      } else if i == 17 {
+        assert |r.path| == 8;
+      }
+    } else {
+      GoogleBrokerGetIsMail(r);
+    }
   }
 }
 

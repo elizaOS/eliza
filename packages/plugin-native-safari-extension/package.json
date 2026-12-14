@@ -1,7 +1,6 @@
 {
   "name": "@elizaos/capacitor-safari-extension",
-  "version": "4.0.0-alpha.0",
-  "private": true,
+  "version": "3.0.0",
   "type": "module",
   "description": "Bridges the iOS and macOS Safari Web Extension with the local on-device Memory Graph and owner-approved browser actions.",
   "license": "MIT",
@@ -24,6 +23,7 @@
   "devDependencies": {
     "@effect/vitest": "4.1.1",
     "@types/node": "catalog:",
+    "happy-dom": "catalog:",
     "typescript": "catalog:",
     "vibelang": "0.0.13",
     "vibestack": "workspace:*",

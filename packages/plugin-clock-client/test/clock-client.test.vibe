@@ -171,6 +171,11 @@ it.effect('City catalog, time zone helpers, and stopwatch laps behave accurately
   const results = searchCities("japan")
   const now = Date.UTC(2026, 2, 8, 6, 30)
   const dstNext = nextAlarmAt(2, 30, 0, now, "America/New_York")
+  const berlinFirst = nextAlarmAt(2, 30, 0, Date.UTC(2026, 9, 24, 22, 0), "Europe/Berlin")
+  const berlinSecond = nextAlarmAt(2, 30, 0, Date.UTC(2026, 9, 25, 0, 45), "Europe/Berlin")
+  const newYorkFirst = nextAlarmAt(1, 30, 0, Date.UTC(2026, 10, 1, 4, 0), "America/New_York")
+  const lordHoweFirst = nextAlarmAt(1, 45, 0, Date.UTC(2026, 3, 4, 13, 0), "Australia/Lord_Howe")
+  const berlinGap = nextAlarmAt(2, 30, 0, Date.UTC(2026, 2, 29, 0, 45), "Europe/Berlin")
 
   provide StopwatchMachine.machine() {
     const sw = try StopwatchMachine.Machine
@@ -188,6 +193,11 @@ it.effect('City catalog, time zone helpers, and stopwatch laps behave accurately
       assert.isFalse(isTimeZone("Mars/Olympus_Mons"))
       assert.isTrue(isTimeZone(deviceZone()))
       assert.isAbove(dstNext, now)
+      assert.strictEqual(berlinFirst, Date.UTC(2026, 9, 25, 0, 30))
+      assert.strictEqual(berlinSecond, Date.UTC(2026, 9, 25, 1, 30))
+      assert.strictEqual(newYorkFirst, Date.UTC(2026, 10, 1, 5, 30))
+      assert.strictEqual(lordHoweFirst, Date.UTC(2026, 3, 4, 14, 45))
+      assert.strictEqual(berlinGap, Date.UTC(2026, 2, 29, 1, 30))
       assert.strictEqual(paused.accumulatedMs, 3_000)
       assert.strictEqual(paused.laps.length, 1)
       assert.strictEqual(reset.status, "Reset")

@@ -1,0 +1,104 @@
+// spec/drive/index.md, "Drive requests read first, upgrades to write without losing held capabilities, and scopes caches to one session and connection"
+import {
+  driveAccountReadable, driveAskedCapabilities, driveCacheDropped, driveCacheKeyed, driveConsentCapabilities, driveGrantTier,
+  type DriveCacheIdentity, type DriveGrantAsk, type DriveGrantTier,
+} from "../../gen/drive.effect.vibe"
+import type { DriveCapability } from "../../gen/cloud__services__google__drive.effect.vibe"
+import type { DriveAccount } from "./types.vibe"
+
+export const GOOGLE_IDENTITY_CAPABILITY = "google.basic_identity"
+export const DRIVE_READ_CAPABILITY = "google.drive.read"
+export const DRIVE_WRITE_CAPABILITY = "google.drive.write"
+
+const capabilityNames = {
+  CapDriveRead: DRIVE_READ_CAPABILITY,
+  CapDriveWrite: DRIVE_WRITE_CAPABILITY,
+} as const satisfies Record<DriveCapability, string>
+
+const capabilityOrder: readonly DriveCapability[] = ["CapDriveRead", "CapDriveWrite"]
+
+const capabilityByName: ReadonlyMap<string, DriveCapability> = new Map<string, DriveCapability>([
+  [DRIVE_READ_CAPABILITY, "CapDriveRead"],
+  [DRIVE_WRITE_CAPABILITY, "CapDriveWrite"],
+])
+
+export const DRIVE_CAPABILITIES: readonly string[] = capabilityOrder.map((cap) => capabilityNames[cap])
+
+export type DriveGrantStep = "read" | "write"
+export type DriveAccountTier = "none" | "readonly" | "write"
+
+const askOf = {
+  read: "AskDriveRead",
+  write: "AskDriveWrite",
+} as const satisfies Record<DriveGrantStep, DriveGrantAsk>
+
+const tierNames = {
+  DriveNoTier: "none",
+  DriveReadOnlyTier: "readonly",
+  DriveWriteTier: "write",
+} as const satisfies Record<DriveGrantTier, DriveAccountTier>
+
+function heldDriveCapabilities(granted: readonly string[]): DriveCapability[] {
+  const found = new Set<DriveCapability>()
+  for (const name of granted) {
+    const cap = capabilityByName.get(name)
+    if (cap !== undefined) found.add(cap)
+  }
+  return capabilityOrder.filter((cap) => found.has(cap))
+}
+
+function grantOf(account: DriveAccount | null | undefined) {
+  return {
+    connected: account?.connected === true,
+    hasConnection: typeof account?.connectionId === "string" && account.connectionId !== "",
+    held: heldDriveCapabilities(account?.grantedCapabilities ?? []),
+  }
+}
+
+export function driveCapabilitiesFor(step: DriveGrantStep): string[] {
+  const asked = driveAskedCapabilities(askOf[step])
+  return capabilityOrder.filter((cap) => asked.includes(cap)).map((cap) => capabilityNames[cap])
+}
+
+export function driveConsentCapabilitiesFor(step: DriveGrantStep, granted: readonly string[] = []): string[] {
+  const driveCaps = driveConsentCapabilities(askOf[step], heldDriveCapabilities(granted))
+  const merged = new Set<string>([
+    ...granted,
+    ...capabilityOrder.filter((cap) => driveCaps.includes(cap)).map((cap) => capabilityNames[cap]),
+  ])
+  return [...merged]
+}
+
+export function driveAccountIsReadable(account: DriveAccount | null | undefined): account is DriveAccount & { readonly connectionId: string } {
+  return account !== null && account !== undefined && driveAccountReadable(grantOf(account))
+}
+
+export function driveAccountIsWritable(account: DriveAccount | null | undefined): account is DriveAccount & { readonly connectionId: string } {
+  return driveAccountIsReadable(account) && driveGrantTier(grantOf(account)) === "DriveWriteTier"
+}
+
+export function driveAccountGrantTier(account: DriveAccount | null | undefined): DriveAccountTier {
+  return tierNames[driveGrantTier(grantOf(account))]
+}
+
+function cacheIdentityOf(sessionId: string | null | undefined, account: DriveAccount | null | undefined): DriveCacheIdentity {
+  return {
+    session: sessionId ?? "",
+    connection: account?.connectionId ?? "",
+    readable: driveAccountIsReadable(account),
+  }
+}
+
+export function driveCacheKey(sessionId: string | null | undefined, account: DriveAccount | null | undefined): string | null {
+  const identity = cacheIdentityOf(sessionId, account)
+  return driveCacheKeyed(identity) ? JSON.stringify([identity.session, identity.connection, DRIVE_READ_CAPABILITY]) : null
+}
+
+export interface DriveGrantSnapshot {
+  readonly sessionId: string | null
+  readonly account: DriveAccount | null | undefined
+}
+
+export function driveShouldDropCache(before: DriveGrantSnapshot, after: DriveGrantSnapshot): boolean {
+  return driveCacheDropped(cacheIdentityOf(before.sessionId, before.account), cacheIdentityOf(after.sessionId, after.account))
+}

@@ -290,7 +290,7 @@ public final class DeviceKeyClient {
   private static long instant(Map<String, Object> answer, String key) {
     try {
       return Instant.parse(CredentialJson.text(answer, key)).toEpochMilli();
-    } catch (DateTimeParseException bad) {
+    } catch (DateTimeParseException | ArithmeticException bad) {
       throw new CredentialJson.Malformed(key);
     }
   }

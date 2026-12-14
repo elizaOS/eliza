@@ -57,8 +57,10 @@ export function renderTodos(todos: readonly Todo[], includeClosed: boolean): str
   return shown.length === 0 ? "" : ["# Current todos", ...shown.map((todo) => `- ${statusMarks[todo.todoStatus]} ${todo.content} (t-${todo.todoId})`)].join("\n")
 }
 
+const loosePunctuation = /(?<![\p{L}\p{N}])#|#(?=[\p{L}\p{N}])|(?!#)\p{P}/gu
+
 export function normalizeTodoText(text: string): string {
-  return text.normalize("NFKC").toLowerCase().replace(/[\p{P}\p{S}]+/gu, " ").replace(/\s+/gu, " ").trim()
+  return text.normalize("NFKC").toLowerCase().replace(loosePunctuation, " ").replace(/\s+/gu, " ").trim()
 }
 
 function wordsOf(text: string): Set<string> {

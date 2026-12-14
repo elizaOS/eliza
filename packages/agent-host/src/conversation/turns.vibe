@@ -76,6 +76,7 @@ module node {
     metadata: Schema.optionalKey(Schema.JsonObject.check(Schema.makeFilter((data) => Buffer.byteLength(JSON.stringify(data)) <= 64 * 1024))),
     task: Schema.optionalKey(Schema.JsonObject),
     clientMessageId: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(128))),
+    supersedes: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(128))),
   })
   type TurnBody = typeof TurnBody.Type
   const turnBody = Schema.decodeUnknownOption(TurnBody, { onExcessProperty: "error" })
@@ -405,15 +406,16 @@ module node {
     async function send(
       conversation: ConversationRecord, parsed: Extract<ParsedTurn, { kind: "input" }>, signal: AbortSignal, headers: ReadonlyMap<string, string>, stream?: StreamDelivery,
     ): Promise<SendAnswer> {
-      const { text = "", channelType, metadata, images, task, clientMessageId } = parsed.body
+      const { text = "", channelType, metadata, images, task, clientMessageId, supersedes } = parsed.body
       const { roomId } = conversation
       const id = normalizeChatIdempotencyKey(clientMessageId)
       if (clientMessageId !== undefined && id === null) return failure(400, "invalid_message")
+      if (supersedes !== undefined && normalizeChatIdempotencyKey(supersedes) === null) return failure(400, "invalid_message")
       const scope = JSON.stringify([runtime.agentId, owner.user, roomId])
       const inputId = id === null ? undefined : conversationClientUserMemoryId(scope, id)
       const key: KeyedTurn | undefined = inputId === undefined || id === null ? undefined : {
         inputId, replyId: stringToUuid(`conversation-reply:${inputId}`), boot,
-        marker: { version: 1, scope, clientMessageId: id, fingerprint: hashStableJson({ text, channelType: channelType ?? ChannelType.DM, metadata, ...(images === undefined ? {} : { images }), ...(task === undefined ? {} : { task }) }) },
+        marker: { version: 1, scope, clientMessageId: id, fingerprint: hashStableJson({ text, channelType: channelType ?? ChannelType.DM, metadata, ...(images === undefined ? {} : { images }), ...(task === undefined ? {} : { task }), ...(supersedes === undefined ? {} : { supersedes }) }) },
       }
       if (runtime.getModel(ModelType.TEXT_LARGE) === undefined) return failure(503, "INFERENCE_UNAVAILABLE")
       const current = live.get(roomId)
@@ -429,6 +431,22 @@ module node {
       const admitted = Promise.withResolvers<boolean>()
       const admit = (verdict: OpenVerdict) => { admitted.resolve(true); stream?.admit(verdict) }
       const present = () => task === undefined ? undefined : beginChatTask(runtime, task, owner.user)
+
+      // spec/agent/voice/session.md, "A turn taken back before its reply started is carried into the utterance in progress, and the next turn names the one it replaces"
+      async function supersedeAbortedMessage(): Promise<void> {
+        if (supersedes === undefined || busy) return
+        const supersededId = normalizeChatIdempotencyKey(supersedes)
+        if (supersededId === null) return
+        const supersededInputId = conversationClientUserMemoryId(scope, supersededId)
+        const saved = await runtime.getMemoryById(supersededInputId)
+        if (saved === null) return
+        const expected = readDurableConversationChatMarker(saved.content.chatIdempotency)
+        if (saved.roomId !== roomId || saved.entityId !== owner.user || expected?.scope !== scope || expected.clientMessageId !== supersededId) return
+        const reply = await runtime.getMemoryById(stringToUuid(`conversation-reply:${supersededInputId}`))
+        if (reply !== null && storedFailure(reply.content)?.kind !== "aborted") return
+        await runtime.deleteMemory(supersededInputId)
+        if (reply !== null && reply.id !== undefined) await runtime.deleteMemory(reply.id)
+      }
 
       async function sendOwned(interrupt: AbortSignal) {
         if (key !== undefined) {
@@ -481,6 +499,7 @@ module node {
         const attached = stream === undefined ? undefined : await stream.attached
         const deadline = AbortSignal.timeout(turnDeadlineMs)
         const turnSignal = AbortSignal.any(attached === undefined ? [interrupt, deadline] : [interrupt, attached.signal, deadline])
+        await supersedeAbortedMessage()
         const deviceTurn: TurnOptions["device"] = device === undefined
           ? undefined : (message, active) => device.begin({ headers, conversationId: conversation.id, message, requestId: id ?? message.id, signal: active })
         const result = await processTurn(runtime, owner, conversation, text, turnSignal, {

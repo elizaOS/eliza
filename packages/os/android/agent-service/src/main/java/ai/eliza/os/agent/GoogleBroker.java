@@ -10,6 +10,8 @@ public interface GoogleBroker extends AutoCloseable {
   String PATH = "/__owner-gmail";
   String ENDPOINT_VARIABLE = "ELIZA_MANAGED_GMAIL_READ_BROKER";
   String BEARER_VARIABLE = "ELIZA_MANAGED_GMAIL_READ_BROKER_TOKEN";
+  String CALENDAR_ENDPOINT_VARIABLE = "ELIZA_MANAGED_CALENDAR_READ_BROKER";
+  String CALENDAR_BEARER_VARIABLE = "ELIZA_MANAGED_CALENDAR_READ_BROKER_TOKEN";
   Pattern BEARER = Pattern.compile("[A-Za-z0-9_-]{64}");
 
   final class Closed extends IOException {
@@ -24,7 +26,13 @@ public interface GoogleBroker extends AutoCloseable {
 
     public String url() { return "http://127.0.0.1:" + port + PATH; }
 
-    public Map<String, String> environment() { return Map.of(ENDPOINT_VARIABLE, url(), BEARER_VARIABLE, bearer); }
+    public Map<String, String> environment() {
+      return Map.of(
+        ENDPOINT_VARIABLE, url(),
+        BEARER_VARIABLE, bearer,
+        CALENDAR_ENDPOINT_VARIABLE, url(),
+        CALENDAR_BEARER_VARIABLE, bearer);
+    }
 
     @Override public String toString() { return "GoogleBroker.Endpoint(" + port + ")"; }
   }

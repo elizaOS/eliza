@@ -1,0 +1,79 @@
+// spec/signal/agent.md, "Bounded reads run only while signed in and change nothing"
+import { createUniqueUuid, type IAgentRuntime, type Memory, type MessageConnectorTarget, type MessageTargetKind } from "@elizaos/core"
+import type { ChatKind, SignalChat, SignalMessage } from "@elizaos/plugin-signal-client"
+import { maxReadLimit } from "../../gen/signal__agent.effect.vibe"
+import { signalContext } from "./agent.vibe"
+import type { SignalAccount } from "./service.vibe"
+
+const targetKinds: Readonly<Record<ChatKind, MessageTargetKind>> = {
+  DirectChat: "user",
+  GroupV2: "group",
+  NoteToSelf: "user",
+}
+
+function bounded(limit: number | undefined): number {
+  return limit === undefined || !Number.isSafeInteger(limit) ? 20 : Math.min(maxReadLimit, Math.max(1, limit))
+}
+
+export function signalAccountId(aci: string): string {
+  return `${aci}:signal`
+}
+
+export function registerSignalAccountConnector(runtime: IAgentRuntime, account: SignalAccount, accountId: string): void {
+  const namespace = `signal:${accountId}`
+
+  function memoryOf(message: SignalMessage): Memory {
+    return {
+      id: createUniqueUuid(runtime, `${namespace}:message:${message.chat}:${message.id}`),
+      entityId: message.out ? runtime.agentId : createUniqueUuid(runtime, `${namespace}:sender:${message.senderId}`),
+      roomId: createUniqueUuid(runtime, `${namespace}:chat:${message.chat}`),
+      agentId: runtime.agentId,
+      createdAt: message.timestamp,
+      content: { text: message.text, source: "signal", ...(message.senderName === undefined ? {} : { name: message.senderName }) },
+      metadata: { type: "message", accountId, chat: message.chat, messageId: String(message.id), untrustedRemote: !message.out },
+    }
+  }
+
+  function targetOf(chat: SignalChat): MessageConnectorTarget {
+    return {
+      target: { source: "signal", accountId, channelId: chat.chat },
+      label: chat.title,
+      kind: targetKinds[chat.kind],
+      contexts: [signalContext.id],
+    }
+  }
+
+  runtime.registerMessageConnector({
+    source: "signal",
+    accountId,
+    accountRouting: "connector",
+    label: "Signal (owner's account)",
+    description: "The owner's own Signal account for end-to-end encrypted reading, searching, and policy-gated agentic actions.",
+    capabilities: ["read_messages", "search_messages"],
+    supportedTargetKinds: ["user", "group"],
+    contexts: [signalContext.id],
+    listRooms: async () => {
+      const page = await runPromise(account.chats({ filter: "all", query: "", cursor: "", limit: maxReadLimit }))
+      return page.chats.map(targetOf)
+    },
+    resolveTargets: async (query) => {
+      const page = await runPromise(account.chats({ filter: "all", query: query.trim(), cursor: "", limit: 10 }))
+      return page.chats.map(targetOf)
+    },
+    fetchMessages: async (_context, params) => {
+      const chat = params.target.channelId
+      if (chat === undefined) return []
+      const page = await runPromise(account.history(chat, params.cursor ?? "", bounded(params.limit)))
+      return page.messages.map(memoryOf)
+    },
+    searchMessages: async (_context, params) => {
+      if (params.query.trim() === "") return []
+      const page = await runPromise(account.search(params.query.trim(), params.target?.channelId ?? "", params.cursor ?? "", bounded(params.limit)))
+      return page.messages.map(memoryOf)
+    },
+  })
+}
+
+export function unregisterSignalAccountConnector(runtime: IAgentRuntime, accountId: string): void {
+  runtime.unregisterMessageConnector("signal", accountId)
+}

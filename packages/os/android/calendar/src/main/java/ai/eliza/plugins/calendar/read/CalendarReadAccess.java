@@ -91,7 +91,7 @@ public final class CalendarReadAccess {
   }
 
   private JSONObject read(long begin, long end, int maximumEvents) throws JSONException {
-    if (begin < 0 || end <= begin || end - begin > 370L * 86400000)
+    if (begin < 0 || end <= begin || end > 9007199254740991L || end - begin > 370L * 86400000)
       throw new IllegalArgumentException("A valid calendar range of at most 370 days is required");
     Uri.Builder range = CalendarContract.Instances.CONTENT_URI.buildUpon();
     ContentUris.appendId(range, begin); ContentUris.appendId(range, end);

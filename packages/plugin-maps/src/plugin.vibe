@@ -105,7 +105,7 @@ function cardPlace(found: Place | AgentPlaceRef): MapsCardPlace {
 }
 
 function distanceText(meters: number): string {
-  return meters < 1000 ? `${Math.round(meters / 10) * 10} m` : `${(meters / 1000).toFixed(1)} km`
+  return meters < 995 ? `${meters < 10 ? Math.round(meters) : Math.round(meters / 10) * 10} m` : `${(meters / 1000).toFixed(1)} km`
 }
 
 function durationText(seconds: number): string {
@@ -217,6 +217,11 @@ effect function placeAt(service: MapsService, point: Coordinate): ActionResult!R
   return place === null ? answered("No named place is known at those coordinates.", "", { status: "empty", place: null }) : placeThere(place, attribution)
 }
 
+function orderAround(places: readonly Place[], near: Coordinate | undefined): readonly Place[] {
+  if (near === undefined || placeOrder(near !== undefined) === "CloudOrder") return places
+  return [...places].sort((a, b) => metersBetween(near, a.coordinate) - metersBetween(near, b.coordinate))
+}
+
 effect function findPlaces(service: MapsService, saves: AgentSavedPlaceStore | undefined, message: Memory, params: Params, ask: Ask): ActionResult!Refusal {
   const query = text(params.query)
   const point = coordinatesOf(params)
@@ -245,7 +250,7 @@ effect function findPlaces(service: MapsService, saves: AgentSavedPlaceStore | u
   const limit = typeof params.limit === "number" ? params.limit : undefined
   const found = try service.search(query, near, limit, "distance")
   if (found.places.length === 0) return reply(true, `I couldn't find “${query}”${where}.`, { query, count: 0 })
-  const ordered = near !== undefined && placeOrder(near !== undefined) === "NearestFirst" ? [...found.places].sort((a, b) => metersBetween(near, a.coordinate) - metersBetween(near, b.coordinate)) : found.places
+  const ordered = orderAround(found.places, near)
   const lines = ordered.slice(0, listedPlaces).map((item, index) => `${index + 1}. ${item.name}${item.address === undefined ? "" : `, ${item.address}`}${near === undefined ? "" : ` (${distanceText(metersBetween(near, item.coordinate))} away)`}`)
   const heading = nearPlace === undefined ? `Here is what I found for “${query}”${point === undefined ? "" : where}:` : `Near ${nearPlace.name}:`
   return reply(true, [heading, ...lines, found.attribution].join("\n"), { query, count: ordered.length, places: ordered.slice(0, 10).map(agentPlace) },
@@ -268,7 +273,7 @@ function inNamedLocality(query: string, places: readonly Place[]): readonly Plac
     const name = placeKey(place.name)
     const address = place.address ?? ""
     const locality = placeKey(address.replace(/^\s*\d[^,]*,\s*/u, ""))
-    return name === whole || holds(placeKey(address), whole) || qualifiers.some((qualifier) => holds(name, qualifier.name) && holds(locality, qualifier.locality))
+    return holds(name, whole) || holds(placeKey(address), whole) || qualifiers.some((qualifier) => holds(name, qualifier.name) && holds(locality, qualifier.locality))
   })
 }
 
@@ -302,10 +307,11 @@ effect function resolvePlace(service: MapsService, query: string | undefined, pl
     if (known !== null) return { kind: "place", place: known, attribution: known.attribution }
   }
   if (query === undefined) return { kind: "reply", result: reply(false, `Which ${role} should I use?`, { missing: role }), asked: false }
-  const found: PlaceResults = try service.search(query, near ?? start, 5)
-  const local = inNamedLocality(query, found.places)
-  const aroundStart = start === undefined ? [] : found.places.filter((item) => aroundTheStart(Math.round(metersBetween(start, item.coordinate))))
-  const inLocality = local ?? (aroundStart.length > 0 ? aroundStart : found.places)
+  const found: PlaceResults = try service.search(query, near ?? start, 5, near === undefined ? undefined : "distance")
+  const ordered = orderAround(found.places, near)
+  const local = inNamedLocality(query, ordered)
+  const aroundStart = start === undefined ? [] : ordered.filter((item) => aroundTheStart(Math.round(metersBetween(start, item.coordinate))))
+  const inLocality = local ?? (aroundStart.length > 0 ? aroundStart : ordered)
   const exact = inLocality.filter((item) => item.name.toLowerCase() === query.toLowerCase())
   const [top, ...namesakes] = exact
   const landmark = top !== undefined && exact.length === inLocality.length && namesakes.every((other) => sameLandmark(isArea(top), isArea(other), Math.round(metersBetween(top.coordinate, other.coordinate))))
@@ -318,7 +324,7 @@ effect function resolvePlace(service: MapsService, query: string | undefined, pl
     return { kind: "reply", result: reply(false, `I couldn't find “${query}”${instead}`, { query, count: 0 }), asked: false }
   }
   if (pick === "TakePlace" && first !== undefined) return { kind: "place", place: first, attribution: found.attribution }
-  const options = (candidates.length > 0 ? candidates : found.places).slice(0, 5)
+  const options = (candidates.length > 0 ? candidates : ordered).slice(0, 5)
   ask(field, options.map(agentPlace))
   return {
     kind: "reply",
@@ -915,7 +921,7 @@ export const phonePositionProvider = defineProvider(phonePositionInstance, {
     const { reported, point, now } = try reportedPosition(message)
     const usable = point !== undefined
     const said = usable && reported !== undefined
-      ? `The phone reported its position with this message${reported.accuracyMeters === undefined ? "" : `, accurate to about ${distanceText(reported.accuracyMeters)}`}, ${durationText(Math.max(60, (now - reported.capturedAt) / 1000))} ago. A nearby Maps search uses it, and so does MAPS_ROUTE from here when it is accurate to 100 m.`
+      ? `The phone reported its position with this message${reported.accuracyMeters === undefined ? "" : `, accurate to about ${distanceText(reported.accuracyMeters)}`}, ${(now - reported.capturedAt) / 1000 < 60 ? "just now" : `${durationText((now - reported.capturedAt) / 1000)} ago`}. A nearby Maps search uses it, and so does MAPS_ROUTE from here when it is accurate to 100 m.`
       : reported === undefined
         ? "The phone did not report its position with this message; a nearby Maps search asks the phone for its location."
         : "The phone's reported position is too old to describe where it is now; a nearby Maps search asks the phone for its location."

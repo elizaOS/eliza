@@ -4,8 +4,9 @@ The one session issuer of the cloud. A sign-in starts a session family: a
 15-minute access token and a refresh token, rotated together on every
 refresh; a browser family ends 30 days after its sign-in. A tablet's
 native shell holds a second kind of family, a device lease bound to one
-device key, which only mail and calendar routes admit and which stays
-signed in as long as it is refreshed within 90 days. The shell maps a
+device key. Only MailAccess routes admit the lease, including Gmail,
+calendar and Drive reads. The lease stays signed in as long as it is
+refreshed within 90 days. The shell maps a
 presented token's digest to its family and generation; a digest with no row
 answers `credential_unknown` before this machine. Tokens never enter the
 model: the shell mints them, stores only their digests and hands them out
@@ -488,8 +489,8 @@ The canonical mobile endpoints use the deployment's existing sealing keyring.
 
 ### A mail or calendar route admits a session or a device lease, and refuses the device key
 
-The Google status, accounts, browser connect initiation (`connect/initiate`),
-and Google mail and calendar content reads use MailAccess. Starting a native
+Google status, accounts, browser connect initiation (`connect/initiate`),
+and Gmail, calendar and Drive reads use MailAccess. Starting a native
 Google connection (`connect/native`) and disconnecting one admit the device
 key or a session, bound to the credential's own owner and organization.
 Because `connect/initiate` uses MailAccess, it admits a signed-in browser
@@ -497,8 +498,8 @@ session or the tablet's device lease and refuses the on-device agent's device
 key (`403 access_denied` with reason `device_key_not_allowed`), so the
 on-device agent can never start a Google link, while a session or device lease
 may bind a mailbox (`emailBinding`) or leave the choice to the owner at Google
-for additional Google accounts and phone-only accounts. Changing mail or
-calendar requires a signed-in browser session. An active account's
+for additional Google accounts and phone-only accounts. Changes to Gmail,
+calendar or Drive require a signed-in browser session. An active account's
 device key on a mail route is refused `403 access_denied` with reason `device_key_not_allowed`: the
 on-device agent holds that key and reads untrusted mail, so it can never read
 or send mail with it. A device lease passes only a MailAccess route; on any

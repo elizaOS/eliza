@@ -181,23 +181,39 @@ export interface ZoomMeetingImportRequest {
   maxTotalBytes?: number
 }
 
+const sensitiveMeetingUrlKeys: ReadonlySet<string> = new Set(["pwd", "passcode", "password", "token", "access_token", "zak"])
+
+function redactMeetingUrlParams(params: string): string {
+  return params
+    .split(/([&;])/)
+    .map((part) => {
+      if (part === "&" || part === ";") return part
+      const eq = part.indexOf("=")
+      const rawKey = eq >= 0 ? part.slice(0, eq) : part
+      const folded = rawKey.slice(rawKey.lastIndexOf("?") + 1).trim().toLowerCase()
+      const key = ((): string => {
+        try {
+          return decodeURIComponent(folded.replace(/\+/g, " "))
+        } catch {
+          return folded
+        }
+      })()
+      return sensitiveMeetingUrlKeys.has(key) ? `${rawKey}=[redacted]` : part
+    })
+    .join("")
+}
+
 export function redactMeetingUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim()
   if (!trimmed) return ""
-  const queryIndex = trimmed.indexOf("?")
-  if (queryIndex < 0) return trimmed
-  const base = trimmed.slice(0, queryIndex)
-  const query = trimmed.slice(queryIndex + 1)
-  const sanitized = query
-    .split("&")
-    .map((part) => {
-      const eq = part.indexOf("=")
-      const key = (eq >= 0 ? part.slice(0, eq) : part).toLowerCase()
-      if (key === "pwd" || key === "passcode" || key === "password" || key === "token" || key === "access_token") {
-        return `${eq >= 0 ? part.slice(0, eq) : part}=[redacted]`
-      }
-      return part
-    })
-    .join("&")
-  return `${base}?${sanitized}`
+  const hashIndex = trimmed.indexOf("#")
+  const beforeHash = hashIndex < 0 ? trimmed : trimmed.slice(0, hashIndex)
+  const fragment = hashIndex < 0 ? undefined : trimmed.slice(hashIndex + 1)
+  const queryIndex = beforeHash.indexOf("?")
+  const base = queryIndex < 0 ? beforeHash : beforeHash.slice(0, queryIndex)
+  const query = queryIndex < 0 ? undefined : beforeHash.slice(queryIndex + 1)
+  const redactedBase = base.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/@:?#]+):[^/@]*@/i, "$1:[redacted]@")
+  return redactedBase
+    + (query === undefined ? "" : `?${redactMeetingUrlParams(query)}`)
+    + (fragment === undefined ? "" : `#${redactMeetingUrlParams(fragment)}`)
 }
