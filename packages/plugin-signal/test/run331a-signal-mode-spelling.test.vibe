@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { modeOf } from "../src/account/api.vibe"
+
+describe("modeOf spellings", () => {
+  it("reads a Signal account mode past its case and padding", () => {
+    assert.strictEqual(modeOf("primarydevice"), "PrimaryDevice")
+    assert.strictEqual(modeOf(" LinkedDevice "), "LinkedDevice")
+    assert.strictEqual(modeOf("PrimaryDevice"), "PrimaryDevice")
+    assert.strictEqual(modeOf("something-else"), "NoMode")
+    assert.strictEqual(modeOf(undefined), "NoMode")
+  })
+})

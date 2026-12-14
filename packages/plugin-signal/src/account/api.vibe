@@ -171,5 +171,6 @@ export const revokedCodes: ReadonlySet<string> = new Set([
 ])
 
 export function modeOf(raw: string | undefined): AccountMode {
-  return raw === "PrimaryDevice" ? "PrimaryDevice" : raw === "LinkedDevice" ? "LinkedDevice" : "NoMode"
+  const mode = raw?.trim().toLowerCase()
+  return mode === "primarydevice" ? "PrimaryDevice" : mode === "linkeddevice" ? "LinkedDevice" : "NoMode"
 }
