@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { fileExtension } from "../src/bundle/payload.vibe"
+
+it("A letter-suffixed library version is still the library extension", () => {
+  assert.strictEqual(fileExtension("libfoo.so.1a"), fileExtension("libfoo.so.1"))
+  assert.notStrictEqual(fileExtension("libfoo.so.1a"), "1a")
+})
