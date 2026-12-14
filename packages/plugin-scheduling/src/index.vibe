@@ -138,9 +138,9 @@ export interface TriggerEvaluation {
   readonly nextFireAtMs: number | null
 }
 
-function cronZone(timeZone: string | undefined): string {
-  const trimmed = (timeZone ?? "").trim()
-  return trimmed.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "") === "" ? "UTC" : trimmed
+export function cronZone(timeZone: string | undefined): string {
+  const cleaned = (timeZone ?? "").replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").trim()
+  return cleaned === "" ? "UTC" : cleaned
 }
 
 function toTriggerInput(spec: ScheduleTriggerSpec, nowMs: number): TriggerInput {
