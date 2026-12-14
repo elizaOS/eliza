@@ -1,0 +1,20 @@
+import { assert, it } from "@effect/vitest"
+import { attachmentMimeType } from "../src/delivery.vibe"
+
+it("an inbound attachment keeps its real type from its UTI (spec/imessage/index.md, \"Story: Store incoming iMessages without sending unsolicited replies\")", () => {
+  const fromUti = (uti: string) => attachmentMimeType({ mimeType: null, uti })
+  assert.strictEqual(fromUti("public.mpeg-4-audio"), "audio/mp4")
+  assert.strictEqual(fromUti("com.apple.m4a-audio"), "audio/mp4")
+  assert.strictEqual(fromUti("public.mp3"), "audio/mpeg")
+  assert.strictEqual(fromUti("com.microsoft.waveform-audio"), "audio/wav")
+  assert.strictEqual(fromUti("public.aiff-audio"), "audio/aiff")
+  assert.strictEqual(fromUti("org.webmproject.webp"), "image/webp")
+  assert.strictEqual(fromUti("public.heif"), "image/heif")
+  assert.strictEqual(fromUti("public.avif"), "image/avif")
+  assert.strictEqual(fromUti("public.tiff"), "image/tiff")
+  assert.strictEqual(fromUti("public.svg-image"), "image/svg+xml")
+  assert.strictEqual(fromUti("public.mpeg-4"), "video/mp4")
+  assert.strictEqual(fromUti("com.apple.quicktime-movie"), "video/quicktime")
+  assert.strictEqual(fromUti("public.data"), "application/octet-stream")
+  assert.strictEqual(attachmentMimeType({ mimeType: " image/png ", uti: "public.jpeg" }), "image/png")
+})

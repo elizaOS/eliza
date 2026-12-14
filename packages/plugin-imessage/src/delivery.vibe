@@ -517,7 +517,7 @@ export function mimeToContentType(mimeType: string | null, uti: string | null): 
   return ContentType.DOCUMENT
 }
 
-function attachmentMimeType(attachment: ChatDbAttachment): string {
+export function attachmentMimeType(attachment: Pick<ChatDbAttachment, "mimeType" | "uti">): string {
   const explicit = attachment.mimeType?.trim()
   if (explicit) return explicit
   const uti = attachment.uti?.toLowerCase() ?? ""
@@ -525,7 +525,23 @@ function attachmentMimeType(attachment: ChatDbAttachment): string {
   if (uti.includes("png")) return "image/png"
   if (uti.includes("gif")) return "image/gif"
   if (uti.includes("heic")) return "image/heic"
+  if (uti.includes("heif")) return "image/heif"
+  if (uti.includes("webp")) return "image/webp"
+  if (uti.includes("avif")) return "image/avif"
+  if (uti.includes("tiff")) return "image/tiff"
+  if (uti.includes("bmp")) return "image/bmp"
+  if (uti.includes("svg")) return "image/svg+xml"
+  if (uti.includes("mpeg-4-audio") || uti.includes("m4a")) return "audio/mp4"
+  if (uti.includes("mp3")) return "audio/mpeg"
+  if (uti.includes("waveform") || uti.includes("wav")) return "audio/wav"
+  if (uti.includes("aiff")) return "audio/aiff"
+  if (uti.includes("aac")) return "audio/aac"
+  if (uti.includes("flac")) return "audio/flac"
+  if (uti.includes("opus")) return "audio/opus"
+  if (uti.includes("ogg")) return "audio/ogg"
   if (uti.includes("quicktime")) return "video/quicktime"
+  if (uti.includes("webm")) return "video/webm"
+  if (uti.includes("3gpp")) return "video/3gpp"
   if (uti.includes("mpeg-4") || uti.includes("mp4")) return "video/mp4"
   if (uti.includes("audio")) return "audio/mpeg"
   if (uti.includes("pdf")) return "application/pdf"
