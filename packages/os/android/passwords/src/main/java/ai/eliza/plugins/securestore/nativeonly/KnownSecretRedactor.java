@@ -1,6 +1,8 @@
 package ai.eliza.plugins.securestore.nativeonly;
 
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.json.*;
 
 /**
@@ -21,6 +23,8 @@ public final class KnownSecretRedactor {
   public static final int SHORT_SECRET_MAX_LENGTH = 7;
   public static final int MIN_DIGIT_SECRET_LENGTH = 8;
   private static final int MAX_CONSECUTIVE_SEPARATORS = 3;
+  private static final Pattern PLACEHOLDER_PATTERN =
+      Pattern.compile("__ELIZA_(?:SECRET|CONTACT)_(?:[0-9a-f]{8,}_)?\\d+__");
 
   public record RedactionResult(String redacted, int replacementCount) {}
 
@@ -180,11 +184,12 @@ public final class KnownSecretRedactor {
 
   private static void addCandidate(String raw, Set<String> exactSecrets, Set<String> digitSecrets) {
     if (raw == null || raw.length() < MIN_SECRET_LENGTH) return;
-    exactSecrets.add(raw);
     String digits = extractDigitOnlyIfNumeric(raw);
     if (digits != null && digits.length() >= MIN_DIGIT_SECRET_LENGTH) {
       digitSecrets.add(digits);
+      return;
     }
+    exactSecrets.add(raw);
   }
 
   /**
@@ -336,9 +341,10 @@ public final class KnownSecretRedactor {
       return new RedactionResult(text == null ? "" : text, 0);
     }
     PlaceholderSupplier supplier = placeholders == null ? (i -> DEFAULT_PLACEHOLDER) : placeholders;
+    List<int[]> blocked = collectPlaceholderRanges(text);
     List<int[]> spans = new ArrayList<>();
-    if (!textNodes.isEmpty()) scanText(text, spans);
-    if (!digitNodes.isEmpty()) scanNormalizedDigits(text, spans);
+    if (!textNodes.isEmpty()) scanText(text, blocked, spans);
+    if (!digitNodes.isEmpty()) scanNormalizedDigits(text, blocked, spans);
     if (spans.isEmpty()) return new RedactionResult(text, 0);
 
     spans.sort((a, b) -> a[0] != b[0] ? Integer.compare(a[0], b[0]) : Integer.compare(b[1], a[1]));
@@ -363,7 +369,25 @@ public final class KnownSecretRedactor {
     return new RedactionResult(out.toString(), count);
   }
 
-  private void scanText(String text, List<int[]> spans) {
+  private static List<int[]> collectPlaceholderRanges(String text) {
+    if (!text.contains("__ELIZA_")) return Collections.emptyList();
+    List<int[]> ranges = new ArrayList<>();
+    Matcher matcher = PLACEHOLDER_PATTERN.matcher(text);
+    while (matcher.find()) {
+      ranges.add(new int[]{matcher.start(), matcher.end()});
+    }
+    return ranges;
+  }
+
+  private static boolean overlapsAny(int start, int end, List<int[]> ranges) {
+    for (int i = 0; i < ranges.size(); i++) {
+      int[] r = ranges.get(i);
+      if (start < r[1] && r[0] < end) return true;
+    }
+    return false;
+  }
+
+  private void scanText(String text, List<int[]> blocked, List<int[]> spans) {
     int state = 0;
     int len = text.length();
     for (int i = 0; i < len; i++) {
@@ -382,7 +406,8 @@ public final class KnownSecretRedactor {
         int matchLen = matchNode.ownMatchLength;
         int start = i - matchLen + 1;
         int end = i + 1;
-        if (matchLen > SHORT_SECRET_MAX_LENGTH || hasWordBoundaries(text, start, end)) {
+        if ((matchLen > SHORT_SECRET_MAX_LENGTH || hasWordBoundaries(text, start, end))
+            && (blocked.isEmpty() || !overlapsAny(start, end, blocked))) {
           spans.add(new int[]{start, end});
           break;
         }
@@ -398,10 +423,14 @@ public final class KnownSecretRedactor {
   }
 
   private static boolean isWordChar(char c) {
-    return Character.isLetterOrDigit(c);
+    return Character.isLetterOrDigit(c) || c == '_';
   }
 
-  private void scanNormalizedDigits(String text, List<int[]> spans) {
+  private static boolean isAsciiDigit(char c) {
+    return c >= '0' && c <= '9';
+  }
+
+  private void scanNormalizedDigits(String text, List<int[]> blocked, List<int[]> spans) {
     int len = text.length();
     int state = 0;
     int[] digitPositions = new int[Math.min(len, 64)];
@@ -409,7 +438,7 @@ public final class KnownSecretRedactor {
     int sepRun = 0;
     for (int i = 0; i < len; i++) {
       char c = text.charAt(i);
-      if (c >= '0' && c <= '9') {
+      if (isAsciiDigit(c)) {
         sepRun = 0;
         if (runLen == digitPositions.length) {
           digitPositions = Arrays.copyOf(digitPositions, Math.min(len, digitPositions.length * 2));
@@ -418,9 +447,15 @@ public final class KnownSecretRedactor {
         state = digitNodes.get(state).next[c - '0'];
         int matchLen = digitNodes.get(state).matchLength;
         if (matchLen > 0 && matchLen <= runLen) {
-          int start = digitPositions[runLen - matchLen];
-          int end = i + 1;
-          spans.add(new int[]{start, end});
+          boolean nextIsDigit = (i + 1 < len) && isAsciiDigit(text.charAt(i + 1));
+          if (!nextIsDigit) {
+            int start = digitPositions[runLen - matchLen];
+            boolean prevIsDigit = (start > 0) && isAsciiDigit(text.charAt(start - 1));
+            int end = i + 1;
+            if (!prevIsDigit && (blocked.isEmpty() || !overlapsAny(start, end, blocked))) {
+              spans.add(new int[]{start, end});
+            }
+          }
         }
       } else if (runLen > 0 && isDigitSeparator(c) && ++sepRun <= MAX_CONSECUTIVE_SEPARATORS) {
         // Allowed separator inside a digit run; keep automaton state.

@@ -168,4 +168,26 @@ public final class KnownSecretRedactorTest {
     cache.invalidate();
     assertFalse(cache.isCached());
   }
+
+  @Test
+  public void preservesElizaPlaceholdersAndEnforcesDigitBoundaries() {
+    KnownSecretRedactor redactor = KnownSecretRedactor.compile(List.of(
+        "SECRET",
+        "ELIZA",
+        "CONTACT",
+        "12345678"
+    ));
+
+    String input = "Keep __ELIZA_SECRET_12345678_1__ and __ELIZA_CONTACT_deadbeef_2__ intact, "
+        + "ignore longer 9123456780 and 123456789, "
+        + "but redact SECRET, ELIZA, CONTACT, and 1234-5678.";
+    KnownSecretRedactor.RedactionResult res = redactor.redact(input);
+
+    assertTrue(res.redacted().contains("__ELIZA_SECRET_12345678_1__"));
+    assertTrue(res.redacted().contains("__ELIZA_CONTACT_deadbeef_2__"));
+    assertTrue(res.redacted().contains("9123456780"));
+    assertTrue(res.redacted().contains("123456789"));
+    assertFalse(res.redacted().contains("1234-5678"));
+    assertEquals(4, res.replacementCount());
+  }
 }
