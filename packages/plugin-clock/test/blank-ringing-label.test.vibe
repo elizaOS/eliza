@@ -22,4 +22,5 @@ it("no clock moment is zoned by a blank-rendering zone name", () => {
   assert.strictEqual(clockZoneOf("\uFFFC", () => "UTC"), "UTC")
   assert.strictEqual(clockZoneOf("Asia/\u200bJakarta", () => "UTC"), "UTC")
   assert.strictEqual(clockZoneOf(" Asia/Jakarta ", () => "UTC"), "Asia/Jakarta")
+  assert.strictEqual(clockZoneOf("\u0301Asia/Jakarta", () => "UTC"), "UTC")
 })
