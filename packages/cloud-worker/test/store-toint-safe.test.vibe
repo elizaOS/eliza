@@ -1,0 +1,14 @@
+// spec/cloud/shared/metering.md, "Story: Settle every call once"
+import { assert, it } from "@effect/vitest"
+import { toInt } from "../src/store/connection.vibe"
+
+it("only a safe integer reads as an integer", () => {
+  assert.strictEqual(toInt(3), 3)
+  assert.strictEqual(toInt("42"), 42)
+  assert.strictEqual(toInt(-7n), -7)
+  assert.isTrue(Number.isNaN(toInt(3.5)))
+  assert.isTrue(Number.isNaN(toInt(Number.POSITIVE_INFINITY)))
+  assert.isTrue(Number.isNaN(toInt(9007199254740993n)))
+  assert.isTrue(Number.isNaN(toInt("9007199254740993")))
+  assert.isTrue(Number.isNaN(toInt("x")))
+})
