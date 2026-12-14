@@ -714,7 +714,7 @@ export function parseAaptAttributeValue(encoded: string): string {
   if (quoted !== undefined) return quoted
   const typed = /^\(type (0x[0-9a-f]+)\)(0x[0-9a-f]+)$/i.exec(encoded)
   if (typed === null) return encoded.trim()
-  if ((typed[1] ?? "").toLowerCase() === "0x12") return (typed[2] ?? "").toLowerCase() === "0x0" ? "false" : "true"
+  if ((typed[1] ?? "").toLowerCase() === "0x12") return Number.parseInt(typed[2] ?? "", 16) === 0 ? "false" : "true"
   return String(Number.parseInt(typed[2] ?? "", 16))
 }
 

@@ -1,0 +1,9 @@
+// spec/os/image/apk.md, "Story: Put only a reviewed release APK into an image"
+import { assert, it } from "@effect/vitest"
+import { parseAaptAttributeValue } from "../src/image/apk.vibe"
+
+it("a padded aapt boolean zero is read as false (spec/os/image/apk.md)", () => {
+  assert.strictEqual(parseAaptAttributeValue("(type 0x12)0x00000000"), "false")
+  assert.strictEqual(parseAaptAttributeValue("(type 0x12)0x0"), "false")
+  assert.strictEqual(parseAaptAttributeValue("(type 0x12)0xffffffff"), "true")
+})
