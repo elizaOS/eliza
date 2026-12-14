@@ -221,12 +221,14 @@ pure def allowlistBoot(setting: AllowlistSetting, registeredNames: Set[str]): Al
 pure val settingValues = Set(
   { present: false, blank: false, parses: false, names: Set() },
   { present: true, blank: true, parses: false, names: Set() },
+  { present: true, blank: false, parses: false, names: Set() },
+  { present: true, blank: false, parses: true, names: Set() },
   { present: true, blank: false, parses: true, names: Set("reply") },
   { present: true, blank: false, parses: true, names: Set("reply", "renamed") }
 )
 pure val registeredNamesValues = Set(Set("reply"), Set("reply", "manage"))
 pure def lawBrokenOrStaleAllowlistStopsBoot(setting: AllowlistSetting, registeredNames: Set[str]): bool =
-  (setting.present and (setting.blank or not(setting.parses) or not(setting.names.subseteq(registeredNames)))) implies
+  (setting.present and (setting.blank or not(setting.parses) or setting.names.size() == 0 or not(setting.names.subseteq(registeredNames)))) implies
     allowlistBoot(setting, registeredNames) == AllowlistRefused
 pure def lawAdmittedAllowlistNamesOnlyRegisteredActions(setting: AllowlistSetting, registeredNames: Set[str]): bool =
   allowlistBoot(setting, registeredNames) == AllowlistAdmitted implies (setting.names.size() > 0 and setting.names.subseteq(registeredNames))

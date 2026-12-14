@@ -554,6 +554,7 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       }
       assert.deepEqual((await run(agent.accounts())).accounts.map((account) => account.accountId), ["T1"])
       assert.deepEqual(await offered(actions, host.runtime), everyAction)
+      await run(agent.conversations("T1", "all", ""))
     })
 
     const restarted = try slackModuleWith({ api: slack.api, authorize: slack.authorize, every: "30 millis" })(host.context)

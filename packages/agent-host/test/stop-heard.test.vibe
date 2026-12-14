@@ -173,6 +173,8 @@ it.live('A spoken reply over 64 KiB is heard against its whole stored text, the 
   const heard = (body: object) => ask(agent, { method: "POST", path: `/api/conversations/${chat.id}/messages/${seeded.id}/heard`, body })
   const wholeHeard = try heard({ heardText: whole })
   const notPrefix = try heard({ heardText: "Here is another answer." })
+  const wrongEnd = try heard({ heardText: whole.slice(0, -1) + "?" })
+  const tooLong = try heard({ heardText: whole + "\u0000" })
   const part = try heard({ heardText: heardPart })
   const stored = try host("read long reply", () => storedReply(runtime, seeded.id as UUID))
   try Effect.sync(() => cloud.script(text("Noted.")))
@@ -190,9 +192,10 @@ it.live('A spoken reply over 64 KiB is heard against its whole stored text, the 
   const unreadable = brokenPrompt?.messages?.find((said) => said.role === "assistant")?.content
   const changed = (value: boolean) => ({ status: 200, body: { ok: true, messageId: seeded.id, changed: value } })
   try Effect.try(() => assert.deepStrictEqual({
-    inline: seeded.inline, wholeHeard, notPrefix: notPrefix.status, part, stored: stored.view, next: next.status, replayed, bargeInCarriesUnheard, broken: broken.status, unreadable,
+    inline: seeded.inline, wholeHeard, notPrefix: notPrefix.status, wrongEnd: wrongEnd.status, tooLong: tooLong.status,
+    part, stored: stored.view, next: next.status, replayed, bargeInCarriesUnheard, broken: broken.status, unreadable,
   }, {
-    inline: false, wholeHeard: changed(false), notPrefix: 409, part: changed(true),
+    inline: false, wholeHeard: changed(false), notPrefix: 409, wrongEnd: 409, tooLong: 409, part: changed(true),
     stored: { heard: heardPart, unheard: whole.slice(heardPart.length) }, next: 200,
     replayed: whole,
     bargeInCarriesUnheard: true,

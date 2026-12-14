@@ -126,21 +126,23 @@ export effect function scanPiiLocally(
   options: LocalPiiOptions = {},
 ): { readonly detector: InstalledModel; readonly result: PiiScanResult }!(PiiScrubRefused | EngineUnavailable | EngineFailed)!InferenceEngine {
   if (options.enabled === false) throw new PiiScrubRefused({ reason: "disabled" })
-  const engine = try InferenceEngine
-  const detector = try models.piiDetectorModel()
-  if (detector === undefined) throw new PiiScrubRefused({ reason: "no-model" })
   if (!text.isWellFormed()) throw new PiiScrubRefused({ reason: "malformed-input" })
+  const engine = try InferenceEngine
   const useRouter = options.routerEnabled === true && !hasNonLatinScript(text)
-  const router = useRouter ? try models.piiRouterModel() : undefined
-  const result = try engine.scanPii({
-    ...(router !== undefined ? { router } : {}),
-    detector,
-    text,
-    ...(options.routeThreshold !== undefined ? { routeThreshold: options.routeThreshold } : {}),
-    nerThreshold: options.nerThreshold ?? DEFAULT_NER_THRESHOLD,
-    mode: options.mode ?? DEFAULT_SCAN_MODE,
+  return try models.withPii(effect {
+    const detector = try models.piiDetectorModel()
+    if (detector === undefined) throw new PiiScrubRefused({ reason: "no-model" })
+    const router = useRouter ? try models.piiRouterModel() : undefined
+    const result = try engine.scanPii({
+      ...(router !== undefined ? { router } : {}),
+      detector,
+      text,
+      ...(options.routeThreshold !== undefined ? { routeThreshold: options.routeThreshold } : {}),
+      nerThreshold: options.nerThreshold ?? DEFAULT_NER_THRESHOLD,
+      mode: options.mode ?? DEFAULT_SCAN_MODE,
+    })
+    return { detector, result }
   })
-  return { detector, result }
 }
 
 export function createLocalPiiController(
@@ -213,10 +215,19 @@ export function createLocalPiiController(
     },
   })
 
+  const unsubscribe = models.onPiiChange(() => recognizer.clear())
+
+  effect function warm() {
+    const detector = try models.piiDetectorModel()
+    if (detector === undefined) throw new PiiScrubRefused({ reason: "no-model" })
+    const router = routerEnabled ? try models.piiRouterModel() : undefined
+    try engine.warmPii(router !== undefined ? { detector, router } : { detector })
+  }
+
   return {
     recognizer,
     isEnabled(): boolean {
-      return enabled
+      return enabled && Effect.runSync(models.piiDetectorModel()) !== undefined
     },
     isRouterEnabled(): boolean {
       return routerEnabled
@@ -239,14 +250,10 @@ export function createLocalPiiController(
           enabled = false
           boundRuntime?.setSetting(LOCAL_PII_REDACTION_ENABLED_SETTING, false)
           recognizer.clear()
-          await runPromise(engine.unloadPii())
+          await runPromise(models.withPii(engine.unloadPii()))
           return
         }
-        const detector = Effect.runSync(models.piiDetectorModel())
-        const router = routerEnabled ? Effect.runSync(models.piiRouterModel()) : undefined
-        if (detector !== undefined) {
-          await runPromise(engine.warmPii(router !== undefined ? { detector, router } : { detector }))
-        }
+        await runPromise(models.withPii(warm()))
         enabled = true
         boundRuntime?.setSetting(LOCAL_PII_REDACTION_ENABLED_SETTING, true)
       })
@@ -254,20 +261,18 @@ export function createLocalPiiController(
     warmIfEnabled(): Promise<void> {
       return serialize(async () => {
         if (!enabled) return
-        const detector = Effect.runSync(models.piiDetectorModel())
-        if (detector === undefined) return
-        const router = routerEnabled ? Effect.runSync(models.piiRouterModel()) : undefined
         await runPromise(Effect.catch(
-          engine.warmPii(router !== undefined ? { detector, router } : { detector }),
-          (failure) => logWarning("The local PII detector could not be warmed", { model: detector.model.name, reason: failure.reason }),
+          models.withPii(warm()),
+          (failure) => failure._tag === "PiiScrubRefused" ? Effect.void : logWarning("The local PII detector could not be warmed", { reason: failure.reason }),
         ))
       })
     },
     stop(): Promise<void> {
       return serialize(async () => {
         enabled = false
+        unsubscribe()
         recognizer.clear()
-        await runPromise(engine.unloadPii())
+        await runPromise(models.withPii(engine.unloadPii()))
       })
     },
   }
@@ -332,20 +337,20 @@ const piiRecognizerServiceKey = serviceContractKey(
 )
 
 export function isLocalPiiEnabled(runtime: IAgentRuntime): boolean {
-  const existing = serviceOf(runtime, piiRecognizerServiceKey)
-  if (existing?.isEnabled !== undefined) return existing.isEnabled()
-  const explicit = parseOptionalBoolean(runtime.getSetting(LOCAL_PII_REDACTION_ENABLED_SETTING))
-  return explicit ?? isSettingEnabled(runtime, PII_SWAP_ENABLED_SETTING)
+  return serviceOf(runtime, piiRecognizerServiceKey)?.isEnabled?.() ?? false
 }
 
 export async function setLocalPiiEnabled(runtime: IAgentRuntime, enabled: boolean): Promise<void> {
-  runtime.setSetting(LOCAL_PII_REDACTION_ENABLED_SETTING, enabled)
   const existing = serviceOf(runtime, piiRecognizerServiceKey)
   const service = existing ?? (runtime.hasService(PII_ENTITY_RECOGNIZER_SERVICE)
-    ? await runPromise(Effect.catch(loadService(runtime, piiRecognizerServiceKey), () => Effect.succeed(null)))
+    ? await runPromise(loadService(runtime, piiRecognizerServiceKey))
     : null)
   if (service?.setEnabled !== undefined) {
     await service.setEnabled(enabled)
+  } else if (enabled) {
+    throw new PiiScrubRefused({ reason: "no-model" })
+  } else {
+    runtime.setSetting(LOCAL_PII_REDACTION_ENABLED_SETTING, false)
   }
 }
 

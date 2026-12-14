@@ -374,6 +374,7 @@ export class CachingEntityRecognizer implements PiiEntityRecognizer {
   private readonly maxTextLength: number
   private readonly keyPrefix: string | (() => string | null)
   private readonly cache = new Map<string, readonly EntitySpan[]>()
+  private generation = 0
   private hitCount = 0
   private missCount = 0
 
@@ -401,6 +402,7 @@ export class CachingEntityRecognizer implements PiiEntityRecognizer {
   }
 
   clear(): void {
+    this.generation += 1
     this.cache.clear()
   }
 
@@ -421,7 +423,9 @@ export class CachingEntityRecognizer implements PiiEntityRecognizer {
       return cached.map((span) => ({ ...span }))
     }
     this.missCount += 1
+    const generation = this.generation
     const spans = await this.inner.recognize(text)
+    if (generation !== this.generation) return spans.map((span) => ({ ...span }))
     const snapshot = spans.map((span) => ({ ...span }))
     if (this.cache.size >= this.maxEntries) {
       const oldest = this.cache.keys().next().value

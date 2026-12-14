@@ -784,6 +784,8 @@ it.live(`Search near me with where my phone is now: a recent reported position s
   const unreachable = createMapsPlugin({ cloud: () => ({ async request() { throw new Error("Cloud is unreachable") } }), navigation: () => sync(() => undefined), savedPlaces: () => undefined })
   const down = try promise(async () => await unreachable.actions?.find((found) => found.name === "MAPS_COVERAGE")?.handler(runtime, recent, undefined, { parameters: {} }))
   const provider = try promise(() => phonePositionProvider.get(runtime, recent, {} as never))
+  const providerFresh = try promise(() => phonePositionProvider.get(runtime, messageWith({ latitude: here.latitude, longitude: here.longitude, accuracyMeters: 3, capturedAt: Date.now() - 10_000 }), {} as never))
+  const providerWide = try promise(() => phonePositionProvider.get(runtime, messageWith({ latitude: here.latitude, longitude: here.longitude, accuracyMeters: 997, capturedAt: Date.now() - 10_000 }), {} as never))
   const rough = try act("MAPS_PLACE", messageWith({ latitude: here.latitude, longitude: here.longitude, accuracyMeters: 25_000, capturedAt: now - 60_000 }), { query: "pharmacy", useCurrentLocation: true })
   const tail = try act("MAPS_PLACE", messageWith({ latitude: here.latitude, longitude: here.longitude, accuracyMeters: 25, capturedAt: now - 60_000 }, "coffee near me right now"), { query: "coffee", useCurrentLocation: true })
   const ownWords = try act("MAPS_PLACE", messageWith({ latitude: here.latitude, longitude: here.longitude, capturedAt: now - 31 * 60_000 }, "pharmacy near the Ferry Building"), { query: "pharmacy", useCurrentLocation: true })
@@ -798,6 +800,15 @@ it.live(`Search near me with where my phone is now: a recent reported position s
   const freshAnchor = try act("MAPS_PLACE", recent, { query: "pharmacy", placeId: "ferry", near: "Union Square" })
   const olderCloud = try actOn(pluginOver(older.link), "MAPS_PLACE", recent, { query: "pharmacy", useCurrentLocation: true })
   const inItsName = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Hole in the Wall", travelMode: "walk" })
+  const beforeNearest = bodies.length
+  const nearestDestination = { destination: "Starbucks", useCurrentLocation: true }
+  const nearestChain = try act("MAPS_NAVIGATION_START", recent, nearestDestination)
+  const nearestLegacy = try actOn(pluginOver(older.link), "MAPS_NAVIGATION_START", recent, nearestDestination)
+  const explicitBranch = try act("MAPS_NAVIGATION_START", recent, { ...nearestDestination, placeId: "market" })
+  const destination = (result: typeof nearestChain) => {
+    const card = recognizedMapsCards(result.text ?? "")[0]?.card
+    return card?.kind === "handoff" ? card.place.providerPlaceId : undefined
+  }
   const ranksOf = (sent: typeof bodies, query: string) => [...new Set(sent.filter((made) => made.path === "/api/v1/maps/places/search" && (made.body as { readonly query: string }).query === query)
     .map((made) => (made.body as { readonly rank?: string }).rank))]
   const routeText = route.text ?? ""
@@ -841,6 +852,7 @@ it.live(`Search near me with where my phone is now: a recent reported position s
       chain.verifiedUserFacing, recognizedMapsCards(chain.userFacingText ?? "").map(({ card }) => card.kind), withoutMapsCards(chain.userFacingText ?? "").trim()],
     down: [down?.success, down?.data],
     provider: provider.values,
+    providerFresh: [providerFresh.text?.includes("accurate to about 3 m"), providerFresh.text?.includes("just now"), providerWide.text?.includes("accurate to about 1.0 km")],
     fenced: recognizedMapsCards(fenced).length,
     rough: [rough.success, searchedNear("pharmacy")[2]],
     tail: [tail.success, searchedNear("coffee")],
@@ -852,6 +864,9 @@ it.live(`Search near me with where my phone is now: a recent reported position s
     second: [second.success, (second.text ?? "").startsWith("Near Union Square:"), searchedNear("pharmacy")[4]],
     freshAnchor: [freshAnchor.success, (freshAnchor.data as { readonly choice?: string }).choice],
     ranks: [ranksOf(bodies, "pharmacy"), ranksOf(bodies, "Ferry Building"), ranksOf(bodies, "Union Square"), olderCloud.success, ranksOf(older.bodies, "pharmacy")],
+    nearestHandoff: [destination(nearestChain), destination(nearestLegacy), destination(explicitBranch)],
+    namedRank: ranksOf(bodies.slice(0, beforeNearest), "Starbucks"),
+    nearestRanks: [ranksOf(bodies.slice(beforeNearest), "Starbucks"), ranksOf(older.bodies, "Starbucks")],
     inItsName: [inItsName.success, (inItsName.data as { readonly destination?: { readonly providerPlaceId: string } }).destination?.providerPlaceId],
   }, {
     nearby: [true, ["near", "far"]],
@@ -883,6 +898,7 @@ it.live(`Search near me with where my phone is now: a recent reported position s
     onlyCardsShown: [true, 1, "", true, ["places"], ""],
     down: [false, { code: "offline", retryable: true }],
     provider: { phonePositionAvailable: true },
+    providerFresh: [true, true, true],
     fenced: 0,
     rough: [true, { latitude: here.latitude, longitude: here.longitude }],
     tail: [true, [{ latitude: here.latitude, longitude: here.longitude }]],
@@ -894,6 +910,9 @@ it.live(`Search near me with where my phone is now: a recent reported position s
     second: [true, true, { latitude: 37.788, longitude: -122.4075 }],
     freshAnchor: [false, "place to search near"],
     ranks: [["distance"], [undefined], [undefined], true, [undefined]],
+    nearestHandoff: ["powell", "powell", "market"],
+    namedRank: [undefined],
+    nearestRanks: [["distance"], [undefined]],
     inItsName: [true, "hole"],
   }))
 })

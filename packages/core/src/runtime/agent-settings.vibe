@@ -4,7 +4,7 @@ import { serviceContractKey, serviceOf } from "../kinds/service.vibe"
 import { declassifyProfileRevision, Machine, machine, type Event as SecretProfileEvent, type Rejected as SecretProfileRejected, type SecretProfile } from "../../gen/core__secretProfile.effect.vibe"
 import type { ElizaError } from "../errors.vibe"
 import { own, type Owned } from "../owned.vibe"
-import { CompositeEntityRecognizer, PII_ENTITY_RECOGNIZER_SERVICE, type PiiEntityRecognizer, type PiiEntityRecognizerService, RegexEntityRecognizer } from "../security/entity-recognizer.vibe"
+import { CompositeEntityRecognizer, LOCAL_PII_REDACTION_ENABLED_SETTING, PII_ENTITY_RECOGNIZER_SERVICE, type PiiEntityRecognizer, type PiiEntityRecognizerService, RegexEntityRecognizer } from "../security/entity-recognizer.vibe"
 import { locateConfiguredSecretFragmentTaint as locateFragmentTaint, type SecretFragment, type SecretFragmentTaintProfile } from "../security/fragment-redaction.vibe"
 import { DEFAULT_PSEUDONYM_BLOCKLIST, PII_SWAP_DISABLED_KINDS_SETTING, PII_SWAP_ENABLED_SETTING, PII_SWAP_EXEMPT_VALUES_SETTING, PseudonymSession, parsePiiSwapList } from "../security/pii-pseudonymizer.vibe"
 import { redactWithSecrets } from "../security/redact.vibe"
@@ -163,6 +163,7 @@ export effect function restoreSealedKeys(before: ReadonlySet<string>, settings: 
   try Ref.update(sealed, (current) => new Set([...current].filter((key) => !added.has(key))))
 }
 
+// spec/core/settings.md, "Story: Isolate settings between agents and keys"
 export effect function getSetting(key: string): (string | boolean | number | null)!SettingsFailure!RuntimeKernel {
   if ((try sealedKeys()).has(key)) throw new SecretSettingRefused({ key })
   const value = try storedSetting(key)
@@ -332,7 +333,8 @@ export effect function createSecretSwapSession(conversation?: string): SecretSwa
 }
 
 export effect function isPiiSwapEnabled(): boolean!SettingsFailure!RuntimeKernel {
-  return try swapEnabled(PII_SWAP_ENABLED_SETTING)
+  if (try swapEnabled(PII_SWAP_ENABLED_SETTING)) return true
+  return try swapEnabled(LOCAL_PII_REDACTION_ENABLED_SETTING)
 }
 
 const piiRecognizerServiceKey = serviceContractKey(

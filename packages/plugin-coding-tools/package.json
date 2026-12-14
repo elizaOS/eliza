@@ -2,7 +2,7 @@
   "name": "@elizaos/plugin-coding-tools",
   "version": "3.0.0",
   "type": "module",
-  "description": "Native Claude-Code/Pi-style coding tools (FILE, READ, WRITE, EDIT, SHELL, WORKTREE, WEB_FETCH, WEB_SEARCH) for Eliza.",
+  "description": "Native Claude-Code/Pi-style coding tools (FILE, READ, WRITE, EDIT, SHELL, WORKTREE, WEB_FETCH, CODING_WEB_SEARCH) for Eliza.",
   "license": "MIT",
   "scripts": {
     "build": "vibelang -p tsconfig.build.json",

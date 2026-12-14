@@ -1,7 +1,7 @@
 // spec/agent/conversation/planning.md, "An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended"
 import { Schema } from "effect"
 import { asRecord, truncateWellFormed, utf8ByteLength, type GenerateTextParams, type ToolCall } from "@elizaos/core"
-import { carriesARecord, maxRecordedArguments, maxRecordedValueChars, recordedOutcome, recordedSteps, type RecordedOutcome } from "../../gen/agent__conversation__planning.ts"
+import { carriesARecord, maxTranscriptBytes, maxRecordedArguments, maxRecordedValueChars, recordedOutcome, recordedSteps, type RecordedOutcome } from "../../gen/agent__conversation__planning.ts"
 import type { PlannedStep } from "./planning.vibe"
 import { GET_LIVE_CONTEXT_NAME, TOOL_SEARCH_NAME } from "./planner-profile.vibe"
 import { maxCueLength } from "./reply-text.vibe"
@@ -76,7 +76,6 @@ const decodeRecord = Schema.decodeUnknownOption(StoredToolRecord)
 const cueName = "cue"
 const maxRecordedDepth = 4
 const maxRecordedLeaves = 16
-const maxTranscriptBytes = 16_384
 export const maxToolSearchRecordBytes = 1_536
 
 const outcomeWords: Readonly<Record<RecordedOutcome, string>> = {
@@ -271,6 +270,7 @@ function isDeviceLocationRecord(value: unknown, insideObservation: boolean): boo
 
 export const unshownResult = "The owner sees none of this tool text. Your reply is the only thing you tell them, so say in it what this did or found."
 const omittedLiveContext = { compacted: true, omitted: true, reason: "ephemeral_live_context" }
+const oneTurnScopes = new Set(["screen", "device_status", "reviewed_email", "browser_page"])
 
 function emptyLiveScope([scope, value]: [string, unknown]): boolean {
   const item = asRecord(value)
@@ -375,10 +375,20 @@ export function sanitizeVolatileToolResultContent(content: string): string {
   return cleaned.changed ? JSON.stringify(cleaned.value) : content
 }
 
-function compactToolResultForRecord(result: RecordedToolResult): RecordedToolResult {
+function compactToolResultForRecord(result: RecordedToolResult, oneTurn: ReadonlyMap<string, readonly string[]>): RecordedToolResult {
   if (result.name === TOOL_SEARCH_NAME) {
     const compacted = compactToolSearchContent(result.content)
     return compacted === result.content ? result : { ...result, content: compacted }
+  }
+  const scopes = oneTurn.get(result.toolCallId)
+  if (scopes !== undefined) {
+    const data = asRecord(asRecord(parseJsonSafe(result.content))?.data)
+    const context = asRecord(data?.context)
+    if (context && scopes.every((key) => {
+      const value = asRecord(context[key])
+      return value?.available === false || (value?.observation === null && value.voiceUi === null && value.screen === undefined)
+    })) return result
+    return { ...result, content: '{"available":false,"reason":"previous_turn"}' }
   }
   if (result.name === GET_LIVE_CONTEXT_NAME) {
     const compacted = compactLiveContextContent(result.content)
@@ -388,41 +398,35 @@ function compactToolResultForRecord(result: RecordedToolResult): RecordedToolRes
   return sanitized === result.content ? result : { ...result, content: sanitized }
 }
 
-function boundedTranscript(transcript: readonly RecordedExchange[]): RecordedExchange[] {
-  const kept: RecordedExchange[] = []
-  let bytes = 2
-  for (const rawExchange of transcript) {
-    const exchange: RecordedExchange = {
-      ...rawExchange,
-      toolResults: rawExchange.toolResults.map(compactToolResultForRecord),
-    }
-    const raw = JSON.stringify(exchange)
-    if (bytes + raw.length <= maxTranscriptBytes) {
-      kept.push(exchange)
-      bytes += raw.length + 1
-      continue
-    }
-    const remaining = Math.max(256, maxTranscriptBytes - bytes)
-    const perResult = Math.max(128, Math.floor(remaining / Math.max(1, exchange.toolResults.length + 1)))
-    const trimmed: RecordedExchange = {
-      content: exchange.content === null ? null : exchange.content.slice(0, perResult),
-      toolCalls: exchange.toolCalls,
-      toolResults: exchange.toolResults.map((result) => ({
-        ...result,
-        content: result.content.length > perResult ? `${result.content.slice(0, perResult - 1)}\u2026` : result.content,
-      })),
-    }
-    const trimmedRaw = JSON.stringify(trimmed)
-    if (bytes + trimmedRaw.length <= maxTranscriptBytes || kept.length === 0) {
-      kept.push(trimmed)
-    }
-    break
+function historyExchange(exchange: RecordedExchange): RecordedExchange {
+  const oneTurn = new Map<string, string[]>()
+  for (const call of exchange.toolCalls) {
+    if (call.name !== GET_LIVE_CONTEXT_NAME) continue
+    const scopes = asRecord(typeof call.arguments === "string" ? parseJsonSafe(call.arguments) : call.arguments)?.scopes
+    if (!Array.isArray(scopes)) continue
+    const privateScopes = scopes.filter((key): key is string => typeof key === "string" && oneTurnScopes.has(key.trim().toLowerCase()))
+    if (privateScopes.length > 0) oneTurn.set(call.id, privateScopes)
   }
-  return kept
+  return {
+    ...exchange,
+    toolResults: exchange.toolResults.map((result) => compactToolResultForRecord(result, oneTurn)),
+  }
+}
+
+function transcriptFits(transcript: readonly RecordedExchange[]): boolean {
+  let bytes = 2
+  for (const exchange of transcript) {
+    const json = JSON.stringify(exchange)
+    if (json.length > maxTranscriptBytes - bytes) return false
+    bytes += utf8ByteLength(json) + (bytes === 2 ? 0 : 1)
+    if (bytes > maxTranscriptBytes) return false
+  }
+  return true
 }
 
 export function toolRecordOf(steps: readonly PlannedStep[], transcript?: readonly RecordedExchange[]): ToolRecord | undefined {
-  const hasTranscript = transcript !== undefined && transcript.length > 0
+  const replay = transcript?.map(historyExchange)
+  const hasTranscript = replay !== undefined && replay.length > 0 && transcriptFits(replay)
   if (!carriesARecord(true, false, steps.length) && !hasTranscript) return undefined
   const kept = steps.slice(0, recordedSteps(steps.length))
   return {
@@ -430,7 +434,7 @@ export function toolRecordOf(steps: readonly PlannedStep[], transcript?: readonl
       action, args: [[cueName, cutCue(plainOf(cue))], ...argsOf(params)], outcome: recordedOutcome(outcomes.map(({ outcome }) => outcome), (result.effectReceipts ?? []).length > 0),
     })),
     more: steps.length - kept.length,
-    ...(hasTranscript ? { transcript: boundedTranscript(transcript) } : {}),
+    ...(hasTranscript ? { transcript: replay } : {}),
   }
 }
 
@@ -582,21 +586,18 @@ export function recordedTurn(stored: unknown, redacted: boolean, replyId: string
   const record = storedRecord(stored)
   if (record === undefined || redacted) return []
   if (record.transcript !== undefined && record.transcript.length > 0) {
-    return record.transcript.flatMap((exchange): ChatMessage[] => [
+    return record.transcript.map(historyExchange).flatMap((exchange): ChatMessage[] => [
       {
         role: "assistant",
         content: exchange.content,
         toolCalls: exchange.toolCalls.map((call) => ({ id: call.id, name: call.name, arguments: call.arguments })),
       },
-      ...exchange.toolResults.map((result): ChatMessage => {
-        const compacted = compactToolResultForRecord(result)
-        return {
-          role: "tool",
-          toolCallId: compacted.toolCallId,
-          name: compacted.name,
-          content: compacted.content,
-        }
-      }),
+      ...exchange.toolResults.map((result): ChatMessage => ({
+        role: "tool",
+        toolCallId: result.toolCallId,
+        name: result.name,
+        content: result.content,
+      })),
     ])
   }
   if (!carriesARecord(true, redacted, record.steps.length)) return []
