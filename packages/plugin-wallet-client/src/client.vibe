@@ -7,6 +7,29 @@ import {
   type WalletNativeImportFinish, type WalletNativeImportPreview, type WalletOperationPreviewRequest,
 } from "./wire.schema.vibe"
 
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+// An identifier is the value looked up, so blank-rendering characters
+// inside it are stripped, not just checked: "id\u200b1" names the same
+// identifier as "id1", and an all-blank id names none.
+export function visibleId(value: string | undefined): string | undefined {
+  const cleaned = visibleText(value)?.replace(BLANK_RENDERING, "").trim()
+  return cleaned ? cleaned : undefined
+}
+
 export error WalletClientRefused { status: number; code: "refused" | "unreachable" | "invalid_request"; reason: string }
 export error WalletClientUnreachable { cause: unknown }
 export error WalletClientMalformed { path: string; cause: unknown }
@@ -48,9 +71,18 @@ function endpointUrl(baseUrl: string, path: string): string {
   return `${trimmed}${path}`
 }
 
+export function spendRoomPath(query: WalletSpendRoomQuery): string {
+  const params = [`family=${encodeURIComponent(query.family)}`]
+  const asset = visibleId(query.asset)
+  if (asset !== undefined) params.push(`asset=${encodeURIComponent(asset)}`)
+  const service = visibleText(query.service)
+  if (service !== undefined) params.push(`service=${encodeURIComponent(service)}`)
+  return `${walletPaths.spendRoom}?${params.join("&")}`
+}
+
 export function createWalletClient(options: WalletClientOptions = {}): WalletClient {
-  const baseUrl = options.baseUrl ?? ""
-  const token = options.token
+  const baseUrl = visibleText(options.baseUrl) ?? ""
+  const token = visibleText(options.token)
 
   effect function request<A>(
     method: "GET" | "POST",
@@ -61,7 +93,7 @@ export function createWalletClient(options: WalletClientOptions = {}): WalletCli
     const http = try HttpClient.HttpClient
     const url = endpointUrl(baseUrl, path)
     let req = method === "GET" ? HttpClientRequest.get(url) : HttpClientRequest.post(url)
-    if (token !== undefined && token !== "") req = HttpClientRequest.setHeader(req, "authorization", `Bearer ${token}`)
+    if (token !== undefined) req = HttpClientRequest.setHeader(req, "authorization", `Bearer ${token}`)
     if (body !== undefined) {
       req = HttpClientRequest.bodyText(req, JSON.stringify(body), "application/json")
     }
@@ -82,24 +114,22 @@ export function createWalletClient(options: WalletClientOptions = {}): WalletCli
     status: () => request("GET", walletPaths.wallet, WalletStatus),
     create: () => request("POST", walletPaths.wallet, WalletStatus, {}),
     switchTo: (on) => request("POST", walletPaths.switch, WalletStatus, { on }),
-    holdings: (selected) => request(
-      "GET",
-      selected === undefined
-        ? walletPaths.holdings
-        : `${walletPaths.holdings}?family=${encodeURIComponent(selected.family)}&account=${encodeURIComponent(selected.address)}`,
-      WalletHoldings,
-    ),
+    holdings: (selected) => {
+      const address = visibleId(selected?.address)
+      return request(
+        "GET",
+        selected === undefined || address === undefined
+          ? walletPaths.holdings
+          : `${walletPaths.holdings}?family=${encodeURIComponent(selected.family)}&account=${encodeURIComponent(address)}`,
+        WalletHoldings,
+      )
+    },
     activity: () => request("GET", walletPaths.activity, WalletActivity),
     requests: () => request("GET", walletPaths.requests, WalletRequests),
     ask: (input) => request("POST", walletPaths.requests, WalletRequestRow, input),
     review: (id) => request("POST", walletPaths.review(id), WalletReview, {}),
     decide: (id, decision) => request("POST", walletPaths.decide(id), WalletDecided, decision),
-    spendRoom: (query) => {
-      const params = [`family=${encodeURIComponent(query.family)}`]
-      if (query.asset !== undefined) params.push(`asset=${encodeURIComponent(query.asset)}`)
-      if (query.service !== undefined) params.push(`service=${encodeURIComponent(query.service)}`)
-      return request("GET", `${walletPaths.spendRoom}?${params.join("&")}`, WalletSpendRoom)
-    },
+    spendRoom: (query) => request("GET", spendRoomPath(query), WalletSpendRoom),
     previewOperation: (input) => request("POST", walletPaths.previewOperation, WalletOperationPreviewResponse, input),
     nativeExport: (claim) => request("POST", walletPaths.nativeExport, WalletNativeExported, claim),
     nativeImportPreview: (claim) => request("POST", walletPaths.nativeImportPreview, WalletNativeImportPreviewed, {
