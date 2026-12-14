@@ -413,7 +413,10 @@ export function readNativeLibraries(bytes: Buffer, abi: NativeAbi) {
     at >= Math.max(0, bytes.length - 22 - 0xffff);
     at--
   )
-    if (bytes.readUInt32LE(at) === 0x06054b50) {
+    if (
+      bytes.readUInt32LE(at) === 0x06054b50 &&
+      at + 22 + bytes.readUInt16LE(at + 20) === bytes.length
+    ) {
       eocd = at;
       break;
     }
