@@ -379,8 +379,8 @@ module edge {
     a: ResponseHandlerFieldEvaluator,
     b: ResponseHandlerFieldEvaluator,
   ): number {
-    const pa = a.priority ?? 100
-    const pb = b.priority ?? 100
+    const pa = Number.isFinite(a.priority) ? a.priority as number : 100
+    const pb = Number.isFinite(b.priority) ? b.priority as number : 100
     if (pa !== pb) return pa - pb
     return a.name.localeCompare(b.name)
   }

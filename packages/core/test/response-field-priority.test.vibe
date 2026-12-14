@@ -1,0 +1,12 @@
+// spec/core/responseFields.md, "All active fields parse before handlers begin and preemption stops subsequent handlers"
+import { assert, it } from "@effect/vitest"
+import { ResponseHandlerFieldRegistry } from "../src/runtime/response-handler-fields.vibe"
+
+it("a response-handler field is ordered by a priority that can rank (spec/core/responseFields.md, 'All active fields parse before handlers begin and preemption stops subsequent handlers')", () => {
+    const registry = new ResponseHandlerFieldRegistry()
+    const field = (name: string, priority: number) => ({ name, description: name, priority, schema: { type: "string" } }) as never
+    registry.register(field("z-nan", Number.NaN))
+    registry.register(field("a-one", 1))
+    registry.register(field("m-late", 200))
+    assert.deepStrictEqual(registry.list().map((f) => f.name), ["a-one", "z-nan", "m-late"])
+})
