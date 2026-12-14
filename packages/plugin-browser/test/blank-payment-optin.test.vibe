@@ -18,3 +18,10 @@ it("no payment opt-in box is named by blank-rendering text", () => {
   assert.deepStrictEqual(paymentOptInBoxes([{ ref: "box-2", name: " \u200bMarketing emails\uFFFC ", state: "BoxUnclear" } as never]),
     [{ ref: "box-2", name: "Marketing emails", state: "BoxUnclear" }])
 })
+
+it("no bidi control survives inside a presented opt-in box name", () => {
+  assert.strictEqual(paymentOptInText("Save\u202Ecard"), "Savecard")
+  assert.strictEqual(paymentOptInText("\u2066Save card\u2069"), "Save card")
+  assert.deepStrictEqual(paymentOptInBoxes([{ ref: "box-3", name: "\u202E", state: "BoxTicked" } as never]),
+    [{ ref: "box-3", name: "Unnamed opt-in box", state: "BoxTicked" }])
+})

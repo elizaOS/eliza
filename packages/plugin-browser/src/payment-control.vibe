@@ -26,9 +26,15 @@ const PAYMENT_OPT_IN_BLANK_EDGE =
 // Only an all-blank value reads as unset; blank edges are stripped and a
 // visible value is otherwise returned unmutated. Marks are stripped for the
 // emptiness test only, so base-plus-mark values stay visible.
+const PAYMENT_OPT_IN_BIDI_CONTROL = /[\u061C\u202A-\u202E\u2066-\u2069]/gu
+
 export function paymentOptInText(value: string | undefined): string | undefined {
   if (value === undefined) return undefined
-  const cleaned = value.trim().replace(PAYMENT_OPT_IN_BLANK_EDGE, "")
+  // A page-supplied label is presented in the money question, so bidi/format
+  // controls are stripped wherever they sit, not only at the edges: an
+  // interior U+202E would visually reorder the name being answered about.
+  // Other interior text (ZWJ emoji sequences included) stays unmutated.
+  const cleaned = value.trim().replace(PAYMENT_OPT_IN_BIDI_CONTROL, "").replace(PAYMENT_OPT_IN_BLANK_EDGE, "")
   return cleaned.replace(PAYMENT_OPT_IN_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
 }
 
