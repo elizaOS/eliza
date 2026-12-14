@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { browserRecognitionConstructor } from "../src/index.vibe"
+
+describe("browserRecognitionConstructor non-function", () => {
+  it("falls back to the webkit recognizer past a standard name that is no constructor", () => {
+    class WebkitRecognition {}
+    const chosen = browserRecognitionConstructor({ SpeechRecognition: {} as never, webkitSpeechRecognition: WebkitRecognition as never })
+    assert.strictEqual(chosen, WebkitRecognition as never)
+    assert.isUndefined(browserRecognitionConstructor({ SpeechRecognition: {} as never, webkitSpeechRecognition: "nope" as never }))
+  })
+})

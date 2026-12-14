@@ -44,7 +44,7 @@ export interface SpeechRecognitionWindow {
 }
 
 export function browserRecognitionConstructor(browser: SpeechRecognitionWindow): SpeechRecognitionCtor | undefined {
-  const source = speechProvider(browser.SpeechRecognition !== undefined, browser.webkitSpeechRecognition !== undefined)
+  const source = speechProvider(typeof browser.SpeechRecognition === "function", typeof browser.webkitSpeechRecognition === "function")
   return source === "StandardRecognition" ? browser.SpeechRecognition :
     source === "WebkitRecognition" ? browser.webkitSpeechRecognition : undefined
 }
