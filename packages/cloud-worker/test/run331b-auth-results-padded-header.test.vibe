@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { receivedAuthentication } from "../src/google-read.vibe"
+
+it("Authentication results are read under header names carrying padding", () => {
+  const headers = [
+    { name: " Received ", value: "from mail.example.org by mx.google.com with ESMTPS id x" },
+    { name: "Authentication-Results ", value: "mx.google.com; dkim=pass" },
+  ]
+  assert.strictEqual(receivedAuthentication(headers), "mx.google.com; dkim=pass")
+})

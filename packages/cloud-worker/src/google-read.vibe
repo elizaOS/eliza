@@ -453,7 +453,7 @@ export effect function googleGmailMessage<E, R>(api: GoogleReadApi<E, R>, url: U
 }
 
 export function receivedAuthentication(headers: ReadonlyArray<{ readonly name: string; readonly value: string }>): string | null {
-  const named = (name: string) => (header: { readonly name: string }) => header.name.toLowerCase() === name
+  const named = (name: string) => (header: { readonly name: string }) => header.name.trim().toLowerCase() === name
   const results = headers.findIndex(named("authentication-results"))
   const receipt = headers.findIndex((header) => named("received")(header) && /^\s*from\s/i.test(header.value))
   return receipt >= 0 && results > receipt &&
