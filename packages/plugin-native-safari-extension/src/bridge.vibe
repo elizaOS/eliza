@@ -107,12 +107,22 @@ export function visibleId(value: string | undefined): string | undefined {
 }
 
 export function normalizeSafariDomain(raw: string): string {
-  const trimmed = visibleId(raw) ?? ""
+  const trimmed = raw.trim()
   if (trimmed === "") return ""
   const withoutScheme = trimmed.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")
+  // Only the authority names the domain: a blank-rendering character in the
+  // path, query or fragment is discarded with those parts, while an
+  // authority that renders as nothing names no domain at all. A visible
+  // authority is canonicalised by URL parsing on both the target and the
+  // policy-entry side, so a blocked entry spelled with a zero-width
+  // character still resolves to (and matches) the domain it names instead
+  // of being dropped from the policy.
+  const authority = (withoutScheme.split(/[/?#]/)[0] ?? "").split("@").at(-1) ?? ""
+  if (visibleText(authority) === undefined) return ""
   const parsed = URL.parse(`https://${withoutScheme}`)
   if (parsed === null) return ""
-  return parsed.hostname.toLowerCase().replace(/\.+$/, "").replace(/^www\./, "")
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, "").replace(/^www\./, "")
+  return visibleId(host) ?? ""
 }
 
 export function domainMatchesPolicyList(domain: string, list: readonly string[]): boolean {
