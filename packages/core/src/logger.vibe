@@ -291,11 +291,14 @@ const LEVEL_TO_NAME: Record<number, string> = {
 
 function safeStringify(obj: unknown): string {
   try {
-    const seen = new WeakSet()
-    return JSON.stringify(obj, (_, value) => {
+    const ancestors: unknown[] = []
+    return JSON.stringify(obj, function (_key, value) {
       if (typeof value === "object" && value !== null) {
-        if (seen.has(value)) return "[Circular]"
-        seen.add(value)
+        while (ancestors.length > 0 && ancestors[ancestors.length - 1] !== this) {
+          ancestors.pop()
+        }
+        if (ancestors.includes(value)) return "[Circular]"
+        ancestors.push(value)
       }
       return value
     })

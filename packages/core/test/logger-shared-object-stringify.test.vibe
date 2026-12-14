@@ -1,0 +1,17 @@
+// spec/core/logging/index.md, "Story: Retain recent diagnostics and notify current listeners"
+import { assert, it } from "@effect/vitest"
+import { addLogListener, createLogger } from "../src/logger.vibe"
+
+it("a shared acyclic object is logged at each appearance (spec/core/logging/index.md)", () => {
+  const lines: string[] = []
+  const stop = addLogListener((entry) => lines.push(entry.msg))
+  try {
+    const shared = { marker: "shared-value" }
+    createLogger({ level: "info" }).info({ detail: { first: shared, second: shared } }, "probe")
+  } finally {
+    stop()
+  }
+  const line = lines.find((entry) => entry.includes("probe")) ?? ""
+  assert.strictEqual(line.split("shared-value").length - 1, 2)
+  assert.notInclude(line, "[Circular]")
+})
