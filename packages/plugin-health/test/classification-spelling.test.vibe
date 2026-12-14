@@ -1,0 +1,13 @@
+// spec/health/signals.md, "A screen label classifies however its words are joined"
+import { assert, it } from "@effect/vitest"
+import { classifyScreenSignal } from "../src/signals.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(classifyScreenSignal({ classification: "deviceLocked" }), "DeviceLocked")
+    assert.strictEqual(classifyScreenSignal({ classification: "device.locked" }), "DeviceLocked")
+    assert.strictEqual(classifyScreenSignal({ classification: "screenOff" }), "ScreenBlank")
+    assert.strictEqual(classifyScreenSignal({ classification: "displaySleep" }), "ScreenBlank")
+    assert.strictEqual(classifyScreenSignal({ classification: "foregroundUse" }), "ForegroundUse")
+  })
+})
