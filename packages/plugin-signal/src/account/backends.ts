@@ -157,6 +157,11 @@ interface HttpServiceCtx {
   readonly hydrate: () => Promise<void>
 }
 
+export function requestDecisionOf(decision: string): "accept" | "block" | "delete" | undefined {
+  const spelled = decision.trim().toLowerCase()
+  return spelled === "accept" || spelled === "block" || spelled === "delete" ? spelled : undefined
+}
+
 function wsUrlOf(origin: string, path: string): string {
   const parsed = new URL(origin)
   const proto = parsed.protocol === "https:" ? "wss:" : "ws:"
@@ -1123,8 +1128,10 @@ function httpChatMethods(ctx: HttpServiceCtx): Pick<
     async respondRequest(chat, decision, signal) {
       const c = state.chats.get(chat)
       if (c === undefined) throw new SignalWireError(404, "CHAT_NOT_FOUND", "Chat not found.")
-      if (decision === "accept") state.chats.set(chat, { ...c, requestState: "Accepted", blocked: false })
-      else if (decision === "block") {
+      const answered = requestDecisionOf(decision)
+      if (answered === undefined) throw new SignalWireError(400, "INVALID_DECISION", "Decision must be accept, block, or delete.")
+      if (answered === "accept") state.chats.set(chat, { ...c, requestState: "Accepted", blocked: false })
+      else if (answered === "block") {
         const res = await request("POST", "/v1/blocklist", { aci: chat }, signal)
         if (res.status >= 400 && res.status !== 404) throw errorFromStatus(res.status, res.data, "BLOCK_FAILED", "Could not block sender.")
         state.chats.set(chat, { ...c, requestState: "Blocked", blocked: true })

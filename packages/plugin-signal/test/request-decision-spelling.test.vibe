@@ -1,0 +1,11 @@
+// spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"
+import { assert, it } from "@effect/vitest"
+import { requestDecisionOf } from "../src/account/backends.ts"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(requestDecisionOf(" Accept "), "accept")
+    assert.strictEqual(requestDecisionOf("BLOCK"), "block")
+    assert.strictEqual(requestDecisionOf("maybe"), undefined)
+  })
+})
