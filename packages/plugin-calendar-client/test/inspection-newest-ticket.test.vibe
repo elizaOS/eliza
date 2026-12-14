@@ -1,0 +1,30 @@
+// spec/calendar/screen/index.md, "Each detail of the phone's shown is inspected by the phone, and only the newest inspection counts"
+import { describe, expect, it } from "@effect/vitest"
+import { createInspections, type CalendarObject } from "../src/screen/subject.vibe"
+
+const event = (id: string): CalendarObject => ({ kind: "canonical-calendar-event", id, revision: "1" })
+
+describe("createInspections", () => {
+  it("does not keep an older inspection that finishes after a newer one", () => {
+    const inspections = createInspections()
+    inspections.keep(2, event("newer"))
+    inspections.keep(1, event("older"))
+    expect(inspections.of(1)).toBeUndefined()
+    expect(inspections.of(2)).toEqual(event("newer"))
+  })
+
+  it("still drops older inspections when a newer one is kept", () => {
+    const inspections = createInspections()
+    inspections.keep(1, event("older"))
+    inspections.keep(2, event("newer"))
+    expect(inspections.of(1)).toBeUndefined()
+    expect(inspections.of(2)).toEqual(event("newer"))
+  })
+
+  it("lets the same ticket be kept again", () => {
+    const inspections = createInspections()
+    inspections.keep(1, event("first"))
+    inspections.keep(1, event("second"))
+    expect(inspections.of(1)).toEqual(event("second"))
+  })
+})
