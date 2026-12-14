@@ -1,0 +1,11 @@
+// spec/nativeSafariExtension/index.md, "Story: Capture allowed Safari pages while never reading blocked domains"
+import { assert, it } from "@effect/vitest"
+import { safariRenderedText } from "../src/bridge.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(safariRenderedText("  open it "), "open it")
+    assert.strictEqual(safariRenderedText("\u200b"), undefined)
+    assert.strictEqual(safariRenderedText(undefined), undefined)
+  })
+})

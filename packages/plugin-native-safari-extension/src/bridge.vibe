@@ -143,9 +143,14 @@ export effect function readSafariStatus(port: SafariExtensionPlugin = SafariExte
   return try nativeReply("ElizaSafariExtension", "getStatus", SafariStatusSchema, () => port.getStatus())
 }
 
+export function safariRenderedText(value: string | undefined): string | undefined {
+  const trimmed = value?.trim()
+  return trimmed === undefined || trimmed.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "") === "" ? undefined : trimmed
+}
+
 export effect function updateSafariPolicy(policy: SafariPolicyUpdate, port: SafariExtensionPlugin = SafariExtension) {
-  const normalizedAllowed = policy.allowedDomains?.map(normalizeSafariDomain).filter((entry) => entry !== "")
-  const normalizedBlocked = policy.blockedDomains?.map(normalizeSafariDomain).filter((entry) => entry !== "")
+  const normalizedAllowed = policy.allowedDomains === undefined ? undefined : [...new Set(policy.allowedDomains.map(normalizeSafariDomain).filter((entry) => entry !== ""))]
+  const normalizedBlocked = policy.blockedDomains === undefined ? undefined : [...new Set(policy.blockedDomains.map(normalizeSafariDomain).filter((entry) => entry !== ""))]
   return try nativeReply("ElizaSafariExtension", "updatePolicy", SafariOkReplySchema, () => port.updatePolicy({
     ...(policy.passiveCaptureEnabled === undefined ? {} : { passiveCaptureEnabled: policy.passiveCaptureEnabled }),
     ...(policy.overlayPillEnabled === undefined ? {} : { overlayPillEnabled: policy.overlayPillEnabled }),
@@ -163,16 +168,16 @@ export effect function searchSafariMemory(query: string, limit = 30, port: Safar
 }
 
 export effect function analyzeActiveSafariTab(question?: string, port: SafariExtensionPlugin = SafariExtension) {
-  const trimmed = question?.trim()
+  const trimmed = safariRenderedText(question)
   return try nativeReply("ElizaSafariExtension", "analyzeActiveTab", SafariAnalyzeReplySchema, () => port.analyzeActiveTab(
-    trimmed !== undefined && trimmed !== "" ? { question: trimmed } : undefined,
+    trimmed !== undefined ? { question: trimmed } : undefined,
   ))
 }
 
 export effect function proposeManagedSafariAction(action: SafariActionPayload, port: SafariExtensionPlugin = SafariExtension) {
   const status = try readSafariStatus(port)
   const access = evaluateSafariDomainAccess(action.targetDomain, status)
-  const reason = action.reason.trim()
+  const reason = safariRenderedText(action.reason) ?? ""
   if (reason === "") {
     throw new SafariActionRefused({
       reason: "A clear owner-facing reason is required before proposing a Safari action.",
@@ -187,7 +192,7 @@ export effect function proposeManagedSafariAction(action: SafariActionPayload, p
       domain: access.domain || action.targetDomain,
     })
   }
-  if (action.id !== undefined && action.id.trim() === "") {
+  if (action.id !== undefined && safariRenderedText(action.id) === undefined) {
     throw new SafariActionRefused({
       reason: "A non-empty Safari action identifier is required when provided.",
       domain: access.domain || action.targetDomain,
