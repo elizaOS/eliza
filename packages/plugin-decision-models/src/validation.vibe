@@ -94,8 +94,14 @@ export effect function validateOriginUrl(rawUrl: string, provider: string) {
   const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/gu, "").replace(/\.+$/u, "")
   const isLoopback = host === "localhost" || host === "127.0.0.1" || host === "::1"
   const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/u.exec(host)
-  const privateHost = host === "metadata.google.internal" || host === "metadata.goog" || host.endsWith(".local") || host.endsWith(".internal")
-    || (ipv4 !== null && (Number(ipv4[1]) === 10 || Number(ipv4[1]) === 0 || (Number(ipv4[1]) === 172 && Number(ipv4[2]) >= 16 && Number(ipv4[2]) <= 31) || (Number(ipv4[1]) === 192 && Number(ipv4[2]) === 168) || (Number(ipv4[1]) === 169 && Number(ipv4[2]) === 254) || (Number(ipv4[1]) === 100 && Number(ipv4[2]) >= 64 && Number(ipv4[2]) <= 127)))
+  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/u.exec(host)
+  const ipv4Parts = ipv4 !== null
+    ? ipv4.slice(1).map(Number)
+    : mapped !== null
+      ? [parseInt(mapped[1], 16) >> 8, parseInt(mapped[1], 16) & 255, parseInt(mapped[2], 16) >> 8, parseInt(mapped[2], 16) & 255]
+      : null
+  const privateHost = host === "metadata.google.internal" || host === "metadata.goog" || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".localhost")
+    || (ipv4Parts !== null && (ipv4Parts[0] === 127 || ipv4Parts[0] === 10 || ipv4Parts[0] === 0 || (ipv4Parts[0] === 172 && ipv4Parts[1] >= 16 && ipv4Parts[1] <= 31) || (ipv4Parts[0] === 192 && ipv4Parts[1] === 168) || (ipv4Parts[0] === 169 && ipv4Parts[1] === 254) || (ipv4Parts[0] === 100 && ipv4Parts[1] >= 64 && ipv4Parts[1] <= 127)))
     || (host.includes(":") && (host.startsWith("fc") || host.startsWith("fd") || /^fe[89ab]/u.test(host)))
   if (!isLoopback && privateHost) {
     throw new DecisionModelFailed({

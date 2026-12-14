@@ -4,9 +4,19 @@ import { validateOriginUrl } from "../src/validation.vibe"
 
 it.effect("regression", effect () => {
   const metadata = validateOriginUrl("https://169.254.169.254", "test") catch () => "refused"
+  const loopbackRange = validateOriginUrl("https://127.0.0.2", "test") catch () => "refused"
+  const localhostSub = validateOriginUrl("https://foo.localhost", "test") catch () => "refused"
+  const mappedLoopback = validateOriginUrl("https://[::ffff:127.0.0.1]", "test") catch () => "refused"
+  const mappedMetadata = validateOriginUrl("https://[::ffff:169.254.169.254]", "test") catch () => "refused"
+  const explicitLoopback = try validateOriginUrl("http://127.0.0.1", "test")
   const publicOrigin = try validateOriginUrl("https://api.example.com", "test")
   try Effect.try(() => {
     assert.equal(metadata, "refused")
+    assert.equal(loopbackRange, "refused")
+    assert.equal(localhostSub, "refused")
+    assert.equal(mappedLoopback, "refused")
+    assert.equal(mappedMetadata, "refused")
+    assert.equal(explicitLoopback, "http://127.0.0.1")
     assert.equal(publicOrigin, "https://api.example.com")
   })
 })
