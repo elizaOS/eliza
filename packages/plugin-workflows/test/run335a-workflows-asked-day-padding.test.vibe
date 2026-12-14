@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { askedDay } from "../src/when.vibe"
+
+describe("askedDay padding", () => {
+  it.effect("reads the day a padded date names", effect () => {
+    const now = Date.parse("2026-12-15T12:00:00Z")
+    try Effect.try(() => {
+      assert.strictEqual(askedDay(" 2026-12-20 ", now, "UTC"), "2026-12-20")
+      assert.strictEqual(askedDay("2026-02-31", now, "UTC"), "2026-12-15")
+    })
+  })
+})
