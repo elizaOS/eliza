@@ -11,6 +11,7 @@ import { deviceJourney } from "./support/device-agent.vibe"
 module node {
   import { Effect } from "effect"
   import type { AgentRuntime } from "@elizaos/core"
+  import { configurePlannerProfile } from "../src/conversation/planner-profile.vibe"
   import { held, text as modelText, toolCalls, type CloudFake } from "./support/cloud-fake.ts"
 
   const wait = (ms: number) => Effect.runPromise(Effect.sleep(ms))
@@ -48,6 +49,31 @@ module node {
 
   async function proposals(client: DeviceClient): Promise<readonly Proposal[]> {
     return ((await client.call("GET", "/api/client-devices/proposals")).json as { proposals: readonly Proposal[] }).proposals
+  }
+
+  /** @throws {never} */
+  export async function pendingCallRead(runtime: AgentRuntime, socket: string, token: string, cloud: CloudFake, reviewFirst = false) {
+    configurePlannerProfile(runtime, { coreTools: [proposeTool], directDeviceOps: ["calls_read_recent"] })
+    const client = deviceClient(socket, token, runtime.agentId, capabilities.join(","))
+    await client.call("POST", "/api/client-devices/register", { capabilities, workflowProtocol: 1 })
+    const { conversation } = (await client.host("POST", "/api/conversations", {})).json as { conversation: { id: string } }
+    const path = "/api/conversations/" + conversation.id + "/messages"
+    const before = cloud.calls.length
+    const requested = { type: "calls_read_recent", missedOnly: true }
+    const text = reviewFirst ? "Check my missed calls, but ask me first." : "Did I miss any calls?"
+    const words = reviewFirst ? "Review this request on your phone before it can run." : "Unexpected extra planning call."
+    cloud.script(toolCalls("", propose({ ...requested, window: "today", reviewRequested: reviewFirst })), reply(words))
+    const turn = (await client.call("POST", path, { text, metadata: direct })).json as Turn
+    const pending = await proposals(client)
+    const first = pending[0]
+    return {
+      plans: cloud.calls.slice(before).filter(({ path }) => path.endsWith("/chat/completions")).length,
+      text: turn.text,
+      count: pending.length,
+      state: first?.state,
+      operation: first?.payload.operation,
+      sameTurn: first?.readReplyOrigin?.inReplyTo === turn.userMessageId && first?.readReplyOrigin?.conversationId === conversation.id,
+    }
   }
 
   const reportOf = /The step's own report: (".*")$/mu
@@ -418,7 +444,7 @@ module node {
   }
 }
 
-import { proposeTool, roleGuidanceFromChat, smsReceiptFromChat, telephonyFromChat } from node
+import { pendingCallRead, proposeTool, roleGuidanceFromChat, smsReceiptFromChat, telephonyFromChat } from node
 
 const review = "Review this request on your phone before it can run."
 const numberNotWritten = "I didn't set that up, because that number isn't one you wrote in your message. Nothing was called or sent. Tell me the number to use."
@@ -428,6 +454,23 @@ const nameNotWritten = "I didn't set that up, because that name isn't one you wr
 const senderGone = "No current SMS sender for this reply. Ask who texted you or choose a recipient."
 const threadDeleteRefused = "I can't delete a conversation from here, so nothing was opened or deleted. I can open it in Messages, where you can delete it."
 const emergencyKeypad = "Opening the keypad. Dial your local emergency number (911 in the US and Canada, 112 in most of Europe) and tap Call."
+
+it.live(`A direct recent-call read hands off after one plan and waits for its own phone receipt (spec/agent/deviceActions/telephony.md, "A read of the phone's recent calls runs as asked unless the owner asked to review it")`, effect () => {
+  const result = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", proposeTool] }, "pending call read", pendingCallRead)
+  try Effect.try(() => assert.deepStrictEqual(result, {
+    plans: 1, text: "Checking your calls.", count: 1, state: "pending",
+    operation: { type: "calls_read_recent", missedOnly: true }, sameTurn: true,
+  }))
+}, 120_000)
+
+it.live(`An explicit review request keeps a recent-call lookup pending for approval (spec/agent/deviceActions/telephony.md, "A read of the phone's recent calls runs as asked unless the owner asked to review it")`, effect () => {
+  const result = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", proposeTool] }, "review recent calls",
+    (runtime, socket, token, cloud) => pendingCallRead(runtime, socket, token, cloud, true))
+  try Effect.try(() => assert.deepStrictEqual(result, {
+    plans: 2, text: "Review this request on your phone before it can run.", count: 1, state: "pending",
+    operation: { type: "calls_read_recent", missedOnly: true }, sameTurn: true,
+  }))
+}, 120_000)
 
 it.live('An admitted contact target tells the planner to propose a named person or a role directly, without asking who they are (spec/agent/deviceActions/telephony.md, "A call or text to someone the owner names by a role is proposed at once, with that word as the contact query")', effect () => {
   const observed = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", proposeTool], persistMemory: true }, "role guidance at the chat provider", roleGuidanceFromChat)

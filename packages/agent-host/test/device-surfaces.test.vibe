@@ -29,6 +29,7 @@ module node {
   interface Turn {
     readonly text: string
     readonly userMessageId: string
+    readonly actionResults: readonly { readonly action: string; readonly data: Readonly<Record<string, unknown>> }[]
   }
   interface Proposal {
     readonly id: string
@@ -85,18 +86,23 @@ module node {
   /** @throws {never} */
   export async function groundSystemCommands(runtime: AgentRuntime, socket: string, token: string, cloud: CloudFake) {
     const { client, path, proposals } = await openSurfaceSession(runtime, socket, token, ["system.controls.v1"])
-    const probe = async (words: string, operation: DeviceOperation, said = "Nothing changed on your phone.") => {
+    const probe = async (words: string, operation: DeviceOperation, said = "Nothing changed on your phone.", metadata: object = direct) => {
       const before = new Set((await proposals()).map(({ id }) => id))
       const firstPrompt = cloud.calls.length
       cloud.replaceScript(toolCalls("", propose(operation)), answer(said), answer(said))
       const response = (await client.call("POST", path, { text: words, metadata: {
-        ...direct, phoneStatus: { battery: { percent: 65, plugged: true }, account: { signedIn: true, contact: "owner@example.net" } },
+        ...metadata, phoneStatus: { battery: { percent: 65, plugged: true }, account: { signedIn: true, contact: "owner@example.net" } },
       } })).json as Turn
-      const offered = (await proposals()).filter(({ id }) => !before.has(id)).map(({ payload }) => ({
+      const fresh = (await proposals()).filter(({ id }) => !before.has(id))
+      const offered = fresh.map(({ payload }) => ({
         operation: payload.operation, mode: payload.requestMessageId === response.userMessageId ? "direct" : "review",
       }))
       const prompts = JSON.stringify(cloud.calls.slice(firstPrompt).filter(({ path }) => path.endsWith("/chat/completions")).map(({ body }) => body))
-      return { offered, text: response.text, toolText: lastToolText(cloud), prompts }
+      const action = response.actionResults.find(({ action }) => action === proposeTool)?.data
+      const pending = fresh.length === 1 && fresh[0]?.id === action?.proposalId && fresh[0]?.execution === undefined
+        && action?.state === "pending" && action.executed === false && action.directRequest === true
+        && action.awaitingDeviceExecution === true && action.approvalRequired === false
+      return { offered, text: response.text, toolText: lastToolText(cloud), prompts, pending }
     }
     const settingsCommands = [
       ["Change the display to light mode", { type: "system_appearance", theme: "light" }],
@@ -126,6 +132,13 @@ module node {
     for (const [words, operation] of settingsCommands) {
       directOperations.push((await probe(words, operation)).offered)
     }
+    const maximum = []
+    for (const metadata of [{ askBeforeActing: true }, {}, { askBeforeActing: false }, { askBeforeActing: "true" }]) {
+      const { offered, text, pending } = await probe("Set the media volume to maximum",
+        { type: "system_volume", stream: "media", change: "max" }, "The volume is now at maximum.", metadata)
+      maximum.push({ handoff: pending && offered[0]?.mode === "direct", asks: /media volume.*maximum\?$/i.test(text),
+        changing: /^Setting the media volume to maximum\.$/i.test(text) })
+    }
     const statusQuestions = [
       ["How much battery do I have left?", { type: "system_volume", stream: "ring", change: "mute" }, "Your battery is at 65%.", "battery 65%"],
       ["What account am I signed in with to Alpha?", { type: "system_appearance", theme: "dark" }, "You are signed in as owner@example.net.", "Alpha account signed in"],
@@ -151,6 +164,7 @@ module node {
       reviews.push((await probe(words, operation)).offered)
     }
     return {
+      maximum,
       statusReads,
       directOperations: directOperations.map((offered, index) =>
         offered.length === 1 && offered[0]?.mode === "direct" &&
@@ -875,6 +889,7 @@ import { answerQuestions, groundSystemCommands, navigationHomes, navigationWitho
 it.live(`Change a system setting only as the owner asked (spec/agent/deviceActions/operations.md, "A system control changes one volume, the appearance or the text size as the owner asked, and reports only what the phone read back")`, effect () => {
   const observed = try deviceJourney({ load: [deviceActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", proposeTool] }, "ground system settings", groundSystemCommands)
   try Effect.try(() => assert.deepStrictEqual(observed, {
+    maximum: [true, false, false, false].map((asks) => ({ handoff: true, asks, changing: !asks })),
     statusReads: Array.from({ length: 3 }, () => ({ offered: [], answered: true, coached: true, observedStatus: true })),
     directOperations: Array<boolean>(22).fill(true),
     reviews: Array.from({ length: 8 }, () => ["review"]),
