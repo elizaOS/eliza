@@ -22,12 +22,22 @@ export function renderProviderKey(key: ProviderKey): string {
 }
 
 function canonical(value: unknown): string {
+  if (typeof value === "number" && !Number.isFinite(value)) return `#${value}`
+  if (typeof value === "bigint") return `#bigint:${value}`
+  if (value === undefined) return "#undefined"
+  if (value instanceof Date) return `#date:${value.toISOString()}`
+  if (value instanceof RegExp) return `#regexp:${value}`
+  if (value instanceof Map) {
+    const entries = [...value].map(([key, item]) => `${canonical(key)}:${canonical(item)}`).sort()
+    return `#map:{${entries.join(",")}}`
+  }
+  if (value instanceof Set) return `#set:[${[...value].map(canonical).sort().join(",")}]`
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`
   if (value !== null && typeof value === "object") {
     const entries = Object.entries(value).filter(([, item]) => item !== undefined).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
     return `{${entries.map(([name, item]) => `${JSON.stringify(name)}:${canonical(item)}`).join(",")}}`
   }
-  return JSON.stringify(value) ?? "null"
+  return JSON.stringify(value) ?? `#${typeof value}`
 }
 
 export function requestDigest(value: unknown): string {

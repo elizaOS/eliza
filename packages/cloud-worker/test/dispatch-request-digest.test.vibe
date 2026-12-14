@@ -1,0 +1,14 @@
+// spec/cloud/shared/dispatchOnce.md, "Story: Send a change once and recover its outcome without sending it again"
+import { assert, it } from "@effect/vitest"
+import { requestDigest } from "../src/shared/dispatch-once.vibe"
+
+it("distinct provider requests stay distinct in the dispatch digest (spec/cloud/shared/dispatchOnce.md, 'Story: Send a change once and recover its outcome without sending it again')", () => {
+    assert.strictEqual(requestDigest({ b: 1, a: [true, null] }), requestDigest({ a: [true, null], b: 1 }))
+    assert.notStrictEqual(requestDigest({ at: new Date(0) }), requestDigest({ at: {} }))
+    assert.notStrictEqual(requestDigest({ at: new Date(0) }), requestDigest({ at: new Date(1) }))
+    assert.notStrictEqual(requestDigest({ n: Number.NaN }), requestDigest({ n: null }))
+    assert.notStrictEqual(requestDigest({ n: Number.POSITIVE_INFINITY }), requestDigest({ n: Number.NEGATIVE_INFINITY }))
+    assert.notStrictEqual(requestDigest({ m: new Map([["a", 1]]) }), requestDigest({ m: {} }))
+    assert.notStrictEqual(requestDigest({ s: new Set([1]) }), requestDigest({ s: [1] }))
+    assert.notStrictEqual(requestDigest({ n: 1n }), requestDigest({ n: 1 }))
+})
