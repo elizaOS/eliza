@@ -126,7 +126,11 @@ effect function cachedSummary(
   contributor: AwarenessContributor,
   runtime: IAgentRuntime,
 ): string!Foreign {
-  const ttl = contributor.cacheTtl ?? DEFAULT_CACHE_TTL_MS
+  const ttl = contributor.cacheTtl !== undefined
+      && Number.isFinite(contributor.cacheTtl)
+      && contributor.cacheTtl >= 0
+    ? contributor.cacheTtl
+    : DEFAULT_CACHE_TTL_MS
   let cache = contributors.cache.get(contributor.id)
   if (!cache) {
     cache = new WeakMap()

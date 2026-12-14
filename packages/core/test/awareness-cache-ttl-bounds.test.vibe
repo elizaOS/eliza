@@ -1,0 +1,21 @@
+// spec/core/awareness.md, "Story: Cache each runtime independently and invalidate selected contributors"
+import { assert, it } from "@effect/vitest"
+import { composeAwarenessSummary, registerAwarenessContributor, type AwarenessContributors } from "../src/awareness.vibe"
+
+it("a NaN cache TTL still caches within the default window (spec/core/awareness.md)", async () => {
+  let calls = 0
+  const contributors: AwarenessContributors = { ordered: [], ids: new Set(), cache: new Map() }
+  await registerAwarenessContributor(contributors, {
+    id: "probe",
+    position: 1,
+    cacheTtl: Number.NaN,
+    summary: async () => {
+      calls += 1
+      return "ready"
+    },
+  })
+  const runtime = { reportError: () => undefined } as never
+  assert.strictEqual(await composeAwarenessSummary(contributors, runtime), "[Self Status v1]\nready")
+  assert.strictEqual(await composeAwarenessSummary(contributors, runtime), "[Self Status v1]\nready")
+  assert.strictEqual(calls, 1)
+})
