@@ -68,6 +68,7 @@ export function combineActionMode(floor: ActionMode, suggestion: ActionMode | nu
 }
 
 const incomplete = /(?:^|\s)(?:and|or|but|so|um+|uh+|er+|like|because|the|a|an|to|of|my|your|for|with|then)$/i
+// `one` is deliberately absent: "at one point" is a complete idiom, so "the price is one point" reads complete too — an accepted trade-off.
 const decimalPoint = /(?:^|\s)(?:\d+|zero|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million)\s+point$/i
 export function turnLooksComplete(transcript: string): boolean {
   const raw = transcript.trim()
