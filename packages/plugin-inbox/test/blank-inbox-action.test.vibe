@@ -20,4 +20,7 @@ it("no inbox entry is named and no reply is sent by blank-rendering text", () =>
   assert.deepStrictEqual(inboxReplyBody({}), { given: false, body: null })
   assert.deepStrictEqual(inboxReplyBody({ body: " \u200bThanks\uFFFC " }), { given: true, body: "Thanks" })
   assert.strictEqual(inboxActionId("\u0301entry-1"), undefined)
+  assert.strictEqual(inboxEntryId({ entryId: "\u200b", id: "entry-1" }), "entry-1")
+  assert.deepStrictEqual(inboxReplyBody({ body: "\u2800", text: "Thanks" }), { given: true, body: "Thanks" })
+  assert.deepStrictEqual(inboxReplyBody({ body: "\u2800", text: "\u200b" }), { given: true, body: null })
 })

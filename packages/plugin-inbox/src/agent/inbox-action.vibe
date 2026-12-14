@@ -136,8 +136,14 @@ export function inboxActionId(value: string | undefined): string | undefined {
 }
 
 export function inboxEntryId(params: InboxActionParameters): string | null {
-  const raw = params.entryId ?? params.id ?? params.messageId
-  return typeof raw === "string" ? inboxActionId(raw) ?? null : null
+  // A blank-rendering alias reads as unset, so resolution continues to the
+  // next alias that names an entry instead of masking it.
+  for (const raw of [params.entryId, params.id, params.messageId]) {
+    if (typeof raw !== "string") continue
+    const id = inboxActionId(raw)
+    if (id !== undefined) return id
+  }
+  return null
 }
 
 function parseEntryId(params: InboxActionParameters): string | null {
@@ -149,9 +155,14 @@ function parseEntryId(params: InboxActionParameters): string | null {
 // gave a body, it just names nothing. `given` distinguishes that from no
 // body at all, where the reviewed draft is the approved text.
 export function inboxReplyBody(params: InboxActionParameters): { readonly given: boolean; readonly body: string | null } {
-  const raw = params.body ?? params.text ?? params.draft
-  if (typeof raw !== "string") return { given: false, body: null }
-  return { given: true, body: inboxActionText(raw) ?? null }
+  let given = false
+  for (const raw of [params.body, params.text, params.draft]) {
+    if (typeof raw !== "string") continue
+    given = true
+    const body = inboxActionText(raw)
+    if (body !== undefined) return { given: true, body }
+  }
+  return { given, body: null }
 }
 
 function parseReplyBody(params: InboxActionParameters): string | null {
