@@ -482,7 +482,7 @@ function registerBuiltInSlashCommands(): void {
         if (!query) return "Search query is required."
         const svc = getSlashDiscordService(ctx.runtime)
         if (!svc) return "DiscordService is unavailable."
-        const limit = typeof ctx.options.limit === "number" ? Math.max(1, Math.min(ctx.options.limit, 25)) : 5
+        const limit = typeof ctx.options.limit === "number" && Number.isFinite(ctx.options.limit) ? Math.max(1, Math.min(Math.trunc(ctx.options.limit), 25)) : 5
         const hits = await svc.searchConnectorMessages({ channelId: ctx.channelId, query, limit, accountId: ctx.accountId })
         if (hits.length === 0) return `No messages matching "${query}" found in this channel.`
         return hits.map((m) => `- **${m.authorName}** (${m.id}): ${truncateWellFormed(m.content, 180)}`).join("\n")
