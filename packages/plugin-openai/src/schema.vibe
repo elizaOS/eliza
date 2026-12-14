@@ -1093,11 +1093,12 @@ export function prepareResponseFormat(params: GenerateTextParams, cerebrasMode: 
     }
   }
   const raw = params.responseSchema as Record<string, unknown>
+  const statedName = typeof raw.name === "string" ? raw.name.trim() : ""
   const wrapped = "schema" in raw && typeof raw.schema === "object" && raw.schema !== null
     ? {
       schema: raw.schema as Record<string, unknown>,
-      name: typeof raw.name === "string" ? raw.name : "response",
-      description: typeof raw.description === "string" ? raw.description : undefined,
+      name: /^[A-Za-z0-9_-]+$/.test(statedName) ? statedName : "response",
+      description: typeof raw.description === "string" && raw.description.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").trim() !== "" ? raw.description.trim() : undefined,
     }
     : { schema: raw, name: "response", description: undefined }
   const sanitizedBase = deepSanitizeUnicode(wrapped.schema)

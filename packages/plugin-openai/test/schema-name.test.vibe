@@ -1,0 +1,12 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import { prepareResponseFormat } from "../src/schema.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const prepared = prepareResponseFormat({ responseSchema: { name: " my schema! ", description: "\u200b", schema: { type: "object" } } } as never, false)
+    assert.deepStrictEqual(prepared.wireFormat, { type: "json_schema", json_schema: { name: "response", strict: true, schema: { type: "object" } } })
+    const named = prepareResponseFormat({ responseSchema: { name: " answer_v2 ", schema: { type: "object" } } } as never, false)
+    assert.strictEqual((named.wireFormat as { json_schema: { name: string } }).json_schema.name, "answer_v2")
+  })
+})
