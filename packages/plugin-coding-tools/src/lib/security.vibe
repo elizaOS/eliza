@@ -953,6 +953,8 @@ const WRAPPER_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
   time: new Set(["-f", "-o", "--format", "--output"]),
   command: new Set(),
   builtin: new Set(),
+  busybox: new Set(),
+  toybox: new Set(),
 }
 
 const WRAPPER_POSITIONALS: Readonly<Record<string, number>> = { timeout: 1 }

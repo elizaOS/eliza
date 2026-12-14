@@ -1,0 +1,13 @@
+// spec/codingTools/security.md, "A multicall binary does not hide the applet it runs"
+import { assert, it } from "@effect/vitest"
+import { classifyDestructiveCommand, isForbiddenCommand } from "../src/lib/security.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.isTrue(classifyDestructiveCommand("busybox rm -rf /").destructive)
+    assert.isTrue(classifyDestructiveCommand("toybox rm -rf /").destructive)
+    assert.isTrue(classifyDestructiveCommand("/bin/busybox rm -rf /tmp/x").destructive)
+    assert.notStrictEqual(isForbiddenCommand("busybox rm -rf /"), undefined)
+    assert.isFalse(classifyDestructiveCommand("busybox ls -la").destructive)
+  })
+})
