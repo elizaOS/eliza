@@ -3,7 +3,7 @@ import { assert, describe, it } from "@effect/vitest"
 import type { ActionResult, HandlerOptions, IAgentRuntime, Memory, UUID } from "@elizaos/core"
 import type { HttpClient } from "effect/http"
 import { TestClock } from "effect/testing"
-import { currentGitHubCredentialEpoch, githubAccountStatusProvider, githubActionOver, githubPlugin, GitHubDeviceConnectionFailed, startGitHubDeviceConnection } from "../src/index.vibe"
+import { currentGitHubCredentialEpoch, githubAccountStatusProvider, repoOf, githubActionOver, githubPlugin, GitHubDeviceConnectionFailed, startGitHubDeviceConnection } from "../src/index.vibe"
 
 const AGENT_ID = "00000000-0000-4000-8000-000000000001" as UUID
 const OWNER_ID = "00000000-0000-4000-8000-0000000000aa" as UUID
@@ -528,4 +528,14 @@ describe(`GitHub device sign-in and account status provider (spec/github/deviceF
       ))
     }
   }))
+})
+
+it.effect("reads a repository named by its SSH clone address", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(repoOf("git@github.com:octo/projects.git"), { owner: "octo", name: "projects" })
+    assert.deepStrictEqual(repoOf("ssh://git@github.com/octo/projects.git"), { owner: "octo", name: "projects" })
+    assert.deepStrictEqual(repoOf("www.github.com/octo/projects"), { owner: "octo", name: "projects" })
+    assert.strictEqual(repoOf("git@evil.com:octo/projects"), undefined)
+    assert.strictEqual(repoOf("https://github.com/octo/projects/tree/main"), undefined)
+  })
 })
