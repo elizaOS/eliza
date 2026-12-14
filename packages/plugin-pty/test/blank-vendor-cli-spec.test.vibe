@@ -1,6 +1,6 @@
 // spec/pty/policy.md, "Interactive and vendor CLI spawning fail closed"
 import { assert, it } from "@effect/vitest"
-import { buildClaudeCliSpec, visibleText } from "../src/vendor-cli-spec.vibe"
+import { buildClaudeCliSpec, buildCodexCliSpec, visibleText } from "../src/vendor-cli-spec.vibe"
 
 it.effect('blank-rendering text reads as unset', effect () => {
   try Effect.try(() => {
@@ -10,5 +10,13 @@ it.effect('blank-rendering text reads as unset', effect () => {
     assert.strictEqual(visibleText(" visible "), "visible")
     assert.throws(() => buildClaudeCliSpec({ cwd: "\u200b", binPath: "/bin/claude" }))
     assert.throws(() => buildClaudeCliSpec({ cwd: "/tmp", binPath: "\u1160" }))
+    assert.strictEqual(
+      buildCodexCliSpec({ cwd: "/tmp/work", binPath: "/usr/bin/codex", codexHome: "/tmp/codex-home", extraEnv: { CODEX_HOME: "\u200b" } }).env.CODEX_HOME,
+      "/tmp/codex-home",
+    )
+    assert.strictEqual(
+      buildCodexCliSpec({ cwd: "/tmp/work", binPath: "/usr/bin/codex", extraEnv: { CODEX_HOME: "\u200b" } }).env.CODEX_HOME,
+      undefined,
+    )
   })
 })
