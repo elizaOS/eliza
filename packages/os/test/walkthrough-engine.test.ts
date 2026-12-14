@@ -802,7 +802,7 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
 
 describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
   const checkout = process.env.VIBESTACK_EMULATORS_DIR;
-  const cli = fileURLToPath(new URL("../browser/website-twins.mjs", import.meta.url));
+  const cli = fileURLToPath(new URL("../browser/website-twins.ts", import.meta.url));
   const run = promisify(execFile);
 
   it("rejects an untrusted checkout before loading the shared website twins", async () => {

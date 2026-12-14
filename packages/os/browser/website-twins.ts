@@ -1,5 +1,6 @@
 // spec/os/browser/pageCommands.md, "Story: Run a website task step only on the page it was planned for"
 import { isAbsolute, join } from "node:path";
+import process from "node:process";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -11,7 +12,32 @@ async function browser() {
   return { chromium, walkthrough };
 }
 
-async function main() {
+interface WebsiteAgent {
+  websiteAgentCommand(options: {
+    sites: readonly string[];
+    baseUrl: string | undefined;
+    run: string | undefined;
+    driver: typeof browser | undefined;
+  }): Promise<unknown>;
+}
+
+function isWebsiteAgent(value: unknown): value is WebsiteAgent {
+  return typeof value === "object" && value !== null && "websiteAgentCommand" in value &&
+    typeof value.websiteAgentCommand === "function";
+}
+
+function formatResponse(value: unknown, json: boolean): string {
+  if (
+    typeof value !== "object" || value === null ||
+    !("data" in value) || typeof value.data !== "object" || value.data === null ||
+    !("lines" in value) || !Array.isArray(value.lines) || !value.lines.every((line) => typeof line === "string")
+  ) {
+    throw new Error("The emulator checkout returned an invalid website agent response.");
+  }
+  return json ? JSON.stringify(value.data) : value.lines.join("\n");
+}
+
+async function main(): Promise<string> {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
     options: {
@@ -27,15 +53,15 @@ async function main() {
   if (!checkout || !isAbsolute(checkout)) {
     throw new Error("Set VIBESTACK_EMULATORS_DIR to the absolute path of a trusted vibestack-emulators checkout.");
   }
-  const client = await import(pathToFileURL(join(checkout, "qa/agent.mjs")).href);
-  if (typeof client.websiteAgentCommand !== "function") throw new Error("The emulator checkout is missing websiteAgentCommand.");
+  const client: unknown = await import(pathToFileURL(join(checkout, "qa/agent.mjs")).href);
+  if (!isWebsiteAgent(client)) throw new Error("The emulator checkout is missing websiteAgentCommand.");
   const result = await client.websiteAgentCommand({
     sites: positionals,
     baseUrl: values.url,
     run: values.run,
     driver: values.browse ? browser : undefined,
   });
-  return values.json ? JSON.stringify(result.data) : result.lines.join("\n");
+  return formatResponse(result, values.json === true);
 }
 
 try {

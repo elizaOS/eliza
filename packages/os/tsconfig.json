@@ -20,6 +20,7 @@
   "include": [
     "src",
     "test",
+    "browser/website-twins.ts",
     "gen/*.ts",
     "gen/*.vibe",
     "*.config.ts"
