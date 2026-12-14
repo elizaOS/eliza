@@ -23,7 +23,7 @@ export async function bodyOf(answer: CloudAnswer): Promise<unknown> {
     throw networkError(cause)
   }
   try {
-    const body: unknown = JSON.parse(text)
+    const body: unknown = JSON.parse(text.replace(/^\uFEFF/, ""))
     return body
   } catch (cause) {
     throw unreadable(cause)
