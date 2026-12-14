@@ -1,0 +1,16 @@
+// run321a-settings-observed-level-rounding
+import { assert, it } from "@effect/vitest"
+import { applyBrightness } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  const device = (level: number) => ({
+    getDeviceSettings: () => Promise.resolve({ canWriteSettings: true, volumes: [] }),
+    setScreenBrightness: () => Promise.resolve({ reading: { kind: "reported", level } }),
+    openWriteSettings: () => Promise.resolve({ outcome: "Opened" }),
+  })
+  const rounded = try applyBrightness(128, device(127.6) as never)
+  const exact = try applyBrightness(128, device(128) as never)
+  try Effect.try(() => {
+    assert.deepEqual(rounded, exact)
+  })
+})
