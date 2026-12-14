@@ -1,0 +1,14 @@
+// spec/core/providers/waiter.md, "Story: Release a caller with its own outcome"
+import { assert, it } from "@effect/vitest"
+import { calculateProviderOverlaps } from "../src/runtime/provider-execution.vibe"
+
+it("overlaps come only from timings that can hold (spec/core/providers/waiter.md)", () => {
+  const overlaps = calculateProviderOverlaps([
+    { providerName: "a", providerStartedAt: 0, providerEndedAt: 10 },
+    { providerName: "b", providerStartedAt: 5, providerEndedAt: Number.POSITIVE_INFINITY },
+    { providerName: "c", providerStartedAt: 5, providerEndedAt: 15 },
+    { providerName: "d", providerStartedAt: Number.NaN, providerEndedAt: 15 },
+  ])
+  assert.deepStrictEqual(overlaps[0], [{ providerName: "c", overlapMs: 5 }])
+  assert.deepStrictEqual(overlaps[1], [])
+})

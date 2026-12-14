@@ -83,9 +83,13 @@ export function calculateProviderOverlaps(
     providerEndedAt: number
   }[],
 ): Array<Array<{ providerName: string; overlapMs: number }>> {
+  const holds = (timing: { providerStartedAt: number; providerEndedAt: number }) =>
+    Number.isFinite(timing.providerStartedAt)
+    && Number.isFinite(timing.providerEndedAt)
+    && timing.providerEndedAt >= timing.providerStartedAt
   return timings.map((timing, index) =>
     timings.flatMap((sibling, siblingIndex) => {
-      if (siblingIndex === index) return []
+      if (siblingIndex === index || !holds(timing) || !holds(sibling)) return []
       const overlapMs = Math.max(
         0,
         Math.min(timing.providerEndedAt, sibling.providerEndedAt)
