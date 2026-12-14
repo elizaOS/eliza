@@ -82,7 +82,7 @@ export function notesOrganizeChangesSavedNotes(type: NotesOrganizeType): boolean
 export function notesFolderName(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined
   const name = value.replace(/\s+/gu, " ").trim()
-  return folderNameAdmitted(name.length, name.includes("\0")) ? name : undefined
+  return folderNameAdmitted(name.length, /[\u0000-\u001f\u007f-\u009f]/u.test(name)) ? name : undefined
 }
 
 const folderKey = (name: string) => name.normalize("NFKC").toLowerCase()

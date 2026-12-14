@@ -1,0 +1,10 @@
+// run329a-notes-folder-control
+import { assert, it } from "@effect/vitest"
+import { notesFolderName } from "../src/organize.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(notesFolderName("a\u0007b"), undefined)
+    assert.strictEqual(notesFolderName("  My   Folder "), "My Folder")
+  })
+})
