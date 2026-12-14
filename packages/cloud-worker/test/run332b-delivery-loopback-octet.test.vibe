@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { loopbackAddress } from "../src/providers/delivery.vibe"
+
+it("Only a loopback address with octets that can exist opens the test inbox", () => {
+  for (const address of ["127.0.0.1", "127.1.2.3", "127.255.255.255", "::1", "::ffff:127.0.0.1"]) {
+    assert.strictEqual(loopbackAddress.test(address), true, address)
+  }
+  for (const address of ["127.999.999.999", "127.0.0.256", "::ffff:127.999.0.1", "128.0.0.1", ""]) {
+    assert.strictEqual(loopbackAddress.test(address), false, address)
+  }
+})
