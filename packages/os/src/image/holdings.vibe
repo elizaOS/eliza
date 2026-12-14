@@ -93,7 +93,7 @@ export function frameworkProtections(manifestXml: string): ReadonlyMap<string, P
       .filter(Boolean)
     const base = flags[0] ?? "normal"
     protections.set(name, flags.includes("dangerous") ? "DangerousPermission"
-      : flags.includes("signatureOrSystem") || flags.includes("privileged") ? "PrivilegedPermission"
+      : flags.includes("signature") || flags.includes("signatureOrSystem") || flags.includes("privileged") ? "PrivilegedPermission"
       : flags.includes("appop") ? "AppOpPermission"
       : base === "normal" ? "NormalPermission" : "UnverifiedFrameworkPermission")
   }
