@@ -27,7 +27,7 @@ export function textLayerRefused(reason: TextLayerRefusal): TextLayerRefused {
 }
 
 // eslint-disable-next-line no-control-regex -- An extracted line permits tab and rejects the listed C0 controls, including line breaks.
-const lineControl = /[\r\n\u0000-\u0008\u000b-\u001f]/
+const lineControl = /[\r\n\^@-\^H\u000b-\^_\u007f-\u009f]/
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)

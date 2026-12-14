@@ -1,0 +1,10 @@
+// run330a-files-scan-text-del
+import { assert, it } from "@effect/vitest"
+import { admittedTextLayer } from "../src/documents/scan-text-layer.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(admittedTextLayer([{ text: "a\u007fb", x: 0, y: 0, width: 1, height: 1 }]), undefined)
+    assert.ok(admittedTextLayer([{ text: "clean", x: 0, y: 0, width: 1, height: 1 }]) !== undefined)
+  })
+})
