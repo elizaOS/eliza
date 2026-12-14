@@ -1,0 +1,13 @@
+// spec/discord/index.md, "A slash command registers within Discord label limits"
+import { assert, it } from "@effect/vitest"
+import { transformCommandToDiscordApi } from "../src/commands.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const api = transformCommandToDiscordApi({ name: "pick", description: "Pick one", execute: async () => "", options: [{ name: "choice", description: "Choice", type: "string", choices: [{ name: "n".repeat(140), value: "v".repeat(140) }, { name: "short", value: "short" }] }] })
+    const options = api.options as Array<{ choices: Array<{ name: string; value: string }> }>
+    assert.strictEqual(options[0].choices[0].name.length, 100)
+    assert.strictEqual(options[0].choices[0].value.length, 100)
+    assert.deepStrictEqual(options[0].choices[1], { name: "short", value: "short" })
+  })
+})
