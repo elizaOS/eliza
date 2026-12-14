@@ -17,10 +17,16 @@ const politeLead = /^(?:(?:hey|ok(?:ay)?|so|and|also|alpha|now)[\s,]+)*(?:(?:(?:
 const asking = /^(?:summari[sz]e|recap|read|check|list|show|tell\s+me|go\s+through|catch\s+me\s+up|who|what(?:['’]s)?|when|which|did|do|does|have|has|had|how\s+many|any|were|are|is|was)\b/i
 const owners = /\b(?:my|me|i|received|unread|new|missed|recent|latest|last|today|yesterday|tonight|this\s+(?:morning|week)|from)\b/i
 const otherInbox = /\b(?:slack(?:bot)?|telegram|e-?mails?|mail|gmail|inbox|discord|whatsapp|signal|dms?|channels?)\b/i
+const slackMember = /(?<![\p{L}\p{N}_.-])USLACK(?:BOT)?(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}])/iu
 const elsewhere = /\b(?:voicemails?|notes?)\b/i
 const sourceJoin = /\s+(?:and|plus|as well as|&)\s+/i
 const readCommand = /^(?:check|read|show|list|summari[sz]e|recap)\s+/i
 const phoneSource = /^(?:(?:sms|mms)(?: messages?)?|texts|text messages)$/i
+
+function namesOtherInbox(request: string): boolean {
+  const words = request.normalize("NFKC")
+  return otherInbox.test(words) || slackMember.test(words)
+}
 
 function requestedBothInboxes(request: string): boolean {
   const words = request.trim().replace(politeLead, "").replace(/[.!?]+$/, "")
@@ -32,14 +38,14 @@ function requestedBothInboxes(request: string): boolean {
   )
   const namedSource = (part: string) => {
     const name = part.replace(/\s+(?:messages?|dms?)$/i, "")
-    return otherInbox.exec(name)?.[0] === name
+    return otherInbox.exec(name)?.[0] === name || slackMember.exec(name)?.[0] === name
   }
   return sources.every((part) => phoneSource.test(part) || namedSource(part)) &&
     sources.some((part) => phoneSource.test(part)) && sources.some(namedSource)
 }
 
 export function phoneReadOutOfScope(request: string): boolean {
-  return !phoneTextsInScope(otherInbox.test(request), requestedBothInboxes(request))
+  return !phoneTextsInScope(namesOtherInbox(request), requestedBothInboxes(request))
 }
 
 const askFirst = /[,?.! ]+(?:and |but )?(?:ask me first|let me approve(?: it)? first|show me the approval|wait for my approval)$/iu
@@ -60,7 +66,7 @@ export function senderAddressRequest(request: string): "review" | "explicit" | u
 }
 
 export function justPhoneTexts(request: string): boolean {
-  return !otherInbox.test(request) && !/\b(?:and|then|also|plus|or|calls?)\b|[;&]/iu.test(request)
+  return !namesOtherInbox(request) && !/\b(?:and|then|also|plus|or|calls?)\b|[;&]/iu.test(request)
 }
 
 export function latestSenderOnly(request: string): boolean {
@@ -94,7 +100,7 @@ const records: readonly PhoneRecord[] = [
 ]
 
 function asksAbout(request: string, { verbs, nouns, unless }: PhoneRecord): boolean {
-  return asking.test(request.replace(politeLead, "")) && !otherInbox.test(request) && !elsewhere.test(request) && unless?.test(request) !== true && !sendStatus.test(request) && !toTheAgent.test(request) && (verbs.test(request) || (nouns.test(request) && owners.test(request)))
+  return asking.test(request.replace(politeLead, "")) && !namesOtherInbox(request) && !elsewhere.test(request) && unless?.test(request) !== true && !sendStatus.test(request) && !toTheAgent.test(request) && (verbs.test(request) || (nouns.test(request) && owners.test(request)))
 }
 
 function operationType(params: Record<string, unknown>): string {

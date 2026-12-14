@@ -577,7 +577,18 @@ The answer counts messages separately from conversations. A summary of
 received messages covers distinct incoming topics even when the newest
 text in a thread changed the subject. Outgoing replies are context only.
 A message without text still counts, but establishes no subject. When
-the read is limited, the answer describes the shared portion only. For one direct text read
+the read is limited, the answer describes the shared portion only.
+
+For a day’s received messages across conversations, the completion
+identifies incoming entries by their position in the shared result.
+This index contains no labels or message text. A sender list uses the
+conversation labels the phone supplied, respecting masking and any
+request for less disclosure. A group label cannot establish which member
+wrote a text. The separate latest-sender rule still governs a request
+for only the newest sender. A recap paraphrases each distinct request,
+question or update, including earlier ones from the same conversation.
+
+For one direct text read
 on a profile that supports it, the initial reply hands off to the phone
 immediately. The answer follows its receipt. A request combining sources
 continues planning so that the other source is also addressed.

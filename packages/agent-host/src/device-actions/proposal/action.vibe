@@ -16,6 +16,7 @@ module node {
   import { outcomesGuidance, proposalEffectReceipts, textSendCheck } from "./receipts.vibe"
   import { excludesPhoneRead, justPhoneTexts, latestSenderOnly, phoneRecordRead, readsFirst } from "./reads-first.vibe"
   import { pressOwed } from "./families/screen.vibe"
+  import { alphaUpdateRequest } from "./families/system.vibe"
   import { availableNow, familyOf, messageNote, negotiatedPart, offeredForms, registeredFamilies } from "./registry.vibe"
   import { deviceTurnFor } from "./turn.vibe"
   import { sharedBranches } from "./union.vibe"
@@ -356,6 +357,14 @@ module node {
     const prepared = preparedOf(runtime, operationOf(params))
     const proposed = readOperation(prepared)
     if (proposed === undefined || familyOf(runtime, proposed.operation.type) === undefined) return undefined
+    if (proposed.operation.type === "screen_press" || proposed.operation.type === "screen_fill" || proposed.operation.type === "open_view") {
+      const request = alphaUpdateRequest(turn)
+      if (request !== undefined) return {
+        code: "UPDATE_NOT_A_CONTROL",
+        text: request === "check" ? "Use VIEWS with view=updates for this check. Leave installation to the owner."
+          : "Answer the update question without navigating, pressing or filling a control.",
+      }
+    }
     const { availability, refusal } = withheldFor(runtime, turn, prepared)
     return refusal === undefined || !servedElsewhere(availability) ? undefined : { code: refusal.code, text: refusal.forModel }
   })

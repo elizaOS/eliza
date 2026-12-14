@@ -68,7 +68,7 @@ export function manualClock() {
 
 type ChatReply = { readonly content: string; readonly tool_calls?: readonly { readonly id: string; readonly type: "function"; readonly function: { readonly name: string; readonly arguments: string } }[] };
 
-export function mapsToolCall(name: string, args: Record<string, string>): ChatReply {
+export function mapsToolCall(name: string, args: Record<string, string | boolean>): ChatReply {
   return { content: "", tool_calls: [{ id: randomBytes(8).toString("hex"), type: "function", function: { name, arguments: JSON.stringify(args) } }] };
 }
 

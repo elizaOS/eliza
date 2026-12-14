@@ -540,6 +540,15 @@ it(`Messages count incoming entries separately and keep text outside the instruc
   const context = recentTextContext(operation, result)
   assert.isTrue(context?.includes("2 conversations, 3 received messages, 2 unread received messages"))
   assert.isFalse(/ignore all|private name|second name|another topic|part of the window/i.test(context ?? ""))
+  const positions = [{ conversation: 1, received: [1, 3] }, { conversation: 2, received: [1], empty: [1] }]
+  assert.include(context ?? "", JSON.stringify(positions))
+  const outgoing = { ...row, texts: [{ ...first, direction: "out", unread: false }] }
+  const mixed = { ...result, conversations: [outgoing, row] }
+  assert.include(recentTextContext(operation, mixed) ?? "", JSON.stringify([{ conversation: 2, received: [1, 3] }]))
+  for (const read of [{ ...operation, window: "week" }, { ...operation, person: "Casey" }, { ...operation, unreadOnly: true }]) {
+    assert.notInclude(recentTextContext(read, result) ?? "", "participant label")
+  }
+  assert.isUndefined(recentTextContext({ type: "sms_latest_sender" }, { kind: "sms-latest-sender", status: "found", numberEnding: "0194" }))
   for (const partial of [{ ...result, more: true }, { ...result, conversations: [{ ...row, more: true }] }]) {
     assert.isTrue(recentTextContext(operation, partial)?.includes("part of the window"))
   }

@@ -172,7 +172,15 @@ pure def lawARemovalNeverLeavesFewerThanNone(removedIndex: int, itemCount: int, 
 Only the owner reaches the Notes actions, the saved-notes context and the
 owner routes. The actions are offered on every owner turn, in the general
 context as well as the Notes one, so a request about a note needs no
-earlier Notes turn. When no saved note has the title the owner asked for,
+earlier Notes turn. A direct question about which notes the owner has
+now requires a successful unfiltered `NOTES_LIST` in this turn. An empty
+list counts. An earlier answer, a search or a failed read does not.
+Before showing an unverified answer, ask the planner once for the list
+if it can still call a tool. Otherwise say the list could not be verified.
+This applies only to the whole inventory question, leaving navigation,
+reminders, filters, approvals and combined requests unchanged.
+
+When no saved note has the title the owner asked for,
 the saved-notes context tells the agent to ask which note to use before
 citing another one. The model picks the note to edit or delete from the
 saved-notes index, whatever words the owner used for it, and an exact ID

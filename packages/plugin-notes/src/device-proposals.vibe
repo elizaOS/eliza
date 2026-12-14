@@ -105,6 +105,8 @@ const editGuidance = "Edit open note: notes_update(target, empty title/body); by
 const organizeGuidance = ["notes_filter filters phone Notes (no content returned; runs directly only if asked now). notes_move (folder=null removes) and notes_restore require owner review; notes_restore uses noteId deleted earlier in this conversation. Never guess IDs/revisions/folders."]
 const folderGuidance = ["Use notes_folder_create only when explicitly asked to make that Notes folder, with owner review. Use NOTES_MOVE for a saved note. If its destination is missing, report that and leave the note where it is."]
 
+const createFolder = form(["notes_folder_create"], shaped("notes_folder_create", { name: spoken("New folder name (<=40 chars)") }), folderGuidance, "ByCapability", () => [{ type: "notes_folder_create", name: "Notes" }])
+
 const forms: readonly ProposalForm[] = [
   form(["notes_query"], shaped("notes_query", {
     query: { anyOf: [
@@ -135,7 +137,7 @@ const forms: readonly ProposalForm[] = [
   form(["notes_move"], shaped("notes_move", { target, folder: { anyOf: [folder, { type: "null" }] } }), organizeGuidance,
     "ExactPhoneNote", (open) => [{ type: "notes_move", target: open, folder: null }]),
   form(["notes_filter"], shaped("notes_filter", { text: filterText, folder, kind }, []), organizeGuidance, "ByCapability", () => [{ type: "notes_filter", kind: "text" }]),
-  form(["notes_folder_create"], shaped("notes_folder_create", { name: spoken("New folder name (<=40 chars)") }), folderGuidance, "ByCapability", () => [{ type: "notes_folder_create", name: "Notes" }]),
+  createFolder,
   form(["notes_restore"], shaped("notes_restore", { noteId: text }), organizeGuidance, "ByCapability", () => [{ type: "notes_restore", noteId: "note" }]),
   form(["notes_record"], shaped("notes_record", { action: { type: "string", enum: ["start", "stop"] } }),
     ["notes_record starts/stops voice recording in open Notes (runs directly if asked now)."],
@@ -178,15 +180,33 @@ function sameTarget(a: NotesTarget | undefined, b: NotesTarget | undefined): boo
   return a !== undefined && b !== undefined && a.sourceId === b.sourceId && a.sourceRevision === b.sourceRevision && a.noteId === b.noteId && a.revision === b.revision
 }
 
-function askedToCreateFolder(words: string, name: string): boolean {
+function folderRequest(words: string) {
   const request = words.trim().replace(/\s+/gu, " ").replace(/[?!.]$/u, "")
     .replace(/^(?:in (?:my )?notes,? )?(?:(?:can|could|would|will) you )?(?:please )?/iu, "")
     .replace(/(?: in (?:my )?notes)?(?:,? please)?$/iu, "")
   const object = /^(?:create|make|add|set up) (?:me )?(?:(?:a|the|my) )?(?:new )?(.+)$/iu.exec(request)?.[1]
-  if (!object) return false
+  if (!object) return undefined
   const named = /^(?:notes? )?folder (?:in (?:my )?notes )?(?:(?:named|called|titled|for) )?(.+)$/iu.exec(object)?.[1]
     ?? /^(.+) folder$/iu.exec(object)?.[1]
-  return named !== undefined && sameTitle(named.replace(/^["“'‘](.+)["”'’]$/u, "$1"), name)
+  return named === undefined ? undefined : {
+    name: named.replace(/^["“'‘](.+)["”'’]$/u, "$1"),
+    inNotes: /^(?:notes? folder |folder in (?:my )?notes )/iu.test(object),
+  }
+}
+
+function askedToCreateFolder(words: string, name: string): boolean {
+  const requested = folderRequest(words)
+  return requested !== undefined && sameTitle(requested.name, name)
+}
+
+function folderAtHome(turn: DeviceTurn): string | undefined {
+  const { source, channelType, task } = turn.message.content
+  if (turn.observation?.view !== "home" || source !== "device" || task !== undefined ||
+    (channelType !== undefined && channelType !== "DM" && channelType !== "VOICE_DM")) return undefined
+  const request = folderRequest(turn.ownerText)
+  if (!request?.inNotes || !titleAppearsAsNamedPhrase(turn.ownerText, request.name) || !createFolder.now?.available(turn) ||
+    turn.admit({ type: "notes_folder_create", name: request.name }) === undefined) return undefined
+  return "Propose the new Notes folder for review from Home. Use PROPOSE_DEVICE_ACTION with operation.type=notes_folder_create and operation.name copied from this request. An empty folder list is valid. Do not ask the owner to open Notes or a note first. Wait for phone confirmation before reporting creation."
 }
 
 function listedFolder(turn: DeviceTurn, named: string, operation: Operation<"notes_move"> | Operation<"notes_filter">): Grounding {
@@ -444,6 +464,7 @@ effect function afterRead(runtime: IAgentRuntime, read: EarlierRequest, original
 export function notesDeviceFamily(runtime: IAgentRuntime): DeviceProposalFamily {
   return {
     name: "notes", app: notesContext.id, types: notesTypes, forms,
+    now: folderAtHome,
     guidance: (device) => device.admit({ type: "notes_read_selected", target: sampleTarget }) === undefined ? [] : [familyGuidance, untrustedReturnGuidance],
     ground: (proposed, turn, asked) => groundNotes(runtime, proposed.operation, turn, asked),
     prepare: prepared, proposedText, settledText,

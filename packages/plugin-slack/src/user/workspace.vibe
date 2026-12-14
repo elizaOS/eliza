@@ -404,6 +404,11 @@ export interface SlackUploadFileInput {
   readonly threadTs?: string
 }
 
+interface HistoryScope {
+  readonly connection: number
+  readonly sender: string
+}
+
 export interface SlackWorkspaces {
   conversations(accountId: string, section: SlackSectionName, query: string, cursor?: string): SlackConversationsPage!(SlackFailure | SlackNoAccount)
   conversation(accountId: string, channel: string): SlackConversation!(SlackFailure | SlackNoAccount)
@@ -413,8 +418,8 @@ export interface SlackWorkspaces {
   selectConversation(owner: Pick<SlackAccount, "accountId" | "userId">, destination: string): ConversationSelection!(SlackFailure | SlackNoAccount)
   countSome(accountId: string, limit: number): number!(SlackFailure | SlackNoAccount)
   noteActivity(accountId: string, channel: string, ts: string, ownerThreadReply: boolean): void!!
-  history(accountId: string, channel: string, cursor?: string, limit?: number): SlackMessagesPage!(SlackFailure | SlackNoAccount)
-  replies(accountId: string, channel: string, thread: string, cursor?: string, limit?: number): SlackMessagesPage!(SlackFailure | SlackNoAccount)
+  history(accountId: string, channel: string, cursor?: string, limit?: number, scope?: HistoryScope): SlackMessagesPage!(SlackFailure | SlackNoAccount)
+  replies(accountId: string, channel: string, thread: string, cursor?: string, limit?: number, scope?: HistoryScope): SlackMessagesPage!(SlackFailure | SlackNoAccount)
   rawSince(accountId: string, channel: string, oldest: string, limit: number): readonly SlackMessageRecord[]!(SlackFailure | SlackNoAccount)
   ownerInThread(accountId: string, channel: string, thread: string): boolean!(SlackFailure | SlackNoAccount)
   markRead(accountId: string, channel: string, ts: string): void!(SlackFailure | SlackNoAccount)
@@ -809,18 +814,19 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     return entry === undefined ? user : userLabel(entry)
   }
 
-  effect function page(accountId: string, channel: string, method: string, fields: Readonly<Record<string, string | number | undefined>>): SlackMessagesPage!(SlackFailure | SlackNoAccount) {
+  effect function page(accountId: string, channel: string, method: string, fields: Readonly<Record<string, string | number | undefined>>, scope?: HistoryScope): SlackMessagesPage!(SlackFailure | SlackNoAccount) {
     const cache = cacheOf(accountId)
-    const answer = try accounts.withToken(accountId, (account) => Effect.map(readCall(account, method, fields, MessagesPage), (found) => ({ found, owner: account.userId })))
+    const answer = try accounts.withToken(accountId, (account) => Effect.map(readCall(account, method, fields, MessagesPage), (found) => ({ found, owner: account.userId })), scope?.connection)
     if (caches.get(accountId) !== cache) throw new SlackLost({ stage: "interrupted" })
+    const rows = scope === undefined ? answer.found.messages : answer.found.messages.filter(message => message.user === scope.sender && message.user !== answer.owner)
     const people = try safeDirectory(accountId)
-    const needsChannels = answer.found.messages.some((message) =>
+    const needsChannels = rows.some((message) =>
       hasBareChannelMention(fallbackMessageText(message))
       || (message.attachments ?? []).some((item) => hasBareChannelMention(item.text ?? "") || hasBareChannelMention(item.pretext ?? ""))
       || (message.blocks !== undefined && message.blocks !== null && message.blocks.length > 0))
     const channels = needsChannels ? try channelMap(accountId) : new Map<string, SlackConversation>()
     if (caches.get(accountId) !== cache) throw new SlackLost({ stage: "interrupted" })
-    const messages = answer.found.messages.map((message) => buildMessageView(accountId, channel, answer.owner, message, people, channels))
+    const messages = rows.map((message) => buildMessageView(accountId, channel, answer.owner, message, people, channels))
     const next = answer.found.response_metadata?.next_cursor ?? undefined
     return { messages, ...(next === undefined || next === "" ? {} : { nextCursor: next }) }
   }
@@ -872,10 +878,10 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
       cache.counts.set(channel, { ...(counted ?? { lastRead: "", unread: 0, unreadAtLeast: false, mentions: 0, refused: false, at: 0 }), latestTs: newerTs(counted?.latestTs ?? ts, ts), dirty: true })
       if (ownerThreadReply) cache.threadReplies.set(channel, (cache.threadReplies.get(channel) ?? 0) + 1)
     },
-    history: (accountId, channel, cursor, limit) => page(accountId, channel, "conversations.history", { channel, cursor, limit: limit ?? pageSize }),
-    replies: effect (accountId, channel, thread, cursor, limit) => {
-      cacheOf(accountId).threadReplies.delete(channel)
-      return try page(accountId, channel, "conversations.replies", { channel, ts: thread, cursor, limit: limit ?? pageSize })
+    history: (accountId, channel, cursor, limit, scope) => page(accountId, channel, "conversations.history", { channel, cursor, limit: limit ?? pageSize }, scope),
+    replies: effect (accountId, channel, thread, cursor, limit, scope) => {
+      if (scope === undefined) cacheOf(accountId).threadReplies.delete(channel)
+      return try page(accountId, channel, "conversations.replies", { channel, ts: thread, cursor, limit: limit ?? pageSize }, scope)
     },
     rawSince: (accountId, channel, oldest, limit) => accounts.withToken(accountId, (account) => Effect.map(readCall(account, "conversations.history", { channel, oldest, limit }, MessagesPage), (found) => found.messages)),
     ownerInThread: (accountId, channel, thread) => accounts.withToken(accountId, (account) => Effect.map(
