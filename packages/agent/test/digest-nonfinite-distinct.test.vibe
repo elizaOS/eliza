@@ -1,0 +1,13 @@
+// spec/agent/deviceActions/operations.md, "A receipt is admitted only when its evidence agrees with what it reports"
+import { assert, it } from "@effect/vitest"
+import { digestOf } from "../src/device-actions/operation-schemas/digest.vibe"
+
+it("a digest is taken only of values JSON can tell apart (spec/agent/deviceActions/operations.md)", () => {
+  assert.isUndefined(digestOf({ amount: Number.NaN }))
+  assert.isUndefined(digestOf({ amount: Number.POSITIVE_INFINITY }))
+  assert.isUndefined(digestOf([undefined]))
+  assert.isUndefined(digestOf({ amount: undefined }))
+  assert.isString(digestOf({ amount: null }))
+  assert.isString(digestOf([null]))
+  assert.notStrictEqual(digestOf({ amount: 1 }), digestOf({ amount: null }))
+})

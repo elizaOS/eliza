@@ -72,7 +72,18 @@ function sha256Hex(text: string): string {
 export function digestOf(value: unknown): string | undefined {
   let text: string | undefined
   try {
-    text = JSON.stringify(value)
+    text = JSON.stringify(value, (_key, entry: unknown) => {
+      if (
+        entry === undefined
+        || typeof entry === "function"
+        || typeof entry === "symbol"
+        || typeof entry === "bigint"
+        || (typeof entry === "number" && !Number.isFinite(entry))
+      ) {
+        throw new Error("value has no distinct JSON form")
+      }
+      return entry
+    })
   } catch {
     return undefined
   }
