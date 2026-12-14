@@ -164,6 +164,13 @@ the name in the owner's own address book and asks which one when several
 match; a name it does not know is refused there, never matched to a number
 here.
 
+On the current Contacts list, an explicit request to find a named person
+in Contacts asks to filter that list. A visible contact does not prove
+the filter ran. If the planner skips the available proposal, ask once
+for `contact_show` using only the name from the owner's request.
+The owner still reviews the filter before the phone may show it.
+A read-only lookup from Home does not request this navigation.
+
 ```quint
 pure def nameVerdict(written: bool): TargetVerdict = if (written) TargetGrounded else ContactNotWritten
 pure def lawOnlyAWrittenNameIsGrounded(written: bool): bool = targetGrounded(nameVerdict(written)) iff written
@@ -532,6 +539,14 @@ with 4153024399.", or, for an emergency, the keypad and how to dial from it;
 so is a pending conversation, "Opening Messages for Sam.", since the phone
 opens New message with that name for the owner to choose when no contact or
 several numbers match.
+
+For the owner's single request from Home to open Messages or texts with
+a named person, where the renderer shows Messages and the planner offers
+the conversation form directly, opening the inbox alone does not answer.
+Ask the model for its own empty conversation proposal with the whole name
+from this message. Accept no other recipient, draft text, read or send in
+its place. Only the phone resolves the name. A question about what someone
+said does not by itself choose Messages.
 
 ```quint
 type DirectTelephony = KeypadOpen | ConversationOpen | MessagesDraft | SenderAddressRead | RecentMessagesRead | RecentCallsRead

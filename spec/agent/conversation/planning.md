@@ -369,6 +369,12 @@ note on how views open; it is sent after the person's latest message
 only while that action is offered, so it never tells the model of a tool
 or a refusal the turn does not have.
 
+When the owner asks to open a named Messages conversation, filter
+Contacts or check Maps coverage, opening the app alone cannot complete
+the request. If the requested operation is available on this turn, the
+planner receives guidance for that operation before a direct or deferred
+view call can open the app.
+
 ```quint
 type CallAdmission = Dispatched | ServedElsewhere
 pure def callAdmission(servedElsewhere: bool): CallAdmission = if (servedElsewhere) ServedElsewhere else Dispatched

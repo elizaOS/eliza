@@ -1147,6 +1147,31 @@ function memoryStore(): AgentSavedPlaceStore {
   }
 }
 
+it.effect('A direct question about where Maps works needs this turn’s coverage receipt (spec/maps/routing.md, "Asked where Maps works, the reply states only what Cloud Maps reports")', effect () => {
+  const coverage = mapsPlugin.actions?.find(({ name }) => name === "MAPS_COVERAGE")
+  if (coverage === undefined) return try die("Missing coverage action")
+  const guard = turnReadsFirst.get(coverage)
+  if (guard === undefined) return try die("Missing coverage check")
+  try Effect.try(() => {
+    const runtime = {} as IAgentRuntime
+    for (const text of ["Where does Maps work?", "Which regions does Alpha Maps cover?", "What countries does Cloud Maps cover?"]) {
+      const [read] = guard(runtime, ownerTurn(text))
+      assert.strictEqual(read?.requiresSuccess, true)
+      assert.strictEqual(read?.insteadOfView, "MAPS_COVERAGE_REQUIRED")
+      assert.strictEqual(read?.reads({}), true)
+      assert.strictEqual(read?.unverifiedClaim?.("Maps works wherever GPS works."), true)
+    }
+    const message = ownerTurn("Where does Maps work?")
+    for (const turn of [
+      ownerTurn("Find coffee near me"), ownerTurn("Where does Maps work and take me there?"),
+      ownerTurn("Give me a route to work"), ownerTurn("Open Maps"), ownerTurn("What areas does the train cover?"),
+      { ...message, content: { ...message.content, source: "trigger" } },
+      { ...message, content: { ...message.content, inReplyTo: message.roomId } },
+      { ...message, content: { ...message.content, metadata: { observation: { view: "maps", revision: 1, sensitive: true } } } },
+    ]) assert.deepStrictEqual(guard(runtime, turn), [])
+  })
+})
+
 it.effect('A location check or a different anchor cannot back a nearby result (spec/maps/phonePosition.md, "A position reported with the message serves a nearby search only while it is recent")', effect () => {
   const action = mapsPlugin.actions?.find(({ name }) => name === "MAPS_PLACE")
   if (action === undefined) return try die("No Maps lookup action")

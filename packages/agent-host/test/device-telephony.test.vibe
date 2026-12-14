@@ -207,6 +207,43 @@ module node {
     }
   }
 
+  /** @throws {never} */
+  export async function findContactOnList(runtime: AgentRuntime, socket: string, token: string, cloud: CloudFake) {
+    configurePlannerProfile(runtime, { coreTools: [proposeTool], directDeviceOps: ["contact_create"] })
+    const client = deviceClient(socket, token, runtime.agentId, capabilities.join(","))
+    await client.call("POST", "/api/client-devices/register", { capabilities, workflowProtocol: 1 })
+    const { conversation } = (await client.host("POST", "/api/conversations", {})).json as { conversation: { id: string } }
+    const path = `/api/conversations/${conversation.id}/messages`
+    const ask = (text: string, view: string, script: ReturnType<typeof modelText>[], header?: string) => {
+      cloud.replaceScript(...script)
+      return client.call("POST", path, { text, metadata: { ...direct, observation: { view, revision: 1, sensitive: false },
+        screen: { view, revision: 1, controls: [{ role: "button", label: "Robin Green" }], text: "", truncated: false },
+      } }, header)
+    }
+    const calls = () => cloud.calls.filter(({ path }) => path.endsWith("/chat/completions"))
+    const count = calls().length
+    const visible = reply("I can see Robin Green.")
+    const filter = (query: string) => toolCalls("", { name: "run_action", arguments: { action: "contact_show", args: { query } } })
+    const result = await ask("Find Green in my contacts", "contacts", [visible, filter("Robin Green"), filter("Green"), reply("Review this request on your phone before it can run.")])
+    const turn = result.json as { actionResults: readonly { action: string; data: Record<string, unknown> }[] }
+    const action = turn.actionResults.find(({ action }) => action === proposeTool)?.data
+    const sent = calls().slice(count)
+    const pending = await proposals(client)
+    const before = calls().length
+    await ask("Search my contacts for Green", "home", [reply("I couldn't verify a contact.")])
+    await ask("Find Green in my contacts", "home", [reply("I couldn't verify a contact.")])
+    await ask("Find Green and call in my contacts", "contacts", [reply("Which person?")])
+    await ask("Find Green’s phone number in my contacts", "contacts", [reply("Which person?")])
+    await ask("Find Green in my contacts", "contacts", [reply("I couldn't verify a contact.")], "contacts.read.v1")
+    return {
+      corrected: JSON.stringify(sent[1]?.body ?? null).includes("Seeing a name on screen does not apply a filter"),
+      refusedExtraName: JSON.stringify(sent[2]?.body ?? null).includes("CONTACT_QUERY_CHANGED"),
+      review: pending.length === 1 && pending[0]?.id === action?.proposalId && action?.approvalRequired === true && action.awaitingUserInput === true && action.executed === false,
+      pending: pending.map(({ payload, state, execution }) => [payload.operation, state, execution === undefined]),
+      other: calls().length - before,
+    }
+  }
+
   async function offeredDuringTurn(client: DeviceClient, operation: unknown): Promise<Proposal> {
     const deadline = Date.now() + 25_000
     for (;;) {
@@ -567,7 +604,7 @@ module node {
   }
 }
 
-import { completeTextDay, narrowTextRequests, pendingCallRead, proposeTool, roleGuidanceFromChat, smsReceiptFromChat, telephonyFromChat } from node
+import { completeTextDay, findContactOnList, narrowTextRequests, pendingCallRead, proposeTool, roleGuidanceFromChat, smsReceiptFromChat, telephonyFromChat } from node
 
 const review = "Review this request on your phone before it can run."
 const numberNotWritten = "I didn't set that up, because that number isn't one you wrote in your message. Nothing was called or sent. Tell me the number to use."
@@ -577,6 +614,13 @@ const nameNotWritten = "I didn't set that up, because that name isn't one you wr
 const senderGone = "No current SMS sender for this reply. Ask who texted you or choose a recipient."
 const threadDeleteRefused = "I can't delete a conversation from here, so nothing was opened or deleted. I can open it in Messages, where you can delete it."
 const emergencyKeypad = "Opening the keypad. Dial your local emergency number (911 in the US and Canada, 112 in most of Europe) and tap Call."
+
+it.live(`A name already visible in Contacts does not apply a requested filter (spec/agent/deviceActions/telephony.md, "A proposed contact name is one the owner wrote as whole words, outside the text to send")`, effect () => {
+  const result = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", proposeTool] }, "review a current Contacts filter", findContactOnList)
+  try Effect.try(() => assert.deepStrictEqual(result, {
+    corrected: true, refusedExtraName: true, review: true, pending: [[{ type: "contact_show", query: "Green" }, "pending", true]], other: 5,
+  }))
+}, 120_000)
 
 it.live(`A day read indexes incoming texts and restores only the supplied participant reference (spec/agent/deviceActions/telephony.md, "A read of the owner's recent texts covers only the window, the person and the unread texts the owner asked about")`, effect () => {
   const observed = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", proposeTool] }, "complete a shared day of texts", completeTextDay)

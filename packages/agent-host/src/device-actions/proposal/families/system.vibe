@@ -236,12 +236,25 @@ function alphaStatusUse(turn: DeviceTurn): string {
   ].join(" ")
 }
 
+const silenceRinger = { type: "system_volume", stream: "ring", change: "mute" } as const
+
+function asksToSilence(turn: DeviceTurn): boolean {
+  const { source, task, attachments, inReplyTo } = turn.message.content
+  return source === "device" && task === undefined && !attachments?.length && inReplyTo === undefined &&
+    ownerChat(turn) && turn.observation?.sensitive !== true && offered(turn) &&
+    systemIntent(turn.ownerText, silenceRinger) === "SystemCommandMatches" && turn.admit(silenceRinger) !== undefined
+}
+
 function phoneStatusNote(turn: DeviceTurn, alphaUpdates = false): string | undefined {
   const status = readPhoneStatus(turn.message.content.metadata)
   if (status === undefined) return undefined
   const alpha = alphaUpdates && status.app !== undefined && turn.observation?.sensitive === false && ownerChat(turn)
   const words = statusWords(status, alpha)
-  return words.length === 0 ? undefined : `${statusLead}: ${words.join("; ")}. ${alpha ? alphaStatusUse(turn) : statusUse}`
+  if (words.length === 0) return undefined
+  const usage = asksToSilence(turn)
+    ? statusUse + " For this request, propose system_volume, stream ring, change mute through PROPOSE_DEVICE_ACTION. Keep the phone’s review and wait for readback before claiming silence."
+    : alpha ? alphaStatusUse(turn) : statusUse
+  return `${statusLead}: ${words.join("; ")}. ${usage}`
 }
 
 const systemFamily: DeviceProposalFamily = {

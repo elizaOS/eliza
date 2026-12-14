@@ -734,7 +734,9 @@ from 50 to 200 that the phone takes to the nearest size it has, never both.
 Each change is local and the owner can reverse it by asking again, so one the
 owner's own message explicitly asks for in a private turn runs without a
 review. The words must name that exact control and change, including the
-stream for a volume.
+stream for a volume. On a phone offering the system controls, a direct
+request for silent mode means muting the ringer. The request keeps the
+phone’s approval policy. It does not change alarms or media volume.
 Maximum volume and 100 percent name the same level. A separate, clear
 command can accompany a status question. Ambiguous, unsupported or
 mismatched wording goes to the owner for review. A status-only question
