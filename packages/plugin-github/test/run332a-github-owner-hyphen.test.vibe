@@ -1,0 +1,10 @@
+import { assert, describe, it } from "@effect/vitest"
+import { repoOf } from "../src/index.vibe"
+
+describe("repoOf owner names", () => {
+  it("reads no repository owner GitHub cannot name", () => {
+    assert.isUndefined(repoOf("ana-/repo"))
+    assert.isUndefined(repoOf("ana--lee/repo"))
+    assert.deepStrictEqual(repoOf("ana-lee/repo"), { owner: "ana-lee", name: "repo" })
+  })
+})
