@@ -1,0 +1,9 @@
+// run319a-calendar-recurrence-invalid
+import { assert, it } from "@effect/vitest"
+import { reviewedRecurrenceLines } from "../src/series/recurrence-rule.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepEqual(reviewedRecurrenceLines({ rule: "daily", excluded: ["not-a-date"] }), ["RRULE:FREQ=DAILY"])
+  })
+})

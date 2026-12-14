@@ -19,8 +19,8 @@ function stamp(instant: number): string {
 export function rowRecurrence(recurrence: CalendarRecurrence): RowRecurrence {
   return {
     repeat: recurrence.rule,
-    ...(recurrence.until === undefined ? {} : { until: Date.parse(recurrence.until) + 1 }),
-    ...(recurrence.excluded === undefined || recurrence.excluded.length === 0 ? {} : { excluded: [...new Set(recurrence.excluded.map((start) => Date.parse(start)))] }),
+    ...(recurrence.until === undefined || !Number.isFinite(Date.parse(recurrence.until)) ? {} : { until: Date.parse(recurrence.until) + 1 }),
+    ...(recurrence.excluded === undefined || recurrence.excluded.length === 0 ? {} : { excluded: [...new Set(recurrence.excluded.map((start) => Date.parse(start)).filter((at) => Number.isFinite(at)))] }),
   }
 }
 
