@@ -1,9 +1,66 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+const IRREGULAR_PLURALS: ReadonlyMap<string, string> = new Map([
+  ["children", "child"],
+  ["men", "man"],
+  ["women", "woman"],
+  ["people", "person"],
+  ["feet", "foot"],
+  ["teeth", "tooth"],
+  ["geese", "goose"],
+  ["mice", "mouse"],
+  ["oxen", "ox"],
+  ["indices", "index"],
+  ["matrices", "matrix"],
+  ["vertices", "vertex"],
+  ["analyses", "analysis"],
+  ["crises", "crisis"],
+  ["phenomena", "phenomenon"],
+  ["criteria", "criterion"],
+  ["fungi", "fungus"],
+  ["cacti", "cactus"],
+  ["foci", "focus"],
+  ["nuclei", "nucleus"],
+])
+
+const VES_TO_F: ReadonlyMap<string, string> = new Map([
+  ["wolves", "wolf"],
+  ["shelves", "shelf"],
+  ["halves", "half"],
+  ["calves", "calf"],
+  ["loaves", "loaf"],
+  ["thieves", "thief"],
+  ["scarves", "scarf"],
+  ["leaves", "leaf"],
+  ["selves", "self"],
+  ["elves", "elf"],
+  ["dwarves", "dwarf"],
+])
+
+const VES_TO_FE: ReadonlyMap<string, string> = new Map([
+  ["knives", "knife"],
+  ["wives", "wife"],
+  ["lives", "life"],
+])
+
+const OES_PLURALS: ReadonlyMap<string, string> = new Map([
+  ["tomatoes", "tomato"],
+  ["potatoes", "potato"],
+  ["heroes", "hero"],
+  ["echoes", "echo"],
+  ["vetoes", "veto"],
+  ["torpedoes", "torpedo"],
+  ["dominoes", "domino"],
+  ["embargoes", "embargo"],
+])
+
 export function inflectionTermKeys(term: string): string[] {
   const lower = term.toLowerCase()
   const keys = new Set<string>([lower])
   let base = lower
-  if (base.length >= 5 && base.endsWith("ies")) {
+  const listed = IRREGULAR_PLURALS.get(lower) ?? VES_TO_F.get(lower) ?? VES_TO_FE.get(lower) ?? OES_PLURALS.get(lower)
+  if (listed !== undefined) {
+    base = listed
+  } else if (base.length >= 5 && base.endsWith("ies")) {
     base = `${base.slice(0, -3)}y`
   } else if (base.length >= 5 && base.endsWith("sses")) {
     base = base.slice(0, -2)
