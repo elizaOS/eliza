@@ -1,0 +1,10 @@
+// spec/agent/plugins/bundle.md, "A bundle is built only when every listed plugin and the product plugin ship as packages and the load smoke loaded them"
+import { assert, it } from "@effect/vitest"
+import { bundleEntrySource } from "../src/bundle/entry.vibe"
+
+it("each listed plugin is bundled once (spec/agent/plugins/bundle.md)", () => {
+  const source = bundleEntrySource({ plugins: ["@a/x", "@a/x", "@a/y"], productPlugin: "@a/x", cli: "./cli" })
+  assert.strictEqual(source.split('from "@a/x"').length - 1, 1)
+  assert.strictEqual(source.split('packageName: "@a/x"').length - 1, 1)
+  assert.include(source, 'productPlugin: "@a/x"')
+})
