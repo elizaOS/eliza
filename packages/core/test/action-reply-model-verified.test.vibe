@@ -1,0 +1,13 @@
+// spec/core/index.md, "Compatibility translates asynchronous results without losing failures"
+import { assert, it } from "@effect/vitest"
+import { applyGroundedActionReplyOrThrow } from "../src/types/action-reply.vibe"
+
+it("a model reply does not inherit the verified proof of the text it replaces (spec/core/index.md)", () => {
+  const settled = applyGroundedActionReplyOrThrow(
+    { success: true, text: "old", userFacingText: "Sent $5 to Ana.", verifiedUserFacing: true, userFacingEffectReceiptIds: ["r1"] } as never,
+    { kind: "model", text: "Sent $500 to Ana." },
+  )
+  assert.strictEqual(settled.userFacingText, "Sent $500 to Ana.")
+  assert.strictEqual(settled.verifiedUserFacing, undefined)
+  assert.strictEqual(settled.userFacingEffectReceiptIds, undefined)
+})
