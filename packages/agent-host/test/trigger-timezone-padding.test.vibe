@@ -1,9 +1,10 @@
 // spec/agent/scheduledTasks.md, "A trigger draft is saved as written"
 import { assert, it } from "@effect/vitest"
-import { knownZone } from "../src/schedule/trigger-routes.vibe"
+import { draftOf, knownZone } from "../src/schedule/trigger-routes.vibe"
 
 it("a trigger zone is read past its padding (spec/agent/scheduledTasks.md)", () => {
     assert.isTrue(knownZone(" UTC "))
     assert.isTrue(knownZone("America/New_York"))
     assert.isFalse(knownZone(" Not/AZone "))
+    assert.strictEqual(draftOf({ kind: "prompt", displayName: " x ", instructions: " y ", timezone: " UTC ", triggerType: "once", scheduledAtIso: "2027-01-01T00:00:00.000Z", wakeMode: "inject_now", enabled: false } as never).timezone, "UTC")
 })

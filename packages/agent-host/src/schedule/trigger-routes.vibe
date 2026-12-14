@@ -121,7 +121,7 @@ const executeBody = Schema.decodeUnknownOption(Schema.Record(Schema.String, Sche
 
 type SentDraft = typeof CreateDraft.Type | typeof EditDraft.Type
 
-function draftOf(sent: SentDraft): TriggerDraft {
+export function draftOf(sent: SentDraft): TriggerDraft {
   const timing: TriggerTiming = "scheduledAtIso" in sent ? { kind: "once", at: Date.parse(sent.scheduledAtIso) }
     : "cronExpression" in sent ? { kind: "cron", expression: sent.cronExpression.trim() }
     : { kind: "event", eventKind: sent.eventKind.trim() }
