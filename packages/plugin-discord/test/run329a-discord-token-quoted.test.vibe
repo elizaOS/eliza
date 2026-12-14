@@ -1,0 +1,10 @@
+// run329a-discord-token-quoted
+import { assert, it } from "@effect/vitest"
+import { normalizeDiscordToken } from "../src/accounts.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(normalizeDiscordToken("\"Bot abc123\""), "abc123")
+    assert.strictEqual(normalizeDiscordToken("Bot abc123"), "abc123")
+  })
+})

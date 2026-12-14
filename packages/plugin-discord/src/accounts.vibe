@@ -57,7 +57,7 @@ export function normalizeAccountId(accountId?: string | null): string {
 
 export function normalizeDiscordToken(raw?: string | null): string | undefined {
   if (!raw) return undefined
-  const trimmed = raw.trim().replace(/^Bot\s+/i, "").trim()
+  const trimmed = raw.trim().replace(/^(?:"([^"]*)"|'([^']*)')$/, "$1$2").trim().replace(/^Bot\s+/i, "").trim()
   return trimmed.length > 0 ? trimmed : undefined
 }
 
