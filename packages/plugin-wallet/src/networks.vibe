@@ -84,13 +84,22 @@ export function spendCaps(setting: Setting, family: WalletFamily, service = "def
   return { globalRequest, serviceRequest, globalDay, serviceDay }
 }
 
+function canonicalEvmChainId(raw: string): string {
+  if (/^0[xX][0-9a-fA-F]+$/.test(raw)) return BigInt(raw).toString()
+  if (/^[0-9]+$/.test(raw)) return BigInt(raw).toString()
+  return ""
+}
+
 export function networkPlan(setting: Setting, family: WalletFamily): NetworkPlan | undefined {
   const evm = family === "EvmWallet"
   const prefix = evm ? "WALLET_EVM" : "WALLET_SOLANA"
-  const rpc = setting(`${prefix}_RPC_URL`)
-  const chainId = setting(`${prefix}_CHAIN_ID`)
+  const rpc = setting(`${prefix}_RPC_URL`).trim()
+  const statedChainId = setting(`${prefix}_CHAIN_ID`).trim()
+  const chainId = evm ? canonicalEvmChainId(statedChainId) : statedChainId
   if (rpc === "" || chainId === "") return undefined
-  const feeCap = setting(`${prefix}_MAX_FEE_ATOMIC`)
+  const statedFeeCap = setting(`${prefix}_MAX_FEE_ATOMIC`).trim()
+  const feeCap = statedFeeCap === "" ? (evm ? "20000000000000000" : "1000000") : validCap(statedFeeCap, statedFeeCap)
+  if (feeCap === undefined) return undefined
   return {
     family,
     name: familyNames[family],
@@ -100,6 +109,6 @@ export function networkPlan(setting: Setting, family: WalletFamily): NetworkPlan
     nativeSymbol: evm ? "ETH" : "SOL",
     nativeDecimals: evm ? 18 : 9,
     tokens: evm ? [...(listedTokens[chainId] ?? []), ...listed(setting("WALLET_EVM_TOKENS"))] : [],
-    feeCap: feeCap === "" ? (evm ? "20000000000000000" : "1000000") : feeCap,
+    feeCap,
   }
 }
