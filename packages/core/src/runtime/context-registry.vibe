@@ -90,6 +90,15 @@ export effect function registerContextDefinitions(
     }
     next.set(normalized.id, normalized)
   }
+  const claimedAliases = new Map<string, AgentContext>()
+  for (const [id, definition] of next) {
+    for (const alias of definition.aliases ?? []) {
+      if (alias === id || next.has(alias) || claimedAliases.has(alias)) {
+        throw new ContextRegistryError(`Context alias ${alias} collides with another context`)
+      }
+      claimedAliases.set(alias, id)
+    }
+  }
   const unknownEdge = findUnknownEdge(next)
   if (unknownEdge !== undefined) throw new ContextRegistryError(unknownEdge)
   const cycle = findContextCycle(next)

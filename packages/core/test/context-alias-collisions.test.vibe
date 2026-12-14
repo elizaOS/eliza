@@ -1,0 +1,15 @@
+// spec/core/contextRegistry.md, "Story: Register an internally consistent context graph"
+import { assert, it } from "@effect/vitest"
+import { ContextRegistry } from "../src/runtime/context-registry.vibe"
+
+it("a context alias names no other context (spec/core/contextRegistry.md)", () => {
+  assert.doesNotThrow(() => new ContextRegistry([{ id: "chat", aliases: ["talk"] }] as never))
+  assert.throws(() => new ContextRegistry([
+    { id: "chat", aliases: ["voice"] },
+    { id: "voice" },
+  ] as never))
+  assert.throws(() => new ContextRegistry([
+    { id: "chat", aliases: ["talk"] },
+    { id: "voice", aliases: ["talk"] },
+  ] as never))
+})
