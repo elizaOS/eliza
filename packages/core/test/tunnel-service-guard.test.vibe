@@ -1,0 +1,14 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { getTunnelService } from "../src/tunnel-service.vibe"
+
+it("a tunnel service is called only what can answer as one (spec/core/protocols.md)", () => {
+  const partial = { startTunnel: async () => undefined }
+  assert.isNull(getTunnelService({ getService: () => partial } as never))
+  const whole = {
+    startTunnel: async () => undefined, stopTunnel: async () => undefined,
+    getUrl: () => null, isActive: () => false,
+    getStatus: () => ({ active: false, url: null, port: null, startedAt: null, provider: "ngrok" }),
+  }
+  assert.strictEqual(getTunnelService({ getService: () => whole } as never), whole)
+})

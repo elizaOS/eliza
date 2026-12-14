@@ -29,7 +29,7 @@ export interface ITunnelService {
 const tunnelServiceKey = serviceContractKey(
   ServiceType.TUNNEL,
   (found): found is Service & ITunnelService =>
-    typeof found === "object" && found !== null && typeof (found as Partial<ITunnelService>).startTunnel === "function",
+    typeof found === "object" && found !== null && ["startTunnel", "stopTunnel", "getUrl", "isActive", "getStatus"].every((method) => typeof (found as Record<string, unknown>)[method] === "function"),
 )
 
 const anyTunnelSlotKey = serviceContractKey(
