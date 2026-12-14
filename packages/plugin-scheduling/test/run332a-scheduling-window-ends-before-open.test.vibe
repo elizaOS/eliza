@@ -1,0 +1,10 @@
+import { assert, describe, it } from "@effect/vitest"
+import { evaluateTrigger } from "../src/index.vibe"
+
+describe("evaluateTrigger during_window", () => {
+  it("schedules no next fire for a window that ends before it opens", () => {
+    assert.isNull(evaluateTrigger({ kind: "during_window", windowStartMs: 100, windowEndMs: 50 }, 0).nextFireAtMs)
+    assert.isNull(evaluateTrigger({ kind: "during_window", windowStartMs: 100, windowEndMs: 100 }, 0).nextFireAtMs)
+    assert.strictEqual(evaluateTrigger({ kind: "during_window", windowStartMs: 100, windowEndMs: 200 }, 0).nextFireAtMs, 100)
+  })
+})
