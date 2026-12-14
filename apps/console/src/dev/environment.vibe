@@ -79,9 +79,9 @@ module node {
     }
   }
 
-  function hostName(host: string | undefined): string {
+  export function hostName(host: string | undefined): string {
     if (host === undefined) return ""
-    return host.startsWith("[") ? host.slice(0, host.indexOf("]") + 1) : host.split(":")[0]
+    return host.startsWith("[") ? host.slice(0, host.indexOf("]") + 1).toLowerCase() : host.split(":")[0].toLowerCase().replace(/\.$/, "")
   }
 
   function cookieOf(request: IncomingMessage): string {
@@ -328,4 +328,4 @@ module node {
   }
 }
 
-export { serveConsole, type ConsoleOptions, type ConsoleServer } from node
+export { serveConsole, hostName, type ConsoleOptions, type ConsoleServer } from node
