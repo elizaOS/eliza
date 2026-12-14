@@ -1,0 +1,16 @@
+// spec/assistant/billEvidence.md, "Story: Keep the evidence of an owner-submitted bill payment"
+import { assert, it } from "@effect/vitest"
+import { billIdentity, visibleText } from "../src/bill-evidence.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it("no bill evidence is kept under a blank-rendering owner or key", () => {
+  assert.strictEqual(billIdentity("\u200b", "bill-1"), undefined)
+  assert.strictEqual(billIdentity("owner-1", "\uFFFC"), undefined)
+  assert.strictEqual(billIdentity("own\u200ber-1", "bill-1"), undefined)
+  assert.deepStrictEqual(billIdentity(" owner-1 ", " bill-1 "), { ownerId: "owner-1", billKey: "bill-1" })
+})

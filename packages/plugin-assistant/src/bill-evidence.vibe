@@ -1,4 +1,31 @@
 // spec/assistant/billEvidence.md, "Story: Keep the evidence of an owner-submitted bill payment"
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls) name nothing here: a value made
+// only of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; a visible value is returned
+// unmutated apart from trimming the ends. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? trimmed : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. Only a clean, visible id is returned,
+// trimmed of surrounding whitespace.
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = visibleText(value)
+  if (trimmed === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 import { mayLookUpBillReceipt, reconcileBillOutcome, sameBill, type BillEvidence, type BillObservation } from "../gen/assistant__billEvidence.effect.vibe"
 
 export error BillEvidenceUnavailable { reason: string }
@@ -17,21 +44,36 @@ export service BillEvidencePort {
   matchingReceipts(ownerId: string, reference: string): string[]!BillEvidenceUnavailable
 }
 
-export effect function keepObservedBill(observation: BillObservation) {
-  const port = try BillEvidencePort
-  const current = try port.get(observation.observedOwner, observation.observedBill)
-  if (current === undefined || !sameBill(current.evidence, observation) || current.evidence.progress !== "SubmissionUnknown") return false
-  const settled = reconcileBillOutcome(current.evidence, observation)
-  return try port.replace(observation.observedOwner, observation.observedBill, current.revision, settled)
+export function billIdentity(ownerId: string, billKey: string): { readonly ownerId: string; readonly billKey: string } | undefined {
+  const owner = visibleId(ownerId)
+  const bill = visibleId(billKey)
+  return owner === undefined || bill === undefined ? undefined : { ownerId: owner, billKey: bill }
 }
 
-export effect function findBillReceipt(ownerId: string, billKey: string) {
+export effect function keepObservedBill(observation: BillObservation) {
+  const identity = billIdentity(observation.observedOwner, observation.observedBill)
+  if (identity === undefined) return false
+  const clean = { ...observation, observedOwner: identity.ownerId, observedBill: identity.billKey }
+  const port = try BillEvidencePort
+  const current = try port.get(identity.ownerId, identity.billKey)
+  if (current === undefined || !sameBill(current.evidence, clean) || current.evidence.progress !== "SubmissionUnknown") return false
+  const settled = reconcileBillOutcome(current.evidence, clean)
+  return try port.replace(identity.ownerId, identity.billKey, current.revision, settled)
+}
+
+export effect function findBillReceipt(rawOwnerId: string, rawBillKey: string) {
+  const identity = billIdentity(rawOwnerId, rawBillKey)
+  if (identity === undefined) return undefined
+  const { ownerId, billKey } = identity
   const port = try BillEvidencePort
   const current = try port.get(ownerId, billKey)
   const at = try Clock.currentTimeMillis
-  if (current === undefined || current.evidence.billOwner !== ownerId || current.evidence.billKey !== billKey ||
+  const outcomeRef = current === undefined ? undefined : visibleId(current.evidence.outcomeRef)
+  if (current === undefined || visibleId(current.evidence.billOwner) !== ownerId || visibleId(current.evidence.billKey) !== billKey ||
+    outcomeRef === undefined ||
     !mayLookUpBillReceipt(current.evidence, current.attempts, current.lastAttemptAt, at)) return undefined
   if (!(try port.reserveReceiptAttempt(ownerId, billKey, current.revision, at))) return undefined
-  const matches = try port.matchingReceipts(ownerId, current.evidence.outcomeRef)
+  const matches = (try port.matchingReceipts(ownerId, outcomeRef))
+    .map((match) => visibleId(match)).filter((match) => match !== undefined)
   return matches.length === 1 ? matches[0] : undefined
 }
