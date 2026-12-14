@@ -70,7 +70,7 @@ export function countTwitterWeightedLength(text: string): number {
 }
 
 export function quoteTweetText(text: string, quotedTweetId: string): string {
-  return `${text} https://twitter.com/i/status/${encodeURIComponent(quotedTweetId.trim())}`
+  return `${text} https://twitter.com/i/status/${encodeURIComponent(quotedTweetId.trim()).replace(/\./gu, "%2E")}`
 }
 
 export function quoteThreadFirstChunkMaxLength(
