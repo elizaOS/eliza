@@ -1,0 +1,11 @@
+// spec/cloud/client.md, "Story: Use the cloud from the device as configured"
+import { assert, it } from "@effect/vitest"
+import { cacheDirectivesOf, deltaSecondsOf } from "../src/client/maps.vibe"
+
+it("delta-seconds reads only when its quotes pair", () => {
+  assert.strictEqual(deltaSecondsOf('"60'), 0)
+  assert.strictEqual(deltaSecondsOf('60"'), 0)
+  assert.strictEqual(deltaSecondsOf('"60"'), 60)
+  assert.strictEqual(deltaSecondsOf("60"), 60)
+  assert.strictEqual(cacheDirectivesOf('max-age="60').maxAge, 0)
+})

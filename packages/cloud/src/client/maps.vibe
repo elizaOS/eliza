@@ -36,8 +36,8 @@ export interface CacheDirectives {
 const deltaSecondsCap = 2 ** 31
 
 export function deltaSecondsOf(value: string | null | undefined): number {
-  const match = /^"?(\d+)"?$/.exec(value?.trim() ?? "")
-  return match === null ? 0 : Math.min(Number(match[1]), deltaSecondsCap)
+  const match = /^(?:(\d+)|"(\d+)")$/.exec(value?.trim() ?? "")
+  return match === null ? 0 : Math.min(Number(match[1] ?? match[2]), deltaSecondsCap)
 }
 
 export function cacheDirectivesOf(header: string | null | undefined): CacheDirectives {
