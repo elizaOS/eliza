@@ -1,0 +1,13 @@
+// run327a-maps-conversation-key-collision
+import { assert, it } from "@effect/vitest"
+import { closeChoice, openChoice, pendingChoice } from "../src/routing.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const runtime = {} as never
+    const choice = { operation: "place", field: "placeId", options: [{}], params: {}, askedAt: 1000 } as never
+    openChoice(runtime, { roomId: "a|b", entityId: "c", id: "m1" } as never, choice)
+    closeChoice(runtime, { roomId: "a", entityId: "b|c", id: "m2" } as never)
+    assert.ok(pendingChoice(runtime, { roomId: "a|b", entityId: "c", id: "m3" } as never, 1000) !== undefined)
+  })
+})
