@@ -1,0 +1,10 @@
+// run318a-reminders-year-under-100
+import { assert, it } from "@effect/vitest"
+import { addCivilDays } from "../src/document.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.equal(addCivilDays("0099-01-01", 1), "0099-01-02")
+    assert.equal(addCivilDays("0099-12-31", 1), "0100-01-01")
+  })
+})

@@ -78,14 +78,20 @@ export function civilDayNumber(text: string): number {
   return date === undefined ? 0 : date.year * 10000 + date.month * 100 + date.day
 }
 
+function utcCivilDate(year: number, month: number, day: number, hour = 0, minute = 0): Date {
+  const at = new Date(Date.UTC(2000, month - 1, day, hour, minute))
+  at.setUTCFullYear(year)
+  return at
+}
+
 function dayOfWeek(date: CivilDate): number {
-  return new Date(Date.UTC(date.year, date.month - 1, date.day)).getUTCDay()
+  return utcCivilDate(date.year, date.month, date.day).getUTCDay()
 }
 
 export function addCivilDays(text: string, days: number): string {
   const date = parseCivilDate(text)
   if (date === undefined) return text
-  const shifted = new Date(Date.UTC(date.year, date.month - 1, date.day + days))
+  const shifted = utcCivilDate(date.year, date.month, date.day + days)
   return formatCivilDate({ year: shifted.getUTCFullYear(), month: shifted.getUTCMonth() + 1, day: shifted.getUTCDate() })
 }
 
@@ -110,7 +116,7 @@ export function civilToEpochMs(dueDate: string, dueMinute: number | null, timeZo
   const date = parseCivilDate(dueDate)
   if (date === undefined) return null
   const minute = dueMinute === null ? unalertedMinute : clamp(dueMinute, 0, 1439)
-  const wall = Date.UTC(date.year, date.month - 1, date.day, Math.floor(minute / 60), minute % 60)
+  const wall = utcCivilDate(date.year, date.month, date.day, Math.floor(minute / 60), minute % 60).getTime()
   const wallOffset = utcOffsetAt(wall, timeZone)
   if (wallOffset === undefined) return wall
   const first = wall - wallOffset
