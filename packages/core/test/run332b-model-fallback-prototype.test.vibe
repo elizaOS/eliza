@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { getModelFallbackChain } from "../src/types/model.vibe"
+
+it("An unknown model type falls back to itself, never to a prototype member", () => {
+  assert.deepStrictEqual(getModelFallbackChain("__proto__"), ["__proto__"])
+  assert.deepStrictEqual(getModelFallbackChain("constructor"), ["constructor"])
+  assert.deepStrictEqual(getModelFallbackChain("toString"), ["toString"])
+  assert.deepStrictEqual(getModelFallbackChain("some-custom-model"), ["some-custom-model"])
+})

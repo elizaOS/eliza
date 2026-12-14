@@ -857,7 +857,7 @@ export function getModelFallbackChain(
   modelType: ModelTypeName,
 ): readonly string[] {
   const modelKey = String(modelType)
-  return MODEL_FALLBACK_CHAINS[modelKey] ?? [modelKey]
+  return Object.hasOwn(MODEL_FALLBACK_CHAINS, modelKey) ? MODEL_FALLBACK_CHAINS[modelKey] : [modelKey]
 }
 
 export interface ModelHandler<
