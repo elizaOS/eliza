@@ -1,0 +1,9 @@
+// run326a-orchestrator-verified-urls-dead
+import { assert, it } from "@effect/vitest"
+import { verifiedUrlsExcludingDead } from "../src/providers.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(verifiedUrlsExcludingDead("see https://example.com/dead.", ["https://example.com/dead"]), [])
+  })
+})
