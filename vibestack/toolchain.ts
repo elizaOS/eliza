@@ -33,6 +33,7 @@ export function decodeStamps(value: unknown): [string, string][] | undefined {
     const [dir, entries] = group;
     for (const item of entries) {
       if (!Array.isArray(item) || item.length !== 2 || typeof item[0] !== "string" || typeof item[1] !== "string") return undefined;
+      if (!item[0] || item[0] === "." || item[0] === ".." || item[0].includes("/") || item[0].includes("\\")) return undefined;
       out.push([path.join(dir, item[0]), item[1]]);
     }
   }
