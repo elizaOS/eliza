@@ -1,0 +1,165 @@
+// spec/core/connectorSources.md, "Owner registration merges aliases and replaces only supplied metadata fields"
+import { assert, it } from "@effect/vitest"
+import {
+  expandConnectorSourceFilter,
+  getConnectorIdentityMetadataMapping,
+  getConnectorSourceAliases,
+  getConnectorSourceMetadata,
+  getConnectorWorldIdMetadataKeys,
+  LEGACY_DISCORD_CONNECTOR_SOURCE_METADATA,
+  normalizeConnectorSource,
+  registerConnectorSourceAliases,
+  registerConnectorSourceMetadata,
+  unregisterConnectorSourceMetadataOwner,
+} from "../src/connectors.vibe"
+
+function expectThrowsTypeError(fn: () => void): void {
+  let caught: unknown
+  try {
+    fn()
+  } catch (error) {
+    caught = error
+  }
+  assert.instanceOf(caught, TypeError)
+}
+
+function withCleanupOwners(owners: readonly string[], body: () => void): void {
+  try {
+    body()
+  } finally {
+    for (const owner of owners) {
+      unregisterConnectorSourceMetadataOwner(owner)
+    }
+  }
+}
+
+it.effect('ignores blank and whitespace-only aliases during connector source registration (spec/core/connectorSources.md, "Owner registration merges aliases and replaces only supplied metadata fields")', effect () => {
+  const owner = "test:connectors-blank-aliases"
+  withCleanupOwners([owner], () => {
+    registerConnectorSourceMetadata(
+      "signal-guard-test",
+      { aliases: ["", "   ", "\t\n", " SG-ALT "] },
+      owner,
+    )
+    assert.deepStrictEqual(getConnectorSourceAliases("signal-guard-test"), [
+      "signal-guard-test",
+      "sg-alt",
+    ])
+    assert.strictEqual(normalizeConnectorSource("sg-alt"), "signal-guard-test")
+    assert.strictEqual(normalizeConnectorSource(""), "")
+    assert.strictEqual(normalizeConnectorSource("   "), "")
+
+    const expanded = expandConnectorSourceFilter(["signal-guard-test"])
+    assert.isFalse(expanded.has(""))
+    assert.deepStrictEqual([...expanded], ["signal-guard-test", "sg-alt"])
+  })
+})
+
+it.effect('isolates and deep-freezes cached identityMetadataMapping, worldIdMetadataKeys, and legacy Discord metadata (spec/core/connectorSources.md, "Owner registration merges aliases and replaces only supplied metadata fields")', effect () => {
+  const owner = "test:connectors-immutability"
+  withCleanupOwners([owner], () => {
+    const localMapping = { userIdField: "uid", nameField: "displayName" }
+    const localKeys = ["guildId", "channelId"]
+    registerConnectorSourceMetadata(
+      "matrix-guard-test",
+      {
+        identityMetadataMapping: localMapping,
+        worldIdMetadataKeys: localKeys,
+      },
+      owner,
+    )
+
+    localMapping.userIdField = "mutated-local"
+    localKeys.push("mutated-local-key")
+
+    assert.deepStrictEqual(getConnectorIdentityMetadataMapping("matrix-guard-test"), {
+      userIdField: "uid",
+      nameField: "displayName",
+    })
+    assert.deepStrictEqual(getConnectorWorldIdMetadataKeys("matrix-guard-test"), [
+      "guildId",
+      "channelId",
+    ])
+
+    const cached = getConnectorSourceMetadata("matrix-guard-test")
+    assert.isNotNull(cached)
+    if (cached) {
+      assert.isTrue(Object.isFrozen(cached))
+      assert.isTrue(Object.isFrozen(cached.aliases))
+      assert.isTrue(Object.isFrozen(cached.identityMetadataMapping))
+      assert.isTrue(Object.isFrozen(cached.worldIdMetadataKeys))
+      expectThrowsTypeError(() => {
+        if (cached.identityMetadataMapping) {
+          cached.identityMetadataMapping.userIdField = "tampered"
+        }
+      })
+      expectThrowsTypeError(() => {
+        ;(cached.worldIdMetadataKeys as string[]).push("tampered")
+      })
+    }
+
+    assert.isTrue(Object.isFrozen(LEGACY_DISCORD_CONNECTOR_SOURCE_METADATA))
+    assert.isTrue(Object.isFrozen(LEGACY_DISCORD_CONNECTOR_SOURCE_METADATA.identityMetadataMapping))
+    assert.isTrue(Object.isFrozen(LEGACY_DISCORD_CONNECTOR_SOURCE_METADATA.worldIdMetadataKeys))
+    const discordMeta = getConnectorSourceMetadata("discord")
+    assert.isNotNull(discordMeta)
+    if (discordMeta) {
+      assert.isTrue(Object.isFrozen(discordMeta.identityMetadataMapping))
+      assert.isTrue(Object.isFrozen(discordMeta.worldIdMetadataKeys))
+      expectThrowsTypeError(() => {
+        if (discordMeta.identityMetadataMapping) {
+          discordMeta.identityMetadataMapping.userIdField = "hijacked"
+        }
+      })
+    }
+    assert.deepStrictEqual(getConnectorIdentityMetadataMapping("discord"), {
+      userIdField: "fromId",
+      nameField: "entityName",
+    })
+  })
+})
+
+it.effect('preserves multi-owner merging, explicit undefined clearing, and owner unregistration rebuilds (spec/core/connectorSources.md, "Removing an owner rebuilds aliases and metadata from surviving owners")', effect () => {
+  const ownerA = "test:connectors-owner-a"
+  const ownerB = "test:connectors-owner-b"
+  withCleanupOwners([ownerA, ownerB, "manual"], () => {
+    registerConnectorSourceMetadata(
+      "relay-guard-test",
+      {
+        aliases: ["relay-a"],
+        sourceKind: "passive",
+        identityMetadataMapping: { userIdField: "senderA" },
+        worldIdMetadataKeys: ["roomA"],
+      },
+      ownerA,
+    )
+    registerConnectorSourceMetadata(
+      "relay-guard-test",
+      {
+        aliases: ["relay-b"],
+        identityMetadataMapping: { userIdField: "senderB" },
+      },
+      ownerB,
+    )
+    assert.deepStrictEqual(getConnectorIdentityMetadataMapping("relay-guard-test"), {
+      userIdField: "senderB",
+    })
+    assert.deepStrictEqual(getConnectorWorldIdMetadataKeys("relay-guard-test"), ["roomA"])
+
+    registerConnectorSourceMetadata(
+      "relay-guard-test",
+      { identityMetadataMapping: undefined },
+      ownerB,
+    )
+    assert.deepStrictEqual(getConnectorIdentityMetadataMapping("relay-guard-test"), {
+      userIdField: "senderA",
+    })
+
+    registerConnectorSourceAliases("relay-guard-test", ["relay-manual"])
+    assert.include(getConnectorSourceAliases("relay-guard-test"), "relay-manual")
+
+    unregisterConnectorSourceMetadataOwner(ownerB)
+    assert.strictEqual(normalizeConnectorSource("relay-b"), "relay-b")
+    assert.strictEqual(normalizeConnectorSource("relay-a"), "relay-guard-test")
+  })
+})

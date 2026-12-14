@@ -39,6 +39,8 @@ function freezeMetadata(
   metadata: ConnectorSourceMetadata,
 ): ConnectorSourceMetadata {
   if (metadata.aliases) Object.freeze(metadata.aliases)
+  if (metadata.identityMetadataMapping) Object.freeze(metadata.identityMetadataMapping)
+  if (metadata.worldIdMetadataKeys) Object.freeze(metadata.worldIdMetadataKeys)
   return Object.freeze(metadata)
 }
 
@@ -119,13 +121,26 @@ export function registerConnectorSourceMetadata(
   const mergedAliases = new Set([
     key,
     ...(existing?.aliases ?? []),
-    ...(metadata.aliases ?? []).map((alias) => alias.trim().toLowerCase()),
+    ...(metadata.aliases ?? [])
+      .map((alias) => alias.trim().toLowerCase())
+      .filter((alias) => alias.length > 0),
   ])
-  ownerMetadata.set(key, {
+  const nextMetadata: ConnectorSourceMetadata = {
     ...existing,
     ...metadata,
     aliases: Array.from(mergedAliases),
-  })
+  }
+  if (nextMetadata.identityMetadataMapping) {
+    nextMetadata.identityMetadataMapping = Object.freeze({
+      ...nextMetadata.identityMetadataMapping,
+    })
+  }
+  if (nextMetadata.worldIdMetadataKeys) {
+    nextMetadata.worldIdMetadataKeys = Object.freeze([
+      ...nextMetadata.worldIdMetadataKeys,
+    ])
+  }
+  ownerMetadata.set(key, nextMetadata)
   rebuildRawToCanonical()
 }
 
@@ -243,13 +258,13 @@ export function expandConnectorSourceFilter(
 
 export const LEGACY_DISCORD_CONNECTOR_SOURCE_OWNER = "core:legacy-discord-metadata"
 
-export const LEGACY_DISCORD_CONNECTOR_SOURCE_METADATA: ConnectorSourceMetadata = {
-  identityMetadataMapping: {
+export const LEGACY_DISCORD_CONNECTOR_SOURCE_METADATA: ConnectorSourceMetadata = Object.freeze({
+  identityMetadataMapping: Object.freeze({
     userIdField: "fromId",
     nameField: "entityName",
-  },
-  worldIdMetadataKeys: ["discordServerId", "discordChannelId"],
-}
+  }),
+  worldIdMetadataKeys: Object.freeze(["discordServerId", "discordChannelId"]),
+})
 
 registerConnectorSourceMetadata(
   "discord",
