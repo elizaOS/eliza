@@ -21,6 +21,10 @@ export function creditAvailable(funds: Funds): number {
   return funds.creditBalance - funds.creditHeld
 }
 
+export function creditEntryId(organizationId: string, eventType: string, requestKey: string): string {
+  return JSON.stringify([organizationId, eventType, requestKey])
+}
+
 export effect function stepFunds(tx: Tx, organizationId: string, event: Event, now: number, requestKey: string): Funds!FundsFailure {
   const before = try readFunds(tx, organizationId)
   const { state } = try stepRow(tx, fundsRows, organizationId, event, () => ({ updated_at: now }))
@@ -29,7 +33,7 @@ export effect function stepFunds(tx: Tx, organizationId: string, event: Event, n
   if (moved !== 0) {
     try tx.query(
       "INSERT INTO credit_entries (id, organization_id, kind, amount, request_key, created_at) VALUES ($1, $2, $3, $4, $5, $6)",
-      [`${organizationId}:${event.type}:${requestKey}`, organizationId, event.type === "addCredits" ? "add" : "settle", moved, requestKey, now]
+      [creditEntryId(organizationId, event.type, requestKey), organizationId, event.type === "addCredits" ? "add" : "settle", moved, requestKey, now]
     )
   }
   return state

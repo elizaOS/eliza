@@ -1,0 +1,14 @@
+// spec/cloud/billing/funds.md, "Story: Spend only money the account has"
+import { assert, it } from "@effect/vitest"
+import { creditEntryId } from "../src/billing/funds.vibe"
+
+it("a credit entry id names its whole tuple (spec/cloud/billing/funds.md)", () => {
+  assert.notStrictEqual(
+    creditEntryId("a:addCredits", "settle", "x"),
+    creditEntryId("a", "addCredits", "settle:x"),
+  )
+  assert.strictEqual(
+    creditEntryId("org", "addCredits", "key"),
+    creditEntryId("org", "addCredits", "key"),
+  )
+})
