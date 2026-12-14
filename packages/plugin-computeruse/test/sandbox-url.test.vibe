@@ -1,0 +1,10 @@
+// spec/computerUse/index.md, "Story: Operate the computer through the sandbox guest"
+import { assert, it } from "@effect/vitest"
+import { resolveGuestRpcUrl } from "../src/sandbox.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(resolveGuestRpcUrl("HTTP://127.0.0.1:9999/rpc"), "HTTP://127.0.0.1:9999/rpc")
+    assert.strictEqual(resolveGuestRpcUrl("https://guest.example/rpc"), "https://guest.example/rpc")
+  })
+})
