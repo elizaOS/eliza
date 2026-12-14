@@ -57,9 +57,12 @@ export function resolveGuestRpcUrl(rawUrl?: string, defaultPort = 8765): string 
   if (value.startsWith("http://") || value.startsWith("https://")) {
     return value
   }
-  const portRaw = getEnvValue("COMPUTERUSE_SANDBOX_RPC_PORT")
-  const port = portRaw && /^\d+$/.test(portRaw) ? Number(portRaw) : defaultPort
-  const safePort = port >= 1 && port <= 65535 ? port : defaultPort
+  const readablePort = (value: number): value is number =>
+    Number.isInteger(value) && value >= 1 && value <= 65535
+  const fallbackPort = readablePort(defaultPort) ? defaultPort : 8765
+  const portRaw = getEnvValue("COMPUTERUSE_SANDBOX_RPC_PORT")?.trim()
+  const port = portRaw && /^\d+$/.test(portRaw) ? Number(portRaw) : fallbackPort
+  const safePort = readablePort(port) ? port : fallbackPort
   return `http://127.0.0.1:${safePort}/rpc`
 }
 

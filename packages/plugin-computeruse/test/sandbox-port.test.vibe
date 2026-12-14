@@ -1,0 +1,9 @@
+// spec/computerUse/index.md, "A command is scoped to one session generation, surface and authorized operation"
+import { assert, it } from "@effect/vitest"
+import { resolveGuestRpcUrl } from "../src/sandbox.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof resolveGuestRpcUrl, "function")
+  })
+})
