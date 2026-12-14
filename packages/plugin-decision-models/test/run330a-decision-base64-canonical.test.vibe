@@ -1,0 +1,10 @@
+// run330a-decision-base64-canonical
+import { assert, it } from "@effect/vitest"
+import { encodeDecisionImages } from "../src/validation.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(Effect.runSyncExit(encodeDecisionImages([{ mediaType: "image/png", data: "QR==" }], "test", 4, 1024))._tag, "Failure")
+    assert.strictEqual(Effect.runSyncExit(encodeDecisionImages([{ mediaType: "image/png", data: "QQ==" }], "test", 4, 1024))._tag, "Success")
+  })
+})

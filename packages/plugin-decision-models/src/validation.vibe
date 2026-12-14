@@ -269,7 +269,9 @@ export effect function encodeDecisionImages(
       decodedBytes = img.data.byteLength
     } else if (typeof img.data === "string") {
       const stripped = img.data.trim().replace(DATA_URL_PREFIX_PATTERN, "").replace(/\s+/g, "")
-      if (stripped.length === 0 || stripped.length % 4 !== 0 || !BASE64_PATTERN.test(stripped)) {
+      const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+      const canonical = !stripped.endsWith("==") ? !stripped.endsWith("=") || alphabet.indexOf(stripped[stripped.length - 2] ?? "") % 4 === 0 : alphabet.indexOf(stripped[stripped.length - 3] ?? "") % 16 === 0
+      if (stripped.length === 0 || stripped.length % 4 !== 0 || !BASE64_PATTERN.test(stripped) || !canonical) {
         throw new DecisionModelFailed({
           provider,
           stage: "validation",
