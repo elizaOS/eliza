@@ -1,0 +1,30 @@
+// spec/agent/views.md, "A result is accepted once, with its claim id, and a navigation result says whether it switched"
+import { assert, it } from "@effect/vitest"
+import { viewRoutes } from "../src/views/routes.vibe"
+
+const host = {
+  prepare: async () => undefined,
+  claim: async () => undefined,
+  answer: async () => true,
+}
+const resultRoute = () => viewRoutes(host as never).find((route) => route.path === "/api/views/interact-result")
+const input = (body: unknown, headers = new Map<string, string>()) => ({
+  parameters: new Map<string, string>(),
+  query: new Map<string, string>(),
+  headers,
+  body,
+  signal: new AbortController().signal,
+})
+const body = {
+  requestId: "req-1", viewId: "home", viewType: "gui", installationId: "inst-1",
+  clientId: "client-1", claimId: "claim-1", success: true,
+}
+
+it("a view result coheres with its claim and outcome (spec/agent/views.md)", async () => {
+  const route = resultRoute()
+  assert.strictEqual((await route?.handler(input(body) as never) as { status: number }).status, 200)
+  assert.strictEqual((await route?.handler(input({ ...body, claimId: " " }) as never) as { status: number }).status, 400)
+  assert.strictEqual((await route?.handler(input({ ...body, error: "failed" }) as never) as { status: number }).status, 400)
+  assert.strictEqual((await route?.handler(input({ ...body, extra: 1 }) as never) as { status: number }).status, 400)
+  assert.strictEqual((await route?.handler(input(body, new Map([["x-elizaos-client-id", "other"]])) as never) as { status: number }).status, 400)
+})

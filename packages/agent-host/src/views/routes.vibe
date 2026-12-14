@@ -4,7 +4,7 @@ import { replyOf, type ViewBinding, type ViewHost } from "./host.vibe"
 
 const ClientId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._-]{1,128}$/))
 const RequestId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._:-]{1,128}$/))
-const Identity = Schema.String.check(Schema.isMinLength(1))
+const Identity = Schema.String.check(Schema.isMaxLength(512), Schema.isPattern(/\S/))
 
 const PrepareBody = Schema.Struct({
   clientId: Schema.optionalKey(Schema.String),
@@ -25,21 +25,23 @@ const BindingBody = Schema.Struct({
 const ClaimBody = Schema.Struct({ ...BindingBody.fields, targetProtocol: Schema.optionalKey(Schema.Literal("saved-note-v1")) })
 const ResultBody = Schema.Struct({
   ...BindingBody.fields,
-  claimId: Schema.String,
+  claimId: Identity,
   success: Schema.Boolean,
   result: Schema.optionalKey(Schema.Unknown),
   error: Schema.optionalKey(Schema.String),
 })
 
 const prepareBody = Schema.decodeUnknownOption(PrepareBody, { onExcessProperty: "error" })
-const claimBody = Schema.decodeUnknownOption(ClaimBody)
-const resultBody = Schema.decodeUnknownOption(ResultBody)
+const claimBody = Schema.decodeUnknownOption(ClaimBody, { onExcessProperty: "error" })
+const resultBody = Schema.decodeUnknownOption(ResultBody, { onExcessProperty: "error" })
 const clientIdOf = Schema.decodeUnknownOption(ClientId)
 
 const failure = (status: number, error: string) => ({ status, body: { error } })
 
 function clientOf(input: RouteInput, sent: { readonly clientId?: string }): string | undefined {
-  return Option.getOrUndefined(clientIdOf(input.headers.get("x-elizaos-client-id") ?? sent.clientId))
+  const header = input.headers.get("x-elizaos-client-id")
+  if (header !== undefined && sent.clientId !== undefined && header !== sent.clientId) return undefined
+  return Option.getOrUndefined(clientIdOf(header ?? sent.clientId))
 }
 
 function bindingOf(input: RouteInput, sent: typeof BindingBody.Type): ViewBinding | undefined {
@@ -86,6 +88,10 @@ export function viewRoutes(views: ViewHost.Shape): LocalRoute[] {
         const sent = Option.getOrUndefined(resultBody(input.body ?? {}))
         const binding = sent === undefined ? undefined : bindingOf(input, sent)
         if (sent === undefined || binding === undefined) return failure(400, "invalid_binding")
+        if ((sent.success && sent.error !== undefined)
+          || (!sent.success && sent.error === undefined && sent.result === undefined)) {
+          return failure(400, "invalid_result")
+        }
         const answer = {
           success: sent.success,
           ...(sent.result === undefined ? {} : { result: sent.result }),
