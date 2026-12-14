@@ -1,0 +1,12 @@
+// run318a-signal-found-count
+import { assert, it } from "@effect/vitest"
+import { filterChatsPage } from "../src/account/backend-shared.ts"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const chat = (n: number) => ({ chat: `aci:${n}`, title: `Chat ${n}`, kind: "DirectChat", unread: 0, pinned: false, muted: false, archived: false, requestState: "Accepted" })
+    const page = filterChatsPage([chat(1), chat(2), chat(3)] as never, { filter: "direct", query: "", limit: 1 })
+    assert.equal(page.chats.length, 1)
+    assert.equal(page.found, 3)
+  })
+})
