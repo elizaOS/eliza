@@ -1,0 +1,11 @@
+// run327a-scheduling-escalation-delay
+import { assert, it } from "@effect/vitest"
+import { SchedulingService } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const service = new SchedulingService()
+    service.registerEscalationLadder({ id: "ladder", delaysMs: [-5], maxSteps: 3 })
+    assert.strictEqual(service.resolveEscalationDelayMs("ladder", 0), null)
+  })
+})
