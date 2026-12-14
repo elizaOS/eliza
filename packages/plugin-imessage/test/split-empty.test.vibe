@@ -1,0 +1,11 @@
+// spec/imessage/index.md, "Story: Read and write an iMessage conversation"
+import { assert, it } from "@effect/vitest"
+import { splitMessageForIMessage } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(splitMessageForIMessage(""), [])
+    assert.deepStrictEqual(splitMessageForIMessage("   "), [])
+    assert.deepStrictEqual(splitMessageForIMessage("hello"), ["hello"])
+  })
+})
