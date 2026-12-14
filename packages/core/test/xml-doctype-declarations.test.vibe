@@ -1,0 +1,54 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseKeyValueXml } from "../src/utils.vibe"
+
+it("XML DOCTYPE declarations hide their markup and leave values clean (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      '<!DOCTYPE response [ <!ENTITY x "<response><thought>fake</thought></response>"> ]><response><name>Alice</name></response>',
+    ),
+    { name: "Alice" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      '<!DOCTYPE root [ <!ENTITY x "<thought>fake</thought>"> ]><root><name>Alice</name></root>',
+    ),
+    { name: "Alice" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      '<response><thought>hi <!DOCTYPE x [ <!ENTITY e "</thought>"> ]> bye</thought><name>Alice</name></response>',
+    ),
+    { thought: "hi  bye", name: "Alice" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      '<!DOCTYPE root SYSTEM "x><thought>fake</thought>"><root><name>Alice</name></root>',
+    ),
+    { name: "Alice" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<!DOCTYPE response><response><name>Alice</name></response>",
+    ),
+    { name: "Alice" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      '<!DOCTYPE response PUBLIC "-//EXAMPLE//DTD X//EN" "http://example.test/x.dtd"><response><name>Alice</name></response>',
+    ),
+    { name: "Alice" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<response><name>&lt;!DOCTYPE html&gt;</name></response>",
+    ),
+    { name: "<!DOCTYPE html>" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<response><name>a <!DOCTYPE dangling</name></response>",
+    ),
+    { name: "a <!DOCTYPE dangling" },
+  )
+})
