@@ -1,0 +1,12 @@
+// spec/os/image/signing.md, "A signed release's SELinux mac_permissions trust exactly the release certificates that signed its packages"
+import { assert, it } from "@effect/vitest"
+import { canonicalDirectives } from "../src/image/signing-mac.vibe"
+
+it("canonical mac directives are ordered by their selectors", () => {
+  const one = { selectors: ["bbb"], assignments: [{ scope: "com.example", seinfo: "default" }] }
+  const two = { selectors: ["aaa"], assignments: [{ scope: "com.example", seinfo: "default" }] }
+  const forward = canonicalDirectives([one, two], new Map()).map((directive) => directive.selectors[0])
+  const backward = canonicalDirectives([two, one], new Map()).map((directive) => directive.selectors[0])
+  assert.deepStrictEqual(forward, ["aaa", "bbb"])
+  assert.deepStrictEqual(backward, forward)
+})
