@@ -18,6 +18,20 @@ describe("parseExplicitLocalDate", () => {
     expect(read("6/2/2027")).toEqual({ year: 2027, month: 6, day: 2 })
   })
 
+  it("reads a day-first numeric date whose first number cannot be a month", () => {
+    expect(read("13/2/2027")).toEqual({ year: 2027, month: 2, day: 13 })
+    expect(read("13/2")).toEqual({ year: 2026, month: 2, day: 13 })
+    expect(read("31/12/2026")).toEqual({ year: 2026, month: 12, day: 31 })
+    expect(read("13-2-2027")).toEqual({ year: 2027, month: 2, day: 13 })
+    expect(read("29/2/2028")).toEqual({ year: 2028, month: 2, day: 29 })
+  })
+
+  it("refuses a day-first numeric date that is not a real day", () => {
+    expect(read("29/2/2027")).toBeUndefined()
+    expect(read("31/4/2027")).toBeUndefined()
+    expect(read("13/13/2027")).toBeUndefined()
+  })
+
   it("refuses impossible dates in either separator", () => {
     expect(read("2027/02/30")).toBeUndefined()
     expect(read("2027-02-30")).toBeUndefined()
