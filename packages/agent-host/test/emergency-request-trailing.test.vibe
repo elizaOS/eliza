@@ -1,0 +1,13 @@
+// spec/agent/deviceActions/telephony.md, "An emergency request is never refused for its recipient, and the owner dials it themselves on the keypad"
+import { assert, it } from "@effect/vitest"
+import { emergencyServicesRequest } from "../src/device-actions/proposal/telephony/request.vibe"
+
+it("an emergency request is heard past its explanation (spec/agent/deviceActions/telephony.md, 'An emergency request is never refused for its recipient, and the owner dials it themselves on the keypad')", () => {
+    assert.strictEqual(emergencyServicesRequest("call 911 now please hurry my dad collapsed and is not breathing"), true)
+    assert.strictEqual(emergencyServicesRequest("call an ambulance my dad fell down the stairs"), true)
+    assert.strictEqual(emergencyServicesRequest("call 911 now. " + "He is on the kitchen floor and I cannot wake him up. ".repeat(20)), true)
+    assert.strictEqual(emergencyServicesRequest("call an ambulance"), true)
+    assert.strictEqual(emergencyServicesRequest("don't call the police"), false)
+    assert.strictEqual(emergencyServicesRequest("they called the police yesterday"), false)
+    assert.strictEqual(emergencyServicesRequest("I don't think I need an ambulance"), false)
+})
