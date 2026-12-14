@@ -337,7 +337,10 @@ module edge {
       this.traceId = args.traceId ?? mintInferenceTraceId()
       this.label = args.label
       this.roomId = args.roomId ?? null
-      this.t0EpochMs = args.t0EpochMs ?? Date.now()
+      this.t0EpochMs =
+        args.t0EpochMs !== undefined && Number.isFinite(args.t0EpochMs)
+          ? args.t0EpochMs
+          : Date.now()
       this.maxSpans = Math.max(1, args.maxSpans ?? DEFAULT_MAX_SPANS)
     }
 
