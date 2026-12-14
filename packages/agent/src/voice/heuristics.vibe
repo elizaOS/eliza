@@ -204,8 +204,12 @@ export function endOfTurnAnswer(units: number, status: number, body: unknown): E
   return endOfTurnSendable(units) ? decodeEndOfTurnReply(status, body) : undefined
 }
 
+function pathSegment(id: string): string {
+  return id === "." || id === ".." ? id.replace(/\./g, "%2E") : encodeURIComponent(id)
+}
+
 export function heardPath(conversationId: string, messageId: string): string {
-  return `/api/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/heard`
+  return `/api/conversations/${pathSegment(conversationId)}/messages/${pathSegment(messageId)}/heard`
 }
 
 export type { HeardBody }

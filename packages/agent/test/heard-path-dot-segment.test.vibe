@@ -1,0 +1,10 @@
+// spec/agent/voice/session.md, "A report is posted at most twice, the second 1,500 ms after a lost or missing answer, and its outcomes stay distinct"
+import { assert, it } from "@effect/vitest"
+import { heardPath } from "../src/voice/heuristics.vibe"
+
+it("a heard-report id stays inside its own path segment (spec/agent/voice/session.md)", () => {
+  assert.strictEqual(heardPath("c1", "m1"), "/api/conversations/c1/messages/m1/heard")
+  assert.strictEqual(heardPath("..", ".."), "/api/conversations/%2E%2E/messages/%2E%2E/heard")
+  assert.strictEqual(heardPath(".", "m1"), "/api/conversations/%2E/messages/m1/heard")
+  assert.strictEqual(new URL(heardPath("..", ".."), "https://example.com").pathname, "/api/conversations/%2E%2E/messages/%2E%2E/heard")
+})
