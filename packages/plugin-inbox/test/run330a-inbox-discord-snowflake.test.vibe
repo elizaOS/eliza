@@ -1,0 +1,11 @@
+// run330a-inbox-discord-snowflake
+import { assert, it } from "@effect/vitest"
+import { buildDeepLink } from "../src/inbox/deep-links.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(buildDeepLink({ source: "discord", world: { guildId: "abc" }, room: { channelId: "def" } }), null)
+    assert.strictEqual(buildDeepLink({ source: "discord", world: { guildId: "123" }, room: { channelId: "456" }, messageId: "x" }), null)
+    assert.strictEqual(buildDeepLink({ source: "discord", world: { guildId: "123" }, room: { channelId: "456" }, messageId: "789" }), "https://discord.com/channels/123/456/789")
+  })
+})

@@ -53,7 +53,8 @@ export function buildDeepLink(args: {
   if (source === "discord") {
     const guildId = str(world.guildId) ?? str(world.serverId) ?? str(room.guildId) ?? str(room.serverId)
     const channelId = str(room.channelId)
-    if (!channelId) return null
+    const snowflake = (value: string | null | undefined) => value !== null && value !== undefined && /^\d+$/.test(value)
+    if (!snowflake(channelId) || (guildId !== null && !snowflake(guildId)) || (args.messageId !== undefined && !snowflake(args.messageId))) return null
     const scope = guildId ?? "@me"
     return args.messageId
       ? `https://discord.com/channels/${encodeURIComponent(scope)}/${encodeURIComponent(channelId)}/${encodeURIComponent(args.messageId)}`
