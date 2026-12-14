@@ -412,15 +412,18 @@ function scanXmlElements(
       continue
     }
 
-    const closeIdx = findMatchingXmlClose(input, tagInfo.tag, tagInfo.end + 1)
-    if (closeIdx === -1) {
+    const close = findMatchingXmlClose(input, tagInfo.tag, tagInfo.end + 1)
+    if (!close) {
       i = tagInfo.end + 1
       continue
     }
 
-    elements.push({ tag: tagInfo.tag, inner: input.slice(tagInfo.end + 1, closeIdx) })
+    elements.push({
+      tag: tagInfo.tag,
+      inner: input.slice(tagInfo.end + 1, close.index),
+    })
     if (firstOnly) break
-    i = closeIdx + `</${tagInfo.tag}>`.length
+    i = close.index + close.length
   }
   return elements
 }
@@ -459,22 +462,21 @@ function findMatchingXmlClose(
   input: string,
   tag: string,
   start: number,
-): number {
-  const closeSeq = `</${tag}>`
+): { index: number; length: number } | null {
   let depth = 1
   let cursor = start
   let visits = 0
   while (depth > 0 && cursor < input.length) {
     visits += 1
     if (visits > MAX_XML_CLOSE_VISITS || depth > MAX_XML_NEST_DEPTH) {
-      return -1
+      return null
     }
     const nextOpen = findNextExactXmlOpen(input, tag, cursor)
-    const nextClose = input.indexOf(closeSeq, cursor)
-    if (nextClose === -1) return -1
-    if (nextOpen !== -1 && nextOpen < nextClose) {
+    const nextClose = findXmlCloseTag(input, tag, cursor)
+    if (!nextClose) return null
+    if (nextOpen !== -1 && nextOpen < nextClose.index) {
       const nestedTag = readXmlStartTag(input, nextOpen)
-      if (!nestedTag) return -1
+      if (!nestedTag) return null
       if (!nestedTag.selfClosing) {
         depth += 1
       }
@@ -482,10 +484,30 @@ function findMatchingXmlClose(
     } else {
       depth -= 1
       if (depth === 0) return nextClose
-      cursor = nextClose + closeSeq.length
+      cursor = nextClose.index + nextClose.length
     }
   }
-  return -1
+  return null
+}
+
+// XML allows whitespace before the ">" of an end tag: </thought > is the
+// same close as </thought>. Anything else after the name (</thoughtx>,
+// </thought x>) is not this tag's close and the search continues past it.
+function findXmlCloseTag(
+  input: string,
+  tag: string,
+  start: number,
+): { index: number; length: number } | null {
+  const prefix = `</${tag}`
+  let cursor = start
+  for (;;) {
+    const found = input.indexOf(prefix, cursor)
+    if (found === -1) return null
+    let j = found + prefix.length
+    while (j < input.length && /\s/.test(input[j] ?? "")) j += 1
+    if (input[j] === ">") return { index: found, length: j + 1 - found }
+    cursor = found + prefix.length
+  }
 }
 
 function findNextExactXmlOpen(
