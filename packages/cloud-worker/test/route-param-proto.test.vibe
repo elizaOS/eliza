@@ -1,0 +1,13 @@
+// spec/cloud/deployment.md, "Story: Answer only the deployment's own callers"
+import { assert, it } from "@effect/vitest"
+import { matchRoute } from "../src/http/routes.vibe"
+
+it("a route parameter named like a prototype is kept as its own entry (spec/cloud/deployment.md, 'Story: Answer only the deployment's own callers')", () => {
+    const route = { method: "GET", path: "/things/:__proto__", auth: "public", handler: () => undefined } as never
+    const matched = matchRoute([route], "GET", "/things/abc")
+    assert.strictEqual(matched.kind, "route")
+    if (matched.kind === "route") {
+        assert.isTrue(Object.hasOwn(matched.params, "__proto__"))
+        assert.strictEqual(matched.params["__proto__"], "abc")
+    }
+})

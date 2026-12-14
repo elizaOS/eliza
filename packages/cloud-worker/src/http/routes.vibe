@@ -102,7 +102,12 @@ function matchSegments(expected: ReadonlyArray<string>, actual: ReadonlyArray<st
       if (given === "") return undefined
       const decoded = decodeSegment(given)
       if (decoded === undefined) return undefined
-      params[segment.slice(1)] = decoded
+      Object.defineProperty(params, segment.slice(1), {
+        value: decoded,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      })
     } else if (segment !== given) {
       return undefined
     }
