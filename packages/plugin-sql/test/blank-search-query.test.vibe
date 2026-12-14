@@ -8,5 +8,6 @@ it.effect('blank-rendering text reads as unset', effect () => {
     assert.strictEqual(visibleText("\u1160"), undefined)
     assert.strictEqual(visibleText("\u0600"), undefined)
     assert.strictEqual(visibleText(" visible "), "visible")
+    assert.strictEqual(visibleText("\uFFFC"), undefined)
   })
 })

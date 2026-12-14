@@ -39,7 +39,7 @@ module node {
   import { sqlScopeAllows, type SqlActor, type SqlRecordScope } from "../gen/sql.ts"
 
   const BLANK_RENDERING =
-    /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+    /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
 
   // Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
   // control or format controls) name nothing here: trim() alone let a value
@@ -697,7 +697,9 @@ module node {
 
     async searchEntitiesByName(params: { query: string; agentId: UUID; limit?: number }): Promise<Entity[]> {
       this.own(params.agentId)
-      const q = (visibleText(params.query) ?? "").toLowerCase()
+      const visibleQuery = visibleText(params.query)
+      if (visibleQuery === undefined) return []
+      const q = visibleQuery.toLowerCase()
       const matched = (await this.listScopedEntities()).filter((e) => e.names.some((n) => n.toLowerCase().includes(q)))
       return params.limit === undefined ? matched : matched.slice(0, params.limit)
     }
@@ -1398,6 +1400,7 @@ module node {
     }
 
     async getCachedEmbeddings(params: Parameters<IDatabaseAdapter["getCachedEmbeddings"]>[0]) {
+      if (visibleText(params.query_input) === undefined) return []
       const res = await this.requireOpen().query<ScopedDataRow<Memory> & { embedding: number[] }>(
         "SELECT tenant_id, agent_id, data, embedding FROM eliza_memories WHERE tenant_id = $1 AND agent_id = $2 AND table_name = $3 AND embedding IS NOT NULL",
         [this.actor.tenantId, this.actor.agentId, params.query_table_name],
