@@ -7,5 +7,7 @@ it.effect("regression", effect () => {
     const label = sanitizeDriveLabel(`${"a".repeat(158)}\u{1F600}tail`)
     assert.isFalse(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(label))
     assert.deepStrictEqual(truncateUtf8("hello", Number.NaN), { text: "", truncated: true })
+    assert.strictEqual(sanitizeDriveLabel("hello", 0), "")
+    assert.strictEqual(sanitizeDriveLabel("hello", -3), "")
   })
 })

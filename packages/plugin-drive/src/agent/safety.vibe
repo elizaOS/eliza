@@ -36,6 +36,7 @@ export function truncateUtf8(text: string, maxBytes = DRIVE_MAX_TEXT_BYTES): { r
 export function sanitizeDriveLabel(value: string, maxChars = 160): string {
   const cleaned = value.replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim()
   const limit = Number.isFinite(maxChars) ? Math.max(0, Math.floor(maxChars)) : 160
+  if (limit === 0) return ""
   if (cleaned.length <= limit) return cleaned
   let cut = cleaned.slice(0, Math.max(0, limit - 1))
   const last = cut.charCodeAt(cut.length - 1)
