@@ -51,6 +51,33 @@ module renderer {
 import { rendererDeletionClock } from renderer
 export { rendererDeletionClock }
 
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls) name nothing here: a value made
+// only of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; a visible value is returned
+// unmutated apart from trimming the ends. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? trimmed : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. Only a clean, visible id is returned,
+// trimmed of surrounding whitespace.
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = visibleText(value)
+  if (trimmed === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 export const UNDO_TOO_LATE = "Undo was too late. The deletion already went ahead; check the item before relying on it."
 
 export const DELETION_NOTICE_TEXT = {
@@ -165,7 +192,7 @@ const WireStaged = Schema.Struct({
 function recordOf(row: typeof WireEntry.Type): string | null {
   if (!isStagedRecordKind(row.kind)) return null
   const key = row.kind === "thread" ? row.target?.threadId : row.target?.id
-  return typeof key === "string" && key.length <= 64 ? key : null
+  return typeof key === "string" && key.length <= 64 && visibleId(key) !== undefined ? key : null
 }
 
 function entryOf(row: typeof WireEntry.Type): DeferredDeletionEntry {
@@ -177,14 +204,14 @@ function entryOf(row: typeof WireEntry.Type): DeferredDeletionEntry {
     window: row.window === undefined ? "WindowExpired" : WINDOWS[row.window],
     hold: phase === "Paused" ? holdOf(row.blocked) : "NotHeld",
     expiresAt: row.expiresAt ?? row.deadline?.expiresAt ?? null,
-    title: row.target?.row?.title || row.target?.fields?.title || row.original?.title || null,
+    title: visibleText(row.target?.row?.title) ?? visibleText(row.target?.fields?.title) ?? visibleText(row.original?.title) ?? null,
     record: recordOf(row),
   }
 }
 
 export effect function parseDeletionsPending(raw: unknown): DeferredDeletionsPending!MalformedReply {
   const read = try decoded("ElizaActionJournal", "pending", WirePending, raw)
-  return { deletions: read.pending.map(entryOf), deletedOrigins: read.deletedNoteOrigins ?? [] }
+  return { deletions: read.pending.map(entryOf), deletedOrigins: (read.deletedNoteOrigins ?? []).filter((origin) => visibleId(origin.id) !== undefined) }
 }
 
 export effect function receiptPhase(method: "undo" | "dismiss", raw: unknown): DeletionPhase!MalformedReply {
@@ -199,7 +226,7 @@ export effect function parseStagedDeletion(plugin: string, method: string, kind:
 
 export function hiddenRecords(entries: readonly DeferredDeletionEntry[], kind: StagedRecordKind): ReadonlySet<string> {
   const wanted = KINDS[kind]
-  return new Set(entries.flatMap((entry) => (entry.kind === wanted && entry.record !== null && hiddenFromList(entry.phase, entry.window) ? [entry.record] : [])))
+  return new Set(entries.flatMap((entry) => (entry.kind === wanted && entry.record !== null && visibleId(entry.record) !== undefined && hiddenFromList(entry.phase, entry.window) ? [entry.record] : [])))
 }
 
 export function noticeOf(entry: DeferredDeletionEntry): DeletionNotice {
@@ -221,7 +248,7 @@ export function deletionNoticeOf(entry: DeferredDeletionEntry): DeletionNoticeVi
   const kind = recordKindOf(entry.kind)
   return {
     key: `${kind}:${entry.id}`,
-    title: entry.title ?? `Selected ${NOUNS[kind]}`,
+    title: visibleText(entry.title ?? undefined) ?? `Selected ${NOUNS[kind]}`,
     notice,
     message: messageOf(notice),
     canUndo: offersUndo(notice),
