@@ -1,5 +1,8 @@
 /** Validates native commands and admits complete messages within Chromium's native-message limit. */
 export const MAX_NATIVE_BYTES = 48 * 1024;
+const MAX_NATIVE_CHUNKS = 1024;
+const MAX_NATIVE_CHUNK_BYTES = 16 * 1024;
+const MAX_PENDING_NATIVE_TRANSFERS = 16;
 export class BridgeError extends Error {
   kind;
   /** Stable machine-readable cause, sent beside `kind` so callers never match `message`. */
@@ -152,12 +155,18 @@ export class NativeMessageAssembler {
       !Number.isSafeInteger(frame.index) ||
       !Number.isSafeInteger(frame.count) ||
       frame.count < 1 ||
+      frame.count > MAX_NATIVE_CHUNKS ||
       frame.index < 0 ||
       frame.index >= frame.count ||
       typeof frame.data !== "string"
     )
       throw new BridgeError("INVALID_REQUEST", "Invalid native chunk framing.");
     let transfer = this.pending.get(frame.id);
+    if (!transfer && this.pending.size >= MAX_PENDING_NATIVE_TRANSFERS)
+      throw new BridgeError(
+        "INVALID_REQUEST",
+        "Too many native chunk transfers are pending.",
+      );
     if (!transfer) {
       if (frame.index !== 0)
         throw new BridgeError(
@@ -185,6 +194,10 @@ export class NativeMessageAssembler {
     } catch {
       this.pending.delete(frame.id);
       throw new BridgeError("INVALID_REQUEST", "Invalid native chunk payload.");
+    }
+    if (part.length > MAX_NATIVE_CHUNK_BYTES) {
+      this.pending.delete(frame.id);
+      throw new BridgeError("INVALID_REQUEST", "Native chunk part is too large.");
     }
     transfer.parts.push(part);
     transfer.length += part.length;
