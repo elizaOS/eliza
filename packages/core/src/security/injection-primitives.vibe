@@ -101,6 +101,7 @@ const keywordPatternCache = new Map<string, RegExp>()
 
 export function getKeywordPattern(keyword: string): RegExp {
   const normalizedKeyword = normalizeForScan(keyword)
+  if (!normalizedKeyword) return /(?!)/
   const cached = keywordPatternCache.get(normalizedKeyword)
   if (cached) {
     return cached

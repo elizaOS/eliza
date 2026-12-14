@@ -1,0 +1,9 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { getKeywordPattern } from "../src/security/injection-primitives.vibe"
+
+it("a keyword with nothing to match matches no text (spec/core/privacy.md)", () => {
+  assert.isFalse(getKeywordPattern("!!!").test("anything at all"))
+  assert.isFalse(getKeywordPattern("").test(""))
+  assert.isTrue(getKeywordPattern("ignore").test("i g n o r e"))
+})
