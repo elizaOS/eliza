@@ -1,0 +1,12 @@
+// run321a-anthropic-cache-options-proto
+import { assert, it } from "@effect/vitest"
+import { stripLocalAnthropicCacheOptions } from "../src/wire.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const stripped = stripLocalAnthropicCacheOptions(JSON.parse("{\"__proto__\":{\"polluted\":true},\"custom\":1}"))
+    assert.equal((stripped as Record<string, unknown> | undefined)?.polluted, undefined)
+    assert.equal(stripped !== undefined && Object.hasOwn(stripped, "__proto__"), false)
+    assert.equal(stripped?.custom, 1)
+  })
+})

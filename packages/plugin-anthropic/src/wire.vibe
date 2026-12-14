@@ -547,6 +547,7 @@ export function stripLocalAnthropicCacheOptions(
     "effort",
   ])
   for (const [key, value] of Object.entries(anthropicOptions)) {
+    if (key === "__proto__" || key === "constructor" || key === "prototype") continue
     if (!localKeys.has(key) && value !== undefined) {
       out[key] = value
     }
