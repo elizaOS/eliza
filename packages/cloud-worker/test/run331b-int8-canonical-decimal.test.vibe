@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { safeIntegerTypes } from "../src/worker-platform.vibe"
+
+it("An int8 column reads only as the canonical decimal Postgres writes", () => {
+  const parse = safeIntegerTypes.getTypeParser(20) as (text: string) => number
+  assert.deepStrictEqual(["0", "-42", "9007199254740991"].map(parse), [0, -42, 9007199254740991])
+  for (const text of ["", "0x10", "+1", " 1", "01", "1e3"]) assert.throws(() => parse(text), RangeError, text)
+})
