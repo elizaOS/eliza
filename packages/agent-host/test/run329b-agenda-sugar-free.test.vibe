@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { mayAskForCalendarAgenda } from "../src/device-actions/agenda.vibe"
+
+it.effect("no agenda is asked for from a hyphenated free", () => effect {
+  try Effect.try(() => {
+    assert.strictEqual(mayAskForCalendarAgenda("sugar-free recipes"), false)
+    assert.strictEqual(mayAskForCalendarAgenda("hands-free calling"), false)
+    assert.strictEqual(mayAskForCalendarAgenda("are you free today"), true)
+  })
+})
