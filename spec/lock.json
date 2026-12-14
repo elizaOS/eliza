@@ -1719,7 +1719,7 @@
         "3ec17d52dbb4"
       ],
       "Story: Ask the agent to do something and hear what happened / A failed lookup tells the model to look in the other places the turn offers before it answers": [
-        "7e3fc1325273",
+        "dc50072261c8",
         "28972bae466b"
       ],
       "Story: Ask the agent to do something and hear what happened / A failure with no receipt that a later step may have answered is the model's to report, and its own words follow the reply unless the model stands by a reply without them": [
@@ -1812,8 +1812,8 @@
         "6bed7e7c6ef8"
       ],
       "Story: Hear only what my phone read or did / A question about the phone's texts or calls answered without reading them in this turn is asked to read them, and a sentence that they were not read is the last resort": [
-        "2ec2e8f45172",
-        "900fd049180e"
+        "e97687eaf9c9",
+        "a64960219c8c"
       ],
       "Story: Hear only what my phone read or did / A request to press one control the screen lists, answered with no press of it, is asked for that press, and a sentence that it was not pressed is the last resort": [
         "a196d4d62aff",
@@ -1822,7 +1822,7 @@
       "Story: Hear only what my phone read or did / A reply that says it opened, started or created something while nothing ran in this turn is asked to do it, and a sentence that it was not done is the last resort": [
         "7cf11d04c6e1",
         "a52f7ff06472",
-        "4e9103f5318f"
+        "06aa465dc9e3"
       ],
       "Story: Hear only what my phone read or did / A reply that says a text was sent or delivered past the phone's newest text receipt is asked for again, and that receipt's own status is the last resort": [
         "149c34eefdc6",
@@ -2721,7 +2721,7 @@
         "120e074800c9"
       ],
       "Story: Tell me about the calls on my phone / A read of the phone's recent calls runs as asked unless the owner asked to review it": [
-        "b6a4c0305ea4",
+        "e9c42e88ff93",
         "4aef7b3e6309",
         "fc7099ba1a32"
       ],
@@ -6575,7 +6575,7 @@
         "31f25bbe3a6b"
       ],
       "Story: Propose on my phone only the Calendar request I made / The days the owner asked about are read from the phone's own calendar at once, and answered in the phone's words": [
-        "a81bc7025955",
+        "39a62d160db3",
         "4ab2744886e2"
       ],
       "Story: Propose on my phone only the Calendar request I made / An event the owner names by its title to see or hear about is found by a day read of the next thirty-one days, and answered alone": [
@@ -16781,7 +16781,7 @@
         "9d4b44eea3ad"
       ],
       "Story: Read my managed inbox fresh, and only for me / INBOX_READ reads my connected Gmail for me, bounded by a limit, and changes nothing": [
-        "5cae9f5f4f60",
+        "9dfbe5291741",
         "d9200894ec61",
         "caffe35bcb4e"
       ],
@@ -20970,8 +20970,8 @@
         "04d2061a3049"
       ],
       "Story: Organize my notes only where I can see it / A proposed folder is one the device sent, or a new name the owner said": [
-        "cd7ead480930",
-        "3d428094e481"
+        "6728e4bb6237",
+        "f5cb97d5740c"
       ]
     },
     "spec/notes/read.md": {
@@ -25528,6 +25528,16 @@
         "915604eb153c",
         "c1878a3a5419"
       ],
+      "Story: Install a verified update once / An owner's withdrawal ends with the source build kept once the engine's reset returns": [
+        "6fa77b82cea2",
+        "7530b59c1b04",
+        "ce5de3b25a5e"
+      ],
+      "Story: Install a verified update once / A held restart is requested once the phone, the engine and the offer or a finish decision allow it again and again": [
+        "2be84407ffc6",
+        "02420f217c2a",
+        "ce5de3b25a5e"
+      ],
       "Story: Install a verified update once / After a restart the journal follows the booted build, and an unknown outcome is never replayed": [
         "475801489287",
         "62528eaccc5e",
@@ -28027,11 +28037,11 @@
         "4debc2d21061"
       ],
       "## Story: Hear, run and schedule from chat everything my Workflows list holds": [
-        "978be2bd1e45"
+        "f27473b04bfe"
       ],
       "Story: Hear, run and schedule from chat everything my Workflows list holds / The day summary uses the full set of matching schedules and names unread sources": [
-        "017f7c3351a8",
-        "05345f3ba3a9"
+        "d1e7c3eb24d6",
+        "db7a0b6cb0b2"
       ],
       "Story: Hear, run and schedule from chat everything my Workflows list holds / Only a change refused before it wrote says nothing changed, and an unread list is never an empty one": [
         "efdc2e7e83d1",

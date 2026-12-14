@@ -509,6 +509,12 @@ it.live("All 17 Signal actions execute, anti-injection holds, undo window holds/
   const stateAfterTimedRelease = try agent.state()
   try agent.updatePolicy({ mode: "AutoReplyAllowlist", autoChats: ["aci:alice"], allowAutoReact: false, undoWindowMs: 0 })
   const immediate = try agent.autoSend({ opKind: "ReplyText", sourceChat: "aci:alice", targetChat: "aci:alice", targetMsg: 901, text: "Immediate reply" })
+  try agent.updatePolicy({ mode: "AutoReplyAllowlist", autoChats: ["aci:alice"], allowAutoReact: false, undoWindowMs: 40 })
+  const closing = try agent.autoSend({ opKind: "ReplyText", sourceChat: "aci:alice", targetChat: "aci:alice", targetMsg: 901, text: "Cancel on shutdown" })
+  try account.close()
+  try sleep("120 millis")
+  const afterClose = try agent.state()
+  const history = try tryPromise(() => fake.api.history("aci:alice", "", 20, new AbortController().signal))
 
   try Effect.try(() => {
     assert.strictEqual(actions.length, 17)
@@ -555,6 +561,11 @@ it.live("All 17 Signal actions execute, anti-injection holds, undo window holds/
     assert.strictEqual(stateAfterTimedRelease.told, "Delivered")
     assert.strictEqual(stateAfterTimedRelease.undoSlot.status, "Released")
     assert.strictEqual(immediate.told, "Delivered")
+    assert.deepStrictEqual({
+      held: closing.told,
+      signedIn: afterClose.signedIn,
+      sent: history.messages.some((message) => message.text === "Cancel on shutdown"),
+    }, { held: "Untold", signedIn: false, sent: false })
   })
   try Effect.try(() => tmp.cleanup())
 })
@@ -675,9 +686,12 @@ it.live("HTTP backend wires live WS inbound -> SSE/notices, binary getAttachment
   const safetyAfter = try account.safetyNumber("aci:alice")
 
   try Effect.try(() => server.pushWsJson({ type: "safety", sourceAci: "aci:alice", state: "Changed", identityKey: "peer-key-v3" }))
+  try Effect.try(() => server.pushWsJson({ type: "safety", sourceAci: "aci:unknown", state: "Changed", identityKey: "new-key" }))
   try sleep("50 millis")
   try Effect.try(() => server.pushWsJson({ type: "safety", sourceAci: "aci:alice", state: "Verified" }))
   try sleep("50 millis")
+  const coldSafety = try Effect.result(account.send("aci:unknown", "Unsafe", "k-unknown", []))
+  const coldChat = try account.chat("aci:unknown")
   const reactBlockedOnChanged = try Effect.result(account.react("aci:alice", sentMsgId, "👍"))
   const editBlockedOnChanged = try Effect.result(account.edit("aci:alice", sentMsgId, "Blocked edit"))
   const delEveryoneBlockedOnChanged = try Effect.result(account.remove("aci:alice", sentMsgId, true))
@@ -694,6 +708,11 @@ it.live("HTTP backend wires live WS inbound -> SSE/notices, binary getAttachment
     assert.ok(events.some((e) => e.kind === "messages" && e.chat === "aci:alice"))
     assert.ok(events.some((e) => e.kind === "typing" && e.chat === "aci:alice" && e.typing))
     assert.ok(historyWithBin.messages.some((m) => m.text === "Binary protobuf push"))
+    assert.deepStrictEqual({
+      send: coldSafety._tag === "Failure" ? coldSafety.failure.code : "sent",
+      safety: coldChat?.safetyState,
+      request: coldChat?.requestState,
+    }, { send: "SAFETY_NUMBER_CHANGED", safety: "Changed", request: "PendingRequest" })
     assert.strictEqual(reactBlockedOnChanged._tag, "Failure")
     assert.strictEqual(editBlockedOnChanged._tag, "Failure")
     assert.strictEqual(delEveryoneBlockedOnChanged._tag, "Failure")
