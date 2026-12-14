@@ -151,10 +151,15 @@ export interface ConversationRequests {
 }
 
 export function filedRequests(ran: ReadonlyArray<{ readonly action: string; readonly data?: unknown }>): string[] {
-  return ran.flatMap(({ action, data }) => {
+  const filed: string[] = []
+  for (const { action, data } of ran) {
     const id = action === "CALENDAR" ? asRecord(data)?.approvalRequestId : undefined
-    return typeof id === "string" && id !== "" ? [id] : []
-  })
+    if (typeof id !== "string") continue
+    const trimmed = id.trim()
+    if (trimmed.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "") === "" || filed.includes(trimmed)) continue
+    filed.push(trimmed)
+  }
+  return filed
 }
 
 // spec/calendar/screen/agent.md, "The card shows in the conversation too, under the reply that filed its request, typed or spoken"

@@ -1,0 +1,13 @@
+// spec/calendar/screen/agent.md, "The agent proposes one change at a time, for the revision of the event it selected, and the card shows it"
+import { assert, it } from "@effect/vitest"
+import { filedRequests } from "../src/screen/requests.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(filedRequests([
+      { action: "CALENDAR", data: { approvalRequestId: " id1 " } },
+      { action: "CALENDAR", data: { approvalRequestId: "id1" } },
+      { action: "CALENDAR", data: { approvalRequestId: "\u200b" } },
+    ]), ["id1"])
+  })
+})
