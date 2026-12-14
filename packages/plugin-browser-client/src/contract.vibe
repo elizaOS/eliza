@@ -183,7 +183,7 @@ export function browserControlReviewNotice(context: { readonly sensitive: boolea
 function words(value: unknown, max: number): string | undefined {
   if (typeof value !== "string" || CONTROL_CHARACTER.test(value)) return undefined
   const text = value.trim().replace(/\s+/g, " ")
-  return text !== "" && text.length <= max ? text : undefined
+  return text.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "") !== "" && text.length <= max ? text : undefined
 }
 
 function onlyKeys(value: object, keys: readonly string[]): boolean {
@@ -245,7 +245,8 @@ export function parseBrowserControl(value: unknown): BrowserParse<BrowserControl
     }
     case "browser_history": {
       if (!onlyKeys(value, ["action"])) return refuse("Unexpected Browser field")
-      const action = BROWSER_HISTORY_ACTIONS.find((known) => known === field(value, "action"))
+      const stated = field(value, "action")
+      const action = BROWSER_HISTORY_ACTIONS.find((known) => known === (typeof stated === "string" ? stated.trim().toLowerCase() : stated))
       return action === undefined ? refuse("Invalid history action") : accept({ type: value.type, action })
     }
   }

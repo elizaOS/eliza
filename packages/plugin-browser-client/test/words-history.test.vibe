@@ -1,0 +1,11 @@
+// spec/browser/control.md, "Story: Offer only the Browser controls my phone negotiated"
+import { assert, it } from "@effect/vitest"
+import { parseBrowserControl } from "../src/contract.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(parseBrowserControl({ type: "browser_search", query: "\u200b" }).ok, false)
+    assert.strictEqual(parseBrowserControl({ type: "browser_find", text: "\u200b \u200b" }).ok, false)
+    assert.deepStrictEqual(parseBrowserControl({ type: "browser_history", action: " Back " }), { ok: true, operation: { type: "browser_history", action: "back" } })
+  })
+})
