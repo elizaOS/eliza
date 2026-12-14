@@ -1,0 +1,13 @@
+// spec/workflow/hostedDigest.md, "Acknowledge a page of digests only after it is stored"
+import { assert, it } from "@effect/vitest"
+import { latestRetainedBrief } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const output = `${"a".repeat(1998)}\u{1F600}tail`
+    const brief = latestRetainedBrief([{ cursor: 1, runId: "run-1", workflowId: "flow-1", workflowVersionId: "v1", templateVersion: "t1", scheduledAt: "2026-12-14T00:00:00.000Z", source: {}, status: "completed", startedAt: "2026-12-14T00:00:00.000Z", completedAt: "2026-12-14T00:01:00.000Z", output, error: null }])
+    assert.isDefined(brief)
+    assert.isFalse(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(brief?.summary ?? ""))
+    assert.isTrue((brief?.summary ?? "").endsWith("…"))
+  })
+})
