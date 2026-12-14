@@ -1,0 +1,11 @@
+// spec/notes/read.md, "Wire and authored content have different boundaries"
+import { assert, it } from "@effect/vitest"
+import { editAuthoredNoteFormat, projectAuthoredNoteContent } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  const format = { kind: "list" as const, data: { items: ["milk"] } }
+  const edited = try editAuthoredNoteFormat(format, { field: "checklist", index: 0, expectedText: "milk", done: true })
+  try Effect.try(() => {
+    assert.deepStrictEqual(projectAuthoredNoteContent(edited)?.items, [{ index: 0, text: "milk", done: true }])
+  })
+})
