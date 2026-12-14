@@ -1,0 +1,11 @@
+// spec/mcp/policy.md, "A stdio env name stands as a variable name"
+import { assert, it } from "@effect/vitest"
+import { filterMcpEnv } from "../src/policy.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const filtered = filterMcpEnv({ "A=B": "1", "A B": "2", "A\nB": "3", GOOD_NAME: "4" })
+    assert.deepStrictEqual(filtered.env, { GOOD_NAME: "4" })
+    assert.deepStrictEqual(filtered.blocked, ["A=B", "A B", "A\nB"])
+  })
+})
