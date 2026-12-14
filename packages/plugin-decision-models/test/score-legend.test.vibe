@@ -1,0 +1,58 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"
+import { assert, it } from "@effect/vitest"
+import { parseSystemOneResult } from "../src/index.vibe"
+
+it.live('a score answer keeps the requested legend when the provider renames its levels (spec/core/models.md, "Admission checks the complete request without changing its source bytes")', () => effect {
+  const questions = {
+    urgency: {
+      type: "score" as const,
+      instructions: "Rate urgency.",
+      criteria: ["low urgency", "medium urgency", "high urgency"],
+    },
+  }
+  const renamed = try parseSystemOneResult(
+    {
+      answers: {
+        urgency: {
+          type: "score",
+          score: 2,
+          legend: { "0": "high urgency", "1": "medium urgency", "2": "low urgency" },
+          probabilities: { "0": 0.05, "1": 0.15, "2": 0.8 },
+          confidence: 0.81,
+        },
+      },
+    },
+    questions,
+    "test",
+    "fallback-model",
+    1,
+  )
+  const answer = renamed.answers.urgency
+  assert.strictEqual(answer?.type, "score")
+  if (answer?.type === "score") {
+    assert.deepStrictEqual({ ...answer.legend }, { "0": "low urgency", "1": "medium urgency", "2": "high urgency" })
+  }
+
+  const partial = try parseSystemOneResult(
+    {
+      answers: {
+        urgency: {
+          type: "score",
+          score: 0,
+          legend: { "0": "low urgency" },
+          probabilities: { "0": 0.8, "1": 0.15, "2": 0.05 },
+          confidence: 0.81,
+        },
+      },
+    },
+    questions,
+    "test",
+    "fallback-model",
+    1,
+  )
+  const partialAnswer = partial.answers.urgency
+  assert.strictEqual(partialAnswer?.type, "score")
+  if (partialAnswer?.type === "score") {
+    assert.deepStrictEqual({ ...partialAnswer.legend }, { "0": "low urgency", "1": "medium urgency", "2": "high urgency" })
+  }
+})
