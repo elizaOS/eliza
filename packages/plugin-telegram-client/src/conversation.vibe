@@ -22,6 +22,11 @@ function failedChange(failure: TelegramAccountFailure): Change {
   return failure._tag === "TelegramAccountRefused" ? { outcome: "not-delivered", reason: failure.code } : { outcome: "unknown" }
 }
 
+export function mergeHistory<T extends { readonly id: number }>(shown: readonly T[], page: readonly T[]): T[] {
+  const seen = new Set(shown.map((row) => row.id))
+  return [...shown, ...page.filter((row) => !seen.has(row.id) && (seen.add(row.id), true))]
+}
+
 function shownAfter(rows: readonly TelegramMessage[], effect: Changing, change: Change): readonly TelegramMessage[] {
   if (change.outcome !== "delivered") return rows
   const message = change.message
@@ -64,7 +69,7 @@ export effect function conversationScreen(client: TelegramAccountClient): Conver
           if (page !== undefined) fileReceipt("telegram__conversation", effect.tag, moved)
           const taken = machine.send(answer) catch () => undefined
           if (taken === undefined || page === undefined) break
-          try Ref.update(rows, (shown) => effect.cursor === "" ? page.messages : [...shown, ...page.messages])
+          try Ref.update(rows, (shown) => effect.cursor === "" ? mergeHistory([], page.messages) : mergeHistory(shown, page.messages))
           if (effect.cursor === "" && taken.state.front) try report(effect.chat)
           try carry(taken)
           break

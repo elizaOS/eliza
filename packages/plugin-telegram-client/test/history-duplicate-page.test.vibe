@@ -1,0 +1,10 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { mergeHistory } from "../src/conversation.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const shown = [{ id: 2 }, { id: 1 }]
+    assert.deepStrictEqual(mergeHistory(shown, [{ id: 1 }, { id: 0 }, { id: 0 }]).map((row) => row.id), [2, 1, 0])
+  })
+})
