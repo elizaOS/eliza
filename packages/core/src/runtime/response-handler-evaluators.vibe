@@ -401,13 +401,20 @@ effect function recordEvaluatorFailure(
   ))
 }
 
+export function compareResponseHandlerEvaluators(
+  a: Pick<ResponseHandlerEvaluator, "name" | "priority">,
+  b: Pick<ResponseHandlerEvaluator, "name" | "priority">,
+): number {
+  const pa = Number.isFinite(a.priority) ? a.priority as number : 100
+  const pb = Number.isFinite(b.priority) ? b.priority as number : 100
+  return pa - pb || a.name.localeCompare(b.name)
+}
+
 effect function runResponseHandlerEvaluators(args: ResponseHandlerEvaluatorsArgs): ResponseHandlerEvaluationRunResult!Foreign {
   const candidates = [
     ...(args.evaluators ?? []),
     ...(args.runtime.responseHandlerEvaluators ?? []),
-  ].sort(
-    (a, b) => (a.priority ?? 100) - (b.priority ?? 100) || a.name.localeCompare(b.name),
-  )
+  ].sort(compareResponseHandlerEvaluators)
   const result: ResponseHandlerEvaluationRunResult = {
     activeEvaluators: [],
     appliedPatches: [],

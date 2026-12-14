@@ -1,0 +1,12 @@
+// spec/core/responseEvaluation.md, "Story: Apply response evaluator decisions in priority order"
+import { assert, it } from "@effect/vitest"
+import { compareResponseHandlerEvaluators } from "../src/runtime/response-handler-evaluators.vibe"
+
+it("a response evaluator is ordered by a priority that can rank (spec/core/responseEvaluation.md, 'Story: Apply response evaluator decisions in priority order')", () => {
+    const ordered = [
+        { name: "a-nan", priority: Number.NaN },
+        { name: "z-one", priority: 1 },
+        { name: "m-late", priority: 200 },
+    ].sort(compareResponseHandlerEvaluators).map((evaluator) => evaluator.name)
+    assert.deepStrictEqual(ordered, ["z-one", "a-nan", "m-late"])
+})
