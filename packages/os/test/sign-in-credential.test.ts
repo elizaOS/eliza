@@ -56,6 +56,12 @@ describe("Keep me signed in without a second copy of my key", () => {
 });
 
 describe("Sign out or reset cleanly", () => {
+  it("refuses a queued sign-out after replacement and removes the reviewed credential only once", () => {
+    const seen = journey();
+    expect([seen.staleSignOutKeptReplacement, seen.reviewedSignOutOnce]).toEqual([true, true]);
+    expect(seen.signOutDuringRefresh).toBe(true);
+  });
+
   it("stores the revoke duty with the sign-out, asks three times offline and once more at the next start", () => {
     const seen = journey();
     expect([seen.dutyStoredWithSignOut, seen.offlineRevokeAsks, seen.dutiesKeptOffline]).toEqual([true, 3, 1]);

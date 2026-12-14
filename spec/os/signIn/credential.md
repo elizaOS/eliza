@@ -349,6 +349,13 @@ pure def sometimesKeyRenewedByTheLease(s: DeviceCredential): bool =
 > As a person, I want signing out or resetting the device to end my key at
 > the cloud even when I am offline, and never to end a key I still use.
 
+When Android Settings names the credential it reviewed, the device checks
+that id when it queues the request and again under the lock that removes
+the key. A sign-in already in progress or begun in between also invalidates
+the request, even if the same account returns. A rejected request leaves
+the current key, session, lease and revoke duties alone. A malformed id
+cannot request an unconditional sign-out.
+
 ### Every key that leaves the device while the cloud may still accept it is owed a revoke, stored in the same step
 
 A duty names the key's version, whether its lease left with it, and when
@@ -385,6 +392,15 @@ pure def endedBy(tries: int, s: DeviceCredential): CredentialStep =
       duties: s.duties.concat(keyDuty(s.custody, s.lease, tries, "")).concat(pendingDuty(s.attempt, tries)) },
     out: if (s.custody == SignedOut) List() else List(SignedOutNotice) }
 pure def signOut(s: DeviceCredential): CredentialStep = endedBy(signOutAttempts, s)
+pure def reviewedKeyMatches(credentialId: str, attempt: int, s: DeviceCredential): bool =
+  credentialId != "" and credentialId == credentialIdOf(s) and s.generation == attempt and s.attempt == NoAttempt
+pure def lawAReviewedKeyCannotBeRemovedTwice(s: DeviceCredential, credentialId: str): bool =
+  reviewedKeyMatches(credentialId, s.generation, s) implies
+    (not(reviewedKeyMatches(credentialId, s.generation, signOut(s).state))
+      and not(reviewedKeyMatches(credentialId, s.generation, beginSignIn(s))))
+pure def lawAReplacementNeverMatchesTheReview(s: DeviceCredential, credentialId: str, attempt: int): bool =
+  (s.generation != attempt or credentialIdOf(s) != credentialId or s.attempt != NoAttempt)
+    implies not(reviewedKeyMatches(credentialId, attempt, s))
 pure def reset(s: DeviceCredential): CredentialStep = endedBy(resetAttempts, s)
 pure def alwaysDutiesNameRetiredKeys(s: DeviceCredential): bool =
   s.duties.every(d => d.version >= 1 and d.version <= s.lastVersion and d.tries >= 0 and d.tries <= signOutAttempts
@@ -536,7 +552,9 @@ A reader of an expired access token asks the shell to send
 `POST /api/v1/auth/refresh` (`RefreshAccountSession`) or joins the refresh
 in flight: the cloud takes a spent refresh token as theft and ends every
 session of the person. A refresh never reaches past the session's hour. No
-answer keeps the session for the next reader; a refusal discards it.
+answer keeps the session for the next reader. A refusal discards it.
+A new grant or sign-out retires the previous refresh. Its late answer
+cannot replace the new tokens or give them to readers of the old session.
 
 ```quint
 type RefreshAnswer = Refreshed({ accessExpiresAt: Millis }) | RefreshUnanswered | RefreshRefused

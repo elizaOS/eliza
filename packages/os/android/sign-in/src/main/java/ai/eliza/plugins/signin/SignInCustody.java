@@ -5,6 +5,7 @@ import ai.eliza.plugins.signin.CredentialPolicy.Account;
 import ai.eliza.plugins.signin.CredentialPolicy.MailLeaseUpgrade;
 import ai.eliza.plugins.signin.SignInPolicy.Failure;
 import ai.eliza.plugins.signin.SignInRegistration.Environment;
+import java.util.function.BooleanSupplier;
 
 public interface SignInCustody {
   record Proof(String code, String state, String verifier) {
@@ -41,6 +42,9 @@ public interface SignInCustody {
   Held held(Environment environment);
 
   boolean grantSession(Environment environment, Session session);
+
+  // spec/os/signIn/credential.md, "Story: Sign out or reset cleanly"
+  default BooleanSupplier reviewedSignOut(Environment environment, String credentialId) { return () -> false; }
 
   void signOut(Environment environment);
 }

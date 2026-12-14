@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 public final class DeviceCustody implements SignInCustody {
   private record Authority(DeviceCredentialStore store, DeviceKeyClient client, AccountSession session, DeviceLease lease,
@@ -223,6 +224,18 @@ public final class DeviceCustody implements SignInCustody {
 
   @Override public boolean grantSession(Environment environment, Session session) {
     return authority(environment).session().grant(session.account(), session.accessToken(), session.refreshToken(), session.accessExpiresAt());
+  }
+
+  // spec/os/signIn/credential.md, "Story: Sign out or reset cleanly"
+  @Override public BooleanSupplier reviewedSignOut(Environment environment, String credentialId) {
+    Authority authority = authority(environment);
+    BooleanSupplier remove = authority.store().reviewedSignOut(credentialId);
+    return () -> {
+      if (!remove.getAsBoolean()) return false;
+      authority.session().forgetRetired();
+      DUTIES.execute(authority.client()::settleDuties);
+      return true;
+    };
   }
 
   @Override public void signOut(Environment environment) {
