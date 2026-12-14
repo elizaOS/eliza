@@ -23,7 +23,8 @@ effect function parseDurationMs(raw: string, opts?: DurationMsParseOptions) {
   const m = /^(\d+(?:\.\d+)?)(ms|s|m|h|d)?$/.exec(trimmed)
   const unit = (m?.[2] as DurationUnit | undefined) ?? opts?.defaultUnit ?? "ms"
   const milliseconds = Number(m?.[1]) * DURATION_UNIT_MS[unit]
-  if (!m || !Number.isFinite(milliseconds) || !Number.isSafeInteger(Math.round(milliseconds))) {
+  if (!m || !Number.isFinite(milliseconds) || !Number.isSafeInteger(Math.round(milliseconds))
+    || (milliseconds > 0 && Math.round(milliseconds) === 0)) {
     throw new InvalidDuration({ message: `invalid duration: ${raw}` })
   }
   return Math.round(milliseconds)
