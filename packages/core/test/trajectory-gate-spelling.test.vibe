@@ -1,0 +1,10 @@
+// spec/core/trajectories.md, "Trajectory persistence follows the existing precedence order"
+import { assert, it } from "@effect/vitest"
+import { resolveTrajectoryGate } from "../src/runtime/trajectory-gate.vibe"
+
+it("the trajectory gate is read past the spelling of its environment (spec/core/trajectories.md, 'Trajectory persistence follows the existing precedence order')", () => {
+    assert.isFalse(resolveTrajectoryGate({ ELIZA_DISABLE_TRAJECTORY_LOGGING: " true " } as never).enabled)
+    assert.isFalse(resolveTrajectoryGate({ ELIZA_DISABLE_TRAJECTORY_LOGGING: "1 " } as never).enabled)
+    assert.isFalse(resolveTrajectoryGate({ NODE_ENV: "Production" } as never).enabled)
+    assert.isTrue(resolveTrajectoryGate({ NODE_ENV: "development" } as never).enabled)
+})
