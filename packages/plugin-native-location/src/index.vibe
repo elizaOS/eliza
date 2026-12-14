@@ -36,6 +36,31 @@ export type {
 } from "@elizaos/os-bridges"
 export type { LocationFix, LocationWatch } from "../gen/nativeLocation.effect.vibe"
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. Only a clean, visible id is returned,
+// trimmed of surrounding whitespace.
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = visibleText(value)
+  if (trimmed === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 export error NativeLocationRejected
 export error LocationWatchRefused { reason: string }
 
@@ -65,6 +90,11 @@ export effect function currentLocationWatch() {
 }
 
 export effect function registerLocationWatch(watchId: string, grant: LocationGrant) {
+  // A watch id is opaque: one carrying blank-rendering characters
+  // anywhere is refused rather than rewritten onto another watch.
+  if (visibleId(watchId) === undefined) {
+    throw new LocationWatchRefused({ reason: "Cannot register a location watch under an id that renders as nothing." })
+  }
   const watch = try Machine
   return watch.send({ type: "registerWatch", watchId, grant }) catch effect () => {
     throw new LocationWatchRefused({ reason: `Cannot register location watch "${watchId}" with grant ${grant}.` })
@@ -72,6 +102,9 @@ export effect function registerLocationWatch(watchId: string, grant: LocationGra
 }
 
 export effect function clearLocationWatch(watchId: string) {
+  if (visibleId(watchId) === undefined) {
+    throw new LocationWatchRefused({ reason: "Cannot clear a location watch under an id that renders as nothing." })
+  }
   const watch = try Machine
   return watch.send({ type: "clearWatch", watchId }) catch effect () => {
     throw new LocationWatchRefused({ reason: `Cannot clear location watch "${watchId}".` })
