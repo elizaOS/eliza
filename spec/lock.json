@@ -21537,7 +21537,7 @@
       ],
       "Story: Embed, speak and transcribe on my phone through my app alone / Only the app's own process is served, for an operation the host offers, within its frame limit and its model storage": [
         "2db8f2cdb512",
-        "b596f0ee0795"
+        "9502c54aff60"
       ],
       "Story: Embed, speak and transcribe on my phone through my app alone / One pass runs at a time on its own context, nothing is freed under it, and a failed pass drops the context it used": [
         "f1c513a63112",
