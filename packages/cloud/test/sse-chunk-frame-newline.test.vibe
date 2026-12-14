@@ -1,0 +1,8 @@
+// spec/cloud/index.md, "A streamed answer sends complete OpenAI frames and settles the same hold"
+import { assert, it } from "@effect/vitest"
+import { chunkFrame } from "../src/services/sse.ts"
+
+it("one streamed chunk is sent as one frame however it is spaced (spec/cloud/index.md)", () => {
+  assert.strictEqual(chunkFrame('{"a":1}\n\ndata: {"b":2}'), 'data: {"a":1} data: {"b":2}\n\n')
+  assert.strictEqual(chunkFrame('{"a":1}'), 'data: {"a":1}\n\n')
+})
