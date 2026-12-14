@@ -138,6 +138,11 @@ export interface TriggerEvaluation {
   readonly nextFireAtMs: number | null
 }
 
+function cronZone(timeZone: string | undefined): string {
+  const trimmed = (timeZone ?? "").trim()
+  return trimmed.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "") === "" ? "UTC" : trimmed
+}
+
 function toTriggerInput(spec: ScheduleTriggerSpec, nowMs: number): TriggerInput {
   const base: TriggerInput = {
     kind: "OnceTrigger",
@@ -154,7 +159,7 @@ function toTriggerInput(spec: ScheduleTriggerSpec, nowMs: number): TriggerInput 
   }
   switch (spec.kind) {
     case "cron": {
-      const scheduledAt = spec.scheduledAt ?? computeNextCronRunAtMs(spec.expression, nowMs - 60_000, spec.timeZone ?? "UTC") ?? 0
+      const scheduledAt = spec.scheduledAt ?? computeNextCronRunAtMs(spec.expression, nowMs - 60_000, cronZone(spec.timeZone)) ?? 0
       return { ...base, kind: "CronTrigger", scheduledAt }
     }
     case "interval":
@@ -176,7 +181,7 @@ export function evaluateTrigger(spec: ScheduleTriggerSpec, nowMs: number): Trigg
   const input = toTriggerInput(spec, nowMs)
   const due = triggerDue(input)
   if (spec.kind === "cron") {
-    const next = computeNextCronRunAtMs(spec.expression, nowMs, spec.timeZone ?? "UTC")
+    const next = computeNextCronRunAtMs(spec.expression, nowMs, cronZone(spec.timeZone))
     return { due, nextFireAtMs: next ?? null }
   }
   if (spec.kind === "interval") {
