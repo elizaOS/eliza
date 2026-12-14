@@ -1,0 +1,10 @@
+// spec/nativeMessages/index.md, "Sending requires a current review and its provider-specific authority"
+import { assert, it } from "@effect/vitest"
+import { mmsPartsSummary, smsPartsSummary } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(smsPartsSummary({ status: " Submitted ", parts: [{ sent: "Success" }, { sent: "FAILED" }] } as never), { expectedParts: 2, appliedParts: 1, rejectedParts: 1, providerAccepted: true })
+    assert.deepStrictEqual(mmsPartsSummary({ status: "Sent" } as never), { expectedParts: 1, appliedParts: 1, rejectedParts: 0, providerAccepted: true })
+  })
+})

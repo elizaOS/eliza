@@ -25,19 +25,23 @@ export function classifyNativeSendParts(parts: MessageParts): NativeSendStatus {
   return nativeSendStatus(parts)
 }
 
-function smsPartsSummary(result: SmsSendResult): MessageParts {
-  const notDispatched = result.status === "cancelled" || result.status === "denied"
+const spelled = (value: string): string => value.trim().toLowerCase()
+
+export function smsPartsSummary(result: SmsSendResult): MessageParts {
+  const status = spelled(result.status)
+  const notDispatched = status === "cancelled" || status === "denied"
   const expectedParts = notDispatched ? Math.max(1, result.parts.length) : result.parts.length
-  const appliedParts = result.parts.filter((part) => part.sent === "success").length
-  const rejectedParts = notDispatched ? expectedParts : result.parts.filter((part) => part.sent === "failed").length
-  const providerAccepted = result.status === "submitted" || result.status === "sent" || result.status === "delivered"
+  const appliedParts = result.parts.filter((part) => spelled(part.sent) === "success").length
+  const rejectedParts = notDispatched ? expectedParts : result.parts.filter((part) => spelled(part.sent) === "failed").length
+  const providerAccepted = status === "submitted" || status === "sent" || status === "delivered"
   return { expectedParts, appliedParts, rejectedParts, providerAccepted }
 }
 
-function mmsPartsSummary(result: MmsSendResult): MessageParts {
-  const appliedParts = result.status === "sent" ? 1 : 0
-  const rejectedParts = result.status === "failed" || result.status === "denied" || result.status === "cancelled" ? 1 : 0
-  const providerAccepted = result.status === "submitted" || result.status === "sent"
+export function mmsPartsSummary(result: MmsSendResult): MessageParts {
+  const status = spelled(result.status)
+  const appliedParts = status === "sent" ? 1 : 0
+  const rejectedParts = status === "failed" || status === "denied" || status === "cancelled" ? 1 : 0
+  const providerAccepted = status === "submitted" || status === "sent"
   return { expectedParts: 1, appliedParts, rejectedParts, providerAccepted }
 }
 
