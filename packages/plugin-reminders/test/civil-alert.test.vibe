@@ -1,0 +1,12 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"
+import { assert, it } from "@effect/vitest"
+import { alertInstant, civilDateIn, clamp } from "../src/document.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(civilDateIn(Number.NaN, "UTC"), "1970-01-01")
+    assert.strictEqual(clamp(Number.NaN, 0, 1439), 0)
+    assert.strictEqual(alertInstant({ dueDate: "2026-12-20", dueMinute: 600, alertMinutes: Number.NaN } as never, "UTC"), null)
+    assert.strictEqual(alertInstant({ dueDate: "2026-12-20", dueMinute: 600, alertMinutes: -5 } as never, "UTC"), null)
+  })
+})

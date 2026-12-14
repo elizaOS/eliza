@@ -55,7 +55,7 @@ const tombstoneLimit = 128
 const historyLimit = 32
 const unalertedMinute = 9 * 60
 
-export const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, Math.trunc(value)))
+export const clamp = (value: number, low: number, high: number) => Number.isFinite(value) ? Math.max(low, Math.min(high, Math.trunc(value))) : low
 const capped = (text: string, limit: number): string => {
   const cut = text.slice(0, limit)
   const last = cut.charCodeAt(cut.length - 1)
@@ -95,8 +95,9 @@ export function isWeekend(text: string): boolean {
 }
 
 export function civilDateIn(ms: number, timeZone: string): string {
-  const parts = zoneParts(ms, timeZone)
-  const at = new Date(ms)
+  const held = Number.isFinite(ms) ? ms : 0
+  const parts = zoneParts(held, timeZone)
+  const at = new Date(held)
   return parts === undefined
     ? formatCivilDate({ year: at.getUTCFullYear(), month: at.getUTCMonth() + 1, day: at.getUTCDate() })
     : formatCivilDate(parts)
@@ -141,6 +142,7 @@ function dueInstant(item: ReminderItem | undefined, timeZone: string): number | 
 
 export function alertInstant(item: ReminderItem | undefined, timeZone: string): number | null {
   if (item === undefined || item.alertMinutes === null) return null
+  if (!Number.isSafeInteger(item.alertMinutes) || item.alertMinutes < 0) return null
   const due = dueInstant(item, timeZone)
   return due === null ? null : due - item.alertMinutes * 60_000
 }
