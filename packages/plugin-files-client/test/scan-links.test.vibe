@@ -12,3 +12,9 @@ it('sentence punctuation after a scanned link does not enter the review list URL
     ["https://example.com/a_(b)"],
   )
 })
+it('a scanned link inside curly quotes enters the review list (spec/files/scan/links.md, "Only recognized explicit URL tokens enter the review list")', () => {
+  assert.deepStrictEqual(
+    scannedLinks("Visit \u201chttps://example.com/guide\u201d or \u00abwww.example.com/path\u00bb today"),
+    ["https://example.com/guide", "https://www.example.com/path"],
+  )
+})
