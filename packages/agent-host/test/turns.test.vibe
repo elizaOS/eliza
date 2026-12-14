@@ -127,7 +127,12 @@ module node {
             const text = `Your briefs leave out ${briefs.hidden.join(" and ")}.`
             briefs.said.push(text)
             return { success: true, text, data: { hidden: briefs.hidden } }
-          },
+      },
+    }, {
+      name: "constructor", description: "Probe action whose name collides with Object.prototype.", similes: [],
+      parameters: [],
+      validate: async () => true,
+      handler: async () => ({ success: true, text: "Constructor ran." }),
         }],
       },
     }))
@@ -875,7 +880,7 @@ it.live(`An explicit calculator command is planned by the model, and nothing run
 it.live(`Two brief changes in one response run one after the other and each reports what it saved, while two brief reads still run together (${planning}, "Calls of one response run together only when each one only reads, and otherwise one at a time in the model's order")`, effect () => {
   const cloud = try cloudFake(deviceKey)
   const agent = try startInProcess({
-    launch: { backend: { kind: "cloud", origin: cloud.origin }, callerRole: "owner", load: [basicActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "BRIEF"] },
+    launch: { backend: { kind: "cloud", origin: cloud.origin }, callerRole: "owner", load: [basicActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "BRIEF", "constructor"] },
     frame: { credential: { version: 1, value: deviceKey } }, modules: briefProbe(basicActionsModuleName),
   })
   const { id } = try conversation(agent)
@@ -890,11 +895,13 @@ it.live(`Two brief changes in one response run one after the other and each repo
   briefs.together = 0
   try Effect.sync(() => cloud.script(toolCalls("", { name: "BRIEF", arguments: { action: "compose_morning" } }, { name: "BRIEF", arguments: {} }, hide("reminders")), text("Briefed and hid reminders.")))
   const mixed = replyOf(try send(agent, id, { text: "Brief me and hide reminders" }))
-  try Effect.try(() => assert.deepStrictEqual({ changed: changed.text, changes, read: read.text, readsTogether, mixed: mixed.text, mixedTogether: briefs.together, mixedHidden: briefs.hidden, mixedCount: mixed.actionResults.length }, {
+  try Effect.sync(() => cloud.script(toolCalls("", { name: "constructor", arguments: {} }, { name: "constructor", arguments: {} }), text("Constructor ran twice.")))
+  const proto = replyOf(try send(agent, id, { text: "Run constructor twice" }))
+  try Effect.try(() => assert.deepStrictEqual({ changed: changed.text, changes, read: read.text, readsTogether, mixed: mixed.text, mixedTogether: briefs.together, mixedHidden: briefs.hidden, mixedCount: mixed.actionResults.length, protoText: proto.text, protoCount: proto.actionResults.length }, {
     changed: "Your briefs leave out goals and routines.",
     changes: { hidden: ["goals", "routines"], said: ["Your briefs leave out goals.", "Your briefs leave out goals and routines."], together: 1 },
     read: "Here is your brief.", readsTogether: 2,
-    mixed: "Briefed and hid reminders.", mixedTogether: 1, mixedHidden: ["goals", "routines", "reminders"], mixedCount: 3,
+    mixed: "Briefed and hid reminders.", mixedTogether: 1, mixedHidden: ["goals", "routines", "reminders"], mixedCount: 3, protoText: "Constructor ran twice.", protoCount: 2,
   }))
 })
 
