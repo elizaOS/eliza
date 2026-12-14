@@ -1,0 +1,9 @@
+// spec/core/roles.md, "Gate role names map USER to MEMBER and rank unknown names zero"
+import { assert, it } from "@effect/vitest"
+import { hasAtLeastRole, isAdminRank } from "../src/access-control/role-primitives.vibe"
+
+it("a padded role ranks as the role it names (spec/core/roles.md)", () => {
+  assert.strictEqual(hasAtLeastRole(" admin ", "ADMIN"), hasAtLeastRole("ADMIN", "ADMIN"))
+  assert.strictEqual(isAdminRank("  Admin\t"), true)
+  assert.strictEqual(hasAtLeastRole(" nobody ", "ADMIN"), false)
+})
