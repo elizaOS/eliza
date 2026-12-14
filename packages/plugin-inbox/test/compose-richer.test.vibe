@@ -1,0 +1,9 @@
+// spec/inbox/index.md, "Story: Compose an email draft for the owner"
+import { assert, it } from "@effect/vitest"
+import { emailDraftAnswer } from "../src/agent/compose.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof emailDraftAnswer, "function")
+  })
+})

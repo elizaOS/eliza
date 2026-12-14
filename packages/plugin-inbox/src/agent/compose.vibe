@@ -13,7 +13,13 @@ function given(options: unknown): Readonly<Record<string, unknown>> {
   return typeof raw === "object" && raw !== null ? raw as Record<string, unknown> : {}
 }
 
-const named = (value: unknown) => Array.isArray(value) ? value.length > 0 : value !== undefined && value !== null && value !== "" && value !== false
+const named = (value: unknown): boolean => Array.isArray(value)
+  ? value.some((entry) => named(entry))
+  : typeof value === "string"
+  ? value.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").trim() !== ""
+  : typeof value === "number"
+  ? Number.isFinite(value) && value !== 0
+  : value !== undefined && value !== null && value !== false
 
 const decodeNames = Schema.decodeUnknownOption(Schema.Array(Schema.String))
 
