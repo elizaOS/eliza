@@ -218,7 +218,9 @@ export function redactSensitiveRequestMetadata(
   if (seen.has(value)) return "[circular]"
   seen.add(value)
   if (Array.isArray(value)) {
-    return value.map((item) => redactSensitiveRequestMetadata(item, seen))
+    const items = value.map((item) => redactSensitiveRequestMetadata(item, seen))
+    seen.delete(value)
+    return items
   }
 
   const redacted: Record<string, unknown> = {}
@@ -232,6 +234,7 @@ export function redactSensitiveRequestMetadata(
       configurable: true,
     })
   }
+  seen.delete(value)
   return redacted
 }
 

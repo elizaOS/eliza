@@ -11,4 +11,6 @@ it("sensitive request metadata that points back at itself still redacts (spec/co
     assert.strictEqual(redacted.self, "[circular]")
     const proto = redactSensitiveRequestMetadata(JSON.parse('{"__proto__":{"x":1}}')) as Record<string, unknown>
     assert.isTrue(Object.hasOwn(proto, "__proto__"))
+    const shared = { region: "eu", apiKey: "sekret" }
+    assert.deepStrictEqual(redactSensitiveRequestMetadata({ a: shared, b: shared }), { a: { region: "eu", apiKey: "[redacted]" }, b: { region: "eu", apiKey: "[redacted]" } })
 })
