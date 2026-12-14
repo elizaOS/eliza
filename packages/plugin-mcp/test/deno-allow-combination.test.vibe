@@ -1,0 +1,11 @@
+// spec/mcp/policy.md, "Deno unrestricted access is refused however it is spelled"
+import { assert, it } from "@effect/vitest"
+import { validateStdioArgs } from "../src/policy.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.notStrictEqual(validateStdioArgs("deno", ["run", "--allow-read", "--allow-write=/tmp", "--allow-net", "--allow-env", "--allow-run", "server.ts"]), undefined)
+    assert.strictEqual(validateStdioArgs("deno", ["run", "--allow-read=/data", "--allow-net=api.example.com", "server.ts"]), undefined)
+    assert.strictEqual(validateStdioArgs("deno", ["run", "server.ts", "--", "--allow-read", "--allow-write", "--allow-net", "--allow-env", "--allow-run"]), undefined)
+  })
+})

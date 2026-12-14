@@ -118,6 +118,15 @@ export function validateStdioArgs(command: string, args: readonly string[]): str
     const first = firstPositionalArg(args)
     if (first !== undefined && blockedPositional.has(first)) return `stdio subcommand "${first}" is blocked for "${normalized}"`
   }
+  if (normalized === "deno") {
+    const separator = args.indexOf("--")
+    const flagArgs = separator === -1 ? args : args.slice(0, separator)
+    const granted = new Set(flagArgs.map((arg) => arg.trim().split("=")[0]))
+    const unrestricted = ["--allow-read", "--allow-write", "--allow-net", "--allow-env", "--allow-run"]
+    if (unrestricted.every((flag) => granted.has(flag))) {
+      return `stdio argument flags "${unrestricted.join(" ")}" together grant deno unrestricted access`
+    }
+  }
   return undefined
 }
 
