@@ -208,7 +208,8 @@ effect function notifications(runtime: IAgentRuntime, message: Memory, input: Ex
   const { token } = tokenOf(runtime, account)
   if (token === undefined) return failed("Connect the selected GitHub account first.")
   const notices = try Schema.decodeUnknownEffect(Schema.Array(Notification))(try githubRequest(token, "GET", "/notifications?per_page=50"))
-  const text = notices.length === 0 ? "No new GitHub notifications." : notices.map(item => `- ${item.repository.full_name}: ${item.subject.title} (${item.reason})`).join("\n")
+  const oneLine = (value: string): string => value.replace(/[\u0000-\u001f\u007f]+/gu, " ").trim()
+  const text = notices.length === 0 ? "No new GitHub notifications." : notices.map(item => `- ${oneLine(item.repository.full_name)}: ${oneLine(item.subject.title)} (${oneLine(item.reason)})`).join("\n")
   return { text, data: { notifications: notices }, filed: [] } satisfies Handled<readonly []>
 }
 
