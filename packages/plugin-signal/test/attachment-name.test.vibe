@@ -1,0 +1,11 @@
+// spec/signal/index.md, "The loopback Signal bridge admits only authenticated local requests"
+import { assert, it } from "@effect/vitest"
+import { attachmentTextOf } from "../src/account/backends.ts"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(attachmentTextOf("  report.pdf "), "report.pdf")
+    assert.strictEqual(attachmentTextOf("\u200b"), undefined)
+    assert.strictEqual(attachmentTextOf(undefined), undefined)
+  })
+})

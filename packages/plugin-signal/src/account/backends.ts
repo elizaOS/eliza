@@ -91,16 +91,25 @@ function storeCachedAttachment(cache: Map<string, StoredAttachmentEntry>, id: st
   cache.set(id, { data, size, cachedAt: now })
 }
 
+export function attachmentTextOf(value: string | undefined): string | undefined {
+  const trimmed = value?.trim()
+  return trimmed === undefined || trimmed.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "") === "" ? undefined : trimmed
+}
+
 function serializeWireAttachments(attachments: readonly SignalAttachment[]): readonly Record<string, unknown>[] {
-  return attachments.map((a) => ({
-    id: a.id,
-    mime: a.mime,
-    contentType: a.mime,
-    size: a.size,
-    ...(a.fileName === undefined ? {} : { fileName: a.fileName }),
-    ...(a.voiceNote === true ? { voiceNote: true } : {}),
-    ...(a.caption === undefined ? {} : { caption: a.caption }),
-  }))
+  return attachments.map((a) => {
+    const fileName = attachmentTextOf(a.fileName)
+    const caption = attachmentTextOf(a.caption)
+    return {
+      id: a.id,
+      mime: a.mime,
+      contentType: a.mime,
+      size: a.size,
+      ...(fileName === undefined ? {} : { fileName }),
+      ...(a.voiceNote === true ? { voiceNote: true } : {}),
+      ...(caption === undefined ? {} : { caption }),
+    }
+  })
 }
 
 function requireComposableHttpChat(state: HttpServiceState, chat: string, verb: string): SignalChat | undefined {
@@ -960,9 +969,9 @@ function handleInboundWsMessage(ctx: HttpServiceCtx, raw: unknown): void {
         id,
         mime: normalizeAttachmentMime(readStr(rec, "mime") ?? readStr(rec, "contentType")),
         size: Math.max(0, Math.trunc(readNum(rec, "size") ?? 0)),
-        ...(readStr(rec, "fileName") === undefined ? {} : { fileName: readStr(rec, "fileName") }),
+        ...(attachmentTextOf(readStr(rec, "fileName")) === undefined ? {} : { fileName: attachmentTextOf(readStr(rec, "fileName")) }),
         ...(readBool(rec, "voiceNote") === true ? { voiceNote: true } : {}),
-        ...(readStr(rec, "caption") === undefined ? {} : { caption: readStr(rec, "caption") }),
+        ...(attachmentTextOf(readStr(rec, "caption")) === undefined ? {} : { caption: attachmentTextOf(readStr(rec, "caption")) }),
       }]
     })
     if (chatRaw !== "" && (body !== "" || attachments.length > 0)) {
@@ -1393,12 +1402,12 @@ function httpMessageMethods(ctx: HttpServiceCtx): Pick<
         const mime = normalizeAttachmentMime(readStr(data, "mime") ?? readStr(data, "contentType"))
         const base64 = readStr(data, "base64") ?? readStr(data, "dataBase64") ?? ""
         const decodedSize = base64 !== "" ? decodeValidatedBase64(base64, signalMaxAttachmentBytes).length : 0
-        const fileName = readStr(data, "fileName") ?? readStr(data, "filename")
+        const fileName = attachmentTextOf(readStr(data, "fileName") ?? readStr(data, "filename"))
         const found: SignalAttachmentData = {
           id,
           mime,
           base64,
-          ...(fileName === undefined || fileName === "" ? {} : { fileName }),
+          ...(fileName === undefined ? {} : { fileName }),
         }
         storeCachedAttachment(state.attachments, id, found, decodedSize)
         return found
