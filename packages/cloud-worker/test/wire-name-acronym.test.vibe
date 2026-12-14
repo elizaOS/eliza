@@ -1,0 +1,10 @@
+// spec/cloud/shared/types.md, "Story: Speak one refusal language"
+import { assert, it } from "@effect/vitest"
+import { wireName } from "../src/http/refusal.vibe"
+
+it("a refusal name is spelled past its acronym (spec/cloud/shared/types.md)", () => {
+  assert.strictEqual(wireName("HTTPError"), "http_error")
+  assert.strictEqual(wireName("OAuthError"), "o_auth_error")
+  assert.strictEqual(wireName("AllowanceExhausted"), "allowance_exhausted")
+  assert.strictEqual(wireName("PlusMonthly"), "plus_monthly")
+})
