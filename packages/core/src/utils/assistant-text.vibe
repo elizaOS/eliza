@@ -1,5 +1,6 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 import MarkdownIt from "markdown-it"
+import { unwrapWholeCodeFence } from "../markdown/code.vibe"
 import { looksLikeStageDirection } from "./stage-directions.vibe"
 
 function stripWrappedStageDirections(input: string, pattern: RegExp): string {
@@ -176,6 +177,13 @@ function getSimpleReplyValue(value: Record<string, unknown>): string | null {
 export function extractAssistantReplyText(input: string): string | null {
   if (typeof input !== "string") return null
   const trimmed = input.trim()
+
+  const fenced = unwrapWholeCodeFence(trimmed, ["json", "json5"])
+  const fencedBody = fenced.formalBody ?? fenced.compactBody?.body ?? fenced.attachedLabelPayload
+  if (fencedBody !== undefined && fencedBody !== trimmed) {
+    const reply = extractAssistantReplyText(fencedBody)
+    if (reply !== null) return reply
+  }
 
   if (trimmed.includes("replyText")) {
     const candidates = [trimmed]
