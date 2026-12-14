@@ -1,0 +1,18 @@
+// spec/assistant/ownerBrief.md, "Story: See a private brief assembled from my connected data"
+import { assert, it } from "@effect/vitest"
+import { ownerBriefEntryId, ownerBriefEntryText, ownerBriefEntryTitle } from "../src/owner-brief.vibe"
+
+it("blank-rendering owner brief entry text reads as unset", () => {
+  assert.strictEqual(ownerBriefEntryText("\u200b"), undefined)
+  assert.strictEqual(ownerBriefEntryText("\u0301"), undefined)
+  assert.strictEqual(ownerBriefEntryText("\uFFFF"), undefined)
+  assert.strictEqual(ownerBriefEntryText("\uD800"), undefined)
+  assert.strictEqual(ownerBriefEntryText("e\u0301"), "e\u0301")
+})
+
+it("no owner brief entry is named by blank-rendering text", () => {
+  assert.strictEqual(ownerBriefEntryTitle("\u2800", "Untitled entry"), "Untitled entry")
+  assert.strictEqual(ownerBriefEntryTitle(" \u200bDentist\uFFFC ", "Untitled entry"), "Dentist")
+  assert.strictEqual(ownerBriefEntryId("entry\uFFFE-1"), undefined)
+  assert.strictEqual(ownerBriefEntryId(" entry-1 "), "entry-1")
+})

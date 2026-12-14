@@ -22,6 +22,43 @@ export service PriorityModel {
   rank(entries: readonly RankEntry[], criteria: string): unknown!BriefUnavailable
 }
 
+
+const OWNER_BRIEF_ENTRY_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/
+const OWNER_BRIEF_ENTRY_BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, lone surrogates, noncharacters)
+// name nothing here: a value made only of them counted as given instead of
+// reading as unset like an empty one. Only an all-blank value reads as unset;
+// blank edges are stripped and a visible value is otherwise returned
+// unmutated. Marks are stripped for the emptiness test only, so
+// base-plus-mark values stay visible.
+export function ownerBriefEntryText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(OWNER_BRIEF_ENTRY_BLANK_EDGE, "")
+  return cleaned.replace(OWNER_BRIEF_ENTRY_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+export function ownerBriefEntryTitle(value: string | undefined, fallback: string): string {
+  return ownerBriefEntryText(value) ?? fallback
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. A combining mark at the start has no base
+// character, so a mark-prefixed id is refused too; marks after a base stay
+// accepted. Only a clean, visible id is returned, trimmed of whitespace.
+export function ownerBriefEntryId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (ownerBriefEntryText(trimmed) === undefined) return undefined
+  return trimmed.replace(OWNER_BRIEF_ENTRY_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 export effect function ownerBrief(request: BriefRequest) {
   if (request.briefOwner === "" || !Number.isSafeInteger(request.startsAt) || !Number.isSafeInteger(request.endsAt) || request.startsAt >= request.endsAt) {
     throw new BriefUnavailable({ reason: "invalid owner or brief interval" })
@@ -29,22 +66,30 @@ export effect function ownerBrief(request: BriefRequest) {
   const source = try BriefSources
   const entries = try source.read(request)
   const included = new Set(eligibleBriefItems(entries.map((entry) => entry.item), request))
-  return entries.filter(({ item }) => included.has(item))
+  return entries.filter(({ item }) => included.has(item)).map((entry) => {
+    const { detail: _detail, ...rest } = entry
+    const detail = ownerBriefEntryText(entry.detail)
+    return { ...rest, title: ownerBriefEntryTitle(entry.title, "Untitled entry"), ...(detail === undefined ? {} : { detail }) }
+  })
 }
 
 const proposedRanks = Schema.decodeUnknownEffect(Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(100)))
 
 export effect function rankOwnerEntries(ownerId: string, entries: readonly RankEntry[], criteria: string, limit: number) {
   if (ownerId === "" || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new BriefUnavailable({ reason: "invalid owner or rank limit" })
-  const owned = entries.filter((entry) => entry.rankOwner === ownerId)
+  const owned = entries.filter((entry) => entry.rankOwner === ownerId).map((entry) => {
+    const { detail: _detail, ...rest } = entry
+    const detail = ownerBriefEntryText(entry.detail)
+    return { ...rest, title: ownerBriefEntryTitle(entry.title, "Untitled entry"), ...(detail === undefined ? {} : { detail }) }
+  })
   if (owned.length === 0) return []
   const model = try PriorityModel
-  const raw = try model.rank(owned, criteria)
+  const raw = try model.rank(owned, ownerBriefEntryText(criteria) ?? "")
   const proposals = proposedRanks(raw) catch effect () => {
     throw new BriefUnavailable({ reason: "ranker did not return item identifiers" })
   }
   const byId = new Map(owned.map((entry) => [entry.rankId, entry]))
-  return safeRanks(owned, ownerId, [...proposals]).slice(0, limit).flatMap((id) => {
+  return safeRanks(owned, ownerId, proposals.flatMap((id) => ownerBriefEntryId(id) ?? [])).slice(0, limit).flatMap((id) => {
     const entry = byId.get(id)
     return entry === undefined ? [] : [entry]
   })
