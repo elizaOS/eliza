@@ -1,0 +1,12 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { containsResourceAddress } from "../src/utils/resource-address.vibe"
+
+it("only a web address counts as a contained resource address (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () => {
+    assert.isFalse(containsResourceAddress("get it from ftp://files.example.com/x"))
+    assert.isFalse(containsResourceAddress("open file:///etc/passwd"))
+    assert.isFalse(containsResourceAddress("see http:// for details"))
+    assert.isTrue(containsResourceAddress("see https://example.com/path."))
+    assert.isTrue(containsResourceAddress("see (example.com/path)"))
+    assert.isFalse(containsResourceAddress("no address here"))
+})
