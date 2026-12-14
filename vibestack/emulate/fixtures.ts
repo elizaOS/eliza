@@ -613,6 +613,12 @@ export function createVoiceTranscriptMap(initialTranscripts?: readonly string[])
     const wavHash = sha256Hex(wav);
     const pcmHash = sha256Hex(pcm);
     const entry: VoiceTranscriptEntry = { transcript, wav, pcm, wavHash, pcmHash };
+    const previous = byTranscript.get(transcript);
+    if (previous) {
+      for (const hash of [previous.wavHash, previous.pcmHash]) {
+        if (byHash.get(hash) === transcript) byHash.delete(hash);
+      }
+    }
     byTranscript.set(transcript, entry);
     byHash.set(wavHash, transcript);
     byHash.set(pcmHash, transcript);
