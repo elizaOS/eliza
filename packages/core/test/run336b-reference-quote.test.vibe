@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { describeUserReference } from "../src/utils/reference-echo.vibe"
+
+it("A reference with its own quote is not quoted", () => {
+  assert.strictEqual(describeUserReference('a" b', "target"), "target")
+  assert.strictEqual(describeUserReference("a\tb", "target"), "target")
+  assert.strictEqual(describeUserReference("Ada", "target"), '"Ada"')
+})
