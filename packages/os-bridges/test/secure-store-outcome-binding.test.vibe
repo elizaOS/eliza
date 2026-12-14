@@ -1,0 +1,16 @@
+// spec/os/android/secureStore.md, "A write is acknowledged only after it reads back exactly, and a removal only after every file of the slot is gone"
+import { assert, it } from "@effect/vitest"
+import { secureStoreClient } from "../src/bridges/secure-store.vibe"
+
+it("a write answered removed and a removal answered written are malformed (spec/os/android/secureStore.md)", async () => {
+  const client = secureStoreClient({
+    set: async () => ({ ok: true, outcome: "Removed" }),
+    remove: async () => ({ ok: true, outcome: "Written" }),
+    compareAndExchange: async () => ({ ok: true, outcome: "Written" }),
+  } as never)
+  let refused = 0
+  try { await client.set({} as never) } catch { refused += 1 }
+  try { await client.remove({} as never) } catch { refused += 1 }
+  assert.strictEqual(refused, 2)
+  assert.deepStrictEqual(await client.compareAndExchange({} as never), { ok: true, outcome: "Written" })
+})
