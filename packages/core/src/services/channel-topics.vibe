@@ -205,6 +205,6 @@ export function matchTopicRooms(
   scored.sort(
     (a, b) => b.score - a.score || compareMemoryIds(a.roomId, b.roomId),
   )
-  const selected = limit === undefined ? scored : scored.slice(0, Math.max(0, limit))
+  const selected = limit === undefined ? scored : Number.isFinite(limit) ? scored.slice(0, Math.max(0, limit)) : []
   return selected.map(({ score, ...hit }) => hit)
 }

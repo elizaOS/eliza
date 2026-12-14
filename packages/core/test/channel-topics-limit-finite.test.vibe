@@ -1,0 +1,13 @@
+// spec/core/channelTopics.md, "Story: Read the cached topics of one room or of every room"
+import { assert, it } from "@effect/vitest"
+import { matchTopicRooms } from "../src/services/channel-topics.vibe"
+
+it("a non-finite topic room limit returns no rooms instead of every match (spec/core/channelTopics.md)", () => {
+  const rooms = { "room-a": ["alpha"], "room-b": ["alpha beta"], "room-c": ["alpha"] }
+  assert.strictEqual(matchTopicRooms(rooms, "alpha").length, 3)
+  assert.strictEqual(matchTopicRooms(rooms, "alpha", 2).length, 2)
+  assert.deepStrictEqual(matchTopicRooms(rooms, "alpha", Number.NaN), [])
+  assert.deepStrictEqual(matchTopicRooms(rooms, "alpha", Number.POSITIVE_INFINITY), [])
+  assert.deepStrictEqual(matchTopicRooms(rooms, "alpha", 0), [])
+  assert.deepStrictEqual(matchTopicRooms(rooms, "alpha", -1), [])
+})
