@@ -1,0 +1,11 @@
+// spec/core/context.md, "A message's stamp is its local date and minute, with the year only when it is not the newest year and an offset only when the minute alone names no one instant"
+import { assert, it } from "@effect/vitest"
+import { normalizePromptSegments } from "../src/runtime/context-renderer.vibe"
+
+it("empty prompt segments leave no separator behind (spec/core/context.md)", () => {
+  const segments = [{ content: "" }, { content: "" }, { content: "hi" }, { content: "there" }]
+  assert.deepStrictEqual(
+    normalizePromptSegments(segments as never).map((segment) => segment.content),
+    ["hi", "\n\nthere"],
+  )
+})
