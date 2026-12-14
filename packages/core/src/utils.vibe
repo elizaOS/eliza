@@ -337,7 +337,18 @@ export function parseKeyValueXml<T = Record<string, unknown>>(
       logger.warn({ src: "core:utils" }, "Could not find XML block in text")
       return null
     }
-    xmlContent = firstBlock.inner
+    // Models sometimes emit the fields without the <response> wrapper.
+    // A plain first field followed by a sibling element is that unwrapped
+    // field list, so parse the text directly instead of treating the
+    // first field as a wrapper and discarding the rest. A first element
+    // whose inner content holds elements keeps wrapper semantics.
+    const hasSiblingElement =
+      (scanXmlElements(text.slice(firstBlock.end), true)?.length ?? 0) > 0
+    const firstInnerHasElements =
+      (scanXmlElements(firstBlock.inner, true)?.length ?? 0) > 0
+    xmlContent = hasSiblingElement && !firstInnerHasElements
+      ? text
+      : firstBlock.inner
   }
   if (!isUtf8WithinByteBudget(xmlContent, MAX_XML_BODY_BYTES)) return null
 
@@ -388,8 +399,8 @@ function isUtf8WithinByteBudget(value: string, maxBytes: number): boolean {
 function scanXmlElements(
   input: string,
   firstOnly: boolean,
-): Array<{ tag: string; inner: string }> | null {
-  const elements: Array<{ tag: string; inner: string }> = []
+): Array<{ tag: string; inner: string; end: number }> | null {
+  const elements: Array<{ tag: string; inner: string; end: number }> = []
   let i = 0
   let visits = 0
   while (i < input.length) {
@@ -418,9 +429,14 @@ function scanXmlElements(
       continue
     }
 
-    elements.push({ tag: tagInfo.tag, inner: input.slice(tagInfo.end + 1, closeIdx) })
+    const elementEnd = closeIdx + `</${tagInfo.tag}>`.length
+    elements.push({
+      tag: tagInfo.tag,
+      inner: input.slice(tagInfo.end + 1, closeIdx),
+      end: elementEnd,
+    })
     if (firstOnly) break
-    i = closeIdx + `</${tagInfo.tag}>`.length
+    i = elementEnd
   }
   return elements
 }
