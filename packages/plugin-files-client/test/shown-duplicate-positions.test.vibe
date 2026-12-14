@@ -1,0 +1,13 @@
+// spec/files/shownTargets.md, "A card for shown positions exists only when every position resolved to one path, and it executes those paths"
+import { assert, it } from "@effect/vitest"
+import { resolveShown, type ShownResults } from "../src/storage/view.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const shown: ShownResults = {
+      filter: { kind: "document" }, label: "Documents", paths: ["a.txt", "b.txt"], complete: true, empty: false,
+    }
+    assert.isUndefined(resolveShown(shown, [1, 1]))
+    assert.deepStrictEqual(resolveShown(shown, [2, 1]), ["b.txt", "a.txt"])
+  })
+})
