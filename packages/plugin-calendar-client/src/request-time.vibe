@@ -731,7 +731,7 @@ export function wordsInWords(value: string, text: string): boolean {
 }
 
 const zoneTerms = /\b(?:time\s*zones?|utc|gmt)\b/iu
-const zoneNames = /\b(?:[ECMPA][SD]T|AK[SD]T|HST|BST|IST|[CEW]ES?T|[CEW]EDT|JST|KST|HKT|SGT|A[ECW][SD]T|NZ[SD]T|MSK)\b|\b\d{1,2}(?::\d{2}(?:\s*[aApP]\.?[mM]\.?)?|\s*[aApP]\.?[mM]\.?)\s*[ECMP]T\b|\b[ECMP]T\s+time\b|\b[A-Z][A-Za-z_]+\/[A-Z][A-Za-z_]+\b|(?<=\S\s+)[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?\s+time\b|\d(?:\s*[aApP]\.?[mM]\.?)?\s*[+−]\d{1,2}(?::?\d{2})?\b|\d(?::\d{2})?\s*Z\b/u
+const zoneNames = /\b(?:[ECMPA][SD]T|AK[SD]T|HST|BST|IST|[CEW]ES?T|[CEW]EDT|JST|KST|HKT|SGT|A[ECW][SD]T|NZ[SD]T|MSK|WIB|WITA|WIT|ICT|PKT|BDT|SAST)\b|\b\d{1,2}(?::\d{2}(?:\s*[aApP]\.?[mM]\.?)?|\s*[aApP]\.?[mM]\.?)\s*[ECMP]T\b|\b[ECMP]T\s+time\b|\b[A-Z][A-Za-z_]+\/[A-Z][A-Za-z_]+\b|(?<=\S\s+)[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?\s+time\b|\d(?:\s*[aApP]\.?[mM]\.?)?\s*[+−]\d{1,2}(?::?\d{2})?\b|\d(?::\d{2})?\s*Z\b/u
 
 export function namesAZone(text: string): boolean {
   return zoneTerms.test(text) || zoneNames.test(text)
@@ -745,6 +745,7 @@ const singleZoneAbbreviations: Readonly<Record<string, string>> = {
   AKST: "America/Anchorage", AKDT: "America/Anchorage", HST: "Pacific/Honolulu", JST: "Asia/Tokyo", KST: "Asia/Seoul", HKT: "Asia/Hong_Kong", SGT: "Asia/Singapore",
   CET: "CET", CEST: "CET", EET: "EET", EEST: "EET", WET: "WET", WEST: "WET", MSK: "Europe/Moscow", NZST: "Pacific/Auckland", NZDT: "Pacific/Auckland",
   AEST: "Australia/Sydney", AEDT: "Australia/Sydney", ACST: "Australia/Adelaide", ACDT: "Australia/Adelaide", AWST: "Australia/Perth",
+  WIB: "Asia/Jakarta", WITA: "Asia/Makassar", WIT: "Asia/Jayapura", ICT: "Asia/Bangkok", PKT: "Asia/Karachi", BDT: "Asia/Dhaka", SAST: "Africa/Johannesburg",
 }
 
 function zoneCities(): Readonly<Record<string, string>> {
