@@ -1,0 +1,10 @@
+// run321a-clock-adopt-sound-padding
+import { assert, it } from "@effect/vitest"
+import { adoptEarlierClock } from "../src/adopt.vibe"
+
+it.effect("regression", effect () => {
+  const kept = try adoptEarlierClock(JSON.stringify({ alarms: [{ hour: 7, minute: 0, sound: " Chime " }] }), { now: 1767225600000, zone: "UTC" } as never)
+  try Effect.try(() => {
+    assert.equal((kept.alarms as { items: readonly { sound: string }[] }).items[0]?.sound, "Chime")
+  })
+})
