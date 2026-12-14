@@ -157,6 +157,10 @@ interface HttpServiceCtx {
   readonly hydrate: () => Promise<void>
 }
 
+export function isJsonContentType(contentType: string): boolean {
+  return contentType.split(";", 1)[0]?.trim().toLowerCase() === "application/json"
+}
+
 function wsUrlOf(origin: string, path: string): string {
   const parsed = new URL(origin)
   const proto = parsed.protocol === "https:" ? "wss:" : "ws:"
@@ -1383,7 +1387,7 @@ function httpMessageMethods(ctx: HttpServiceCtx): Pick<
         try { parsed = asRecord(JSON.parse(res.bytes.toString("utf8"))) } catch { parsed = {} }
         throw errorFromStatus(res.status, parsed, "ATTACHMENT_NOT_FOUND", "Attachment not found.")
       }
-      if (res.contentType.toLowerCase().includes("application/json")) {
+      if (isJsonContentType(res.contentType)) {
         let data: Record<string, unknown>
         try {
           data = asRecord(JSON.parse(res.bytes.toString("utf8")))

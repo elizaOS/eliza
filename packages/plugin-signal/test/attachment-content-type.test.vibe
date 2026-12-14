@@ -1,0 +1,11 @@
+// spec/signal/index.md, "The loopback Signal bridge admits only authenticated local requests"
+import { assert, it } from "@effect/vitest"
+import { isJsonContentType } from "../src/account/backends.ts"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(isJsonContentType("Application/JSON; charset=utf-8"), true)
+    assert.strictEqual(isJsonContentType("application/jsonx"), false)
+    assert.strictEqual(isJsonContentType("text/application/json"), false)
+  })
+})
