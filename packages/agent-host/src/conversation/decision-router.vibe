@@ -658,13 +658,15 @@ export async function classifyPreTurn(input: {
     }
   }
   const requested = new Set(tokenize(userText))
+  const requestedTerm = (word: string) => requested.has(word) || requested.has(word + "s") ||
+    (word.length > 3 && word.endsWith("s") && requested.has(word.slice(0, -1)))
   const scoredPool = [...deferredActions, ...availableDeviceOps]
     .map((candidate) => {
       const domain = domainForActionName(candidate.label)
       const evalResult = candidateEvals.get(candidate.id)
       const explicitlyIrrelevant = evalResult !== undefined && isClearlyIrrelevant(evalResult)
       const hasEvidence = evalResult !== undefined || (candidate.lexicalScore > 0 &&
-        tokenize(candidate.label).some((word) => word !== domain && requested.has(word)))
+        tokenize(candidate.label).some((word) => word !== domain && requestedTerm(word)))
       const directScore = evalResult !== undefined && isScoreRelevant(evalResult) ? rankScoreOf(evalResult) : 0
       const domainBoost = !explicitlyIrrelevant && hasEvidence && selectedDomains.includes(domain)
         ? (domainScores[domain] ?? 0) * 0.6
