@@ -5,5 +5,6 @@ import { escapeDriveQueryLiteral } from "../src/drive/validation.vibe"
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(escapeDriveQueryLiteral("a\nb\rc\0d'e\\f"), "a\\nb\\rc\\0d\\'e\\\\f")
+    assert.strictEqual(escapeDriveQueryLiteral("a\tb\bc\fd\x01e\x1f\x7ff"), "a\\tb\\bc\\fd\\x01e\\x1f\\x7ff")
   })
 })
