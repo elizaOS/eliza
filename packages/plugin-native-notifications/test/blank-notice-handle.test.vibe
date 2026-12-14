@@ -1,12 +1,16 @@
 // spec/nativeNotifications/index.md, "The mirror withholds rows when collection or the current owner's display is unavailable"
 import { assert, it } from "@effect/vitest"
-import { defaultRowAccess, visibleText } from "../src/index.vibe"
+import { defaultRowAccess, visibleId, visibleText } from "../src/index.vibe"
 
 it.effect('blank-rendering notice id or revision is no live handle', effect () => {
   try Effect.try(() => {
     assert.strictEqual(defaultRowAccess({ id: "\u200b", revision: "r1", redacted: false } as never).liveHandle, false)
     assert.strictEqual(defaultRowAccess({ id: "n1", revision: "\uFFFC", redacted: false } as never).liveHandle, false)
     assert.strictEqual(defaultRowAccess({ id: "n1", revision: "r1", redacted: false } as never).liveHandle, true)
+    assert.strictEqual(defaultRowAccess({ id: "n\u200b1", revision: "r1", redacted: false } as never).liveHandle, false)
+    assert.strictEqual(defaultRowAccess({ id: "n1", revision: "r\u200b1", redacted: false } as never).liveHandle, false)
+    assert.strictEqual(visibleId("n\u200b1"), undefined)
+    assert.strictEqual(visibleId(" n1 "), "n1")
     assert.strictEqual(visibleText("\u{16FE4}"), undefined)
   })
 })
