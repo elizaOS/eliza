@@ -453,7 +453,7 @@ module node {
 
     async getComponentsForEntities(entityIds: Core.UUID[], worldId?: Core.UUID, sourceEntityId?: Core.UUID): Promise<Core.Component[]> {
       if (entityIds.length === 0) return []
-      const { where, args } = buildFilterSql([`entity_id IN (${qMarks(entityIds.length)})`], entityIds, [
+      const { where, args } = buildFilterSql(["agent_id = ?", `entity_id IN (${qMarks(entityIds.length)})`], [this.agentId, ...entityIds], [
         ["world_id = ?", worldId],
         ["source_entity_id = ?", sourceEntityId],
       ])
