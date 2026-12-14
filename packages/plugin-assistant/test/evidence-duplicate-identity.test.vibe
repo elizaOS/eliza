@@ -1,0 +1,16 @@
+// spec/assistant/evaluatorEvidencePages.md, "The preceding page includes only whole records before its cursor"
+import { assert, it } from "@effect/vitest"
+import { evidenceRows } from "../src/evaluators/pages.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const messages = [
+      { id: "m1", entityId: "e1", createdAt: 2, content: { text: "later" } },
+      { id: "m1", entityId: "e1", createdAt: 1, content: { text: "earlier" } },
+      { id: "m2", entityId: "e1", createdAt: 3, content: { text: "other" } },
+    ] as unknown as Parameters<typeof evidenceRows>[0]
+    const rows = evidenceRows(messages)
+    assert.deepStrictEqual(rows.map((row) => row.identity), ["m1", "m2"])
+    assert.strictEqual(rows[0]?.body.includes("earlier"), true)
+  })
+})
