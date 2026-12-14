@@ -1,0 +1,21 @@
+// spec/assistant/checkin.md, "Story: Brief me on my morning, evening or week when I ask"
+import { assert, it } from "@effect/vitest"
+import { briefEntryText, briefEntryTitle } from "../src/brief.vibe"
+
+it("blank-rendering brief entry text reads as unset", () => {
+  assert.strictEqual(briefEntryText("\u200b"), undefined)
+  assert.strictEqual(briefEntryText("\u0301"), undefined)
+  assert.strictEqual(briefEntryText("\uFFFF"), undefined)
+  assert.strictEqual(briefEntryText("\uFFFE"), undefined)
+  assert.strictEqual(briefEntryText("\u{1FFFF}"), undefined)
+  assert.strictEqual(briefEntryText("\uFDD0"), undefined)
+  assert.strictEqual(briefEntryText("e\u0301"), "e\u0301")
+})
+
+it("no brief entry or check-in note is named by blank-rendering text", () => {
+  assert.strictEqual(briefEntryTitle("\u2800", "Untitled goal"), "Untitled goal")
+  assert.strictEqual(briefEntryTitle("\u0301", "Untitled routine"), "Untitled routine")
+  assert.strictEqual(briefEntryTitle(" \u200bStretch\uFFFC ", "Untitled routine"), "Stretch")
+  assert.strictEqual(briefEntryText("\u{16FE4}"), undefined)
+  assert.strictEqual(briefEntryText(" \u200bfelt good\uFFFC "), "felt good")
+})
