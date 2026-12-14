@@ -41,14 +41,20 @@ export function isConnectorConfigured(
   if (config.enabled === false) {
     return false
   }
-  if (config.botToken || config.token || config.apiKey) {
+  if (
+    asNonEmptyString(config.botToken) !== undefined
+    || asNonEmptyString(config.token) !== undefined
+    || asNonEmptyString(config.apiKey) !== undefined
+  ) {
     return true
   }
   switch (connectorName) {
     case "bluebubbles":
-      return Boolean(config.serverUrl && config.password)
+      return asNonEmptyString(config.serverUrl) !== undefined
+        && asNonEmptyString(config.password) !== undefined
     case "discordLocal":
-      return Boolean(config.clientId && config.clientSecret)
+      return asNonEmptyString(config.clientId) !== undefined
+        && asNonEmptyString(config.clientSecret) !== undefined
     case "imessage":
       return Boolean(
         config.enabled === true || config.cliPath || config.dbPath,
@@ -115,7 +121,7 @@ export function isWechatConfigured(
   if (!config || config.enabled === false) {
     return false
   }
-  if (config.apiKey) {
+  if (asNonEmptyString(config.apiKey) !== undefined) {
     return true
   }
   const accounts = config.accounts
@@ -130,7 +136,7 @@ export function isWechatConfigured(
       ) {
         return false
       }
-      return Boolean(account.apiKey)
+      return asNonEmptyString(account.apiKey) !== undefined
     })
   }
   return false
