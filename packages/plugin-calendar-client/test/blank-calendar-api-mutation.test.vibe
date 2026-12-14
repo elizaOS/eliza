@@ -1,0 +1,29 @@
+// spec/calendar/actions.md, "Story: Ask the agent about my calendar and get my active account's events"; spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/seriesScope.md, "A write names its scope: this event, this and following, or all"; spec/calendar/actions.md, "Only an invitee answers an invitation, and an invitee's delete is a decline"
+import { assert, it } from "@effect/vitest"
+import { calendarApiId, calendarApiText, createCalendarApi } from "../src/client/calendar-api.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(calendarApiText("\u200b"), undefined)
+  assert.strictEqual(calendarApiText("\u0301"), undefined)
+  assert.strictEqual(calendarApiText("\uFFFF"), undefined)
+  assert.strictEqual(calendarApiText("\uD800"), undefined)
+  assert.strictEqual(calendarApiText("\uE000"), undefined)
+  assert.strictEqual(calendarApiText("\u0378"), undefined)
+  assert.strictEqual(calendarApiText("e\u0301"), "e\u0301")
+})
+
+it("no calendar event is mutated under a blank-rendering event or mutation id", async () => {
+  const calls: Array<{ path: string; body: string }> = []
+  const api = createCalendarApi(async (path: string, init?: RequestInit) => {
+    calls.push({ path, body: String(init?.body ?? "") })
+    return {} as never
+  })
+  await assert.rejects(api.updateLifeOpsCalendarEvent("\u200b", { expectedProviderVersion: "v1", idempotencyKey: "key-1" } as never))
+  await assert.rejects(api.createLifeOpsCalendarEvent({ title: "Dentist", idempotencyKey: "\u2800" } as never))
+  await assert.rejects(api.deleteLifeOpsCalendarEvent("event-1", { expectedProviderVersion: "v\u200b1", idempotencyKey: "key-1" } as never))
+  assert.strictEqual(calls.length, 0)
+  await api.updateLifeOpsCalendarEvent(" event-1 ", { expectedProviderVersion: " v1 ", idempotencyKey: " key-1 " } as never)
+  assert.strictEqual(calls[0].path, "/api/lifeops/calendar/events/event-1")
+  assert.strictEqual(JSON.parse(calls[0].body).idempotencyKey, "key-1")
+  assert.strictEqual(calendarApiId("\u0301event-1"), undefined)
+})
