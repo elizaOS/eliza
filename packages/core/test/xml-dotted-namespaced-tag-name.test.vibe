@@ -1,0 +1,47 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseKeyValueXml } from "../src/utils.vibe"
+
+it("dotted and namespaced XML tag names parse as fields (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<response><user.name>Alice</user.name><x:thought>hi</x:thought></response>",
+    ),
+    { "user.name": "Alice", "x:thought": "hi" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<response><thought>hi</thought><user.name>Alice</user.name></response>",
+    ),
+    { thought: "hi", "user.name": "Alice" },
+  )
+  // Nested elements with the same dotted name match their own close tag.
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<response><a.b><a.b>x</a.b></a.b><name>Bob</name></response>",
+    ),
+    { "a.b": "<a.b>x</a.b>", name: "Bob" },
+  )
+  // Plain tags and self-closing markup inside a field are unchanged.
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><thought>hi</thought><name>Alice</name></response>"),
+    { thought: "hi", name: "Alice" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><thought>a<br/>b</thought></response>"),
+    { thought: "a<br/>b" },
+  )
+  // "." cannot start a name, and unclosed or URL-like markup is still skipped.
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><.foo>bar</.foo><thought>hi</thought></response>"),
+    { thought: "hi" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response>see <http://example.com> <thought>hi</thought></response>"),
+    { thought: "hi" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><a.b>unclosed<thought>hi</thought></response>"),
+    { thought: "hi" },
+  )
+})
