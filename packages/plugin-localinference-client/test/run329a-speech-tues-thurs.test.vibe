@@ -1,0 +1,10 @@
+// run329a-speech-tues-thurs
+import { assert, it } from "@effect/vitest"
+import { spokenForm } from "../src/screen/speech-text.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(spokenForm("Tues, Jan 5"), "Tuesday, January fifth")
+    assert.strictEqual(spokenForm("Thurs, Jan 5"), "Thursday, January fifth")
+  })
+})

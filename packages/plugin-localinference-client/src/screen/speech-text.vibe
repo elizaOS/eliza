@@ -43,7 +43,7 @@ module pure {
     return names.flatMap((name) => (name.length > 3 ? [name, name.slice(0, 3)] : [name])).flatMap((name) => [name, name.toUpperCase()]).join("|")
   }
 
-  const weekdayNames = namesPattern(weekdays)
+  const weekdayNames = `${namesPattern(weekdays)}|Tues|TUES|Thurs|THURS`
   const monthNames = `${namesPattern(months)}|Sept|SEPT`
   const namedDate = new RegExp(
     String.raw`\b(?:(${weekdayNames})\.?,?[ \t]+)?(${monthNames})\.?[ \t]+(0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?(?![\p{L}\d/-]|[.:]\d)`,
