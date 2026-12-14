@@ -442,6 +442,7 @@ export function readNativeLibraries(bytes: Buffer, abi: NativeAbi) {
       local = bytes.readUInt32LE(at + 42);
     const name = bytes.subarray(at + 46, at + 46 + nameLength).toString("utf8");
     at += 46 + nameLength + extraLength + commentLength;
+    if (at > offset + size) fail("the central directory is malformed");
     if (names.has(name)) fail(`the APK repeats ${name}`);
     names.add(name);
     if (!name.startsWith(prefix)) continue;
