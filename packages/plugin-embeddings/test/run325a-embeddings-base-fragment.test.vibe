@@ -7,5 +7,7 @@ it.effect("regression", effect () => {
     const runtime = (value: string) => ({ getSetting: () => value })
     assert.equal(getEmbeddingBaseURL(runtime("https://api.example.com/v1#frag") as never), undefined)
     assert.equal(getEmbeddingBaseURL(runtime("https://api.example.com/v1/") as never), "https://api.example.com/v1")
+    assert.equal(getEmbeddingBaseURL(runtime("https://api.example.com/v1?") as never), undefined)
+    assert.equal(getEmbeddingBaseURL(runtime("https://api.example.com/v1#") as never), undefined)
   })
 })

@@ -110,7 +110,7 @@ function nonEmptySetting(runtime: IAgentRuntime, key: string): string | undefine
 function cleanBaseURL(value: string | undefined): string | undefined {
   if (value === undefined) return undefined
   const parsed = URL.parse(value)
-  if (parsed === null || (parsed.protocol !== "https:" && parsed.protocol !== "http:") || parsed.hostname === "" || parsed.username !== "" || parsed.password !== "" || parsed.search !== "" || parsed.hash !== "") return undefined
+  if (parsed === null || (parsed.protocol !== "https:" && parsed.protocol !== "http:") || parsed.hostname === "" || parsed.username !== "" || parsed.password !== "" || parsed.search !== "" || parsed.hash !== "" || /[?#]/u.test(value)) return undefined
   return value.replace(/\/+$/u, "")
 }
 
