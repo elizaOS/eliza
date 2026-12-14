@@ -1,0 +1,9 @@
+// spec/agent/storage/database.md, "Story: Keep the agent's records in one store that never loses a committed write"
+import { assert, it } from "@effect/vitest"
+import { entityNameKey } from "../src/storage/index.vibe"
+
+it("an entity is found by the name it carries past its padding (spec/agent/storage/database.md)", () => {
+    assert.strictEqual(entityNameKey(" Alice "), "alice")
+    assert.strictEqual(entityNameKey("alice"), "alice")
+    assert.strictEqual(entityNameKey("  "), "")
+})

@@ -39,6 +39,10 @@ module node {
     }
   }
 
+  export function entityNameKey(name: string): string {
+    return name.trim().toLowerCase()
+  }
+
   type DB = PGlite | Transaction
   type Collection = "agents" | "entities" | "worlds" | "rooms" | "participants" | "memories" | "logs" | "cache" | "relationships" | "tasks"
   type StoredParticipant = { id: UUID; entityId: UUID; roomId: UUID; userState: "FOLLOWED" | "MUTED" | null }
@@ -206,8 +210,8 @@ module node {
 
     async getEntitiesByNames(input: Parameters<IDatabaseAdapter["getEntitiesByNames"]>[0]): Promise<Entity[]> {
       this.own(input.agentId)
-      const names = new Set(input.names.map((name) => name.toLowerCase()))
-      return (await this.values<Entity>("entities")).filter((entity) => entity.names.some((name) => names.has(name.toLowerCase())))
+      const names = new Set(input.names.map(entityNameKey).filter((name) => name !== ""))
+      return (await this.values<Entity>("entities")).filter((entity) => entity.names.some((name) => names.has(entityNameKey(name))))
     }
 
     private world(world: World): Write {
@@ -699,5 +703,5 @@ module node {
     }
   }
 }
-export { createDeviceStorageSnapshot, openDeviceStorage, type DeviceStorageOptions } from node
+export { createDeviceStorageSnapshot, entityNameKey, openDeviceStorage, type DeviceStorageOptions } from node
 export type { DeviceStorageSnapshot } from "./schema.vibe"
