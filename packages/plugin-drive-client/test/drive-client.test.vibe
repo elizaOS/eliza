@@ -268,6 +268,16 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
 
   const doc = try client.getDoc("file_123", { grantId: "conn-1" })
   assert.equal(extractDocPlainText(doc), "Hello Drive")
+  const segment = (text: string) => ({ content: [{ paragraph: { elements: [{ textRun: { content: `${text}\n` } }] } }] })
+  assert.equal(extractDocPlainText({
+    documentId: "doc_2", title: "Notes", revisionId: "rev_1", body: null, raw: {},
+    tabs: [{ documentTab: {
+      body: segment("Body text"),
+      headers: { h1: segment("Quarterly report") },
+      footnotes: { f1: segment("Source: the ledger") },
+      footers: { ft1: segment("Page footer") },
+    } }],
+  }), "Quarterly report\nBody text\nSource: the ledger\nPage footer")
   const imageUrl = "https://example.com/image.png"
   const writesBefore = calls.length
   const blockedDoc = try Effect.flip(client.batchUpdateDoc("file_123", "rev_1", [
