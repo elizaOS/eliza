@@ -1,0 +1,11 @@
+// spec/drive/index.md, "Sheet text keeps each cell in its own column"
+import { assert, it } from "@effect/vitest"
+import { formatSheetValuesAsText } from "../src/drive/workspace.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const text = formatSheetValuesAsText({ range: "A1:B2", majorDimension: "ROWS", values: [["a\tb", "c"], ["d\ne", null]] })
+    assert.strictEqual(text, "Range: A1:B2\na\\tb\tc\nd\\ne\t")
+    assert.strictEqual(text.split("\n").length, 3)
+  })
+})
