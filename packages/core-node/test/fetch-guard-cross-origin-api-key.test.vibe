@@ -1,0 +1,21 @@
+// spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"
+import { assert, it } from "@effect/vitest"
+import { fetchWithSsrfGuardPromise } from "../src/network/fetch-guard.vibe"
+
+it("a cross-origin redirect hop carries no api-key headers (spec/core/media.md)", async () => {
+  const seen: Array<Record<string, string>> = []
+  const fetchImpl = async (input: string, init?: RequestInit) => {
+    seen.push(Object.fromEntries(new Headers(init?.headers)))
+    return seen.length === 1
+      ? new Response(null, { status: 302, headers: { location: "https://other.example.net/file.png" } })
+      : new Response("ok", { status: 200 })
+  }
+  const reached = await fetchWithSsrfGuardPromise({
+    url: "https://example.com/file.png",
+    fetchImpl: fetchImpl as never,
+    init: { headers: { authorization: "Bearer a", cookie: "s=1", "x-api-key": "k", "x-eliza-token": "t", "x-keep": "yes" } },
+  })
+  assert.strictEqual(reached.response.status, 200)
+  assert.strictEqual(seen[0]?.["x-api-key"], "k")
+  assert.deepStrictEqual(seen[1], { "x-keep": "yes" })
+})
