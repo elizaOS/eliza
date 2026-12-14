@@ -9,4 +9,6 @@ it("blank-rendering text reads as unset", () => {
   assert.strictEqual(visibleText(" visible "), "visible")
   assert.deepStrictEqual(requestedTargets("ApplicationBlock" as never, ["\u200b", "com.example.app"]), ["com.example.app"])
   assert.deepStrictEqual(requestedTargets("WebsiteBlock" as never, ["\u3164", "example.com"]), ["example.com"])
+  assert.deepStrictEqual(requestedTargets("ApplicationBlock" as never, ["", " ", "com.example.app"]), ["com.example.app"])
+  assert.deepStrictEqual(requestedTargets("WebsiteBlock" as never, ["https://"]), [])
 })
