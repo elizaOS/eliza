@@ -1,0 +1,19 @@
+// spec/os/android/files/storage.md, "Story: Change files only as reviewed"
+import { assert, it } from "@effect/vitest"
+import { filesClient, visibleId, visibleText } from "../src/bridges/files.vibe"
+
+it.live("no file or folder is named only by blank-rendering text", () => effect {
+  let writes = 0
+  const plugin = {
+    storageRename: async (input: { path: string }) => { writes += 1; return { status: "ready", path: input.path } },
+    storageCreateFolder: async (input: { parent: string; name: string }) => { writes += 1; return { status: "ready", path: `${input.parent}/${input.name}` } },
+  }
+  const files = filesClient(plugin as never, "ElizaFiles")
+  assert.strictEqual((try promise(() => files.storageRename({ path: "/Documents/a.txt", name: "\u200b" }))).status, "invalid")
+  assert.strictEqual((try promise(() => files.storageRename({ path: "/Documents/a.txt", name: "a\u200bb.txt" }))).status, "invalid")
+  assert.strictEqual((try promise(() => files.storageCreateFolder({ parent: "/Documents", name: "\uFFFC" }))).status, "invalid")
+  assert.strictEqual((try promise(() => files.storageCreateFolder({ parent: "/Documents", name: "reports" }))).status, "ready")
+  assert.strictEqual(writes, 1)
+  assert.strictEqual(visibleId("\u{16FE4}"), undefined)
+  assert.strictEqual(visibleText("reports"), "reports")
+})
