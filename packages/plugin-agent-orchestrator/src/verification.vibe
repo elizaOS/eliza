@@ -130,7 +130,7 @@ export function generateDefaultAcceptanceCriteria(
   const seen = new Set<string>()
   const pushUnique = (line: string) => {
     const trimmed = line.trim()
-    if (!trimmed) return
+    if (!trimmed || trimmed.replace(/[\u200b-\u200d\u2060\ufeff\u00ad]/g, "").trim() === "") return
     if (/unnamed\s+file/iu.test(trimmed)) return
     const key = trimmed.toLowerCase()
     if (seen.has(key)) return

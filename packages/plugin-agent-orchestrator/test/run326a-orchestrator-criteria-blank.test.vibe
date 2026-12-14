@@ -1,0 +1,10 @@
+// run326a-orchestrator-criteria-blank
+import { assert, it } from "@effect/vitest"
+import { generateDefaultAcceptanceCriteria } from "../src/verification.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const out = generateDefaultAcceptanceCriteria("fix the bug", ["\u200b\u200b"])
+    assert.ok(out.length >= 3 && out.every((c) => c.replace(/[\u200b-\u200d\ufeff]/g, "").trim() !== ""))
+  })
+})
