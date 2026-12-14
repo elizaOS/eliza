@@ -154,6 +154,7 @@ export class ComputerUseApprovalManager {
   }
 
   private cancelEntries(entries: readonly PendingEntry[], mode: ApprovalMode, reason?: string): void {
+    const cleanReason = visibleText(reason)
     const resolvedAt = new Date().toISOString()
     for (const entry of entries) {
       if (entry.signal && entry.onAbort) {
@@ -167,7 +168,7 @@ export class ComputerUseApprovalManager {
         mode,
         requestedAt: entry.requestedAt,
         resolvedAt,
-        ...(reason ? { reason } : {}),
+        ...(cleanReason === undefined ? {} : { reason: cleanReason }),
       })
     }
   }

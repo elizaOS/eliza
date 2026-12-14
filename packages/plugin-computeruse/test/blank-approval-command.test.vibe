@@ -19,3 +19,18 @@ it("no blank-rendering command is approved", async () => {
   assert.strictEqual(allowed.approved, true)
   assert.strictEqual(allowed.command, "screenshot")
 })
+
+it("no blank-rendering cancellation reason is delivered", async () => {
+  const manager = new ComputerUseApprovalManager("smart_approve")
+  const pending = manager.requestApproval("click")
+  assert.strictEqual(manager.getSnapshot().pendingCount, 1)
+  manager.cancelAll("\u2800")
+  const cancelled = await pending
+  assert.strictEqual(cancelled.cancelled, true)
+  assert.strictEqual("reason" in cancelled, false)
+  const other = new ComputerUseApprovalManager("smart_approve")
+  const waiting = other.requestApproval("click")
+  other.cancelAll(" operator stopped ")
+  const stopped = await waiting
+  assert.strictEqual(stopped.reason, "operator stopped")
+})
