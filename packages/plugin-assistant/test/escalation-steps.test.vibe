@@ -1,0 +1,12 @@
+// spec/assistant/reminderEscalation.md, "Story: Chase me about my reminders only as hard as I asked"
+import { assert, it } from "@effect/vitest"
+import { channelNameOf, escalationMinutes } from "../src/escalation.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(escalationMinutes([30, -5, Number.NaN, 30.5, 10]), [10, 30])
+    assert.strictEqual(channelNameOf("In-App"), "in_app")
+    assert.strictEqual(channelNameOf(" Push "), "push")
+    assert.strictEqual(channelNameOf("email"), undefined)
+  })
+})

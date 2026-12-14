@@ -11,7 +11,12 @@ export const escalationKind = "personal-assistant.reminder-escalation"
 
 const channels = { in_app: "InApp", push: "Push" } as const satisfies Record<string, ReminderChannel>
 type ChannelName = keyof typeof channels
-const isChannelName = (name: unknown): name is ChannelName => typeof name === "string" && Object.hasOwn(channels, name)
+export function channelNameOf(name: unknown): ChannelName | undefined {
+  if (typeof name !== "string") return undefined
+  const spelled = name.trim().toLowerCase().replace(/-/g, "_")
+  return Object.hasOwn(channels, spelled) ? spelled as ChannelName : undefined
+}
+const isChannelName = (name: unknown): name is ChannelName => channelNameOf(name) !== undefined
 
 const EscalationRecord = Schema.Struct({
   inAppAfter: Schema.Array(Schema.Number), pushAfter: Schema.Array(Schema.Number), quiet: Schemas.QuietHours,
@@ -23,7 +28,9 @@ const recordKey = (taskId: string) => `reminder-escalation:${taskId}`
 const noQuiet: QuietHours = { tag: "NoQuietHours" }
 
 const planOf = (record: EscalationRecord): EscalationPlan => ({ inAppAfter: [...record.inAppAfter], pushAfter: [...record.pushAfter], quiet: record.quiet })
-const ascending = (minutes: readonly number[]) => [...new Set(minutes)].sort((a, b) => a - b)
+export const escalationMinutes = (minutes: readonly number[]): number[] =>
+  [...new Set(minutes.filter((minute) => Number.isFinite(minute) && minute >= 0).map((minute) => Math.trunc(minute)))].sort((a, b) => a - b)
+const ascending = escalationMinutes
 
 function describePlan(plan: EscalationPlan, zone: string): string {
   const steps = [...plan.inAppAfter.map((minutes) => ["in_app", minutes] as const), ...plan.pushAfter.map((minutes) => ["push", minutes] as const)]
