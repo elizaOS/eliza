@@ -1,0 +1,20 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { providerReviewSourcesOrThrow } from "../src/runtime/provider-context.vibe"
+
+const contextWith = (source: unknown) => ({
+  id: "ctx-1",
+  metadata: { roomId: "room-1", messageId: "msg-1" },
+  events: [{
+    type: "provider",
+    name: "recall",
+    text: "[recalled1] body",
+    reviewableSources: { notice: "Review these.", sources: [source] },
+  }],
+}) as never
+
+it("a reviewable source must carry readable text and object metadata (spec/core/execution.md)", () => {
+  assert.strictEqual(providerReviewSourcesOrThrow(contextWith({ id: "recalled1", text: "   ", metadata: {} })), undefined)
+  assert.strictEqual(providerReviewSourcesOrThrow(contextWith({ id: "recalled1", text: "body", metadata: [] })), undefined)
+  assert.notStrictEqual(providerReviewSourcesOrThrow(contextWith({ id: "recalled1", text: "body", metadata: {} })), undefined)
+})

@@ -46,8 +46,10 @@ effect function providerReviewSources(context: ContextObject) {
         || !REVIEW_SOURCE_ID.test(source.id)
         || ids.has(source.id)
         || typeof source.text !== "string"
-        || !source.text
+        || !source.text.trim()
         || !source.metadata
+        || typeof source.metadata !== "object"
+        || Array.isArray(source.metadata)
         || !(
           provider.text.includes(`[${source.id}]`)
           || provider.text.includes(`[${source.id}; same_text_as=`)
