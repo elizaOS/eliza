@@ -1,0 +1,10 @@
+// run327a-maps-selection-handle-case
+import { assert, it } from "@effect/vitest"
+import { isMapsSelectionHandle } from "../src/routing.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(isMapsSelectionHandle("MAPS_123e4567-e89b-12d3-a456-426614174000"), true)
+    assert.strictEqual(isMapsSelectionHandle("maps_not-a-handle"), false)
+  })
+})
