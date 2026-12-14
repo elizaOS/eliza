@@ -38,9 +38,12 @@ export function cacheWriteAllowed(cached: CalendarEvent | undefined, candidate: 
 export effect function writeFeedCache(store: ManagedCacheStore, events: readonly CalendarEvent[]): CacheWrite!CacheStoreFailed {
   const written: CalendarEvent[] = []
   const conflicts: string[] = []
+  const writtenIds = new Set<string>()
   for (const event of events) {
-    if (cacheWriteAllowed(try store.find(event.id), event)) written.push(event)
-    else conflicts.push(event.id)
+    if (!writtenIds.has(event.id) && cacheWriteAllowed(try store.find(event.id), event)) {
+      writtenIds.add(event.id)
+      written.push(event)
+    } else conflicts.push(event.id)
   }
   if (written.length > 0) try store.save(written)
   return { written, conflicts }

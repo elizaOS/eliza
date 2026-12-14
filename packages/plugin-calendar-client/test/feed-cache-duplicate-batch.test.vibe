@@ -1,0 +1,30 @@
+// spec/calendar/managedFeed.md, "A cache write for another identity leaves the stored copy unchanged"
+import { assert, it } from "@effect/vitest"
+import { writeFeedCache, type ManagedCacheStore } from "../src/feed/cache.vibe"
+import type { CalendarEvent } from "../src/model.vibe"
+
+it.effect("regression", effect () => {
+  const event = (title: string): CalendarEvent => ({
+    id: "event-1", externalId: "event-1", agentId: "agent", provider: "google", side: "owner",
+    grantId: "grant-1", connectorAccountId: "owner@example.com", calendarId: "primary",
+    title, description: "", location: "", status: "confirmed",
+    startAt: "2030-03-04T09:00:00.000Z", endAt: "2030-03-04T10:00:00.000Z",
+    isAllDay: false, timezone: "UTC", htmlLink: null, conferenceLink: null,
+    organizer: { self: true }, attendees: [], metadata: {},
+    syncedAt: "2030-03-01T00:00:00.000Z", updatedAt: "2030-03-01T00:00:00.000Z",
+  })
+  const saved: CalendarEvent[] = []
+  const store: ManagedCacheStore = {
+    find: () => effect () => undefined,
+    save: (events) => effect () => { saved.push(...events) },
+    eventsFor: () => effect () => [],
+    removeReminderPlans: () => effect () => undefined,
+    removeProjection: () => effect () => 0,
+  }
+  const result = try writeFeedCache(store, [event("First"), event("Second")])
+  try Effect.try(() => {
+    assert.deepStrictEqual(result.written.map((row) => row.title), ["First"])
+    assert.deepStrictEqual(result.conflicts, ["event-1"])
+    assert.deepStrictEqual(saved.map((row) => row.title), ["First"])
+  })
+})
