@@ -706,20 +706,22 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
-function attachmentToWirePart(attachment: { data: string | Uint8Array | URL; mediaType: string; filename?: string }): Record<string, unknown> {
+export function attachmentToWirePart(attachment: { data: string | Uint8Array | URL; mediaType: string; filename?: string }): Record<string, unknown> {
+  const mediaType = attachment.mediaType.split(";", 1)[0]?.trim().toLowerCase() ?? ""
   const rawData = attachment.data instanceof URL
     ? attachment.data.toString()
     : attachment.data instanceof Uint8Array
-    ? `data:${attachment.mediaType};base64,${bytesToBase64(attachment.data)}`
+    ? `data:${mediaType};base64,${bytesToBase64(attachment.data)}`
     : attachment.data
-  if (attachment.mediaType.startsWith("image/")) {
+  if (mediaType.startsWith("image/")) {
     return { type: "image_url", image_url: { url: rawData } }
   }
+  const filename = attachment.filename?.trim()
   return {
     type: "file",
     file: {
       file_data: rawData,
-      ...(attachment.filename ? { filename: attachment.filename } : {}),
+      ...(filename && filename.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "") !== "" ? { filename } : {}),
     },
   }
 }

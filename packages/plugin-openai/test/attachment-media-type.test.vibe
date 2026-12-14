@@ -1,0 +1,11 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import { attachmentToWirePart } from "../src/schema.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(attachmentToWirePart({ data: "https://example.test/a.png", mediaType: " Image/PNG; charset=binary " }), { type: "image_url", image_url: { url: "https://example.test/a.png" } })
+    assert.deepStrictEqual(attachmentToWirePart({ data: "x", mediaType: "Application/PDF", filename: "  report.pdf " }), { type: "file", file: { file_data: "x", filename: "report.pdf" } })
+    assert.deepStrictEqual(attachmentToWirePart({ data: "x", mediaType: "application/pdf", filename: "\u200b" }), { type: "file", file: { file_data: "x" } })
+  })
+})
