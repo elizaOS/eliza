@@ -1,0 +1,12 @@
+// run322a-signal-service-url-fragment
+import { assert, it } from "@effect/vitest"
+import { parseSignalServiceUrl } from "../src/account/backend-shared.ts"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    let refused = false
+    try { parseSignalServiceUrl("https://signal.example/base#frag") } catch { refused = true }
+    assert.equal(refused, true)
+    assert.equal(parseSignalServiceUrl("https://signal.example/base"), "https://signal.example/base")
+  })
+})
