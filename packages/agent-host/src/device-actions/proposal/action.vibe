@@ -14,7 +14,7 @@ module node {
   import type { DeviceProposalFamily, DeviceTurn, NegotiatedDevice, ProposalForm, ProposalText } from "./family.vibe"
   import { carriesMessage, offerProposal, proposalId } from "./offer.vibe"
   import { outcomesGuidance, proposalEffectReceipts, textSendCheck } from "./receipts.vibe"
-  import { excludesPhoneRead, justPhoneTexts, latestSenderOnly, phoneRecordRead, readsFirst, requestedContactFilter } from "./reads-first.vibe"
+  import { excludesPhoneRead, latestSenderOnly, phoneRecordRead, readsFirst, requestedContactFilter, singlePhoneHistory } from "./reads-first.vibe"
   import { pressOwed } from "./families/screen.vibe"
   import { alphaUpdateRequest } from "./families/system.vibe"
   import { namedThreadNote, namedThreadRequest, opensNamedThread } from "./families/telephony.vibe"
@@ -242,9 +242,9 @@ module node {
         const thisRead = !replayed && earlier.length === 0 && turn.completesReads && showsReadReplyOrigin(state)
           && state.origin.inReplyTo === message.id && state.origin.conversationId === turn.conversationId
           && state.origin.requestId === turn.requestId
-        const pendingHistoryRead = thisRead && handoff && (
-          operation.type === "calls_read_recent" || (operation.type === "messages_read_recent" && justPhoneTexts(ownerText))
-        ) && plannerProfileOf(turn.runtime).directDeviceOps?.includes(operation.type) === true
+        const pendingHistoryRead = thisRead && handoff &&
+          (operation.type === "calls_read_recent" || operation.type === "messages_read_recent") &&
+          singlePhoneHistory(ownerText, operation.type) && plannerProfileOf(turn.runtime).directDeviceOps?.includes(operation.type) === true
         const pendingSenderReview = thisRead && !handoff && record.terms.reviewed === true && operation.type === "sms_latest_sender"
           && latestSenderOnly(ownerText)
         return {
