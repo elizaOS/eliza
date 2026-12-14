@@ -1,0 +1,12 @@
+// spec/reminders/lists.md, "No second reminder list carries a name already in use"
+import { assert, it } from "@effect/vitest"
+import { listNameTaken } from "../src/manage.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const lists = [{ id: "list-1", name: "Groceries" }, { id: "list-2", name: "Work" }] as unknown as Parameters<typeof listNameTaken>[0]
+    assert.strictEqual(listNameTaken(lists, " groceries "), true)
+    assert.strictEqual(listNameTaken(lists, "Groceries", "list-1"), false)
+    assert.strictEqual(listNameTaken(lists, "Travel"), false)
+  })
+})

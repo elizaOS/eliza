@@ -127,6 +127,11 @@ export function subtasksOf(value: unknown): ReminderSubtask[] | undefined {
   })
 }
 
+export function listNameTaken(lists: readonly ReminderList[], name: string, exceptId?: string): boolean {
+  const wanted = name.trim().toLowerCase()
+  return wanted !== "" && lists.some((list) => list.id !== exceptId && list.name.trim().toLowerCase() === wanted)
+}
+
 function listNamed(snapshot: RemindersSnapshot, name: string | undefined): ReminderList | undefined {
   const wanted = name?.toLowerCase()
   return wanted === undefined ? undefined : snapshot.lists.find((list) => list.id.toLowerCase() === wanted || list.name.toLowerCase() === wanted)
@@ -360,15 +365,18 @@ export effect function changeReminder<R>(book: Book, target: ReminderTarget, cha
 export effect function createReminderList<R>(book: Book, asked: { readonly name: MaybeText; readonly listName: MaybeText }, receipt: R) {
   const name = givenText(asked.name) ?? givenText(asked.listName)
   if (name === undefined) return refused("Please provide a name for the new reminder list.")
+  if (listNameTaken((try book.store.read()).lists, name)) return refused(`A reminder list named "${name}" already exists.`)
   const list = try book.store.change((document, now) => createList(document, now, { id: newId("list"), name }))
   return changedList(`Created list "${list.name}".`, { op: "create_list", list }, list, receipt)
 }
 
 export effect function renameReminderList<R>(book: Book, asked: { readonly listName: MaybeText; readonly name: MaybeText }, receipt: R) {
-  const target = listNamed(try book.store.read(), givenText(asked.listName))
+  const snapshot = try book.store.read()
+  const target = listNamed(snapshot, givenText(asked.listName))
   if (target === undefined) return refused(listMissing)
   const name = givenText(asked.name)
   if (name === undefined) return refused("Please provide the new list name.")
+  if (listNameTaken(snapshot.lists, name, target.id)) return refused(`A reminder list named "${name}" already exists.`)
   const list = try book.store.change((document, now) => updateList(document, now, target.id, { name }))
   return list === undefined ? refused(listMissing) : changedList(`Renamed list to "${list.name}".`, { op: "rename_list", list }, list, receipt)
 }
