@@ -664,8 +664,11 @@ export async function classifyPreTurn(input: {
       const domain = domainForActionName(candidate.label)
       const evalResult = candidateEvals.get(candidate.id)
       const explicitlyIrrelevant = evalResult !== undefined && isClearlyIrrelevant(evalResult)
+      const hasEvidence = evalResult !== undefined || candidate.lexicalScore > 0
       const directScore = evalResult !== undefined && isScoreRelevant(evalResult) ? rankScoreOf(evalResult) : 0
-      const domainBoost = !explicitlyIrrelevant && selectedDomains.includes(domain) ? (domainScores[domain] ?? 0) * 0.6 : 0
+      const domainBoost = !explicitlyIrrelevant && hasEvidence && selectedDomains.includes(domain)
+        ? (domainScores[domain] ?? 0) * 0.6
+        : 0
       const lexicalBoost = !explicitlyIrrelevant && candidate.lexicalScore > 0 ? Math.min(0.25, candidate.lexicalScore / 20) : 0
       const combined = Math.max(directScore, domainBoost + lexicalBoost)
       return { candidate, domain, combined, evalResult }
