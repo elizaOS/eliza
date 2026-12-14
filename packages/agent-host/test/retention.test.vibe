@@ -38,7 +38,12 @@ module node {
 
   export async function inventory(running: RunningAgent) {
     const { adapter, agentId } = running.runtime
-    await adapter.createLogs([{ entityId: agentId, roomId: rooms.a, type: "startup", body: { source: "startup" }, createdAt: new Date(0) }])
+    await adapter.createLogs([
+      { entityId: agentId, roomId: rooms.a, type: "startup", body: { source: "startup" }, createdAt: new Date(1) },
+      { entityId: agentId, roomId: rooms.a, type: "untyped", body: { source: "untyped" }, createdAt: new Date(0) },
+    ])
+    const connection = sqlConnection(await adapter.getConnection(), "retention")
+    await connection.query("UPDATE device_records SET data = data - 'type' WHERE collection = 'logs' AND data->>'type' = 'untyped'")
     const expected = (await adapter.getLogs({})).map(({ id, roomId, createdAt }) => ({ id, roomId, createdAt }))
     const filtered = await adapter.getLogInventory({ excludeTypes: ["retention-journey"] })
     const shown = await adapter.transaction(async (tx) => {
@@ -97,7 +102,7 @@ it.effect('One sweep of an in-memory store deletes only rows past 6 hours or bey
   try host("write log rows", () => writeRows(running))
   const rows = try host("read log inventory without access to bodies", () => inventory(running))
   try Effect.try(() => assert.deepStrictEqual(rows.shown, rows.expected))
-  try Effect.try(() => assert.deepStrictEqual(rows.filtered, rows.expected.slice(-1)))
+  try Effect.try(() => assert.deepStrictEqual(rows.filtered, rows.expected.slice(-2)))
   const observed = try host("sweep once", () => sweepOnce(running))
   try Effect.try(() => assert.deepStrictEqual(observed, swept))
 }, 120_000)
