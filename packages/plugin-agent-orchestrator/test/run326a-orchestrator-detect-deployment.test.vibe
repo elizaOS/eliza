@@ -1,0 +1,9 @@
+// run326a-orchestrator-detect-deployment
+import { assert, it } from "@effect/vitest"
+import { detectTaskType } from "../src/verification.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(detectTaskType("prepare the deployment"), "deploy")
+  })
+})
