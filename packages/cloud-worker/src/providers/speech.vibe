@@ -215,10 +215,10 @@ function pcmOf(data: string): Uint8Array | undefined {
   return pcm.byteLength > 0 && pcm.byteLength <= maxProviderPcmBytes && pcm.byteLength % 2 === 0 ? pcm : undefined
 }
 
-function sttEdgeOf(chunk: string | Uint8Array): Decoded<SttEdge> {
+export function sttEdgeOf(chunk: string | Uint8Array): Decoded<SttEdge> {
   if (typeof chunk !== "string") return { kind: "invalid" }
   const message = decodedWith(SttMessage, jsonOf(chunk))
-  const kind = message === undefined ? undefined : sttKinds[message.type]
+  const kind = message === undefined || !Object.hasOwn(sttKinds, message.type) ? undefined : sttKinds[message.type]
   if (message === undefined || kind === undefined) return { kind: "invalid" }
   if (spokenKinds.has(kind) && message.transcript === undefined) return { kind: "invalid" }
   return { kind: "edge", edge: { kind, transcript: message.transcript ?? "" } }

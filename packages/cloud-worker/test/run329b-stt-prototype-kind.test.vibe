@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { sttEdgeOf } from "../src/providers/speech.vibe"
+
+it.effect("a speech event named like a prototype member is refused", () => effect {
+  try Effect.try(() => {
+    assert.deepStrictEqual(sttEdgeOf(JSON.stringify({ type: "constructor" })), { kind: "invalid" })
+    assert.deepStrictEqual(sttEdgeOf(JSON.stringify({ type: "__proto__" })), { kind: "invalid" })
+    assert.strictEqual(sttEdgeOf(JSON.stringify({ type: "turn.end", transcript: "hi" })).kind, "edge")
+  })
+})
