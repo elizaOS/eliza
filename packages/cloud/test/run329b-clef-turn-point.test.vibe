@@ -7,5 +7,8 @@ it.effect("a turn ending in the point is complete and a decimal point is not", (
     assert.strictEqual(turnLooksComplete("at one point"), true)
     assert.strictEqual(turnLooksComplete("the price is forty five point"), false)
     assert.strictEqual(turnLooksComplete("the price is 3 point"), false)
+    assert.strictEqual(turnLooksComplete("the price is zero point"), false)
+    assert.strictEqual(turnLooksComplete("ten point"), false)
+    assert.strictEqual(turnLooksComplete("nineteen point"), false)
   })
 })
