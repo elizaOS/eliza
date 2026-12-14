@@ -302,8 +302,16 @@ export function renderContentInteractionsAsPlainText(
 export function buildInteractionUrlResolver(
   appBaseUrl: string | undefined | null,
 ): Pick<LayoutOptions, "resolveUrl" | "resolveNavigateUrl"> {
-  if (!appBaseUrl) return {}
-  const base = trimEndCharacters(appBaseUrl, "/")
+  const trimmedBase = appBaseUrl?.trim()
+  if (!trimmedBase) return {}
+  let parsedBase: URL
+  try {
+    parsedBase = new URL(trimmedBase)
+  } catch {
+    return {}
+  }
+  if (parsedBase.protocol !== "http:" && parsedBase.protocol !== "https:") return {}
+  const base = trimEndCharacters(trimmedBase, "/")
   return {
     resolveUrl: (block) => {
       switch (block.kind) {
@@ -316,11 +324,13 @@ export function buildInteractionUrlResolver(
     },
     resolveNavigateUrl: (payload) => {
       if (!payload) return undefined
-
-      const path = payload.startsWith("/")
-        ? payload
-        : `/?view=${encodeURIComponent(payload)}`
-      return `${base}${path}`
+      if (payload.startsWith("/")) {
+        if (payload.startsWith("//") || payload.startsWith("/\\") || /[\s\\]/.test(payload)) {
+          return undefined
+        }
+        return `${base}${payload}`
+      }
+      return `${base}/?view=${encodeURIComponent(payload)}`
     },
   }
 }

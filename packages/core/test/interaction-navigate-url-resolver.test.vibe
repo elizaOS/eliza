@@ -1,0 +1,14 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { buildInteractionUrlResolver } from "../src/messaging/interaction-layout.vibe"
+
+it("a navigate url is built only from a base and path that can hold (spec/core/messaging.md)", () => {
+  const resolver = buildInteractionUrlResolver("https://app.example.com/")
+  assert.strictEqual(resolver.resolveNavigateUrl?.("/settings"), "https://app.example.com/settings")
+  assert.strictEqual(resolver.resolveNavigateUrl?.("my view"), "https://app.example.com/?view=my%20view")
+  assert.strictEqual(resolver.resolveNavigateUrl?.("/foo bar"), undefined)
+  assert.strictEqual(resolver.resolveNavigateUrl?.("//evil.example/x"), undefined)
+  assert.strictEqual(resolver.resolveNavigateUrl?.("/\\evil.example/x"), undefined)
+  assert.deepStrictEqual(buildInteractionUrlResolver("   "), {})
+  assert.deepStrictEqual(buildInteractionUrlResolver("not a url"), {})
+})
