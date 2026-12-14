@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { inboxWatchInput } from "../src/services/google/inbox-arrival.vibe"
+
+it.effect("an inbox grant id is heard in either uuid casing", () => effect {
+  const upper = try inboxWatchInput(new URLSearchParams({ grantId: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE" }), "DeviceWatch" as never)
+  const lower = try inboxWatchInput(new URLSearchParams({ grantId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" }), "DeviceWatch" as never)
+  const refused = try Effect.flip(inboxWatchInput(new URLSearchParams({ grantId: "not-a-uuid" }), "DeviceWatch" as never))
+  try Effect.try(() => {
+    assert.strictEqual(upper.grant, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+    assert.strictEqual(lower.grant, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+    assert.strictEqual(refused._tag, "InboxWatchRequestInvalid")
+  })
+})
