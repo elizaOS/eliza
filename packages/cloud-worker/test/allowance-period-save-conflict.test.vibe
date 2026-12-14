@@ -1,0 +1,30 @@
+// spec/cloud/billing/allowance.md, "Story: Spend my plan's allowance before my credits, and never carry it over"
+import { assert, it } from "@effect/vitest"
+import { settleSubscriptionAllowance, type SubscriptionObservation } from "../src/billing/stripe-ledger.vibe"
+import type { Tx } from "../src/store/connection.vibe"
+
+it.effect("an allowance save that writes no row fails instead of settling (spec/cloud/billing/allowance.md, \"Story: Spend my plan's allowance before my credits, and never carry it over\")", effect () => {
+    const queries: string[] = []
+    const tx = {
+        query: (sql: string) => effect {
+            queries.push(sql)
+            return []
+        },
+        script: () => effect {
+            return undefined
+        },
+    } as unknown as Tx
+    const subscription: SubscriptionObservation = {
+        customerId: "cus_1", subscriptionId: "sub_1", plan: "plus_monthly", status: "active",
+        startsAt: 1000, endsAt: 2000, cancelAtPeriodEnd: false,
+        latestInvoice: "PeriodInvoicePaid" as SubscriptionObservation["latestInvoice"],
+        payment: { id: "in_1", startsAt: 1000, endsAt: 2000, condition: "paid" },
+    }
+    const outcome = try exit(settleSubscriptionAllowance(tx, "org-1", subscription, false, 1500))
+    try Effect.try(() => {
+        assert.strictEqual(outcome._tag, "Failure")
+        assert.include(queries[2] ?? "", "RETURNING key")
+        assert.include(queries[2] ?? "", "period_start=excluded.period_start")
+        assert.include(queries[2] ?? "", "period_end=excluded.period_end")
+    })
+})
