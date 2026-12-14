@@ -22,11 +22,11 @@ function failedChange(failure: TelegramAccountFailure): Change {
   return failure._tag === "TelegramAccountRefused" ? { outcome: "not-delivered", reason: failure.code } : { outcome: "unknown" }
 }
 
-function shownAfter(rows: readonly TelegramMessage[], effect: Changing, change: Change): readonly TelegramMessage[] {
+export function shownAfter(rows: readonly TelegramMessage[], effect: Changing, change: Change): readonly TelegramMessage[] {
   if (change.outcome !== "delivered") return rows
   const message = change.message
   switch (effect.tag) {
-    case "SendMessage": return message === undefined ? rows : [message, ...rows]
+    case "SendMessage": return message === undefined ? rows : [message, ...rows.filter((row) => row.id !== message.id)]
     case "DeleteMessage": return rows.filter((row) => row.id !== effect.msg)
     case "EditMessage":
     case "ReactMessage": return message === undefined ? rows : rows.map((row) => row.id === message.id ? message : row)

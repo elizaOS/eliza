@@ -1,0 +1,14 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { shownAfter } from "../src/conversation.vibe"
+import type { Change, TelegramMessage } from "../src/wire.schema.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const message = { id: 7 } as unknown as TelegramMessage
+    const effect = { tag: "SendMessage" } as Parameters<typeof shownAfter>[1]
+    const change = { outcome: "delivered", message } as unknown as Change
+    assert.deepStrictEqual(shownAfter([message], effect, change).map((row) => row.id), [7])
+    assert.deepStrictEqual(shownAfter([], effect, change).map((row) => row.id), [7])
+  })
+})
