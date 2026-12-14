@@ -1,0 +1,9 @@
+// spec/core/security.md, "A secret never appears in a log line"
+import { assert, it } from "@effect/vitest"
+import { redactSensitiveText } from "../src/security/redact.vibe"
+
+it("invalid custom patterns fall back to the defaults (spec/core/security.md)", () => {
+  const credential = "sk-" + "a".repeat(16)
+  const redacted = redactSensitiveText(`key ${credential}`, { patterns: ["["] })
+  assert.notInclude(redacted, credential)
+})
