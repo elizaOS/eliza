@@ -1,9 +1,11 @@
 // spec/github/index.md, "Only the configured owner may read from their personal GitHub account"
 import { assert, it } from "@effect/vitest"
-import { githubActionOver } from "../src/index.vibe"
+import { notificationTextLine } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof githubActionOver, "function")
+    assert.strictEqual(notificationTextLine("A\nB"), "A B")
+    assert.strictEqual(notificationTextLine("A\u2028B\u2029C"), "A B C")
+    assert.strictEqual(notificationTextLine("  plain title  "), "plain title")
   })
 })

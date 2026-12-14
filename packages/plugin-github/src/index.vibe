@@ -202,14 +202,17 @@ effect function readableAccount(runtime: IAgentRuntime, message: Memory, account
 
 const personalReadRefused = failed("Only the configured owner may read from their personal GitHub account.")
 
+export function notificationTextLine(value: string): string {
+  return value.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/gu, " ").trim()
+}
+
 effect function notifications(runtime: IAgentRuntime, message: Memory, input: Extract<GithubActionInput, { readonly tag: "NotificationTriage" }>) {
   const account = accountOf(input.account, "UserAccount")
   if (!(try readableAccount(runtime, message, account))) return personalReadRefused
   const { token } = tokenOf(runtime, account)
   if (token === undefined) return failed("Connect the selected GitHub account first.")
   const notices = try Schema.decodeUnknownEffect(Schema.Array(Notification))(try githubRequest(token, "GET", "/notifications?per_page=50"))
-  const oneLine = (value: string): string => value.replace(/[\u0000-\u001f\u007f]+/gu, " ").trim()
-  const text = notices.length === 0 ? "No new GitHub notifications." : notices.map(item => `- ${oneLine(item.repository.full_name)}: ${oneLine(item.subject.title)} (${oneLine(item.reason)})`).join("\n")
+  const text = notices.length === 0 ? "No new GitHub notifications." : notices.map(item => `- ${notificationTextLine(item.repository.full_name)}: ${notificationTextLine(item.subject.title)} (${notificationTextLine(item.reason)})`).join("\n")
   return { text, data: { notifications: notices }, filed: [] } satisfies Handled<readonly []>
 }
 
