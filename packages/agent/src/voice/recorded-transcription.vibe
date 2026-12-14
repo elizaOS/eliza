@@ -4,6 +4,20 @@ import {
   type DraftGuard, type HostTranscript, type RecordingPhase, type RecordingText,
 } from "../../gen/agent__voice__clientAudio.effect.vibe"
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 export type { RecordingPhase }
 
 export type RecordedTranscriptionCode = "unavailable" | "recording" | "too-large" | "empty-audio" | "empty-transcript"
@@ -89,7 +103,7 @@ function textOf(result: unknown): string {
 function heardOf(result: unknown): Heard {
   if (result === undefined) return unheard
   const text = textOf(result)
-  return text.trim() === "" ? { kind: "blank" } : { kind: "words", text }
+  return visibleText(text) === undefined ? { kind: "blank" } : { kind: "words", text }
 }
 
 function safely(close: () => void): void {
@@ -178,7 +192,7 @@ effect function offer<S extends RecordingStream, C extends RecordingChunk>(core:
   const encoded = try port(() => core.options.encode([chunk], mimeType))
   if (!previews()) return
   const text = textOf(try port(() => core.options.transcribe(encoded, mimeType)))
-  if (previewPublishable(core.current === s, s.previews, text.trim() !== "")) try host(() => s.transcript(text, false))
+  if (previewPublishable(core.current === s, s.previews, visibleText(text) !== undefined)) try host(() => s.transcript(text, false))
 }
 
 effect function conclude<S extends RecordingStream, C extends RecordingChunk>(core: Core<S, C>, s: Recording<S, C>, mimeType: string): void!PortFailure {

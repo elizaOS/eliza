@@ -1,0 +1,15 @@
+// spec/agent/voice/session.md, "Filler, sound annotations and the assistant's own echo are never a turn"
+import { assert, it } from "@effect/vitest"
+import { endOfTurnText, heardBody, isNonSpeechVoiceTranscript } from "../src/voice/heuristics.vibe"
+import { planCloudSpeechChunks } from "../src/voice/speech-pieces.vibe"
+
+it.effect('blank-rendering transcript reads as nothing heard', effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(heardBody("\u200b"), { nothingHeard: true })
+    assert.deepStrictEqual(heardBody("\uFFFC"), { nothingHeard: true })
+    assert.strictEqual(isNonSpeechVoiceTranscript("\u{16FE4}"), true)
+    assert.strictEqual(endOfTurnText("\u200b").text, "")
+    assert.deepStrictEqual(try planCloudSpeechChunks("\u200b"), [])
+    assert.deepStrictEqual(heardBody(" hello "), { heardText: " hello " })
+  })
+})
