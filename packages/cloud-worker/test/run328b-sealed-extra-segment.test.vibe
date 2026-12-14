@@ -1,0 +1,17 @@
+// spec/cloud/shared/types.md, "Story: Keep secrets out of every answer"
+import { Deployment } from "@elizaos/cloud"
+import { assert, it } from "@effect/vitest"
+import { seal, unseal } from "../src/shared/sealing.vibe"
+
+it.effect("no value with a segment past its data unseals", effect () => {
+  const key = Buffer.alloc(32, 7).toString("base64")
+  provide Deployment = {
+    settings: { sealing: { currentKeyId: "k1", keys: [{ keyId: "k1", env: "SEAL_KEY" }] } },
+    secret: effect (_name: string) => key,
+  } as never {
+    const sealed = try seal("device-key", "secret")
+    assert.strictEqual(try unseal("device-key", sealed), "secret")
+    const failed = try Effect.flip(unseal("device-key", `${sealed}.extra`))
+    assert.strictEqual(failed._tag, "SealingFailed")
+  }
+})
