@@ -20,6 +20,7 @@ export error WorkspaceAccessRefused { accountId: string }
 export error GoogleWorkspaceFailure { source: string; status: number }
 export error RecipientRefused { decision: "NoAddress" | "AddressConflict" }
 export error ChatDeliveryRefused { reason: string }
+export error CalendarEventInvalid { reason: string }
 
 export interface WorkspaceCredential {
   readonly account: WorkspaceAccount
@@ -186,6 +187,11 @@ export effect function calendarCreateEvent(
   event: CalendarEventCreateInput,
   endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
 ) {
+  const startMs = Date.parse(event.startIso)
+  const endMs = Date.parse(event.endIso)
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
+    throw new CalendarEventInvalid({ reason: "Calendar event must end after it starts." })
+  }
   const url = `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events`
   const payload = {
     summary: event.summary,

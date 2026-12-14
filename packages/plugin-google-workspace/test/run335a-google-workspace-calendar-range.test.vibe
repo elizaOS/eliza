@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { FetchHttpClient } from "effect/http"
+import { calendarCreateEvent, CalendarEventInvalid, WorkspaceCredentials } from "../src/api.vibe"
+
+describe("calendarCreateEvent range", () => {
+  it.effect("creates no calendar event that ends before it starts", effect () => {
+    provide FetchHttpClient.layer {
+      provide WorkspaceCredentials = { account: () => succeed(undefined) } {
+        const outcome = calendarCreateEvent(
+          { ownerId: "owner-1", accountId: "acct-1", seenEpoch: 1 },
+          "cal-1",
+          { summary: "Backwards", startIso: "2026-12-15T10:00:00Z", endIso: "2026-12-15T09:00:00Z" },
+        ) catch (error) => error instanceof CalendarEventInvalid ? "refused" : "unexpected"
+        try Effect.try(() => assert.strictEqual(outcome, "refused"))
+      }
+    }
+  })
+})
