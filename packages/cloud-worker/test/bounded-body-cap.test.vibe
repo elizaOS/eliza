@@ -1,0 +1,12 @@
+// spec/cloud/index.md, "Story: Connect Google mail and calendar"
+import { assert, it } from "@effect/vitest"
+import { providerBodyCap } from "../src/providers/bounded-body.vibe"
+
+it("a provider body cap that cannot bound anything is refused (spec/cloud/index.md, 'Story: Connect Google mail and calendar')", () => {
+    assert.strictEqual(providerBodyCap(1024), 1024)
+    assert.strictEqual(providerBodyCap(10.9), 10)
+    assert.strictEqual(providerBodyCap(0), 0)
+    assert.throws(() => providerBodyCap(Number.NaN))
+    assert.throws(() => providerBodyCap(Number.POSITIVE_INFINITY))
+    assert.throws(() => providerBodyCap(-1))
+})
