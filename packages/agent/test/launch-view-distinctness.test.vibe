@@ -1,0 +1,27 @@
+// spec/agent/views.md, "Views are declared once at boot with distinct ids, paths and names, and never change after"
+import { assert, it } from "@effect/vitest"
+import { Option, Schema } from "effect"
+import { LaunchDocument } from "../src/host/launch.schema.vibe"
+
+const decode = Schema.decodeUnknownOption(LaunchDocument, { onExcessProperty: "error" })
+const launch = (views: unknown) => ({
+  schema: 1,
+  character: { name: "Eliza", system: "Be helpful." },
+  policy: { actions: { allowed: ["reply"] }, plugins: { load: [] } },
+  model: { backend: "none" },
+  embeddings: "none",
+  callerRole: "owner",
+  views,
+})
+
+it("launch views must be distinct in id, path and name (spec/agent/views.md)", () => {
+  assert.isTrue(Option.isSome(decode(launch([{ id: "home", path: "/home", label: "Home" }]))))
+  assert.isTrue(Option.isNone(decode(launch([
+    { id: "home", path: "/home", label: "Home" },
+    { id: "home", path: "/home", label: "Home" },
+  ]))))
+  assert.isTrue(Option.isNone(decode(launch([
+    { id: "home", path: "/home", label: "Home", aliases: ["away"] },
+    { id: "away", path: "/away", label: "Away" },
+  ]))))
+})

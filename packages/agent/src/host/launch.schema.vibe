@@ -9,7 +9,7 @@ const Origin = Schema.String.check(Schema.isPattern(/^https:\/\/([a-zA-Z0-9-]+\.
 const HttpsUrl = Schema.String.check(Schema.isPattern(/^https:\/\/[^\s?#@]+$/), Schema.makeFilter((url) => URL.canParse(url)))
 const EnvironmentName = Schema.String.check(Schema.isPattern(/^[A-Z][A-Z0-9_]*$/), Schema.makeFilter((name) =>
   !/^(?:ELIZA_AGENT_|ELIZA_CLOUD_|ELIZA_OWN_|LD_|NODE_)/.test(name) && !["PATH", "HOME", "TMPDIR"].includes(name)))
-const EnvironmentValue = Schema.String.check(Schema.isPattern(/^[^\u0000\r\n]*$/))
+const EnvironmentValue = Schema.String.check(Schema.isPattern(/^[^\^@\r\n]*$/))
 const Zone = Schema.String.check(Schema.makeFilter((name) => {
   try { new Intl.DateTimeFormat("en", { timeZone: name }); return true }
   catch { return false }
@@ -23,7 +23,14 @@ export const LaunchViewSchema = Schema.Struct({
   path: Schema.String.check(Schema.isMaxLength(256), Schema.isPattern(/^\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+$/)),
   aliases: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isPattern(/^[a-z](?:[a-z0-9 _-]{0,30}[a-z0-9])?$/))).check(Schema.isMinLength(1), Schema.isMaxLength(4))),
 })
-const Views = Schema.Array(LaunchViewSchema).check(Schema.isMaxLength(48), Schema.makeFilter((views) => new TextEncoder().encode(JSON.stringify(views)).byteLength <= 16384))
+const Views = Schema.Array(LaunchViewSchema).check(Schema.isMaxLength(48), Schema.makeFilter((views) => new TextEncoder().encode(JSON.stringify(views)).byteLength <= 16384), Schema.makeFilter((views) => {
+  const ids = views.map((view) => view.id)
+  const paths = views.map((view) => view.path)
+  const labels = views.map((view) => view.label.toLowerCase())
+  const aliases = views.flatMap((view) => (view.aliases ?? []).map((alias) => alias.toLowerCase()))
+  const names = [...ids, ...labels, ...aliases]
+  return new Set(ids).size === ids.length && new Set(paths).size === paths.length && new Set(names).size === names.length
+}))
 
 const Examples = Schema.Array(Schema.Struct({
   name: Nonblank,
