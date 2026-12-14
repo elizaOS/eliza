@@ -368,9 +368,58 @@ const decodeRequest = Schema.decodeUnknownOption(RoutineRequest, strict)
 const statusOf = { pause: "paused", resume: "active", archive: "archived" } as const satisfies Record<string, RoutineUpdate["status"]>
 const answeredWords = { complete: "Marked done", skip: "Skipped", snooze: "Snoozed", mute: "Muted", unmute: "Unmuted" } as const satisfies Record<OccurrenceAnswer["op"], string>
 
+
+const ROUTINE_NAME_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+const ROUTINE_NAME_BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, noncharacters) name nothing here:
+// a value made only of them counted as given instead of reading as unset like
+// an empty one. Only an all-blank value reads as unset; blank edges are
+// stripped and a visible value is otherwise returned unmutated. Marks are
+// stripped for the emptiness test only, so base-plus-mark values stay visible.
+export function routineNameText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(ROUTINE_NAME_BLANK_EDGE, "")
+  return cleaned.replace(ROUTINE_NAME_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. A combining mark at the start has no base
+// character, so a mark-prefixed id is refused too; marks after a base stay
+// accepted. Only a clean, visible id is returned, trimmed of whitespace.
+export function routineNameId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (routineNameText(trimmed) === undefined) return undefined
+  return trimmed.replace(ROUTINE_NAME_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
+// A routine is named by a clean id or by a visible title: a blank-rendering
+// target names no routine (it previously matched a routine whose title was
+// blank-rendering), a target or title carrying blank-rendering characters
+// inside the name is refused rather than rewritten into another name, and
+// blank edges are stripped so a padded name still finds its routine.
+export function routineNameKey(value: string | undefined): string | undefined {
+  const cleaned = routineNameText(value)
+  if (cleaned === undefined) return undefined
+  return cleaned.replace(ROUTINE_NAME_BLANK_RENDERING, "") === cleaned ? cleaned.toLowerCase() : undefined
+}
+
+export function routineNamedBy(record: { readonly routineId: string; readonly title: string }, target: string): boolean {
+  const id = routineNameId(target)
+  if (id !== undefined && record.routineId === id) return true
+  const name = routineNameKey(target)
+  return name !== undefined && routineNameKey(record.title) === name
+}
+
 export effect function namedRoutines(target: string) {
-  const name = target.trim().toLowerCase()
-  return (try routineIndex()).routines.filter((record) => record.routineId === target || record.title.trim().toLowerCase() === name)
+  return (try routineIndex()).routines.filter((record) => routineNamedBy(record, target))
 }
 
 export effect function listRoutines() {

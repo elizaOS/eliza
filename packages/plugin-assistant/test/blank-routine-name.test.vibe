@@ -1,0 +1,25 @@
+// spec/assistant/routines.md, "Story: Keep my habits on their cadence"
+import { assert, it } from "@effect/vitest"
+import { routineNameKey, routineNameText, routineNamedBy } from "../src/routines.vibe"
+
+it("blank-rendering routine name text reads as unset", () => {
+  assert.strictEqual(routineNameText("\u200b"), undefined)
+  assert.strictEqual(routineNameText("\u0301"), undefined)
+  assert.strictEqual(routineNameText("\uFFFF"), undefined)
+  assert.strictEqual(routineNameText("\uFFFE"), undefined)
+  assert.strictEqual(routineNameText("e\u0301"), "e\u0301")
+  assert.strictEqual(routineNameKey(" \u200bStretch\uFFFC "), "stretch")
+  assert.strictEqual(routineNameKey("stretch\u200bnow"), undefined)
+})
+
+it("no routine is named by a blank-rendering target", () => {
+  const routine = { routineId: "routine-1", title: "Stretch" }
+  const blank = { routineId: "\u200b", title: "\u2800" }
+  assert.strictEqual(routineNamedBy(routine, "\uFFFF"), false)
+  assert.strictEqual(routineNamedBy(blank, "\u2800"), false)
+  assert.strictEqual(routineNamedBy(blank, "\u200b"), false)
+  assert.strictEqual(routineNamedBy(routine, "\u0301stretch"), false)
+  assert.strictEqual(routineNamedBy(routine, " routine-1 "), true)
+  assert.strictEqual(routineNamedBy(routine, " \u200bstretch\uFFFC "), true)
+  assert.strictEqual(routineNamedBy({ routineId: "routine-2", title: " \u200bStretch\uFFFC " }, "stretch"), true)
+})
