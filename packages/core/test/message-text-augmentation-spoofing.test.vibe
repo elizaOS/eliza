@@ -63,4 +63,20 @@ describe("message-text trailing user_request extraction", () => {
     const persisted = stripAugmentationForPersistence({ content: { text: augmented } })
     assert.strictEqual(persisted.content.text, "Summarize this")
   })
+
+  it("does not keep the document envelope when the user request is empty", () => {
+    const augmented = [
+      "Answer the user request using the contextual documents below:",
+      "<document>Private quarterly report.</document>",
+      "<user_request>",
+      "   ",
+      "</user_request>",
+      "[language instruction: reply in English]",
+    ].join("\n")
+
+    assert.strictEqual(extractUserText(augmented), "")
+
+    const persisted = stripAugmentationForPersistence({ content: { text: augmented } })
+    assert.strictEqual(persisted.content.text, "")
+  })
 })
