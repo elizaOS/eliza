@@ -1,0 +1,44 @@
+import { assert, it } from "@effect/vitest"
+import { CachingEntityRecognizer } from "../src/security/entity-recognizer.vibe"
+
+function countingInner() {
+  let calls = 0
+  return {
+    name: "counting",
+    get calls() {
+      return calls
+    },
+    async recognize() {
+      calls += 1
+      return []
+    },
+  }
+}
+
+it("caching recognizer keeps its cache caps finite", async () => {
+  // NaN/Infinity maxTextLength must fall back to the 65_536 default, so an
+  // over-long text bypasses the cache instead of being cached.
+  for (const maxTextLength of [Number.NaN, Number.POSITIVE_INFINITY]) {
+    const inner = countingInner()
+    const recognizer = new CachingEntityRecognizer(inner, { maxTextLength })
+    const long = "x".repeat(65_537)
+    await recognizer.recognize(long)
+    await recognizer.recognize(long)
+    assert.strictEqual(inner.calls, 2)
+    assert.strictEqual(recognizer.cacheSize, 0)
+  }
+  // Fractional maxEntries floors: a 2.5 cap holds 2 entries, not 3.
+  const inner = countingInner()
+  const recognizer = new CachingEntityRecognizer(inner, { maxEntries: 2.5 })
+  await recognizer.recognize("a")
+  await recognizer.recognize("b")
+  await recognizer.recognize("c")
+  assert.strictEqual(recognizer.cacheSize, 2)
+  // A finite integer cap is unchanged.
+  const inner2 = countingInner()
+  const recognizer2 = new CachingEntityRecognizer(inner2, { maxEntries: 1 })
+  await recognizer2.recognize("a")
+  await recognizer2.recognize("a")
+  assert.strictEqual(inner2.calls, 1)
+  assert.strictEqual(recognizer2.cacheSize, 1)
+})
