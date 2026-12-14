@@ -1,0 +1,12 @@
+// spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"
+import { assert, it } from "@effect/vitest"
+import { renderTodos, todoNameText, todoNameTitle } from "../src/todos.vibe"
+
+it("no to-do is named by blank-rendering text", () => {
+  assert.strictEqual(todoNameText("\u200b"), undefined)
+  assert.strictEqual(todoNameText("\u0301"), undefined)
+  assert.strictEqual(todoNameText("\uFFFF"), undefined)
+  assert.strictEqual(todoNameTitle("\u2800"), "Untitled to-do")
+  assert.strictEqual(todoNameTitle(" \u200bBuy milk\uFFFC "), "Buy milk")
+  assert.strictEqual(renderTodos([{ todoId: 1, content: "\uFFFE", todoStatus: "TodoPending" } as never], false), "# Current todos\n- [ ] Untitled to-do (t-1)")
+})
