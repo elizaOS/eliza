@@ -1,0 +1,32 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseKeyValueXml } from "../src/utils.vibe"
+
+it("XML comments hide commented-out markup and leave values clean (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<response><!-- <thought>fake</thought> --><name>Alice</name></response>",
+    ),
+    { name: "Alice" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<response><thought>hi <!-- note </thought> still note --> bye</thought><name>Alice</name></response>",
+    ),
+    { thought: "hi  bye", name: "Alice" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<response><name>Tom <!-- middle --> Jerry</name></response>",
+    ),
+    { name: "Tom  Jerry" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><name>plain &lt;tag&gt;</name></response>"),
+    { name: "plain <tag>" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><name>a <!-- dangling</name></response>"),
+    { name: "a <!-- dangling" },
+  )
+})
