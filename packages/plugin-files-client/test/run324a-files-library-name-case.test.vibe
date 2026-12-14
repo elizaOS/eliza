@@ -1,0 +1,11 @@
+// run324a-files-library-name-case
+import { assert, it } from "@effect/vitest"
+import { insertPlan } from "../src/storage/library.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const row = { id: "a", parentId: "root", name: "Report.txt", mimeType: "text/plain", directory: false, size: 1, revision: "r", createdAt: 0, modifiedAt: 0 }
+    const plan = insertPlan({ id: "b", parentId: "root", name: "report.txt", mimeType: "text/plain", directory: false, size: 1 } as never, 0)
+    assert.equal(plan([row] as never), "LibraryNameTaken")
+  })
+})
