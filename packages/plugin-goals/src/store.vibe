@@ -36,6 +36,13 @@ export interface GoalDirectorySeed {
 
 const decodeRows = Schema.decodeUnknownOption(Schema.Array(Schemas.GoalViewRow))
 const decodeEntries = Schema.decodeUnknownOption(Schema.Array(Schemas.GoalReviewEntry))
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+function hasVisibleText(value: string): boolean {
+  return value.replace(BLANK_RENDERING, "").trim() !== ""
+}
+
 const rowsKey = (ownerId: string) => `goals:directory:${ownerId}:rows`
 const checkinsKey = (ownerId: string, goalId: string) => `goals:directory:${ownerId}:checkins:${goalId}`
 
@@ -104,7 +111,7 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
       return try readEntries(ownerId, goalId)
     },
     insertMissing: (row) => serialize(effect {
-      if (row.ownerId === "" || row.goalId === "") return false
+      if (row.ownerId === "" || !hasVisibleText(row.goalId) || !hasVisibleText(row.title)) return false
       const existing = try readRows(row.ownerId)
       const known = [...new Set(existing.map((goal) => goal.goalId))]
       if (!mayImportGoal(row, row.ownerId, known)) return false
