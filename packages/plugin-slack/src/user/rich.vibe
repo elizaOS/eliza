@@ -277,7 +277,10 @@ function richTextLeafText(node: unknown): string {
   if (obj["type"] === "channel" && typeof obj["channel_id"] === "string") return `<#${obj["channel_id"]}>`
   if (obj["type"] === "link" && typeof obj["url"] === "string") return typeof obj["text"] === "string" ? obj["text"] : obj["url"]
   const nested = Array.isArray(obj["elements"]) ? obj["elements"] : []
-  return nested.map(richTextLeafText).join("")
+  const parts = nested.map(richTextLeafText)
+  return obj["type"] === "rich_text" || obj["type"] === "rich_text_list"
+    ? parts.filter((part) => part !== "").join("\n")
+    : parts.join("")
 }
 
 export function blockFallbackText(rawBlocks: readonly unknown[] | null | undefined): string {
