@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { mediaArchive } from "../src/documents/archive.vibe"
+
+describe("mediaArchive extension padding", () => {
+  it.effect("archives a media file under the extension its padded name carries", effect () => {
+    const blob = try mediaArchive([
+      { source: "a", name: "photo.PNG ", mimeType: "image/png", bytes: new Uint8Array([1, 2, 3]) },
+      { source: "b", name: "clip.mp4", mimeType: "video/mp4", bytes: new Uint8Array([4, 5]) },
+    ])
+    const text = try tryPromise(() => blob.text())
+    try Effect.try(() => {
+      assert.isTrue(text.includes(".png"))
+      assert.isTrue(text.includes(".mp4"))
+    })
+  })
+})
