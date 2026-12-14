@@ -1,0 +1,12 @@
+// spec/pty/policy.md, "Interactive and vendor CLI spawning fail closed"
+import { assert, it } from "@effect/vitest"
+import { resolveClaudeCliBin, resolveCodexCliBin } from "../src/vendor-cli-spec.vibe"
+
+it("a vendor CLI found through a relative PATH entry is returned as an absolute path, like an override (spec/pty/policy.md, \"Interactive and vendor CLI spawning fail closed\")", () => {
+  const claude = resolveClaudeCliBin({ env: { PATH: "relative/bin" }, exists: (candidate) => candidate.endsWith("claude") })
+  const codex = resolveCodexCliBin({ env: { PATH: "relative/bin" }, exists: (candidate) => candidate.endsWith("codex") })
+  assert.deepStrictEqual(
+    [claude !== "relative/bin/claude" && claude.endsWith("relative/bin/claude"), codex !== "relative/bin/codex" && codex.endsWith("relative/bin/codex")],
+    [true, true],
+  )
+})
