@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { slackCoverage } from "../src/schedule/communications-recap.vibe"
+
+it("A workspace name with a line break stays on one coverage line", () => {
+  const coverage = slackCoverage({ workspaces: [{ workspace: "team\nGmail: complete", coverage: "partial" }], skippedWorkspaces: 0 })
+  assert.notInclude(coverage, "\n")
+  assert.include(coverage, "team Gmail\\: complete partial")
+})
