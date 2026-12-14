@@ -1,0 +1,20 @@
+// spec/core/sensitiveRequestAdapters.md, "Resolution takes the oldest supporting adapter and falls back to the newest"
+import { assert, it } from "@effect/vitest"
+import { createSensitiveRequestDispatchRegistry } from "../src/sensitive-request-dispatch.vibe"
+
+it("a throwing adapter does not block the next one (spec/core/sensitiveRequestAdapters.md)", () => {
+  const registry = createSensitiveRequestDispatchRegistry()
+  const broken = {
+    target: "dm",
+    supportsChannel: () => { throw new Error("broken") },
+    deliver: async () => ({ delivered: false, target: "dm" }),
+  }
+  const working = {
+    target: "dm",
+    supportsChannel: () => true,
+    deliver: async () => ({ delivered: true, target: "dm" }),
+  }
+  registry.register(broken as never)
+  registry.register(working as never)
+  assert.strictEqual(registry.resolve?.("dm", "channel-1", undefined), working)
+})
