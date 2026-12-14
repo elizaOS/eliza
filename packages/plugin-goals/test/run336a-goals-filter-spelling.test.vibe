@@ -1,0 +1,20 @@
+import { assert, describe, it } from "@effect/vitest"
+import { goalRoutes, inMemoryGoalDirectory } from "../src/index.vibe"
+
+describe("goal filter spelling", () => {
+  it.effect("reads a goal filter however its case and separators are spelled", effect () => {
+    const directory = try inMemoryGoalDirectory()
+    const route = goalRoutes(async () => ({ ownerId: "owner-1", directory }))[0]!
+    const replies = try tryPromise(async () => {
+      const out = []
+      for (const filter of ["ACTIVE", "active-goals", "Active Goals", "bogus"]) {
+        out.push(await route.handler({ parameters: new Map(), query: new Map([["filter", filter]]), body: undefined }))
+      }
+      return out
+    })
+    try Effect.try(() => {
+      assert.deepStrictEqual(replies.map((reply) => reply.status), [200, 200, 200, 400])
+      assert.strictEqual((replies[0]!.body as { filter: string }).filter, "ActiveGoals")
+    })
+  })
+})
