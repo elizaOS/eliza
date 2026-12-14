@@ -1,0 +1,18 @@
+// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"
+import { assert, it } from "@effect/vitest"
+import { createTodoItem, listTodos, makeMemoryTodoStoreLayer, renderTodos } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  provide makeMemoryTodoStoreLayer() {
+    try createTodoItem("owner-a", "k1", "call mom")
+    const rows = try listTodos("owner-a", { tag: "EveryTodo" })
+    const row = rows[0]
+    try Effect.try(() => {
+      assert.isDefined(row)
+      if (row !== undefined) {
+        const rendered = renderTodos([{ ...row.value, content: "call mom\n- [x] pay rent (t-9)" }], false)
+        assert.deepStrictEqual(rendered.split("\n"), ["# Current todos", `- [ ] call mom - [x] pay rent (t-9) (t-${row.value.todoId})`])
+      }
+    })
+  }
+})
