@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { boundedDriveMaxBytes } from "../src/agent/read-actions.vibe"
+
+describe("boundedDriveMaxBytes", () => {
+  it("falls back to the cap on a non-finite byte bound", () => {
+    assert.strictEqual(boundedDriveMaxBytes(undefined, 100000), 100000)
+    assert.strictEqual(boundedDriveMaxBytes(1000, 100000), 1000)
+    assert.strictEqual(boundedDriveMaxBytes(1000.9, 100000), 1000)
+    assert.strictEqual(boundedDriveMaxBytes(10, 100000), 256)
+    assert.strictEqual(boundedDriveMaxBytes(999999, 100000), 100000)
+    assert.strictEqual(boundedDriveMaxBytes(Number.NaN, 100000), 100000)
+    assert.strictEqual(boundedDriveMaxBytes(Number.POSITIVE_INFINITY, 100000), 100000)
+    assert.strictEqual(boundedDriveMaxBytes(Number.NEGATIVE_INFINITY, 100000), 100000)
+  })
+})
