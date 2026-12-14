@@ -127,9 +127,12 @@ module pure {
   /** @throws {never} */
   export function spokenForm(sentence: string): string {
     return sentence
-      .replace(namedDate, (_, day: string | undefined, month: string, date: string) => {
+      .replace(namedDate, (whole: string, day: string | undefined, month: string, date: string) => {
         const fullDay = day === undefined ? undefined : weekdays.find((name) => name.toLowerCase().startsWith(day.toLowerCase()))
-        const fullMonth = months.find((name) => name.toLowerCase().startsWith(month.toLowerCase())) ?? month
+        const monthIndex = months.findIndex((name) => name.toLowerCase().startsWith(month.toLowerCase()))
+        const fullMonth = monthIndex >= 0 ? months[monthIndex] : month
+        const lastDay = monthIndex === 1 ? 29 : [3, 5, 8, 10].includes(monthIndex) ? 30 : 31
+        if (Number(date) > lastDay) return whole
         return `${fullDay === undefined ? "" : `${fullDay}, `}${fullMonth} ${ordinals[Number(date)] ?? date}`
       })
       .replace(clockRange, (_, from?: string, to?: string, fromBare?: string, toBare?: string) => `${clockSaid(from ?? fromBare ?? "")} to ${clockSaid(to ?? toBare ?? "")}`)
