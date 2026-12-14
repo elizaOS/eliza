@@ -154,11 +154,12 @@ export function breadcrumbs(path: string, rootLabel = "Internal storage"): { lab
 }
 
 export function trashDaysLeft(deletedAt: number, now: number): number {
+  if (!Number.isFinite(deletedAt) || !Number.isFinite(now)) return 0
   return Math.max(0, Math.ceil((deletedAt + expiryMillis - now) / DAY))
 }
 
 export function trashExpired(deletedAt: number, now: number): boolean {
-  return now - deletedAt >= expiryMillis
+  return Number.isFinite(deletedAt) && Number.isFinite(now) && now - deletedAt >= expiryMillis
 }
 
 export function formatSize(bytes: number): string {
