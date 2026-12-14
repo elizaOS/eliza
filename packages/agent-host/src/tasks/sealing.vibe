@@ -103,7 +103,12 @@ module node {
           throw storageCorrupt("A sealed task value did not authenticate")
         }
       },
-      isSealed: (value: string) => value.startsWith(prefix),
+      isSealed: (value: string) => {
+        if (!value.startsWith(prefix)) return false
+        const encoded = value.slice(prefix.length)
+        const bytes = Buffer.from(encoded, "base64url")
+        return bytes.length >= IV_BYTES + TAG_BYTES && bytes.toString("base64url") === encoded
+      },
       wipe: () => keys.wipe(),
     })
   }

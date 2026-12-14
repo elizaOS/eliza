@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { createTaskSealer, deriveTaskKeys } from "../src/tasks/sealing.vibe"
+
+it.effect("no torn value is called sealed", () => effect {
+  try Effect.try(() => {
+    const sealer = createTaskSealer(deriveTaskKeys(new Uint8Array(32).fill(7), { account: "a", namespace: "tasks" }))
+    const sealed = sealer.seal("hello", "TaskRecord")
+    assert.strictEqual(sealer.isSealed(sealed), true)
+    assert.strictEqual(sealer.isSealed(sealed + "!"), false)
+    assert.strictEqual(sealer.isSealed("tasks-sealed-v1.AAAA"), false)
+    assert.strictEqual(sealer.isSealed("plain"), false)
+  })
+})
