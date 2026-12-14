@@ -1,0 +1,10 @@
+// run326a-workflow-wave-duplicate-steps
+import { assert, it } from "@effect/vitest"
+import { nextParallelWaveIndices } from "../src/contract/optimization.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const steps = [{ id: "a", kind: "Step", operation: "read" }, { id: "a", kind: "Step", operation: "read" }] as never[]
+    assert.deepStrictEqual(nextParallelWaveIndices(steps, 0, new Set()), [0])
+  })
+})
