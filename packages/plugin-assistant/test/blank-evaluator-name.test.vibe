@@ -1,0 +1,22 @@
+// spec/assistant/evaluatorRunner.md, "Story: Apply output in priority order under the original custody"
+import { assert, it } from "@effect/vitest"
+import { orderedEntries, visibleText } from "../src/evaluators/runner.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("\uFFFF"), undefined)
+  assert.strictEqual(visibleText("\uFFFE"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it("no evaluator is run under a blank-rendering name", () => {
+  const entries = orderedEntries([
+    { name: "\uFFFF", priority: 1 },
+    { name: "eval\u200buator", priority: 1 },
+    { name: "\u0301gamma", priority: 1 },
+    { name: " beta ", priority: 1 },
+    { name: "alpha", priority: 1 },
+  ] as never)
+  assert.deepStrictEqual(entries.map(({ evaluator }) => evaluator.name), ["alpha", "beta"])
+})
