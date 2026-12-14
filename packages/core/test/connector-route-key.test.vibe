@@ -1,0 +1,10 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { connectorKeySource, connectorRouteKey } from "../src/runtime/connector-registration.vibe"
+
+it("connector routes are told apart however their ids are split (spec/core/execution.md, 'Story: Settle an action before publishing its callback')", () => {
+    assert.notStrictEqual(connectorRouteKey("a\u0000b"), connectorRouteKey("a", "b"))
+    assert.strictEqual(connectorKeySource(connectorRouteKey("a", "b")), "a")
+    assert.strictEqual(connectorKeySource(connectorRouteKey("discord", "acct-1")), "discord")
+    assert.strictEqual(connectorKeySource(connectorRouteKey("discord")), "discord")
+})

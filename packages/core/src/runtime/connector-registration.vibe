@@ -26,13 +26,17 @@ export function normalizeConnectorAccountId(
 
 export function connectorRouteKey(source: string, accountId?: string): string {
   return accountId
-    ? `${source}${CONNECTOR_ACCOUNT_KEY_SEPARATOR}${accountId}`
+    ? `${source.length}${CONNECTOR_ACCOUNT_KEY_SEPARATOR}${source}${CONNECTOR_ACCOUNT_KEY_SEPARATOR}${accountId}`
     : source
 }
 
 export function connectorKeySource(key: string): string {
   const separator = key.indexOf(CONNECTOR_ACCOUNT_KEY_SEPARATOR)
-  return separator === -1 ? key : key.slice(0, separator)
+  if (separator === -1) return key
+  const length = Number(key.slice(0, separator))
+  return Number.isSafeInteger(length) && length >= 0
+    ? key.slice(separator + 1, separator + 1 + length)
+    : key.slice(0, separator)
 }
 
 function cloneContentShaping(
