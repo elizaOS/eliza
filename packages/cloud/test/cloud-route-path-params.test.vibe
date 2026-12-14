@@ -1,0 +1,12 @@
+// spec/cloud/client.md, "Story: Use the cloud from the device as configured"
+import { assert, it } from "@effect/vitest"
+import { renderPath } from "../src/client/routes.vibe"
+
+const route = { path: [{ tag: "Text", text: "files" }, { tag: "Param", name: "id" }] } as never
+
+it("a route path renders only from present, non-walking params (spec/cloud/client.md)", () => {
+  assert.throws(() => renderPath(route, {}))
+  assert.throws(() => renderPath(route, { id: "  " }))
+  assert.strictEqual(renderPath(route, { id: ".." }), "/files/%2E%2E")
+  assert.strictEqual(renderPath(route, { id: "a/b" }), "/files/a%2Fb")
+})
