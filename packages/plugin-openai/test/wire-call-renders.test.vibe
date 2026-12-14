@@ -1,0 +1,13 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import { parseWireToolCalls } from "../src/schema.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const parsed = parseWireToolCalls([
+      { id: "\u200b", function: { name: " lookup ", arguments: "{}" } },
+      { id: "call_9", function: { name: "\u200b\ufeff", arguments: "{}" } },
+    ], new Map())
+    assert.deepStrictEqual(parsed.map((call) => [call.id, call.name]), [["call_0", "lookup"]])
+  })
+})

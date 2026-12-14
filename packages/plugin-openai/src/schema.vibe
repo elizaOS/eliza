@@ -1066,11 +1066,12 @@ export function parseWireToolCalls(
     const raw = asOptionalRecord(rawToolCalls[index])
     if (!raw) continue
     const fn = asOptionalRecord(raw.function)
-    const id = typeof raw.id === "string" && raw.id.length > 0 ? raw.id : `call_${index}`
+    const renders = (value: string): string => value.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").trim()
+    const id = typeof raw.id === "string" && renders(raw.id) !== "" ? raw.id.trim() : `call_${index}`
     const wireName = typeof fn?.name === "string"
-      ? fn.name
+      ? renders(fn.name)
       : typeof raw.name === "string"
-      ? raw.name
+      ? renders(raw.name)
       : ""
     if (!wireName) continue
     const name = reverseToolNameMap.get(wireName) ?? wireName
