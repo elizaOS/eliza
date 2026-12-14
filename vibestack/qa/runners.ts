@@ -236,7 +236,9 @@ export function buildPytestPythonPath(ownerDir: string, existing = process.env.P
   const parts = [ownerDir];
   const srcDir = path.join(ownerDir, "src");
   if (fs.existsSync(srcDir)) parts.push(srcDir);
-  if (existing) parts.push(existing);
+  for (const segment of (existing ?? "").split(path.delimiter)) {
+    if (segment && !parts.includes(segment)) parts.push(segment);
+  }
   return parts.join(path.delimiter);
 }
 
