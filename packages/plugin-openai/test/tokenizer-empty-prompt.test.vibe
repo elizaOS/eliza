@@ -1,0 +1,10 @@
+// spec/openai/index.md, "Tokenizer cache keys distinguish concrete model encodings"
+import { assert, it } from "@effect/vitest"
+import { ModelType, type IAgentRuntime } from "@elizaos/core"
+import { handleTokenizerDecode, handleTokenizerEncode } from "../src/tokenizer.vibe"
+
+it("tokenizing an empty prompt gives no tokens, matching decoding no tokens", async () => {
+  const runtime = {} as unknown as IAgentRuntime
+  assert.deepStrictEqual(await handleTokenizerEncode(runtime, { prompt: "", modelType: ModelType.TEXT_SMALL }), [])
+  assert.strictEqual(await handleTokenizerDecode(runtime, { tokens: [], modelType: ModelType.TEXT_SMALL }), "")
+})
