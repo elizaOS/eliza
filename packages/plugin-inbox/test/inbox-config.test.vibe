@@ -1,0 +1,32 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { assert, it } from "@effect/vitest"
+import { loadInboxTriageConfig } from "../src/inbox/config.vibe"
+
+const configFrom = (value: unknown) =>
+  loadInboxTriageConfig({ getSetting: () => JSON.stringify(value) })
+
+it("inbox triage config keeps numeric limits that can hold and falls back for the rest", () => {
+  const held = configFrom({
+    autoReply: { confidenceThreshold: 0.5, maxAutoRepliesPerHour: 0 },
+    retentionDays: 7,
+  })
+  assert.strictEqual(held.autoReply.confidenceThreshold, 0.5)
+  assert.strictEqual(held.autoReply.maxAutoRepliesPerHour, 0)
+  assert.strictEqual(held.retentionDays, 7)
+
+  for (const confidenceThreshold of [-0.1, 85, "0.5", null]) {
+    assert.strictEqual(
+      configFrom({ autoReply: { confidenceThreshold } }).autoReply.confidenceThreshold,
+      0.85,
+    )
+  }
+  for (const maxAutoRepliesPerHour of [-1, 2.5, "5", null]) {
+    assert.strictEqual(
+      configFrom({ autoReply: { maxAutoRepliesPerHour } }).autoReply.maxAutoRepliesPerHour,
+      5,
+    )
+  }
+  for (const retentionDays of [-30, 1.5, "30", null]) {
+    assert.strictEqual(configFrom({ retentionDays }).retentionDays, 30)
+  }
+})
