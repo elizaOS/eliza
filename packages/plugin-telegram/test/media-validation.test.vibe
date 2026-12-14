@@ -19,6 +19,8 @@ it.effect("upload file names with control or bidi format characters are refused 
   assert.isUndefined(sanitizeUploadFileName("a\nb.pdf"))
   assert.isUndefined(sanitizeUploadFileName("a\0b.pdf"))
   assert.isUndefined(sanitizeUploadFileName("dir/file.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("photo\ufffd.jpg"))
+  assert.isUndefined(sanitizeUploadFileName("photo\ufff9.jpg"))
   assert.isUndefined(sanitizeUploadFileName(".."))
   assert.isUndefined(sanitizeUploadFileName(undefined))
 })
