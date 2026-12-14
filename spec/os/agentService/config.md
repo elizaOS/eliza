@@ -172,8 +172,8 @@ pure def lawLaunchNamesOnlyTheActiveKeysAccount(d: AgentData, cred: C::DeviceCre
 
 ### A launch carries the Google consent the owner saved, else the host file's
 
-The host file's `google` is what the agent may change in the owner's Gmail
-and Calendar until the owner chooses. A service subclass that keeps the
+The host file's `google` sets what the agent may change in the owner's Gmail,
+Calendar and Drive until the owner chooses. A service subclass that keeps the
 owner's own choice gives it once per launch, after the launch hook, and that
 launch carries it whole in place of the host file's; the rest of the
 document is unchanged. A subclass that keeps none leaves the host file's.
