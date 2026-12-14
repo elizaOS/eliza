@@ -1,0 +1,9 @@
+// spec/cloud/client.md, "Story: Use the cloud from the device as configured"
+import { assert, it } from "@effect/vitest"
+import { lookupPath } from "../src/client/routes.vibe"
+
+it("a route is looked up by the path it names (spec/cloud/client.md)", () => {
+  assert.deepStrictEqual(lookupPath("Get", "api/v1/user"), lookupPath("Get", "/api/v1/user"))
+  assert.deepStrictEqual(lookupPath("Get", "/api/v1/user/"), lookupPath("Get", "/api/v1/user"))
+  assert.deepStrictEqual(lookupPath("Get", "/"), lookupPath("Get", ""))
+})

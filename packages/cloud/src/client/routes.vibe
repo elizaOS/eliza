@@ -227,5 +227,7 @@ export function admitsHeader(route: DeviceRoute, name: string): boolean {
 }
 
 export function lookupPath(method: HttpMethod, pathname: string): RouteLookup {
-  return routeFor(method, pathname.split("/").slice(1))
+  const rooted = pathname.startsWith("/") ? pathname : `/${pathname}`
+  const trimmed = rooted.length > 1 ? rooted.replace(/\/+$/, "") : rooted
+  return routeFor(method, trimmed.split("/").slice(1))
 }
