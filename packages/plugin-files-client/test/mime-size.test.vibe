@@ -1,0 +1,12 @@
+// spec/files/screen/index.md, "Story: Browse my storage"
+import { assert, it } from "@effect/vitest"
+import { formatSize, mimeFromName } from "../src/storage/model.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(mimeFromName("report.PDF "), "application/pdf")
+    assert.strictEqual(mimeFromName("photo.png"), "image/png")
+    assert.strictEqual(formatSize(1.5), "1 B")
+    assert.strictEqual(formatSize(2048), "2 KB")
+  })
+})

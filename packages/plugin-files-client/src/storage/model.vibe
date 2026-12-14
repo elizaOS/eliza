@@ -59,8 +59,9 @@ const EXTENSIONS: Readonly<Record<string, string>> = {
 }
 
 export function mimeFromName(name: string): string {
-  const dot = name.lastIndexOf(".")
-  return dot > 0 ? EXTENSIONS[name.slice(dot + 1).toLowerCase()] ?? "application/octet-stream" : "application/octet-stream"
+  const trimmed = name.trim()
+  const dot = trimmed.lastIndexOf(".")
+  return dot > 0 ? EXTENSIONS[trimmed.slice(dot + 1).trim().toLowerCase()] ?? "application/octet-stream" : "application/octet-stream"
 }
 
 export function parentOf(path: string): string {
@@ -161,8 +162,9 @@ export function trashExpired(deletedAt: number, now: number): boolean {
   return now - deletedAt >= expiryMillis
 }
 
-export function formatSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return ""
+export function formatSize(rawBytes: number): string {
+  if (!Number.isFinite(rawBytes) || rawBytes < 0) return ""
+  const bytes = Math.floor(rawBytes)
   if (bytes < 1024) return `${bytes} B`
   const units = ["KB", "MB", "GB", "TB"]
   let value = bytes / 1024
