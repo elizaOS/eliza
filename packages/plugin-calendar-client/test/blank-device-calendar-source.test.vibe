@@ -1,6 +1,6 @@
 // spec/calendar/availability.md, "Story: Read the reviewed local source with its actual calendar rules"; spec/calendar/availability.md, "Enforce source identity and local freshness before reading instances"
 import { assert, it } from "@effect/vitest"
-import { deviceCalendarId, deviceCalendarSources, deviceCalendarText } from "../src/availability/device-reader.vibe"
+import { deviceCalendarId, deviceCalendarSources, deviceCalendarText, readDeviceAvailability } from "../src/availability/device-reader.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(deviceCalendarText("\u200b"), undefined)
@@ -21,4 +21,15 @@ it("no device calendar source is listed under a blank-rendering identity or name
   assert.deepStrictEqual(deviceCalendarSources([{ ...row, account: "\u200b" }]),
     [{ id: "cal-1", name: "Work", account: "Unnamed account", sourceRevision: "rev-1" }])
   assert.strictEqual(deviceCalendarId("\u0301cal-1"), undefined)
+})
+it.effect("a padded device calendar listed trimmed is read back under the listed identity", effect () => {
+  const row = { id: " cal-1 ", sourceRevision: " rev-1 ", name: "Work", account: "owner@example.com", local: true, freeBusyOrAbove: true }
+  assert.deepStrictEqual(deviceCalendarSources([row]).map((source) => source.id), ["cal-1"])
+  const port = {
+    context: () => ({ permitted: true, foreground: true, unlocked: true, timeZone: "America/Los_Angeles" }),
+    calendars: () => Effect.succeed([row]),
+    instances: () => Effect.succeed({ rows: [{ calendarId: " cal-1 ", begin: Date.parse("2026-03-09T17:00:00.000Z"), end: Date.parse("2026-03-09T18:00:00.000Z"), allDay: false, availability: 0, status: 1, selfAttendeeStatus: 1 }], truncated: false }),
+  }
+  const answer = try readDeviceAvailability(port, { calendars: [{ id: "cal-1", revision: "rev-1" }], start: "2026-03-08T00:00:00.000Z", end: "2026-03-10T00:00:00.000Z", timeZone: "America/Los_Angeles" })
+  assert.strictEqual(answer.status, "ready")
 })

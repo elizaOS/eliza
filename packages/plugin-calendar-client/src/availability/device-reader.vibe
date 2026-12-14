@@ -155,16 +155,21 @@ export effect function readDeviceAvailability(port: DeviceCalendarPort, request:
   const window = { begin: Date.parse(request.start), finish: Date.parse(request.end) }
   const civil = civilWindow(window, request.timeZone)
   if (civil === undefined || !(window.finish > window.begin)) return { status: "unavailable" }
-  if (request.calendars.some((calendar) => deviceCalendarId(calendar.id) === undefined || deviceCalendarId(calendar.revision) === undefined)) return { status: "changed" }
-  const selected = new Set(request.calendars.map((calendar) => calendar.id))
+  // The normalized identity is the one listed, selected and admitted: a
+  // padded clean id/revision is read back under its trimmed form, and rows
+  // are compared by their normalized id/revision too.
+  const calendars = request.calendars.map((calendar) => ({ id: deviceCalendarId(calendar.id), revision: deviceCalendarId(calendar.revision) }))
+  if (calendars.some((calendar) => calendar.id === undefined || calendar.revision === undefined)) return { status: "changed" }
+  const wanted = calendars as Array<{ id: string; revision: string }>
+  const selected = new Set(wanted.map((calendar) => calendar.id))
 
   effect function admission() {
     const rows = try port.calendars()
-    const exact = request.calendars.every((calendar) => {
-      const matches = rows.filter((row) => row.id === calendar.id)
-      return matches.length === 1 && matches[0].sourceRevision === calendar.revision && matches[0].freeBusyOrAbove
+    const exact = wanted.every((calendar) => {
+      const matches = rows.filter((row) => deviceCalendarId(row.id) === calendar.id)
+      return matches.length === 1 && deviceCalendarId(matches[0].sourceRevision) === calendar.revision && matches[0].freeBusyOrAbove
     })
-    return sourceAdmission(exact, request.calendars.every((calendar) => rows.some((row) => row.id === calendar.id && row.local)))
+    return sourceAdmission(exact, wanted.every((calendar) => rows.some((row) => deviceCalendarId(row.id) === calendar.id && row.local)))
   }
 
   const first = try admission()
@@ -174,7 +179,7 @@ export effect function readDeviceAvailability(port: DeviceCalendarPort, request:
   const read = try port.instances(query)
   const events: CalendarAvailabilityEvent[] = []
   for (const row of read.rows) {
-    const decision = rowDecision(selected.has(row.calendarId), row.status === androidCancelled, row.selfAttendeeStatus === androidDeclined,
+    const decision = rowDecision(selected.has(deviceCalendarId(row.calendarId) ?? row.calendarId), row.status === androidCancelled, row.selfAttendeeStatus === androidDeclined,
       { begin: row.begin, finish: row.end })
     if (decision === "WrongCalendar") return { status: "changed" }
     if (decision === "BadInterval" || !representable(row.begin) || !representable(row.end)) return { status: "unavailable" }
