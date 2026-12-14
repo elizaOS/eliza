@@ -1,0 +1,30 @@
+// spec/core/actionPlanning.md, "Story: Plan and execute tool calls"
+import { assert, it } from "@effect/vitest"
+import { actionToJsonSchema } from "../src/actions/action-schema.vibe"
+import { validateSchema } from "../src/actions/validate-tool-args.vibe"
+import type { Action } from "../src/types/components.vibe"
+
+it.effect('an array parameter keeps and enforces its declared item bounds (spec/core/actionPlanning.md, "Story: Plan and execute tool calls")', () => effect {
+  const action = {
+    name: "TAG",
+    parameters: [{
+      name: "tags",
+      description: "Tags to apply",
+      required: true,
+      schema: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 2 },
+    }],
+  } as unknown as Action
+  const schema = try actionToJsonSchema(action)
+  const tags = schema.properties.tags
+  assert.strictEqual(tags?.minItems, 1)
+  assert.strictEqual(tags?.maxItems, 2)
+  const check = (value: unknown) => {
+    const errors: string[] = []
+    if (tags) validateSchema(tags, value, "tags", errors)
+    return errors
+  }
+  assert.strictEqual(check([]).length, 1)
+  assert.deepStrictEqual(check(["one"]), [])
+  assert.deepStrictEqual(check(["one", "two"]), [])
+  assert.strictEqual(check(["one", "two", "three"]).length, 1)
+})
