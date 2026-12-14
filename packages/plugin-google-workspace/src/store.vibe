@@ -100,6 +100,34 @@ export function parseGoogleScopes(scopeText: string): GoogleScope[] {
   return [...result]
 }
 
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+// An opaque identifier carrying a blank-rendering character anywhere is
+// refused rather than stripped into a different identifier.
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = value?.trim()
+  return trimmed === undefined || trimmed === "" || trimmed.replace(BLANK_RENDERING, "") !== trimmed ? undefined : trimmed
+}
+
+// A caller-supplied OAuth state that renders as nothing is not a state
+// token: read it as unset and generate one, like an empty state.
+export function oauthStateOf(state: string | undefined): string {
+  return visibleId(state) ?? generateOAuthStateToken()
+}
+
 const TokenExchangeResponse = Schema.Struct({
   access_token: Schemas.SecretGoogleToken,
   refresh_token: Schema.optionalKey(Schemas.SecretGoogleToken),
@@ -242,7 +270,7 @@ export class GoogleWorkspaceService extends Service {
     options: { readonly scopes: readonly GoogleScope[]; readonly redirectUri: string; readonly state?: string },
   ): Promise<BeginOAuthResult> {
     const entry = this.entryFor(ownerId, accountId)
-    const state = options.state !== undefined && options.state.trim() !== "" ? options.state.trim() : generateOAuthStateToken()
+    const state = oauthStateOf(options.state)
     const connection = await this.stepEntry(entry, { type: "beginConnect", ownerId, accountId, stateToken: state })
     entry.sealedAccess = undefined
     entry.sealedRefresh = undefined
