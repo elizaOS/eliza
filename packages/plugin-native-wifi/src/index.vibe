@@ -6,9 +6,13 @@ export type { WifiJoinReport, WifiRead } from "../gen/nativeWifi.effect.vibe"
 import { wifiClient, type ApprovedJoinResult, type ConnectOptions, type WiFiClient } from "@elizaos/os-bridges"
 import { wifiJoinReport, type WifiRead } from "../gen/nativeWifi.effect.vibe"
 
+export function wifiWordIs(value: string, word: string): boolean {
+  return value.trim().toLowerCase().replace(/[-_\s]/g, "") === word
+}
+
 export effect function openNativeWifiPanel(requestedNetworkId: string, device: WiFiClient = wifiClient()) {
   const panel = try tryPromise(() => device.openInternetPanel())
-  const awaitingApproval = panel === "Opened"
+  const awaitingApproval = wifiWordIs(panel, "opened")
   return { panel, report: wifiJoinReport(requestedNetworkId, awaitingApproval, { tag: "WifiNoAnswer" }) }
 }
 
@@ -17,17 +21,17 @@ export effect function joinNativeWifi(network: ConnectOptions, device: WiFiClien
   if (capabilities !== undefined && !capabilities.approvedJoin && capabilities.internetPanel) {
     const panel = try tryPromise(() => device.openInternetPanel())
     const receipt: ApprovedJoinResult = { status: "savedNetwork" }
-    return { receipt, report: wifiJoinReport(network.ssid, panel === "Opened", { tag: "WifiNoAnswer" }) }
+    return { receipt, report: wifiJoinReport(network.ssid, wifiWordIs(panel, "opened"), { tag: "WifiNoAnswer" }) }
   }
   const receipt = try tryPromise(() => device.addNetworkWithApproval(network))
-  if (receipt.status === "savedNetwork") {
+  if (wifiWordIs(receipt.status, "savednetwork")) {
     const panel = capabilities?.internetPanel === false
       ? ("Refused" as const)
       : (tryPromise(() => device.openInternetPanel()) catch () => "Refused" as const)
-    return { receipt, report: wifiJoinReport(network.ssid, panel === "Opened", { tag: "WifiNoAnswer" }) }
+    return { receipt, report: wifiJoinReport(network.ssid, wifiWordIs(panel, "opened"), { tag: "WifiNoAnswer" }) }
   }
-  if (receipt.status !== "connected" && receipt.status !== "captivePortal") {
-    const disconnected = receipt.status === "declined" || receipt.status === "notConnected" || receipt.status === "wrongPassword"
+  if (!wifiWordIs(receipt.status, "connected") && !wifiWordIs(receipt.status, "captiveportal")) {
+    const disconnected = wifiWordIs(receipt.status, "declined") || wifiWordIs(receipt.status, "notconnected") || wifiWordIs(receipt.status, "wrongpassword")
     return { receipt, report: wifiJoinReport(network.ssid, false, disconnected ? { tag: "WifiDisconnected" } : { tag: "WifiNoAnswer" }) }
   }
   const read = tryPromise(() => device.getConnectivity()) catch () => undefined

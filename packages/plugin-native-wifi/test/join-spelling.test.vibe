@@ -1,0 +1,12 @@
+// spec/nativeWifi/index.md, "Story: See whether I joined the network I chose"
+import { assert, it } from "@effect/vitest"
+import { wifiWordIs } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(wifiWordIs(" opened ", "opened"), true)
+    assert.strictEqual(wifiWordIs("SavedNetwork", "savednetwork"), true)
+    assert.strictEqual(wifiWordIs("captive-portal", "captiveportal"), true)
+    assert.strictEqual(wifiWordIs("declined", "connected"), false)
+  })
+})
