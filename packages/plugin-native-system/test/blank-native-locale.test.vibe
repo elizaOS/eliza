@@ -9,5 +9,6 @@ it.effect('blank-rendering native locale reads as no locale', effect () => {
   assert.strictEqual(result.nativeAvailable, false)
   const blankFallback = try readNativeLocale(device as never, { registered: false, fallbackLocale: "\uFFFC" })
   assert.strictEqual(blankFallback.locale === "\uFFFC", false)
-  assert.strictEqual(visibleText("\u{16FE4}"), undefined)
+  assert.strictEqual(result.hour24, true)
+    assert.strictEqual(visibleText("\u{16FE4}"), undefined)
 })

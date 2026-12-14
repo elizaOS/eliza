@@ -66,7 +66,9 @@ export effect function readNativeLocale(
   }
   const nativeLocale = visibleText(native.locale)
   if (nativeLocale === undefined) {
-    return try webLocaleFallback(options)
+    // Only the locale was blank: keep the native hour cycle unless the
+    // caller named its own fallback for it.
+    return try webLocaleFallback({ ...options, fallbackHour24: options.fallbackHour24 ?? native.hour24 })
   }
   return {
     locale: nativeLocale,
