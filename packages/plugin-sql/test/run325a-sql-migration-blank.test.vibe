@@ -1,0 +1,10 @@
+// run325a-sql-migration-blank
+import { assert, it } from "@effect/vitest"
+import { prepareSqlStore } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  const refused = prepareSqlStore([{ revision: 1, checksum: " ", sql: "select 1" }] as never) catch () => "refused"
+  try Effect.try(() => {
+    assert.equal(refused, "refused")
+  })
+})
