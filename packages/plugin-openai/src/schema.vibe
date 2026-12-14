@@ -1040,8 +1040,10 @@ export function normalizeWireToolChoice(
 
 export function parseToolCallArguments(raw: unknown): ToolCallArgsObject | string {
   if (typeof raw === "string") {
+    const trimmed = raw.trim()
+    if (trimmed === "" || trimmed === "null") return {}
     try {
-      const parsed: unknown = JSON.parse(raw)
+      const parsed: unknown = JSON.parse(trimmed)
       if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
         return parsed as ToolCallArgsObject
       }
