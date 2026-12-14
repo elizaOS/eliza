@@ -8,5 +8,10 @@ it.effect("a consumer build is archived only under a named archive", () => effec
       buildAndroidConsumer({ variants: ["free"], verify: { command: "true", args: [] }, archive: { metadata: {} } })
     } catch (error) { message = error.message }
     assert.strictEqual(message, "Invalid Android archive name")
+    let noArchive = ""
+    try {
+      buildAndroidConsumer({ variants: ["free"], verify: { command: "true", args: [] }, project: "../x" })
+    } catch (error) { noArchive = error.message }
+    assert.strictEqual(noArchive, "Android project and output must be relative paths")
   })
 })
