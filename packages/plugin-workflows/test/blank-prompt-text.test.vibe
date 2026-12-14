@@ -1,0 +1,24 @@
+// spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"
+import { assert, it } from "@effect/vitest"
+import { editPrompt, normalizePromptCron, schedulePrompt, visibleText } from "../src/automations.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+  assert.strictEqual(normalizePromptCron("\uFFFC"), undefined)
+  assert.strictEqual(normalizePromptCron(" 0  9 * * * "), "0 9 * * *")
+})
+
+it.effect("no prompt is scheduled or edited by blank-rendering text", effect () => {
+  const runtime = {} as never
+  const draft = { name: "\u200b", instructions: "Water the plants", cron: "0 9 * * *", timeZone: "UTC", deliveryConversationId: "c1" } as never
+  const scheduled = try schedulePrompt(runtime, draft)
+  assert.strictEqual(scheduled.kind, "refused")
+  const blankInstructions = try schedulePrompt(runtime, { ...(draft as object), name: "Plants", instructions: "\u2800" } as never)
+  assert.strictEqual(blankInstructions.kind, "refused")
+  const row = { kind: "prompt", label: "scheduled prompt", id: "p1", name: "Plants", on: true, schedule: { kind: "cron", expression: "0 9 * * *", timeZone: "UTC" }, timeZone: "UTC", revision: 1, lastRan: "never" } as never
+  const edited = try editPrompt(runtime, row, { name: "\u0301" })
+  assert.strictEqual(edited.applied, false)
+  assert.strictEqual(edited.code, "AUTOMATION_NOT_APPLIED")
+})
