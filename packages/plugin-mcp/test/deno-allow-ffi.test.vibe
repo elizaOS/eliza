@@ -1,0 +1,11 @@
+// spec/mcp/index.md, "A Deno server does not load native code through FFI"
+import { assert, it } from "@effect/vitest"
+import { validateStdioArgs } from "../src/policy.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.notStrictEqual(validateStdioArgs("deno", ["run", "--allow-ffi", "server.ts"]), undefined)
+    assert.notStrictEqual(validateStdioArgs("deno", ["run", "--allow-ffi=/tmp/libx.so", "server.ts"]), undefined)
+    assert.strictEqual(validateStdioArgs("deno", ["run", "--allow-read=/tmp", "server.ts"]), undefined)
+  })
+})
