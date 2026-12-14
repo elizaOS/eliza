@@ -1,0 +1,9 @@
+// spec/agent/notifications.md, "Marking a notice read answers ok only when this call durably marked an unread notice"
+import { assert, it } from "@effect/vitest"
+import { canonicalNoticeUuid } from "../src/notifications/routes.vibe"
+
+it("a notification uuid is read past its casing (spec/agent/notifications.md, 'Marking a notice read answers ok only when this call durably marked an unread notice')", () => {
+    assert.strictEqual(canonicalNoticeUuid("550E8400-E29B-41D4-A716-446655440000"), "550e8400-e29b-41d4-a716-446655440000")
+    assert.strictEqual(canonicalNoticeUuid("550e8400-e29b-41d4-a716-446655440000"), "550e8400-e29b-41d4-a716-446655440000")
+    assert.strictEqual(canonicalNoticeUuid("not-a-uuid"), undefined)
+})
