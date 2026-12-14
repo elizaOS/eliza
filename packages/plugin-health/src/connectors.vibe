@@ -191,6 +191,10 @@ const appleSleepValues = new Set(["asleep", "asleepcore", "asleepdeep", "asleepr
 const appleExcludedSleepValues = new Set(["awake", "inbed", "hkcategoryvaluesleepanalysisawake", "hkcategoryvaluesleepanalysisinbed", "0", "2"])
 const googleFitSleepActivities = new Set([72, 109, 110, 111])
 
+function firstPresentSource(...values: readonly (string | undefined)[]): string | undefined {
+  return values.find((value) => typeof value === "string" && value.trim() !== "")
+}
+
 function normalizeSourceSegment(raw: string | undefined, fallback: string): string {
   const cleaned = (raw ?? "").trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "")
   return cleaned === "" ? fallback : cleaned
@@ -234,13 +238,13 @@ function makeSpan(fromMs: number | undefined, untilMs: number | undefined): Heal
 }
 
 function appleSourceId(item: { readonly sourceId?: string; readonly sourceRevision?: { readonly source?: { readonly bundleIdentifier?: string; readonly name?: string } }; readonly sourceName?: string; readonly device?: string }): string {
-  const raw = item.sourceId ?? item.sourceRevision?.source?.bundleIdentifier ?? item.sourceRevision?.source?.name ?? item.sourceName ?? item.device
+  const raw = firstPresentSource(item.sourceId, item.sourceRevision?.source?.bundleIdentifier, item.sourceRevision?.source?.name, item.sourceName, item.device)
   return `apple-health:${normalizeSourceSegment(raw, "device")}`
 }
 
 function healthConnectSourceId(item: { readonly sourceId?: string; readonly metadata?: { readonly dataOrigin?: { readonly packageName?: string }; readonly device?: { readonly manufacturer?: string; readonly model?: string } } }): string {
   const deviceLabel = [item.metadata?.device?.manufacturer, item.metadata?.device?.model].filter((part): part is string => typeof part === "string" && part.trim() !== "").join("-")
-  const raw = item.sourceId ?? item.metadata?.dataOrigin?.packageName ?? (deviceLabel === "" ? undefined : deviceLabel)
+  const raw = firstPresentSource(item.sourceId, item.metadata?.dataOrigin?.packageName, deviceLabel === "" ? undefined : deviceLabel)
   return `health-connect:${normalizeSourceSegment(raw, "device")}`
 }
 
@@ -389,7 +393,7 @@ export effect function decodeGoogleFitPayload(ownerId: string, payload: unknown)
       const untilMs = parseTimestampMs(point.endTimeMillis) ?? parseNanosToMs(point.endTimeNanos)
       const span = makeSpan(fromMs, untilMs)
       if (span === undefined) continue
-      const sourceId = googleFitSourceId(point.originDataSourceId ?? datasetSource)
+      const sourceId = googleFitSourceId(firstPresentSource(point.originDataSourceId, datasetSource))
       const dataType = (point.dataTypeName ?? datasetSource ?? "").toLowerCase()
       if (dataType.includes("sleep")) {
         const segmentCode = point.value?.[0]?.intVal
@@ -416,7 +420,7 @@ export effect function decodeGoogleFitPayload(ownerId: string, payload: unknown)
   for (const session of decoded.value.session ?? []) {
     const span = makeSpan(parseTimestampMs(session.startTimeMillis), parseTimestampMs(session.endTimeMillis))
     if (span === undefined) continue
-    const sourceId = googleFitSourceId(session.application?.packageName ?? session.application?.name ?? session.name)
+    const sourceId = googleFitSourceId(firstPresentSource(session.application?.packageName, session.application?.name, session.name))
     const isSleep = (session.activityType !== undefined && googleFitSleepActivities.has(session.activityType))
       || (session.name?.toLowerCase().includes("sleep") ?? false)
     observations.push({ subjectId, sourceId, kind: isSleep ? "SleepInterval" : "ActivityInterval", span })
