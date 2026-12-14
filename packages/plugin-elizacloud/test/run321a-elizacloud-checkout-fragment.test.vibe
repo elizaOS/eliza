@@ -1,0 +1,10 @@
+// run321a-elizacloud-checkout-fragment
+import { assert, it } from "@effect/vitest"
+import { parseSecureCheckoutUrl } from "../src/connection.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.equal(parseSecureCheckoutUrl("https://example.com/pay#frag"), undefined)
+    assert.ok(parseSecureCheckoutUrl("https://example.com/pay") !== undefined)
+  })
+})

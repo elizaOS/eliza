@@ -45,7 +45,7 @@ export function parseSecureCheckoutUrl(raw: string): URL | undefined {
   if (trimmed === "") return undefined
   try {
     const parsed = new URL(trimmed)
-    if (parsed.username !== "" || parsed.password !== "") return undefined
+    if (parsed.username !== "" || parsed.password !== "" || parsed.hash !== "") return undefined
     const secure = parsed.protocol === "https:" || (parsed.protocol === "http:" && isLoopbackHostname(parsed.hostname))
     return secure ? parsed : undefined
   } catch {
