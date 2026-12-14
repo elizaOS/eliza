@@ -346,6 +346,17 @@ function extractDocBodyElements(elements: unknown, chunks: string[]): void {
   }
 }
 
+function segmentTexts(value: unknown): string[] {
+  const segments = asRecord(value)
+  if (segments === null) return []
+  return Object.values(segments).flatMap((segment) => {
+    const chunks: string[] = []
+    extractDocBodyElements(asRecord(segment)?.content, chunks)
+    const text = chunks.join("").trim()
+    return text === "" ? [] : [text]
+  })
+}
+
 export function extractDocPlainText(doc: DriveDocDocument): string {
   const chunks: string[] = []
   if (doc.tabs.length > 0) {
@@ -355,10 +366,14 @@ export function extractDocPlainText(doc: DriveDocDocument): string {
       const docTab = asRecord(tab.documentTab)
       const body = asRecord(docTab?.body)
       if (title !== "" && doc.tabs.length > 1) chunks.push(`# ${title}\n`)
+      for (const text of segmentTexts(docTab?.headers)) chunks.push(`${text}\n`)
       extractDocBodyElements(body?.content, chunks)
+      for (const text of [...segmentTexts(docTab?.footnotes), ...segmentTexts(docTab?.footers)]) chunks.push(`${text}\n`)
     }
   } else {
+    for (const text of segmentTexts(doc.raw.headers)) chunks.push(`${text}\n`)
     extractDocBodyElements(doc.body?.content, chunks)
+    for (const text of [...segmentTexts(doc.raw.footnotes), ...segmentTexts(doc.raw.footers)]) chunks.push(`${text}\n`)
   }
   return chunks.join("").trim()
 }
