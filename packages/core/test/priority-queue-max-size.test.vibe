@@ -1,0 +1,36 @@
+// spec/core/priorityQueue.md, "Dequeue returns a bounded prefix and selective drain preserves all other items"
+import { assert, it } from "@effect/vitest"
+import { PriorityQueue } from "../src/index.vibe"
+
+it("a fractional or negative priority-queue bound warns at the whole bound it names (spec/core/priorityQueue.md, \"Dequeue returns a bounded prefix and selective drain preserves all other items\")", () => {
+  const warnings: Array<[number, number]> = []
+  const fractional = new PriorityQueue<string>({
+    getPriority: () => "normal",
+    maxSize: 2.5,
+    onOverflowWarning: (sizeAfter, maxSize) => warnings.push([sizeAfter, maxSize]),
+  })
+  fractional.enqueue("a")
+  fractional.enqueue("b")
+  assert.deepStrictEqual(warnings, [])
+  fractional.enqueue("c")
+  assert.deepStrictEqual(warnings, [[3, 2]])
+
+  const negativeWarnings: Array<[number, number]> = []
+  const negative = new PriorityQueue<string>({
+    getPriority: () => "normal",
+    maxSize: -1,
+    onOverflowWarning: (sizeAfter, maxSize) => negativeWarnings.push([sizeAfter, maxSize]),
+  })
+  negative.enqueue("a")
+  assert.deepStrictEqual(negativeWarnings, [[1, 0]])
+
+  const unbounded = new PriorityQueue<string>({
+    getPriority: () => "normal",
+    maxSize: Number.NaN,
+    onOverflowWarning: (sizeAfter, maxSize) => warnings.push([sizeAfter, maxSize]),
+  })
+  unbounded.enqueue("a")
+  unbounded.enqueue("b")
+  unbounded.enqueue("c")
+  assert.deepStrictEqual(warnings, [[3, 2]])
+})
