@@ -1,0 +1,13 @@
+// spec/os/android/messages.md, "Story: Send only what I reviewed, once"
+import { assert, it } from "@effect/vitest"
+import { reviewMms, reviewSms, visibleText } from "../src/bridges/definitions/messages.ts"
+
+it("no SMS or MMS is reviewed with a blank-rendering body", () => {
+  const draft = { recipients: ["+15550100101"], body: "\u200b" }
+  assert.deepStrictEqual(reviewSms(draft, {} as never), { problem: "empty-body" })
+  assert.deepStrictEqual(reviewSms({ ...draft, body: "\uFFFC" }, {} as never), { problem: "empty-body" })
+  assert.strictEqual("review" in reviewSms({ ...draft, body: "Running late" }, {} as never), true)
+  const status = { sendMode: "direct", mmsSend: true, roles: { sms: { held: true } } } as never
+  assert.deepStrictEqual(reviewMms({ ...draft, attachments: [] }, status), { problem: "empty-message" })
+  assert.strictEqual(visibleText("\u{16FE4}"), undefined)
+})

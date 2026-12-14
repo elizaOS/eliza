@@ -287,6 +287,20 @@ export const MMS_MAX_TOTAL_BYTES = 1024 * 1024;
 export const SMS_JOURNAL_MAX = 200;
 export const SMS_MAX_PARTS = 50;
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  const trimmed = value.trim();
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined;
+}
+
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u;
 const MMS_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const OPERATION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
@@ -405,7 +419,7 @@ export function reviewSms(
   const recipients = recipientsOf(draft.recipients, direct ? SMS_DIRECT_MAX_RECIPIENTS : SMS_MAX_RECIPIENTS);
   if (!Array.isArray(recipients)) return { problem: recipients };
   const body = draft.body;
-  if (typeof body !== "string" || body.trim() === "") return { problem: "empty-body" };
+  if (typeof body !== "string" || visibleText(body) === undefined) return { problem: "empty-body" };
   if (body.length > (direct ? SMS_DIRECT_MAX_BODY : SMS_MAX_BODY)) return { problem: "body-too-long" };
   if (direct && (body.includes("\0") || LONE_SURROGATE.test(body))) return { problem: "invalid-body" };
   const chosen = draft.subscriptionId !== undefined && draft.subscriptionId !== null;
@@ -435,7 +449,7 @@ export function reviewMms(
     attachments.push({ contentType: one.contentType, name: one.name, bytes: one.bytes });
   }
   if (attachments.reduce((total, one) => total + one.bytes.length, 0) > MMS_MAX_TOTAL_BYTES) return { problem: "too-large" };
-  if (body.trim() === "" && attachments.length === 0) return { problem: "empty-message" };
+  if (visibleText(body) === undefined && attachments.length === 0) return { problem: "empty-message" };
   const subscriptionId = simOf(draft.subscriptionId, status);
   return typeof subscriptionId === "number" ? { review: { recipients, body, attachments, subscriptionId } } : { problem: subscriptionId };
 }
