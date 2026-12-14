@@ -600,7 +600,7 @@ module node {
 
     async deleteRoomsByWorldIds(worldIds: Core.UUID[]): Promise<void> {
       if (worldIds.length === 0) return
-      this.openDb().prepare(`DELETE FROM eliza_rooms WHERE world_id IN (${qMarks(worldIds.length)})`).run(...worldIds)
+      this.openDb().prepare(`DELETE FROM eliza_rooms WHERE agent_id = ? AND world_id IN (${qMarks(worldIds.length)})`).run(this.agentId, ...worldIds)
     }
 
     async createRoomParticipants(entityIds: Core.UUID[], roomId: Core.UUID): Promise<Core.UUID[]> {
