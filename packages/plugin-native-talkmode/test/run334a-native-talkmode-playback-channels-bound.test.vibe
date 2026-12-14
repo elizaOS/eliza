@@ -18,6 +18,8 @@ describe("observeTalkPlaybackFrames channels", () => {
     try scoped(effect {
       try observeTalkPlaybackFrames(() => session as never, (frame) => { frames.push(frame) }, port as never)
       handler?.({ provider: "local-inference", pcm16: "AAAA", sampleRate: 24000, channels: 64, samples: 480, timestamp: 1000, frameIndex: 0 })
+      handler?.({ provider: "local-inference", pcm16: "AAAA", sampleRate: 24000, channels: 2.5, samples: 480, timestamp: 1010, frameIndex: 1 })
+      handler?.({ provider: "local-inference", pcm16: "AAAA", sampleRate: 24000.5, channels: 2, samples: 480.5, timestamp: 1015, frameIndex: 2 })
       handler?.({ provider: "local-inference", pcm16: "BBBB", sampleRate: 24000, channels: 2, samples: 480, timestamp: 1020, frameIndex: 1 })
     })
     try Effect.try(() => assert.deepStrictEqual(frames.map((frame) => frame.channels), [2]))
