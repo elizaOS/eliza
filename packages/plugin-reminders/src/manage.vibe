@@ -118,12 +118,19 @@ export function dueMinuteOf(params: Params): number | null | undefined | "invali
 
 export function subtasksOf(value: unknown): ReminderSubtask[] | undefined {
   if (!Array.isArray(value)) return undefined
+  const seen = new Set<string>()
+  const freshId = (wanted: string | undefined): string => {
+    let id = wanted ?? newId("sub")
+    while (seen.has(id)) id = newId("sub")
+    seen.add(id)
+    return id
+  }
   return value.flatMap((entry: unknown): ReminderSubtask[] => {
-    if (typeof entry === "string") return entry.trim() === "" ? [] : [{ id: newId("sub"), title: entry.trim(), done: false }]
+    if (typeof entry === "string") return entry.trim() === "" ? [] : [{ id: freshId(undefined), title: entry.trim(), done: false }]
     if (typeof entry !== "object" || entry === null) return []
     const row = paramsOf(entry)
     const title = text(row, "title")
-    return title === undefined ? [] : [{ id: text(row, "id") ?? newId("sub"), title, done: flag(row, "done") ?? false }]
+    return title === undefined ? [] : [{ id: freshId(text(row, "id")), title, done: flag(row, "done") ?? false }]
   })
 }
 

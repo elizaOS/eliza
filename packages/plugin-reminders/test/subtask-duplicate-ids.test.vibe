@@ -1,0 +1,14 @@
+// spec/reminders/lists.md, "Each subtask is changed by its own identity"
+import { assert, it } from "@effect/vitest"
+import { subtasksOf } from "../src/manage.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const subtasks = subtasksOf([{ id: "sub-1", title: "one" }, { id: "sub-1", title: "two", done: true }]) ?? []
+    assert.strictEqual(subtasks.length, 2)
+    assert.strictEqual(subtasks[0]?.id, "sub-1")
+    assert.notStrictEqual(subtasks[1]?.id, "sub-1")
+    assert.strictEqual(subtasks[1]?.title, "two")
+    assert.isTrue(subtasks[1]?.done ?? false)
+  })
+})
