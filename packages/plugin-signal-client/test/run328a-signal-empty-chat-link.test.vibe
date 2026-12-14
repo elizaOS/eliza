@@ -1,0 +1,11 @@
+// run328a-signal-empty-chat-link
+import { assert, it } from "@effect/vitest"
+import { signalChatDeepLink } from "../src/client.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(signalChatDeepLink(""), "/signal/chats")
+    assert.strictEqual(signalChatDeepLink("  "), "/signal/chats")
+    assert.strictEqual(signalChatDeepLink("a b"), "/signal/chats/a%20b")
+  })
+})

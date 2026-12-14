@@ -310,7 +310,7 @@ export function readSignalAccountEvent(frame: unknown): SignalAccountEvent | und
 }
 
 export function signalChatDeepLink(chat: string): string {
-  return `/signal/chats/${encodeURIComponent(chat)}`
+  return chat.trim() === "" ? "/signal/chats" : `/signal/chats/${encodeURIComponent(chat)}`
 }
 
 export function signalProposalDeepLink(proposal: number): string {
