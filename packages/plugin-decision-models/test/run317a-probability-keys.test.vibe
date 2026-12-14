@@ -1,0 +1,10 @@
+// run317a-decision-models-probability-keys
+import { assert, it } from "@effect/vitest"
+import { parseSystemOneResult } from "../src/validation.vibe"
+
+it.effect("regression", effect () => {
+  const raw = { answers: { q: { type: "choice", choice: "yes", probabilities: { unknown: 0.9 }, confidence: 0.9 } } }
+  const questions = { q: { type: "choice", instructions: "Pick", criteria: { yes: "Yes", no: "No" } } }
+  const outcome = parseSystemOneResult(raw, questions as never, "test", "model", 1) catch () => undefined
+  assert.strictEqual(outcome, undefined)
+})

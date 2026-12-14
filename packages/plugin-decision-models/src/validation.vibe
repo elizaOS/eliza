@@ -322,13 +322,23 @@ effect function readProbability(value: unknown, provider: string, context: strin
   return value
 }
 
-effect function readProbabilitiesMap(value: unknown, provider: string, questionId: string) {
+effect function readProbabilitiesMap(value: unknown, provider: string, questionId: string, expectedKeys: readonly string[]) {
   if (!isPlainRecord(value)) {
     throw new DecisionModelFailed({
       provider,
       stage: "response",
       status: 502,
       detail: `Answer "${questionId}" missing probabilities map.`,
+      retryable: false,
+    })
+  }
+  const keys = Object.keys(value)
+  if (keys.length !== expectedKeys.length || expectedKeys.some((key) => !Object.hasOwn(value, key))) {
+    throw new DecisionModelFailed({
+      provider,
+      stage: "response",
+      status: 502,
+      detail: `Answer "${questionId}" probabilities do not name its options.`,
       retryable: false,
     })
   }
@@ -426,7 +436,7 @@ export effect function parseSystemOneResult(
       answers[id] = {
         type: "choice",
         choice: entry.choice,
-        probabilities: try readProbabilitiesMap(entry.probabilities, provider, id),
+        probabilities: try readProbabilitiesMap(entry.probabilities, provider, id, Object.keys(question.criteria)),
         confidence: try readProbability(entry.confidence, provider, `${id}.confidence`),
       }
     } else {
@@ -462,7 +472,7 @@ export effect function parseSystemOneResult(
         type: "score",
         score: entry.score,
         legend,
-        probabilities: try readProbabilitiesMap(entry.probabilities, provider, id),
+        probabilities: try readProbabilitiesMap(entry.probabilities, provider, id, question.criteria.map((_, index) => String(index))),
         confidence: try readProbability(entry.confidence, provider, `${id}.confidence`),
       }
     }
