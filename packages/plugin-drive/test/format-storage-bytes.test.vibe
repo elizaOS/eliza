@@ -1,0 +1,11 @@
+// spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action"
+import { assert, it } from "@effect/vitest"
+import { formatStorageBytes } from "../src/agent/safety.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(formatStorageBytes(Number.NaN), "")
+    assert.strictEqual(formatStorageBytes(-5), "")
+    assert.strictEqual(formatStorageBytes(2048), "2.0 KB")
+  })
+})
