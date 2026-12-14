@@ -1,0 +1,19 @@
+// spec/core/ambientManagers.md, "A symbol slot is the single source of manager identity"
+import { assert, it } from "@effect/vitest"
+import { getAmbientSingleton, setAmbientSingleton } from "../src/ambient-context.vibe"
+
+it("an ambient singleton is built once even when it is undefined (spec/core/ambientManagers.md)", () => {
+  const key = Symbol("ambient-singleton-undefined")
+  let calls = 0
+  const factory = () => {
+    calls += 1
+    return undefined
+  }
+  assert.isUndefined(getAmbientSingleton(key, factory))
+  assert.isUndefined(getAmbientSingleton(key, factory))
+  assert.strictEqual(calls, 1)
+  const stored = Symbol("ambient-singleton-stored-undefined")
+  setAmbientSingleton(stored, undefined)
+  assert.isUndefined(getAmbientSingleton(stored, factory))
+  assert.strictEqual(calls, 1)
+})
