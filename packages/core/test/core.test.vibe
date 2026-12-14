@@ -7,7 +7,7 @@ import { providerError, scriptedModels, type ScriptedReply, type SeenCall } from
 import { scriptedOAuthProvider } from "./support/oauth.ts"
 import { loopback } from "./support/servers.ts"
 import { DatabaseAdapter } from "../src/database.vibe"
-import { parseAndValidateCharacter } from "../src/character-schema.vibe"
+import { parseAndValidateCharacter, validateCharacter } from "../src/character-schema.vibe"
 import { actionToJsonSchemaOrThrow } from "../src/actions/action-schema.vibe"
 import { validateToolArgsOrThrow } from "../src/actions/validate-tool-args.vibe"
 import { SqliteAdapter, SqliteStore } from "./support/sqlite-adapter.ts"
@@ -6619,4 +6619,10 @@ it.effect('A later send handler keeps the message connector it shares a source w
     [found?.capabilities, typeof found?.editHandler, typeof found?.typingHandler, "sendHandler" in (found ?? {}), sent, edited, typed],
     [["send_message", "edit_message"], "function", "function", false, ["late:hello"], ["edited"], ["typing"]],
   ))
+})
+
+it("rejects non-record settings.secrets instead of passing it through (spec/core/runtime.md, \"Story: Initialize an explicit host composition\")", () => {
+  assert.strictEqual(validateCharacter({ name: "Eliza", settings: { secrets: "abc" } }).success, false)
+  assert.strictEqual(validateCharacter({ name: "Eliza", settings: { secrets: { KEY: { nested: true } } } }).success, false)
+  assert.strictEqual(validateCharacter({ name: "Eliza", settings: { secrets: { KEY: "value" } } }).success, true)
 })
