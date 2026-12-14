@@ -113,6 +113,13 @@ function serializedFailureError(error: unknown): string {
   try {
     return JSON.stringify(error) ?? "failed"
   } catch {
+    if (error !== null && typeof error === "object") {
+      const record = error as Record<string, unknown>
+      const fields = [record.code, record.message, record.name].filter(
+        (field) => typeof field === "string" || typeof field === "number" || typeof field === "bigint",
+      )
+      if (fields.length > 0) return `${String(error)} ${fields.join(" ")}`
+    }
     return String(error)
   }
 }

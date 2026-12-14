@@ -7,7 +7,13 @@ it("a repeated failure whose error object points back at itself still counts (sp
     circular.self = circular
     assert.strictEqual(
         getFailureSignature({ toolName: "search", success: false, error: circular }),
-        "search:[object Object]",
+        "search:[object Object] boom",
+    )
+    const other: Record<string, unknown> = { code: "bang" }
+    other.self = other
+    assert.notStrictEqual(
+        getFailureSignature({ toolName: "search", success: false, error: other }),
+        getFailureSignature({ toolName: "search", success: false, error: circular }),
     )
     assert.strictEqual(
         getFailureSignature({ toolName: "search", success: false, error: 10n }),
