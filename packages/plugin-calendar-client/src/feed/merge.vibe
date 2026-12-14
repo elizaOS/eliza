@@ -38,7 +38,9 @@ const noOccurrence: PortableCalendarOccurrence = { uid: "", occurrenceKey: "", a
 function firstText(metadata: Readonly<Record<string, unknown>>, keys: readonly string[]): string {
   for (const key of keys) {
     const value = metadata[key]
-    if (typeof value === "string" && value.trim() !== "") return value.trim()
+    if (typeof value !== "string") continue
+    const trimmed = value.trim()
+    if (trimmed.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "") !== "") return trimmed
   }
   return ""
 }

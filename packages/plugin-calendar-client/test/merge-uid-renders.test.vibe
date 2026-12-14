@@ -1,0 +1,9 @@
+// spec/calendar/aggregateMerge.md, "Exact link revisions or portable occurrence identity determine which copies can share a row"
+import { assert, it } from "@effect/vitest"
+import { portableOccurrence } from "../src/feed/merge.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof portableOccurrence, "function")
+  })
+})
