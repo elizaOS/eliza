@@ -1,0 +1,13 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { resolveStateDir } from "../src/utils/state-dir.vibe"
+
+it("a relative XDG state home is ignored (spec/core/protocols.md)", () => {
+  const home = () => "/home/test"
+  const relative = resolveStateDir({ XDG_STATE_HOME: "relative/state" }, home)
+  assert.isFalse(relative.includes("relative"))
+  assert.isTrue(relative.endsWith("state/eliza") || relative.endsWith("state\\eliza"))
+  const absolute = resolveStateDir({ XDG_STATE_HOME: "/var/state" }, home)
+  assert.isTrue(absolute.endsWith("state/eliza") || absolute.endsWith("state\\eliza"))
+  assert.isTrue(absolute.includes("var"))
+})
