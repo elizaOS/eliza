@@ -1,0 +1,12 @@
+// spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile"
+import { assert, it } from "@effect/vitest"
+import { toInt } from "../src/store/connection.vibe"
+
+it("a stored count is read only when it can hold exactly (spec/cloud/deployment.md)", () => {
+  assert.isNaN(toInt(1.5))
+  assert.isNaN(toInt(Number.POSITIVE_INFINITY))
+  assert.isNaN(toInt("99999999999999999999"))
+  assert.isNaN(toInt(10n ** 30n))
+  assert.strictEqual(toInt("42"), 42)
+  assert.strictEqual(toInt(42n), 42)
+})
