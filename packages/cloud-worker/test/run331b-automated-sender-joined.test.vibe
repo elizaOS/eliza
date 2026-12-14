@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { mailTriageFields } from "../src/google-read.vibe"
+
+const automated = (from: string) => mailTriageFields([], new Map([["from", from]]), "me@example.org").triageReason
+
+it("A no-reply sender is automated however its parts are joined", () => {
+  for (const from of ["no-reply@example.org", "no_reply@example.org", "no.reply@example.org", "do-not-reply@example.org"])
+    assert.strictEqual(automated(from).includes("automated sender"), true, from)
+  assert.strictEqual(automated("ada@example.org").includes("automated sender"), false)
+})
