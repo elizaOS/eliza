@@ -75,6 +75,13 @@ function spokenRuns(text: string): Fragment[][] {
         add(tens + unit, false)
         index += 1 + hyphen
       } else add(`${tens}0`, false)
+    } else if (token === "hundred") {
+      const last = run.at(-1)
+      if (last === undefined || last.homophone) end()
+      else {
+        last.digits += "00"
+        open = false
+      }
     } else if (repeated !== undefined) {
       const unit = unitDigit(tokens[index + 1])
       if (unit === undefined) {
