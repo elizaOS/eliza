@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseWebVtt } from "../src/zoom-import.vibe"
+
+describe("parseWebVtt voice class", () => {
+  it.effect("names the speaker a classed WebVTT voice span names", effect () => {
+    const cues = parseWebVtt(["WEBVTT", "", "1", "00:00:01.000 --> 00:00:03.500", "<v.loud Alice>Welcome.</v>"].join("\n"))
+    try Effect.try(() => {
+      assert.strictEqual(cues.length, 1)
+      assert.strictEqual(cues[0]?.speakerLabel, "Alice")
+      assert.strictEqual(cues[0]?.text, "Welcome.")
+    })
+  })
+})
