@@ -315,10 +315,10 @@ export function parseKeyValueXml<T = Record<string, unknown>>(
   if (!isUtf8WithinByteBudget(text, MAX_XML_INPUT_BYTES)) return null
 
   let xmlContent: string | null = null
-  const responseStart = text.indexOf("<response>")
+  const responseStart = indexOfXmlMarkup(text, "<response>")
   if (responseStart !== -1) {
     const contentStart = responseStart + "<response>".length
-    const responseEnd = text.indexOf("</response>", contentStart)
+    const responseEnd = indexOfXmlMarkup(text, "</response>", contentStart)
     if (responseEnd !== -1) {
       if (responseEnd - contentStart > MAX_XML_BODY_BYTES) return null
       xmlContent = text.slice(contentStart, responseEnd)
@@ -383,6 +383,42 @@ const XML_LIST_ITEM_TAGS: Record<string, RegExp | undefined> = {
 function isUtf8WithinByteBudget(value: string, maxBytes: number): boolean {
   if (value.length > maxBytes) return false
   return value.length * 3 <= maxBytes || utf8ByteLength(value) <= maxBytes
+}
+
+// A response element quoted inside a comment, processing instruction, or
+// CDATA section is not markup: the exact "<response>" search took a
+// commented-out or quoted response ahead of the real one and returned its
+// fields, and a "</response>" inside such a section ended the real wrapper
+// early and lost every field. Skip those sections when locating the wrapper.
+const XML_SECTION_OPENERS: Array<[string, string]> = [
+  ["<!--", "-->"],
+  ["<?", "?>"],
+  ["<![CDATA[", "]]>"],
+]
+
+function indexOfXmlMarkup(
+  input: string,
+  needle: string,
+  start = 0,
+): number {
+  let cursor = start
+  for (;;) {
+    const found = input.indexOf(needle, cursor)
+    if (found === -1) return -1
+    let sectionStart = -1
+    let terminator = ""
+    for (const [opener, closer] of XML_SECTION_OPENERS) {
+      const at = input.indexOf(opener, cursor)
+      if (at !== -1 && at < found && (sectionStart === -1 || at < sectionStart)) {
+        sectionStart = at
+        terminator = closer
+      }
+    }
+    if (sectionStart === -1) return found
+    const sectionEnd = input.indexOf(terminator, sectionStart + 2)
+    if (sectionEnd === -1) return -1
+    cursor = sectionEnd + terminator.length
+  }
 }
 
 function scanXmlElements(
