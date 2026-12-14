@@ -1,0 +1,10 @@
+// spec/core/capabilityRouting.md, "Story: Route to a local or remote runner"
+import { assert, it } from "@effect/vitest"
+import { normalizeSandboxEntryType } from "../src/capabilities/remote-runner.vibe"
+
+it("a sandbox entry type is read however it is cased (spec/core/capabilityRouting.md)", () => {
+  assert.strictEqual(normalizeSandboxEntryType("DIR"), "dir")
+  assert.strictEqual(normalizeSandboxEntryType(" File "), "file")
+  assert.strictEqual(normalizeSandboxEntryType("Symlink"), "symlink")
+  assert.strictEqual(normalizeSandboxEntryType(undefined), "other")
+})

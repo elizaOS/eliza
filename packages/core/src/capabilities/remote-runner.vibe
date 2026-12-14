@@ -62,8 +62,9 @@ export interface RemoteRunnerClient {
 export function normalizeSandboxEntryType(
   type: string | undefined,
 ): SandboxEntryInfo["type"] {
-  if (type === "dir" || type === "directory") return "dir"
-  if (type === "file") return "file"
-  if (type === "symlink") return "symlink"
+  const normalized = type?.trim().toLowerCase()
+  if (normalized === "dir" || normalized === "directory") return "dir"
+  if (normalized === "file") return "file"
+  if (normalized === "symlink") return "symlink"
   return "other"
 }
