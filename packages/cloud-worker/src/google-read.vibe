@@ -75,7 +75,7 @@ const triageReasonText = {
 } satisfies Record<TriageReason, string>
 
 export function headerMap(payload: MailPart | undefined) {
-  return new Map((payload?.headers ?? []).map((header) => [header.name.toLowerCase(), header.value]))
+  return new Map((payload?.headers ?? []).map((header) => [header.name.trim().toLowerCase(), header.value] as const).filter(([name]) => name !== ""))
 }
 
 export function mailAttachmentHint(payload: MailPart | undefined, headers: ReadonlyMap<string, string>): boolean {

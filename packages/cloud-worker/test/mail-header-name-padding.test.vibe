@@ -1,0 +1,10 @@
+// spec/cloud/services/google/mailRead.md, "Story: Read my mail through the grant I chose"
+import { assert, it } from "@effect/vitest"
+import { headerMap } from "../src/google-read.vibe"
+
+it("a mail header is read past its padding (spec/cloud/services/google/mailRead.md)", () => {
+  const headers = headerMap({ headers: [{ name: " From ", value: "a@example.com" }, { name: "Subject", value: "hi" }, { name: "  ", value: "x" }] })
+  assert.strictEqual(headers.get("from"), "a@example.com")
+  assert.strictEqual(headers.get("subject"), "hi")
+  assert.isFalse(headers.has(""))
+})
