@@ -1,0 +1,10 @@
+// run324a-computeruse-dotdotdot-folder
+import { assert, it } from "@effect/vitest"
+import { validateFilePath } from "../src/security.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.equal(validateFilePath("/home/user/.../notes.txt").allowed, true)
+    assert.equal(validateFilePath("/home/user/.../.ssh/id_rsa").allowed, false)
+  })
+})
