@@ -1,0 +1,16 @@
+// run318a-native-wifi-quoted-ssid
+import { assert, it } from "@effect/vitest"
+import { joinNativeWifi } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  const device = {
+    getCapabilities: async () => ({ approvedJoin: true, internetPanel: true }),
+    addNetworkWithApproval: async () => ({ status: "connected" }),
+    getConnectivity: async () => ({ ssid: '"Home"', validated: true, captivePortal: false }),
+  }
+  const joined = try joinNativeWifi({ ssid: "Home" } as never, device as never)
+  try Effect.try(() => {
+    assert.ok(JSON.stringify(joined.report).includes("Home"))
+    assert.equal(JSON.stringify(joined.report).includes('\\"'), false)
+  })
+})

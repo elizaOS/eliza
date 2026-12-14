@@ -31,8 +31,9 @@ export effect function joinNativeWifi(network: ConnectOptions, device: WiFiClien
     return { receipt, report: wifiJoinReport(network.ssid, false, disconnected ? { tag: "WifiDisconnected" } : { tag: "WifiNoAnswer" }) }
   }
   const read = tryPromise(() => device.getConnectivity()) catch () => undefined
+  const observedSsid = read?.ssid == null ? null : read.ssid.replace(/^"(.*)"$/u, "$1")
   const observed: WifiRead = read === undefined ? { tag: "WifiNoAnswer" } :
-    read.ssid === null ? { tag: "WifiDisconnected" } :
-    { tag: "WifiLink", networkId: read.ssid, validated: read.validated, portal: read.captivePortal }
+    observedSsid === null || observedSsid === "<unknown ssid>" ? { tag: "WifiDisconnected" } :
+    { tag: "WifiLink", networkId: observedSsid, validated: read.validated, portal: read.captivePortal }
   return { receipt, report: wifiJoinReport(network.ssid, false, observed) }
 }
