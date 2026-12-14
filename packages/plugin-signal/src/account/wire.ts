@@ -701,9 +701,9 @@ export function computeBackupMac(payload: string, passphrase: string): string {
 
 export function verifyBearerConstantTime(providedHeader: string | undefined, expectedToken: string): boolean {
   if (providedHeader === undefined || expectedToken === "") return false
-  const prefix = "Bearer "
-  if (!providedHeader.startsWith(prefix)) return false
-  const supplied = Buffer.from(providedHeader.slice(prefix.length).trim(), "utf8")
+  const scheme = /^Bearer[ \t]+/i.exec(providedHeader)
+  if (scheme === null) return false
+  const supplied = Buffer.from(providedHeader.slice(scheme[0].length).trim(), "utf8")
   const expected = Buffer.from(expectedToken, "utf8")
   if (supplied.length !== expected.length || supplied.length === 0) return false
   return timingSafeEqual(supplied, expected)

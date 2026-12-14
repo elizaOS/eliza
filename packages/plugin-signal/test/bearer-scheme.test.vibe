@@ -1,0 +1,11 @@
+// spec/signal/index.md, "The loopback Signal bridge admits only authenticated local requests"
+import { assert, it } from "@effect/vitest"
+import { verifyBearerConstantTime } from "../src/account/wire.ts"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(verifyBearerConstantTime("bearer tok123", "tok123"), true)
+    assert.strictEqual(verifyBearerConstantTime("Bearer\ttok123", "tok123"), true)
+    assert.strictEqual(verifyBearerConstantTime("bearer wrong1", "tok123"), false)
+  })
+})
