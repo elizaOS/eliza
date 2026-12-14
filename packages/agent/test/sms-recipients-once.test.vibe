@@ -1,0 +1,9 @@
+// spec/agent/deviceActions/operations.md, "A proposal is valid only when its shape, its need and its binding all hold"
+import { assert, it } from "@effect/vitest"
+import { distinctRecipients } from "../src/device-actions/operation-schemas/telephony.vibe"
+
+it("a message is sent to each recipient only once however the number is written (spec/agent/deviceActions/operations.md)", () => {
+    assert.isFalse(distinctRecipients(["+15551234", "15551234"]))
+    assert.isFalse(distinctRecipients(["0015551234", "+15551234"]))
+    assert.isTrue(distinctRecipients(["+15551234", "+15559876"]))
+})

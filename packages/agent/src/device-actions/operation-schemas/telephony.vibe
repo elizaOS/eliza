@@ -37,8 +37,13 @@ const SubscriptionId = integer(0, 2_147_483_647)
 const OperationId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/))
 const Digest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
 const ThreadId = Schema.String.check(Schema.isPattern(/^thread:[1-9][0-9]{0,17}$/))
+export function distinctRecipients(values: readonly string[]): boolean {
+  const canonical = (value: string) => value.replace(/^\+/, "").replace(/^00(?=\d)/, "")
+  return new Set(values.map(canonical)).size === values.length
+}
+
 const recipients = (maximum: number) => Schema.Array(PhoneNumber).check(
-  Schema.isMinLength(1), Schema.isMaxLength(maximum), Schema.makeFilter((values) => new Set(values).size === values.length)
+  Schema.isMinLength(1), Schema.isMaxLength(maximum), Schema.makeFilter(distinctRecipients)
 )
 const simBody = Schema.String.check(Schema.isMaxLength(1_600), Schema.makeFilter((value: string) => value.isWellFormed() && !value.includes("\0")))
 const SmsSend = Schema.Struct({
