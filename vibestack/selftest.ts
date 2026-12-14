@@ -21,7 +21,7 @@ import { act, ANSWERS, violated } from "./action.ts";
 import { answeringCode, cacheCredentials, collectGarbage, entry, isActionEntry, recall, store, USE_TOUCH_MS, withFormalCache, type installedProgram as lookupTool } from "./cache.ts";
 import { createBatchAuditor, LIB_FILE, isolatedCopies, parseProofFile, readVerdict, splice } from "./prove.ts";
 import { heading, isStd } from "./parse.ts";
-import { precomputeSimulations, prepareSimulationReceipts } from "./formal.ts";
+import { precomputeSimulations, prepareProofReceipts, prepareSimulationReceipts } from "./formal.ts";
 import { exec, run as tool, toolCpuSeconds } from "./run.ts";
 import { pendingSpecs, showPending, writeLedger } from "./review.ts";
 import { codeDirs, fileCitations, filesUnder, missingCitations, packageScripts, specCompanionPaths, testInputs, testReceipt, watchStamp, writeWhole } from "./util.ts";
@@ -1016,7 +1016,7 @@ pure def sometimesSubmitted(j: Job): bool = j.stage == Pending`);
     const root = withoutSignOff(copyOfProject("spec/index.md", (s) => s.replace("Every unit costs the same", "Each unit has one price")));
     const before = ledger(root);
     const frozen = await run(root, "frozen");
-    assert.deepEqual([frozen.failed, ledger(root), frozen.said("review", /^spec\/index\.md: 1 item\(s\) to reconcile, which a check with --frozen does not record: run `pnpm check` and commit spec\/lock\.json\n[\s\S]*Each unit has one price/)?.ok, /without --frozen/.test(frozen.next)],
+    assert.deepEqual([frozen.failed, ledger(root), frozen.said("review", /^spec\/index\.md: 1 item\(s\) to reconcile, which a check with --frozen does not record: run `pnpm exec vibestack check` and commit spec\/lock\.json\n[\s\S]*Each unit has one price/)?.ok, /without --frozen/.test(frozen.next)],
       [["review"], before, false, true], frozen.text + frozen.next);
     const recorded = await run(root);
     assert.deepEqual(recorded.failed, [], recorded.text);
@@ -1451,10 +1451,13 @@ pure def alwaysValid(n: int): bool = n <= 2`);
     const index = () => readSpecs(root).find((spec) => spec.file === "spec/index.md")!;
     const shown = pending(root, index()).filter((p) => p.cited).map(showPending);
     const line = read("spec/index.md", root).split("\n").indexOf("### No more can be removed than the order holds") + 1;
-    const citedLine = read("test/app.test.vibe", root).split("\n").findIndex((entry) => entry.includes("No more can be removed than the order holds")) + 1;
-    assert.deepEqual(shown, [`spec/index.md:${line}  Story: Change my mind / No more can be removed than the order holds\n      prose changed: update the model to match, or confirm it already does\n      cited by test/app.test.vibe:${citedLine}: read them again against it`]);
+    const journey = read("test/app.test.vibe", root).split("\n");
+    const citedLine = journey.findIndex((entry) => entry.includes("No more can be removed than the order holds")) + 1;
+    const storyLine = journey.findIndex((entry) => entry.includes("Story: Change my mind")) + 1;
+    assert.ok(citedLine > 0 && storyLine > 0 && storyLine !== citedLine);
+    assert.deepEqual(shown, [`spec/index.md:${line}  Story: Change my mind / No more can be removed than the order holds\n      prose changed: update the model to match, or confirm it already does\n      cited by test/app.test.vibe:${citedLine}, test/app.test.vibe:${storyLine}: read them again against it`]);
     fs.writeFileSync(path.join(root, "test/app.test.vibe"), "\n" + read("test/app.test.vibe", root));
-    assert.deepEqual(pending(root, index()).flatMap((p) => p.cited ?? []), [`test/app.test.vibe:${citedLine + 1}`]);
+    assert.deepEqual(pending(root, index()).flatMap((p) => p.cited ?? []), [`test/app.test.vibe:${citedLine + 1}`, `test/app.test.vibe:${storyLine + 1}`]);
   });
 
   test("a shell written for a transition the spec has since renamed no longer fits the generated contract", async () => {
@@ -2083,7 +2086,7 @@ it.effect("a till", effect () => {
   });
 
   test("a run of a tool is remembered under the version of what it holds, recorded with the digest of the code that decides it", () => {
-    assert.deepEqual({ ANSWERS, code: answeringCode() }, { ANSWERS: 2, code: "f2ef1f57b03f3200da114e86ea3730d43ad58af01727c7651a6927f70a5066f8" },
+    assert.deepEqual({ ANSWERS, code: answeringCode() }, { ANSWERS: 2, code: "8c0c115ccafaecb2932d70a02da302d08f749077c6c1574c8bb50a058b5dcdae" },
       "the code that decides what a kept run of a tool holds changed (cache.ts, `answeringCode`): raise ANSWERS in action.ts if what a kept run holds changed, and either way record its digest here");
   });
 
@@ -3396,7 +3399,7 @@ pure val amountValues = Set(0, 1)`;
     const before = await run(root);
     assert.deepEqual(before.failed, ["review"], before.text);
     assert.ok(before.said("review", /story changed/) && before.said("review", /src\/ledger\.ts\n\s+contract changed/), before.text);
-    assert.match(before.next, /pnpm accept/);
+    assert.match(before.next, /Run `pnpm exec vibestack accept` only if every change clearly matches an explicit user request/);
     await run(root, "reviews");
     const after = await run(root);
     assert.deepEqual(after.failed, [], after.text);
@@ -4483,6 +4486,21 @@ export effect function flipped() {
     const { said, text } = await run(oneRule("counter", "A counter */ globalThis.INJECTED = true; /* starts at zero", "pure val initial: int = 0\npure def bump(n: int): int = n + 1"));
     assert.equal((globalThis as any).INJECTED, undefined, "the heading ran as code");
     assert.ok(said("replay", /agrees with Quint/)?.ok, text);
+  });
+
+  test("proof shards check their own files and imported lemmas without claiming unrelated proofs", async () => {
+    const root = fixtures(["highest", "ticket"], (files) => {
+      files["spec/notes.md"] = "# Notes\n";
+      files["spec/notes.proof.dfy"] = "";
+    });
+    const prepare = (name: string) => prepareProofReceipts(root, readSpecs(root), [name], root);
+    const single = await prepare("highest");
+    assert.deepEqual(single.results.map(({ where, ok }) => [where, ok]), [["highest.ts", true]]);
+    const imports = await prepare("ticket");
+    assert.deepEqual(imports.results.filter(({ ok }) => !ok), []);
+    assert.deepEqual(imports.results.map(({ where }) => where).sort(), ["highest.ts", "ticket.ts"]);
+    const empty = await prepare("notes");
+    assert.ok(empty.results.some(({ ok, summary }) => !ok && summary.includes("notes.proof.dfy has nothing to prove")));
   });
 
   test("a law that needs induction is proved by a proof file, and only then offered to the spec that imports it", async () => {
@@ -6140,7 +6158,14 @@ pure def left(a: int, b: int): int = a % b`);
     fs.writeFileSync(path.join(installed, "dist/spec.js"), "process.exit(1);\n");
     assert.deepEqual([link(), read(".git/vibestack-hook", repo)], ["", own], "an installed Vibestack from before the hook is never named");
     fs.writeFileSync(launcher, working);
-    assert.match(doctorSays(), /vibestack-hook runs a Vibestack without the worktree hook: upgrade or rebuild it in the main worktree and run `pnpm exec vibestack link`/);
+    assert.match(doctorSays(), /vibestack-hook runs a Vibestack without the worktree hook or the tool guard: upgrade or rebuild it in the main worktree and run `pnpm exec vibestack link`/);
+    fs.writeFileSync(path.join(installed, "dist/spec.js"), 'process.exit(process.argv[4] === "post-checkout" ? 0 : 1);\n');
+    assert.match(doctorSays(), /vibestack-hook runs a Vibestack without the worktree hook or the tool guard/, "a Vibestack with the worktree hook but not the tool guard is found out too");
+    fs.writeFileSync(launcher, working);
+    assert.equal(link(), "vibestack-hook (worktree hook launcher)", "link replaces a launcher an older link wrote for the installed Vibestack, which has the worktree hook but not the tool guard");
+    assert.ok(read(".git/vibestack-hook", repo).includes(`entry='${cli}'`), read(".git/vibestack-hook", repo));
+    assert.match(doctorSays(), registered);
+    fs.writeFileSync(path.join(installed, "dist/spec.js"), "process.exit(1);\n");
 
     assert.match(vibestack(repo, ["worktrees", "hook", "uninstall"]), /removed: .*vibestack-hook, vibestack\.worktreeHook=false/);
     assert.deepEqual([hookFiles(), fs.existsSync(launcher)], [["post-checkout"], false]);
@@ -7320,7 +7345,9 @@ function eachCheck() {
       const checked = answer((await cli(parent, "check", "a project", "--json")).stdout);
       assert.deepEqual([...new Set(checked.results.filter((r: Result) => !r.ok).map((r: Result) => r.stage))], ["review"], JSON.stringify(checked, null, 2));
       for (const stage of ["model", "always", "sometimes", "replay", "proof"]) assert.ok(checked.results.some((r: Result) => r.stage === stage && r.ok), stage);
-      assert.match(checked.next, /pnpm accept/);
+      assert.match(checked.next, /Run `vibestack accept` only if every change clearly matches an explicit user request/);
+      assert.match(checked.next, /Run commands from "a project"/);
+      assert.doesNotMatch(checked.next, /pnpm accept/, "the bare project has no package scripts");
       assert.ok(fs.existsSync(path.join(root, "gen/tally.ts")));
       assert.ok(!fs.existsSync(path.join(parent, "gen")));
       const accepted = await cli(parent, "accept", root);
@@ -8369,7 +8396,7 @@ await win.close();
     // Repeat upgrade on a catalog workspace preserves "catalog:" in package.json; non-catalog --from rewrites manifests instead of writing file: into catalog.
     const catalogWs = scratch({
       "package.json": JSON.stringify({ name: "ws-app", private: true, type: "module", devDependencies: { vibestack: "catalog:" } }, null, 2) + "\n",
-      "pnpm-workspace.yaml": "packages:\n  - apps/*\n\ncatalog:\n  vibestack: ^0.2.0\n",
+      "pnpm-workspace.yaml": "packages:\n  - apps/*\n\ncatalog:\n  vibestack: ^0.2.0\n  playwright: 1.0.0\n  \"@vitest/browser-playwright\": 1.0.0\n",
       "apps/web/package.json": JSON.stringify({ name: "@ws/web", private: true, devDependencies: { vibestack: "catalog:" } }, null, 2) + "\n",
     });
     fs.mkdirSync(path.join(catalogWs, "node_modules"), { recursive: true });
@@ -8382,6 +8409,7 @@ await win.close();
     assert.equal(localUpgrade.status, 0, localUpgrade.stdout + localUpgrade.stderr);
     assert.match(localUpgrade.stdout, /catalog\.vibestack removed/, localUpgrade.stdout);
     assert.doesNotMatch(localUpgrade.stderr, /signOff now defaults/, "a project without recorded reviews is not told");
+    assert.match(localUpgrade.stdout, /catalog\.@vitest\/browser-playwright -> 5\.1\.0, catalog\.playwright -> 1\.65\.0/, localUpgrade.stdout);
     fs.mkdirSync(path.join(catalogWs, "apps/web/spec"), { recursive: true });
     fs.writeFileSync(path.join(catalogWs, "apps/web/spec/lock.json"), JSON.stringify({ version: 1, specs: { "spec/index.md": { "Always nonnegative": ["prose", "quint"] } }, contracts: {}, unproved: {} }));
     const memberUpgrade = await runCli(cli, catalogWs, "upgrade", "--dry-run", "--from", project);
@@ -8465,7 +8493,7 @@ await win.close();
     assert.equal(exploreRes.status, 0, exploreRes.stdout + exploreRes.stderr);
   });
 
-  test("vibestack emulate and qa CLI commands audit, capture, verify, plan, record, and invalidate cache", verifyEmulateAndQaCli);
+  test("vibestack emulate and qa CLI commands audit, capture, verify, plan, record, run, and invalidate cache", () => verifyEmulateAndQaCli(scratchModules));
 }
 
 const LANES = process.env.CI ? Math.min(4, os.availableParallelism()) : Math.max(4, Math.min(8, os.availableParallelism()));

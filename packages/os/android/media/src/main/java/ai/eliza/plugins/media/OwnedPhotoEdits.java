@@ -1,3 +1,4 @@
+// spec/os/android/media/photoReplace.md, "Story: Get my photo back after an interrupted write"; spec/os/android/media/editCopy.md, "Recovery observes the unique owned row before it settles anything"
 package ai.eliza.plugins.media;
 import android.content.*;
 import android.database.Cursor;
@@ -306,10 +307,12 @@ public final class OwnedPhotoEdits {
     JSONObject saved = new JSONObject(record);
     if (saved.optBoolean("replace"))
       return replaceResult(token, saved);
-    boolean published = saved.optString("status").equals("saved");
-    String savedId = saved.optString("id", null);
-    if (published && savedId != null)
-      return receipt("saved", token, source(savedId));
+    String status = saved.optString("status");
+    if (status.equals("failed")) return receipt(status, token, null);
+    if (status.equals("saved")) {
+      String id = saved.optString("id", null);
+      return receipt(status, token, id == null ? null : source(id));
+    }
     // Pending rows from an interrupted save must be visible to recovery as well as published copies.
     try (Cursor row = resolver.query(
              MediaStore.setIncludePending(MediaStore.Images.Media.EXTERNAL_CONTENT_URI),
@@ -329,9 +332,6 @@ public final class OwnedPhotoEdits {
             throw new IOException("Saved-copy receipt could not be persisted");
           return receipt("saved", token, copy);
         }
-        // A previously confirmed save remains a historical success, even if its item changed.
-        if (published)
-          return receipt("saved", token, null);
         if (resolver.delete(MediaStore.setIncludePending(copy), "is_pending=1", null) != 1)
           throw new IOException("Pending copy cleanup was not confirmed");
         saved.put("status", "failed");
@@ -340,8 +340,6 @@ public final class OwnedPhotoEdits {
         return receipt("failed", token, null);
       }
     }
-    if (published)
-      return receipt("saved", token, null);
     saved.put("status", "failed");
     if (!journal.edit().putString(token, saved.toString()).commit())
       throw new IOException();

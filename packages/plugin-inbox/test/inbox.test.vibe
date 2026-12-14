@@ -125,9 +125,6 @@ import { brokerHttp, startLoopbackUnsubServer } from node
 
 const story = {
   grants: 'spec/inbox/grants.md, "Story: Grant Gmail access one step at a time"',
-  reads: 'spec/inbox/reads.md, "Story: Read my mailbox without mixing account pages or endlessly reusing a cursor"',
-  resume: 'spec/inbox/reads.md, "Story: Resume my own mailbox from what was saved, and recheck its access"',
-  plain: 'spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"',
   drafts: 'spec/inbox/drafts.md, "Story: Keep drafts recoverable across account switches and provider failures"',
   outgoing: 'spec/inbox/outgoing.md, "Story: Attach files and send exactly the email I reviewed"',
   readState: `spec/inbox/readState.md, "Story: Change a message's read state once, and never repeat a change I did not ask for"`,
@@ -362,7 +359,7 @@ it.effect(`Connect read first, upgrade once for a change, and keep cached mail w
   assert.equal((try disconnectGmailAccount({ ...cloud.client, disconnectGmail: () => Effect.void }, "grant-a")).outcome, "still-connected")
 })
 
-it.effect(`Page a folder once per message, notice a changed mailbox, and keep caches with their owner (${story.reads}; ${story.resume}; ${story.plain})`, effect () => {
+it.effect(`Page a folder once per message, notice a changed mailbox, and keep caches with their owner (spec/inbox/reads.md, "Story: Read my mailbox without mixing account pages or endlessly reusing a cursor"; spec/inbox/reads.md, "Story: Resume my own mailbox from what was saved, and recheck its access"; spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain")`, effect () => {
   const cloud = fakeCloud()
   const feed = try mailboxFeed()
   const request = { connectionId: "grant-a", folder: "inbox", search: "in:inbox" } as const

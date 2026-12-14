@@ -270,6 +270,7 @@ export const browserLauncherUpdates = Layer.succeed(LauncherUpdates, {
 })
 
 // spec/os/launcherUpdate/index.md, "A release names its variant, signer, version, download address, digest, size, version name and notes"; spec/os/launcherUpdate/index.md, "The installed version never goes down, the signing root never changes, and a phone past its first 30 seconds is never starting again"
+// spec/os/launcherUpdate/index.md, "Story: Start again where the launcher left off"
 export const updateNames = Layer.effect(UpdateNames, effect {
   const store = try KeyValueStore.KeyValueStore
   const text = store.get(keptNames) catch () => undefined

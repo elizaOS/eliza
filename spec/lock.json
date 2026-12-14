@@ -1281,13 +1281,13 @@
       ],
       "Story: Remember what of a spoken reply was heard / A heard report only moves the heard boundary of an agent reply back, and never changes the reply": [
         "62bf6958ee4d",
-        "c81d0de74bbc",
+        "659a19cc364d",
         "d00c84067f50"
       ],
       "Story: Remember what of a spoken reply was heard / The heard part and the unheard remainder together are the whole reply": [
         "4e5281f6d6ec",
         "2fb8bd0d786e",
-        "f5e4dd4cc97e"
+        "b3c2a196c6e6"
       ],
       "## Story: Read my own private data in my own conversation": [
         "e4e6d019757d"
