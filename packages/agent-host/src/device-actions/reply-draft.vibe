@@ -70,7 +70,7 @@ function participantOf(participant: string | null): Participant {
 
 const directionOf = (message: ReadMessage): Direction => message.direction === "in" ? "Received" : "Sent"
 
-function messageOf(message: ReadMessage): ThreadMessage {
+export function messageOf(message: ReadMessage): ThreadMessage {
   return {
     direction: directionOf(message),
     date: message.date,

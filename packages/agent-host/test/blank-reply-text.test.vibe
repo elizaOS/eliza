@@ -1,6 +1,7 @@
 // spec/agent/conversation/planning.md, "A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole"
 import { assert, it } from "@effect/vitest"
-import { composeReply, visibleText } from "../src/conversation/reply-text.vibe"
+import { composeReply, cueOf, visibleText } from "../src/conversation/reply-text.vibe"
+import { messageOf, visibleText as draftVisibleText } from "../src/device-actions/reply-draft.vibe"
 
 it.effect('blank-rendering reply text reads as blank', effect () => {
   try Effect.try(() => {
@@ -8,5 +9,10 @@ it.effect('blank-rendering reply text reads as blank', effect () => {
     assert.strictEqual(composeReply("\uFFFC", undefined, { ownCopy: false, alone: true, besides: false }), "")
     assert.strictEqual(composeReply(undefined, " Hello. ", { ownCopy: false, alone: true, besides: false }), "Hello.")
     assert.strictEqual(visibleText("\u{16FE4}"), undefined)
+    const cued = cueOf([{ id: "1", name: "lookup", arguments: { cue: "\u200b", q: "x" } }] as Parameters<typeof cueOf>[0])
+    assert.deepStrictEqual(cued.cues, [undefined])
+    assert.strictEqual(messageOf({ direction: "in", date: 0, body: "\uFFFC" }).blank, true)
+    assert.strictEqual(messageOf({ direction: "in", date: 0, body: "hi" }).blank, false)
+    for (const sample of ["\u200b", "\uFFFC", "\u{16FE4}", " visible ", "a\u200bb"]) assert.strictEqual(draftVisibleText(sample), visibleText(sample))
   })
 })
