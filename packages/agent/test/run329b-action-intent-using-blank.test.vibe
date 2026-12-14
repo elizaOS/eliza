@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { actionIntent } from "../src/client/stream-reader.vibe"
+
+it.effect("no app is narrated from a blank using label", () => effect {
+  try Effect.try(() => {
+    assert.strictEqual(actionIntent("VIEWS", "Using "), "check the view")
+    assert.strictEqual(actionIntent("VIEWS", "Using  Slack"), "open Slack")
+    assert.strictEqual(actionIntent("VIEWS", "Using Slack"), "open Slack")
+  })
+})
