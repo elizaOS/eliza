@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { negotiation } from "../src/device-actions/capabilities.vibe"
+
+it.effect("no capability is negotiated from an empty header segment", () => effect {
+  try Effect.try(() => {
+    assert.deepStrictEqual(negotiation(true, "phone,,notes"), negotiation(true, "phone,notes"))
+    assert.deepStrictEqual(negotiation(true, ",phone,"), negotiation(true, "phone"))
+  })
+})

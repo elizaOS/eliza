@@ -6,7 +6,7 @@ export const capabilitiesHeader = "x-eliza-device-capabilities"
 export function negotiation(liveEnrollment: boolean, header: string | undefined): Negotiation {
   if (header === undefined) return negotiate(liveEnrollment, [])
   if (/[\r\n]/.test(header)) return { tag: "Refused" }
-  return negotiate(liveEnrollment, header.split(",").map((name) => name.trim()))
+  return negotiate(liveEnrollment, header.split(",").map((name) => name.trim()).filter((name) => name !== ""))
 }
 
 const viewNames = {
