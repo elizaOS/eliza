@@ -1,0 +1,12 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { detectLocaleFromText } from "../src/runtime/locale-detection.vibe"
+
+it('detectLocaleFromText reads decomposed accents like their precomposed forms (spec/core/execution.md, "Story: Settle an action before publishing its callback")', () => {
+  assert.strictEqual(detectLocaleFromText("tr\u00e8s bien"), "fr")
+  assert.strictEqual(detectLocaleFromText("tre\u0300s bien"), "fr")
+  assert.strictEqual(detectLocaleFromText("c\u00f3mo"), "es")
+  assert.strictEqual(detectLocaleFromText("co\u0301mo"), "es")
+  assert.strictEqual(detectLocaleFromText("hola"), "es")
+  assert.strictEqual(detectLocaleFromText("hello"), null)
+})
