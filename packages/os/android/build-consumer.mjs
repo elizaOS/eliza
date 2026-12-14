@@ -96,6 +96,7 @@ export function buildAndroidConsumer({
   if (
     archive !== undefined &&
     archive !== null &&
+    typeof archive.name !== "string" ||
     !/^[a-z][a-z0-9-]*$/.test(archive.name)
   )
     throw new Error("Invalid Android archive name");

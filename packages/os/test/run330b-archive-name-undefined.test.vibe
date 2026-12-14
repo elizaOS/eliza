@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { buildAndroidConsumer } from "../android/build-consumer.mjs"
+
+it.effect("a consumer build is archived only under a named archive", () => effect {
+  try Effect.try(() => {
+    let message = ""
+    try {
+      buildAndroidConsumer({ variants: ["free"], verify: { command: "true", args: [] }, archive: { metadata: {} } })
+    } catch (error) { message = error.message }
+    assert.strictEqual(message, "Invalid Android archive name")
+  })
+})
