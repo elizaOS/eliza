@@ -33,8 +33,8 @@ const wireCapability: Readonly<Record<SpecCapability, Capability>> = {
   BillingCapability: "billing"
 }
 
-function isLoopback(origin: string): boolean {
-  return /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(origin)
+export function isLoopback(origin: string): boolean {
+  return /^https?:\/\/(?:(?:[a-z0-9-]+\.)*localhost\.?|127\.(?:\d{1,3}\.){2}\d{1,3}|\[::1\]|0\.0\.0\.0)(?::\d+)?$/i.test(origin)
 }
 
 function signInSetup(settings: EnvironmentProfile): SignInSetup {

@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { isLoopback } from "../src/profile/profile.vibe"
+
+it("Every loopback spelling of a first-party origin reads as loopback", () => {
+  for (const origin of ["http://localhost", "https://localhost:8443", "https://app.localhost", "https://127.0.0.1", "https://127.0.0.2:8443", "https://127.1.2.3", "http://[::1]:3000", "https://0.0.0.0"]) {
+    assert.strictEqual(isLoopback(origin), true, origin)
+  }
+  for (const origin of ["https://api.example.com", "https://localhost.example.com", "https://128.0.0.1"]) {
+    assert.strictEqual(isLoopback(origin), false, origin)
+  }
+})
