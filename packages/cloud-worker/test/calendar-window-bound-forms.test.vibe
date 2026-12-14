@@ -1,0 +1,15 @@
+// spec/cloud/services/google/calendar.md, "A feed is served only for a window that ends after it starts, in a known time zone, and whole or not at all"
+import { assert, it } from "@effect/vitest"
+import { parseCalendarWindowBound } from "../src/services/google/calendar-time.vibe"
+
+it("a calendar window bound may omit seconds and use lowercase t/z (spec/cloud/services/google/calendar.md)", () => {
+  assert.strictEqual(parseCalendarWindowBound("2026-01-01T00:00Z", 3), Date.UTC(2026, 0, 1))
+  assert.strictEqual(parseCalendarWindowBound("2026-01-01t00:00:00z", 3), Date.UTC(2026, 0, 1))
+  assert.strictEqual(parseCalendarWindowBound("2026-01-01T00:00+07:00", 3), Date.UTC(2025, 11, 31, 17))
+  assert.strictEqual(parseCalendarWindowBound("2026-01-01T24:00Z", 3), Date.UTC(2026, 0, 2))
+  assert.strictEqual(parseCalendarWindowBound("2026-01-01T00:00:00.123456Z", 9), Date.UTC(2026, 0, 1, 0, 0, 0, 123))
+  assert.isUndefined(parseCalendarWindowBound("2026-01-01T24:00:01Z", 3))
+  assert.isUndefined(parseCalendarWindowBound("2026-01-01 00:00:00Z", 3))
+  assert.isUndefined(parseCalendarWindowBound("2026-01-01T00:00.5Z", 3))
+  assert.isUndefined(parseCalendarWindowBound("2026-02-30T00:00Z", 3))
+})
