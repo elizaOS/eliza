@@ -1,0 +1,18 @@
+// spec/files/archive.md, "A multi-file download holds exactly the selected bytes in selection order under distinct names"
+import { assert, it } from "@effect/vitest"
+import { fileArchive } from "../src/documents/archive.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const twins = try exit(fileArchive([
+      { path: "Report.txt", bytes: new Uint8Array([1]) },
+      { path: "report.txt", bytes: new Uint8Array([2]) },
+    ]))
+    assert.strictEqual(Exit.isFailure(twins), true)
+    const distinct = try exit(fileArchive([
+      { path: "Report.txt", bytes: new Uint8Array([1]) },
+      { path: "summary.txt", bytes: new Uint8Array([2]) },
+    ]))
+    assert.strictEqual(Exit.isSuccess(distinct), true)
+  })
+})
