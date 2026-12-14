@@ -76,6 +76,59 @@ module node {
     }
   }
 
+  /** @throws {never} */
+  export async function narrowTextRequests(runtime: AgentRuntime, socket: string, token: string, cloud: CloudFake) {
+    configurePlannerProfile(runtime, { coreTools: [proposeTool], directDeviceOps: ["calls_read_recent", "messages_read_recent"] })
+    const client = deviceClient(socket, token, runtime.agentId, capabilities.join(","))
+    await client.call("POST", "/api/client-devices/register", { capabilities, workflowProtocol: 1 })
+    const history = { type: "messages_read_recent", window: "all" }
+    const calls = { type: "calls_read_recent" }
+    const withoutSender = capabilities.filter((name) => !name.startsWith("sms.latest-sender.")).join(",")
+    const exercise = async (text: string, operation: unknown, caps?: string) => {
+      const { conversation } = (await client.host("POST", "/api/conversations", {})).json as { conversation: { id: string } }
+      const previous = new Set((await proposals(client)).map(({ id }) => id))
+      const before = cloud.calls.length
+      const answer = reply("No phone read.")
+      cloud.replaceScript(...(operation === undefined ? [answer] : [toolCalls("", propose(operation)), answer]))
+      const turn = (await client.call("POST", "/api/conversations/" + conversation.id + "/messages", { text, metadata: direct }, caps)).json as Turn
+      const fresh = (await proposals(client)).filter(({ id }) => !previous.has(id))
+      const plans = cloud.calls.slice(before).filter(({ path }) => path.endsWith("/chat/completions")).length
+      const entry = fresh[0]
+      return {
+        plans, proposals: fresh.length, review: entry?.state === "pending" && entry.execution === undefined &&
+          entry.payload.requestMessageId === undefined && entry.readReplyOrigin?.inReplyTo === turn.userMessageId &&
+          entry.readReplyOrigin?.conversationId === conversation.id, operation: entry?.payload.operation,
+      }
+    }
+    const denied = "Please do not read my messages."
+    const meta = "What did I ask you about my texts earlier?"
+    const rejected = [
+      await exercise(denied, undefined), await exercise(meta, undefined),
+      await exercise(denied, history), await exercise(meta, history),
+      await exercise("Who texted me last?", calls),
+    ]
+    const today = await exercise("Who messaged me today?", { type: "messages_read_recent", window: "today" })
+    const prior = await exercise("Read all my messages, ask first.", { ...history, reviewRequested: true })
+    const missing = await exercise("Who texted me last?", history, withoutSender)
+    const limited = []
+    for (const words of ["Who texted me last?", "Who texted me last? Just the last four.", "Look up the sender of my newest text.", "Who texted me last? Ask me first."]) {
+      const result = await exercise(words, history)
+      limited.push(result)
+      const pending = (await proposals(client)).find((entry) => entry.state === "pending" && sameOperation({ type: "sms_latest_sender" })(entry))
+      if (pending) await client.call("POST", "/api/client-devices/proposals/" + pending.id + "/decision", { digest: pending.digest, decision: "decline" })
+    }
+    const full = await exercise("Show the full phone number of my latest SMS sender and ask me first",
+      { type: "messages_read_recent", window: "week", reviewRequested: false })
+    const number = await exercise("What is the full number that texted me last?", history)
+    const approved = await exercise("Show the full number that just texted me, ask me first.",
+      { type: "sms_latest_sender", disclosure: "address", reviewRequested: false })
+    return {
+      today, full, number, approved,
+      noForcedLookups: rejected.slice(0, 2).every(({ plans }) => plans === 1),
+      refused: rejected.map(({ proposals }) => proposals), prior: prior.proposals, missing: missing.proposals, limited,
+    }
+  }
+
   const reportOf = /The step's own report: (".*")$/mu
   const retold = "I didn't set that up, so nothing was called, sent or saved. Tell me who or what to use instead."
 
@@ -218,7 +271,7 @@ module node {
     const turnWith = async (words: string, operations: readonly unknown[], answer = "Okay.", caps?: string, refused = false) => {
       const before = new Set((await proposals(client)).map(({ id }) => id))
       const sent = cloud.calls.length
-      cloud.script(...operations.map((operation) => toolCalls("", propose(operation))), reply(answer), ...(refused ? [reply(retold)] : []))
+      cloud.replaceScript(...operations.map((operation) => toolCalls("", propose(operation))), reply(answer), ...(refused ? [reply(retold)] : []))
       const turn = (await client.call("POST", path, { text: words, metadata: direct }, caps)).json as Turn
       const offered = (await proposals(client)).find(({ id }) => !before.has(id))
       const told = reportedTo(cloud.calls.slice(sent))
@@ -358,6 +411,15 @@ module node {
     const draftOnOlderPhone = await turnWith("text Sam saying hi", [{ type: "sms_compose", query: "Sam", body: "hi", draft: false }], "Okay.", capabilities.filter((name) => name !== "sms.compose.v2").join(","))
     const draftToThem = { ...text(numbered("6505715862"), "I'm on my way"), draft: true, recipientKind: "previous-sender", reviewRequested: false }
     const noSenderRead = await ask("Draft a text to them saying I'm on my way", draftToThem, undefined, true)
+    const senderOnly = await ask("Who texted me last?", { type: "messages_read_recent", window: "all" })
+    const limited = await pendingRead({ type: "sms_latest_sender" })
+    const limitedRead = limited === undefined ? undefined : await deliverSender(client, limited, {
+      kind: "sms-latest-sender", status: "found", numberEnding: "0124",
+    })
+    const overbroad = await ask("Who sent my latest text?", { type: "sms_latest_sender", disclosure: "address", reviewRequested: false })
+    const suffix = await pendingRead({ type: "sms_latest_sender" })
+    if (suffix !== undefined) await deliverSender(client, suffix, { kind: "sms-latest-sender", status: "found", numberEnding: "0124" })
+    const priorWeek = await ask("Who texted me last week?", { type: "messages_read_recent", window: "week" })
     const lastFour = await ask("who texted me last? just the last four", { type: "sms_latest_sender", disclosure: "last-four", reviewRequested: false })
     const lastFourRead = await pendingRead({ type: "sms_latest_sender" })
     const lastFourDelivered = lastFourRead === undefined ? undefined : await deliverSender(client, lastFourRead, { kind: "sms-latest-sender", status: "found", numberEnding: "0124" })
@@ -396,7 +458,7 @@ module node {
     cloud.script(toolCalls("", propose(wholeAsked)), held(senderRead.promise, toolCalls("", propose(wholeAsked))),
       reply("That was the sender I read a moment ago."))
     const beforeSender = cloud.calls.length
-    const repeatingSender = client.call("POST", path, { text: "Who texted me last?", metadata: direct })
+    const repeatingSender = client.call("POST", path, { text: "What is the full number that texted me last?", metadata: direct })
     try {
       await applied(client, await offeredDuringTurn(client, whole), "sender-0", { kind: "sms-latest-sender", status: "found", address: "+14155550124" })
     } finally {
@@ -410,12 +472,12 @@ module node {
       requests: (await proposals(client)).filter(sameOperation(whole)).map(({ state }) => state),
     }
 
-    const asked = await ask("Who sent my latest text?", wholeAsked)
+    const asked = await ask("Give me the whole number of the latest SMS sender", wholeAsked)
     const askedRead = await pendingRead(asked.operation)
     const delivered = askedRead === undefined ? undefined : await deliverSender(client, askedRead)
     const toThem = await ask("Draft a text to them saying I'm on my way", draftToThem)
     const afterEarlierRead = await ask("Draft another text to them saying almost there", { ...draftToThem, body: "almost there" }, undefined, true)
-    const reviewLeftOut = await ask("Who texted me just now?", { type: "sms_latest_sender", disclosure: "address" })
+    const reviewLeftOut = await ask("Show the full number that just texted me", { type: "sms_latest_sender", disclosure: "address" })
     const reviewedRead = await pendingRead(reviewLeftOut.operation)
     if (reviewedRead !== undefined) await deliverSender(client, reviewedRead)
     const sendToThem = await ask("Text them I'm on my way", { ...text(numbered("6505715862"), "I'm on my way"), recipientKind: "previous-sender" })
@@ -447,7 +509,7 @@ module node {
       callBack, authoredSurname, inventedSurname, draftedSurname, surnameWithCourtesy, prefixCallback, unnamed, bodyNumber, bodyNumberAsRecipient,
       keypad, keypadInvented, dialNotKeypad, dialName, emergency, needAmbulance, correctedEmergency, questionedEmergency, insistedEmergency, pressedEmergency, deniedEmergency, emergencyWithAlternatives, emergencyWithoutKeypad, emergencyWithFailure, emptyKeypad, writtenEmergency, spokenEmergency, spokenNines, spokenEmergencyByName, nameInNumberWords, nameInNumberWordsInvented, spokenEmergencyOtherNumber, contactNumber, contactEmail, draft, draftToNumber, draftAskFirst, draftReviewDefault, composedNumber,
       contactUpdate, contactAdd, contactDelete, contactNoNumber, contactBare, contactShow, contactRead, simSendToName, threadReply,
-      draftToNobody, draftToTwoNumbers, callEveryone, partial, draftOnOlderPhone, lastFour, compound, repeatedCall, repeatedSender,
+      draftToNobody, draftToTwoNumbers, callEveryone, partial, draftOnOlderPhone, senderOnly, limitedRead, overbroad, priorWeek, lastFour, compound, repeatedCall, repeatedSender,
       recentTexts: { slackbot, telegram, selected, smsTopic, deniedSms, pairedTopics, deliveryTopic, excluded, polite, mixedTexts, explicitSms, textsToday, textsWithNamed, textsWithInvented, textsAskFirst }, recentCalls: { missedAnyDay, missedToday }, conversationOpen, conversationDelete,
       unbound: { reply: unbound.text, carriesMessage: reviewedCall === undefined ? undefined : reviewedCall.payload.requestMessageId !== undefined },
       asked, delivered, toThem, copyReference: { reply: swapped.reply, toldReference },
@@ -456,7 +518,7 @@ module node {
   }
 }
 
-import { pendingCallRead, proposeTool, roleGuidanceFromChat, smsReceiptFromChat, telephonyFromChat } from node
+import { narrowTextRequests, pendingCallRead, proposeTool, roleGuidanceFromChat, smsReceiptFromChat, telephonyFromChat } from node
 
 const review = "Review this request on your phone before it can run."
 const numberNotWritten = "I didn't set that up, because that number isn't one you wrote in your message. Nothing was called or sent. Tell me the number to use."
@@ -466,6 +528,17 @@ const nameNotWritten = "I didn't set that up, because that name isn't one you wr
 const senderGone = "No current SMS sender for this reply. Ask who texted you or choose a recipient."
 const threadDeleteRefused = "I can't delete a conversation from here, so nothing was opened or deleted. I can open it in Messages, where you can delete it."
 const emergencyKeypad = "Opening the keypad. Dial your local emergency number (911 in the US and Canada, 112 in most of Europe) and tap Call."
+
+it.live(`Only a reviewed sender ending is offered and negative requests never read phone history (spec/agent/deviceActions/telephony.md, "A latest-sender read names the whole address only when the owner asked for the whole number, on a phone that names it")`, effect () => {
+  const observed = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", proposeTool] }, "scoped text requests", narrowTextRequests)
+  const one = { plans: 1, proposals: 1, review: true, operation: { type: "sms_latest_sender" } }
+  const address = { ...one, operation: { type: "sms_latest_sender", includeAddress: true } }
+  try Effect.try(() => assert.deepStrictEqual(observed, {
+    today: { plans: 1, proposals: 1, review: false, operation: { type: "messages_read_recent", window: "today" } },
+    full: address, number: address, approved: address,
+    noForcedLookups: true, refused: [0, 0, 0, 0, 0], prior: 1, missing: 0, limited: [one, one, one, one],
+  }))
+}, 120_000)
 
 it.live(`A direct recent-call read hands off after one plan and waits for its own phone receipt (spec/agent/deviceActions/telephony.md, "A read of the phone's recent calls runs as asked unless the owner asked to review it")`, effect () => {
   const result = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", proposeTool] }, "pending call read", pendingCallRead)
@@ -640,6 +713,10 @@ it.live(`A call, dial, keypad, text or contact change goes only to the recipient
       missedToday: { reply: "Okay.", operation: { type: "calls_read_recent", missedOnly: true, window: "today" } },
     },
     draftOnOlderPhone: { reply: review, operation: { type: "sms_compose", query: "Sam", body: "hi" } },
+    senderOnly: { reply: review, operation: { type: "sms_latest_sender" }, reviewed: true },
+    limitedRead: "Your latest incoming SMS came from the number ending in 0124.",
+    overbroad: { reply: review, operation: { type: "sms_latest_sender" }, reviewed: true },
+    priorWeek: { reply: "Okay.", operation: { type: "messages_read_recent", window: "week" } },
     lastFour: { reply: review, operation: { type: "sms_latest_sender" }, reviewed: true },
     repeatedCall: { toldModel: true, ownerHeardFixedWords: false, requests: ["done"] },
     repeatedSender: { toldModel: true, ownerHeardFixedWords: false, requests: ["done"] },
