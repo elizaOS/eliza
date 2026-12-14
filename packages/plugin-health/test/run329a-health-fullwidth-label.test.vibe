@@ -1,0 +1,10 @@
+// run329a-health-fullwidth-label
+import { assert, it } from "@effect/vitest"
+import { classifyScreenSignal } from "../src/signals.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(classifyScreenSignal({ classification: "ｌｏｃｋｅｄ" }), "DeviceLocked")
+    assert.strictEqual(classifyScreenSignal({ classification: "ｆｏｒｅｇｒｏｕｎｄ" }), "ForegroundUse")
+  })
+})

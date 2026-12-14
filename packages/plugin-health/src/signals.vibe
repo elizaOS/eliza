@@ -107,7 +107,7 @@ function normalizedTokens(input: ScreenEventInput): readonly string[] {
 }
 
 function normalizedClassification(raw: string | undefined): string {
-  return typeof raw === "string" ? raw.trim().toLowerCase().replace(/[\s-]+/g, "_") : ""
+  return typeof raw === "string" ? raw.normalize("NFKC").trim().toLowerCase().replace(/[\s-]+/g, "_") : ""
 }
 
 export function classifyScreenSignal(input: ScreenEventInput): ScreenSignal {
