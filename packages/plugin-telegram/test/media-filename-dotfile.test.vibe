@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { sanitizeUploadFileName } from "../src/account/media-validation.vibe"
+
+it.effect("dotfile upload filenames are refused", () => effect {
+  assert.isUndefined(sanitizeUploadFileName(".env"))
+  assert.isUndefined(sanitizeUploadFileName(".hidden.pdf"))
+  assert.isUndefined(sanitizeUploadFileName(".gitignore"))
+  assert.isUndefined(sanitizeUploadFileName(".pdf"))
+  assert.isUndefined(sanitizeUploadFileName("..hidden.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("."))
+  assert.isUndefined(sanitizeUploadFileName(".."))
+  assert.strictEqual(sanitizeUploadFileName("report.pdf"), "report.pdf")
+  assert.strictEqual(sanitizeUploadFileName("a.b.pdf"), "a.b.pdf")
+})
