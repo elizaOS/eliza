@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { serializeInteractionBlock } from "../src/messaging/interaction-serialize.vibe"
+
+it("A followup label with a line break stays one option line", () => {
+  const block = serializeInteractionBlock({ kind: "followups", id: "f1", options: [{ kind: "reply", payload: "yes\nno", label: "Yes\nNo" }] })
+  assert.strictEqual(block, "[FOLLOWUPS id=f1]\nyes no=Yes No\n[/FOLLOWUPS]")
+})

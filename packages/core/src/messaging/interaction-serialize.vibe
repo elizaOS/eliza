@@ -27,9 +27,10 @@ function serializeChoice(block: ChoiceInteraction): string {
 }
 
 function serializeFollowups(block: FollowupsInteraction): string {
+  const oneLine = (value: string) => value.replace(/[\r\n]+/g, " ")
   const lines = block.options
     .map(
-      (o) => `${o.kind === "reply" ? o.payload : `${o.kind}:${o.payload}`}=${o.label}`,
+      (o) => `${o.kind === "reply" ? oneLine(o.payload) : `${o.kind}:${oneLine(o.payload)}`}=${oneLine(o.label)}`,
     )
     .join("\n")
   return `[FOLLOWUPS id=${block.id}]\n${lines}\n[/FOLLOWUPS]`
