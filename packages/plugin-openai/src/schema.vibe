@@ -944,6 +944,21 @@ export interface NormalizedWireTools {
   readonly reverseToolNameMap: Map<string, string>
 }
 
+export function duplicateWireToolName(
+  tools: readonly { readonly name: string }[],
+  cerebrasMode: boolean,
+): { readonly wireName: string; readonly toolNames: readonly [string, string] } | undefined {
+  const seen = new Map<string, string>()
+  for (const tool of tools) {
+    const wellFormedName = toWellFormedUnicode(tool.name)
+    const wireName = cerebrasMode ? sanitizeFunctionNameForCerebras(wellFormedName) : wellFormedName
+    const existing = seen.get(wireName)
+    if (existing !== undefined) return { wireName, toolNames: [existing, tool.name] }
+    seen.set(wireName, tool.name)
+  }
+  return undefined
+}
+
 export effect function normalizeWireTools(
   tools: readonly ToolDefinition[] | undefined,
   cerebrasMode: boolean,
@@ -952,6 +967,14 @@ export effect function normalizeWireTools(
   const reverseToolNameMap = new Map<string, string>()
   if (!tools || tools.length === 0) {
     return { tools: undefined, toolNameMap, reverseToolNameMap }
+  }
+  const duplicate = duplicateWireToolName(tools, cerebrasMode)
+  if (duplicate !== undefined) {
+    throw new ElizaError("[OpenAI] Native tool names collide after provider normalization.", {
+      code: "OPENAI_TOOL_NAME_COLLISION",
+      context: { registeredName: duplicate.wireName, toolNames: duplicate.toolNames },
+      severity: "ephemeral",
+    })
   }
   const allStrict = openAiBatchToolsStrict(
     tools.length,

@@ -1,9 +1,13 @@
 // spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
 import { assert, it } from "@effect/vitest"
-import { normalizeWireTools } from "../src/schema.vibe"
+import { duplicateWireToolName } from "../src/schema.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof normalizeWireTools, "function")
+    assert.deepStrictEqual(duplicateWireToolName([{ name: "search" }, { name: "search" }], false), {
+      wireName: "search",
+      toolNames: ["search", "search"],
+    })
+    assert.strictEqual(duplicateWireToolName([{ name: "search" }, { name: "fetch" }], false), undefined)
   })
 })
