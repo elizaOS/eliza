@@ -1,0 +1,12 @@
+// run320a-openai-blank-boolean
+import { assert, it } from "@effect/vitest"
+import { getBooleanSetting } from "../src/config.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const blank = { getSetting: () => "   " }
+    const off = { getSetting: () => "false" }
+    assert.equal(getBooleanSetting(blank as never, "FEATURE", true), true)
+    assert.equal(getBooleanSetting(off as never, "FEATURE", true), false)
+  })
+})

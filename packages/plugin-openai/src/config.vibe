@@ -81,7 +81,7 @@ export function getNumericSetting(runtime: IAgentRuntime, key: string, defaultVa
 
 export function getBooleanSetting(runtime: IAgentRuntime, key: string, defaultValue: boolean): boolean {
   const value = getSetting(runtime, key)
-  if (value === undefined) return defaultValue
+  if (value === undefined || value.trim() === "") return defaultValue
   const normalized = value.trim().toLowerCase()
   return normalized === "true" || normalized === "1" || normalized === "yes"
 }
