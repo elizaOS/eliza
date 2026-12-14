@@ -1,0 +1,30 @@
+// spec/core/integrationTelemetry.md, "Expected fallback paths use information severity under the default policy"
+import { assert, it } from "@effect/vitest"
+import { createIntegrationTelemetrySpan } from "../src/integration-observability.vibe"
+
+it("an integration telemetry event carries only numbers that can hold (spec/core/integrationTelemetry.md)", () => {
+    const lines: string[] = []
+    const sink = { info: (line: string) => lines.push(line), warn: (line: string) => lines.push(line) }
+    let clock = 1000
+    const bad = createIntegrationTelemetrySpan(
+        { boundary: "cloud", operation: "probe", timeoutMs: Number.NaN },
+        { now: () => clock, sink },
+    )
+    clock = Number.NaN
+    bad.success({ statusCode: 200.5 })
+    const event = JSON.parse(lines[0].slice(lines[0].indexOf("{")))
+    assert.strictEqual(event.durationMs, 0)
+    assert.isFalse("timeoutMs" in event)
+    assert.isFalse("statusCode" in event)
+    clock = 2000
+    const good = createIntegrationTelemetrySpan(
+        { boundary: "cloud", operation: "probe", timeoutMs: 500 },
+        { now: () => clock, sink },
+    )
+    clock = 2250
+    good.success({ statusCode: 200 })
+    const kept = JSON.parse(lines[1].slice(lines[1].indexOf("{")))
+    assert.strictEqual(kept.durationMs, 250)
+    assert.strictEqual(kept.timeoutMs, 500)
+    assert.strictEqual(kept.statusCode, 200)
+})
