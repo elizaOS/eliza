@@ -451,7 +451,11 @@ without a verbatim transcript, it replays one assistant message calling each
 recorded step's tool with its arguments, under ids that are the reply's own
 (`history_<reply id>_<index>`), then one tool message for each call that says
 how it ended, then the reply's words. Redacting a message scrubs both the
-compact step record and any stored verbatim transcript. The model reads its
+compact step record and any stored verbatim transcript. Before keeping or replaying the transcript,
+the host replaces a settled phone read containing a sender, texts, calls,
+voicemail or a contact with its outcome alone. A cut-off result for such
+a read carries no evidence into another turn. This leaves the assistant's
+visible answer and unrelated tools intact. The model reads its
 earlier work as it reads the work of the turn it is in, so an earlier
 reply is never the only evidence of what was done, and it never takes the
 record for words of a reply: a text mark before or after a reply was
@@ -966,9 +970,10 @@ A call that only reads, by the same test that lets calls run together
 connected, a source not set up on this phone, a search the service refused.
 Its tool result tells the model that this place could not be looked in, and
 that before its reply says nothing was found it looks with the other
-actions the turn offers that hold the same kind of thing, such as the
-phone's own messages when Slack is not connected. Whatever it finds there,
-the failure is still reported as above. A call that may change something is
+actions the turn offers within the sources the owner asked for. If a Slack
+lookup fails, another Slack lookup can still help. Phone texts cannot
+stand in for a Slack conversation. Whenever another source was also
+requested, the failure of the first is still reported as above. A call that may change something is
 never told to look elsewhere, since trying another place could make the
 change twice, and a call that ran is told nothing of this, even when it
 found nothing.
@@ -2065,7 +2070,7 @@ texts or calls when, after optional `hey`, `ok`, `okay`, `so`, `and`,
 `messages`, `call` or `calls` with a word that makes them the owner's (`my`,
 `me`, `I`, `received`, `unread`, `new`, `missed`, `recent`, `latest`,
 `last`, `today`, `yesterday`, `tonight`, `this morning`, `this week` or
-`from`). A message that names another channel (Slack, Telegram, email,
+`from`). A message that names another channel (Slack or Slackbot, Telegram, email,
 mail, Gmail, inbox, Discord, WhatsApp, Signal, a DM or channel, a
 voicemail or a note), that asks whether something was sent or delivered or
 went through (it starts with `did`, `was`, `were`, `has`, `have`, `is` or
@@ -2073,7 +2078,16 @@ went through (it starts with `did`, `was`, `were`, `has`, `have`, `is` or
 `delivery`, `went through` or `go through`, so `Who did I send messages to
 yesterday?` still asks about texts), or that asks what the agent itself did (`did you`, `have
 you`), names no read, and one that names a next, upcoming or scheduled
-call, a meeting, Zoom or the calendar names no read of the call log. When the model gives its answer, as text or through
+call, a meeting, Zoom or the calendar names no read of the call log.
+
+The phone's recent texts, selected conversation and latest text sender
+are separate from other messaging services. When the owner names another
+inbox, a proposed phone read is handed back to the model before the phone
+receives it, even when the other service is unavailable. The owner may
+explicitly request both sources together. Mentioning SMS as the subject
+of a Slack message does not request a second source.
+
+When the model gives its answer, as text or through
 `REPLY`, while no call of the turn asked for a named read and a tool can
 still be called, the answer is not delivered: the model is asked once
 more with that read's host note, which says the message asks about the
@@ -2087,6 +2101,12 @@ that read's sentence that the texts or calls were not read in this turn
 and that the owner can ask again.
 
 ```quint
+pure def phoneTextsInScope(anotherInbox: bool, bothRequested: bool): bool =
+  not(anotherInbox) or bothRequested
+pure def lawAnotherInboxAloneCannotAuthorizePhoneTexts(anotherInbox: bool): bool =
+  phoneTextsInScope(anotherInbox, false) iff not(anotherInbox)
+pure def lawBothSourcesKeepTheRequestedPhoneRead(anotherInbox: bool): bool =
+  phoneTextsInScope(anotherInbox, true)
 pure def phoneReadMatches(required: str, proposed: str): bool =
   (required == "messages_read_recent" and (proposed == required or proposed == "sms_latest_sender")) or
   (required == "calls_read_recent" and proposed == required)

@@ -2,7 +2,7 @@
 module node {
   import { Effect } from "effect"
   import { defineAction, validateSchema, type Action, type ActionContext, type ActionResult, type EffectReceipt, type HandlerOptions, type IAgentRuntime, type JsonSchema, type Memory, type ProviderValue, type State } from "@elizaos/core"
-  import { canExpire, formAvailability, proposalAnswer, proposalReply, requestSettled, returnsOpenRequest, servedElsewhere, settledApplied, type FormAvailability, type ProposalGrounding } from "../../../gen/agent__deviceActions.ts"
+  import { canExpire, formAvailability, proposalAnswer, proposalReply, requestSettled, returnsOpenRequest, servedElsewhere, settledApplied, showsReadReplyOrigin, type FormAvailability, type ProposalGrounding } from "../../../gen/agent__deviceActions.ts"
   import { isRefused } from "../../../gen/agent__deviceActions__capabilities.ts"
   import { completableRead, directEligible } from "../../../gen/agent__deviceActions__operations.ts"
   import { deviceProposalAction } from "../../../gen/agent__plugins__profile.effect.vibe"
@@ -14,7 +14,7 @@ module node {
   import type { DeviceProposalFamily, DeviceTurn, NegotiatedDevice, ProposalForm, ProposalText } from "./family.vibe"
   import { carriesMessage, offerProposal, proposalId } from "./offer.vibe"
   import { outcomesGuidance, proposalEffectReceipts, textSendCheck } from "./receipts.vibe"
-  import { readsFirst } from "./reads-first.vibe"
+  import { excludesPhoneRead, justPhoneTexts, latestSenderOnly, phoneRecordRead, readsFirst } from "./reads-first.vibe"
   import { pressOwed } from "./families/screen.vibe"
   import { availableNow, familyOf, messageNote, negotiatedPart, offeredForms, registeredFamilies } from "./registry.vibe"
   import { deviceTurnFor } from "./turn.vibe"
@@ -180,7 +180,8 @@ module node {
     return fresh.map((receipt) => held.find(({ receiptId }) => receiptId === receipt.receiptId) ?? receipt)
   }
 
-  async function reported(family: DeviceProposalFamily | undefined, record: DeviceRequestRecord, replayed: boolean, { timeZone, ownerText }: Pick<DeviceTurn, "timeZone" | "ownerText">, earlier: readonly ActionResult[]): Promise<ActionResult> {
+  async function reported(family: DeviceProposalFamily | undefined, record: DeviceRequestRecord, replayed: boolean, turn: DeviceTurn, earlier: readonly ActionResult[]): Promise<ActionResult> {
+    const { timeZone, ownerText, message } = turn
     const state = await Effect.runPromise(record.machine.get())
     const checked = readOperation(record.terms.operation)
     if (checked === undefined) return refused(notOffered)
@@ -234,15 +235,27 @@ module node {
         }
         const direct = record.terms.reviewed !== true && record.terms.binding === "NoBinding"
         const handoff = direct && directEligible(checked.opType)
-        const told = family?.proposedText(operation, { direct, timeZone, ownerText })
+        const askBeforeActing = Object.getOwnPropertyDescriptor(message.content.metadata ?? {}, "askBeforeActing")?.value === true
+        const told = family?.proposedText(operation, { direct, timeZone, ownerText, ...(askBeforeActing ? { askBeforeActing } : {}) })
+        const thisRead = !replayed && earlier.length === 0 && turn.completesReads && showsReadReplyOrigin(state)
+          && state.origin.inReplyTo === message.id && state.origin.conversationId === turn.conversationId
+          && state.origin.requestId === turn.requestId
+        const pendingHistoryRead = thisRead && handoff && (
+          operation.type === "calls_read_recent" || (operation.type === "messages_read_recent" && justPhoneTexts(ownerText))
+        ) && plannerProfileOf(turn.runtime).directDeviceOps?.includes(operation.type) === true
+        const pendingSenderReview = thisRead && !handoff && record.terms.reviewed === true && operation.type === "sms_latest_sender"
+          && latestSenderOnly(ownerText)
         return {
           success: true, effectReceipts,
           ...(handoff ? {
             text: told?.forModel ?? "Durable device proposal state: pending. The requesting phone may run this request right after this reply, without its review card. It has not run yet: never claim that it finished, what it found or what it shows, and never repeat what an earlier message said of it, which may be out of date; what the phone finds now comes after your reply.",
-            ...(told?.forOwner === undefined ? {} : { userFacingText: told.forOwner, verifiedUserFacing: true }),
+            ...(pendingHistoryRead
+              ? { userFacingText: operation.type === "calls_read_recent" ? "Checking your calls." : "Checking your messages.", verifiedUserFacing: true, turnComplete: true }
+              : told?.forOwner === undefined ? {} : { userFacingText: told.forOwner, verifiedUserFacing: true }),
           } : {
             text: told?.forModel ?? "Durable device proposal state: pending. This tool performed no device operation; the owner reviews it on the phone. Do not report it as done.",
             userFacingText: told?.forOwner ?? reviewText, verifiedUserFacing: true,
+            ...(pendingSenderReview ? { turnComplete: true } : {}),
           }),
           data: {
             proposalId, state: "pending", executed: false,
@@ -261,10 +274,17 @@ module node {
     const proposed = readOperation(prepared)
     const family = proposed === undefined ? undefined : familyOf(runtime, proposed.operation.type)
     if (proposed === undefined || family === undefined) return coached(familyFor(runtime, prepared)?.unformed?.(prepared, turn) ?? notOffered)
+    const phoneRead = phoneRecordRead(proposed.operation.type)
+    if (phoneRead && excludesPhoneRead(turn.ownerText)) {
+      return coached({ code: "DEVICE_READ_NOT_REQUESTED", forModel: "No phone read was requested. Do not read the phone. Address the original request using only the permitted source." })
+    }
     const withheld = withheldFor(runtime, turn, prepared).refusal
     if (withheld !== undefined) return withheld === notOffered ? coached(withheld) : refused(withheld)
     const grounded = await Effect.runPromise(family.ground(proposed, turn, input))
     const admitted = grounded.kind === "Grounded" && family.types.includes(grounded.operation.type) ? turn.admit(grounded.operation) : undefined
+    if (phoneRead && latestSenderOnly(turn.ownerText) && admitted === undefined) {
+      return refused(grounded.kind === "Refused" ? grounded : unavailable)
+    }
     const reply = proposalReply(true, "FormAvailable", grounded.kind === "Grounded" ? "FamilyGrounded" : "FamilyRefused", admitted !== undefined)
     const sought = admitted?.operation ?? proposed.operation
     const grounding: ProposalGrounding | undefined = grounded.kind === "Grounded" ? grounded.grounding ?? "GroundedAsAsked" : undefined

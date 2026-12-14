@@ -1,9 +1,11 @@
 // spec/agent/conversation/planning.md, "An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended"
 import { Schema } from "effect"
+import { deviceOperationTypes } from "@elizaos/agent"
 import { asRecord, truncateWellFormed, utf8ByteLength, type GenerateTextParams, type ToolCall } from "@elizaos/core"
 import { carriesARecord, maxRecordedArguments, maxRecordedValueChars, recordedOutcome, recordedSteps, type RecordedOutcome } from "../../gen/agent__conversation__planning.ts"
 import type { PlannedStep } from "./planning.vibe"
-import { GET_LIVE_CONTEXT_NAME, TOOL_SEARCH_NAME } from "./planner-profile.vibe"
+import { proposeDeviceAction } from "../../gen/agent__plugins__profile.ts"
+import { GET_LIVE_CONTEXT_NAME, RUN_ACTION_NAME, TOOL_SEARCH_NAME } from "./planner-profile.vibe"
 import { maxCueLength } from "./reply-text.vibe"
 
 type ChatMessage = NonNullable<GenerateTextParams["messages"]>[number]
@@ -375,13 +377,53 @@ export function sanitizeVolatileToolResultContent(content: string): string {
   return cleaned.changed ? JSON.stringify(cleaned.value) : content
 }
 
-function compactToolResultForRecord(result: RecordedToolResult): RecordedToolResult {
-  if (result.name === TOOL_SEARCH_NAME) {
-    const compacted = compactToolSearchContent(result.content)
+const phoneReadTypes = new Set([
+  "sms_latest_sender", "messages_read_selected", "messages_read_recent", "calls_read_recent", "voicemail_read_selected", "contact_read_selected",
+])
+
+function phoneReadCall(call: RecordedToolCall): boolean {
+  if (call.name !== proposeDeviceAction.name && call.name !== RUN_ACTION_NAME) return false
+  const args = asRecord(typeof call.arguments === "string" ? parseJsonSafe(call.arguments) : call.arguments)
+  const deferred = call.name === RUN_ACTION_NAME
+  const action = deferred && typeof args?.action === "string" ? args.action.trim().toLowerCase() : ""
+  if (deferred && action !== proposeDeviceAction.name.toLowerCase() && !deviceOperationTypes.some((type) => type === action)) return false
+  const input = deferred ? asRecord(args?.args) : args
+  const raw = input?.operation
+  const type = asRecord(typeof raw === "string" ? parseJsonSafe(raw) : raw)?.type ?? (deferred ? input?.type ?? action : undefined)
+  return typeof type === "string" && phoneReadTypes.has(type)
+}
+
+function historyExchange(exchange: RecordedExchange): RecordedExchange {
+  const phoneReads = new Set<string>()
+  const liveReads = new Set<string>()
+  for (const call of exchange.toolCalls) {
+    if (phoneReadCall(call)) phoneReads.add(call.id)
+    if (call.name === GET_LIVE_CONTEXT_NAME) liveReads.add(call.id)
+  }
+  return {
+    ...exchange,
+    toolResults: exchange.toolResults.map((result) => {
+      if (phoneReads.has(result.toolCallId)) {
+        const envelope = asRecord(parseJsonSafe(result.content))
+        if (envelope === null) return { ...result, content: '{"available":false,"reason":"previous_turn"}' }
+        const data = asRecord(envelope.data)
+        const status = asRecord(data?.result)?.status
+        if (data?.state === "done" && (status === "found" || status === "read")) {
+          return { ...result, content: '{"success":true,"text":"A previous phone read completed. Its private result is omitted.","data":{"state":"done","executed":false}}' }
+        }
+      }
+      return compactToolResultForRecord(result, liveReads.has(result.toolCallId))
+    }),
+  }
+}
+
+function compactToolResultForRecord(result: RecordedToolResult, liveRead: boolean): RecordedToolResult {
+  if (liveRead || result.name === GET_LIVE_CONTEXT_NAME) {
+    const compacted = compactLiveContextContent(result.content)
     return compacted === result.content ? result : { ...result, content: compacted }
   }
-  if (result.name === GET_LIVE_CONTEXT_NAME) {
-    const compacted = compactLiveContextContent(result.content)
+  if (result.name === TOOL_SEARCH_NAME) {
+    const compacted = compactToolSearchContent(result.content)
     return compacted === result.content ? result : { ...result, content: compacted }
   }
   const sanitized = sanitizeVolatileToolResultContent(result.content)
@@ -392,10 +434,7 @@ function boundedTranscript(transcript: readonly RecordedExchange[]): RecordedExc
   const kept: RecordedExchange[] = []
   let bytes = 2
   for (const rawExchange of transcript) {
-    const exchange: RecordedExchange = {
-      ...rawExchange,
-      toolResults: rawExchange.toolResults.map(compactToolResultForRecord),
-    }
+    const exchange = historyExchange(rawExchange)
     const raw = JSON.stringify(exchange)
     if (bytes + raw.length <= maxTranscriptBytes) {
       kept.push(exchange)
@@ -582,21 +621,13 @@ export function recordedTurn(stored: unknown, redacted: boolean, replyId: string
   const record = storedRecord(stored)
   if (record === undefined || redacted) return []
   if (record.transcript !== undefined && record.transcript.length > 0) {
-    return record.transcript.flatMap((exchange): ChatMessage[] => [
+    return record.transcript.map(historyExchange).flatMap((exchange): ChatMessage[] => [
       {
         role: "assistant",
         content: exchange.content,
         toolCalls: exchange.toolCalls.map((call) => ({ id: call.id, name: call.name, arguments: call.arguments })),
       },
-      ...exchange.toolResults.map((result): ChatMessage => {
-        const compacted = compactToolResultForRecord(result)
-        return {
-          role: "tool",
-          toolCallId: compacted.toolCallId,
-          name: compacted.name,
-          content: compacted.content,
-        }
-      }),
+      ...exchange.toolResults.map((result): ChatMessage => ({ role: "tool", ...result })),
     ])
   }
   if (!carriesARecord(true, redacted, record.steps.length)) return []

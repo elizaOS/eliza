@@ -341,6 +341,7 @@ export function showsApp(action: Action, app: AgentContext): void {
 export const turnNotes = new WeakMap<Action, (runtime: IAgentRuntime, message: Memory) => string | undefined>()
 
 export interface ReadFirst {
+  readonly requiresSuccess?: true
   readonly note: string
   readonly notRead: string
   readonly reads: (params: Record<string, unknown>) => boolean
@@ -483,7 +484,7 @@ function errorText(error: ActionResult["error"]): string | undefined {
   return typeof error === "string" ? error : error.message
 }
 
-const lookElsewhere = "This place could not be looked in. Before your reply says nothing was found, look with the other tools of this turn that hold the same kind of thing, such as the phone's own messages, calendar or notes, and tell the person what you found there as well as that this place could not be read."
+const lookElsewhere = "This place could not be looked in. Stay within the sources the person asked for. Before you say nothing was found, use the other tools of this turn that can read those sources. Do not substitute phone texts for another app. Tell the person what you found and which source could not be read."
 
 const reportsAs = (step: number) => `This step did not happen as asked. If your reply tells the person so, end your reply with a line of its own, [reported ${step}: "…"], holding the one sentence of your reply that tells it, copied exactly.`
 
@@ -1161,10 +1162,13 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
   const called: ToolCall[] = []
   let heldAsked = false
   const held = (words: string, toolsLeft: boolean) => {
-    const owed = owedReads.find(({ action, reads }) => !called.some((call) => {
-      const unwrapped = unwrapCallTarget(call, paramsOf(call), named)
-      return unwrapped.callName === action && reads(recordedParams(unwrapped.action, unwrapped.params))
-    }))
+    const owed = owedReads.find(({ action, reads, requiresSuccess }) => {
+      if (requiresSuccess) return !steps.some((step) => step.action === action && step.result.success && reads(step.params))
+      return !called.some((call) => {
+        const unwrapped = unwrapCallTarget(call, paramsOf(call), named)
+        return unwrapped.callName === action && reads(recordedParams(unwrapped.action, unwrapped.params))
+      })
+    })
     const kind = heldAnswer(owed !== undefined, claimsWork(words), nothingRan(steps.flatMap(({ outcomes }) => outcomes.map(({ outcome }) => outcome))), asksWhatIs(typeof message.content.text === "string" ? message.content.text : ""))
     return { move: heldMove(kind, heldAsked, toolsLeft), note: owed?.note ?? workUndoneNote, fixed: owed?.notRead ?? workUndone }
   }
