@@ -1,0 +1,9 @@
+// spec/agent/plugins/profile.md, "CALCULATE works out one arithmetic expression for any member and changes nothing"
+import { assert, it } from "@effect/vitest"
+import { calculate } from "../src/plugins/basic-actions.vibe"
+
+it.effect("CALCULATE reads a comma only where it groups thousands", effect () => {
+  assert.strictEqual((try calculate("1,000,000 * 3")).value, "3000000")
+  const refused = try Effect.flip(calculate("1,5"))
+  assert.strictEqual(refused.refusal.kind, "UnexpectedCharacter")
+})
