@@ -3,5 +3,6 @@ import { mayAskForCalendarAgenda } from "../src/device-actions/agenda.vibe"
 
 it("Feel free asks for no agenda, am I free still does", () => {
   assert.strictEqual(mayAskForCalendarAgenda("feel free to ask me anything"), false)
+  assert.strictEqual(mayAskForCalendarAgenda("feel-free to ask me anything"), false)
   assert.strictEqual(mayAskForCalendarAgenda("am I free tomorrow?"), true)
 })
