@@ -1,0 +1,11 @@
+// run319a-imessage-email-empty-label
+import { assert, it } from "@effect/vitest"
+import { isEmail } from "../src/types.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.equal(isEmail("a@b..c"), false)
+    assert.equal(isEmail(".a@b.c"), false)
+    assert.equal(isEmail("a@b.co"), true)
+  })
+})
