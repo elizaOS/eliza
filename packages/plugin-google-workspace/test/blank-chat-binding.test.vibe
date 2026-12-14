@@ -6,12 +6,13 @@ import { googleClientIdOf } from "../src/store.vibe"
 it.effect('a blank-rendering chat binding or client id reads as unset (spec/googleWorkspace/index.md, "Google Chat service-account messages use their configured installation and space")', effect () => {
   const settings: Record<string, string> = {
     GOOGLE_CHAT_APP_ID: "\u200b\u1160",
-    GOOGLE_CHAT_ALLOWED_SPACES: "\u2800, spaces/team ,\uFFA0",
+    GOOGLE_CHAT_ALLOWED_SPACES: "\u2800, \u200bspaces/team\uFFFC ,\uFFA0",
   }
   const runtime = { getSetting: (key: string) => settings[key] } as never
   try Effect.try(() => {
     assert.deepStrictEqual(parseChatBinding(runtime), { installation: "", allowedSpaces: ["spaces/team"] })
     assert.strictEqual(googleClientIdOf("\u200b"), "")
     assert.strictEqual(googleClientIdOf(" client-1 "), "client-1")
+    assert.strictEqual(googleClientIdOf("\u200bclient-1\u{16FE4}"), "client-1")
   })
 })
