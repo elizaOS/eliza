@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { identifyEmbeddingVectorOrThrow } from "../src/embedding-vector-space.vibe"
+import { ElizaError } from "../src/errors.vibe"
+
+it("A frozen embedding vector is refused as ElizaError, not a raw TypeError", () => {
+  let failure: unknown
+  try { identifyEmbeddingVectorOrThrow(Object.freeze([0.1, 0.2]), "space-a") } catch (cause) { failure = cause }
+  assert.instanceOf(failure, ElizaError)
+})

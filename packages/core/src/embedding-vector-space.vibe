@@ -40,7 +40,14 @@ export effect function identifyEmbeddingVector(
     )
   }
   if (previous === undefined) {
-    Object.defineProperty(vector, representation, { value: spaceId })
+    try {
+      Object.defineProperty(vector, representation, { value: spaceId })
+    } catch {
+      throw new ElizaError(
+        "An embedding vector that cannot be labelled in place has no verified representation",
+        { code: "EMBEDDING_SPACE_INVALID" },
+      )
+    }
   }
   return vector
 }
