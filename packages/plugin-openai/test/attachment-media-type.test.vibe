@@ -7,5 +7,6 @@ it.effect("regression", effect () => {
     assert.deepStrictEqual(attachmentToWirePart({ data: "https://example.test/a.png", mediaType: " Image/PNG; charset=binary " }), { type: "image_url", image_url: { url: "https://example.test/a.png" } })
     assert.deepStrictEqual(attachmentToWirePart({ data: "x", mediaType: "Application/PDF", filename: "  report.pdf " }), { type: "file", file: { file_data: "x", filename: "report.pdf" } })
     assert.deepStrictEqual(attachmentToWirePart({ data: "x", mediaType: "application/pdf", filename: "\u200b" }), { type: "file", file: { file_data: "x" } })
+    assert.deepStrictEqual(attachmentToWirePart({ data: "x", mediaType: "application/pdf", filename: " re\u200bport\u202e.pdf " }), { type: "file", file: { file_data: "x", filename: "report.pdf" } })
   })
 })

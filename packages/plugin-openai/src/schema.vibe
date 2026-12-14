@@ -716,12 +716,12 @@ export function attachmentToWirePart(attachment: { data: string | Uint8Array | U
   if (mediaType.startsWith("image/")) {
     return { type: "image_url", image_url: { url: rawData } }
   }
-  const filename = attachment.filename?.trim()
+  const filename = attachment.filename?.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").trim()
   return {
     type: "file",
     file: {
       file_data: rawData,
-      ...(filename && filename.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "") !== "" ? { filename } : {}),
+      ...(filename ? { filename } : {}),
     },
   }
 }
