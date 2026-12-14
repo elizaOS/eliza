@@ -97,6 +97,7 @@ export class ComputerUseApprovalManager {
   private queueState: ApprovalQueue
   private readonly pending = new Map<string, PendingEntry>()
   private readonly listeners = new Set<ApprovalListener>()
+  private nextImmediateId = 1
 
   constructor(initialMode: ApprovalMode = "smart_approve") {
     this.queueState = initialApprovalQueue
@@ -172,7 +173,7 @@ export class ComputerUseApprovalManager {
     const requestedAt = new Date().toISOString()
     if (verdict === "AutoApproved") {
       return Promise.resolve({
-        id: `auto-${this.queueState.nextId}`,
+        id: `auto-${this.nextImmediateId++}`,
         command,
         approved: true,
         cancelled: false,
@@ -183,7 +184,7 @@ export class ComputerUseApprovalManager {
     }
     if (verdict === "AutoDenied") {
       return Promise.resolve({
-        id: `denied-${this.queueState.nextId}`,
+        id: `denied-${this.nextImmediateId++}`,
         command,
         approved: false,
         cancelled: false,
@@ -195,7 +196,7 @@ export class ComputerUseApprovalManager {
     }
     if (signal?.aborted) {
       return Promise.resolve({
-        id: `cancelled-${this.queueState.nextId}`,
+        id: `cancelled-${this.nextImmediateId++}`,
         command,
         approved: false,
         cancelled: true,
@@ -209,7 +210,7 @@ export class ComputerUseApprovalManager {
     const stepped = this.stepQueue({ type: "enqueueApproval", risk })
     if (!stepped.accepted) {
       return Promise.resolve({
-        id: `refused-${assignedNumericId}`,
+        id: `refused-${this.nextImmediateId++}`,
         command,
         approved: false,
         cancelled: false,
