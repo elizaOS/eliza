@@ -1,0 +1,29 @@
+import { assert, it } from "@effect/vitest"
+
+error SurfaceIdTestFailed { cause: unknown }
+
+module node {
+  import { createSurfaceClient } from "../src/client/surface-client.vibe"
+
+  export async function dispatched(): Promise<number> {
+    let handled = 0
+    const client = await createSurfaceClient({
+      clientId: "client-1", epoch: 1,
+      request: async (path: string) => path === "/api/surface/connect" ? { connectionId: "c1" }
+        : path === "/api/surface/pull" ? {
+            command: { id: "", sequence: 1, effect: false, expiresAt: Date.now() + 60_000, input: {} },
+            cancellations: [],
+          }
+        : {},
+      handleCommand: async () => { handled += 1; return {} },
+    })
+    await client.completion.catch(() => undefined)
+    return handled
+  }
+}
+import { dispatched } from node
+
+it.effect("no surface command with an empty id is dispatched", () => effect {
+  const handled = try tryPromise({ try: () => dispatched(), catch: (cause) => new SurfaceIdTestFailed({ cause }) })
+  try Effect.try(() => assert.strictEqual(handled, 0))
+})
