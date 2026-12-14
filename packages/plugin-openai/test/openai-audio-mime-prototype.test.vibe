@@ -1,0 +1,11 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import { getFilenameForMimeType, normalizeAudioMimeType } from "../src/audio.vibe"
+
+it('Refuse a prototype-named declared audio type (spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability")', () => {
+  assert.strictEqual(normalizeAudioMimeType("constructor"), "application/octet-stream")
+  assert.strictEqual(normalizeAudioMimeType("__proto__"), "application/octet-stream")
+  assert.strictEqual(getFilenameForMimeType(normalizeAudioMimeType("constructor")), "recording.bin")
+  assert.strictEqual(normalizeAudioMimeType("audio/x-m4a; codecs=aac"), "audio/mp4")
+  assert.strictEqual(normalizeAudioMimeType("text/html"), "application/octet-stream")
+})
