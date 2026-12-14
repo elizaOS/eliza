@@ -1,0 +1,19 @@
+// spec/browser/control.md, "Story: Tell me a Browser command was sent, never that the page finished"
+import { assert, it } from "@effect/vitest"
+import { nativeBrowserClientId, nativeBrowserFailureMessage, nativeBrowserText } from "../src/native-browser.vibe"
+
+it("blank-rendering native browser text reads as unset", () => {
+  assert.strictEqual(nativeBrowserText("\u200b"), undefined)
+  assert.strictEqual(nativeBrowserText("\u0301"), undefined)
+  assert.strictEqual(nativeBrowserText("\uFFFF"), undefined)
+  assert.strictEqual(nativeBrowserText("e\u0301"), "e\u0301")
+})
+
+it("no native browser command is sent to a blank-rendering client or failed by blank text", () => {
+  assert.strictEqual(nativeBrowserClientId("\u2800"), undefined)
+  assert.strictEqual(nativeBrowserClientId("client\uFFFE-1"), undefined)
+  assert.strictEqual(nativeBrowserClientId("\u0301client-1"), undefined)
+  assert.strictEqual(nativeBrowserClientId(" client-1 "), "client-1")
+  assert.strictEqual(nativeBrowserFailureMessage("\u200b", "Native browser command failed."), "Native browser command failed.")
+  assert.strictEqual(nativeBrowserFailureMessage(" \u200bTab is gone\uFFFC ", "fallback"), "Tab is gone")
+})

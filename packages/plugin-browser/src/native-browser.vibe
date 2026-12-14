@@ -71,6 +71,45 @@ const browserCommandGrant: BrowserViewGrant = { roleAllowed: true, standard: fal
 const viewHostServiceType = "agent_view_host"
 const uncertainMessage = "The browser command may have run; read the same browser before retrying."
 
+
+const NATIVE_BROWSER_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+const NATIVE_BROWSER_BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, noncharacters) name nothing here:
+// a value made only of them counted as given instead of reading as unset like
+// an empty one. Only an all-blank value reads as unset; blank edges are
+// stripped and a visible value is otherwise returned unmutated. Marks are
+// stripped for the emptiness test only, so base-plus-mark values stay visible.
+export function nativeBrowserText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(NATIVE_BROWSER_BLANK_EDGE, "")
+  return cleaned.replace(NATIVE_BROWSER_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. A combining mark at the start has no base
+// character, so a mark-prefixed id is refused too; marks after a base stay
+// accepted. Only a clean, visible id is returned, trimmed of whitespace.
+export function nativeBrowserClientId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (nativeBrowserText(trimmed) === undefined) return undefined
+  return trimmed.replace(NATIVE_BROWSER_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
+// A failure answer is told to the owner as the reason the command failed: a
+// blank-rendering error or message explains nothing, so it reads as no reason
+// given and the stated fallback is told instead.
+export function nativeBrowserFailureMessage(value: string | undefined, fallback: string): string {
+  return nativeBrowserText(value) ?? fallback
+}
+
 function typedRefusal(code: unknown): code is (typeof TYPED_REFUSAL_CODES)[number] {
   return TYPED_REFUSAL_CODES.some((known) => known === code)
 }
@@ -83,7 +122,7 @@ const undelivered: HistoryReceipt = { ...unanswered, delivered: false }
 function receiptOf(wait: BrowserViewWait): ReadReceipt {
   if (wait.kind !== "Replied") return { receipt: unanswered, code: "UNCERTAIN_OUTCOME", message: uncertainMessage }
   const malformed = { receipt: { ...unanswered, answer: "AnswerFailed" }, code: "UNCERTAIN_OUTCOME", message: uncertainMessage } as const
-  if (!wait.answer.success) return { ...malformed, message: wait.answer.error ?? uncertainMessage }
+  if (!wait.answer.success) return { ...malformed, message: nativeBrowserFailureMessage(wait.answer.error, uncertainMessage) }
   const envelope = record(wait.answer.result)
   if (envelope === undefined) return malformed
   if (field(envelope, "ok") === false) {
@@ -92,7 +131,7 @@ function receiptOf(wait: BrowserViewWait): ReadReceipt {
     return {
       receipt: { ...unanswered, answer: "AnswerRefusal", typedCode: typedRefusal(code) },
       code: typedRefusal(code) ? code : "UNCERTAIN_OUTCOME",
-      message: typeof told === "string" ? told : "Native browser command failed.",
+      message: nativeBrowserFailureMessage(typeof told === "string" ? told : undefined, "Native browser command failed."),
     }
   }
   const data = field(envelope, "ok") === true ? record(field(envelope, "data")) : undefined
@@ -112,8 +151,10 @@ function outcomeOf(read: ReadReceipt, subaction: NativeHistorySubaction): Histor
 export function viewNativeBrowser(views: BrowserViewAsker) {
   return Layer.succeed(NativeBrowser, {
     effect history(request: HistoryRequest) {
+      const clientId = nativeBrowserClientId(request.clientId)
+      if (clientId === undefined) return outcomeOf({ receipt: undelivered, code: "UNAVAILABLE", message: "The requesting native Browser client is not connected." }, request.subaction)
       const asked = try views.ask({
-        clientId: request.clientId,
+        clientId,
         ...BROWSER_VIEW,
         grant: browserCommandGrant,
         params: { command: { subaction: request.subaction }, ...(request.selection === undefined ? {} : { selection: request.selection }) },
