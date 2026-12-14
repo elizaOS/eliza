@@ -21,6 +21,17 @@ export effect function triageQueueSession(): TriageQueueSession!! {
 
 const URGENCY_RANK: Readonly<Record<TriageUrgency, number>> = { high: 3, medium: 2, low: 1 }
 
+// A given limit that cannot hold (non-finite or non-positive) refuses the
+// whole list instead of slicing by accident: Infinity returned every entry,
+// a negative limit dropped entries from the end (slice(0, -1) keeps all but
+// the last), and NaN emptied only because slice(0, NaN) is []. An omitted
+// limit still returns everything; a finite fractional cap floors.
+export function limitTriageList<T>(items: readonly T[], limit: number | undefined): T[] {
+  if (limit === undefined) return [...items]
+  if (!Number.isFinite(limit) || limit <= 0) return []
+  return items.slice(0, Math.floor(limit))
+}
+
 function sortEntries(entries: readonly TriageEntry[]): TriageEntry[] {
   return [...entries].sort((left, right) => {
     const rankDiff = URGENCY_RANK[right.urgency] - URGENCY_RANK[left.urgency]
@@ -211,7 +222,7 @@ export class InboxRepository {
   private queryEntries(predicate: (entry: TriageEntry, nowIso: string) => boolean, limit?: number): TriageEntry[] {
     const nowIso = new Date().toISOString()
     const sorted = sortEntries([...this.store.entries.values()].filter((entry) => predicate(entry, nowIso)))
-    return limit !== undefined ? sorted.slice(0, limit) : sorted
+    return limitTriageList(sorted, limit)
   }
 
   getUnresolved(opts?: { readonly limit?: number; readonly includeSnoozed?: boolean }): TriageEntry[] {
@@ -345,12 +356,12 @@ export class InboxRepository {
     const filtered = [...this.store.entries.values()].filter((entry) =>
       entry.classification !== "ignore" && entry.createdAt >= sinceIso,
     )
-    return sortEntries(filtered).slice(0, limit)
+    return limitTriageList(sortEntries(filtered), limit)
   }
 
   getRecentAutoReplies(limit = 10): TriageEntry[] {
     const filtered = [...this.store.entries.values()].filter((entry) => entry.autoReplied)
-    return sortEntries(filtered).slice(0, limit)
+    return limitTriageList(sortEntries(filtered), limit)
   }
 
   countAutoRepliesSince(sinceIso: string): number {
@@ -395,6 +406,6 @@ export class InboxRepository {
   }
 
   getExamples(limit = 10): TriageExample[] {
-    return this.store.examples.slice(0, Math.max(0, limit))
+    return limitTriageList(this.store.examples, limit)
   }
 }
