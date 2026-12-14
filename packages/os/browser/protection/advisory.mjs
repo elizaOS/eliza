@@ -52,12 +52,15 @@ export function renderProtectionAdvisory(state) {
   let current = state;
   let advice = "";
   let failed = false;
+  let stale = false;
   let pending = false;
   const write = (node, text) => {
     // Rewriting equal text still mutates the live region, which some screen readers announce.
     if (node.textContent !== text) node.textContent = text;
   };
   const update = (next) => {
+    if (next.revision !== current.revision) failed = false;
+    if (next.nonce !== current.nonce) stale = false;
     current = next;
     const heading = next.marked ? next.copy.marked : next.title;
     const body = `${location.host} · ${next.marked ? next.copy.notScanned : next.detail}`;
@@ -69,13 +72,14 @@ export function renderProtectionAdvisory(state) {
     write(title, heading);
     write(detail, failed ? next.copy.failed : body);
     write(button, next.marked ? next.copy.undo : next.copy.mark);
-    button.disabled = pending || !next.canMark;
+    button.disabled = pending || stale || !next.canMark;
     // A page that removed the bar gets it back; one still in place is not moved.
     if (!host.isConnected) document.documentElement.prepend(host);
   };
   button.addEventListener("click", async (event) => {
     if (!event.isTrusted || button.disabled) return;
     const chosen = current;
+    const displayed = advice;
     pending = true;
     button.disabled = true;
     try {
@@ -87,11 +91,14 @@ export function renderProtectionAdvisory(state) {
       if (!result?.accepted) throw Error("Acknowledgement unavailable");
     } catch {
       // The website stays usable. A failed acknowledgement is never reported as saved.
-      failed = true;
-      write(detail, current.copy.failed);
+      if (chosen.revision === current.revision && displayed === advice) {
+        failed = true;
+        stale = chosen.nonce === current.nonce;
+        write(detail, current.copy.failed);
+      }
     } finally {
       pending = false;
-      button.disabled = !current.canMark;
+      button.disabled = stale || !current.canMark;
     }
   });
   section.append(words, button);
@@ -230,6 +237,7 @@ export function createProtectionAdvisory(
         ? null
         : {
             nonce,
+            revision,
             origin: url.origin,
             copy: labels,
             title: similar

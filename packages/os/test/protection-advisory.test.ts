@@ -197,21 +197,31 @@ describe('protection advisory acknowledgement rollback and receipt guards (spec/
       const url = "https://shop.example.test/";
       await page.route("**/*", (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Shop</title>" }));
       await page.goto(url);
-      let rejectRender = false;
+      let failures = 0;
+      const refused = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      let hold = false;
       const harness = makeAdvisoryHarness({
         tabs: [{ id: 1, url }],
         onExecuteScript: async ({ target, args }) => {
-          if (rejectRender) {
-            rejectRender = false;
+          if (failures > 0) {
+            failures--;
             return [];
           }
           await page.evaluate(renderProtectionAdvisory, args[0]);
           return [{ frameId: 0, documentId: target.documentIds[0] }];
         },
       });
-      await page.exposeFunction("sendCommand", (message: unknown) => harness.sendMessage(message, {
-        id: harness.extensionId, frameId: 0, tab: { id: 1 }, documentId: "doc-1", url,
-      }));
+      await page.exposeFunction("sendCommand", async (message: unknown) => {
+        const reply = await harness.sendMessage(message, {
+          id: harness.extensionId, frameId: 0, tab: { id: 1 }, documentId: "doc-1", url,
+        });
+        if (hold) {
+          refused.resolve();
+          await release.promise;
+        }
+        return reply;
+      });
       await page.evaluate(() => {
         const sendMessage: unknown = Reflect.get(globalThis, "sendCommand");
         if (typeof sendMessage !== "function") throw Error("Missing advisory boundary");
@@ -232,7 +242,7 @@ describe('protection advisory acknowledgement rollback and receipt guards (spec/
       expect(await control.isDisabled()).toBe(true);
       await harness.advisory.setOwner("acct-1");
       expect(await control.innerText()).toBe("Mark as not suspicious");
-      rejectRender = true;
+      failures = 1;
       await control.click();
       await expect.poll(status).toContain("That choice could not be saved");
       expect(await control.innerText()).toBe("Mark as not suspicious");
@@ -241,6 +251,25 @@ describe('protection advisory acknowledgement rollback and receipt guards (spec/
       expect(await status()).toContain("Marked as not suspicious");
       await control.click();
       await expect.poll(() => control.innerText()).toBe("Mark as not suspicious");
+      expect(await status()).toContain("Protection lists are unavailable");
+      failures = 2;
+      await control.click();
+      await expect.poll(status).toContain("That choice could not be saved");
+      expect(await control.isDisabled()).toBe(true);
+      await harness.advisory.refreshAll();
+      expect(await control.isEnabled()).toBe(true);
+      await harness.advisory.setOwner("acct-2");
+      expect(await status()).toContain("Protection lists are unavailable");
+      failures = 1;
+      hold = true;
+      try {
+        await control.click();
+        await refused.promise;
+        await harness.advisory.setOwner("acct-3");
+      } finally {
+        release.resolve();
+      }
+      await expect.poll(() => control.isEnabled()).toBe(true);
       expect(await status()).toContain("Protection lists are unavailable");
       await harness.advisory.setOwner(null);
       expect(await control.isDisabled()).toBe(true);
