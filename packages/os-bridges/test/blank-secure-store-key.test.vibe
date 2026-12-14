@@ -1,0 +1,24 @@
+// spec/os/android/secureStore.md, "The app view names only slots its consumer policy opens to it, and never a delegation slot"
+import { assert, it } from "@effect/vitest"
+import { secureStoreClient, visibleId, visibleText } from "../src/bridges/secure-store.vibe"
+
+it.effect("a blank-rendering secure store key names no slot", effect () => {
+  const slots = new Map<string, string>()
+  let calls = 0
+  const plugin = {
+    get: async ({ key }: { key: string }) => { calls += 1; const value = slots.get(key); return value === undefined ? { ok: false, error: "not_found" } : { ok: true, value } },
+    set: async ({ key, value }: { key: string; value: string }) => { calls += 1; slots.set(key, value); return { ok: true, outcome: "Written" } },
+    remove: async ({ key }: { key: string }) => { calls += 1; slots.delete(key); return { ok: true, outcome: "Removed" } },
+    compareAndExchange: async ({ key, value }: { key: string; expected: string | null; value: string | null }) => { calls += 1; if (value === null) slots.delete(key); else slots.set(key, value); return { ok: true, outcome: value === null ? "Removed" : "Written" } },
+    status: async () => ({ ok: true, available: true, backend: "android_keystore", accessibility: "credential_encrypted_device_only", synchronized: false, accessGroup: "app_only" }),
+  }
+  const store = secureStoreClient(plugin as never, "TestSecureStore")
+  assert.deepStrictEqual(try promise(() => store.set({ key: "\u200b", value: "x" })), { ok: false, error: "denied", outcome: "Refused" })
+  assert.deepStrictEqual(try promise(() => store.get({ key: "dra\u200bft" })), { ok: false, error: "denied" })
+  assert.deepStrictEqual(try promise(() => store.remove({ key: "\uFFFC" })), { ok: false, error: "denied", outcome: "Refused" })
+  assert.deepStrictEqual(try promise(() => store.compareAndExchange({ key: "\u{16FE4}", expected: null, value: "x" })), { ok: false, error: "denied", outcome: "Refused" })
+  assert.strictEqual(calls, 0)
+  assert.deepStrictEqual(try promise(() => store.set({ key: "draft", value: "x" })), { ok: true, outcome: "Written" })
+  assert.strictEqual(visibleId("draft"), "draft")
+  assert.strictEqual(visibleText("\u{16FE4}"), undefined)
+})
