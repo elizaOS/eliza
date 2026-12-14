@@ -45,6 +45,17 @@ export function inferenceRouteId(value: string | undefined): string | undefined 
   return trimmed.replace(INFERENCE_ROUTE_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
 }
 
+// A route binds only under a clean credential and endpoint: preparation
+// refuses (returns undefined) rather than preparing a payload under a
+// blank-rendering or contaminated credential/endpoint, and a clean route
+// is bound with its credential/endpoint trimmed.
+export function inferenceRouteBound<T extends { readonly credential: string; readonly endpoint: string }>(route: T | undefined): T | undefined {
+  if (route === undefined) return undefined
+  const credential = inferenceRouteId(route.credential)
+  const endpoint = inferenceRouteId(route.endpoint)
+  return credential === undefined || endpoint === undefined ? undefined : { ...route, credential, endpoint }
+}
+
 export interface AccountRouteCredential {
   readonly routeId: number
   readonly endpoint: string
@@ -112,9 +123,10 @@ export effect function makeInferenceSession(start: InferenceState = Inf.initial)
     messages: readonly InferenceMessagePart[],
     redaction: RedactionContext = {},
   ): (PreparedInferencePayload | undefined)!! {
-    const credential = inferenceRouteId(route?.credential)
-    const endpoint = inferenceRouteId(route?.endpoint)
-    const accountRoute = route !== undefined && credential !== undefined && endpoint !== undefined ? route.routeId : 0
+    const bound = inferenceRouteBound(route)
+    const credential = bound?.credential
+    const endpoint = bound?.endpoint
+    const accountRoute = bound !== undefined ? bound.routeId : 0
     const preparedMessages: Array<{ readonly role: InferenceMessagePart["role"]; readonly content: unknown }> = []
     let dominantKind: InferenceContentKind = "SystemText"
     for (const part of messages) {
@@ -129,9 +141,9 @@ export effect function makeInferenceSession(start: InferenceState = Inf.initial)
       preparedMessages.push({ role: part.role, content: result.value })
     }
     const next = try step({ type: "prepareInference", bodyId, accountRoute, content: dominantKind })
-    if (next === undefined || route === undefined || credential === undefined || endpoint === undefined) return undefined
+    if (next === undefined || bound === undefined) return undefined
     const serializedBytes = JSON.stringify({ messages: preparedMessages })
-    return { bodyId, route: { ...route, credential, endpoint }, serializedBytes, contentKind: dominantKind }
+    return { bodyId, route: bound, serializedBytes, contentKind: dominantKind }
   }
 
   effect function execute(
