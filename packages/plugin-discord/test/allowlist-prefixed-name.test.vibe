@@ -1,0 +1,11 @@
+// spec/discord/index.md, "Story: Answer only the people and channels the owner allowed"
+import { assert, it } from "@effect/vitest"
+import { resolveDiscordUserAllowed } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.isTrue(resolveDiscordUserAllowed({ allowList: ["user:alice"], userId: "123456", userName: "alice" }))
+    assert.isTrue(resolveDiscordUserAllowed({ allowList: ["pk:abc123"], userId: "abc123", userName: "bob" }))
+    assert.isFalse(resolveDiscordUserAllowed({ allowList: ["user:alice"], userId: "123456", userName: "bob" }))
+  })
+})
