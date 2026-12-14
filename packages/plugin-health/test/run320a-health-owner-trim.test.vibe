@@ -1,0 +1,12 @@
+// run320a-health-owner-trim
+import { assert, it } from "@effect/vitest"
+import { screenBreakdown } from "../src/signals.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const result = screenBreakdown(" owner ", { fromMs: 0, untilMs: 2000 }, [{ subjectId: "owner", sourceId: " phone ", fromMs: 0, untilMs: 1000, foreground: true }])
+    assert.equal(result.ownerId, "owner")
+    assert.equal(result.activeMs, 1000)
+    assert.deepEqual(result.sources, ["phone"])
+  })
+})
