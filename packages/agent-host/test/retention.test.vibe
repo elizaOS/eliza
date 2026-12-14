@@ -38,7 +38,7 @@ module node {
 
   export async function inventory(running: RunningAgent) {
     const { adapter, agentId } = running.runtime
-    await adapter.createLogs([{ entityId: agentId, type: "startup", body: { source: "startup" }, createdAt: new Date(0) }])
+    await adapter.createLogs([{ entityId: agentId, roomId: rooms.a, type: "startup", body: { source: "startup" }, createdAt: new Date(0) }])
     const expected = (await adapter.getLogs({})).map(({ id, roomId, createdAt }) => ({ id, roomId, createdAt }))
     const filtered = await adapter.getLogInventory({ excludeTypes: ["retention-journey"] })
     const shown = await adapter.transaction(async (tx) => {
