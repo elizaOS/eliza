@@ -1,0 +1,11 @@
+// run328a-drive-external-image-site-local
+import { assert, it } from "@effect/vitest"
+import { isExternalImageUrlSafe } from "../src/drive/validation.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(isExternalImageUrlSafe("https://[fec0::1]/x.png"), false)
+    assert.strictEqual(isExternalImageUrlSafe("https://[feff::1]/x.png"), false)
+    assert.strictEqual(isExternalImageUrlSafe("https://[2606:4700:4700::1111]/x.png"), true)
+  })
+})
