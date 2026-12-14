@@ -189,7 +189,7 @@ export function parsePersonalWorkspaceCapabilityHandoff(
       const continuation = handoffRecord(handoff.continuation)
       if (!continuation) return null
       if (Object.hasOwn(continuation, "originalIntent")) {
-        originalIntent = boundedHandoffText(continuation.originalIntent, Infinity)
+        originalIntent = boundedHandoffText(continuation.originalIntent, 4000)
         if (!originalIntent) return null
       }
       if (Object.hasOwn(continuation, "clientMessageId")) {
