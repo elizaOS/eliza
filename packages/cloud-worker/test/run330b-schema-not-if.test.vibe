@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { closedSchema } from "../src/services/chat-request.vibe"
+
+it.effect("a strict schema is closed under its not and if too", () => effect {
+  try Effect.try(() => {
+    const open = { type: "object", properties: { b: { type: "string" } }, required: ["b"] }
+    const closed = { type: "object", properties: { a: { type: "string" } }, required: ["a"], additionalProperties: false }
+    assert.strictEqual(closedSchema({ ...closed, not: open }), false)
+    assert.strictEqual(closedSchema({ ...closed, if: open }), false)
+    assert.strictEqual(closedSchema(closed), true)
+  })
+})
