@@ -1,6 +1,6 @@
 // spec/cloud/services/google/drive.md, "Identifiers are strictly validated, Drive queries use one audited escaper, and listing stays bounded without looping"
 import { assert, it } from "@effect/vitest"
-import { buildDriveQuery, visibleText } from "../src/drive/validation.vibe"
+import { buildDriveQuery, isPermissionTargetValid, visibleText } from "../src/drive/validation.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(visibleText("\u200b"), undefined)
@@ -12,4 +12,10 @@ it("blank-rendering text reads as unset", () => {
 it("a blank-rendering Drive filter adds no clause", () => {
   assert.strictEqual(buildDriveQuery({ nameContains: "\u200b", mimeType: "\u2800" }), "trashed = false")
   assert.strictEqual(buildDriveQuery({ nameContains: "report" }), "trashed = false and name contains 'report'")
+})
+
+it("a blank-rendering email or domain is no permission target", () => {
+  assert.strictEqual(isPermissionTargetValid({ type: "user", role: "reader", emailAddress: "\u200b" }), false)
+  assert.strictEqual(isPermissionTargetValid({ type: "domain", role: "reader", domain: "\u2800" }), false)
+  assert.strictEqual(isPermissionTargetValid({ type: "user", role: "reader", emailAddress: "a@example.com" }), true)
 })

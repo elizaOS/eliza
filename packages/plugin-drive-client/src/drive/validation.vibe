@@ -321,8 +321,8 @@ export function isPermissionTargetValid(input: {
   return permissionShapeValid({
     permType: permTypeMap[input.type],
     permRole: permRoleMap[input.role],
-    hasEmail: (input.emailAddress?.trim() ?? "") !== "",
-    hasDomain: (input.domain?.trim() ?? "") !== "",
+    hasEmail: visibleText(input.emailAddress) !== undefined,
+    hasDomain: visibleText(input.domain) !== undefined,
     externalRecipient: false,
     ownerConfirmed: true,
   })
