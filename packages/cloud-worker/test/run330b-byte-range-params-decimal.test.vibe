@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { parseByteRange } from "../src/services/google/drive-validation.vibe"
+
+it.effect("Drive byte range bounds are read only as written in decimal", () => effect {
+  const empty = try Effect.flip(parseByteRange(undefined, "", "9"))
+  const hex = try Effect.flip(parseByteRange(undefined, "0x0", "9"))
+  const plain = try parseByteRange(undefined, "0", "9")
+  try Effect.try(() => {
+    assert.strictEqual(empty.refusal.code, "InvalidRequest")
+    assert.strictEqual(hex.refusal.code, "InvalidRequest")
+    assert.deepStrictEqual(plain, { start: 0, end: 9 })
+  })
+})

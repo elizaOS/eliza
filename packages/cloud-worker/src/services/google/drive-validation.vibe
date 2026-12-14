@@ -285,6 +285,7 @@ export effect function parseByteRange(rangeHeader: string | undefined, startPara
   }
   if (startParam === null && endParam === null) return undefined
   if (startParam === null || endParam === null) throw refused("InvalidRequest")
+  if (!/^(0|[1-9]\d*)$/.test(startParam) || !/^(0|[1-9]\d*)$/.test(endParam)) throw refused("InvalidRequest")
   const start = Number(startParam)
   const end = Number(endParam)
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) throw refused("InvalidRequest")
