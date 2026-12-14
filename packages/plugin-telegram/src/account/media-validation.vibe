@@ -98,10 +98,15 @@ export function decodeValidatedProfilePhoto(mime: TelegramProfilePhotoMime, base
 
 const unsafeUploadFileNameChars = /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u
 
+// Windows also refuses these characters anywhere in a name, and the
+// reserved device names with or without an extension: a file called
+// "con.txt" or "a<b.pdf" cannot be saved there at all.
+const windowsIllegalUploadFileNameChars = /[<>:\"|?*]/
+const windowsReservedUploadFileName = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i
 export function sanitizeUploadFileName(fileName: string | undefined): string | undefined {
   if (fileName === undefined) return undefined
   const trimmed = fileName.trim()
-  if (trimmed === "" || trimmed.length > 255 || trimmed.includes("/") || trimmed.includes("\\") || unsafeUploadFileNameChars.test(trimmed) || trimmed === "." || trimmed === "..") return undefined
+  if (trimmed === "" || trimmed.length > 255 || trimmed.includes("/") || trimmed.includes("\\") || unsafeUploadFileNameChars.test(trimmed) || windowsIllegalUploadFileNameChars.test(trimmed) || windowsReservedUploadFileName.test(trimmed) || trimmed === "." || trimmed === "..") return undefined
   return trimmed
 }
 
