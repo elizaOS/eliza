@@ -1,0 +1,12 @@
+// spec/agent/conversation/planning.md, "A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole"
+import { assert, it } from "@effect/vitest"
+import { composeReply, visibleText } from "../src/conversation/reply-text.vibe"
+
+it.effect('blank-rendering reply text reads as blank', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(composeReply(undefined, "\u200b", { ownCopy: false, alone: true, besides: false }), "")
+    assert.strictEqual(composeReply("\uFFFC", undefined, { ownCopy: false, alone: true, besides: false }), "")
+    assert.strictEqual(composeReply(undefined, " Hello. ", { ownCopy: false, alone: true, besides: false }), "Hello.")
+    assert.strictEqual(visibleText("\u{16FE4}"), undefined)
+  })
+})
