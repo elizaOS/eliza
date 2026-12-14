@@ -1,0 +1,38 @@
+// spec/os/android/home.md, "Show my apps and open the one I chose"
+import { assert, it } from "@effect/vitest"
+import { filterLauncherApps, parseRoleStatuses, systemClient, visibleText } from "../../src/bridges/system.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it("a blank-rendering launcher query filters nothing out and blank holders are dropped", () => {
+  const apps = [
+    { packageName: "com.mail", activityName: ".Main", label: "Mail" },
+    { packageName: "com.bank", activityName: ".Main", label: "Bank" },
+  ]
+  assert.strictEqual(filterLauncherApps(apps as never, "\u200b").length, 2)
+  assert.strictEqual(filterLauncherApps(apps as never, "mail").length, 1)
+  const roles = parseRoleStatuses({ roles: [{ role: "home", androidRole: "\u200b", held: true, available: true, holders: ["com.mail", "\uFFFC"] }] })
+  assert.strictEqual(roles[0]?.androidRole, "")
+  assert.deepStrictEqual(roles[0]?.holders, ["com.mail"])
+})
+
+it.live("no app is launched or listed under a blank-rendering package or label", () => effect {
+  let calls = 0
+  const plugin = new Proxy({}, { get: (_target, key) => async () => {
+    calls += 1
+    return key === "listLauncherApps" ? { apps: [
+      { packageName: "\u200b", activityName: ".Main", label: "Ghost" },
+      { packageName: "com.mail", activityName: ".Main", label: "\uFFFC" },
+      { packageName: "com.bank", activityName: ".Main", label: "Bank" },
+    ] } : {}
+  } })
+  const client = systemClient(plugin as never)
+  try promise(() => client.launchApp({ packageName: "\u200b" } as never))
+  assert.strictEqual(calls, 0)
+  const listed = try promise(() => client.listLauncherApps())
+  assert.deepStrictEqual(listed.apps.map((app) => app.packageName), ["com.bank"])
+})

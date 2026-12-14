@@ -95,6 +95,33 @@ module capacitor {
 import { deviceSetupPlugin, systemPlugin } from capacitor
 export { deviceSetupPlugin, systemPlugin }
 
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls) name nothing here: a value made
+// only of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; a visible value is returned
+// unmutated apart from trimming the ends. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? trimmed : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. Only a clean, visible id is returned,
+// trimmed of surrounding whitespace.
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = visibleText(value)
+  if (trimmed === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 export const LAUNCHER_REFUSAL_CODES: readonly LauncherRefusalCode[] = ["not-installed", "disabled", "no-launcher", "profile-locked", "profile-unavailable", "failed"]
 export const CRASH_EXIT_REASONS: readonly CrashExitReason[] = ["crash", "native-crash", "anr", "low-memory", "signaled", "initialization-failure", "excessive-resource-usage", "dependency-died", "freezer", "other", "unknown", "exit-self"]
 export const RENDERER_FAILURE_KINDS: readonly RendererFailureKind[] = ["render", "startup", "uncaught"]
@@ -209,8 +236,8 @@ export function parseRoleStatuses(status: unknown): AndroidRoleStatus[] {
   const rows = typeof status === "object" && status !== null && "roles" in status && Array.isArray(status.roles) ? status.roles : []
   return rows.flatMap((row: unknown): AndroidRoleStatus[] => {
     if (!Schema.is(RoleRow)(row)) return []
-    const holders = Array.isArray(row.holders) ? row.holders.filter((holder): holder is string => typeof holder === "string") : []
-    return [{ role: row.role, androidRole: typeof row.androidRole === "string" ? row.androidRole : "", held: row.held, available: row.available, holders }]
+    const holders = Array.isArray(row.holders) ? row.holders.filter((holder): holder is string => typeof holder === "string" && visibleId(holder) !== undefined) : []
+    return [{ role: row.role, androidRole: typeof row.androidRole === "string" ? visibleText(row.androidRole) ?? "" : "", held: row.held, available: row.available, holders }]
   })
 }
 
@@ -225,7 +252,7 @@ function fold(value: string): string {
 }
 
 export function filterLauncherApps(apps: readonly InstalledApp[], query: string): InstalledApp[] {
-  const needle = fold(query.trim())
+  const needle = fold(visibleText(query) ?? "")
   const sorted = [...apps].sort((a, b) => collator.compare(a.label, b.label) || a.packageName.localeCompare(b.packageName) || appKey(a).localeCompare(appKey(b)))
   if (!needle) return sorted
   const rank = (app: InstalledApp) => {
@@ -280,8 +307,8 @@ function installedApp(value: unknown): InstalledApp | undefined {
   if (typeof value !== "object" || value === null) return undefined
   const app: Readonly<Record<string, unknown>> = { ...value }
   const { packageName, activityName, label, user, profile, locked, icon } = app
-  if (typeof packageName !== "string" || packageName === "" || typeof label !== "string") return undefined
-  if (activityName !== undefined && (typeof activityName !== "string" || activityName === "")) return undefined
+  if (typeof packageName !== "string" || visibleId(packageName) !== packageName || typeof label !== "string" || visibleText(label) === undefined) return undefined
+  if (activityName !== undefined && (typeof activityName !== "string" || visibleId(activityName) !== activityName)) return undefined
   if (user !== undefined && (typeof user !== "string" || !USER_SERIAL.test(user))) return undefined
   if (profile !== undefined && (typeof profile !== "string" || !PROFILES.includes(profile))) return undefined
   if (locked !== undefined && typeof locked !== "boolean") return undefined
@@ -402,7 +429,7 @@ effect function changeBrightness(plugin: string, system: SystemPlugin, brightnes
 }
 
 function entryOf(target: LaunchTarget): AppEntry {
-  const malformed = target.packageName === "" || target.packageName.trim() !== target.packageName || target.activityName === "" || (target.user !== undefined && !USER_SERIAL.test(target.user))
+  const malformed = visibleId(target.packageName) !== target.packageName || (target.activityName !== undefined && visibleId(target.activityName) !== target.activityName) || (target.user !== undefined && !USER_SERIAL.test(target.user))
   return malformed ? "MalformedEntry" : target.user === undefined ? "PersonalEntry" : "WorkEntry"
 }
 
@@ -488,7 +515,7 @@ export function systemClient(plugin: SystemPlugin & SystemHostPlugin = systemPlu
       const parsed = installedApp(app)
       return parsed?.activityName === undefined ? [] : [{ ...parsed, activityName: parsed.activityName }]
     }) }),
-    launchApp: (options) => settled(nativeCall(name, "launchApp", () => plugin.launchApp(launchTarget(options)))).then(() => undefined),
+    launchApp: (options) => visibleId(options.packageName) !== options.packageName || (options.activityName !== undefined && visibleId(options.activityName) !== options.activityName) ? Promise.resolve(undefined) : settled(nativeCall(name, "launchApp", () => plugin.launchApp(launchTarget(options)))).then(() => undefined),
     addListener: (eventName, listener) => plugin.addListener(eventName, (change) => listener({ ...change })),
     resolveDefaultApp: (options) => settled(nativeReply(name, "resolveDefaultApp", DefaultApp, () => plugin.resolveDefaultApp(options))),
     openDefaultApp: () => settled(defaultApp(name, plugin)),
