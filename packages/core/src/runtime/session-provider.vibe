@@ -12,18 +12,25 @@ interface SessionContext {
   entry?: SessionEntry
 }
 
+function readSessionName(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim().length > 0 ? value : undefined
+}
+
 export function extractSessionContext(memory: Memory): SessionContext | null {
-  const directSessionId = memory.sessionId || undefined
-  const directSessionKey = memory.sessionKey || undefined
+  const directSessionId = readSessionName(memory.sessionId)
+  const directSessionKey = readSessionName(memory.sessionKey)
 
   const metadata = memory.metadata as
     | (MemoryMetadata & Record<string, unknown>)
     | undefined
-  const metaSessionId = metadata?.sessionId as string | undefined
-  const metaSessionKey = metadata?.sessionKey as string | undefined
-  const metaSession = metadata?.session as SessionEntry | undefined
+  const metaSessionId = readSessionName(metadata?.sessionId)
+  const metaSessionKey = readSessionName(metadata?.sessionKey)
+  const rawSession = metadata?.session
+  const metaSession = typeof rawSession === "object" && rawSession !== null && !Array.isArray(rawSession)
+    ? rawSession as SessionEntry
+    : undefined
 
-  const sessionId = directSessionId ?? metaSessionId ?? metaSession?.sessionId
+  const sessionId = directSessionId ?? metaSessionId ?? readSessionName(metaSession?.sessionId)
   const sessionKey = directSessionKey ?? metaSessionKey
 
   if (!sessionId && !sessionKey) {

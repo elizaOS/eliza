@@ -1,0 +1,9 @@
+// spec/core/stateComposition.md, "Core's own providers are offered in their contexts, the session to users and recent failures to any caller"
+import { assert, it } from "@effect/vitest"
+import { extractSessionContext } from "../src/runtime/session-provider.vibe"
+
+it("session identity is read only from string-shaped metadata (spec/core/stateComposition.md)", () => {
+  assert.strictEqual(extractSessionContext({ metadata: { sessionId: { evil: 1 }, sessionKey: 42, session: "nope" } } as never), null)
+  assert.strictEqual(extractSessionContext({ sessionId: "  " } as never), null)
+  assert.strictEqual(extractSessionContext({ metadata: { sessionId: "s1" } } as never)?.sessionId, "s1")
+})
