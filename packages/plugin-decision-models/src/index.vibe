@@ -49,6 +49,7 @@ import {
   parseSystemOneResult,
   validateDecisionParams,
   validateOriginUrl,
+  type EncodedDecisionImage,
 } from "./validation.vibe"
 
 export {
@@ -83,6 +84,7 @@ export {
   type CalibratedMockOptions,
   type CloudflareClefAdapterOptions,
   type CloudflareClefModelSelector,
+  type EncodedDecisionImage,
   type MockQuestionResolver,
   type TypeSafeJevAdapterOptions,
 }
@@ -166,6 +168,4 @@ export function createDecisionModelsPlugin(options: DecisionModelsPluginOptions 
   }
 }
 
-export const decisionModelsPlugin: Plugin = createDecisionModelsPlugin()
-
-export default decisionModelsPlugin
+export default createDecisionModelsPlugin()

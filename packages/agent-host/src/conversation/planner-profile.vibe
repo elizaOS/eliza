@@ -243,7 +243,7 @@ function prefixRelated(left: string, right: string): boolean {
   return left.startsWith(right) || right.startsWith(left)
 }
 
-export function extractSchemaSearchText(schema: unknown, depth = 0): string {
+function extractSchemaSearchText(schema: unknown, depth = 0): string {
   if (depth > 5 || typeof schema !== "object" || schema === null) return ""
   if (Array.isArray(schema)) {
     return schema.map((item) => extractSchemaSearchText(item, depth + 1)).filter(Boolean).join(" ")
