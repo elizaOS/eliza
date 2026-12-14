@@ -329,11 +329,13 @@ export function deriveFacts(raw: RawAdbCaptures) {
 }
 
 export function compareVersion(a: string, b: string) {
-  const pa = String(a).split(".").map(Number)
-  const pb = String(b).split(".").map(Number)
+  const pa = String(a).split(".")
+  const pb = String(b).split(".")
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const d = (pa[i] ?? 0) - (pb[i] ?? 0)
-    if (d) return d
+    const x = pa[i] ?? "0"
+    const y = pb[i] ?? "0"
+    if (!/^\d+$/.test(x) || !/^\d+$/.test(y)) return -1
+    if (BigInt(x) !== BigInt(y)) return BigInt(x) < BigInt(y) ? -1 : 1
   }
   return 0
 }

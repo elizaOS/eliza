@@ -1,0 +1,9 @@
+// spec/os/image/qualification.md, "Story: Qualify a device read-only"
+import { assert, it } from "@effect/vitest"
+import { compareVersion } from "../src/image/device-qualification-facts.vibe"
+
+it("no kernel minimum that is not a version passes", () => {
+  assert.isTrue(compareVersion("6.1", "6.x") < 0)
+  assert.isTrue(compareVersion("6.1", "6.0") > 0)
+  assert.strictEqual(compareVersion("6.1", "6.1"), 0)
+})
