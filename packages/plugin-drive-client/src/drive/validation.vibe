@@ -250,7 +250,7 @@ export function workspaceBatchIssue(requests: readonly unknown[]): DriveValidati
     if (typeof current !== "object" || current === null || seen.has(current)) continue
     seen.add(current)
     for (const [key, value] of Object.entries(current)) {
-      if (requiresVerifiedImage(key.replaceAll("_", "").toLowerCase())) {
+      if (requiresVerifiedImage(key.replace(/[^a-z0-9]/giu, "").toLowerCase())) {
         return new DriveValidationFailed({ field: "requests", detail: "Drive cannot verify external images in this edit. Remove the image operation and try again. No changes were made." })
       }
       if (typeof value === "object" && value !== null) pending.push(value)

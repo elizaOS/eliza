@@ -1,0 +1,12 @@
+// spec/cloud/services/google/drive.md, "External image URLs for Docs and Slides block SSRF and enforce Google's media limits"
+import { assert, it } from "@effect/vitest"
+import { workspaceBatchIssue } from "../src/drive/validation.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.isDefined(workspaceBatchIssue([{ insertInlineImage: {} }]))
+    assert.isDefined(workspaceBatchIssue([{ "insert-inline-image": {} }]))
+    assert.isDefined(workspaceBatchIssue([{ "insert inline image": {} }]))
+    assert.isUndefined(workspaceBatchIssue([{ insertText: { text: "hello" } }]))
+  })
+})
