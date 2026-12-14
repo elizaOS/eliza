@@ -6,6 +6,37 @@ import {
   type Event as ProgressEvent, type Evidence, type EvaluatorProgress, type ProgressFailure, type SourceRevision,
 } from "../../gen/assistant__evaluatorProgress.effect.vibe"
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+const BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, noncharacters) name nothing here:
+// a value made only of them counted as given instead of reading as unset like
+// an empty one. Only an all-blank value reads as unset; blank edges are
+// stripped and a visible value is otherwise returned unmutated. Marks are
+// stripped for the emptiness test only, so base-plus-mark values stay visible.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(BLANK_EDGE, "")
+  return cleaned.replace(BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. A combining mark at the start has no base
+// character, so a mark-prefixed id is refused too; marks after a base stay
+// accepted. Only a clean, visible id is returned, trimmed of whitespace.
+export function visibleId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (visibleText(trimmed) === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 export interface ProgressScope {
   readonly agentId: string
   readonly roomId: string
@@ -19,11 +50,11 @@ const progressKey = ({ agentId, roomId, entityId, evaluator, schemaVersion }: Pr
 const outputKey = (scope: ProgressScope, binding: string) => `${progressKey(scope)}:output:${binding}`
 
 export function sourceOf(message: Memory): SourceRevision {
-  return { sourceId: message.id ?? "", revision: hashStableJson({ id: message.id, entityId: message.entityId, roomId: message.roomId, createdAt: message.createdAt, content: message.content }) }
+  return { sourceId: visibleId(message.id) ?? "", revision: hashStableJson({ id: message.id, entityId: message.entityId, roomId: message.roomId, createdAt: message.createdAt, content: message.content }) }
 }
 
 export function evidenceOf(evidenceId: string, trigger: Memory, selected: readonly Memory[], references: readonly Memory[], removed: readonly string[]): Evidence {
-  return { evidenceId, trigger: sourceOf(trigger), selected: selected.map(sourceOf), references: references.map(sourceOf), removed: [...removed] }
+  return { evidenceId: visibleId(evidenceId) ?? "", trigger: sourceOf(trigger), selected: selected.map(sourceOf), references: references.map(sourceOf), removed: removed.flatMap((id) => visibleId(id) ?? []) }
 }
 
 const bytesOf = (text: string) => new TextEncoder().encode(text).length

@@ -1,0 +1,23 @@
+// spec/assistant/evaluatorProgress.md, "Durable staging retains the first output and its binding until settlement"
+import { assert, it } from "@effect/vitest"
+import { evidenceOf, sourceOf, visibleText } from "../src/evaluators/progress.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("\uFFFF"), undefined)
+  assert.strictEqual(visibleText("\uFFFE"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it("no evaluator evidence is staged under a blank-rendering evidence or source id", () => {
+  const message = (id: string) => ({ id, entityId: "owner-1", roomId: "room-1", createdAt: 7, content: { text: "hi" } }) as never
+  assert.strictEqual(sourceOf(message("\uFFFF")).sourceId, "")
+  assert.strictEqual(sourceOf(message("msg\u200b-1")).sourceId, "")
+  assert.strictEqual(sourceOf(message(" msg-1 ")).sourceId, "msg-1")
+  const evidence = evidenceOf("\uFFFE", message("msg-1"), [message("\u2800")], [], ["\uFFFF", " gone-1 ", "gone\u200b-2"])
+  assert.strictEqual(evidence.evidenceId, "")
+  assert.strictEqual(evidence.selected[0]?.sourceId, "")
+  assert.deepStrictEqual(evidence.removed, ["gone-1"])
+  assert.strictEqual(evidenceOf(" evidence-1 ", message("msg-1"), [], [], []).evidenceId, "evidence-1")
+})
