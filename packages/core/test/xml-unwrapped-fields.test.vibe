@@ -1,0 +1,47 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseKeyValueXml } from "../src/utils.vibe"
+
+it("parseKeyValueXml reads fields emitted without the response wrapper (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  // A plain first field followed by a sibling is an unwrapped field list,
+  // not a wrapper around the first field's text.
+  assert.deepStrictEqual(
+    parseKeyValueXml("<thought>hi</thought><text>yo</text>"),
+    { thought: "hi", text: "yo" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "Here you go:\n<thought>hi</thought><text>yo</text>\nDone",
+    ),
+    { thought: "hi", text: "yo" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<thought>t</thought><actions>REPLY, IGNORE</actions>",
+    ),
+    { thought: "t", actions: ["REPLY", "IGNORE"] },
+  )
+  // Wrapped responses keep working exactly as before.
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<response><thought>hi</thought><text>yo</text></response>",
+    ),
+    { thought: "hi", text: "yo" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml("<output><thought>hi</thought><text>yo</text></output>"),
+    { thought: "hi", text: "yo" },
+  )
+  // A wrapper followed by a sibling still reads as that wrapper, and a
+  // lone plain element or plain text still yields no fields.
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<output><thought>hi</thought><text>yo</text></output><extra>x</extra>",
+    ),
+    { thought: "hi", text: "yo" },
+  )
+  assert.strictEqual(parseKeyValueXml("<output>plain</output>"), null)
+  assert.strictEqual(parseKeyValueXml("<text>yo</text>"), null)
+  assert.strictEqual(parseKeyValueXml("hello world"), null)
+  assert.strictEqual(parseKeyValueXml(""), null)
+})
