@@ -61,7 +61,7 @@ function outcomeRowsToEffect(status: FilesStatus, outcomes: readonly FileOutcome
   if (outcomes.some((row) => row.status === "invalid" || row.status === "denied")) return "FileDenied"
   if (outcomes.some((row) => row.status === "unavailable" || row.status === "unsupported")) return "FileUnavailable"
   if (outcomes.some((row) => row.status === "failed" || row.status === "changed" || row.status === "unchanged" || row.status === "exists" || row.status === "confirmation-required" || row.status === "superseded")) return "FileUncertain"
-  return "FileApplied"
+  return outcomes.every((row) => row.status === "ready" || row.status === "copied" || row.status === "moved" || row.status === "trashed" || row.status === "restored") ? "FileApplied" : "FileUncertain"
 }
 
 effect function resolveDeviceFence(

@@ -3,14 +3,33 @@ import { assert, it } from "@effect/vitest"
 import { moveDeviceFiles } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
-  const device = (status: string) => ({
+  const device = (statuses: readonly string[]) => ({
     storageState: () => Promise.resolve({ status: "ready", access: "granted" }),
-    storageTransfer: () => Promise.resolve({ status: "ready", outcomes: [{ status }] }),
+    storageTransfer: () => Promise.resolve({ status: "ready", outcomes: statuses.map((status) => ({ status })) }),
   })
   const input = { rootPath: "/root", paths: ["/root/a.txt"], dest: "/root/sub" }
-  const conflict = try moveDeviceFiles(input, device("exists") as never)
-  const applied = try moveDeviceFiles(input, device("ready") as never)
+  const outcome = (statuses: readonly string[]) => moveDeviceFiles(input, device(statuses) as never)
+  const applied = try outcome(["ready"])
+  const copied = try outcome(["copied"])
+  const denied = try outcome(["denied"])
+  const unavailable = try outcome(["unavailable"])
+  const unsupported = try outcome(["unsupported"])
+  const conflict = try outcome(["exists"])
+  const confirmation = try outcome(["confirmation-required"])
+  const superseded = try outcome(["superseded"])
+  const unknown = try outcome(["mystery"])
+  const deniedFirst = try outcome(["denied", "unavailable"])
+  const readyConflict = try outcome(["ready", "exists"])
   try Effect.try(() => {
+    assert.strictEqual(copied.outcome, applied.outcome)
+    assert.notEqual(denied.outcome, applied.outcome)
+    assert.notEqual(unavailable.outcome, applied.outcome)
+    assert.notEqual(unsupported.outcome, applied.outcome)
     assert.notEqual(conflict.outcome, applied.outcome)
+    assert.notEqual(confirmation.outcome, applied.outcome)
+    assert.notEqual(superseded.outcome, applied.outcome)
+    assert.notEqual(unknown.outcome, applied.outcome)
+    assert.strictEqual(deniedFirst.outcome, denied.outcome)
+    assert.strictEqual(readyConflict.outcome, conflict.outcome)
   })
 })
