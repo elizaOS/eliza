@@ -30,7 +30,10 @@ export function truncateUtf8(text: string, maxBytes = DRIVE_MAX_TEXT_BYTES): { r
     if (encoder.encode(text.slice(0, mid)).length <= maxBytes) low = mid
     else high = mid - 1
   }
-  return { text: text.slice(0, low), truncated: true }
+  const lastUnit = low > 0 ? text.charCodeAt(low - 1) : 0
+  const splitsSurrogatePair = lastUnit >= 0xd800 && lastUnit <= 0xdbff
+  const end = splitsSurrogatePair ? low - 1 : low
+  return { text: text.slice(0, end), truncated: true }
 }
 
 export function sanitizeDriveLabel(value: string, maxChars = 160): string {
