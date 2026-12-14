@@ -24,6 +24,15 @@ or cell estimate kilometres wide is still searched around. Without such a
 position a nearby search asks the phone for its own precise location, and
 never searches around a guessed or remembered place.
 
+When the owner directly asks the phone to find places near them, a list
+or distance needs a nearby Maps lookup on that turn. If the planner skips
+the lookup, discard the unsupported draft and ask once for the lookup,
+while tools are available. Neither that retry nor later conversation
+receives the discarded place names. A second unsupported list gives way
+to a short statement that the results could not be verified. A request
+for location, a refusal, and a search around a named point keep their
+usual handling.
+
 ```quint
 import navigation as N from "./navigation"
 type PhonePosition = { present: bool, age: int, hasAccuracy: bool, accuracy: int }

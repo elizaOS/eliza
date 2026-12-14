@@ -206,6 +206,17 @@ or report that the last check failed or found nothing newer. It never
 quotes status text or says a new check or installation has finished.
 Without that evidence, keep the ordinary navigation reply.
 
+On an enrolled, attested private owner turn from Alpha Home or Settings,
+a standalone app update check, up-to-date question or install request
+asks for the app's offered `updates` view. Its last channel result cannot
+answer a fresh request. When the current renderer offers the view and the
+phone reports its build, a missing lookup is asked for again once under
+the [planning rule](./conversation/planning.md). The action prepares only
+navigation. The owner decides whether to install. An Android system
+update request cannot use the app channel. Installation help and release
+notes ask for information without a press or navigation. Quoted, mixed,
+sensitive and unbound turns carry no such obligation.
+
 When the turn's renderer says which views it can show now (`uiViews`,
 `spec/agent/conversation/turnContext.md`), a view outside that list, a
 saved Notes editor included as the Notes view, is refused before anything

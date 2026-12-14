@@ -3,7 +3,8 @@ import { defineAction, serviceContractKey, serviceOf, type Action, type ActionRe
 import { viewsShowsOnDevice } from "../../gen/agent__deviceActions__surfaces.ts"
 import { proposeDeviceAction } from "../../gen/agent__plugins__profile.ts"
 import { declaredAt, namesOf, savedNotePreparationAllowed, screenCanShow, viewsAction, type DeclaredView, type ViewsActionInput } from "../../gen/agent__views.effect.vibe"
-import { turnElsewhere, turnNotes } from "../conversation/planning.vibe"
+import { alphaUpdateRequest } from "../device-actions/proposal/families/system.vibe"
+import { turnElsewhere, turnNotes, turnReadsFirst } from "../conversation/planning.vibe"
 import { hasDeferredToolProfile } from "../conversation/planner-profile.vibe"
 import { readPhoneStatus, readTurnContext } from "@elizaos/agent"
 import { completedActionRenderer, deviceTurnFor } from "../device-actions/proposal/turn.vibe"
@@ -227,9 +228,32 @@ export function viewsShowAction(views: ViewHost.Shape, labels: ReadonlyMap<strin
     const notes = [screenNote(declared, labels, message), offersEditor(message, clientId, true, true) ? editorNote : undefined].filter((note) => note !== undefined)
     return notes.length === 0 ? undefined : notes.join(" ")
   })
-  turnElsewhere.set(action, (runtime, message) => {
+  const updates = declared.find(view => view.viewId === "updates")
+  const opensUpdates = (view: unknown) => updates !== undefined && typeof view === "string" && namesOf(updates).includes(foldName(view))
+  turnReadsFirst.set(action, (runtime, message) => {
     const turn = deviceTurnFor(runtime, message)
-    return turn === undefined || viewsShowsOnDevice(turn.completedActionNavigation) ? undefined : elsewhere
+    if (!turn || !updates || completedActionRenderer(message) !== completedActionRenderer(turn.message) ||
+        !screenShows(message, updates) || alphaUpdateRequest(turn) !== "check") return []
+    return [{
+      note: "The owner requested a fresh app check. The last offer cannot answer it. Call VIEWS with view=updates now. Leave installation to the owner.",
+      notRead: "I couldn’t open Alpha’s update check.",
+      unverifiedClaim: answer => answer.trim().length > 0,
+      reads: params => opensUpdates(params.view),
+    }]
+  })
+  turnElsewhere.set(action, (runtime, message, params) => {
+    const turn = deviceTurnFor(runtime, message)
+    if (!turn) return undefined
+    if (!viewsShowsOnDevice(turn.completedActionNavigation)) return elsewhere
+    const request = alphaUpdateRequest(turn)
+    if (request === "system" || request === "explain") return {
+      code: "UPDATE_INFORMATION_ONLY", text: request === "system"
+        ? "Android system updates use Android Settings. Do not open Alpha updates or claim an Android result."
+        : "Explain the update without opening a view or pressing anything.",
+    }
+    return request === "check" && !opensUpdates(params.view)
+      ? { code: "UPDATE_VIEW_REQUIRED", text: "Use the updates view for a fresh Alpha check. No other view checks the channel." }
+      : undefined
   })
   return action
 }

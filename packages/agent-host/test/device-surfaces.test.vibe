@@ -152,8 +152,11 @@ module node {
     const blocked = await workflow.perform(step, enrolled, settingsCommands[0][1]).then(() => "applied", (error: unknown) =>
       typeof error === "object" && error !== null && "code" in error ? error.code : "unknown")
     const directOperations = []
+    const ringHints = []
     for (const [words, operation] of settingsCommands) {
-      directOperations.push((await probe(words, operation)).offered)
+      const result = await probe(words, operation)
+      directOperations.push(result.offered)
+      if (result.prompts.includes("stream ring, change mute")) ringHints.push(words)
     }
     const maximum = []
     for (const metadata of [{ askBeforeActing: true }, {}, { askBeforeActing: false }, { askBeforeActing: "true" }]) {
@@ -191,6 +194,7 @@ module node {
       upgrade: { missing, status: changed.status, beforeNewTurn, blocked, protocol: enrolled.protocol,
         busy: (await upgrade(changed.json, "notes.organize.v1")).status },
       statusReads,
+      ringHints,
       directOperations: directOperations.map((offered, index) =>
         offered.length === 1 && offered[0]?.mode === "direct" &&
         Object.entries(settingsCommands[index]?.[1] ?? {}).every(([key, value]) => offered[0]?.operation[key] === value)),
@@ -917,6 +921,7 @@ it.live(`Change a system setting only as the owner asked (spec/agent/deviceActio
     maximum: [true, false, false, false].map((asks) => ({ handoff: true, asks, changing: !asks })),
     upgrade: { missing: [], status: 200, beforeNewTurn: [], blocked: "DEVICE_STEP_UNSUPPORTED", protocol: 1, busy: 409 },
     statusReads: Array.from({ length: 3 }, () => ({ offered: [], answered: true, coached: true, observedStatus: true })),
+    ringHints: ["Mute the ring volume", "Set the phone to silent"],
     directOperations: Array<boolean>(22).fill(true),
     reviews: Array.from({ length: 8 }, () => ["review"]),
   }))

@@ -415,6 +415,12 @@ note on how views open; it is sent after the person's latest message
 only while that action is offered, so it never tells the model of a tool
 or a refusal the turn does not have.
 
+When the owner asks to open a named Messages conversation, filter
+Contacts or check Maps coverage, opening the app alone cannot complete
+the request. If the requested operation is available on this turn, the
+planner receives guidance for that operation before a direct or deferred
+view call can open the app.
+
 ```quint
 type CallAdmission = Dispatched | ServedElsewhere
 pure def callAdmission(servedElsewhere: bool): CallAdmission = if (servedElsewhere) ServedElsewhere else Dispatched
@@ -2145,7 +2151,9 @@ call, a meeting, Zoom or the calendar names no read of the call log.
 The phone's recent texts, selected conversation and latest text sender
 are separate from other messaging services. When the owner names another
 inbox, a proposed phone read is handed back to the model before the phone
-receives it, even when the other service is unavailable. The owner may
+receives it, even when the other service is unavailable. Slack member IDs
+`USLACK` and `USLACKBOT` and their mentions name Slack too. Recognize
+the same Unicode spellings as Slack when excluding a phone read. The owner may
 explicitly request both sources together. Mentioning SMS as the subject
 of a Slack message does not request a second source.
 
@@ -2161,6 +2169,13 @@ answer from that refusal (`Whose texts do you mean?`). An answer that
 again comes without the read, or with no tool left to call, gives way to
 that read's sentence that the texts or calls were not read in this turn
 and that the owner can ask again.
+
+A read may instead be required only for a claim in the answer, as for
+[a nearby listing](../../maps/phonePosition.md). Until that read is requested,
+wait for the whole answer before showing it. Discard an unsupported
+claim, even in a short draft, before the retry. The model receives
+the read's note without the unverified draft. A clarification or refusal
+that makes no such claim does not require a read.
 
 ```quint
 pure def phoneTextsInScope(anotherInbox: bool, bothRequested: bool): bool =

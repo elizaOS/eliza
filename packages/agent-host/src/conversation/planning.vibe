@@ -7,6 +7,7 @@
 // spec/agent/conversation/planning.md, "Text that repeats the agent host's notes is never delivered or streamed, and is asked again once as a blank"
 // spec/agent/conversation/planning.md, "A response that is only a written call of an offered tool runs as that call, and one copying the host's own data is asked again once"
 // spec/agent/conversation/planning.md, "A batch of terminal actions settles the turn in one hop when every call succeeds with no open failure"
+// spec/agent/conversation/planning.md, "Story: Hear only what my phone read or did"
 import {
   type Action, type ActionParameterSchema, type ActionResult, type AgentRuntime, type EffectReceipt, type IAgentRuntime, type GenerateTextParams, type GenerateTextResult,
   type AgentContext, type HistorySource, type Memory, type Provider, type RoleGateRole, type State, type StreamChunkCallback, type JSONSchema, type ToolCall, type ToolDefinition,
@@ -352,8 +353,10 @@ export const turnNotes = new WeakMap<Action, (runtime: IAgentRuntime, message: M
 
 export interface ReadFirst {
   readonly requiresSuccess?: true
+  readonly insteadOfView?: string
   readonly note: string
   readonly notRead: string
+  readonly unverifiedClaim?: (answer: string) => boolean
   readonly reads: (params: Record<string, unknown>) => boolean
 }
 
@@ -901,7 +904,7 @@ function settleCall(prior: Map<string, PriorCall>, item: Extract<PlannedCall, { 
   }
 }
 
-function plannedToolRunner(input: PlanInput, allActions: readonly Action[], named: ReadonlyMap<string, Action>, steps: PlannedStep[], conversation: ChatMessage[], cues: WeakMap<ToolCall, string>) {
+function plannedToolRunner(input: PlanInput, allActions: readonly Action[], named: ReadonlyMap<string, Action>, steps: PlannedStep[], conversation: ChatMessage[], cues: WeakMap<ToolCall, string>, viewRedirect?: ReadFirst) {
   const { runtime, message, state, roles, signal } = input
   const turnContext = readTurnContext(message)
   const hasOwnerWords = Boolean(message.content.text?.trim())
@@ -909,6 +912,8 @@ function plannedToolRunner(input: PlanInput, allActions: readonly Action[], name
   const hasContextSubject = turnContext.reviewedEmail !== undefined || turnContext.useSelectedVoiceNoteTranscript === true
   const seen = new Set<string>()
   const settlements = new Map<string, PriorCall>()
+  const redirect = (action: Action, params: Record<string, unknown>) => elsewhereOf(runtime, message, action, params) ??
+    (action.name === "VIEWS" && viewRedirect?.insteadOfView ? { code: viewRedirect.insteadOfView, text: viewRedirect.note } : undefined)
   let shown: ShownStep[] = []
   type BeforeWork = (call: ToolCall, label: string) => void | Promise<void>
   const admit = async (call: ToolCall): Promise<PlannedCall> => {
@@ -991,7 +996,7 @@ function plannedToolRunner(input: PlanInput, allActions: readonly Action[], name
           },
         }
       }
-      const elsewhere = elsewhereOf(runtime, message, target, targetArgs)
+      const elsewhere = redirect(target, targetArgs)
       if (!isTurnStep(callAdmission(elsewhere !== undefined)) && elsewhere !== undefined) return { kind: "done", call, result: elsewhereRefusal(elsewhere) }
       if (!unauthoredTurnAllowsCall(hasOwnerWords, hasAttachments, hasContextSubject, isReadOnlyForUnauthoredTurn(target.name, target, targetArgs))) {
         return {
@@ -1020,7 +1025,7 @@ function plannedToolRunner(input: PlanInput, allActions: readonly Action[], name
         },
       }
     }
-    const elsewhere = elsewhereOf(runtime, message, action, params)
+    const elsewhere = redirect(action, params)
     if (!isTurnStep(callAdmission(elsewhere !== undefined)) && elsewhere !== undefined) return { kind: "done", call, result: elsewhereRefusal(elsewhere) }
     if (!unauthoredTurnAllowsCall(hasOwnerWords, hasAttachments, hasContextSubject, isReadOnlyForUnauthoredTurn(call.name, action, params))) {
       return {
@@ -1238,15 +1243,23 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
   let askedAfterWork = false
   let askingPromise: string | undefined
   const cueByCall = new WeakMap<ToolCall, string>()
-  const runTools = plannedToolRunner(input, actions, named, steps, conversation, cueByCall)
   let canAcknowledge = input.onPlanningAcknowledgment !== undefined && !asksForQuietActions(message.content.text ?? "")
   const owedReads = actions.flatMap((action) => (turnReadsFirst.get(action)?.(runtime, message) ?? []).map((read) => ({ ...read, action: action.name })))
+  const runTools = plannedToolRunner(input, actions, named, steps, conversation, cueByCall, owedReads.find(read => read.insteadOfView !== undefined))
   const called: ToolCall[] = []
   let heldAsked = false
+  const readOwed = (words: string) => owedReads.find((read) =>
+    (read.unverifiedClaim === undefined || read.unverifiedClaim(words)) && !readSatisfied(read, steps, called, named))
   const held = (words: string, toolsLeft: boolean) => {
-    const owed = owedReads.find((read) => !readSatisfied(read, steps, called, named))
+    const owed = readOwed(words)
     const kind = heldAnswer(owed !== undefined, claimsWork(words), nothingRan(steps.flatMap(({ outcomes }) => outcomes.map(({ outcome }) => outcome))), asksWhatIs(typeof message.content.text === "string" ? message.content.text : ""))
-    return { move: heldMove(kind, heldAsked, toolsLeft), note: owed?.note ?? workUndoneNote, fixed: owed?.notRead ?? workUndone }
+    const move = heldMove(kind, heldAsked, toolsLeft)
+    if (move === "AskToAct") {
+      heldAsked = true
+      if (owed?.unverifiedClaim === undefined) conversation.push({ role: "assistant", content: words })
+      conversation.push({ role: "user", content: owed?.note ?? workUndoneNote })
+    }
+    return { move, fixed: owed?.notRead ?? workUndone }
   }
   plan: while (true) {
     signal.throwIfAborted()
@@ -1255,6 +1268,7 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
     let written = ""
     streamed = ""
     const onStreamChunk = input.onStreamChunk
+    const holdPreview = owedReads.some((read) => read.unverifiedClaim !== undefined && !readSatisfied(read, steps, called, named))
     let given: ReturnType<typeof answerOf>
     try {
       given = await ask({
@@ -1264,6 +1278,7 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
         ...(onStreamChunk === undefined ? {} : {
           stream: true,
           onStreamChunk: (chunk: string, messageId?: string, accumulated?: string) => {
+            if (holdPreview) return
             written = accumulated ?? written + chunk
             const visible = streamable(written)
             const shown = visible.slice(0, shownUpTo(visible, input.hostNotes, streamed.length))
@@ -1354,9 +1369,9 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
       conversation.push({ role: "user", content: "Note from the agent host: Your last response gave more than one terminal decision. None of its tools ran. Give one answer or a set of actions without a competing terminal decision." })
       continue plan
     }
-    const reply = dispositions.find(({ name }) => name === "REPLY")
     const rawWork = taken >= maxPlanSteps ? [] : answered.toolCalls.filter(({ name }) => !messageServiceActions.has(name))
     const { calls: work, cues: writtenCues } = cueOf(rawWork)
+    const reply = holdPreview && work.length > 0 ? undefined : dispositions.find(({ name }) => name === "REPLY")
     work.forEach((call, index) => {
       const cue = writtenCues[index]
       if (cue !== undefined) cueByCall.set(call, cue)
@@ -1370,7 +1385,8 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
     }
     const { declared, text: words } = declaredOf(unwritten.prose)
     const toolsNext = taken < maxPlanSteps - 1 && tools.some(({ name }) => name !== restoreContext.name)
-    const draft = draftOf(words, work.length, offeredNames, toolsNext && steps.length === 0 && !markupAsked, declared, input.hostNotes)
+    const parsed = draftOf(words, work.length, offeredNames, toolsNext && steps.length === 0 && !markupAsked, declared, input.hostNotes)
+    const draft = parsed === "MaybeAnswer" && readOwed(words)?.unverifiedClaim !== undefined ? "Answer" : parsed
     if (work.length === 0 && declared === "DeclaredPromise" && draft === "MaybeAnswer" && asksSomething(words)) askingPromise = words
     let cutOff = false
     let completedInOneHop = false
@@ -1415,11 +1431,7 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
     if (reply !== undefined && !holdsHostText(toldText ?? "", input.hostNotes)) {
       const replied = toldText ?? (draft === "Answer" ? words : undefined)
       const check = replied === undefined ? undefined : held(replied, toolsNext)
-      if (check?.move === "AskToAct") {
-        heldAsked = true
-        conversation.push({ role: "assistant", content: replied ?? "" }, { role: "user", content: check.note })
-        continue plan
-      }
+      if (check?.move === "AskToAct") continue plan
       prose = replied === undefined ? undefined : check?.move === "AnswerHeldBack" ? check.fixed : withoutOfferedCalls(replied, offeredNames)
       break plan
     }
@@ -1429,11 +1441,7 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
     switch (nextMove(draft, 0, maxPlanSteps - taken, askedAgainAt(steps.length > 0, askedBeforeWork, askedAfterWork))) {
       case "Deliver": {
         const check = held(words, toolsNext)
-        if (check.move === "AskToAct") {
-          heldAsked = true
-          conversation.push({ role: "assistant", content: words }, { role: "user", content: check.note })
-          continue plan
-        }
+        if (check.move === "AskToAct") continue plan
         prose = check.move === "AnswerHeldBack" ? check.fixed : withoutOfferedCalls(words, offeredNames)
         break plan
       }

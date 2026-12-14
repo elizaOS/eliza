@@ -164,6 +164,13 @@ the name in the owner's own address book and asks which one when several
 match; a name it does not know is refused there, never matched to a number
 here.
 
+On the current Contacts list, an explicit request to find a named person
+in Contacts asks to filter that list. A visible contact does not prove
+the filter ran. If the planner skips the available proposal, ask once
+for `contact_show` using only the name from the owner's request.
+The owner still reviews the filter before the phone may show it.
+A read-only lookup from Home does not request this navigation.
+
 ```quint
 pure def nameVerdict(written: bool): TargetVerdict = if (written) TargetGrounded else ContactNotWritten
 pure def lawOnlyAWrittenNameIsGrounded(written: bool): bool = targetGrounded(nameVerdict(written)) iff written
@@ -533,6 +540,14 @@ so is a pending conversation, "Opening Messages for Sam.", since the phone
 opens New message with that name for the owner to choose when no contact or
 several numbers match.
 
+For the owner's single request from Home to open Messages or texts with
+a named person, where the renderer shows Messages and the planner offers
+the conversation form directly, opening the inbox alone does not answer.
+Ask the model for its own empty conversation proposal with the whole name
+from this message. Accept no other recipient, draft text, read or send in
+its place. Only the phone resolves the name. A question about what someone
+said does not by itself choose Messages.
+
 ```quint
 type DirectTelephony = KeypadOpen | ConversationOpen | MessagesDraft | SenderAddressRead | RecentMessagesRead | RecentCallsRead
 pure def opensOnly(request: DirectTelephony): bool = request == KeypadOpen or request == ConversationOpen
@@ -577,7 +592,18 @@ The answer counts messages separately from conversations. A summary of
 received messages covers distinct incoming topics even when the newest
 text in a thread changed the subject. Outgoing replies are context only.
 A message without text still counts, but establishes no subject. When
-the read is limited, the answer describes the shared portion only. For one direct text read
+the read is limited, the answer describes the shared portion only.
+
+For a day’s received messages across conversations, the completion
+identifies incoming entries by their position in the shared result.
+This index contains no labels or message text. A sender list uses the
+conversation labels the phone supplied, respecting masking and any
+request for less disclosure. A group label cannot establish which member
+wrote a text. The separate latest-sender rule still governs a request
+for only the newest sender. A recap paraphrases each distinct request,
+question or update, including earlier ones from the same conversation.
+
+For one direct text read
 on a profile that supports it, the initial reply hands off to the phone
 immediately. The answer follows its receipt. A request combining sources
 continues planning so that the other source is also addressed.

@@ -2,8 +2,8 @@
 import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { negotiation, validate, type DeviceOperation, type LocalRoute } from "@elizaos/agent"
-import type { DeviceTurn, EarlierRequest } from "@elizaos/agent-host"
-import { satisfiesContextGate, stringToUuid, validateToolArgs, type Content, type IAgentRuntime, type Memory } from "@elizaos/core"
+import { turnReadsFirst, type DeviceTurn, type EarlierRequest } from "@elizaos/agent-host"
+import { ChannelType, satisfiesContextGate, stringToUuid, validateToolArgs, type Content, type IAgentRuntime, type Memory } from "@elizaos/core"
 import { noteChangeResult, notesInteract, notesPlugin, notesRefusalResult, notesRoutes } from "../src/agent.vibe"
 import { notesDeviceFamily } from "../src/device-proposals.vibe"
 import {
@@ -106,6 +106,46 @@ function action(plugin: ReturnType<typeof notesPlugin>, name: string, runtime?: 
 }
 
 const voice = (id: string, audioId: string) => ({ kind: "voice", data: { recordingId: audioId, audio: { audioId }, lines: [{ s: "speaker-1", t: `Said in ${id}` }] } })
+
+it.effect(`A saved-notes inventory requires this turn's successful unfiltered read (spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked")`, effect () => {
+  const notes = notesOver(fixture())
+  const plugin = notesPlugin(notes, owner.entityId)
+  const list = plugin.actions?.find((candidate) => candidate.name === "NOTES_LIST")
+  assert.isDefined(list)
+  const { runtime } = phoneModel([])
+  const ask = (words: string): Memory => ({ ...message(words), content: { text: words, source: "device" } })
+  const guard = (turn: Memory) => turnReadsFirst.get(list!)?.(runtime, turn)[0]
+  const current = ask("What notes do I have?")
+  const read = guard(current)
+  assert.isTrue(read?.requiresSuccess)
+  assert.deepEqual([{}, { content: "  " }, { content: "travel" }, { noteId: "note-1" }, { latestBy: "updatedAt" },
+    { dateRange: { field: "createdAt" } }].map((params) => read?.reads(params)), [true, true, false, false, false, false])
+  assert.isDefined(guard(ask("Which notes have I saved?")))
+  assert.isDefined(guard(ask("What notes do I have right now?")))
+  assert.isDefined(guard(ask("List all my saved notes now.")))
+  assert.isDefined(guard(ask("Could you please list all my saved notes?")))
+  const other: Memory[] = [
+    ...["Open Notes", "Show my notes", "Search my notes", "What notes do I have about travel?",
+      "Remind me to list my notes", "List my notes and reminders", "List my notes then delete the first one",
+      "Approve deleting my notes", "What notes did I have yesterday?"].map(ask),
+    { ...current, entityId: owner.agentId },
+    { ...current, content: { ...current.content, source: "trigger" } },
+    { ...current, content: { ...current.content, task: {} } },
+    { ...current, content: { ...current.content, metadata: { observation: { view: "notes", revision: 1, sensitive: true } } } },
+    { ...current, content: { ...current.content, channelType: ChannelType.GROUP } },
+    { ...current, content: { ...current.content, inReplyTo: owner.id } },
+  ]
+  assert.isTrue(other.every((turn) => guard(turn) === undefined))
+  const listNow = action(plugin, "NOTES_LIST")
+  const old = try notes.create({ content: "Old entry" })
+  const prior = try listNow({ ...ask("List my notes"), id: "00000000-0000-4000-8000-000000000007" }, {})
+  try notes.delete({ id: old.value.note.id })
+  const empty = try listNow(current, {})
+  assert.isTrue(read?.unverifiedClaim?.(prior.text ?? ""))
+  assert.include(prior.text ?? "", "Old entry")
+  assert.deepEqual([empty.success, empty.emptyTrackedState?.count, empty.effectReceipts], [true, 0, undefined])
+  assert.notInclude(empty.text ?? "", "Old entry")
+})
 
 it.effect(`Keep notes as one collection edited only on the owner's words (spec/notes/records.md, "Story: Keep my notes as one collection the agent edits only as I asked"; spec/notes/records.md, "A checklist the owner asks for is a new note holding the owner's items"; spec/notes/records.md, "A read by a title no saved note has reads nothing and offers the one note whose title holds it"; spec/notes/records.md, "A search whose words no note holds offers the newest notes for the model to judge by meaning"; spec/notes/records.md, "A Notes write runs when the model calls a write action, and a read action never writes"; spec/notes/records.md, "A calendar draft made from a note is admitted only while that exact note is unchanged"; spec/notes/records.md, "A move by name takes the identical copies of the note along"; spec/notes/records.md, "A delete or an edit by name leaves no identical copy behind"; spec/notes/records.md, "A Notes change answers with a receipt of the note and the revision it committed, and a refusal says what it waits on"; spec/notes/records.md, "A read tells a note's times in the owner's zone when the turn knows it"; spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked"; spec/notes/records.md, "A note's title and body are saved as well-formed text")`, effect () => {
   const f = fixture()
@@ -921,6 +961,46 @@ const titleFound = (text: string, body: string) => ({ version: 1, kind: "notes_q
 const patch = (textEdit: unknown, changes: unknown[] = []) => JSON.stringify({ requiresInput: false, clarification: null, changes, textEdit })
 const question = "What should the note say instead?"
 const deletedRequestId = stringToUuid("Delete this note")
+
+it.effect(`Offer review for a named Notes folder from Home with no folders yet (spec/notes/organize.md, "A proposed folder is one the device sent, or a new name the owner said")`, effect () => {
+  const { runtime } = phoneModel([])
+  const family = notesDeviceFamily(runtime)
+  const home = { view: "home", revision: 1, sensitive: false }
+  const operation = { type: "notes_folder_create", name: "field notes folder" } as const
+  const request = `Create a new Notes folder named ${operation.name}`
+  const atHome = (words: string, capability = "notes.organize.v1"): DeviceTurn => {
+    const turn = phoneTurn(runtime, words, home, { notesFolders: [] })
+    const negotiated = negotiation(true, capability)
+    return { ...turn, negotiation: negotiated, capabilities: [capability], admit: (op) => validate(op, negotiated, "NoBinding"),
+      message: { ...turn.message, content: { ...turn.message.content, source: "device" } } }
+  }
+  const turn = atHome(request)
+  const note = family.now?.(turn)
+  assert.include(note ?? "", "notes_folder_create")
+  assert.include(note ?? "", "review from Home")
+  assert.notInclude(note ?? "", operation.name)
+  assert.strictEqual(family.now?.(atHome("Please make a Notes folder called “Travel”")), note)
+  const checked = turn.admit(operation)
+  assert.isDefined(checked)
+  assert.deepEqual(try family.ground(checked!, turn), { kind: "Grounded", operation })
+  assert.strictEqual(family.proposedText(operation, { direct: true, timeZone: undefined, ownerText: request })?.forOwner,
+    `Review the new folder “${operation.name}” on your phone.`)
+  assert.isFalse(notesOrganizeRunsDirectly(operation.type, true, false))
+  const silent: DeviceTurn[] = [
+    atHome(request, "notes.local-record.v1"),
+    { ...turn, observation: { ...home, sensitive: true } },
+    { ...turn, observation: { ...home, view: "calendar" } },
+    { ...turn, observation: undefined },
+    { ...turn, message: { ...turn.message, content: { ...turn.message.content, source: "external" } } },
+    { ...turn, message: { ...turn.message, content: { ...turn.message.content, task: {} } } },
+    atHome(`Move my note to the ${operation.name}`),
+    atHome(`Create a note in the ${operation.name}`),
+    atHome("Don't create a Notes folder named Project"),
+    atHome("Make a folder called Project in Files"),
+    atHome("Create a Notes folder named " + "x".repeat(41)),
+  ]
+  assert.deepEqual(silent.map((one) => family.now?.(one)), silent.map(() => undefined))
+})
 
 it.effect(`Ask about, delete or change a phone note only as the owner said it (spec/notes/read.md, "Story: Ask about or change a phone note in my own words"; spec/notes/read.md, "A phone Notes operation is offered only where the turn's own screen selects the phone's Notes"; spec/notes/read.md, "A phone note proposal names only words the owner said and only the note the owner has open"; spec/notes/read.md, "A phone note is edited only from the note the owner shared, in a review of its own"; spec/notes/trash.md, "Story: Delete the phone note I asked to delete"; spec/notes/trash.md, "A phone note a lookup found is offered for deletion only when the model read the request as a deletion"; spec/notes/organize.md, "A proposed folder is one the device sent, or a new name the owner said"; spec/notes/organize.md, "A proposal is reviewed or run only on the unlocked phone in Home or Notes, and recording only in Notes"; spec/notes/organize.md, "Moving, creating a folder or restoring is reviewed first; filtering and recording may run directly")`, effect () => {
   const eggs = patch({ action: "append", field: "item", text: "eggs" })
