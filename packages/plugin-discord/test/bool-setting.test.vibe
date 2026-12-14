@@ -1,0 +1,18 @@
+// spec/discord/index.md, "Story: Keep Discord replies useful as the conversation moves on"
+import { assert, describe, it } from "@effect/vitest"
+import { parseBoolSetting } from "../src/types.vibe"
+
+describe("Read a Discord boolean setting (spec/discord/index.md, \"Story: Keep Discord replies useful as the conversation moves on\")", () => {
+  it.effect("reads enabled, disabled, y and n instead of falling back (spec/discord/index.md, \"Story: Keep Discord replies useful as the conversation moves on\")", () => effect {
+    assert.isFalse(parseBoolSetting("disabled", true))
+    assert.isFalse(parseBoolSetting("DISABLED", true))
+    assert.isFalse(parseBoolSetting("n", true))
+    assert.isTrue(parseBoolSetting("enabled", false))
+    assert.isTrue(parseBoolSetting("Enabled", false))
+    assert.isTrue(parseBoolSetting("y", false))
+    assert.isTrue(parseBoolSetting("true", false))
+    assert.isFalse(parseBoolSetting("off", true))
+    assert.isTrue(parseBoolSetting("maybe", true))
+    assert.isFalse(parseBoolSetting(undefined, false))
+  })
+})
