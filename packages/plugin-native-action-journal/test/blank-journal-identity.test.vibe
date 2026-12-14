@@ -14,6 +14,7 @@ it("no journal entry is reserved under a blank-rendering identity", () => {
   assert.strictEqual(journalReservationIdentity({ ...held, proposalId: "\uFFFC" } as never), undefined)
   assert.strictEqual(journalReservationIdentity({ ...held, operationId: "op\u200b1" } as never), undefined)
   assert.strictEqual(journalReservationIdentity({ ...held, operationHash: "\u0301" } as never), undefined)
+  assert.strictEqual(journalReservationIdentity({ ...held, ownerScope: "\u0301owner-1" } as never), undefined)
   assert.deepStrictEqual(
     journalReservationIdentity({ ownerScope: " owner-1 ", proposalId: " p1 ", operationId: " op1 ", operationHash: " hash1 " } as never),
     held,
