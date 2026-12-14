@@ -1,0 +1,10 @@
+// run329a-speech-failure-blank-tag
+import { assert, it } from "@effect/vitest"
+import { failureName } from "../src/screen/speech-text.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(failureName({ _tag: "  " }), "object")
+    assert.strictEqual(failureName({ _tag: "Boom" }), "Boom")
+  })
+})

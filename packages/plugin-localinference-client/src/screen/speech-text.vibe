@@ -74,7 +74,7 @@ module pure {
     if (typeof failure !== "object" || failure === null) return typeof failure
     const tag: unknown = Reflect.get(failure, "_tag")
     const cause: unknown = Reflect.get(failure, "cause")
-    if (typeof tag === "string") return cause === undefined || depth >= 3 ? tag : `${tag} from ${failureName(cause, depth + 1)}`
+    if (typeof tag === "string" && tag.trim() !== "") return cause === undefined || depth >= 3 ? tag : `${tag} from ${failureName(cause, depth + 1)}`
     const made: unknown = Reflect.get(failure, "constructor")
     return typeof made === "function" ? made.name : "object"
   }
