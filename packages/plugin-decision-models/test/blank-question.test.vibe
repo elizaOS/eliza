@@ -1,6 +1,6 @@
 // spec/core/models.md, "Admission checks the complete request without changing its source bytes"
 import { assert, it } from "@effect/vitest"
-import { visibleId, visibleText } from "../src/validation.vibe"
+import { validateDecisionParams, visibleId, visibleText } from "../src/validation.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(visibleText("\u200b"), undefined)
@@ -11,4 +11,17 @@ it("blank-rendering text reads as unset", () => {
   assert.strictEqual(visibleId(""), undefined)
   assert.strictEqual(visibleId("   "), undefined)
   assert.strictEqual(visibleId(" id-1 "), "id-1")
+})
+
+it.effect("a decision question is admitted by no blank-rendering criteria", effect () => {
+  const blankScore = try exit(validateDecisionParams({ state: "s", questions: { q: { type: "score", instructions: "Rate it", criteria: ["\u200b", "\u2800"] } } } as never, "test"))
+  const blankChoice = try exit(validateDecisionParams({ state: "s", questions: { q: { type: "choice", instructions: "Pick one", criteria: { a: "\u200b", b: "Bee" } } } } as never, "test"))
+  const blankInstructions = try exit(validateDecisionParams({ state: "s", questions: { q: { type: "noul", instructions: ["\u200b"] } } } as never, "test"))
+  const admitted = try exit(validateDecisionParams({ state: "s", questions: { q: { type: "score", instructions: "Rate it", criteria: ["Low", "High"] } } } as never, "test"))
+  try Effect.try(() => {
+    assert.strictEqual(Exit.isFailure(blankScore), true)
+    assert.strictEqual(Exit.isFailure(blankChoice), true)
+    assert.strictEqual(Exit.isFailure(blankInstructions), true)
+    assert.strictEqual(Exit.isFailure(admitted), false)
+  })
 })

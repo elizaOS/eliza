@@ -74,8 +74,8 @@ export function visibleId(value: string | undefined): string | undefined {
 function hasNonEmptyInstructions(value: unknown): boolean {
   if (value === undefined || value === null) return false
   if (typeof value === "string") return visibleText(value) !== undefined
-  if (Array.isArray(value)) return value.length > 0
-  if (typeof value === "object") return Object.keys(value).length > 0
+  if (Array.isArray(value)) return value.some((entry) => hasNonEmptyInstructions(entry))
+  if (typeof value === "object") return Object.values(value).some((entry) => hasNonEmptyInstructions(entry))
   return true
 }
 
@@ -205,6 +205,15 @@ export effect function validateDecisionParams(params: DecisionParams, provider: 
             retryable: false,
           })
         }
+        if (!hasNonEmptyInstructions(question.criteria[optionKey])) {
+          throw new DecisionModelFailed({
+            provider,
+            stage: "validation",
+            status: 400,
+            detail: `Choice question "${id}" contains a blank option description.`,
+            retryable: false,
+          })
+        }
       }
     } else if (question.type === "score") {
       if (!Array.isArray(question.criteria) || question.criteria.length < MIN_SCORE_LEVELS || question.criteria.length > MAX_SCORE_LEVELS) {
@@ -213,6 +222,15 @@ export effect function validateDecisionParams(params: DecisionParams, provider: 
           stage: "validation",
           status: 400,
           detail: `Score question "${id}" must define ${MIN_SCORE_LEVELS}..${MAX_SCORE_LEVELS} ordered levels.`,
+          retryable: false,
+        })
+      }
+      if (question.criteria.some((level: unknown) => !hasNonEmptyInstructions(level))) {
+        throw new DecisionModelFailed({
+          provider,
+          stage: "validation",
+          status: 400,
+          detail: `Score question "${id}" contains a blank level.`,
           retryable: false,
         })
       }
