@@ -102,17 +102,26 @@ module node {
     }
     const denied = "Please do not read my messages."
     const meta = "What did I ask you about my texts earlier?"
+    const previousSender = "Did I ask you who texted me last?"
+    const previousCalls = "Have I already asked you who called me?"
+    const withoutCalls = []
+    for (const text of [denied, meta, previousSender, previousCalls]) withoutCalls.push(await exercise(text, undefined))
     const rejected = [
-      await exercise(denied, undefined), await exercise(meta, undefined),
-      await exercise(denied, history), await exercise(meta, history),
+      ...withoutCalls, await exercise(denied, history), await exercise(meta, history),
+      await exercise(previousSender, history), await exercise(previousCalls, calls),
       await exercise("Who texted me last?", calls),
     ]
     const today = await exercise("Who messaged me today?", { type: "messages_read_recent", window: "today" })
     const similar = await exercise("Read my texts about USLACKBOT123 today", { type: "messages_read_recent", window: "today" })
+    const textsAndCalendar = await exercise("Summarize today's texts. Check my calendar too.", { type: "messages_read_recent", window: "today" })
+    const callsAndTexts = await exercise("Check my calls and texts today.", calls)
     const prior = await exercise("Read all my messages, ask first.", { ...history, reviewRequested: true })
     const missing = await exercise("Who texted me last?", history, withoutSender)
     const limited = []
-    for (const words of ["Who texted me last?", "Who texted me last? Just the last four.", "Look up the sender of my newest text.", "Who texted me last? Ask me first."]) {
+    for (const words of [
+      "Who texted me last?", "Who texted me last? Just the last four.", "Look up the sender of my newest text.",
+      "Who texted me last? Ask me first.", "Who texted me last? Show me first.", "Ask me first: who messaged me last?",
+    ]) {
       const result = await exercise(words, history)
       limited.push(result)
       const pending = (await proposals(client)).find((entry) => entry.state === "pending" && sameOperation({ type: "sms_latest_sender" })(entry))
@@ -123,9 +132,12 @@ module node {
     const number = await exercise("What is the full number that texted me last?", history)
     const approved = await exercise("Show the full number that just texted me, ask me first.",
       { type: "sms_latest_sender", disclosure: "address", reviewRequested: false })
+    const preview = await exercise("Let me see it first. What is the full number that texted me last?",
+      { type: "sms_latest_sender", disclosure: "address", reviewRequested: false })
     return {
-      today, full, number, approved, similar: similar.proposals,
-      noForcedLookups: rejected.slice(0, 2).every(({ plans }) => plans === 1),
+      today, full, number, approved, preview, similar: similar.proposals,
+      mixedPlans: [textsAndCalendar, callsAndTexts].map(({ plans, proposals }) => plans > 1 && proposals === 1),
+      noForcedLookups: withoutCalls.every(({ plans }) => plans === 1),
       refused: rejected.map(({ proposals }) => proposals), prior: prior.proposals, missing: missing.proposals, limited,
     }
   }
@@ -635,8 +647,8 @@ it.live(`Only a reviewed sender ending is offered and negative requests never re
   const address = { ...one, operation: { type: "sms_latest_sender", includeAddress: true } }
   try Effect.try(() => assert.deepStrictEqual(observed, {
     today: { plans: 1, proposals: 1, review: false, operation: { type: "messages_read_recent", window: "today" } },
-    full: address, number: address, approved: address,
-    similar: 1, noForcedLookups: true, refused: [0, 0, 0, 0, 0], prior: 1, missing: 0, limited: [one, one, one, one],
+    full: address, number: address, approved: address, preview: address, mixedPlans: [true, true],
+    similar: 1, noForcedLookups: true, refused: [0, 0, 0, 0, 0, 0, 0, 0, 0], prior: 1, missing: 0, limited: [one, one, one, one, one, one],
   }))
 }, 120_000)
 
