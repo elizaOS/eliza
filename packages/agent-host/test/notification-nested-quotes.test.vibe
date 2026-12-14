@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { verifyModelSummaryOutput } from "../src/notifications/classifier.vibe"
+
+it("a summary in deeply nested quotes is verified, not crashed on", () => {
+  const nested = '"'.repeat(60_000) + "hello" + '"'.repeat(60_000)
+  const raw = JSON.stringify({ summary: nested })
+  assert.deepStrictEqual(verifyModelSummaryOutput(raw), { outcome: "ModelClear", summary: "hello" })
+})

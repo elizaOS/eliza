@@ -305,8 +305,12 @@ export function classifyNotification(
 }
 
 function stripQuotes(text: string): string {
-  const pair = quotePairs.find(([open, close]) => text.length >= 2 && text.startsWith(open) && text.endsWith(close))
-  return pair === undefined ? text : stripQuotes(text.slice(1, -1).trim())
+  let current = text
+  for (;;) {
+    const pair = quotePairs.find(([open, close]) => current.length >= 2 && current.startsWith(open) && current.endsWith(close))
+    if (pair === undefined) return current
+    current = current.slice(1, -1).trim()
+  }
 }
 
 function trimToMaxLength(text: string, limit: number): string {
