@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { UnserializableJson, writeJsonPromise } from "../src/utils/filesystem.vibe"
+
+it("writeJson refuses a BigInt or circular value as UnserializableJson", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "write-json-"))
+  const circular: Record<string, unknown> = {}
+  circular.self = circular
+  for (const value of [10n, circular]) {
+    let failure: unknown
+    try { await writeJsonPromise(join(dir, "value.json"), value) } catch (cause) { failure = cause }
+    assert.instanceOf(failure, UnserializableJson)
+  }
+})
