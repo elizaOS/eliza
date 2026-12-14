@@ -3,7 +3,7 @@ import { REASONING_TAG_NAMES, stripPairedTagBlocks, stripSelfClosingTags, stripU
 import { looksLikeStageDirection } from "./utils/stage-directions.vibe"
 
 const BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
 
 // Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
 // control or format controls) name nothing here: trim() alone let a value
@@ -292,7 +292,8 @@ export function sanitizeSpeechText(input: string): string {
   // Blank-rendering characters render as nothing but the punctuation
   // pass turned each into a space, splitting a word around them
   // ("he\u200bllo" was spoken as two words). They are dropped before
-  // sanitising so the word is spoken whole.
+  // sanitising so the word is spoken whole. Whitespace controls (tab,
+  // line feed, carriage return) are not in the class: they separate words.
   const normalized = normalizeCompatibilityPreservingNumero(input).replace(BLANK_RENDERING, "")
   const stripped = stripThinkingAndMarkup(normalized)
   const withoutDirections = stripNonSpeechDirections(stripped)

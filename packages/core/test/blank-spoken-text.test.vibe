@@ -6,6 +6,8 @@ it("a word is spoken whole past blank-rendering characters", () => {
   assert.strictEqual(sanitizeSpeechText("He\u200bllo world."), sanitizeSpeechText("Hello world."))
   assert.strictEqual(sanitizeSpeechText("wor\uFFFCld"), sanitizeSpeechText("world"))
   assert.strictEqual(sanitizeSpeechText("\u200b"), "")
+  assert.strictEqual(sanitizeSpeechText("hello\nworld"), sanitizeSpeechText("hello world"))
+  assert.strictEqual(sanitizeSpeechText("hello\tworld"), sanitizeSpeechText("hello world"))
   assert.strictEqual(sanitizeSpeechText("\u{16FE4}"), "")
   assert.strictEqual(visibleText("\uFFFC"), undefined)
 })
