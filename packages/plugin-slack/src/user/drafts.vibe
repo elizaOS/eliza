@@ -92,7 +92,13 @@ export function slackDrafts(workspaces: SlackWorkspaces, changed: (draft: SlackD
       const machine = try reviewedModel()
       const draft: Draft = { request, machine, text: request.text }
       drafts.set(id, draft)
-      for (const old of [...drafts.keys()].slice(0, Math.max(0, drafts.size - kept))) drafts.delete(old)
+      for (const old of [...drafts.keys()]) {
+        if (drafts.size <= kept) break
+        const candidate = drafts.get(old)
+        if (candidate === undefined) continue
+        const phase = (try candidate.machine.get()).phase
+        if (phase === "SlackSent" || phase === "SlackNotSent" || phase === "SlackDeclined") drafts.delete(old)
+      }
       return try settled(id, draft)
     },
     list: effect () => {

@@ -1,0 +1,18 @@
+// spec/slack/reviewedSend.md, "A pending draft is never evicted to make room"
+import { assert, it } from "@effect/vitest"
+import { slackDrafts } from "../src/user/drafts.vibe"
+
+it.effect("regression", effect () => {
+  const drafts = slackDrafts({} as unknown as Parameters<typeof slackDrafts>[0], effect () => {})
+  const request = { accountId: "acct", teamName: "team", channel: "C1", destination: "#general", text: "hello" }
+  const first = try drafts.create(request)
+  for (let index = 0; index < 50; index += 1) try drafts.create(request)
+  const afterOverflow = try drafts.list()
+  try drafts.decline(first.id)
+  try drafts.create(request)
+  const afterTerminalEviction = try drafts.list()
+  try Effect.try(() => {
+    assert.ok(afterOverflow.some((draft) => draft.id === first.id))
+    assert.isFalse(afterTerminalEviction.some((draft) => draft.id === first.id))
+  })
+})
