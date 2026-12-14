@@ -242,7 +242,7 @@ export function noticesClient(options: NoticesClientOptions = {}): NoticesClient
       ? Promise.resolve("failed" as const) : status("postWorkflow", () => plugin.postWorkflow(input)),
     workflowReceipt: (input) => visibleId(input.operationId) === undefined || visibleId(input.bindingHash) === undefined || visibleText(input.title) === undefined || visibleText(input.body) === undefined
       ? Promise.resolve("failed" as const) : status("workflowReceipt", () => plugin.workflowReceipt(input)),
-    publishOwner: (owner) => { const visible = visibleId(owner); return visible === undefined ? Promise.resolve(undefined) : settled(call("noticeOwner", OwnerFence, () => plugin.noticeOwner({ owner: visible }))) },
+    publishOwner: (owner) => owner !== null && (visibleId(owner.origin) === undefined || visibleId(owner.ownerId) === undefined || visibleId(owner.agentId) === undefined) ? Promise.resolve({ withdrawn: 0, suspended: [] }) : settled(call("noticeOwner", OwnerFence, () => plugin.noticeOwner({ owner }))),
     postApproval: (input) => settled(effect {
       if (!approvalOffered(pendingApproval(input.phase))) return "not-pending" as const
       const identity = try approvalNoticeIdentity(input.route, input.proposalId)
@@ -256,7 +256,7 @@ export function noticesClient(options: NoticesClientOptions = {}): NoticesClient
     mirrorStatus: () => settled(call("crossAppStatus", Mirror, () => plugin.crossAppStatus())),
     mirrorChoices: () => settled(call("notificationApps", Choices, () => plugin.notificationApps())).then((reply) => reply.apps),
     setMirrorPolicy: (change) => settled(call("setNotificationPolicy", Mirror, () => plugin.setNotificationPolicy(change))),
-    resumeMirror: (expectedRevision) => { const visible = visibleId(expectedRevision); return visible === undefined ? Promise.resolve(undefined) : settled(call("resumeCrossApp", Mirror, () => plugin.resumeCrossApp({ expectedRevision: visible }))) },
+    resumeMirror: (expectedRevision) => { const visible = visibleId(expectedRevision); return visible === undefined ? Promise.resolve({ revision: "", enabled: false, accessGranted: false, connected: false, paused: true, history: false, historyUnavailable: true, apps: [] }) : settled(call("resumeCrossApp", Mirror, () => plugin.resumeCrossApp({ expectedRevision: visible }))) },
     openNotificationAccess: () => done("openNotificationAccess", () => plugin.openNotificationAccess()),
     mirrorHistory: () => settled(call("notificationHistory", History, () => plugin.notificationHistory())).then((reply) => reply.items),
     clearMirrorHistory: (expectedRevision) => visibleId(expectedRevision) === undefined ? Promise.resolve(undefined) : done("clearNotificationHistory", () => plugin.clearNotificationHistory({ expectedRevision })),
