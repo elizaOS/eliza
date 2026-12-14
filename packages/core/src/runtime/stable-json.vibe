@@ -9,8 +9,17 @@ module stable {
     }
 
     const type = typeof value
+    if (type === "number" && !Number.isFinite(value)) {
+      throw new UnstableJsonFault("Cannot stable stringify non-finite numbers as JSON")
+    }
     if (type === "string" || type === "number" || type === "boolean") {
       return JSON.stringify(value)
+    }
+    if (value instanceof Date) {
+      if (!Number.isFinite(value.getTime())) {
+        throw new UnstableJsonFault("Cannot stable stringify an invalid Date as JSON")
+      }
+      return JSON.stringify(value.toISOString())
     }
 
     if (type === "bigint") {
@@ -37,6 +46,10 @@ module stable {
       return serialized
     }
 
+    const prototype = Object.getPrototypeOf(value)
+    if (prototype !== null && prototype !== Object.prototype) {
+      throw new UnstableJsonFault("Cannot stable stringify non-plain objects as JSON")
+    }
     const record = value as Record<string, unknown>
     const keys = Object.keys(record).sort((left, right) => left < right ? -1 : left > right ? 1 : 0)
     let serialized = ""

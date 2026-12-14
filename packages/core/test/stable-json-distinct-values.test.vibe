@@ -1,0 +1,14 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { stableJson } from "../src/runtime/stable-json.vibe"
+
+it("distinct values stay distinct in stable JSON (spec/core/execution.md, 'Story: Settle an action before publishing its callback')", () => {
+    assert.strictEqual(stableJson({ at: new Date(0) }), '{"at":"1970-01-01T00:00:00.000Z"}')
+    assert.notStrictEqual(stableJson({ at: new Date(0) }), stableJson({ at: {} }))
+    assert.strictEqual(stableJson({ b: 1, a: [true, null] }), '{"a":[true,null],"b":1}')
+    assert.throws(() => stableJson({ m: new Map([["a", 1]]) }))
+    assert.throws(() => stableJson({ s: new Set([1]) }))
+    assert.throws(() => stableJson({ n: Number.NaN }))
+    assert.throws(() => stableJson({ n: Number.POSITIVE_INFINITY }))
+    assert.throws(() => stableJson({ at: new Date(Number.NaN) }))
+})
