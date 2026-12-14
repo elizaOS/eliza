@@ -133,6 +133,7 @@ export effect function startWakeListening(lease: WakeLease, options: SwabbleStar
 }
 
 export effect function stopWakeListening(lease: WakeLease, port: SwabblePlugin = Swabble): WakeLease!SwabbleBridgeError {
+  if (!lease.enabled) return { ...lease }
   try tryPromise({
     try: () => port.stop(),
     catch: (cause) => new SwabbleBridgeError({ method: "stop", cause }),
