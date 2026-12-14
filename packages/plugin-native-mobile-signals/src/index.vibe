@@ -119,7 +119,7 @@ function healthDataPresent(health: Pick<MobileSignalsHealthSnapshot, "permission
     health.biometrics.bloodOxygenPercent !== null
 }
 
-function screenTimeDataPresent(signal: MobileSignalsSignal): boolean {
+export function screenTimeDataPresent(signal: MobileSignalsSignal): boolean {
   return signal.source === "mobile_health" && (
     signal.screenTime.reportAvailable || signal.screenTime.coarseSummaryAvailable || signal.screenTime.thresholdEventsAvailable ||
     (signal.screenTime.android?.totalTimeForegroundMs ?? null) !== null
