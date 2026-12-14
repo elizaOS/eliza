@@ -111,7 +111,7 @@ const Listing = Schema.Union([
       creationId: Schema.optionalKey(Schema.String),
     }))),
     truncated: Schema.Boolean,
-  }),
+  }).check(Schema.makeFilter((listing: { readonly events: readonly { readonly begin: number; readonly end: number }[] }) => listing.events.every((event) => event.end >= event.begin))),
   Schema.Struct({ status: Schema.Literal("permission-required") }),
 ])
 schema Opened { status: "opened" }

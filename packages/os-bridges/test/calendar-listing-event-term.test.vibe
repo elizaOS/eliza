@@ -1,0 +1,22 @@
+// spec/os/android/calendar.md, "Story: Read my calendar and open Android's editor"
+import { assert, it } from "@effect/vitest"
+import { calendarClient } from "../src/bridges/calendar.vibe"
+
+it.effect("a calendar event is listed only within a term that can hold (spec/os/android/calendar.md)", effect () => {
+  const begin = 1735689600000
+  const range = { begin, end: begin + 86400000 }
+  const client = (eventBegin: number, eventEnd: number) => calendarClient({
+    plugin: {
+      list: async () => ({
+        status: "ready",
+        calendars: [],
+        events: [{ id: "e1", calendarId: "c1", begin: eventBegin, end: eventEnd, allDay: false, recurring: false }],
+        truncated: false,
+      }),
+    } as never,
+  })
+  const inverted = try promise(() => client(begin + 3600000, begin).list(range)) catch effect () => "refused"
+  assert.strictEqual(inverted, "refused")
+  const sound = try promise(() => client(begin, begin + 3600000).list(range))
+  assert.strictEqual(sound.events?.[0]?.id, "e1")
+})
