@@ -184,7 +184,7 @@ function parseMediaCodecs(text = "") {
 
 function parseWifiCountry(text = "") {
   return (
-    /country code[^A-Z]*([A-Z]{2})\b/i.exec(text)?.[1]?.toUpperCase() ?? null
+    /country(?:\s+code)?\s*(?:is\s+|[:=]\s*)?([A-Za-z]{2})\b/i.exec(text)?.[1]?.toUpperCase() ?? null
   )
 }
 
