@@ -1,0 +1,38 @@
+import { assert, describe, it } from "@effect/vitest"
+import { FetchHttpClient } from "effect/http"
+import { calendarCreateEvent, CalendarEventInvalid, WorkspaceCredentials } from "../src/api.vibe"
+
+describe("calendarCreateEvent range", () => {
+  it.effect("creates no calendar event that ends before it starts", effect () => {
+    provide FetchHttpClient.layer {
+      provide WorkspaceCredentials = { account: () => succeed(undefined) } {
+        const outcome = calendarCreateEvent(
+          { ownerId: "owner-1", accountId: "acct-1", seenEpoch: 1 },
+          "cal-1",
+          { summary: "Backwards", startIso: "2026-12-15T10:00:00Z", endIso: "2026-12-15T09:00:00Z" },
+        ) catch (error) => error instanceof CalendarEventInvalid ? "refused" : "unexpected"
+        const equal = calendarCreateEvent(
+          { ownerId: "owner-1", accountId: "acct-1", seenEpoch: 1 },
+          "cal-1",
+          { summary: "Equal", startIso: "2026-12-15T10:00:00Z", endIso: "2026-12-15T10:00:00Z" },
+        ) catch (error) => error instanceof CalendarEventInvalid ? "refused" : "unexpected"
+        const unreadable = calendarCreateEvent(
+          { ownerId: "owner-1", accountId: "acct-1", seenEpoch: 1 },
+          "cal-1",
+          { summary: "Unreadable", startIso: "not-a-date", endIso: "2026-12-15T10:00:00Z" },
+        ) catch (error) => error instanceof CalendarEventInvalid ? "refused" : "unexpected"
+        const valid = calendarCreateEvent(
+          { ownerId: "owner-1", accountId: "acct-1", seenEpoch: 1 },
+          "cal-1",
+          { summary: "Valid", startIso: "2026-12-15T09:00:00Z", endIso: "2026-12-15T10:00:00Z" },
+        ) catch (error) => error instanceof CalendarEventInvalid ? "refused" : "reached-credentials"
+        try Effect.try(() => {
+          assert.strictEqual(outcome, "refused")
+          assert.strictEqual(equal, "refused")
+          assert.strictEqual(unreadable, "refused")
+          assert.strictEqual(valid, "reached-credentials")
+        })
+      }
+    }
+  })
+})
