@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { shouldEnableX } from "../src/parity.vibe"
+
+describe("shouldEnableX disabled spellings", () => {
+  it("auto-enables no X connector its config spells disabled", () => {
+    for (const enabled of ["false", "off", "no", "disabled", 0, false]) {
+      assert.isFalse(shouldEnableX({ config: { connectors: { x: { enabled } } } } as never))
+    }
+    assert.isTrue(shouldEnableX({ config: { connectors: { x: { enabled: "true" } } } } as never))
+    assert.isTrue(shouldEnableX({ config: { connectors: { x: {} } } } as never))
+  })
+})
