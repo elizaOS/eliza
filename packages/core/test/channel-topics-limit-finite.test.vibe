@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { boundedTopicSearchLimit } from "../src/services/channel-topics.vibe"
+
+describe("boundedTopicSearchLimit", () => {
+  it("treats a non-finite topic search limit as no limit", () => {
+    assert.strictEqual(boundedTopicSearchLimit(undefined), undefined)
+    assert.strictEqual(boundedTopicSearchLimit(5), 5)
+    assert.strictEqual(boundedTopicSearchLimit(5.9), 5)
+    assert.strictEqual(boundedTopicSearchLimit(0), 0)
+    assert.strictEqual(boundedTopicSearchLimit(-3), 0)
+    assert.strictEqual(boundedTopicSearchLimit(Number.NaN), undefined)
+    assert.strictEqual(boundedTopicSearchLimit(Number.POSITIVE_INFINITY), undefined)
+    assert.strictEqual(boundedTopicSearchLimit(Number.NEGATIVE_INFINITY), undefined)
+  })
+})
