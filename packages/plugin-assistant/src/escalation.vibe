@@ -1,4 +1,35 @@
 // spec/assistant/reminderEscalation.md, "Story: Nudge me again about a reminder I did not answer, never in my quiet hours"; spec/assistant/reminderEscalation.md, "A requested channel takes only the requested steps, and every other channel keeps its steps"; spec/assistant/reminderEscalation.md, "New steps keep the quiet hours of the reminder"; spec/assistant/reminderEscalation.md, "A step nudges only while its firing is unanswered, and a phone step inside quiet hours is held"; spec/assistant/reminderEscalation.md, "A reminder, nudge or check-in that may have reached the owner is never sent again"; spec/assistant/reminderEscalation.md, "Story: Chase me about my reminders only as hard as I asked"; spec/assistant/reminderEscalation.md, "A reminder's own intensity wins over the owner's, and an unset one is normal"; spec/assistant/reminderEscalation.md, "Intensity shapes only the follow-ups: minimal drops them, persistent adds one, and high priority only keeps them for a high-priority reminder"; spec/assistant/reminderEscalation.md, "A quiet owner is chased one notch less"
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+const BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls) name nothing here: a value made
+// only of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; blank edges are stripped and a
+// visible value is otherwise returned unmutated. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(BLANK_EDGE, "")
+  return cleaned.replace(BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. A combining mark at the start has no base
+// character, so a mark-prefixed id is refused too; marks after a base stay
+// accepted. Only a clean, visible id is returned, trimmed of whitespace.
+export function visibleId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (visibleText(trimmed) === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
 import type { ActionResult, UUID } from "@elizaos/core"
 import { configureEscalation, effectiveIntensity, followupsUnder, noEscalation, ownerQuiet, quietIntensity, escalationOutcome, type EscalationPlan, type QuietHours, type ReminderChannel, type ReminderIntensity, Schemas } from "../gen/assistant__reminderEscalation.effect.vibe"
 import { Facts, Scheduler, issueReminderPresentation, presentOnce, readRecord, writeRecord, type DeliveryAnswer, type TaskRow } from "./host.vibe"
@@ -147,16 +178,28 @@ export effect function scheduleEscalation(task: TaskRow) {
   }
 }
 
+export function escalationDeliveryIdentity(metadata: TaskRow["metadata"]): { readonly reminderTaskId: string; readonly roomId: string | undefined } | undefined {
+  const reminderTaskId = typeof metadata.reminderTaskId === "string" ? visibleId(metadata.reminderTaskId) : undefined
+  if (reminderTaskId === undefined) return undefined
+  return { reminderTaskId, roomId: typeof metadata.roomId === "string" ? visibleId(metadata.roomId) : undefined }
+}
+
+export function escalationZoneOf(quietZone: string | undefined, clock: string): string {
+  return visibleId(quietZone) ?? clock
+}
+
 export effect function deliverEscalation(task: TaskRow) {
-  const { reminderTaskId, firedAt, channel, roomId } = task.metadata
-  if (typeof reminderTaskId !== "string" || typeof firedAt !== "number" || !isChannelName(channel)) {
+  const { firedAt, channel } = task.metadata
+  const identity = escalationDeliveryIdentity(task.metadata)
+  if (identity === undefined || typeof firedAt !== "number" || !isChannelName(channel)) {
     return { kind: "undeliverable", error: "The escalation names no reminder firing" } satisfies DeliveryAnswer
   }
+  const { reminderTaskId, roomId } = identity
   const record = try escalationOf(reminderTaskId)
   const reminder = try (try Scheduler).find(reminderTaskId)
   const now = try (try Facts).now()
   const clock = try ownerClockAt(now)
-  const zone = record === undefined || record.quietZone === "" ? clock : record.quietZone
+  const zone = escalationZoneOf(record?.quietZone, clock)
   const unanswered = record !== undefined && record.firedAt === firedAt && reminder?.status === "Fired"
   const outcome = escalationOutcome(channels[channel], record?.quiet ?? noQuiet, localMinutes(now, zone) % 1440, unanswered)
   if (outcome !== "NudgeSent") return { kind: "delivered" } satisfies DeliveryAnswer

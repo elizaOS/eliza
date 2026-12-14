@@ -1,0 +1,23 @@
+// spec/assistant/reminderEscalation.md, "Story: Nudge me again about a reminder I did not answer, never in my quiet hours"
+import { assert, it } from "@effect/vitest"
+import { escalationDeliveryIdentity, escalationZoneOf, visibleText } from "../src/escalation.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it("no reminder escalation is delivered under a blank-rendering task or room", () => {
+  assert.strictEqual(escalationDeliveryIdentity({ reminderTaskId: "\u200b", roomId: "room-1" } as never), undefined)
+  assert.strictEqual(escalationDeliveryIdentity({ reminderTaskId: "task\u200b-1" } as never), undefined)
+  assert.strictEqual(escalationDeliveryIdentity({ reminderTaskId: "\u0301task-1" } as never), undefined)
+  assert.deepStrictEqual(escalationDeliveryIdentity({ reminderTaskId: " task-1 ", roomId: "\uFFFC" } as never), { reminderTaskId: "task-1", roomId: undefined })
+  assert.deepStrictEqual(escalationDeliveryIdentity({ reminderTaskId: "task-1", roomId: " room-1 " } as never), { reminderTaskId: "task-1", roomId: "room-1" })
+})
+
+it("no quiet hours are zoned by a blank-rendering zone name", () => {
+  assert.strictEqual(escalationZoneOf("\u2800", "UTC"), "UTC")
+  assert.strictEqual(escalationZoneOf("Asia/\u200bJakarta", "UTC"), "UTC")
+  assert.strictEqual(escalationZoneOf(" Asia/Jakarta ", "UTC"), "Asia/Jakarta")
+})
