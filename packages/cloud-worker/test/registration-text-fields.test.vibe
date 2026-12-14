@@ -1,0 +1,17 @@
+// spec/cloud/nativeClients/registry.md, "Story: Admit only a registered native client"
+import { assert, it } from "@effect/vitest"
+import { registrationText } from "../src/native-registry.vibe"
+
+const base = {
+  clientId: "com.example", environment: "Production", androidPackage: "com.example",
+  certFingerprints: [], signInReturn: { origin: "https://example.com", path: "/in" },
+  billingReturn: { origin: "https://example.com", path: "/bill" },
+  connectReturn: { tag: "NoConnectReturn" }, credentialTtl: 1000, nativeGoogle: false, enabled: true,
+}
+
+it("every registration field stays inside its own boundary (spec/cloud/nativeClients/registry.md)", () => {
+  const shifted = registrationText({ ...base, displayName: "Name\ncom.evil" } as never)
+  const plain = registrationText({ ...base, displayName: "Name", androidPackage: "com.evil\ncom.example" } as never)
+  assert.notStrictEqual(shifted, plain)
+  assert.strictEqual(registrationText({ ...base, displayName: "Name" } as never), registrationText({ ...base, displayName: "Name" } as never))
+})
