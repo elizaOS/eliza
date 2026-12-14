@@ -496,13 +496,13 @@ module node {
     async patchComponents(updates: Array<{ componentId: Core.UUID; ops: Core.PatchOp[] }>): Promise<void> {
       await this.transaction(async () => {
         const db = this.openDb()
-        const read = db.prepare("SELECT data FROM eliza_components WHERE id = ?")
-        const write = db.prepare("UPDATE eliza_components SET data = ? WHERE id = ?")
+        const read = db.prepare("SELECT data FROM eliza_components WHERE id = ? AND agent_id = ?")
+        const write = db.prepare("UPDATE eliza_components SET data = ? WHERE id = ? AND agent_id = ?")
         for (const item of updates) {
-          const row = read.get(item.componentId)
+          const row = read.get(item.componentId, this.agentId)
           if (!row) continue
           const comp = decodeJson<Core.Component>(row.data)
-          write.run(JSON.stringify({ ...comp, data: patchRecord((comp.data ?? {}) as Record<string, unknown>, item.ops) }), item.componentId)
+          write.run(JSON.stringify({ ...comp, data: patchRecord((comp.data ?? {}) as Record<string, unknown>, item.ops) }), item.componentId, this.agentId)
         }
       })
     }
