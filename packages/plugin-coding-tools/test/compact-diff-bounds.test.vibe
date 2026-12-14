@@ -1,0 +1,12 @@
+// spec/codingTools/index.md, "Story: Use coding tools from chat"
+import { assert, it } from "@effect/vitest"
+import { formatCompactEditDiff } from "../src/lib/format.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const diff = formatCompactEditDiff("a.txt", Number.NaN, "old", "new", Number.NaN)
+    assert.ok(diff.includes("@@ a.txt:1 @@"))
+    assert.ok(diff.includes("-old"))
+    assert.ok(diff.includes("+new"))
+  })
+})

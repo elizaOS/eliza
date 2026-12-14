@@ -284,7 +284,8 @@ export function formatCompactEditDiff(
   newText: string,
   maxLines = 24,
 ): string {
-  const perSide = Math.floor(maxLines / 2)
+  const perSide = Math.max(0, Math.floor((Number.isFinite(maxLines) ? maxLines : 24) / 2))
+  const first = Number.isSafeInteger(firstLine) && firstLine >= 1 ? firstLine : 1
   const splitLines = (text: string) => {
     const lines = text.split("\n")
     if (lines[lines.length - 1] === "") lines.pop()
@@ -297,7 +298,7 @@ export function formatCompactEditDiff(
   const removedOmitted = oldLines.length - removed.length
   const addedOmitted = newLines.length - added.length
   return [
-    `@@ ${basename(filePath)}:${firstLine} @@`,
+    `@@ ${basename(filePath)}:${first} @@`,
     ...removed,
     ...(removedOmitted > 0 ? [`… ${removedOmitted} more removed line${removedOmitted === 1 ? "" : "s"}`] : []),
     ...added,
