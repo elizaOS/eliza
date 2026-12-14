@@ -19,6 +19,7 @@ import {
   generateEphemeralX25519,
   openLocalStore,
   openSignalAccount,
+  normalizeE164Phone,
   openSignalAgent,
   parseSignalLinkUri,
   sealLocalStore,
@@ -770,5 +771,14 @@ it.effect("Wire protobuf round-trips, AttachmentPointer decode, real X25519 DH, 
     assert.strictEqual(signalBridgeAdmits(true, verifyBearerConstantTime("Bearer secret-token-123456", "secret-token-123456")), true)
     assert.strictEqual(signalBridgeAdmits(false, true), false)
     assert.strictEqual(verifyBearerConstantTime("Bearer wrong-token-123456", "secret-token-123456"), false)
+  })
+})
+
+it.effect("reads a phone number written with the 00 international prefix", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(normalizeE164Phone("0062 812 3456 7890"), "+6281234567890")
+    assert.strictEqual(normalizeE164Phone("00 1 (415) 555-0132"), "+14155550132")
+    assert.strictEqual(normalizeE164Phone("+62 812-3456-7890"), "+6281234567890")
+    assert.strictEqual(normalizeE164Phone("00062 812 3456 7890"), undefined)
   })
 })
