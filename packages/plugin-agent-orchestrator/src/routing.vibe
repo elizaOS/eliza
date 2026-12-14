@@ -133,6 +133,11 @@ export function sanitizeLaneBranchName(raw: string): string {
 }
 
 export function validateLaneDependencyGraph(lanes: readonly LaneSpec[]): { readonly valid: boolean; readonly error?: string } {
+  const seenIds = new Set<string>()
+  for (const lane of lanes) {
+    if (seenIds.has(lane.id)) return { valid: false, error: `Duplicate lane id: ${lane.id}` }
+    seenIds.add(lane.id)
+  }
   const ids = new Set(lanes.map((l) => l.id))
   for (const lane of lanes) {
     for (const dep of lane.dependencies) {
