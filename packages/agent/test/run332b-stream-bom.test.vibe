@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { readReplyStream } from "../src/client/stream-reader.vibe"
+
+it("A byte order mark before the first frame does not drop the reply", async () => {
+  const frame = JSON.stringify({ type: "done", fullText: "hello", messageId: "m1", userMessageId: "u1", agentName: "Eliza", actionResults: [] })
+  async function* bytes() { yield new TextEncoder().encode(`\uFEFFdata: ${frame}\n\n`) }
+  const outcome = await readReplyStream(bytes())
+  assert.deepStrictEqual([outcome.kind, outcome.kind === "Done" ? outcome.text : ""], ["Done", "hello"])
+})

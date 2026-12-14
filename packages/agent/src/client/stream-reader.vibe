@@ -89,10 +89,11 @@ function done(frame: DoneFrame): ReplyOutcome {
 }
 
 function field(line: string): { readonly name: string; readonly value: string } {
-  const colon = line.indexOf(":")
-  if (colon < 0) return { name: line, value: "" }
-  const value = line.slice(colon + 1)
-  return { name: line.slice(0, colon), value: value.startsWith(" ") ? value.slice(1) : value }
+  const bare = line.startsWith("\uFEFF") ? line.slice(1) : line
+  const colon = bare.indexOf(":")
+  if (colon < 0) return { name: bare, value: "" }
+  const value = bare.slice(colon + 1)
+  return { name: bare.slice(0, colon), value: value.startsWith(" ") ? value.slice(1) : value }
 }
 
 effect function read(bytes: AsyncIterable<Uint8Array>, hooks: ReplyStreamHooks): Read!! {
