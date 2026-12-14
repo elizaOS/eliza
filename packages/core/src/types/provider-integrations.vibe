@@ -711,6 +711,7 @@ export effect function consumeCapabilityAuthorization(
         && grant.requestDigest === request.requestDigest
         && registered.confirmationGrantDigest === grantDigest
         && Date.parse(grant.confirmedAt) >= Date.parse(decision.issuedAt)
+        && Date.parse(grant.confirmedAt) <= trustedNow
         && Date.parse(grant.expiresAt) > trustedNow
     if (
       !registered
@@ -878,6 +879,7 @@ effect function authorizeCapabilityDispatch(
       || confirmationGrant.decisionId !== decision.decisionId
       || confirmationGrant.requestDigest !== request.requestDigest
       || Date.parse(confirmationGrant.confirmedAt) < Date.parse(decision.issuedAt)
+      || Date.parse(confirmationGrant.confirmedAt) > trustedNow
       || Date.parse(confirmationGrant.expiresAt) <= trustedNow
     ) {
       throw invalid("Capability confirmation is stale or misbound.", { requestId: request.requestId }, "STALE_CAPABILITY_CONFIRMATION")

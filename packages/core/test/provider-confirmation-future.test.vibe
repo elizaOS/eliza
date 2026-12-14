@@ -1,0 +1,28 @@
+// spec/core/capabilityAuthority.md, "Confirmation and consumption compare their full immutable records"
+import { assert, it } from "@effect/vitest"
+import { authorizeCapabilityDispatchPromise, bindCapabilityRequestOrThrow } from "../src/types/provider-integrations.vibe"
+
+it("dispatch refuses a confirmation dated after now (spec/core/capabilityAuthority.md)", async () => {
+  const bound = bindCapabilityRequestOrThrow(
+    { contractVersion: 2, requestId: "req-1", capabilityId: "cap-1", operation: "send", riskLevel: "R1", accountId: "acct-1", inputDigest: "a".repeat(64) },
+    { contractVersion: 2, accountId: "acct-1", providerId: "prov-1", mode: "cloud", status: "connected", displayName: null, capabilities: [{ capabilityId: "cap-1", riskLevel: "R1", status: "available" }], lastUsedAt: null },
+    "2026-12-13T00:00:00.000Z",
+  )
+  let consumed = false
+  let refused = false
+  try {
+    await authorizeCapabilityDispatchPromise(
+    bound,
+    { contractVersion: 2, decisionId: "dec-1", requestDigest: bound.requestDigest, riskLevel: "R1", issuedAt: "2026-12-13T00:00:00.000Z", expiresAt: "2026-12-21T00:00:00.000Z", outcome: "confirmation_required", confirmationId: "conf-1" },
+    {
+      authorizationConsumer: { consume: async () => { consumed = true } },
+      confirmationGrant: { contractVersion: 2, confirmationId: "conf-1", decisionId: "dec-1", requestDigest: bound.requestDigest, confirmedAt: "2026-12-20T00:00:00.000Z", expiresAt: "2026-12-21T00:00:00.000Z" },
+      now: Date.parse("2026-12-14T00:00:00.000Z"),
+    },
+    )
+  } catch {
+    refused = true
+  }
+  assert.strictEqual(refused, true)
+  assert.strictEqual(consumed, false)
+})
