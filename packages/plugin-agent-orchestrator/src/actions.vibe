@@ -955,7 +955,7 @@ function handleHistory(acp: AcpService | undefined, tasks: OrchestratorTaskServi
   const matching = tasks.matchingTasks({
     statuses,
     search: strParam(bag, "search"),
-    includeArchived: taskId !== undefined || (metric === "detail" && sessionId !== undefined)
+    includeArchived: (metric === "detail" && (taskId !== undefined || sessionId !== undefined))
       || (boolParam(bag, "includeArchived") ?? parsedStatuses.includes("archived")),
     projectId: strParam(bag, "projectId"),
     sessionId,
