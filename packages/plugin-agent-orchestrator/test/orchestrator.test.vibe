@@ -1076,6 +1076,13 @@ it.effect('Queued ACP workers preserve wave membership, verify independent file 
     const [coordinator, contributor] = durable.getTask(waveId)!.sessions
     assert.deepStrictEqual([wave.promptData?.taskStatus, coordinator?.status, contributor?.status], ["active", "completed", "ready"])
     judge.evaluate = async () => "invalid-verdict-fixture"
+    const pauseWave = try tryPromise(() => tasksAction.handler(launched, makeMessage("pause"), undefined, {
+      parameters: { action: "control", controlAction: "pause", taskId: waveId },
+    }))
+    const resumeWave = try tryPromise(() => tasksAction.handler(launched, makeMessage("resume"), undefined, {
+      parameters: { action: "control", controlAction: "resume", taskId: waveId },
+    }))
+    assert.deepStrictEqual([pauseWave.success, resumeWave.success, durable.getTask(waveId)?.task.status], [true, true, "active"])
     const correction = { action: "send", sessionId: contributor!.sessionId, input: "lane-one" }
     const overlap = try tryPromise(() => tasksAction.handler(launched, makeMessage("overlap"), undefined, {
       parameters: { ...correction, input: "lane-two" },
@@ -1129,6 +1136,14 @@ it.effect('Queued ACP workers preserve wave membership, verify independent file 
     }))
     assert.deepStrictEqual([emptyResume.error, durable.getTask(retiredId)?.task.status, durable.getTask(retiredId)?.task.lifecycle.hasCoordinator],
       ["TASK_COORDINATOR_UNAVAILABLE", "open", false])
+    const pauseEmpty = try tryPromise(() => tasksAction.handler(launched, makeMessage("pause"), undefined, {
+      parameters: { action: "control", controlAction: "pause", taskId: retiredId },
+    }))
+    const resumeEmpty = try tryPromise(() => tasksAction.handler(launched, makeMessage("resume"), undefined, {
+      parameters: { action: "control", controlAction: "resume", taskId: retiredId },
+    }))
+    assert.deepStrictEqual([pauseEmpty.success, resumeEmpty.success, durable.getTask(retiredId)?.task.status,
+      durable.getTask(retiredId)?.task.lifecycle.hasCoordinator], [true, true, "open", false])
     const replaced = try tryPromise(() => tasksAction.handler(launched, makeMessage("verify"), undefined, {
       parameters: { action: "spawn_agent", taskId: retiredId, task: "lane-one" },
     }))

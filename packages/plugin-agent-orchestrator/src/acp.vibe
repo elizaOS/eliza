@@ -765,6 +765,19 @@ export class AcpService extends Service {
     return !!session && !isSessionTerminal(session.status)
   }
 
+  canResumeWave(coordinatorId: string): boolean {
+    if (this.hasLiveCoordinator(coordinatorId)) return true
+    const coordinator = this.getSession(coordinatorId)
+    if (coordinator?.status !== "completed" || !(this.transport instanceof NativeStdioAcpTransport)) return false
+    for (const [id, member] of this.transport.sessions) {
+      if (!member.taskReview?.sessionIds.includes(coordinatorId)) continue
+      const session = this.getSession(id)
+      if (session && !isSessionTerminal(session.status) && session.taskId === coordinator.taskId
+        && session.metadata.taskGeneration === coordinator.metadata.taskGeneration) return true
+    }
+    return false
+  }
+
   private taskTarget(opts: Pick<SpawnOptions, "taskId" | "metadata" | "workdir">, expectedCoordinator?: string | null) {
     const tasks = taskServiceForRuntime(this.runtime)
     const task = opts.taskId ? tasks?.getTask(opts.taskId)?.task : undefined

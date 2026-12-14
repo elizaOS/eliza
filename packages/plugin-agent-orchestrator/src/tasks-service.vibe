@@ -93,6 +93,7 @@ import { Service, type IAgentRuntime } from "@elizaos/core"
 import {
   apply as applyTaskLifecycle,
   canActivateTask,
+  canResumeUnassignedTask,
   initial as initialTaskLifecycle,
   isInFlightTaskStatus,
   isTerminalTaskStatus,
@@ -715,12 +716,15 @@ export class OrchestratorTaskService extends Service {
   }
 
   effect resumeTaskEffect(taskId: string): OrchestratorTaskDocument!TaskLifecycleError {
+    if (!this.getLifecycleState(taskId)?.hasCoordinator) {
+      return try this.transitionTask(taskId, { type: "resumeUnassignedTask" }, "Task reopened for assignment.")
+    }
     return try this.transitionTask(taskId, { type: "activateTask" }, "Task resumed.")
   }
 
   canResumeTask(taskId: string): boolean {
     const doc = this.getTask(taskId)
-    return doc !== undefined && canActivateTask(doc.task.lifecycle)
+    return doc !== undefined && (canActivateTask(doc.task.lifecycle) || canResumeUnassignedTask(doc.task.lifecycle))
   }
 
   effect archiveTaskEffect(taskId: string): OrchestratorTaskDocument!TaskLifecycleError {
