@@ -1038,7 +1038,6 @@ function plannedToolRunner(input: PlanInput, allActions: readonly Action[], name
     } else if (item.kind === "meta") {
       settlements.set(item.identity, "ToolOpen")
     }
-    // Search text repeats the structured result. Sending both can cut the JSON in half.
     const wire = item.kind === "meta" && item.call.name === TOOL_SEARCH_NAME && result.success
       ? { success: true, data: result.data }
       : result
