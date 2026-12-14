@@ -124,8 +124,6 @@ export effect function makeInferenceSession(start: InferenceState = Inf.initial)
     redaction: RedactionContext = {},
   ): (PreparedInferencePayload | undefined)!! {
     const bound = inferenceRouteBound(route)
-    const credential = bound?.credential
-    const endpoint = bound?.endpoint
     const accountRoute = bound !== undefined ? bound.routeId : 0
     const preparedMessages: Array<{ readonly role: InferenceMessagePart["role"]; readonly content: unknown }> = []
     let dominantKind: InferenceContentKind = "SystemText"
