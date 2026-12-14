@@ -16,3 +16,9 @@ it("no browser page or error is read by blank-rendering text", () => {
   assert.strictEqual(arbitrationReadId("READ\uFFFE_FAILED"), undefined)
   assert.strictEqual(arbitrationReadId(" READ_FAILED "), "READ_FAILED")
 })
+
+it("private-use, unassigned and lone-surrogate text reads as unset", () => {
+  assert.strictEqual(arbitrationReadText("\uE000"), undefined)
+  assert.strictEqual(arbitrationReadText("\u0378"), undefined)
+  assert.strictEqual(arbitrationReadText("\uD800"), undefined)
+})
