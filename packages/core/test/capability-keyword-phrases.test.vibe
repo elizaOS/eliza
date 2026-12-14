@@ -1,0 +1,12 @@
+// spec/core/retrieval.md, "Story: Ranked retrieval"
+import { assert, it } from "@effect/vitest"
+import { retrieveCapabilitiesOrThrow } from "../src/capabilities/retrieval.vibe"
+
+it("a multi-word keyword matches an intent carrying its words (spec/core/retrieval.md)", () => {
+  const result = retrieveCapabilitiesOrThrow({
+    catalog: [{ capabilityId: "messaging.send", domain: "messaging", summary: "Deliver a note", keywords: ["send email", "text-message"], operations: [], promptTokenEstimate: 10 }],
+    intentText: "send email",
+  })
+  assert.strictEqual(result.results.length, 1)
+  assert.deepStrictEqual([...result.results[0].matchedTokens].sort(), ["email", "send"])
+})

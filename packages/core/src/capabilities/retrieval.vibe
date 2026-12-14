@@ -95,7 +95,7 @@ function scoreEntry(
   queryTokens: ReadonlySet<string>,
 ): { score: number; matchedTokens: string[] } {
   const keywordSet = new Set(
-    entry.keywords.map((keyword) => keyword.toLowerCase()),
+    entry.keywords.flatMap((keyword) => tokenizeCapabilityIntent(keyword)),
   )
   const identityTokens = new Set([
     ...tokenizeCapabilityIntent(entry.capabilityId),
