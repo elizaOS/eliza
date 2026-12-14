@@ -43,18 +43,34 @@ module node {
           wake()
           after()
         }
-        const feed = hub.subscribe({ ...request, streams: [...new Set(request.streams)] }, {
-          deliver: (event, ready) => {
-            if (!live || feed.kind !== "live") return
-            const bytes = frameBytes(event)
-            if (!feed.backlog(unread, bytes)) return end(cut)
-            unread += bytes
-            queue.push({ event, bytes, ready })
-            wake()
+        let feed: LiveFeed | Refused | undefined
+        let endedBeforeLive = false
+        const pending: { readonly event: AgentEvent; readonly ready: Promise<boolean> | undefined }[] = []
+        const deliver = (event: AgentEvent, ready?: Promise<boolean>) => {
+          if (!live) return
+          const current = feed
+          if (current === undefined) {
+            pending.push({ event, ready })
+            return
+          }
+          if (current.kind !== "live") return
+          const bytes = frameBytes(event)
+          if (!current.backlog(unread, bytes)) return end(cut)
+          unread += bytes
+          queue.push({ event, bytes, ready })
+          wake()
+        }
+        feed = hub.subscribe({ ...request, streams: [...new Set(request.streams)] }, {
+          deliver,
+          end: () => {
+            if (feed === undefined) endedBeforeLive = true
+            else end(cut)
           },
-          end: () => end(cut),
         })
         if (feed.kind !== "live") return feed
+        for (const held of pending) deliver(held.event, held.ready)
+        pending.length = 0
+        if (endedBeforeLive) end(cut)
         const hangUp = () => end(feed.close)
         detach = () => signal.removeEventListener("abort", hangUp)
         signal.addEventListener("abort", hangUp, { once: true })
