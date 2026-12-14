@@ -1,0 +1,22 @@
+// spec/agent/plugins/bundle.md, "A readable manifest matches its bundle bytes and schema, and every built bundle has a readable manifest"
+import { assert, it } from "@effect/vitest"
+import { readManifest } from "../src/bundle/manifest.schema.vibe"
+
+it("a manifest listing one package at two versions is refused (spec/agent/plugins/bundle.md)", () => {
+  const manifest = {
+    schema: 1,
+    bundleSha256: "a".repeat(64),
+    sourceCommit: "b".repeat(40),
+    node: "26",
+    schemaVersion: 1,
+    packages: [
+      { name: "pkg", version: "1", sha256: "c".repeat(64) },
+      { name: "pkg", version: "2", sha256: "d".repeat(64) },
+    ],
+    plugins: [],
+    localInference: false,
+    actions: [],
+  }
+  assert.throws(() => readManifest(JSON.stringify(manifest)))
+  assert.strictEqual(readManifest(JSON.stringify({ ...manifest, packages: [manifest.packages[0]] })).packages.length, 1)
+})
