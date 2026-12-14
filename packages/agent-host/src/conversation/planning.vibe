@@ -1074,6 +1074,19 @@ function recordedExchangeOf(content: ChatMessage["content"], work: readonly Tool
   }
 }
 
+function readSatisfied(
+  { action, reads, requiresSuccess }: ReadFirst & { readonly action: string },
+  steps: readonly PlannedStep[],
+  called: readonly ToolCall[],
+  named: ReadonlyMap<string, Action>,
+): boolean {
+  if (requiresSuccess) return steps.some((step) => step.action === action && step.result.success && reads(step.params))
+  return called.some((call) => {
+    const unwrapped = unwrapCallTarget(call, paramsOf(call), named)
+    return unwrapped.callName === action && reads(recordedParams(unwrapped.action, unwrapped.params))
+  })
+}
+
 export async function planTurn(input: PlanInput, actions: readonly Action[]): Promise<PlannedTurn> {
   const { runtime, message, signal } = input
   signal.throwIfAborted()
@@ -1104,13 +1117,7 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
   const called: ToolCall[] = []
   let heldAsked = false
   const held = (words: string, toolsLeft: boolean) => {
-    const owed = owedReads.find(({ action, reads, requiresSuccess }) => {
-      if (requiresSuccess) return !steps.some((step) => step.action === action && step.result.success && reads(step.params))
-      return !called.some((call) => {
-        const unwrapped = unwrapCallTarget(call, paramsOf(call), named)
-        return unwrapped.callName === action && reads(recordedParams(unwrapped.action, unwrapped.params))
-      })
-    })
+    const owed = owedReads.find((read) => !readSatisfied(read, steps, called, named))
     const kind = heldAnswer(owed !== undefined, claimsWork(words), nothingRan(steps.flatMap(({ outcomes }) => outcomes.map(({ outcome }) => outcome))), asksWhatIs(typeof message.content.text === "string" ? message.content.text : ""))
     return { move: heldMove(kind, heldAsked, toolsLeft), note: owed?.note ?? workUndoneNote, fixed: owed?.notRead ?? workUndone }
   }
