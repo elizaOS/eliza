@@ -1,0 +1,21 @@
+// spec/drive/index.md, "An account name picks one grant or none"
+import { assert, it } from "@effect/vitest"
+import { matchDriveAccount } from "../src/agent/cloud.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const grants = [
+      { connectionId: "conn-a", email: "a@example.com", label: "Work" },
+      { connectionId: "conn-b", email: "b@example.com", label: "Work" },
+      { connectionId: "conn-c", email: "c@example.com", label: "Personal" },
+    ] as unknown as Parameters<typeof matchDriveAccount>[0]
+    assert.strictEqual(matchDriveAccount(grants, "Work"), undefined)
+    assert.strictEqual(matchDriveAccount(grants, "conn-b")?.label, "Work")
+    assert.strictEqual(matchDriveAccount(grants, "personal")?.connectionId, "conn-c")
+    const shadowed = [
+      { connectionId: "conn-x", email: null, label: "conn-b" },
+      { connectionId: "conn-b", email: null, label: "Personal" },
+    ] as unknown as Parameters<typeof matchDriveAccount>[0]
+    assert.strictEqual(matchDriveAccount(shadowed, "conn-b")?.label, "Personal")
+  })
+})

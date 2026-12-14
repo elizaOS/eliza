@@ -93,11 +93,12 @@ export function matchDriveAccount(grants: readonly ReadableDriveAccount[], reque
   const needle = requested?.trim() ?? ""
   if (needle === "") return grants[0]
   const lower = needle.toLowerCase()
-  return grants.find(
-    (grant) => grant.connectionId === needle
-      || (grant.email !== null && grant.email.trim().toLowerCase() === lower)
-      || grant.label.trim().toLowerCase() === lower,
-  )
+  const byId = grants.filter((grant) => grant.connectionId === needle)
+  if (byId.length > 0) return byId.length === 1 ? byId[0] : undefined
+  const byEmail = grants.filter((grant) => grant.email !== null && grant.email.trim().toLowerCase() === lower)
+  if (byEmail.length > 0) return byEmail.length === 1 ? byEmail[0] : undefined
+  const byLabel = grants.filter((grant) => grant.label.trim().toLowerCase() === lower)
+  return byLabel.length === 1 ? byLabel[0] : undefined
 }
 
 export type VerifiedDriveOutcome<A> =
