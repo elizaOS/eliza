@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { validateSafeLinkUrl } from "../src/account/rich-content.vibe"
+
+describe("validateSafeLinkUrl empty targets", () => {
+  it("keeps no safe link that names no mail or Telegram target", () => {
+    assert.isUndefined(validateSafeLinkUrl("mailto:"))
+    assert.isUndefined(validateSafeLinkUrl("tg:"))
+    assert.strictEqual(validateSafeLinkUrl("mailto:ana@example.com"), "mailto:ana@example.com")
+    assert.strictEqual(validateSafeLinkUrl("tg://resolve?domain=ana"), "tg://resolve?domain=ana")
+  })
+})
