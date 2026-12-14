@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, it } from "@effect/vitest"
+import { conversationClientUserMemoryIdOrThrow } from "../src/conversation-chat-marker.vibe"
+
+it.effect("conversation memory ids keep scope boundaries (spec/core/protocols.md, \"A store holds only values of the version it declares\")", effect () => {
+  const left = conversationClientUserMemoryIdOrThrow("a:b", "c")
+  const right = conversationClientUserMemoryIdOrThrow("a", "b:c")
+  assert.notStrictEqual(left, right)
+  assert.strictEqual(left, conversationClientUserMemoryIdOrThrow("a:b", "c"))
+})
