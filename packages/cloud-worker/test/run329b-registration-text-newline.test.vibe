@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { registrationText } from "../src/native-registry.vibe"
+
+const base = {
+  clientId: "c1", environment: "Production", certFingerprints: [],
+  signInReturn: { origin: "https://example.com", path: "/in" },
+  billingReturn: { origin: "https://example.com", path: "/bill" },
+  connectReturn: { tag: "NoConnectReturn" }, credentialTtl: 1000, nativeGoogle: false, enabled: true,
+} as const
+
+it.effect("distinct native registrations stay distinct in their text", () => effect {
+  try Effect.try(() => {
+    const one = registrationText({ ...base, displayName: "A\ncom.example.app", androidPackage: "x.y" } as never)
+    const two = registrationText({ ...base, displayName: "A", androidPackage: "com.example.app\nx.y" } as never)
+    assert.notStrictEqual(one, two)
+  })
+})
