@@ -92,12 +92,12 @@ export effect function receiveLocationWatchEvent(input: unknown) {
 }
 
 export effect function readCurrentDeviceLocation(client: LocationClient, options?: LocationOptions) {
-  const reading = try tryPromise(() => client.getCurrentPosition(options))
+  const reading = try tryPromise(() => client.getCurrentPosition(options === undefined ? undefined : { ...options, ...(options.maxAge === undefined ? {} : { maxAge: Math.floor(options.maxAge) }) }))
   if (reading.kind !== "fix") return reading
   const permission = try tryPromise(() => client.checkPermissions())
   const grant = toSpecGrant(accessOf(permission))
   const nowMs = try Clock.currentTimeMillis
-  const maxAgeMs = options?.maxAge ?? 0
+  const maxAgeMs = Math.floor(options?.maxAge ?? 0)
   const fix = toSpecFix(reading.coords, reading.source === "cached")
   if (!Number.isSafeInteger(fix.latitudeMillionths) || !Number.isSafeInteger(fix.longitudeMillionths) ||
       !Number.isSafeInteger(fix.accuracyMm) || !Number.isSafeInteger(fix.measuredAtMs) ||
@@ -118,10 +118,10 @@ export effect function watchDeviceLocation(
     throw new LocationWatchRefused({ reason: "Location permission is denied." })
   }
   const watch = try Machine
-  const maxAgeMs = options?.maxAge ?? 0
+  const maxAgeMs = Math.floor(options?.maxAge ?? 0)
   const started = try acquireRelease(
     effect {
-      const registered = try tryPromise(() => client.watchPosition(options))
+      const registered = try tryPromise(() => client.watchPosition(options === undefined ? undefined : { ...options, ...(options.maxAge === undefined ? {} : { maxAge: Math.floor(options.maxAge) }) }))
       const state = registerLocationWatch(registered.watchId, grant) catch effect (error) => {
         tryPromise(() => client.clearWatch({ watchId: registered.watchId })) catch () => undefined
         throw error
