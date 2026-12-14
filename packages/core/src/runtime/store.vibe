@@ -672,7 +672,7 @@ export effect function getComponents(entityId: UUID, worldId?: UUID, sourceEntit
   return try foreign(() => current.getComponentsForEntities([entityId], worldId, sourceEntityId))
 }
 
-function coalescibleLimit(params: GetMemoriesParams): number | null {
+export function coalescibleLimit(params: GetMemoriesParams): number | null {
   if (params.tableName !== "messages" || !params.roomId) return null
   if (
     params.entityId !== undefined
@@ -694,7 +694,7 @@ function coalescibleLimit(params: GetMemoriesParams): number | null {
   }
   const requestedLimit = params.limit ?? params.count
   if (requestedLimit === undefined) return Number.POSITIVE_INFINITY
-  if (typeof requestedLimit !== "number" || !Number.isFinite(requestedLimit) || requestedLimit <= 0) return null
+  if (typeof requestedLimit !== "number" || !Number.isSafeInteger(requestedLimit) || requestedLimit <= 0) return null
   return requestedLimit
 }
 

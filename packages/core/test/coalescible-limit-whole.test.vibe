@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { coalescibleLimit } from "../src/runtime/store.vibe"
+
+it("a room scan is coalesced only up to a whole limit (spec/core/protocols.md, 'Story: Share canonical values across hosts and plugins')", () => {
+    const params = (limit: number | undefined) => ({ tableName: "messages", roomId: "room", limit }) as never
+    assert.strictEqual(coalescibleLimit(params(2.5)), null)
+    assert.strictEqual(coalescibleLimit(params(0)), null)
+    assert.strictEqual(coalescibleLimit(params(3)), 3)
+    assert.strictEqual(coalescibleLimit(params(undefined)), Number.POSITIVE_INFINITY)
+})
