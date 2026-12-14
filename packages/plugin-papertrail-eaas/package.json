@@ -1,0 +1,21 @@
+{
+  "name": "@elizaos/plugin-papertrail-eaas",
+  "description": "PaperTrail HQ x402 prediction market & consensus alpha data feeds on Base",
+  "version": "3.0.0",
+  "type": "module",
+  "license": "MIT",
+  "dependencies": {
+    "@elizaos/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  }
+}
