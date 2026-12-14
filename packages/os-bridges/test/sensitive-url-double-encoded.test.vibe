@@ -1,0 +1,10 @@
+// spec/os/browser/tabHost/reading.md, "A sensitive page refuses Ask and an unavailable isolated world opens an empty review"
+import { assert, it } from "@effect/vitest"
+import { sensitiveReadingUrl } from "../src/bridges/page-reading.vibe"
+
+it("a sensitive page is refused however often its route is encoded (spec/os/browser/tabHost/reading.md)", () => {
+  assert.isTrue(sensitiveReadingUrl("https://example.com/%252fpassword"))
+  assert.isTrue(sensitiveReadingUrl("https://example.com/%25252flogin"))
+  assert.isTrue(sensitiveReadingUrl("https://example.com/password"))
+  assert.isFalse(sensitiveReadingUrl("https://example.com/news"))
+})

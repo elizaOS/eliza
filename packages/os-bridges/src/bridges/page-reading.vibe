@@ -66,7 +66,13 @@ export function sensitiveReadingText(text: string): boolean {
 
 function decodedRoute(address: string): string | undefined {
   try {
-    return decodeURIComponent(address.replace(/\+/g, " ")).toLowerCase()
+    let route = address.replace(/\+/g, " ")
+    for (let pass = 0; pass < 3; pass++) {
+      const decoded = decodeURIComponent(route)
+      if (decoded === route) break
+      route = decoded
+    }
+    return route.toLowerCase()
   } catch {
     return undefined
   }
