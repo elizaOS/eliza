@@ -61,7 +61,7 @@ const PLUGIN = "ElizaNotifications"
 const BLANK_RENDERING =
   /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
 
-// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille blank fillers,
 // control or format controls) name nothing here: a value made only of them
 // counted as given instead of reading as unset like an empty one. Only an
 // all-blank value reads as unset; a visible value is returned unmutated
@@ -69,7 +69,7 @@ const BLANK_RENDERING =
 export function visibleText(value: string | undefined): string | undefined {
   if (value === undefined) return undefined
   const trimmed = value.trim()
-  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+  return trimmed.replace(BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? trimmed : undefined
 }
 
 // An identifier is opaque and compared exactly by its owner, so a value
@@ -242,7 +242,7 @@ export function noticesClient(options: NoticesClientOptions = {}): NoticesClient
       ? Promise.resolve("failed" as const) : status("postWorkflow", () => plugin.postWorkflow(input)),
     workflowReceipt: (input) => visibleId(input.operationId) === undefined || visibleId(input.bindingHash) === undefined || visibleText(input.title) === undefined || visibleText(input.body) === undefined
       ? Promise.resolve("failed" as const) : status("workflowReceipt", () => plugin.workflowReceipt(input)),
-    publishOwner: (owner) => settled(call("noticeOwner", OwnerFence, () => plugin.noticeOwner({ owner }))),
+    publishOwner: (owner) => { const visible = visibleId(owner); return visible === undefined ? Promise.resolve(undefined) : settled(call("noticeOwner", OwnerFence, () => plugin.noticeOwner({ owner: visible }))) },
     postApproval: (input) => settled(effect {
       if (!approvalOffered(pendingApproval(input.phase))) return "not-pending" as const
       const identity = try approvalNoticeIdentity(input.route, input.proposalId)
@@ -256,7 +256,7 @@ export function noticesClient(options: NoticesClientOptions = {}): NoticesClient
     mirrorStatus: () => settled(call("crossAppStatus", Mirror, () => plugin.crossAppStatus())),
     mirrorChoices: () => settled(call("notificationApps", Choices, () => plugin.notificationApps())).then((reply) => reply.apps),
     setMirrorPolicy: (change) => settled(call("setNotificationPolicy", Mirror, () => plugin.setNotificationPolicy(change))),
-    resumeMirror: (expectedRevision) => settled(call("resumeCrossApp", Mirror, () => plugin.resumeCrossApp({ expectedRevision }))),
+    resumeMirror: (expectedRevision) => { const visible = visibleId(expectedRevision); return visible === undefined ? Promise.resolve(undefined) : settled(call("resumeCrossApp", Mirror, () => plugin.resumeCrossApp({ expectedRevision: visible }))) },
     openNotificationAccess: () => done("openNotificationAccess", () => plugin.openNotificationAccess()),
     mirrorHistory: () => settled(call("notificationHistory", History, () => plugin.notificationHistory())).then((reply) => reply.items),
     clearMirrorHistory: (expectedRevision) => visibleId(expectedRevision) === undefined ? Promise.resolve(undefined) : done("clearNotificationHistory", () => plugin.clearNotificationHistory({ expectedRevision })),
