@@ -327,7 +327,7 @@ export function parseKeyValueXml<T = Record<string, unknown>>(
 
   if (!xmlContent) {
     const safeText = toWellFormedUnicode(text)
-    const looksLikeXml = /<[/!?A-Za-z_][^>\n]*>/.test(safeText)
+    const looksLikeXml = /<[/!?\p{L}_][^>\n]*>/u.test(safeText)
     if (!looksLikeXml) {
       return null
     }
@@ -425,6 +425,8 @@ function scanXmlElements(
   return elements
 }
 
+const XML_TAG_NAME_CHAR = /[\p{L}\p{M}\p{N}]/u
+
 function isXmlTagNameCode(code: number): boolean {
   return (
     (code >= 0x61 && code <= 0x7a)
@@ -432,6 +434,7 @@ function isXmlTagNameCode(code: number): boolean {
     || (code >= 0x30 && code <= 0x39)
     || code === 0x5f
     || code === 0x2d
+    || (code >= 0x80 && XML_TAG_NAME_CHAR.test(String.fromCodePoint(code)))
   )
 }
 
@@ -440,7 +443,11 @@ function readXmlStartTag(
   openIdx: number,
 ): { tag: string; end: number; selfClosing: boolean } | null {
   let j = openIdx + 1
-  while (j < input.length && isXmlTagNameCode(input.charCodeAt(j))) j += 1
+  while (j < input.length) {
+    const code = input.codePointAt(j)
+    if (code === undefined || !isXmlTagNameCode(code)) break
+    j += code > 0xffff ? 2 : 1
+  }
   if (j === openIdx + 1) return null
   const tag = input.slice(openIdx + 1, j)
   const end = input.indexOf(">", j)
