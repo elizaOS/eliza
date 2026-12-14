@@ -1,0 +1,20 @@
+// spec/calendar/reviewedReads.md, "Story: Share only the exact current Calendar information I reviewed"; spec/calendar/reviewedReads.md, "A named read opens Share for the owner's existing selected event"; spec/calendar/reviewedReads.md, "The read window covers the whole second around the selected start"
+import { assert, it } from "@effect/vitest"
+import { namedReadOperationId, namedReadOperationText } from "../src/client/named-read.vibe"
+
+it("blank-rendering named-read operation text reads as unset", () => {
+  assert.strictEqual(namedReadOperationText("\u200b"), undefined)
+  assert.strictEqual(namedReadOperationText("\u0301"), undefined)
+  assert.strictEqual(namedReadOperationText("\uFFFF"), undefined)
+  assert.strictEqual(namedReadOperationText("\uD800"), undefined)
+  assert.strictEqual(namedReadOperationText("\uE000"), undefined)
+  assert.strictEqual(namedReadOperationText("\u0378"), undefined)
+  assert.strictEqual(namedReadOperationText("e\u0301"), "e\u0301")
+})
+
+it("no named calendar read is shared under a blank-rendering operation or owner", () => {
+  assert.strictEqual(namedReadOperationId("\u2800"), undefined)
+  assert.strictEqual(namedReadOperationId("op\uFFFE-1"), undefined)
+  assert.strictEqual(namedReadOperationId("\u0301op-1"), undefined)
+  assert.strictEqual(namedReadOperationId(" op-1 "), "op-1")
+})
