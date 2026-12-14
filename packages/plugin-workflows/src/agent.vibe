@@ -11,7 +11,7 @@ import {
 } from "./automations.vibe"
 import { askedDay, clockWords, dayWords, instantWords, localDay, nextOccurrence, occurrencesOn, type NextCron, type Schedule } from "./when.vibe"
 import {
-  confirmationAnswer, nameMatchTier, namedInWords, normalizeWorkflowName, ownerWords, ownerZone, resolveWorkflowReference, searchWorkflows,
+  confirmationAnswer, foldLatinMarks, nameMatchTier, namedInWords, normalizeWorkflowName, ownerWords, ownerZone, resolveWorkflowReference, searchWorkflows,
   type ReferenceOptions, type WorkflowReferenceRefused, type WorkflowView,
 } from "./request.vibe"
 import { WorkflowRefused, type WorkflowService } from "./service/workflows.vibe"
@@ -148,8 +148,12 @@ function automationListed(row: AutomationRow, zone: string): ListedRow {
 }
 
 function matchesWords(name: string, query: string): boolean {
-  const terms = query.toLowerCase().split(/\s+/).filter((term) => term !== "")
-  return terms.some((term) => name.toLowerCase().includes(term))
+  const terms = normalizeWorkflowName(foldLatinMarks(query))
+    .split(/\s+/)
+    .map((term) => term.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))
+    .filter((term) => term !== "")
+  const haystack = normalizeWorkflowName(foldLatinMarks(name))
+  return terms.some((term) => haystack.includes(term))
 }
 
 function contextRows(others: OtherAutomations): OtherAutomations {

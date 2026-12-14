@@ -1168,6 +1168,28 @@ it.live(`Hear, run and schedule from chat everything my Workflows list holds (sp
   try check(() => assert.deepStrictEqual(
     [yesMove.success, movedPrompt?.timing, yesOff.success, offPrompt?.enabled, code(yesPronounMove), timingAfterPronoun],
     [true, { kind: "cron", expression: "0 23 * * *" }, true, false, "WORKFLOW_CONFIRM_TARGET", { kind: "cron", expression: "0 23 * * *" }]))
+  const cafeDigest = try act({ action: "create", name: "Café digest", instruction: "Say hello", cron: "0 21 * * *" }, requestingRoom.id, "Create a workflow called Café digest to say hello every night")
+  const cafeNotes = try act({ action: "create", name: "Cafe notes", instruction: "Say hello", cron: "0 21 * * *" }, requestingRoom.id, "Create a workflow called Cafe notes to say hello every night")
+  const momsDigest = try act({ action: "create", name: "Mom’s digest", instruction: "Say hello", cron: "0 21 * * *" }, requestingRoom.id, "Create a workflow called Mom’s digest to say hello every night")
+  const cafeSearch = try act({ action: "search", query: "cafe" })
+  const accentedSearch = try act({ action: "search", query: "café" })
+  const momsSearch = try act({ action: "search", query: "mom's" })
+  const searchedNames = (result: ActionResult) => ((result.data as { readonly automations?: readonly { readonly name: string }[] } | undefined)?.automations ?? []).map(({ name }) => name).filter((name) => name === "Café digest" || name === "Cafe notes" || name === "Mom’s digest").sort()
+  try check(() => assert.deepStrictEqual({
+    cafeDigest: cafeDigest.success,
+    cafeNotes: cafeNotes.success,
+    momsDigest: momsDigest.success,
+    cafe: searchedNames(cafeSearch),
+    accented: searchedNames(accentedSearch),
+    moms: searchedNames(momsSearch),
+  }, {
+    cafeDigest: true,
+    cafeNotes: true,
+    momsDigest: true,
+    cafe: ["Cafe notes", "Café digest"],
+    accented: ["Cafe notes", "Café digest"],
+    moms: ["Mom’s digest"],
+  }))
 }, 120_000)
 
 it.live(`Chat workflow creation surfaces clarification refusals without locking the reply to a generic error and documents schedule guidance (spec/workflow/lifecycle.md, "Only a change refused before it wrote says nothing changed, and an unread list is never an empty one"; spec/workflow/generated.md, "Story: Turn on generated code only after I review exactly what it does")`, effect () => {
