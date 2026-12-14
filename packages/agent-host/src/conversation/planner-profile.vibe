@@ -577,7 +577,6 @@ export function toolSearchResult(
     text = JSON.stringify(payload())
   }
   if (text.length > limit && results.length === 1) {
-    // Keep identifiers exact and omit an oversized schema in full.
     const hit = results[0]!
     const preview: Record<string, unknown> = { truncated: true }
     for (const key of ["kind", "name", "deferred", "action", "type", "family", "id"]) {
