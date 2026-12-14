@@ -764,7 +764,7 @@ function unwrapCallTarget(
 function isSafeParallelReadCall(action: Action | undefined, params: Record<string, unknown>, callName?: string): boolean {
   if (callName === TOOL_SEARCH_NAME || callName === GET_LIVE_CONTEXT_NAME) return true
   if (action === undefined || tagsMayProduceEffects(action.tags)) return false
-  const spec = readOnlyOpsByAction[action.name]
+  const spec = Object.hasOwn(readOnlyOpsByAction, action.name) ? readOnlyOpsByAction[action.name] : undefined
   if (spec !== undefined) {
     const value = params[spec.field]
     return value === undefined ? spec.values.has(undefined) : typeof value === "string" && spec.values.has(value.trim().toLowerCase())
