@@ -1,0 +1,23 @@
+// spec/agent/schedule/triggers.md, "An event trigger runs once for each event of its name a conversation turn raises, never for a trigger run's events"
+import { assert, it } from "@effect/vitest"
+import { startTriggerEvents } from "../src/schedule/trigger-events.vibe"
+
+it.live("a trigger id listed twice still runs once for one event (spec/agent/schedule/triggers.md)", () => effect {
+  const handlers = new Map<string, (payload: unknown) => Promise<void>>()
+  const received: string[] = []
+  const runtime = {
+    registerEvent: (name: string, handler: (payload: unknown) => Promise<void>) => { handlers.set(name, handler) },
+    unregisterEvent: () => undefined,
+    reportError: () => undefined,
+  }
+  const events = startTriggerEvents(runtime as never, {
+    eventTriggers: async () => ["t1", "t1"],
+    receiveEvent: async (triggerId: string) => { received.push(triggerId) },
+  })
+  const handler = [...handlers.values()][0]
+  if (handler === undefined) return try Effect.die("no trigger event handler was registered")
+  try promise(() => handler({ message: { id: "event-1" } }))
+  try promise(() => events.idle())
+  try promise(() => events.stop())
+  assert.deepStrictEqual(received, ["t1"])
+})
