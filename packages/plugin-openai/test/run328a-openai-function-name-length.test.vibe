@@ -1,0 +1,10 @@
+// run328a-openai-function-name-length
+import { assert, it } from "@effect/vitest"
+import { sanitizeFunctionNameForCerebras } from "../src/schema.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(sanitizeFunctionNameForCerebras("a".repeat(70)).length, 64)
+    assert.strictEqual(sanitizeFunctionNameForCerebras("a b"), "a_b")
+  })
+})
