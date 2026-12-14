@@ -187,12 +187,19 @@ export effect function openOperatorMachine(file: string, binding: JournalBinding
     const raw = (try readSigningJson(target)).value
     const stored = try decodeContents(raw)
     const state = try decodeState(stored.state)
-    if (!sameJournalBinding(stored.binding, binding) || !inv(state)) throw new OtaRefused({ reason: "OTA journal is invalid or belongs to a different device" })
+    if (!sameJournalBinding(stored.binding, binding) || !inv(state) || state.phase === "Unstarted") throw new OtaRefused({ reason: "OTA journal is invalid or belongs to a different device" })
     return state
   }
   const keep = (next: OperatorJournal) => orDie(effect {
-    try files.writeFileString(target, `${JSON.stringify({ schema: 1, kind: "aosp-ota-update-journal", binding, state: next }, null, 2)}\n`)
-    try files.chmod(target, 0o600)
+    if (!inv(next) || next.phase === "Unstarted") throw new OtaRefused({ reason: "Cannot persist an invalid OTA journal transition" })
+    const previous = (try files.exists(target)) ? try decodeContents((try readSigningJson(target)).value) : undefined
+    if (previous !== undefined && !sameJournalBinding(previous.binding, binding)) {
+      throw new OtaRefused({ reason: "OTA journal is invalid or belongs to a different device" })
+    }
+    const at = new Date(try Clock.currentTimeMillis).toISOString()
+    const createdAt = previous?.createdAt ?? at
+    const events = [...(previous?.events ?? []), { at, phase: next.phase, lock: next.lock.tag }]
+    try writeDurableDeviceState(target, `${JSON.stringify({ schema: 1, kind: "aosp-ota-update-journal", binding, createdAt, events, state: next }, null, 2)}\n`)
   })
   const store: OperatorJournalStore = { file: target, machine: try machineOver(load, keep) }
   return store
