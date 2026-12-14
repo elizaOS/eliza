@@ -1,0 +1,12 @@
+// run322a-blocker-target-case
+import { assert, it } from "@effect/vitest"
+import { createNativeFocusBackend } from "../src/focus.vibe"
+
+it.effect("regression", effect () => {
+  const website = { getStatus: () => Promise.resolve({ active: true, blockedWebsites: ["Example.COM."] }) }
+  const backend = createNativeFocusBackend({} as never, website as never)
+  const matched = try backend.read({ blockKind: "WebsiteBlock", targets: ["example.com"], expiry: Date.now() + 60_000 } as never)
+  try Effect.try(() => {
+    assert.equal(matched, true)
+  })
+})

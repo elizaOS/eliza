@@ -76,8 +76,10 @@ effect function installedTargets(backend: FocusBackend.Shape, blockKind: BlockKi
 }
 
 function matchesTargets(seen: readonly string[], expected: readonly string[]): boolean {
-  const unique = new Set(seen)
-  return unique.size === expected.length && expected.every((target) => unique.has(target))
+  const fold = (target: string) => target.trim().toLowerCase().replace(/\.+$/u, "")
+  const unique = new Set(seen.map(fold))
+  const wanted = [...new Set(expected.map(fold))]
+  return unique.size === wanted.length && wanted.every((target) => unique.has(target))
 }
 
 effect function nativeFocusStatus(kind: BlockKind, app: AppBlockerPlugin, website: WebsiteBlockerPlugin) {
