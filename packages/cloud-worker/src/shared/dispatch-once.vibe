@@ -27,6 +27,8 @@ function canonical(value: unknown): string {
     const entries = Object.entries(value).filter(([, item]) => item !== undefined).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
     return `{${entries.map(([name, item]) => `${JSON.stringify(name)}:${canonical(item)}`).join(",")}}`
   }
+  if (typeof value === "number" && !Number.isFinite(value)) return String(value)
+  if (Object.is(value, -0)) return "-0"
   return JSON.stringify(value) ?? "null"
 }
 
