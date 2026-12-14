@@ -1111,6 +1111,9 @@ function classifyTokens(raw: readonly string[], segment: string, dialect: ShellD
       return { destructive: true, reason: "recursive or forced file deletion (rm)", targets }
     }
   }
+  if ((head === "chmod" || head === "chown") && args.some((a) => longFlagMatches(a, "--recursive") || /^-[a-zA-Z]*R[a-zA-Z]*$/.test(a))) {
+    return { destructive: true, reason: `recursive ${head} rewrites permissions across a tree`, targets: args.filter((a) => !a.startsWith("-")) }
+  }
   if (head === "systemctl" && args.some((a) => ["poweroff", "reboot", "halt", "kexec"].includes(a.toLowerCase()))) {
     return { destructive: true, reason: "systemctl power state change", targets: args }
   }

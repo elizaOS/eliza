@@ -1,0 +1,14 @@
+// spec/codingTools/shellSession.md, "Rewriting permissions across a tree is destructive"
+import { assert, it } from "@effect/vitest"
+import { classifyDestructiveCommand } from "../src/lib/security.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.isTrue(classifyDestructiveCommand("chmod -R 000 /home/user/project").destructive)
+    assert.isTrue(classifyDestructiveCommand("chmod -Rv 755 /srv/app").destructive)
+    assert.isTrue(classifyDestructiveCommand("chown --recursive nobody /").destructive)
+    assert.isTrue(classifyDestructiveCommand("chown -R user:group /srv/app").destructive)
+    assert.isFalse(classifyDestructiveCommand("chmod 644 file.txt").destructive)
+    assert.isFalse(classifyDestructiveCommand("chown user file.txt").destructive)
+  })
+})
