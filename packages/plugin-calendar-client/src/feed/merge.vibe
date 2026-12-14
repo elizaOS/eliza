@@ -49,7 +49,11 @@ function instantText(value: string): string | undefined {
 }
 
 export function civilDateOf(value: string, zone: string | null): string | undefined {
-  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const [year, month, day] = value.split("-").map(Number)
+    const civil = new Date(Date.UTC(year, month - 1, day))
+    return civil.getUTCFullYear() === year && civil.getUTCMonth() === month - 1 && civil.getUTCDate() === day ? value : undefined
+  }
   const stamp = Date.parse(value)
   if (!Number.isFinite(stamp)) return undefined
   if (zone === null || zone === "") return new Date(stamp).toISOString().slice(0, 10)

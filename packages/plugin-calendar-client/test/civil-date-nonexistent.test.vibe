@@ -1,0 +1,11 @@
+// spec/calendar/aggregateMerge.md, "Exact link revisions or portable occurrence identity determine which copies can share a row"
+import { assert, it } from "@effect/vitest"
+import { civilDateOf } from "../src/feed/merge.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.isUndefined(civilDateOf("2026-02-30", "UTC"))
+    assert.isUndefined(civilDateOf("2026-13-01", "UTC"))
+    assert.strictEqual(civilDateOf("2024-02-29", "UTC"), "2024-02-29")
+  })
+})
