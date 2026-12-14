@@ -1,0 +1,12 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { detectPii } from "../src/index.vibe"
+
+it.effect("detectPii spans an international phone number whose area code is parenthesized (spec/core/privacy.md)", effect () => {
+  const values = (text: string) => detectPii(text).filter((match) => match.kind === "phone").map((match) => match.value)
+  assert.deepStrictEqual(values("call +44 (20) 7946 0958 now"), ["+44 (20) 7946 0958"])
+  assert.deepStrictEqual(values("call +61 (2) 9374 4000 now"), ["+61 (2) 9374 4000"])
+  assert.deepStrictEqual(values("call +49 (30) 901820 now"), ["+49 (30) 901820"])
+  assert.deepStrictEqual(values("call +44 20 7946 0958 now"), ["+44 20 7946 0958"])
+  assert.deepStrictEqual(values("call +44 (0) 20 7946 0958 now"), ["+44 (0) 20 7946 0958"])
+})
