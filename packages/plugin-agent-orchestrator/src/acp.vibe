@@ -396,11 +396,12 @@ export function isSessionTerminal(status: SessionStatus): boolean {
 }
 
 export interface SpawnContext {
+  readonly expectedCoordinator?: string | null
   readonly lane?: NativeWaveLane
   readonly signal?: AbortSignal
 }
 
-export interface AdmissionQueueEntry {
+export interface AdmissionQueueEntry extends Pick<SpawnContext, "lane" | "expectedCoordinator"> {
   readonly id: string
   readonly agentType: KnownAdapterId
   readonly taskId?: string
@@ -408,7 +409,6 @@ export interface AdmissionQueueEntry {
   readonly enqueuedAtMs: number
   readonly spawnOptions: SpawnOptions
   readonly workspaceIdentity?: string
-  readonly lane?: NativeWaveLane
 }
 
 export function orderAdmissionQueue(
@@ -760,11 +760,18 @@ export class AcpService extends Service {
     return this.getAvailableAgents()
   }
 
-  private taskTarget(opts: Pick<SpawnOptions, "taskId" | "metadata" | "workdir">) {
+  hasLiveCoordinator(id: string): boolean {
+    const session = this.getSession(id)
+    return !!session && !isSessionTerminal(session.status)
+  }
+
+  private taskTarget(opts: Pick<SpawnOptions, "taskId" | "metadata" | "workdir">, expectedCoordinator?: string | null) {
     const tasks = taskServiceForRuntime(this.runtime)
     const task = opts.taskId ? tasks?.getTask(opts.taskId)?.task : undefined
     if (this.runtime && opts.metadata?.managedTask === true && (!task || task.lifecycle.generation !== opts.metadata.taskGeneration)) return undefined
     if (task && !taskAcceptsTurn(task, opts.workdir)) return undefined
+    if (expectedCoordinator !== undefined && ((task?.completionCoordinatorSessionId ?? null) !== expectedCoordinator
+      || (expectedCoordinator !== null && !this.hasLiveCoordinator(expectedCoordinator)))) return undefined
     return { tasks, task }
   }
 
@@ -833,9 +840,9 @@ export class AcpService extends Service {
     return session
   }
 
-  effect spawnSessionEffect(opts: SpawnOptions, { signal, lane }: SpawnContext = {}): SpawnResult!(SessionCapError | AdmissionQueueFullError | SubscriptionCodingAdapterError | Error) {
+  effect spawnSessionEffect(opts: SpawnOptions, { signal, lane, expectedCoordinator }: SpawnContext = {}): SpawnResult!(SessionCapError | AdmissionQueueFullError | SubscriptionCodingAdapterError | Error) {
     if (this.closing) throw new SessionCapError({ activeWorkers: this.poolState.activeWorkers, maxWorkers: this.poolState.maxWorkers, reason: "Coding service is stopping." })
-    const target = this.taskTarget(opts)
+    const target = this.taskTarget(opts, expectedCoordinator)
     if (!target) throw new SessionCapError({ activeWorkers: this.poolState.activeWorkers, maxWorkers: this.poolState.maxWorkers, reason: "Task is no longer accepting work." })
     const agentType = try this.admitAgentType(opts)
     if (signal?.aborted) return try Effect.interrupt
@@ -854,6 +861,7 @@ export class AcpService extends Service {
           enqueuedAtMs: Date.now(),
           spawnOptions: opts,
           workspaceIdentity: identity,
+          expectedCoordinator,
           lane,
         }
         this.admissionQueue.push(entry)
@@ -1161,7 +1169,7 @@ export class AcpService extends Service {
     const entry = orderAdmissionQueue(this.admissionQueue, Date.now())[0]
     if (!entry) return false
     this.admissionQueue.splice(this.admissionQueue.indexOf(entry), 1)
-    const target = this.taskTarget(entry.spawnOptions)
+    const target = this.taskTarget(entry.spawnOptions, entry.expectedCoordinator)
     if (this.closing || !target) {
       this.emitSessionEvent(entry.id, "stopped", { reason: "Task is no longer accepting work." })
       return false
