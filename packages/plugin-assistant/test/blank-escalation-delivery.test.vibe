@@ -5,6 +5,10 @@ import { escalationDeliveryIdentity, escalationZoneOf, visibleText } from "../sr
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(visibleText("\u200b"), undefined)
   assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("\uFFFF"), undefined)
+  assert.strictEqual(visibleText("\uFFFE"), undefined)
+  assert.strictEqual(visibleText("\u{1FFFF}"), undefined)
+  assert.strictEqual(visibleText("\uFDD0"), undefined)
   assert.strictEqual(visibleText("e\u0301"), "e\u0301")
 })
 
@@ -18,6 +22,9 @@ it("no reminder escalation is delivered under a blank-rendering task or room", (
 
 it("no quiet hours are zoned by a blank-rendering zone name", () => {
   assert.strictEqual(escalationZoneOf("\u2800", "UTC"), "UTC")
+  assert.strictEqual(escalationZoneOf("\uFFFF", "UTC"), "UTC")
+  assert.strictEqual(escalationDeliveryIdentity({ reminderTaskId: "\uFFFF", roomId: "room-1" } as never), undefined)
+  assert.strictEqual(escalationDeliveryIdentity({ reminderTaskId: "task\uFFFE-1" } as never), undefined)
   assert.strictEqual(escalationZoneOf("Asia/\u200bJakarta", "UTC"), "UTC")
   assert.strictEqual(escalationZoneOf(" Asia/Jakarta ", "UTC"), "Asia/Jakarta")
 })
