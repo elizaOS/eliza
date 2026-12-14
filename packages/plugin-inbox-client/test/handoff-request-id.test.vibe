@@ -1,0 +1,12 @@
+// spec/inbox/handoff.md, "An agent's new email reaches only the requesting phone's composer"
+import { assert, it } from "@effect/vitest"
+import { admitEmailDraft } from "../src/screen/handoff.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const draft = { to: ["a@example.com"], subject: "Hi", body: "Body" }
+    assert.isUndefined(admitEmailDraft({ ...draft, requestMessageId: "" }))
+    assert.isUndefined(admitEmailDraft({ ...draft, requestMessageId: "   " }))
+    assert.isDefined(admitEmailDraft({ ...draft, requestMessageId: "msg-1" }))
+  })
+})
