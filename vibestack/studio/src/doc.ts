@@ -179,7 +179,7 @@ export function promptFor(m: Manifest | undefined, { check }: { check: string },
   const head = [
     "Sync the specs, as AGENTS.md says: story to rules, rule to Quint, changed Quint to prose, counterexample to rule.",
     m ? "I published these changes from Vibestack Studio; the full manifest, with what each asks of you, is in .studio/manifest.json." : "",
-    `Run \`${check}\` until the only failures left are obligations you could not prove and the review items that wait on them or on a sign-off, then stop and report which rules you added, changed or could not prove. Do not run accept, and do not edit .studio/.`,
+    `Run \`${check}\` until the only failures left are obligations you could not prove and the review items that wait on them or on a sign-off, then stop, read out each new or changed story, rule, contract, or unproved obligation with an explanation, and prompt the user to accept to finish. Do not run accept, and do not edit .studio/.`,
   ].filter(Boolean).join("\n");
   if (!m) return head;
   const lines = [

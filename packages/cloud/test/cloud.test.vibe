@@ -648,6 +648,7 @@ it.effect('Speech session, SSE streaming, identity/device sign-out, error decodi
   const authRevoked = try Effect.promise(() => readCloudError(mockCloudResponse(401, JSON.stringify({ error: "authentication_required", reason: "credential_revoked" })), now))
   const allowanceOut = try Effect.promise(() => readCloudError(mockCloudResponse(402, JSON.stringify({ error: "allowance_exhausted", resetsAt: now + 3600_000 })), now))
   const consentReq = try Effect.promise(() => readCloudError(mockCloudResponse(403, JSON.stringify({ error: "speech_consent_required" })), now))
+  // spec/cloud/shared/types.md, "Story: Use one vocabulary across the cloud"
   const nonJson503 = try Effect.promise(() => readCloudError(mockCloudResponse(503, "upstream down", { "Retry-After": "10" }), now))
 
   const answersJson = JSON.stringify({ account, referral, authExpired: authExpired.failure, authRevoked: authRevoked.failure, allowanceOut: allowanceOut.failure, consentReq: consentReq.failure, nonJson503: nonJson503.failure })

@@ -163,6 +163,7 @@ export effect function restoreSealedKeys(before: ReadonlySet<string>, settings: 
   try Ref.update(sealed, (current) => new Set([...current].filter((key) => !added.has(key))))
 }
 
+// spec/core/settings.md, "Story: Isolate settings between agents and keys"
 export effect function getSetting(key: string): (string | boolean | number | null)!SettingsFailure!RuntimeKernel {
   if ((try sealedKeys()).has(key)) throw new SecretSettingRefused({ key })
   const value = try storedSetting(key)

@@ -459,6 +459,49 @@ it("built", () => expect([kit.transformed, shell.transformed, shell.state === st
       expect(run.status, run.said).toBe(0);
       expect(fs.existsSync(receipt)).toBe(false);
     }
+    const filtered = await vitest(dir, { SPEC_TESTS: dir }, undefined, "normal", ["-t", "missing"]);
+    expect(filtered.status, filtered.said).toBe(1);
+    expect(filtered.said).toContain("check needs the full Node suite");
+    expect(fs.existsSync(receipt)).toBe(false);
+    const skipped = fixture("skipped-suite");
+    fs.rmSync(path.join(skipped, "src"), { recursive: true });
+    fs.mkdirSync(path.join(skipped, "test"));
+    fs.writeFileSync(path.join(skipped, "test/only.test.ts"), 'import { it } from "vitest"; it.skip("deferred", () => {});\n');
+    const direct = await vitest(skipped);
+    expect(direct.status, direct.said).toBe(0);
+    expect(fs.existsSync(testReceipt(skipped))).toBe(false);
+    const checked = await vitest(skipped, { SPEC_TESTS: skipped });
+    expect(checked.status, checked.said).toBe(1);
+    expect(checked.said).toContain("Vitest ran no tests");
+    expect(fs.existsSync(testReceipt(skipped))).toBe(false);
+  }, 120_000);
+
+  it("does not certify a smaller suite selected by a Vitest config or test directory override", async () => {
+    const dir = fixture("suite-override"), receipt = testReceipt(dir);
+    fs.rmSync(path.join(dir, "src"), { recursive: true });
+    for (const file of ["test/full.test.ts", "test/smoke.test.ts", "subset/test/smoke.test.ts"]) {
+      fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+      fs.writeFileSync(path.join(dir, file), 'import { it, expect } from "vitest"; it("passes", () => expect(1).toBe(1));\n');
+    }
+    const alternate = path.join(dir, "vitest.smoke.config.ts");
+    fs.writeFileSync(alternate, 'import { project } from "../../../vitest.ts";\nexport default project({ root: import.meta.dirname, tests: ["test/smoke.test.ts"] });\n');
+    const full = await vitest(dir, {}, undefined, "normal", ["--config", path.join(dir, "vitest.config.ts")]);
+    expect(full.status, full.said).toBe(0);
+    expect(full.said).toMatch(/Tests {2}2 passed \(2\)/);
+    const seeded = fs.readFileSync(receipt, "utf8");
+    expect(JSON.parse(seeded)).toEqual({ fingerprint: testInputs(dir) });
+    const partial = await vitest(dir, {}, undefined, "normal", ["--config=" + alternate]);
+    expect(partial.status, partial.said).toBe(0);
+    expect(partial.said).toMatch(/Tests {2}1 passed \(1\)/);
+    expect(partial.said).toContain("test/smoke.test.ts");
+    expect(fs.existsSync(receipt)).toBe(false);
+    for (const flags of [["-c", alternate], ["--dir", path.join(dir, "subset")]]) {
+      fs.writeFileSync(receipt, seeded);
+      const checked = await vitest(dir, { SPEC_TESTS: dir }, undefined, "normal", flags);
+      expect(checked.status, checked.said).toBe(1);
+      expect(checked.said).toContain("check needs the full Node suite");
+      expect(fs.existsSync(receipt)).toBe(false);
+    }
   }, 120_000);
 
   it("handles shorthand adapter Schemas, reloads changed transitive ESM imports, and rejects empty exports in built()", async () => {

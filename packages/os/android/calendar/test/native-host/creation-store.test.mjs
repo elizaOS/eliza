@@ -1,18 +1,17 @@
+// spec/calendar/screen/editor.md, "Story: Never create an event twice"; spec/calendar/screen/editor.md, "While a create is in doubt its form waits; checking the phone's receipts finds it or not"
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
-import { json, plugin, source, tests } from "./support.mjs";
+import { test, json, providerSources, runtime, source, tests } from "./support.mjs";
 
-test("calendar creation journal settles definite failures and dismissed unknowns without replay", {
+test('calendar creation journal settles definite failures and dismissed unknowns without replay (spec/calendar/screen/editor.md, "Story: Never create an event twice")', {
   skip: !json && "Pinned JVM JSON dependency unavailable",
 }, () => {
   const temporary = mkdtempSync(join(tmpdir(), "calendar-creation-store-"));
   const binary = (name) =>
     process.env.JAVA_HOME ? join(process.env.JAVA_HOME, "bin", name) : name;
-  const runtime = join(tests, "bridge-runtime/android");
   try {
     execFileSync(
       binary("javac"),
@@ -23,25 +22,16 @@ test("calendar creation journal settles definite failures and dismissed unknowns
         json,
         "-d",
         temporary,
-        ...["CalendarConfiguration.java", "CalendarCreationStore.java"].map(
-          (name) =>
-            join(
-              source,
-              "android/src/main/java/ai/eliza/plugins/calendar",
-              name,
-            ),
-        ),
+        join(source, "CalendarConfiguration.java"),
+        join(source, "CalendarCreationStore.java"),
+        ...providerSources,
         ...[
-          "content/ContentResolver.java",
-          "content/ContentUris.java",
-          "content/ContentValues.java",
           "content/Context.java",
           "content/Intent.java",
           "content/SharedPreferences.java",
           "content/pm/ActivityInfo.java",
           "content/pm/PackageManager.java",
           "content/pm/ResolveInfo.java",
-          "database/Cursor.java",
           "net/Uri.java",
         ].map((name) => join(runtime, name)),
         ...[

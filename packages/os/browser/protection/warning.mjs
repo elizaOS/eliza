@@ -28,26 +28,36 @@ document.querySelector("#back").onclick = () =>
   history.length > 1
     ? history.back()
     : chrome.tabs.update({ url: "chrome://newtab/" });
+const failure = document.createElement("p");
+failure.role = "alert";
+failure.dataset.story = 'spec/os/browser/protection.md, "Story: Block known-bad sites without blocking unknown ones"';
+failure.dataset.quint = "decideException";
+failure.hidden = true;
+document.querySelector("#status").after(failure);
 document.querySelector("#ask").onclick = () => {
   document.querySelector("#confirmation").hidden = false;
   document.querySelector("#ask").hidden = true;
   document.querySelector("#cancel").focus();
 };
 document.querySelector("#cancel").onclick = () => {
+  failure.hidden = true;
   document.querySelector("#confirmation").hidden = true;
   document.querySelector("#ask").hidden = false;
   document.querySelector("#ask").focus();
 };
+// spec/os/browser/protection.md, "Story: Block known-bad sites without blocking unknown ones"
 document.querySelector("#confirm").onclick = async () => {
   const button = document.querySelector("#confirm");
   button.disabled = true;
+  failure.hidden = true;
   try {
     const reply = await chrome.runtime.sendMessage({
       type: "open-temporarily",
     });
     if (!reply?.ok) throw Error("Navigation failed");
   } catch {
-    document.querySelector("#status").textContent =
+    failure.hidden = false;
+    failure.textContent =
       "This page could not be opened. Go back and use a trusted address.";
     document.querySelector("#back").focus();
   } finally {

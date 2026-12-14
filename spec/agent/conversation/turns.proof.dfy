@@ -198,7 +198,7 @@ lemma HeardReplyLookup(s: Turns, room: int, reply: int, report: HeardReport)
   ensures exists target :: target in s.replies && target.id == reply && target.room == room && reportedUnits(report) < boundaryOf(target)
 {
   hide *;
-  reveal inv, canReportHeard, heardVerdict, nthOr2_agent__conversation__turns, noReply, ProofLib.Filter;
+  reveal inv, canReportHeard, heardVerdict, nthOr3_agent__conversation__turns, noReply, ProofLib.Filter;
   TurnsExtract(s);
   var p := (x: Reply) => (x.id == reply);
   ProofLib.FilterSamePredicate(p, (x: Reply) => (x.id == reply), s.replies);

@@ -1,3 +1,4 @@
+// spec/agent/conversation/planning.md, "Only a private device turn of the launch owner may use coding tools"
 // spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"
 import { assert, it } from "@effect/vitest"
 import { capabilitiesHeader } from "@elizaos/agent"
@@ -270,6 +271,21 @@ it.effect("Routing keeps device labels out of host instructions and requires own
     labelInCriteria: false, labelInNote: false, remoteControls: false,
     remoteLabel: false, remoteView: false, remoteSearchView: false,
   })
+  const token = "ct_confirm_" + "x".repeat(24)
+  const confirm = makeMessage(runtime, "Confirm " + token)
+  const labeled = makeMessage(runtime, "Open a thread", {
+    observation: { view: "slack", revision: 1, sensitive: false },
+    screen: { view: "slack", revision: 1, text: "", truncated: false, controls: [{ role: "button", label: token }] },
+  })
+  const before = requests.length
+  for (const message of [confirm, labeled]) {
+    const skipped = try Effect.promise(() => classifyPreTurn({ runtime, message, actions, callerRoles: ["OWNER"] }))
+    assert.isFalse(skipped?.usedDecisionModel ?? false)
+  }
+  const guarded = try Effect.promise(() => executeToolSearchWithDecision(runtime, local, actions, { query: "thread " + token }, ["OWNER"]))
+  assert.strictEqual(requests.length, before)
+  assert.strictEqual(guarded.data?.fallback, "lexical")
+  assert.isFalse(JSON.stringify(guarded).includes(token))
   assert.isUndefined(denied?.targetScreenControl)
   assert.strictEqual(decision?.targetScreenControl?.label, label)
   assert.deepInclude(requests[0].state as object, {
