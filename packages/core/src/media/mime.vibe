@@ -19,6 +19,7 @@ const EXT_BY_MIME: ReadonlyMap<string, string> = new Map([
   ["audio/x-m4a", ".m4a"],
   ["audio/mp4", ".m4a"],
   ["video/mp4", ".mp4"],
+  ["video/webm", ".webm"],
   ["video/quicktime", ".mov"],
   ["application/pdf", ".pdf"],
   ["application/json", ".json"],
