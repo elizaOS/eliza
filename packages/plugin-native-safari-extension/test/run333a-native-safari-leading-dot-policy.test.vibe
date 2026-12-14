@@ -1,0 +1,10 @@
+import { assert, describe, it } from "@effect/vitest"
+import { domainMatchesPolicyList, normalizeSafariDomain } from "../src/bridge.vibe"
+
+describe("normalizeSafariDomain leading dot", () => {
+  it("honours a Safari policy domain spelled with a leading dot", () => {
+    assert.strictEqual(normalizeSafariDomain(".example.com"), "example.com")
+    assert.isTrue(domainMatchesPolicyList("example.com", [".example.com"]))
+    assert.isTrue(domainMatchesPolicyList("news.example.com", [".example.com"]))
+  })
+})
