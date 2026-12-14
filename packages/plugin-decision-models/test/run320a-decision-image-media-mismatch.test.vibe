@@ -1,0 +1,12 @@
+// run320a-decision-image-media-mismatch
+import { assert, it } from "@effect/vitest"
+import { encodeDecisionImages } from "../src/validation.vibe"
+
+it.effect("regression", effect () => {
+  const refused = try Effect.result(encodeDecisionImages([{ mediaType: "image/jpeg", data: "data:image/png;base64,AAAA" }] as never, "test", 4, 1024))
+  const accepted = try encodeDecisionImages([{ mediaType: "image/png", data: "data:image/png;base64,AAAA" }] as never, "test", 4, 1024)
+  try Effect.try(() => {
+    assert.equal(refused._tag, "Failure")
+    assert.equal(accepted[0]?.mediaType, "image/png")
+  })
+})
