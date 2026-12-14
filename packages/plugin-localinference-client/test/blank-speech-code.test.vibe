@@ -5,6 +5,10 @@ import { serviceLimitOf, speechFailureOf, visibleText } from "../src/speech-rout
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(visibleText("\u200b"), undefined)
   assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("\uFFFF"), undefined)
+  assert.strictEqual(visibleText("\uFFFE"), undefined)
+  assert.strictEqual(visibleText("\u{1FFFF}"), undefined)
+  assert.strictEqual(visibleText("\uFDD0"), undefined)
   assert.strictEqual(visibleText("e\u0301"), "e\u0301")
 })
 
@@ -12,6 +16,8 @@ it("no speech limit is read from a blank-rendering kind", () => {
   assert.deepStrictEqual(serviceLimitOf({ kind: " rate-limited ", observedAt: 1000 }, 0), { tag: "LimitedUntil", untilMs: 61000 })
   assert.deepStrictEqual(serviceLimitOf({ kind: "rate\u200blimited", observedAt: 1000 }, 0), { tag: "LimitedUntilCleared" })
   assert.deepStrictEqual(serviceLimitOf({ kind: "\u0301rate-limited", observedAt: 1000 }, 0), { tag: "LimitedUntilCleared" })
+  assert.deepStrictEqual(serviceLimitOf({ kind: "\uFFFF", observedAt: 1000 }, 0), { tag: "LimitedUntilCleared" })
+  assert.deepStrictEqual(serviceLimitOf({ kind: "rate\uFFFE-limited", observedAt: 1000 }, 0), { tag: "LimitedUntilCleared" })
 })
 
 it("no speech failure is classified by a blank-rendering code", () => {
