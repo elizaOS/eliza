@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { cosineSimilarity } from "../src/retrieval.vibe"
+
+describe("cosineSimilarity bound", () => {
+  it.effect("reports no cosine similarity past the bound it cannot pass", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(cosineSimilarity([1, 2, 3], [1, 2, 3]), 1)
+      assert.strictEqual(cosineSimilarity([1, 2, 3], [-1, -2, -3]), -1)
+    })
+  })
+})
