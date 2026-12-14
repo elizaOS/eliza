@@ -1033,7 +1033,8 @@ module node {
     }
 
     async deleteTasks(taskIds: Core.UUID[]): Promise<void> {
-      this.deleteRowsByIds("eliza_tasks", taskIds)
+      if (taskIds.length === 0) return
+      this.openDb().prepare(`DELETE FROM eliza_tasks WHERE agent_id = ? AND id IN (${qMarks(taskIds.length)})`).run(this.agentId, ...taskIds)
     }
 
     async createLogs(params: Parameters<Core.IDatabaseAdapter["createLogs"]>[0]): Promise<void> {
