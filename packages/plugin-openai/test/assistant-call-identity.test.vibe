@@ -4,6 +4,15 @@ import { normalizeMessageContentToWire } from "../src/schema.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof normalizeMessageContentToWire, "function")
+    const wire = normalizeMessageContentToWire({ role: "assistant", content: [
+      { type: "tool-call", toolCallId: "\u200b call_1 ", toolName: " search " },
+      { type: "tool-call", toolCallId: "call_1", toolName: "search" },
+      { type: "tool-call", toolCallId: "\u200b", toolName: "search" },
+    ], toolCalls: [
+      { id: "call_1", name: "search", arguments: {} },
+      { id: " call_2 ", name: " fetch ", arguments: {} },
+      { id: "\u200b", name: "fetch", arguments: {} },
+    ] } as never, undefined, new Map())
+    assert.deepStrictEqual((wire[0] as { tool_calls?: Array<{ id: string; function: { name: string } }> }).tool_calls?.map((call) => [call.id, call.function.name]), [["call_1", "search"], ["call_2", "fetch"]])
   })
 })
