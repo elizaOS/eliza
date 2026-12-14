@@ -73,14 +73,19 @@ function finite(value: number): number {
   return Number.isFinite(value) ? value : 0
 }
 
+export function sequenceValue(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return value
+  if (typeof value === "string" && /^\d+$/.test(value.trim())) {
+    const parsed = Number(value.trim())
+    if (Number.isSafeInteger(parsed)) return parsed
+  }
+  return undefined
+}
+
 function sequenceOf(event: CalendarEvent): number {
   for (const key of ["icsSequence", "sequence"]) {
-    const value = event.metadata[key]
-    if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return value
-    if (typeof value === "string" && /^\d+$/.test(value.trim())) {
-      const parsed = Number(value.trim())
-      if (Number.isSafeInteger(parsed)) return parsed
-    }
+    const sequence = sequenceValue(event.metadata[key])
+    if (sequence !== undefined) return sequence
   }
   return 0
 }
