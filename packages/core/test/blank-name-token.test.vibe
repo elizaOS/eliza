@@ -1,0 +1,14 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { replaceIndexedNameTokens, replaceNameTokens, tokenizeNameOccurrences, visibleText } from "../src/name-tokens.vibe"
+
+it.effect("a blank-rendering name is no name to substitute or tokenise", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(replaceNameTokens("Hi {{name}}", "\u200b"), "Hi {{name}}")
+    assert.strictEqual(replaceNameTokens("Hi {{name}}", "Ana"), "Hi Ana")
+    assert.strictEqual(replaceIndexedNameTokens("Hi {{name1}}", ["\uFFFC"]), "Hi {{name1}}")
+    assert.strictEqual(tokenizeNameOccurrences("a \u200b\u200b b", "\u200b\u200b"), "a \u200b\u200b b")
+    assert.strictEqual(tokenizeNameOccurrences("Ana left", "Ana"), "{{name}} left")
+    assert.strictEqual(visibleText("\u{16FE4}"), undefined)
+  })
+})
