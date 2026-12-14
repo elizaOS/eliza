@@ -58,6 +58,27 @@ export const configFieldSchema = z.object({
   unit: z.string().optional(),
   visible: visibilityCondition.optional(),
   autoEnableProvider: z.boolean().optional(),
+}).superRefine((field, ctx) => {
+  const issue = (message: string) => ctx.addIssue({ code: "custom", message })
+  for (const bound of [field.min, field.max, field.step]) {
+    if (bound !== undefined && !Number.isFinite(bound)) issue("config field bounds must be finite")
+  }
+  if (field.min !== undefined && field.max !== undefined && field.min > field.max) issue("config field min must not exceed max")
+  if (field.step !== undefined && field.step <= 0) issue("config field step must be positive")
+  if (field.pattern !== undefined) {
+    try {
+      new RegExp(field.pattern)
+    } catch {
+      issue("config field pattern must compile")
+    }
+  }
+  if (field.options !== undefined) {
+    const values = field.options.map((option) => option.value)
+    if (new Set(values).size !== values.length) issue("config field option values must be unique")
+    if (field.type === "select" && field.default !== undefined && field.default !== null && !values.includes(String(field.default))) {
+      issue("config field select default must be one of its options")
+    }
+  }
 })
 
 export type ConfigField = z.infer<typeof configFieldSchema>

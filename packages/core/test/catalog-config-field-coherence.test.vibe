@@ -1,0 +1,12 @@
+// spec/core/catalog.md, "Story: Discover and register first-party capabilities"
+import { assert, it } from "@effect/vitest"
+import { configFieldSchema } from "../src/catalog/schema.vibe"
+
+it("an incoherent config field is refused (spec/core/catalog.md)", () => {
+  assert.strictEqual(configFieldSchema.safeParse({ type: "number", required: true, min: 10, max: 1 }).success, false)
+  assert.strictEqual(configFieldSchema.safeParse({ type: "number", required: true, step: 0 }).success, false)
+  assert.strictEqual(configFieldSchema.safeParse({ type: "string", required: true, pattern: "[" }).success, false)
+  assert.strictEqual(configFieldSchema.safeParse({ type: "select", required: true, options: [{ value: "a", label: "A" }, { value: "a", label: "A again" }] }).success, false)
+  assert.strictEqual(configFieldSchema.safeParse({ type: "select", required: true, options: [{ value: "a", label: "A" }], default: "missing" }).success, false)
+  assert.strictEqual(configFieldSchema.safeParse({ type: "select", required: true, options: [{ value: "a", label: "A" }], default: "a" }).success, true)
+})
