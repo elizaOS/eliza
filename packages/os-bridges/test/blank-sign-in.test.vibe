@@ -1,0 +1,23 @@
+// spec/os/signIn/flow.md, "Story: Sign in with a code, Google or a second factor"
+import { assert, it } from "@effect/vitest"
+import { signInClient, visibleText } from "../src/bridges/sign-in.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\uFFFC"), undefined)
+  assert.strictEqual(visibleText("\u{16FE4}"), undefined)
+})
+
+it.live("no sign-in starts or verifies by blank-rendering text", () => effect {
+  let calls = 0
+  const plugin = new Proxy({}, { get: () => async () => { calls += 1; return {} } })
+  const client = signInClient(plugin as never)
+  let refused = 0
+  try { try promise(() => client.start({ method: "email", environment: "production", email: "\u200b" } as never)) } catch { refused += 1 }
+  try { try promise(() => client.start({ method: "sms", environment: "production", phone: "\u2800" } as never)) } catch { refused += 1 }
+  try { try promise(() => client.verify({ attempt: "a1", code: "\uFFFC" } as never)) } catch { refused += 1 }
+  try { try promise(() => client.cancel({ attempt: "\u200b" } as never)) } catch { refused += 1 }
+  try { try promise(() => client.resend({ attempt: "\u{16FE4}" } as never)) } catch { refused += 1 }
+  assert.strictEqual(refused, 5)
+  assert.strictEqual(calls, 0)
+})
