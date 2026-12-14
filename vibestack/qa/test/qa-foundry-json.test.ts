@@ -7,5 +7,7 @@ describe("parseFoundryTestJson", () => {
     const out = parseFoundryTestJson(stdout);
     expect([...out.keys()]).toEqual(["test/Foo.t.sol"]);
     expect(out.get("test/Foo.t.sol")?.passed).toBe(true);
+    const plain = parseFoundryTestJson('{"test/Bar.t.sol:BarTest":{"test_results":{"testB()":{"status":"Success"}}}}');
+    expect([...plain.keys()]).toEqual(["test/Bar.t.sol"]);
   });
 });

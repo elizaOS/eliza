@@ -1562,7 +1562,13 @@ function parseFoundryDurationMs(raw: FoundryDurationObj | string | number | unde
 export function parseFoundryTestJson(stdout: string): Map<string, QaFileOutcome> {
   const trimmed = stdout.trim();
   const lines = trimmed.split(/\r?\n/);
-  const candidates = [trimmed, ...lines.map((_, i) => lines.slice(i).join("\n").trim()).filter((text) => text.startsWith("{"))];
+  const candidates = (function* () {
+    yield trimmed;
+    for (let i = 0; i < lines.length; i++) {
+      if (!lines[i]!.trimStart().startsWith("{")) continue;
+      yield lines.slice(i).join("\n").trim();
+    }
+  })();
   const out = new Map<string, QaFileOutcome>();
 
   let parsed: Record<string, FoundryContractResultJson> | undefined;
