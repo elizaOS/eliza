@@ -1,0 +1,11 @@
+// spec/os/android/camera.md, "Story: Capture with the camera only from the live view"
+import { assert, it } from "@effect/vitest"
+import { scanDimensionsAdmitted, scanImageAdmitted } from "../src/bridges/camera.vibe"
+
+it("a scan is admitted only at whole sizes and dimensions (spec/os/android/camera.md)", () => {
+  assert.isFalse(scanImageAdmitted({ type: "image/jpeg", size: 0.5 } as never))
+  assert.isTrue(scanImageAdmitted({ type: "image/jpeg", size: 1024 } as never))
+  assert.isFalse(scanDimensionsAdmitted(0.1, 0.1))
+  assert.isFalse(scanDimensionsAdmitted(100000, 0.001))
+  assert.isTrue(scanDimensionsAdmitted(4000, 3000))
+})
