@@ -418,6 +418,11 @@ effect function attachmentRoute(context: RouteContext) {
   return json({ version: 1, messageId, partId, historyId, ...file, supported: GoogleRead.attachmentMimeTypes.includes(file.mimeType) })
 }
 
+export function draftUpdatedAt(internalDate: string | undefined): string | null {
+  const updated = Number(internalDate ?? "")
+  return Number.isSafeInteger(updated) && updated > 0 && updated <= 8640000000000000 ? new Date(updated).toISOString() : null
+}
+
 effect function draftsRoute(context: RouteContext) {
   const pageToken = try pageTokenOf(context)
   const grant = try grantOf(context, "DraftsSurface")
@@ -430,11 +435,10 @@ effect function draftsRoute(context: RouteContext) {
     if (!providerId.test(entry.id)) throw refused("ProviderInvalidResponse")
     const draft = try parsed(Draft, try google(grant, `/drafts/${entry.id}?format=metadata`))
     if (draft.id !== entry.id || !providerId.test(draft.message.id)) throw refused("ProviderInvalidResponse")
-    const updated = Number(draft.message.internalDate ?? "")
     return {
       draftId: draft.id, messageId: draft.message.id, subject: header(draft.message.payload, "subject"),
       to: GoogleRead.mailAddresses(header(draft.message.payload, "to")), snippet: draft.message.snippet ?? "",
-      updatedAt: Number.isSafeInteger(updated) && updated > 0 ? new Date(updated).toISOString() : null
+      updatedAt: draftUpdatedAt(draft.message.internalDate)
     }
   }, { concurrency: 8 })
   return json({ version: 1, drafts, nextPageToken: next ?? null })

@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { draftUpdatedAt } from "../src/services/google/mail-read.vibe"
+
+it.effect("no draft is dated past the last representable instant", () => effect {
+  try Effect.try(() => {
+    assert.strictEqual(draftUpdatedAt("8700000000000000"), null)
+    assert.strictEqual(draftUpdatedAt("1700000000000"), "2023-11-14T22:13:20.000Z")
+    assert.strictEqual(draftUpdatedAt(undefined), null)
+  })
+})
