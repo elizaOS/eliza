@@ -1,0 +1,13 @@
+// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+import { assert, it } from "@effect/vitest"
+import { safeMailLink } from "../src/mailbox/links.vibe"
+
+it('safeMailLink caps shown text without splitting a surrogate pair (spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain")', () => {
+  const href = "https://example.com/"
+  const cut = safeMailLink({ href, text: `${"a".repeat(199)}\u{1f600} tail` })
+  assert.strictEqual(cut?.text, "a".repeat(199))
+  const exact = safeMailLink({ href, text: `${"a".repeat(198)}\u{1f600}` })
+  assert.strictEqual(exact?.text, `${"a".repeat(198)}\u{1f600}`)
+  const blank = safeMailLink({ href, text: "   " })
+  assert.strictEqual(blank?.text, "example.com")
+})
