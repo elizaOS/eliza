@@ -1,0 +1,17 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { detectPii } from "../src/index.vibe"
+
+it.effect("detectPii spans an IPv6 address with a leading or trailing :: or an embedded IPv4 tail whole (spec/core/privacy.md)", effect () => {
+  const values = (text: string) => detectPii(text).filter((match) => match.kind === "ipv6").map((match) => match.value)
+  assert.deepStrictEqual(values("addr 2001:db8:: end"), ["2001:db8::"])
+  assert.deepStrictEqual(values("addr fe80:: end"), ["fe80::"])
+  assert.deepStrictEqual(values("addr ::ffff:c000:201 end"), ["::ffff:c000:201"])
+  assert.deepStrictEqual(values("addr ::ffff:192.0.2.1 end"), ["::ffff:192.0.2.1"])
+  assert.deepStrictEqual(values("addr 64:ff9b::192.0.2.33 end"), ["64:ff9b::192.0.2.33"])
+  assert.deepStrictEqual(values("addr 2001:db8::1 end"), ["2001:db8::1"])
+  assert.deepStrictEqual(values("at 12:30:45 ok"), [])
+  assert.deepStrictEqual(values("at 12:30: bring"), [])
+  assert.deepStrictEqual(values("mac aa:bb:cc:dd:ee:ff end"), [])
+  assert.deepStrictEqual(values("addr ::1 end"), [])
+})
