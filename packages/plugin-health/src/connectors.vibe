@@ -524,7 +524,7 @@ export effect function runtimeHealthStore(cache: HealthCache): RuntimeHealthStor
     if (ownerId === "" || items.length === 0) return 0
     return try serialize(effect {
       const existing = try readObservations(ownerId)
-      const merged = deduplicateObservations([...existing, ...items])
+      const merged = deduplicateObservations([...existing, ...items.filter((item) => item.subjectId === ownerId)])
       try writeObservations(ownerId, merged)
       return merged.length - existing.length
     })
@@ -534,7 +534,7 @@ export effect function runtimeHealthStore(cache: HealthCache): RuntimeHealthStor
     if (ownerId === "" || events.length === 0) return 0
     return try serialize(effect {
       const existing = try readScreenEvents(ownerId)
-      const merged = deduplicateScreenEvents([...existing, ...events])
+      const merged = deduplicateScreenEvents([...existing, ...events.filter((event) => event.subjectId === ownerId)])
       try writeScreenEvents(ownerId, merged)
       return merged.length - existing.length
     })

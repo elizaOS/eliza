@@ -1,0 +1,17 @@
+// spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"
+import { assert, it } from "@effect/vitest"
+import { createMemoryHealthCache, runtimeHealthStore } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  const store = try runtimeHealthStore(createMemoryHealthCache())
+  const added = try store.addObservations("owner-a", [
+    { subjectId: "owner-b", sourceId: "watch", kind: "SleepInterval", span: { fromMs: 1000, untilMs: 2000 } },
+    { subjectId: "owner-a", sourceId: "watch", kind: "SleepInterval", span: { fromMs: 3000, untilMs: 4000 } },
+  ])
+  const all = try store.allObservations("owner-a")
+  try Effect.try(() => {
+    assert.strictEqual(added, 1)
+    assert.strictEqual(all.length, 1)
+    assert.strictEqual(all[0]?.subjectId, "owner-a")
+  })
+})
