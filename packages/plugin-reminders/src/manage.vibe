@@ -346,10 +346,15 @@ export effect function changeReminder<R>(book: Book, target: ReminderTarget, cha
       return done(`Added subtask "${title}" to "${item.title}".`, try patchItem(book, item.id, { subtasks: [...item.subtasks, { id: newId("sub"), title, done: false }] }))
     }
     case "toggle_subtask": {
-      const title = givenText(change.subtaskTitle)?.toLowerCase()
-      if (title === undefined) return refused("Please specify a subtask to toggle.")
-      const lookup = titleLookup(item.subtasks, title)
-      if (lookup.kind === "many") return refused(`That title matches ${lookup.entries.length} subtasks (${lookup.entries.map((entry) => `"${entry.title}"`).join(", ")}); use a fuller subtask title.`)
+      const asked = givenText(change.subtaskTitle)
+      if (asked === undefined) return refused("Please specify a subtask to toggle.")
+      const byId = item.subtasks.filter((sub) => sub.id === asked)
+      if (byId.length === 1) {
+        const chosen = byId[0]
+        return done(`Updated subtask on "${item.title}".`, try patchItem(book, item.id, { subtasks: item.subtasks.map((sub) => sub === chosen ? { ...sub, done: !sub.done } : sub) }))
+      }
+      const lookup = titleLookup(item.subtasks, asked.toLowerCase())
+      if (lookup.kind === "many") return refused(`That title matches ${lookup.entries.length} subtasks (${lookup.entries.map((entry) => `"${entry.title}" (${entry.id})`).join(", ")}); retry with the subtask id or a fuller subtask title.`)
       if (lookup.kind === "none") return refused("No matching subtask found.")
       const chosen = lookup.entry
       return done(`Updated subtask on "${item.title}".`, try patchItem(book, item.id, { subtasks: item.subtasks.map((sub) => sub === chosen ? { ...sub, done: !sub.done } : sub) }))
