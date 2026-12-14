@@ -9,7 +9,7 @@ import { Calendar, Facts, Model, onAgent, readRecord, requestOf, writeRecord, ty
 import { liveReminders, reminderDueWithin, reminderWhen, remindersDoneSince } from "./reminders.vibe"
 import { listRoutines, routineTimes } from "./routines.vibe"
 import { civilDate, dayStart, localMinutes, longDate, nextDate, wallText } from "./time.vibe"
-import { forTheOwner, settledActionResult } from "./replies.vibe"
+import { forTheOwner, settledActionResult, visibleText } from "./replies.vibe"
 import { ownerClockAt } from "./timezone.vibe"
 import { currentTodos, renderTodos } from "./todos.vibe"
 
@@ -115,7 +115,7 @@ export effect function composeBrief(action: unknown, period: unknown) {
   ].join("\n")
   const data = { kind: kindWords[kind], period: periodWords[covers], zone }
   const written = ((try Model).complete(system, facts.join("\n\n")) catch () => "").trim()
-  if (written === "") return { success: false, text: "The brief could not be written because no model answered.", data: { ...data, outcome: "BRIEF_MODEL_UNAVAILABLE" } } satisfies ActionResult
+  if (visibleText(written) === undefined) return { success: false, text: "The brief could not be written because no model answered.", data: { ...data, outcome: "BRIEF_MODEL_UNAVAILABLE" } } satisfies ActionResult
   return { success: true, text: written, userFacingText: written, verifiedUserFacing: true, data } satisfies ActionResult
 }
 
