@@ -1,0 +1,17 @@
+// spec/agent/storage/database.md, "Only one live process holds a data directory"
+import { assert, it } from "@effect/vitest"
+import { processAlive, processStart } from "../src/host/process-owner.vibe"
+
+it("no process is probed for a pid that cannot name one (spec/agent/storage/database.md)", () => {
+  let signalled = 0
+  const probes = { signal: () => { signalled += 1 } }
+  assert.isFalse(processAlive(0, undefined, probes))
+  assert.isFalse(processAlive(-1, undefined, probes))
+  assert.isFalse(processAlive(1.5, undefined, probes))
+  assert.isFalse(processAlive(Number.NaN, undefined, probes))
+  assert.strictEqual(signalled, 0)
+  assert.isTrue(processAlive(123, undefined, probes))
+  assert.strictEqual(signalled, 1)
+  assert.isUndefined(processStart(0, () => "123 (agent) S 1"))
+  assert.isUndefined(processStart(-2, () => "123 (agent) S 1"))
+})
