@@ -213,8 +213,13 @@ function explicitLocalDate(value: string, timeZone: string, now: Date, use: Date
     const index = numeric.index ?? 0
     const before = text.slice(0, index)
     if (/\d:$/.test(before)) continue
-    const year = raw === undefined ? yearOfStatedDate(before, text.slice(index + numeric[0].length), Number(numeric[1]), Number(numeric[3]), today) : raw.length === 2 ? 2000 + Number(raw) : Number(raw)
-    const date = { year, month: Number(numeric[1]), day: Number(numeric[3]) }
+    const first = Number(numeric[1])
+    const second = Number(numeric[3])
+    const dayFirst = first > 12 && second >= 1 && second <= 12
+    const month = dayFirst ? second : first
+    const day = dayFirst ? first : second
+    const year = raw === undefined ? yearOfStatedDate(before, text.slice(index + numeric[0].length), month, day, today) : raw.length === 2 ? 2000 + Number(raw) : Number(raw)
+    const date = { year, month, day }
     const clockPair = date.month >= 1 && date.month <= 12 && date.day >= 1 && date.day <= 12
     const clockSuffix = leadingClockSuffix.test(text.slice(index + numeric[0].length))
     const dateIntroduced = /\bon(?:\s+the)?\s*$/i.test(before)
