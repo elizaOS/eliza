@@ -33,8 +33,11 @@ export effect function trustedLocalMediaUrl(rawUrl: string): (URL | null)!(Media
     return null
   }
 
-  const localOrigin = (try localServerUrl("/")).origin
-  if (parsed.origin !== localOrigin) {
+  const localUrl = try localServerUrl("/")
+  const loopback = parsed.hostname === "localhost"
+    || parsed.hostname === "127.0.0.1"
+    || parsed.hostname === "[::1]"
+  if (!loopback || parsed.protocol !== "http:" || parsed.port !== localUrl.port) {
     return null
   }
   if (

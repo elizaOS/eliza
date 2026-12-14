@@ -1,0 +1,40 @@
+// spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"
+import { assert, it } from "@effect/vitest"
+import { getEnvironment } from "@elizaos/core"
+import { trustedLocalMediaUrlOrThrow as trustedLocalMediaUrl } from "../src/media/local-store.vibe"
+
+module node {
+  const PORT_KEYS = ["ELIZA_API_PORT", "ELIZA_PORT", "SERVER_PORT"] as const
+  /** @throws {never} */
+  export function savePortEnv(): Record<string, string | undefined> {
+    const saved: Record<string, string | undefined> = {}
+    for (const key of PORT_KEYS) saved[key] = process.env[key]
+    return saved
+  }
+  /** @throws {never} */
+  export function applyPortEnv(overrides: Partial<Record<(typeof PORT_KEYS)[number], string | undefined>>): void {
+    for (const key of PORT_KEYS) {
+      const next = overrides[key]
+      if (next === undefined) delete process.env[key]
+      else process.env[key] = next
+    }
+  }
+}
+import { applyPortEnv, savePortEnv } from node
+
+it("a loopback-IP media handle is this server's own (spec/core/media.md)", () => {
+  const mediaPath = `/api/media/${"a".repeat(64)}.png`
+  const saved = savePortEnv()
+  try {
+    applyPortEnv({ ELIZA_API_PORT: "4123", ELIZA_PORT: undefined, SERVER_PORT: undefined })
+    getEnvironment().clearCache()
+    assert.strictEqual(trustedLocalMediaUrl(`http://127.0.0.1:4123${mediaPath}`)?.pathname, mediaPath)
+    assert.strictEqual(trustedLocalMediaUrl(`http://[::1]:4123${mediaPath}`)?.pathname, mediaPath)
+    assert.isNull(trustedLocalMediaUrl(`http://127.0.0.1:9999${mediaPath}`))
+    assert.isNull(trustedLocalMediaUrl(`https://127.0.0.1:4123${mediaPath}`))
+    assert.isNull(trustedLocalMediaUrl(`http://evil.example${mediaPath}`))
+  } finally {
+    applyPortEnv(saved)
+    getEnvironment().clearCache()
+  }
+})
