@@ -1,6 +1,6 @@
 // spec/assistant/reminderPresentation.md, "Issuance requires a nonblank body and title and a chat text beginning with the body"
 import { assert, it } from "@effect/vitest"
-import { reminderPresentationValid, visibleText } from "../src/reminder-presentation.vibe"
+import { reminderPresentationAuthority, reminderPresentationValid, visibleId, visibleText } from "../src/reminder-presentation.vibe"
 
 it.effect('blank-rendering reminder body or title is not present', effect () => {
   try Effect.try(() => {
@@ -8,5 +8,18 @@ it.effect('blank-rendering reminder body or title is not present', effect () => 
     assert.strictEqual(reminderPresentationValid("Body", "Body text", "\uFFFC"), false)
     assert.strictEqual(reminderPresentationValid("Body", "Body text", "Title"), true)
     assert.strictEqual(visibleText("\u{16FE4}"), undefined)
+    assert.strictEqual(visibleId(" rem1 "), "rem1")
+    assert.strictEqual(visibleId("rem\u200b1"), undefined)
+    const authority = try reminderPresentationAuthority()
+    const issued = try authority.issue("rem1", "Call Ana", "Call Ana at noon", "Reminder")
+    assert.strictEqual(issued.identity, "rem1")
+    let paddedRefused = false
+    try { try authority.issue(" rem1 ", "Call Ana", "Call Ana at noon", "Reminder") } catch { paddedRefused = true }
+    assert.strictEqual(paddedRefused, true)
+    let embeddedRefused = false
+    try { try authority.issue("rem\u200b1", "Call Ana", "Call Ana at noon", "Reminder") } catch { embeddedRefused = true }
+    assert.strictEqual(embeddedRefused, true)
+    const second = try authority.issue("rem2", "Call Ana", "Call Ana at noon", "Reminder")
+    assert.strictEqual(second.identity, "rem2")
   })
 })

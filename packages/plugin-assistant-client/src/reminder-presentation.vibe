@@ -27,6 +27,16 @@ export function visibleText(value: string | undefined): string | undefined {
   return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
 }
 
+// The identity is the dedupe key, so it is normalised once (surrounding
+// whitespace trimmed) and refused when it carries blank-rendering
+// characters anywhere: " rem1 " and "rem\u200b1" must not mint a second
+// identity that renders exactly as "rem1".
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = visibleText(value)
+  if (trimmed === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 export error ReminderPresentationInvalid { reason: string }
 
 export interface ReminderPresentationAuthority {
@@ -58,15 +68,16 @@ export effect function reminderPresentationAuthority(): ReminderPresentationAuth
       const titlePresent = visibleText(title) !== undefined
       const startsWithBody = chatText.startsWith(body)
       const current = try machine.get()
-      if (visibleText(identity) === undefined || !canIssue(current, identity, bodyPresent, titlePresent, startsWithBody)) {
+      const key = visibleId(identity)
+      if (key === undefined || !canIssue(current, key, bodyPresent, titlePresent, startsWithBody)) {
         throw new ReminderPresentationInvalid({ reason: "REMINDER_PRESENTATION_INVALID" })
       }
-      const next = try step({ type: "issue", identity, body, chatText, title, bodyPresent, titlePresent, startsWithBody })
+      const next = try step({ type: "issue", identity: key, body, chatText, title, bodyPresent, titlePresent, startsWithBody })
       if (next === undefined) throw new ReminderPresentationInvalid({ reason: "REMINDER_PRESENTATION_INVALID" })
-      return Object.freeze({ identity, body, chatText, title })
+      return Object.freeze({ identity: key, body, chatText, title })
     },
-    isTrusted: (identity) => map(machine.get(), (state) => presentationTrusted(state, identity)),
-    matches: (identity, chatText) => map(machine.get(), (state) => presentationMatches(state, identity, chatText)),
+    isTrusted: (identity) => map(machine.get(), (state) => { const key = visibleId(identity); return key !== undefined && presentationTrusted(state, key) }),
+    matches: (identity, chatText) => map(machine.get(), (state) => { const key = visibleId(identity); return key !== undefined && presentationMatches(state, key, chatText) }),
   }
 }
 
