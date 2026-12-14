@@ -330,6 +330,12 @@ function authorizeSessionAction(rec: ManagedSessionRecord, action: ComputerUseSe
   })
 }
 
+function clampLeaseTtlMs(value: number | undefined, fallback: number): number {
+  const requested = typeof value === "number" && !Number.isNaN(value) ? value : fallback
+  const base = typeof requested === "number" && !Number.isNaN(requested) ? requested : 300_000
+  return Math.max(5_000, Math.min(3_600_000, base))
+}
+
 export class ComputerUseSessionManager {
   private readonly sessions = new Map<string, ManagedSessionRecord>()
   private readonly events: ComputerUseSessionEvent[] = []
@@ -340,7 +346,7 @@ export class ComputerUseSessionManager {
   private readonly now: () => number
 
   constructor(options: { readonly defaultLeaseTtlMs?: number; readonly maxEvents?: number; readonly now?: () => number } = {}) {
-    this.defaultLeaseTtlMs = options.defaultLeaseTtlMs ?? 300_000
+    this.defaultLeaseTtlMs = clampLeaseTtlMs(options.defaultLeaseTtlMs, 300_000)
     this.maxEvents = options.maxEvents ?? 200
     this.now = options.now ?? (() => Date.now())
   }
@@ -380,7 +386,7 @@ export class ComputerUseSessionManager {
     const ownerId = (input.ownerId ?? LOCAL_HOST_PRINCIPAL).trim() || LOCAL_HOST_PRINCIPAL
     const nowMs = this.now()
     const ts = new Date(nowMs).toISOString()
-    const clampedTtl = Math.max(5_000, Math.min(3_600_000, input.leaseTtlMs ?? this.defaultLeaseTtlMs))
+    const clampedTtl = clampLeaseTtlMs(input.leaseTtlMs, this.defaultLeaseTtlMs)
     const openedRes = Effect.runSync(
       Effect.result(applySession(initialSessionMachine, { type: "openSession", target: toSpecTargetKind(input.target.kind) })),
     )
@@ -424,7 +430,7 @@ export class ComputerUseSessionManager {
     if (!rec) return undefined
     this.syncLeaseExpiry(rec)
     if (rec.machine.status === "Closed" || rec.machine.status === "Stopping") return undefined
-    const clampedTtl = Math.max(5_000, Math.min(3_600_000, ttlMs ?? this.defaultLeaseTtlMs))
+    const clampedTtl = clampLeaseTtlMs(ttlMs, this.defaultLeaseTtlMs)
     rec.leaseExpiresAtMs = this.now() + clampedTtl
     if (!rec.machine.leaseActive) {
       this.stepMachine(sessionId, { type: "renewLease" })
