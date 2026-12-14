@@ -23,7 +23,11 @@ module jsonb {
       if (ancestors.has(item)) throw new Error("Cyclic cache value")
       const array = Array.isArray(item)
       const prototype = Object.getPrototypeOf(item)
-      if (!array && prototype !== Object.prototype && prototype !== null) {
+      if (array) {
+        if (prototype !== Array.prototype) {
+          throw new Error("Expected plain array")
+        }
+      } else if (prototype !== Object.prototype && prototype !== null) {
         throw new Error("Expected plain object")
       }
       ancestors.add(item)
