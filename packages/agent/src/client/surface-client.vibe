@@ -107,6 +107,10 @@ effect function pullLoop(
       throw new SurfaceProtocol({ reason: "Invalid or repeated surface command" })
     }
     sequence = command.sequence
+    if (pulled.cancellations.includes(command.id)) {
+      try callTolerant(options.request, "/api/surface/reply", { ...connection, id: command.id, ...failed("STALE_REF", "Surface command cancelled before dispatch") })
+      continue
+    }
     const cancel = Deferred.makeUnsafe<void>()
     active.set(command.id, cancel)
     const run = Effect.catch(raceFirst(execute(options, connection, command), Deferred.await(cancel)), (error) => Deferred.fail(ended, error))
