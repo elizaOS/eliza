@@ -286,6 +286,9 @@ effect function followRedirects(route: Route) {
       try: () => new URL(location, parsedUrl),
       catch: (cause) => new Foreign({ cause }),
     })
+    if (parsedUrl.protocol === "https:" && nextParsedUrl.protocol === "http:") {
+      throw new SsrfBlockedError("Redirect downgrades https to http")
+    }
     if (shouldRewriteToGet(response.status, hopMethod ?? "GET")) {
       hopMethod = "GET"
       hopBodyDropped = true

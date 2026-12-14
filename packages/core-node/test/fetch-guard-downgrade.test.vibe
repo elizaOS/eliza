@@ -1,0 +1,39 @@
+// spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"; spec/core/media.md, "Fetching requires a screened endpoint and finishing requires complete bounded bytes"
+import { assert, describe, it } from "@effect/vitest"
+import { fetchWithSsrfGuard } from "../src/network/fetch-guard.vibe"
+
+module node {
+  import type { FetchLike } from "../src/media/fetch.vibe"
+
+  export function makeRedirectFetch(location: string, calls: string[]): FetchLike {
+    return async (input) => {
+      calls.push(String(input))
+      return calls.length === 1
+        ? new Response(null, { status: 307, headers: { location } })
+        : new Response("ok", { status: 200 })
+    }
+  }
+}
+import { makeRedirectFetch } from node
+
+describe("fetchWithSsrfGuard redirect downgrade (spec/core/media.md, \"Story: Fetch an attachment through its correct trust boundary\")", () => {
+  it.effect("refuses an https-to-http redirect before fetching it", () => effect {
+    const calls: string[] = []
+    const fetchImpl = try Effect.try(() => makeRedirectFetch("http://example.com/pay", calls))
+    const error = try Effect.flip(fetchWithSsrfGuard({ url: "https://example.com/pay", fetchImpl, init: { method: "POST", body: "secret" } }))
+    try Effect.try(() => {
+      assert.deepStrictEqual(calls, ["https://example.com/pay"])
+      assert.strictEqual(error._tag, "SsrfBlockedError")
+    })
+  })
+
+  it.effect("still follows an https-to-https redirect", () => effect {
+    const calls: string[] = []
+    const fetchImpl = try Effect.try(() => makeRedirectFetch("https://example.com/final", calls))
+    const reached = try fetchWithSsrfGuard({ url: "https://example.com/pay", fetchImpl })
+    try Effect.try(() => {
+      assert.deepStrictEqual(calls, ["https://example.com/pay", "https://example.com/final"])
+      assert.strictEqual(reached.finalUrl, "https://example.com/final")
+    })
+  })
+})
