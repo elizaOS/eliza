@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { boundedExampleLimit } from "../src/inbox/repository.vibe"
+
+describe("boundedExampleLimit", () => {
+  it("falls back to the default on a non-finite example limit", () => {
+    assert.strictEqual(boundedExampleLimit(3), 3)
+    assert.strictEqual(boundedExampleLimit(3.9), 3)
+    assert.strictEqual(boundedExampleLimit(0), 0)
+    assert.strictEqual(boundedExampleLimit(-2), 0)
+    assert.strictEqual(boundedExampleLimit(Number.NaN), 10)
+    assert.strictEqual(boundedExampleLimit(Number.POSITIVE_INFINITY), 10)
+    assert.strictEqual(boundedExampleLimit(Number.NEGATIVE_INFINITY), 10)
+  })
+})
