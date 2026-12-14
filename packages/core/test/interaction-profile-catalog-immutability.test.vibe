@@ -1,0 +1,123 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import {
+  BUTTON_INTERACTION_PROFILE,
+  CONVERSATIONAL_INTERACTION_PROFILE,
+  FIRST_PARTY_INTERACTION_CONNECTOR_AUDIT,
+  renderFirstPartyInteractionCapabilityMatrixOrThrow,
+  RICH_INTERACTION_PROFILE,
+} from "../src/messaging/interaction-profile-catalog.vibe"
+import { createConnectorInteractionCapabilityProfileOrThrow } from "../src/messaging/interaction-profiles.vibe"
+
+function assertDeeplyFrozen(value: unknown): void {
+  if (typeof value !== "object" || value === null) return
+  assert.isTrue(Object.isFrozen(value))
+  for (const child of Object.values(value)) {
+    assertDeeplyFrozen(child)
+  }
+}
+
+function expectTypeError(fn: () => unknown): void {
+  let caught: unknown
+  try {
+    fn()
+  } catch (error) {
+    caught = error
+  }
+  assert.isTrue(caught instanceof TypeError)
+}
+
+it.effect('isolates nested block and limit references between exported interaction profile templates (spec/core/messaging.md, "Story: Dispatch through a selected connector account")', effect () => {
+  assert.notStrictEqual(
+    BUTTON_INTERACTION_PROFILE.blocks.form,
+    CONVERSATIONAL_INTERACTION_PROFILE.blocks.form,
+  )
+  assert.notStrictEqual(
+    BUTTON_INTERACTION_PROFILE.blocks.form.modes,
+    CONVERSATIONAL_INTERACTION_PROFILE.blocks.form.modes,
+  )
+  assert.notStrictEqual(
+    BUTTON_INTERACTION_PROFILE.blocks.secret,
+    CONVERSATIONAL_INTERACTION_PROFILE.blocks.secret,
+  )
+  assert.notStrictEqual(
+    BUTTON_INTERACTION_PROFILE.blocks.secret.modes,
+    CONVERSATIONAL_INTERACTION_PROFILE.blocks.secret.modes,
+  )
+  assert.notStrictEqual(
+    BUTTON_INTERACTION_PROFILE.limits.lists,
+    CONVERSATIONAL_INTERACTION_PROFILE.limits.lists,
+  )
+  assert.notStrictEqual(
+    BUTTON_INTERACTION_PROFILE.limits.modals,
+    CONVERSATIONAL_INTERACTION_PROFILE.limits.modals,
+  )
+  assert.notStrictEqual(
+    BUTTON_INTERACTION_PROFILE.limits.forms,
+    CONVERSATIONAL_INTERACTION_PROFILE.limits.forms,
+  )
+  assert.notStrictEqual(
+    BUTTON_INTERACTION_PROFILE.limits.edits,
+    CONVERSATIONAL_INTERACTION_PROFILE.limits.edits,
+  )
+  assert.notStrictEqual(
+    BUTTON_INTERACTION_PROFILE.limits.threads,
+    CONVERSATIONAL_INTERACTION_PROFILE.limits.threads,
+  )
+  assert.notStrictEqual(
+    BUTTON_INTERACTION_PROFILE.limits.attachments,
+    CONVERSATIONAL_INTERACTION_PROFILE.limits.attachments,
+  )
+  assert.notStrictEqual(
+    BUTTON_INTERACTION_PROFILE.limits.attachments.mimeTypes,
+    CONVERSATIONAL_INTERACTION_PROFILE.limits.attachments.mimeTypes,
+  )
+})
+
+it.effect('deep-freezes exported interaction profile templates and first-party audit catalog so mutations cannot corrupt the baseline matrix (spec/core/messaging.md, "Story: Dispatch through a selected connector account")', effect () => {
+  assertDeeplyFrozen(CONVERSATIONAL_INTERACTION_PROFILE)
+  assertDeeplyFrozen(BUTTON_INTERACTION_PROFILE)
+  assertDeeplyFrozen(RICH_INTERACTION_PROFILE)
+  assertDeeplyFrozen(FIRST_PARTY_INTERACTION_CONNECTOR_AUDIT)
+
+  expectTypeError(() => {
+    ;(BUTTON_INTERACTION_PROFILE.limits.attachments.mimeTypes as string[]).push(
+      "image/png",
+    )
+  })
+  expectTypeError(() => {
+    ;(CONVERSATIONAL_INTERACTION_PROFILE.limits.edits as { supported: boolean }).supported = true
+  })
+  expectTypeError(() => {
+    ;(RICH_INTERACTION_PROFILE.blocks.choice.modes as string[]).push("native")
+  })
+  expectTypeError(() => {
+    ;(FIRST_PARTY_INTERACTION_CONNECTOR_AUDIT as unknown as unknown[]).pop()
+  })
+  expectTypeError(() => {
+    ;(FIRST_PARTY_INTERACTION_CONNECTOR_AUDIT[0] as { source: string }).source = "mutated"
+  })
+
+  assert.deepStrictEqual(BUTTON_INTERACTION_PROFILE.limits.attachments.mimeTypes, [])
+  assert.deepStrictEqual(CONVERSATIONAL_INTERACTION_PROFILE.limits.attachments.mimeTypes, [])
+  assert.strictEqual(CONVERSATIONAL_INTERACTION_PROFILE.limits.edits.supported, false)
+})
+
+it.effect('materializes independent mutable connector profiles and renders the first-party capability matrix from frozen templates (spec/core/messaging.md, "Story: Dispatch through a selected connector account")', effect () => {
+  const materialized = createConnectorInteractionCapabilityProfileOrThrow({
+    template: BUTTON_INTERACTION_PROFILE,
+    source: "discord",
+    accountId: "acct-1",
+    targetKind: "channel",
+    targetId: "chan-1",
+  })
+  assert.isFalse(Object.isFrozen(materialized))
+  assert.strictEqual(materialized.limits.buttons.supported, true)
+  materialized.limits.buttons.maxPerRow = 3
+  assert.strictEqual(BUTTON_INTERACTION_PROFILE.limits.buttons.maxPerRow, 5)
+
+  const matrix = renderFirstPartyInteractionCapabilityMatrixOrThrow()
+  assert.isTrue(matrix.includes("# First-party interaction capability baseline"))
+  assert.isTrue(matrix.includes("| discord | <account> | channel:<target> |"))
+  assert.isTrue(matrix.includes("| telegram | plugin-telegram/src/account-client-service.ts | user:<target> | unsupported |"))
+})

@@ -9,6 +9,16 @@ import {
 
 const TTL = 15 * 60 * 1_000
 
+function deepFreeze<T>(value: T): T {
+  if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
+    for (const child of Object.values(value)) {
+      deepFreeze(child)
+    }
+    Object.freeze(value)
+  }
+  return value
+}
+
 function block(
   modes: InteractionBlockCapability["modes"],
   maxSessionTtlMs = TTL,
@@ -16,7 +26,7 @@ function block(
   return { modes, maxSessionTtlMs }
 }
 
-export const CONVERSATIONAL_INTERACTION_PROFILE: InteractionProfileTemplate = {
+export const CONVERSATIONAL_INTERACTION_PROFILE: InteractionProfileTemplate = deepFreeze({
   templateId: "conversational-v1",
   blocks: {
     choice: block(["conversational", "signed-hosted"]),
@@ -53,34 +63,38 @@ export const CONVERSATIONAL_INTERACTION_PROFILE: InteractionProfileTemplate = {
     },
   },
   nonSecretFallbacks: ["conversational", "signed-hosted"],
-}
+})
 
-export const BUTTON_INTERACTION_PROFILE: InteractionProfileTemplate = {
-  ...CONVERSATIONAL_INTERACTION_PROFILE,
-  templateId: "button-native-v1",
-  blocks: {
-    ...CONVERSATIONAL_INTERACTION_PROFILE.blocks,
-    choice: block(["native", "conversational", "signed-hosted"]),
-    followups: block(["native", "conversational"]),
-    task: block(["native", "signed-hosted", "conversational"], 24 * TTL),
-  },
-  limits: {
-    ...CONVERSATIONAL_INTERACTION_PROFILE.limits,
-    buttons: {
-      supported: true,
-      maxPerRow: 5,
-      maxPerMessage: 25,
-      maxLabelBytes: 80,
-      maxCallbackBytes: 64,
+function createButtonInteractionProfile(): InteractionProfileTemplate {
+  const base = structuredClone(CONVERSATIONAL_INTERACTION_PROFILE)
+  return deepFreeze({
+    ...base,
+    templateId: "button-native-v1",
+    blocks: {
+      ...base.blocks,
+      choice: block(["native", "conversational", "signed-hosted"]),
+      followups: block(["native", "conversational"]),
+      task: block(["native", "signed-hosted", "conversational"], 24 * TTL),
     },
-    links: { supported: true, maxUrlBytes: 2_048 },
-    text: { maxMessageBytes: 4_000 },
-  },
-  nonSecretFallbacks: ["native", "conversational", "signed-hosted"],
+    limits: {
+      ...base.limits,
+      buttons: {
+        supported: true,
+        maxPerRow: 5,
+        maxPerMessage: 25,
+        maxLabelBytes: 80,
+        maxCallbackBytes: 64,
+      },
+      links: { supported: true, maxUrlBytes: 2_048 },
+      text: { maxMessageBytes: 4_000 },
+    },
+    nonSecretFallbacks: ["native", "conversational", "signed-hosted"],
+  })
 }
 
-export const RICH_INTERACTION_PROFILE: InteractionProfileTemplate = {
-  ...BUTTON_INTERACTION_PROFILE,
+export const BUTTON_INTERACTION_PROFILE: InteractionProfileTemplate = createButtonInteractionProfile()
+
+export const RICH_INTERACTION_PROFILE: InteractionProfileTemplate = deepFreeze({
   templateId: "rich-native-v1",
   blocks: {
     choice: block(["native", "signed-hosted", "conversational"]),
@@ -117,7 +131,7 @@ export const RICH_INTERACTION_PROFILE: InteractionProfileTemplate = {
     },
   },
   nonSecretFallbacks: ["native", "signed-hosted", "conversational"],
-}
+})
 
 export type FirstPartyInteractionProfileFamily =
   | "button-native"
@@ -144,7 +158,7 @@ function telegramAccountHistory<const TargetKind extends string>(targetKind: Tar
   } as const
 }
 
-export const FIRST_PARTY_INTERACTION_CONNECTOR_AUDIT = [
+export const FIRST_PARTY_INTERACTION_CONNECTOR_AUDIT = deepFreeze([
   {
     plugin: "plugin-discord",
     registrationSite: "plugin-discord/service.ts",
@@ -204,7 +218,7 @@ export const FIRST_PARTY_INTERACTION_CONNECTOR_AUDIT = [
     profileFamily: "conversational",
     note: "direct messages only; posts are separate",
   },
-] as const satisfies readonly FirstPartyInteractionConnectorAuditEntry[]
+] as const satisfies readonly FirstPartyInteractionConnectorAuditEntry[])
 
 effect function renderFirstPartyInteractionCapabilityMatrix() {
   const profiles = try forEach(
