@@ -1,0 +1,18 @@
+// spec/core/confirmation.md, "Story: Settle an explicit confirmation from the user's reply"
+import { assert, it } from "@effect/vitest"
+import { isAffirmativeConfirmationReply } from "../src/utils/confirmation.vibe"
+
+const reply = (text: string) => isAffirmativeConfirmationReply({ content: { text } } as never)
+
+it("hears a thumbs-up and an Indonesian yes, and never an Indonesian no (spec/core/confirmation.md)", () => {
+  assert.strictEqual(reply("\u{1F44D}"), true)
+  assert.strictEqual(reply("\u{1F44D}\u{1F3FD}"), true)
+  assert.strictEqual(reply("iya"), true)
+  assert.strictEqual(reply("ya, boleh"), true)
+  assert.strictEqual(reply("yes"), true)
+  assert.strictEqual(reply("tidak"), false)
+  assert.strictEqual(reply("jangan"), false)
+  assert.strictEqual(reply("\u{1F44D} jangan"), false)
+  assert.strictEqual(reply("\u{1F44D}?"), false)
+  assert.strictEqual(reply("maybe later"), false)
+})
