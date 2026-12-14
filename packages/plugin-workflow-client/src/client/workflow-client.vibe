@@ -21,6 +21,14 @@ export function visibleText(value: string | undefined): string | undefined {
   return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
 }
 
+// A workflow name is stored and shown, so blank-rendering characters are
+// stripped, not just checked: they must not count toward the name limit
+// or be submitted inside the name.
+export function workflowName(value: string): string | undefined {
+  const cleaned = visibleText(value)?.replace(BLANK_RENDERING, "").trim()
+  return cleaned ? cleaned : undefined
+}
+
 export const WORKFLOW_ENGINE = "eliza-typed"
 export const WORKFLOW_PHONE_SPEC_METADATA_KEY = "elizaPhoneWorkflowSpec"
 export const WORKFLOW_HOSTED_DIGEST_METADATA_KEY = HOSTED_DIGEST_METADATA_KEY
@@ -620,7 +628,7 @@ export function workflowClient(request: WorkflowRequest, options: WorkflowClient
 
   effect function changeMetadata(id: string, version: string, nameInput: string, description: string, beforeSubmit: (mutationId: string) => void!WorkflowClientError) {
     if (!(try status()).metadata) return try invalid("Metadata editing unavailable")
-    const name = visibleText(nameInput)
+    const name = workflowName(nameInput)
     if (name === undefined || name.length > 200 || description.length > 4000) return try invalid("Invalid workflow metadata")
     const mutationId = try workflowUuid()
     try beforeSubmit(mutationId)
