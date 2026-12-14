@@ -1,0 +1,24 @@
+// spec/core/confirmation.md, "A refusal overrides an initial affirmative and an unclear reply stays pending"
+import { assert, it } from "@effect/vitest"
+import type { Memory } from "../src/types/memory.vibe"
+import { isAffirmativeConfirmationReply } from "../src/utils/confirmation.vibe"
+
+function reply(text: string): Memory {
+  return { content: { text } } as unknown as Memory
+}
+
+it('an acknowledging reply that only adds thanks stays unclear in every supported language (spec/core/confirmation.md, "A refusal overrides an initial affirmative and an unclear reply stays pending")', () => {
+  assert.strictEqual(isAffirmativeConfirmationReply(reply("ok thanks")), false)
+  assert.strictEqual(isAffirmativeConfirmationReply(reply("ok gracias")), false)
+  assert.strictEqual(isAffirmativeConfirmationReply(reply("ok merci")), false)
+  assert.strictEqual(isAffirmativeConfirmationReply(reply("ok danke")), false)
+  assert.strictEqual(isAffirmativeConfirmationReply(reply("sure obrigado")), false)
+  assert.strictEqual(isAffirmativeConfirmationReply(reply("ok salamat")), false)
+  assert.strictEqual(isAffirmativeConfirmationReply(reply("ok 谢谢")), false)
+  assert.strictEqual(isAffirmativeConfirmationReply(reply("ok ありがとう")), false)
+  assert.strictEqual(isAffirmativeConfirmationReply(reply("ok 감사합니다")), false)
+  assert.strictEqual(isAffirmativeConfirmationReply(reply("ok cảm ơn")), false)
+  assert.strictEqual(isAffirmativeConfirmationReply(reply("sí, gracias")), true)
+  assert.strictEqual(isAffirmativeConfirmationReply(reply("yes, gracias")), true)
+  assert.strictEqual(isAffirmativeConfirmationReply(reply("ok")), true)
+})
