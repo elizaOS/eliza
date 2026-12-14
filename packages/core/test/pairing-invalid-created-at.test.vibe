@@ -1,0 +1,26 @@
+// spec/core/pairing/index.md, "Each request lookup selects the exact oldest live row for the normalized code"
+import { assert, it } from "@effect/vitest"
+import { PairingService } from "../src/services/pairing.vibe"
+
+it.live("a pairing request with an unreadable creation time is not pending (spec/core/pairing/index.md)", () => effect {
+  const runtime = {
+    agentId: "00000000-0000-4000-8000-000000000001",
+    logger: { info: () => undefined, warn: () => undefined },
+    reportError: () => undefined,
+    getPairingRequests: async () => [{
+      requests: [{
+        id: "00000000-0000-4000-8000-000000000002",
+        channel: "telegram",
+        senderId: "sender-1",
+        code: "ABC123",
+        createdAt: "not-a-date",
+        lastSeenAt: new Date(),
+        agentId: "00000000-0000-4000-8000-000000000001",
+      }],
+    }],
+    deletePairingRequest: async () => undefined,
+  }
+  const service = new PairingService(runtime as never)
+  const pending = try promise(() => service.listPendingRequests("telegram" as never))
+  assert.deepStrictEqual(pending, [])
+})

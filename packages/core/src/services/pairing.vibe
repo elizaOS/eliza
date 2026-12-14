@@ -72,7 +72,7 @@ function isExpiredAt(pairing: Pairing, request: PairingRequest, now: number): bo
   const createdAt = request.createdAt instanceof Date
     ? request.createdAt.getTime()
     : new Date(request.createdAt).getTime()
-  return now - createdAt > pairing.config.requestTtlMs
+  return !Number.isFinite(createdAt) || now - createdAt > pairing.config.requestTtlMs
 }
 
 effect function cleanupExpiredRequests(runtime: IAgentRuntime, pairing: Pairing, requests: PairingRequest[]) {
