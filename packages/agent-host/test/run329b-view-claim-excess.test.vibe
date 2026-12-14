@@ -1,0 +1,38 @@
+import { assert, it } from "@effect/vitest"
+
+error ViewClaimTestFailed { cause: unknown }
+
+module node {
+  import { Effect } from "effect"
+  import { viewRoutes } from "../src/views/routes.vibe"
+
+  export async function statuses(): Promise<number[]> {
+    const views = {
+      claim: () => Effect.succeed({ claimId: "c1" }),
+      answer: () => Effect.succeed(true),
+    } as never
+    const routes = viewRoutes(views)
+    const input = (body: unknown) => ({
+      parameters: new Map(), query: new Map(),
+      headers: new Map([["x-elizaos-client-id", "client-1"]]), body,
+      signal: new AbortController().signal,
+    }) as never
+    const binding = { requestId: "r1", viewId: "notes", viewType: "gui", installationId: "i1" }
+    const claim = routes.find((route) => route.path === "/api/views/interact-claim")
+    const result = routes.find((route) => route.path === "/api/views/interact-result")
+    if (claim === undefined || result === undefined) return []
+    const answers = [
+      await claim.handler(input({ ...binding, admin: true })),
+      await claim.handler(input(binding)),
+      await result.handler(input({ ...binding, claimId: "", success: true })),
+      await result.handler(input({ ...binding, claimId: "c1", success: true, admin: true })),
+    ]
+    return answers.map((answer) => answer instanceof Response ? answer.status : answer.status)
+  }
+}
+import { statuses } from node
+
+it.effect("no view claim or result carrying fields it does not name is accepted", () => effect {
+  const got = try tryPromise({ try: () => statuses(), catch: (cause) => new ViewClaimTestFailed({ cause }) })
+  try Effect.try(() => assert.deepStrictEqual(got, [400, 200, 400, 400]))
+})

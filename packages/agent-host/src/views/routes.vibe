@@ -25,15 +25,15 @@ const BindingBody = Schema.Struct({
 const ClaimBody = Schema.Struct({ ...BindingBody.fields, targetProtocol: Schema.optionalKey(Schema.Literal("saved-note-v1")) })
 const ResultBody = Schema.Struct({
   ...BindingBody.fields,
-  claimId: Schema.String,
+  claimId: Identity,
   success: Schema.Boolean,
   result: Schema.optionalKey(Schema.Unknown),
   error: Schema.optionalKey(Schema.String),
 })
 
 const prepareBody = Schema.decodeUnknownOption(PrepareBody, { onExcessProperty: "error" })
-const claimBody = Schema.decodeUnknownOption(ClaimBody)
-const resultBody = Schema.decodeUnknownOption(ResultBody)
+const claimBody = Schema.decodeUnknownOption(ClaimBody, { onExcessProperty: "error" })
+const resultBody = Schema.decodeUnknownOption(ResultBody, { onExcessProperty: "error" })
 const clientIdOf = Schema.decodeUnknownOption(ClientId)
 
 const failure = (status: number, error: string) => ({ status, body: { error } })
