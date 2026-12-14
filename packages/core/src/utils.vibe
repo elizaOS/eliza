@@ -408,6 +408,14 @@ function scanXmlElements(
 
     const tagInfo = readXmlStartTag(input, openIdx)
     if (!tagInfo || tagInfo.selfClosing) {
+      // A self-closing element is an empty element, exactly like
+      // <tag></tag>: record it with empty inner content so an empty
+      // <thought/> or <actions/> field is not silently dropped.
+      // Wrapper detection (firstOnly) still skips it, so a lone
+      // self-closing tag is not mistaken for the response wrapper.
+      if (tagInfo?.selfClosing && !firstOnly) {
+        elements.push({ tag: tagInfo.tag, inner: "" })
+      }
       i = (tagInfo?.end ?? openIdx) + 1
       continue
     }
