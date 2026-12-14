@@ -13,4 +13,5 @@ it("no bill evidence is kept under a blank-rendering owner or key", () => {
   assert.strictEqual(billIdentity("owner-1", "\uFFFC"), undefined)
   assert.strictEqual(billIdentity("own\u200ber-1", "bill-1"), undefined)
   assert.deepStrictEqual(billIdentity(" owner-1 ", " bill-1 "), { ownerId: "owner-1", billKey: "bill-1" })
+  assert.strictEqual(billIdentity("\u0301owner-1", "bill-1"), undefined)
 })
