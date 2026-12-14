@@ -1,0 +1,26 @@
+// spec/os/android/deepLinks.md, "Story: Open the link I followed exactly once, even across a cold start"
+import { assert, it } from "@effect/vitest"
+import { deepLinksClient } from "../src/bridges/deep-links.vibe"
+
+it("a redelivered receipt keeps the url it first arrived with (spec/os/android/deepLinks.md)", async () => {
+  const pending = [
+    { link: { receipt: 1, url: "https://example.com/first" } },
+    { link: { receipt: 1, url: "https://example.com/second" } },
+  ]
+  const opened: string[] = []
+  const acknowledged: string[] = []
+  const client = deepLinksClient(
+    async (url) => { opened.push(url); return "LinkOpened" as never },
+    {
+      pending: async () => pending.shift() ?? { link: null },
+      acknowledge: async (options: { url: string }) => { acknowledged.push(options.url); return { cleared: true } },
+      addListener: async () => ({ remove: async () => {} }),
+    } as never,
+  )
+  await client.start()
+  await client.poll()
+  await client.ready()
+  assert.ok(opened.length + acknowledged.length > 0)
+  assert.ok(opened.every((url) => url === "https://example.com/first"))
+  assert.ok(acknowledged.every((url) => url === "https://example.com/first"))
+})
