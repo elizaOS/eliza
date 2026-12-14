@@ -55,14 +55,14 @@ export function openPreviousNotes(input: PreviousNotesOpenInput): PreviousNotesO
 
 export function mergeDraftChanges(kept: DraftChangeMap, next: DraftChangeMap): DraftChangeMap {
   const keys = new Set([...Object.keys(kept), ...Object.keys(next)])
-  const merged: Record<string, DraftChange> = {}
+  const entries: Array<[string, DraftChange]> = []
   for (const key of keys) {
-    const keptChange: DraftChange = kept[key] ?? { tag: "NoDraftChange" }
-    const nextChange: DraftChange = next[key] ?? { tag: "NoDraftChange" }
+    const keptChange: DraftChange = Object.hasOwn(kept, key) ? kept[key] ?? { tag: "NoDraftChange" } : { tag: "NoDraftChange" }
+    const nextChange: DraftChange = Object.hasOwn(next, key) ? next[key] ?? { tag: "NoDraftChange" } : { tag: "NoDraftChange" }
     const combined = mergeDraftChange(keptChange, nextChange)
-    if (hasDraftChange(combined)) merged[key] = combined
+    if (hasDraftChange(combined)) entries.push([key, combined])
   }
-  return merged
+  return Object.fromEntries(entries)
 }
 
 export interface DraftSlotRead {
