@@ -1,0 +1,6 @@
+import { assert, it } from "@effect/vitest"
+import { settingNames } from "../src/kinds/setting.vibe"
+
+it("A repeated key or alias names the setting once", () => {
+  assert.deepStrictEqual(settingNames({ key: "api", aliases: ["api", "key", "key"], secret: false, fromProcess: false }), ["api", "key"])
+})

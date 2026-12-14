@@ -16,7 +16,7 @@ export type SecretSettingInput<S> = Schema.Decoder<S> & (string extends S ? neve
 export error SecretSettingRefused { key: string }
 
 export function settingNames(setting: SettingInstance): readonly string[] {
-  return [setting.key, ...setting.aliases]
+  return [...new Set([setting.key, ...setting.aliases])]
 }
 
 export function sealedBy(sealed: ReadonlySet<string>, settings: readonly SettingInstance[]): ReadonlySet<string> {
