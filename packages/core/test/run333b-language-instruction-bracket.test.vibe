@@ -1,0 +1,6 @@
+import { assert, it } from "@effect/vitest"
+import { extractUserText } from "../src/utils/message-text.vibe"
+
+it("A language instruction containing brackets is still stripped", () => {
+  assert.strictEqual(extractUserText("hello [language instruction: use [formal] tone]"), "hello")
+})

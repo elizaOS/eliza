@@ -5,7 +5,7 @@ const DOCUMENT_AUGMENTATION_PREFIX = "Answer the user request using the contextu
 
 const USER_REQUEST_OPEN_TAG_RE = /<user_request>/gi
 const USER_REQUEST_CLOSE_TAG_RE = /<\/user_request>/gi
-const LANGUAGE_INSTRUCTION_SUFFIX = /\[language instruction:[^\]]*\]\s*$/i
+const LANGUAGE_INSTRUCTION_SUFFIX = /\[language instruction:[^\n]*\]\s*$/i
 
 type UserRequestBounds = {
   readonly openEnd: number
