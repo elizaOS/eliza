@@ -98,7 +98,8 @@ export function getViewModalities(
   view: Pick<ViewDeclaration, "modalities" | "viewType">,
 ): ViewModality[] {
   if (view.modalities && view.modalities.length > 0) {
-    return dedupeModalities(view.modalities)
+    const modalities = dedupeModalities(view.modalities)
+    if (modalities.length > 0) return modalities
   }
   return [view.viewType ?? "gui"]
 }

@@ -1,0 +1,15 @@
+// spec/core/views.md, "Story: Deliver a completed action to the intended view"
+import { assert, it } from "@effect/vitest"
+import { getViewModalities } from "../src/views/declarations.vibe"
+
+it("a view keeps a modality when none of its listed ones can hold (spec/core/views.md)", () => {
+  assert.deepStrictEqual(
+    getViewModalities({ modalities: ["bogus"], viewType: "tui" } as never),
+    ["tui"],
+  )
+  assert.deepStrictEqual(
+    getViewModalities({ modalities: ["bogus"] } as never),
+    ["gui"],
+  )
+  assert.deepStrictEqual(getViewModalities({ modalities: ["tui", "gui"] }), ["gui", "tui"])
+})
