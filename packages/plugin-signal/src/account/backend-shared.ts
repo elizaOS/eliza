@@ -21,7 +21,10 @@ export const CACHED_ATTACHMENT_TTL_MS = 15 * 60_000
 export const MAX_BRIDGE_MSG_IDS = 5_000
 export const BARE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export const WIRE_CHAT_ID_RE = /^(?:aci:[A-Za-z0-9_-]{1,64}|group:[A-Za-z0-9_-]{1,64}|note:self|\+[1-9][0-9]{6,14})$/
-const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "localhost", "[::1]", "::1"])
+function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.$/, "")
+  return host === "localhost" || host.endsWith(".localhost") || host === "[::1]" || host === "::1" || /^127(?:\.[0-9]{1,3}){3}$/.test(host)
+}
 const fileWriteQueues = new Map<string, Promise<void>>()
 
 export function parseSignalServiceUrl(raw: string): string {
@@ -35,7 +38,7 @@ export function parseSignalServiceUrl(raw: string): string {
     throw new SignalWireError(500, "SIGNAL_INVALID_SERVICE_URL", "Signal service URL must not embed credentials.")
   }
   const isHttps = parsed.protocol === "https:"
-  const isLoopbackHttp = parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())
+  const isLoopbackHttp = parsed.protocol === "http:" && isLoopbackHost(parsed.hostname)
   if (!isHttps && !isLoopbackHttp) {
     throw new SignalWireError(500, "SIGNAL_INVALID_SERVICE_URL", "Signal service URL must use https:// or a loopback http:// host.")
   }
