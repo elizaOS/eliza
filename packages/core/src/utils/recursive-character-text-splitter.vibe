@@ -143,6 +143,10 @@ effect function splitRecursively(settings: SplitterSettings, text: string, separ
 }
 
 export effect function splitWithSettings(settings: SplitterSettings, text: string) {
-  return try splitRecursively(settings, toWellFormedUnicode(text), settings.separators)
+  const wellFormed = toWellFormedUnicode(text)
+  const normalized = settings.separators.some((separator) => separator.includes("\r"))
+    ? wellFormed
+    : wellFormed.replace(/\r\n|\r/g, "\n")
+  return try splitRecursively(settings, normalized, settings.separators)
 }
 
