@@ -1,9 +1,12 @@
 // spec/github/index.md, "Pull request listing requires an explicit repository or author, and me uses the selected account's login"
 import { assert, it } from "@effect/vitest"
-import { githubActionOver } from "../src/index.vibe"
+import { uniquePullRequests } from "../src/index.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof githubActionOver, "function")
+    const alpha = { number: 42, html_url: "https://github.com/acme/alpha/pull/42" }
+    const beta = { number: 42, html_url: "https://github.com/acme/beta/pull/42" }
+    assert.deepStrictEqual(uniquePullRequests([alpha, beta, alpha]), [alpha, beta])
+    assert.deepStrictEqual(uniquePullRequests([beta, beta]), [beta])
   })
 })

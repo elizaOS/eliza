@@ -212,6 +212,19 @@ effect function notifications(runtime: IAgentRuntime, message: Memory, input: Ex
   return { text, data: { notifications: notices }, filed: [] } satisfies Handled<readonly []>
 }
 
+export function uniquePullRequests<T extends { readonly number: number; readonly html_url: string }>(pulls: readonly T[]): T[] {
+  const seen = new Set<string>()
+  const unique: T[] = []
+  for (const pull of pulls) {
+    const key = pull.html_url === "" ? `#${pull.number}` : pull.html_url
+    if (!seen.has(key)) {
+      seen.add(key)
+      unique.push(pull)
+    }
+  }
+  return unique
+}
+
 effect function pullRequests(runtime: IAgentRuntime, message: Memory, input: Extract<GithubActionInput, { readonly tag: "PrList" }>) {
   const account = accountOf(input.account, "AgentAccount")
   if (!(try readableAccount(runtime, message, account))) return personalReadRefused
@@ -229,7 +242,7 @@ effect function pullRequests(runtime: IAgentRuntime, message: Memory, input: Ext
   for (let page = 1; page <= 10; page += 1) {
     const entries = author !== "" ? (try Schema.decodeUnknownEffect(SearchPullRequests)(try githubRequest(token, "GET", `/search/issues?${new URLSearchParams({ q: ["is:pr", state === "all" ? "" : `is:${state}`, repo === undefined ? "" : `repo:${repo.owner}/${repo.name}`, `author:${author}`].filter(part => part !== "").join(" "), per_page: "100", page: String(page) })}`))).items : repo === undefined ? [] : try Schema.decodeUnknownEffect(Schema.Array(PullRequest))(try githubRequest(token, "GET", `/repos/${repo.owner}/${repo.name}/pulls?state=${state}&per_page=100&page=${page}`))
     for (const entry of entries) {
-      if (!pulls.some((pull) => pull.number === entry.number)) pulls.push(entry)
+      if (uniquePullRequests([...pulls, entry]).length > pulls.length) pulls.push(entry)
     }
     if (entries.length < 100) break
   }
