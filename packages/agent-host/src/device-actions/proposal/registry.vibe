@@ -29,6 +29,9 @@ export effect function registerDeviceProposalFamily(runtime: IAgentRuntime, fami
   if (!registrationAdmitted(claimed !== undefined, foreign === undefined)) {
     throw new FamilyConflict({ family: family.name, type: claimed ?? foreign ?? "" })
   }
+  for (const [type, owner] of registry) {
+    if (owner === family && !family.types.includes(type)) registry.delete(type)
+  }
   for (const type of family.types) registry.set(type, family)
 }
 

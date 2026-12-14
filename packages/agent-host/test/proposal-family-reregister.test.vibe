@@ -1,0 +1,25 @@
+// spec/agent/deviceActions/index.md, "Each wire type belongs to at most one proposal family, and a family offers forms only of its own types"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime } from "@elizaos/core"
+import { familyOf, registerDeviceProposalFamily, type DeviceProposalFamily } from "../src/device-actions/proposal/registry.vibe"
+
+const family = (name: string, types: string[]) => ({
+    name, types, forms: [], guidance: () => [],
+    ground: () => { throw new Error("not grounded in this test") },
+    proposedText: () => undefined, settledText: () => undefined,
+}) as unknown as DeviceProposalFamily
+
+it.effect("a narrowed re-registration releases the types it no longer claims (spec/agent/deviceActions/index.md, 'Each wire type belongs to at most one proposal family, and a family offers forms only of its own types')", () => effect {
+    const runtime = {} as IAgentRuntime
+    const telephony = family("telephony", ["phone_call", "sms_compose"])
+    try registerDeviceProposalFamily(runtime, telephony)
+    try Effect.try(() => {
+        assert.strictEqual(familyOf(runtime, "sms_compose" as never), telephony)
+    })
+    const narrowed = family("telephony", ["phone_call"])
+    try registerDeviceProposalFamily(runtime, narrowed)
+    try Effect.try(() => {
+        assert.strictEqual(familyOf(runtime, "phone_call" as never), narrowed)
+        assert.strictEqual(familyOf(runtime, "sms_compose" as never), undefined)
+    })
+})
