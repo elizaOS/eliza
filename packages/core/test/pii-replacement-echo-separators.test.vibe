@@ -1,0 +1,15 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { assertValidScrubResultOrThrow } from "../src/security/pii-scrub-seam.vibe"
+
+it("a dotted echo of the span is refused (spec/core/privacy.md)", () => {
+  const span = "123-45-6789"
+  assert.throws(() => assertValidScrubResultOrThrow(
+    { modelId: "scrub", rulesetVersion: "v1", verdicts: [{ span, kind: "pii", replacement: "123.45.6789" }] },
+    { rulesetVersion: "v1", text: `code ${span} here`, requiredSpans: [span] },
+  ))
+  assertValidScrubResultOrThrow(
+    { modelId: "scrub", rulesetVersion: "v1", verdicts: [{ span, kind: "pii", replacement: "[redacted]" }] },
+    { rulesetVersion: "v1", text: `code ${span} here`, requiredSpans: [span] },
+  )
+})

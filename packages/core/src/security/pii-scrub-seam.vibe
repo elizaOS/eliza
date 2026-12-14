@@ -86,7 +86,7 @@ const ECHO_PROCLITIC_SUFFIX_RE = new RegExp(
 )
 
 function normalizeEchoCandidate(value: string): string {
-  return value.normalize("NFKC").toLowerCase().replace(/[\s_-]+/gu, " ").trim()
+  return value.normalize("NFKC").toLowerCase().replace(/[\s_\-.\u200b-\u200d\ufeff]+/gu, " ").trim()
 }
 
 function hasMinCodePoints(value: string, minCodePoints: number): boolean {
