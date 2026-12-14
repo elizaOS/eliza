@@ -67,6 +67,14 @@ describe("windowWordsOf", () => {
 })
 
 describe("zoneNamedIn", () => {
+  it("reads stated zone abbreviations beyond the US and East Asia set", () => {
+    expect(zoneNamedIn("Meet 9am WIB")).toEqual({ kind: "zone", zone: "Asia/Jakarta" })
+    expect(zoneNamedIn("Meet 9am WITA")).toEqual({ kind: "zone", zone: "Asia/Makassar" })
+    expect(zoneNamedIn("Meet 9am WIT")).toEqual({ kind: "zone", zone: "Asia/Jayapura" })
+    expect(zoneNamedIn("Meet 9am ICT")).toEqual({ kind: "zone", zone: "Asia/Bangkok" })
+    expect(zoneNamedIn("Meet 9am SAST")).toEqual({ kind: "zone", zone: "Africa/Johannesburg" })
+  })
+
   it("refuses UTC offsets with no Etc/GMT zone instead of naming an unknown zone", () => {
     expect(zoneNamedIn("Meet 9am UTC-13")).toEqual({ kind: "unknown"})
     expect(zoneNamedIn("Meet 9am UTC-14")).toEqual({ kind: "unknown"})
