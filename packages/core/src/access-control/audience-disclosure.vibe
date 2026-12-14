@@ -53,6 +53,12 @@ export function disclosureSubjectRecord(
   }
 }
 
+const AUDIENCE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+export function canonicalAudienceId(id: string): string {
+  return AUDIENCE_UUID.test(id) ? id.toLowerCase() : id
+}
+
 function audienceMembers(
   audience: TrustedDeliveryAudience,
 ): readonly UUID[] | null {
@@ -63,9 +69,11 @@ function audienceMembers(
     return null
   }
   const members = new Set<UUID>()
-  for (const id of participantEntityIds) {
-    if (typeof id !== "string" || id.length === 0) return null
-    if (id === agentEntityId) continue
+  const agentId = canonicalAudienceId(agentEntityId)
+  for (const rawId of participantEntityIds) {
+    if (typeof rawId !== "string" || rawId.length === 0) return null
+    const id = canonicalAudienceId(rawId) as UUID
+    if (id === agentId) continue
     members.add(id)
   }
   return [...members]
@@ -123,8 +131,9 @@ export function attestedAudienceViewerResolver(
   const record = disclosureSubjectRecord(subject)
   const agentId = audience.agentEntityId
   const ownerId = audience.canonicalOwnerEntityId
-  return (entityId) => {
-    const ctx: AccessContext = ownerId !== null && entityId === ownerId
+  return (rawEntityId) => {
+    const entityId = canonicalAudienceId(rawEntityId) as UUID
+    const ctx: AccessContext = ownerId !== null && entityId === canonicalAudienceId(ownerId)
       ? { requesterEntityId: entityId, role: "OWNER", isOwner: true }
       : { requesterEntityId: entityId }
     return resolveArtifactDisclosure(record, ctx, agentId)

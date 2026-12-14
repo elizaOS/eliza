@@ -1,0 +1,17 @@
+// spec/core/authorization.md, "Story: Read only the authorized records"
+import { assert, it } from "@effect/vitest"
+import { canonicalAudienceId, resolveAudienceAdmission } from "../src/access-control/audience-disclosure.vibe"
+
+it("an audience member is admitted under the uuid it names past its casing (spec/core/authorization.md, 'Story: Read only the authorized records')", () => {
+    const agent = "550e8400-e29b-41d4-a716-446655440000"
+    const member = "650e8400-e29b-41d4-a716-446655440000"
+    assert.strictEqual(canonicalAudienceId(agent.toUpperCase()), agent)
+    assert.strictEqual(canonicalAudienceId("u1"), "u1")
+    const admission = resolveAudienceAdmission(
+        { scope: "owner-private" } as never,
+        { participantEntityIds: [agent.toUpperCase(), member, member.toUpperCase()], agentEntityId: agent } as never,
+        () => "full",
+    )
+    assert.deepStrictEqual([...admission.perEntity.keys()], [member])
+    assert.strictEqual(admission.level, "full")
+})
