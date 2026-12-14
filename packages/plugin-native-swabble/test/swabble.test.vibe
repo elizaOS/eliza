@@ -169,3 +169,21 @@ it.effect('Swabble refuses start without microphone grant or owner consent and b
     missingRecognizer: undefined,
   })
 })
+
+it.effect('Stopping an already retired wake lease does not stop a newer session (spec/nativeSwabble/index.md, "Wake observations and transcripts are bound to a current microphone lease")', effect () => {
+  const { port, calls } = createFakeSwabble()
+  const activeLease: WakeLease = { leaseId: "listener-1", enabled: true, microphoneGranted: true, ownerEnabled: true }
+
+  const retiredLease = try stopWakeListening(activeLease, port)
+  const stoppedAgain = try stopWakeListening(retiredLease, port)
+
+  try equal({
+    retiredLease,
+    stoppedAgain,
+    calls,
+  }, {
+    retiredLease: { leaseId: "listener-1", enabled: false, microphoneGranted: true, ownerEnabled: true },
+    stoppedAgain: { leaseId: "listener-1", enabled: false, microphoneGranted: true, ownerEnabled: true },
+    calls: ["stop"],
+  })
+})
