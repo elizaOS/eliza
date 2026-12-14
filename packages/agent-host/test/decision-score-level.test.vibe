@@ -1,0 +1,12 @@
+// spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"
+import { assert, it } from "@effect/vitest"
+import { evaluateScoreAnswer } from "../src/conversation/decision-router.vibe"
+
+it("a decision is scored only at whole levels it names", () => {
+  const scored = evaluateScoreAnswer(
+    { type: "score", score: Number.NaN, probabilities: { "0": 0, "1": 0, "01": 1, "1.5": 1 }, legend: { "0": "no", "1": "yes" } } as never,
+    2,
+  )
+  assert.strictEqual(scored.maxLevel, 1)
+  assert.strictEqual(scored.expectedScore, 0)
+})
