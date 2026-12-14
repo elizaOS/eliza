@@ -6,5 +6,6 @@ it.effect("regression", effect () => {
   try Effect.try(() => {
     const tuple = resolveElizaCodeCloudTuple({ baseUrl: "https://api.example.com/v1?key=secret#frag" })
     assert.strictEqual(tuple.baseUrl, "https://api.example.com/v1")
+    assert.strictEqual(resolveElizaCodeCloudTuple({ baseUrl: "?key=secret" }).baseUrl, "https://api.eliza.app/v1")
   })
 })
