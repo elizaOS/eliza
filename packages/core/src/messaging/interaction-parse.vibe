@@ -113,11 +113,28 @@ function parseFollowupLines(body: string): FollowupOption[] {
   return options
 }
 
+const FIELD_TYPE_ALIASES: Readonly<Record<string, InteractionFieldType>> = {
+  dropdown: "select",
+  radio: "select",
+  password: "secret",
+  boolean: "checkbox",
+  integer: "number",
+  float: "number",
+  decimal: "number",
+  email: "text",
+  tel: "text",
+  url: "text",
+  search: "text",
+  textarea: "text",
+  "datetime-local": "datetime",
+}
+
 function parseFormField(raw: unknown): InteractionField | null {
   if (!raw || typeof raw !== "object") return null
   const r = raw as Record<string, unknown>
   const name = typeof r.name === "string" ? r.name.trim() : ""
-  const type = typeof r.type === "string" ? (r.type as InteractionFieldType) : "text"
+  const written = typeof r.type === "string" ? r.type.trim().toLowerCase() : "text"
+  const type = (FIELD_TYPE_ALIASES[written] ?? written) as InteractionFieldType
   if (!name || !/^[\w.-]+$/.test(name) || UNSAFE_OBJECT_FIELD_NAMES.has(name)) {
     return null
   }
@@ -129,10 +146,15 @@ function parseFormField(raw: unknown): InteractionField | null {
   if (type === "select" && Array.isArray(r.options)) {
     const opts: InteractionOption[] = []
     for (const o of r.options) {
-      if (o && typeof o === "object") {
+      if (typeof o === "string" || typeof o === "number") {
+        const text = String(o)
+        if (text !== "") opts.push({ value: text, label: text })
+      } else if (o && typeof o === "object") {
         const oo = o as Record<string, unknown>
-        if (typeof oo.value === "string" && typeof oo.label === "string") {
-          opts.push({ value: oo.value, label: oo.label })
+        const value = typeof oo.value === "string" || typeof oo.value === "number" || typeof oo.value === "boolean" ? String(oo.value) : undefined
+        const label = typeof oo.label === "string" || typeof oo.label === "number" ? String(oo.label) : value
+        if (value !== undefined && label !== undefined && label !== "") {
+          opts.push({ value, label })
         }
       }
     }
