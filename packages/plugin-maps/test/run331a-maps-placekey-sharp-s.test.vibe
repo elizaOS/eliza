@@ -1,0 +1,10 @@
+import { assert, describe, it } from "@effect/vitest"
+import { placeKey } from "../src/routing.vibe"
+
+describe("placeKey letter folding", () => {
+  it("matches a place named with a sharp s or ligature by its spelled-out name", () => {
+    assert.strictEqual(placeKey("Straße Café"), placeKey("strasse cafe"))
+    assert.strictEqual(placeKey("Æsop"), "aesop")
+    assert.strictEqual(placeKey("Œuvre"), "oeuvre")
+  })
+})
