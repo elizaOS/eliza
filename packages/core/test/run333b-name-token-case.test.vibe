@@ -1,0 +1,6 @@
+import { assert, it } from "@effect/vitest"
+import { tokenizeNameOccurrences } from "../src/name-tokens.vibe"
+
+it("Every casing of the name tokenizes", () => {
+  assert.strictEqual(tokenizeNameOccurrences("eliza and ELIZA met Eliza", "Eliza"), "{{name}} and {{name}} met {{name}}")
+})
