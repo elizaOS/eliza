@@ -194,7 +194,8 @@ function transcriptionOperation(upload: Upload): PublicInferenceOperation {
 
 function uploadDurationMs(audio: Uint8Array, mimeType: string): number | undefined {
   if (mimeType === "audio/wav" || mimeType === "audio/x-wav") return wavDurationMs(audio)
-  return Math.max(1000, Math.ceil(audio.length * 8 / (kilobitsPerSecond[mimeType] ?? 128)))
+  const rate = Object.hasOwn(kilobitsPerSecond, mimeType) ? kilobitsPerSecond[mimeType]! : 128
+  return Math.max(1000, Math.ceil(audio.length * 8 / rate))
 }
 
 effect function speechSettings(): SpeechSettings!Refused!Deployment {
@@ -371,7 +372,7 @@ effect function readUpload(context: RouteContext, profile: SpeechProfile): Uploa
   if (audio !== undefined && audio.bytes.length > maxSttBodyBytes) throw refused("ContentTooLarge")
   if (audio === undefined) throw refused("InvalidRequest")
   const durationMs = uploadDurationMs(audio.bytes, audio.mimeType)
-  if (durationMs === undefined || durationMs <= 0) throw refused("InvalidRequest")
+  if (durationMs === undefined || !Number.isFinite(durationMs) || durationMs <= 0) throw refused("InvalidRequest")
   const checked = sttCheck(profile, {
     audio: audio.bytes.length === 0 ? { tag: "NoAudio" } : { tag: "AudioFile", mime: audio.mimeType, bytesMatch: Object.hasOwn(leadingBytes, audio.mimeType) && leadingBytes[audio.mimeType]?.(audio.bytes) === true },
     language: pickOf(languageCode),
