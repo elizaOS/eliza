@@ -76,7 +76,8 @@ export function htmlToReadableText(html: string): string {
   const title = titleMatch
     ? normalizeWhitespace(titleMatch[1].replace(/&([a-zA-Z][a-zA-Z0-9]+|#[0-9]+|#[xX][0-9a-fA-F]+);/g, (_m, ent: string) => decodeHtmlEntity(ent)))
     : ""
-  if (title && !body.startsWith(title)) return normalizeWhitespace(`${title}\n\n${body}`)
+  const titlePresent = body === title || (body.startsWith(title) && /\s/.test(body.charAt(title.length)))
+  if (title && !titlePresent) return normalizeWhitespace(`${title}\n\n${body}`)
   return body
 }
 

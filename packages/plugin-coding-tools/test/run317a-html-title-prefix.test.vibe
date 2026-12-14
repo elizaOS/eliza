@@ -1,0 +1,11 @@
+// run317a-coding-tools-html-title-prefix
+import { assert, it } from "@effect/vitest"
+import { htmlToReadableText } from "../src/actions/web-ops.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const text = htmlToReadableText("<html><head><title>News</title></head><body><p>Newsletter weekly</p></body></html>")
+    assert.ok(text.startsWith("News"))
+    assert.ok(text.includes("Newsletter weekly"))
+  })
+})
