@@ -128,6 +128,15 @@ it.effect(`A streamed reply is said a sentence at a time, with dates, times, ran
     const held = takeCompleteSentences(partial, false)
     try Effect.try(() => assert.deepStrictEqual([held.ready, held.consumed], [[], 0]))
   }
+  try Effect.try(() => assert.deepStrictEqual(
+    ["Your dentist is on Mon, 23 Nov at 3:30 pm.", "Your dentist is on 23rd Nov. 2026 at 3:30 pm."].map(spokenForm),
+    ["Your dentist is on Monday, November twenty-third at three thirty P M.", "Your dentist is on November twenty-third 2026 at three thirty P M."],
+  ))
+  const dayFirst = takeCompleteSentences("Your dentist is on 23 Nov. 2026 at 3:30 pm. Bring your card.", false)
+  try Effect.try(() => assert.deepStrictEqual(dayFirst.ready, [
+    "Your dentist is on 23 Nov. 2026 at 3:30 pm.",
+    "Bring your card.",
+  ]))
 })
 
 const listening: ListenerStatus = { available: true, state: "LISTENING", label: "Listening", consented: true, listening: true, microphoneOpen: true }
