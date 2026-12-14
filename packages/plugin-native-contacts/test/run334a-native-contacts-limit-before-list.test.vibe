@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import { NativeContactsUnavailable, readNativeContacts } from "../src/index.vibe"
+
+describe("readNativeContacts limit", () => {
+  it.effect("asks the address book for no page at a limit that cannot hold", effect () => {
+    let listCalls = 0
+    const device = {
+      status: async () => ({ available: true, readable: true, writable: false }),
+      list: async () => { listCalls += 1; return { contacts: [], next: null } },
+    }
+    const zero = readNativeContacts(device as never, { query: "", limit: 0 }) catch (error) => error instanceof NativeContactsUnavailable ? "refused" : "unexpected"
+    const negative = readNativeContacts(device as never, { query: "", limit: -3 }) catch (error) => error instanceof NativeContactsUnavailable ? "refused" : "unexpected"
+    try Effect.try(() => {
+      assert.strictEqual(zero, "refused")
+      assert.strictEqual(negative, "refused")
+      assert.strictEqual(listCalls, 0)
+    })
+  })
+})
