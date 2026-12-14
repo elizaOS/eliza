@@ -183,7 +183,7 @@ function buildCacheKey(
   actionName: string,
   pendingKey: string,
 ): string {
-  return `confirmation:${roomId}:${userId}:${actionName}:${pendingKey}`
+  return `confirmation:${JSON.stringify([roomId, userId, actionName, pendingKey])}`
 }
 
 export function isAffirmativeConfirmationReply(message: Memory): boolean {
@@ -227,6 +227,7 @@ effect function requireConfirmation(
       try foreign(() => args.runtime.deleteCache(cacheKey))
       return { status, metadata: live.metadata }
     }
+    return { status: "pending" }
   }
 
   const record: PendingConfirmation = {
