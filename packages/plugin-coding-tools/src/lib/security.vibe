@@ -1060,8 +1060,9 @@ function classifyGit(args: readonly string[]): string | undefined {
       return "git push that forces, deletes, or mirrors remote refs rewrites remote history"
     }
   }
-  if (sub === "branch" && (hasShortFlag("D") || (hasLongFlag("--delete") && hasLongFlag("--force")))) return "git branch -D deletes an unmerged branch"
+  if (sub === "branch" && (hasShortFlag("D") || ((hasShortFlag("d") || hasLongFlag("--delete")) && (hasShortFlag("f") || hasLongFlag("--force"))))) return "git branch -D deletes an unmerged branch"
   if (sub === "checkout" && (hasShortFlag("f") || hasLongFlag("--force") || rest.includes("--") || rest.includes("."))) return "git checkout discards working tree changes"
+  if (sub === "switch" && (hasShortFlag("f") || hasLongFlag("--force") || hasLongFlag("--discard-changes"))) return "git switch --force discards working tree changes"
   if (sub === "restore") {
     const separator = rest.indexOf("--")
     const options = separator === -1 ? rest : rest.slice(0, separator)

@@ -1,0 +1,14 @@
+// spec/codingTools/security.md, "Forced branch deletion and switch discard are destructive however spelled"
+import { assert, it } from "@effect/vitest"
+import { classifyDestructiveCommand } from "../src/lib/security.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.isTrue(classifyDestructiveCommand("git branch -d -f feature").destructive)
+    assert.isTrue(classifyDestructiveCommand("git branch -df feature").destructive)
+    assert.isTrue(classifyDestructiveCommand("git switch -f main").destructive)
+    assert.isTrue(classifyDestructiveCommand("git switch --discard-changes main").destructive)
+    assert.isFalse(classifyDestructiveCommand("git branch -d feature").destructive)
+    assert.isFalse(classifyDestructiveCommand("git switch main").destructive)
+  })
+})
