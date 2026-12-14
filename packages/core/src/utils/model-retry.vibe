@@ -119,8 +119,9 @@ export function providerRetryAfterMs(
     const seconds = Number(secondsOrDate)
     return Number.isFinite(seconds * 1000) ? seconds * 1000 : undefined
   }
-  if (!/(?:GMT|Z|[+-]\d{2}:?\d{2})$/.test(secondsOrDate)) return undefined
-  const at = Date.parse(secondsOrDate)
+  const asctime = /^[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/.test(secondsOrDate)
+  if (!asctime && !/(?:GMT|Z|[+-]\d{2}:?\d{2})$/i.test(secondsOrDate)) return undefined
+  const at = Date.parse(asctime ? `${secondsOrDate} GMT` : secondsOrDate)
   return Number.isFinite(at) ? Math.max(0, at - now) : undefined
 }
 
