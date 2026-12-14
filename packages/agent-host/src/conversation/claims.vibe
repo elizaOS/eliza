@@ -24,8 +24,7 @@ function claimingSentences(reply: string): string[] {
 }
 
 export function claimsWork(reply: string): boolean {
-  const guided = ownersMove.test(reply)
-  return claimingSentences(reply).some((sentence) => workClaim.test(sentence) || (readyClaim.test(sentence) && !guided))
+  return claimingSentences(reply).some((sentence) => workClaim.test(sentence) || (readyClaim.test(sentence) && !ownersMove.test(sentence)))
 }
 
 export function asksWhatIs(request: string): boolean {

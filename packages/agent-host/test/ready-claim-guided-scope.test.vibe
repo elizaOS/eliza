@@ -1,0 +1,9 @@
+// spec/agent/conversation/planning.md, "A reply that says it opened, started or created something while nothing ran in this turn is asked to do it, and a sentence that it was not done is the last resort"
+import { assert, it } from "@effect/vitest"
+import { claimsWork } from "../src/conversation/claims.vibe"
+
+it("a tap instruction suppresses only its own sentence (spec/agent/conversation/planning.md)", () => {
+  assert.isTrue(claimsWork("The draft is ready."))
+  assert.isTrue(claimsWork("Tap Settings to continue. The draft is ready."))
+  assert.isFalse(claimsWork("Tap the draft, it is ready for you."))
+})
