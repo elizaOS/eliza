@@ -1,0 +1,11 @@
+// spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"
+import { assert, it } from "@effect/vitest"
+import { shownPage } from "../src/screens.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const shown = [{ id: 3 }, { id: 2 }]
+    assert.deepStrictEqual(shownPage(shown, [{ id: 2 }, { id: 1 }], false, (row) => row.id), [{ id: 3 }, { id: 2 }, { id: 1 }])
+    assert.deepStrictEqual(shownPage(shown, [{ id: 5 }, { id: 5 }], true, (row) => row.id), [{ id: 5 }])
+  })
+})

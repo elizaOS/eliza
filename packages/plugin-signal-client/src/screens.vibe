@@ -49,6 +49,16 @@ const filterMap: Readonly<Record<Filter, SignalFilter>> = {
   NoteToSelf: "note-to-self",
 }
 
+export function shownPage<A>(shown: readonly A[], page: readonly A[], first: boolean, identity: (row: A) => string | number): readonly A[] {
+  const seen = new Set<string | number>()
+  return [...(first ? [] : shown), ...page].filter((row) => {
+    const key = identity(row)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
 export function signalFailureOf(failure: SignalAccountFailure): Failure {
   switch (failure._tag) {
     case "SignalAccountUnreachable": return "Offline"
@@ -89,7 +99,7 @@ export effect function signalChatListScreen(client: SignalAccountClient, limit =
       if (taken.state.failure === "Revoked") try Ref.set(rows, [])
       return
     }
-    try Ref.update(rows, (shown) => eff.cursor === "" ? page.chats : [...shown, ...page.chats])
+    try Ref.update(rows, (shown) => shownPage(shown, page.chats, eff.cursor === "", (chat) => chat.chat))
   }
 
   effect function mutate(moved: Listed, eff: Extract<ListEffect, { tag: "MutateChat" }>): void!! {
@@ -252,7 +262,7 @@ export effect function signalConversationScreen(client: SignalAccountClient): Si
           if (page !== undefined) fileReceipt("signal__conversation", eff.tag, moved)
           const taken = machine.send(answer, From.service) catch () => undefined
           if (taken === undefined || page === undefined) break
-          try Ref.update(rows, (shown) => eff.cursor === "" ? page.messages : [...shown, ...page.messages])
+          try Ref.update(rows, (shown) => shownPage(shown, page.messages, eff.cursor === "", (message) => message.id))
           if (eff.cursor === "" && taken.state.front) try reportFront(eff.chat)
           try carry(taken)
           break
