@@ -1,0 +1,9 @@
+// spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"
+import { assert, it } from "@effect/vitest"
+import { cacheDirectivesOf } from "../src/client/maps.vibe"
+
+it("no-cache is read as revalidate before use (spec/cloud/services/maps.md)", () => {
+  assert.deepStrictEqual(cacheDirectivesOf("no-cache"), { maxAge: 0, staleWhileRevalidate: 0, mustRevalidate: true })
+  assert.deepStrictEqual(cacheDirectivesOf("no-store"), { maxAge: 0, staleWhileRevalidate: 0, mustRevalidate: true })
+  assert.deepStrictEqual(cacheDirectivesOf("private, max-age=60"), { maxAge: 60, staleWhileRevalidate: 0, mustRevalidate: false })
+})
