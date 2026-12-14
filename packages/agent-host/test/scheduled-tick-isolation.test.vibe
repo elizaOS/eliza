@@ -1,0 +1,41 @@
+// spec/agent/schedule/scheduledTasks.md, "Story: Keep a recurring task exact through retries, races and restarts"; spec/core/scheduling.md, "Story: Execute due work within its owning agent"
+import { assert, it } from "@effect/vitest"
+import { initial } from "../gen/agent__schedule__scheduledTasks.effect.vibe"
+import { scheduledTaskService } from "../src/schedule/scheduled-tasks.vibe"
+import { createScheduledTask } from "../src/schedule/store.vibe"
+import { withinTransaction } from "../src/storage/transaction.vibe"
+import { closeTestStore, openTestStore, scratch } from "./support/kernel.vibe"
+
+it.effect("a failing due task does not starve later due tasks in the same tick (spec/core/scheduling.md, \"Story: Execute due work within its owning agent\")", effect () => {
+  const state = try scratch("scheduled-tick-isolation")
+  const opened = try acquireRelease(openTestStore(state.path, false), ({ adapter }) => orDie(closeTestStore(adapter)))
+  const adapter = opened.adapter
+  const dueAt = Date.now() - 60_000
+  const atIso = new Date(dueAt).toISOString()
+  for (const [taskId, kind] of [["a-poison", "poison"], ["z-good", "good"]] as const) {
+    try createScheduledTask(adapter, {
+      taskId,
+      ownerVisible: true,
+      state: { ...initial, due: { tag: "DueAt", at: dueAt } },
+      details: { kind, promptInstructions: taskId, trigger: { kind: "once", atIso }, metadata: {} },
+    })
+  }
+  const delivered: string[] = []
+  const tasks = scheduledTaskService({
+    adapter,
+    processStart: dueAt - 1_000,
+    defaultDelivery: async () => ({ kind: "delivered" }),
+  })
+  tasks.deliverKind("poison", async (task) => {
+    delivered.push(task.taskId)
+    await withinTransaction(adapter, "scheduled tick isolation test", (sql) =>
+      sql.query("DELETE FROM schedule_tasks WHERE task_id = $1", [task.taskId]))
+    return { kind: "delivered" }
+  })
+  tasks.deliverKind("good", async (task) => {
+    delivered.push(task.taskId)
+    return { kind: "delivered" }
+  })
+  const exit = try Effect.exit(tasks.tick())
+  assert.deepStrictEqual([exit._tag, delivered], ["Failure", ["a-poison", "z-good"]])
+})
