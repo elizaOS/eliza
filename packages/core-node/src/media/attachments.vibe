@@ -13,6 +13,19 @@ export function contentTypeForMime(mime?: string | null): ContentType {
   return "document"
 }
 
+const EXTENSION_CONTENT_TYPES: ReadonlyMap<string, ContentType> = new Map([
+  ...["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "svg", "heic", "heif", "tiff"].map((ext) => [ext, "image"] as const),
+  ...["mp4", "mov", "webm", "mkv", "avi", "m4v"].map((ext) => [ext, "video"] as const),
+  ...["mp3", "wav", "ogg", "opus", "m4a", "aac", "flac"].map((ext) => [ext, "audio"] as const),
+])
+
+function contentTypeForName(name: string | null | undefined): ContentType | undefined {
+  if (!name) return undefined
+  const base = (name.split(/[?#]/, 1)[0] ?? "").split(/[\\/]/).pop() ?? ""
+  const dot = base.lastIndexOf(".")
+  return dot > 0 ? EXTENSION_CONTENT_TYPES.get(base.slice(dot + 1).toLowerCase()) : undefined
+}
+
 export interface RawConnectorAttachment {
   id?: string | number
 
@@ -48,7 +61,10 @@ export function toMedia(
   raw: RawConnectorAttachment,
   opts?: { idFallback?: string },
 ): Media {
-  const contentType = contentTypeForMime(raw.mimeType)
+  const normalizedMime = raw.mimeType?.split(";")[0]?.trim().toLowerCase()
+  const contentType = normalizedMime && normalizedMime !== "application/octet-stream"
+    ? contentTypeForMime(normalizedMime)
+    : contentTypeForName(raw.fileName) ?? contentTypeForName(raw.url) ?? "document"
   const media: Media = {
     id: normalizeAttachmentId(raw.id, opts?.idFallback, raw.url),
     url: raw.url,
@@ -61,7 +77,6 @@ export function toMedia(
   if (typeof raw.size === "number" && Number.isFinite(raw.size) && raw.size >= 0) {
     media.size = raw.size
   }
-  const normalizedMime = raw.mimeType?.split(";")[0]?.trim().toLowerCase()
   if (normalizedMime) media.mimeType = normalizedMime
   return media
 }
