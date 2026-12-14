@@ -332,5 +332,5 @@ export function getRuntimeCacheControl(runtime: IAgentRuntime): AnthropicCacheCo
 
 export function isStreamDisabledEnv(runtime: IAgentRuntime): boolean {
   const raw = getRawSetting(runtime, "ELIZA_ANTHROPIC_DISABLE_STREAM")?.toLowerCase()
-  return raw === "1" || raw === "true"
+  return raw === "1" || raw === "true" || raw === "yes" || raw === "on"
 }

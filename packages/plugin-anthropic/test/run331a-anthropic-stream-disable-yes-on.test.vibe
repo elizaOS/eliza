@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { isStreamDisabledEnv } from "../src/config.vibe"
+
+describe("isStreamDisabledEnv spellings", () => {
+  it("reads a yes or on stream-disable setting as disabling streaming", () => {
+    const runtime = (value: string) => ({ getSetting: () => value }) as never
+    for (const value of ["yes", "on", "YES", "true", "1"]) {
+      assert.isTrue(isStreamDisabledEnv(runtime(value)))
+    }
+    for (const value of ["no", "off", "false", "0"]) {
+      assert.isFalse(isStreamDisabledEnv(runtime(value)))
+    }
+  })
+})
