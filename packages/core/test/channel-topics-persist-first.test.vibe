@@ -1,0 +1,16 @@
+// spec/core/channelTopics.md, "Retirement rejects new work and joins admitted operations before clearing local state"
+import { assert, it } from "@effect/vitest"
+import { ChannelTopicsService } from "../src/services/channel-topics.vibe"
+
+it("a failed persist does not leave unpersisted topics being served", async () => {
+  const roomId = "11111111-1111-4111-8111-111111111111"
+  const runtime = {
+    getRoom: async () => ({ id: roomId, metadata: {} }),
+    updateRoom: async () => { throw new Error("database unavailable") },
+    reportError: () => undefined,
+  }
+  const service = await ChannelTopicsService.start(runtime as never)
+  await assert.rejects(service.recordTopics(roomId as never, ["billing"]))
+  assert.deepStrictEqual(service.getTopicsForRoom(roomId as never), [])
+  await service.stop()
+})
