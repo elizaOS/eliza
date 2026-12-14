@@ -1,0 +1,25 @@
+// spec/clock/index.md, "Story: Hear and prioritize ringing alerts"
+import { assert, it } from "@effect/vitest"
+import { clockZoneOf, ringingNotices, visibleText } from "../src/keeper.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it("no ringing notice is titled by a blank-rendering label", () => {
+  const notices = ringingNotices(
+    { items: [{ phase: "Ringing", id: 1, label: "\u200b", hour: 7, minute: 5 }, { phase: "Ringing", id: 2, label: " Wake ", hour: 8, minute: 0 }] } as never,
+    { items: [{ status: "Ringing", id: 3, label: "\u2800" }] } as never,
+  )
+  assert.strictEqual(notices.get("clock:alarm:1")?.title, "Alarm")
+  assert.strictEqual(notices.get("clock:alarm:2")?.title, "Wake")
+  assert.strictEqual(notices.get("clock:timer:3")?.title, "Timer")
+})
+
+it("no clock moment is zoned by a blank-rendering zone name", () => {
+  assert.strictEqual(clockZoneOf("\uFFFC", () => "UTC"), "UTC")
+  assert.strictEqual(clockZoneOf("Asia/\u200bJakarta", () => "UTC"), "UTC")
+  assert.strictEqual(clockZoneOf(" Asia/Jakarta ", () => "UTC"), "Asia/Jakarta")
+})

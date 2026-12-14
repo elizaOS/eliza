@@ -1,4 +1,31 @@
 // spec/clock/index.md, "Story: Hear and prioritize ringing alerts"; spec/clock/alarms.md, "Story: Ring, snooze, dismiss, and recover alarms"; spec/clock/alarms.md, "The agent wakes when an alarm comes due, when a ring times out, and when a held deletion's Undo window ends"; spec/clock/alarms.md, "A ringing alarm that goes unanswered for ten minutes auto-silences and is marked missed"; spec/clock/timers.md, "Reopening after a restart finishes elapsed running timers and updates live remaining times"; spec/clock/alarms.md, "An alarm waiting to ring moves to its wall time in the agent's new time zone"
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls) name nothing here: a value made
+// only of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; a visible value is returned
+// unmutated apart from trimming the ends. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? trimmed : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. Only a clean, visible id is returned,
+// trimmed of surrounding whitespace.
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = visibleText(value)
+  if (trimmed === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 import { alarmEvent, deviceZone, nextAlarmAt, timerEvent, worldEvent, type AlarmIntent, type ClockSnapshot, type Moment, type TimerIntent, type WorldIntent } from "@elizaos/plugin-clock-client"
 import { canAutoSilence, canCommitDelete, canReschedule, canRezone, canTrigger, decodeState as decodeAlarms, machineOver as alarmsOver, nextWake, type Alarms, type Event as AlarmEvent } from "../gen/clock__alarms.effect.vibe"
 import { canFinish, decodeState as decodeTimers, machineOver as timersOver, nextTimerWake, type Event as TimerEvent, type Timers } from "../gen/clock__timers.effect.vibe"
@@ -42,11 +69,15 @@ export interface ClockKeeper {
 
 const pad = (value: number) => String(value).padStart(2, "0")
 
-function ringingNotices(alarms: Alarms, timers: Timers): Map<string, ClockNotice> {
+export function ringingNotices(alarms: Alarms, timers: Timers): Map<string, ClockNotice> {
   return new Map<string, ClockNotice>([
-    ...alarms.items.filter((alarm) => alarm.phase === "Ringing").map((alarm) => [`clock:alarm:${alarm.id}`, { kind: "alarm", id: alarm.id, title: alarm.label || "Alarm", body: `${pad(alarm.hour)}:${pad(alarm.minute)}` }] as const),
-    ...timers.items.filter((timer) => timer.status === "Ringing").map((timer) => [`clock:timer:${timer.id}`, { kind: "timer", id: timer.id, title: timer.label || "Timer", body: "Time is up" }] as const),
+    ...alarms.items.filter((alarm) => alarm.phase === "Ringing").map((alarm) => [`clock:alarm:${alarm.id}`, { kind: "alarm", id: alarm.id, title: visibleText(alarm.label) ?? "Alarm", body: `${pad(alarm.hour)}:${pad(alarm.minute)}` }] as const),
+    ...timers.items.filter((timer) => timer.status === "Ringing").map((timer) => [`clock:timer:${timer.id}`, { kind: "timer", id: timer.id, title: visibleText(timer.label) ?? "Timer", body: "Time is up" }] as const),
   ])
+}
+
+export function clockZoneOf(zone: string | undefined, fallback: () => string): string {
+  return visibleId(zone) ?? fallback()
 }
 
 function earliest(...instants: readonly number[]): number {
@@ -127,7 +158,7 @@ export effect function openClockStores(directory: string, now: number) {
 export effect function openClockKeeper(options: ClockKeeperOptions) {
   const zoneOf = options.zone ?? deviceZone
   effect function moment() {
-    return { now: try (options.now ?? Clock.currentTimeMillis), zone: zoneOf() } satisfies Moment
+    return { now: try (options.now ?? Clock.currentTimeMillis), zone: clockZoneOf(zoneOf(), deviceZone) } satisfies Moment
   }
   const opened = try moment()
   const touched = try Ref.make(false)
