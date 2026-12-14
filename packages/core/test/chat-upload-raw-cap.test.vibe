@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { maxRawBytesForBase64 } from "../src/chat-upload-limits.vibe"
+
+it("a raw upload is sized only from a base64 cap that can hold (spec/core/protocols.md)", () => {
+  assert.strictEqual(maxRawBytesForBase64(Number.NaN), 0)
+  assert.strictEqual(maxRawBytesForBase64(-8), 0)
+  assert.strictEqual(maxRawBytesForBase64(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(maxRawBytesForBase64(10.9), 6)
+  assert.strictEqual(maxRawBytesForBase64(8), 6)
+})
