@@ -1,0 +1,10 @@
+// run328a-drive-label-controls
+import { assert, it } from "@effect/vitest"
+import { sanitizeDriveLabel } from "../src/agent/safety.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(sanitizeDriveLabel("a\0b\u200bc"), "a b c")
+    assert.strictEqual(sanitizeDriveLabel(" plain  label "), "plain label")
+  })
+})
