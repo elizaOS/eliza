@@ -957,10 +957,11 @@ export function createMapsPlugin(ports: MapsPluginPorts): AgentPlugin {
   for (const action of actions) {
     showsApp(action, mapsContextDefinition.id)
     if (action.name === "MAPS_PLACE") turnReadsFirst.set(action, (_runtime, message) => nearbyLookup(message) ? [{
+      requiresSuccess: true,
       unverifiedClaim: listsPlaces,
       reads: (params) => text(params.query) !== undefined && params.useCurrentLocation === true &&
         text(params.near) === undefined && text(params.nearSavedPlaceId) === undefined && params.latitude === undefined && params.longitude === undefined,
-      note: "No nearby search ran this turn. Use MAPS_PLACE with the requested query and useCurrentLocation=true before listing places or distances. Use only its results or explain why the search is unavailable. Do not start directions.",
+      note: "No nearby search succeeded this turn. Use MAPS_PLACE with the requested query and useCurrentLocation=true before listing places or distances. Use only its results or explain why the search is unavailable. Do not start directions.",
       notRead: "I couldn't verify nearby results with Maps.",
     }] : [])
     turnNotes.set(action, (runtime, message) => {

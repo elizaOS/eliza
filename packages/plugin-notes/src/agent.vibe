@@ -712,7 +712,7 @@ function asksForSavedNotes(message: Memory): boolean {
   if (context.observation?.sensitive || context.reviewedEmail || context.browserPage || context.useSelectedVoiceNoteTranscript) return false
   const words = unwrapUserMessageText(message).trim().toLowerCase().replace(/\s+/gu, " ").replace(/[.!?]+$/u, "")
     .replace(/^(?:(?:can|could|would) you )?(?:please )?/u, "")
-  return /^(?:(?:what|which) (?:saved )?notes (?:do i have(?: saved)?|have i saved)|list (?:all (?:of )?)?my (?:saved )?notes)$/u.test(words)
+  return /^(?:(?:what|which) (?:saved )?notes (?:do i have(?: saved)?|have i saved)|list (?:all (?:of )?)?my (?:saved )?notes)(?: (?:right )?now)?$/u.test(words)
 }
 
 export function notesPlugin(notes: NotesCollection, ownerId?: Memory["entityId"]): AgentPlugin {

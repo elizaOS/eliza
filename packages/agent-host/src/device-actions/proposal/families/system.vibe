@@ -189,10 +189,10 @@ type UpdateRequest = "check" | "system" | "explain"
 
 const checkForApp = /^(?:check|look) for (?:(?:any|an?|the) )?(?:(?:new|latest) )?(?:(?:alpha|app) )?updates?(?: (?:for|to) alpha)?$/u
 const appAvailable = /^check (?:if|whether) (?:there(?: is| are|'s) (?:an? |any |a new )?(?:alpha )?updates?(?: for alpha)?|alpha is up[- ]to[- ]date)$/u
-const appCurrent = /^(?:am i|is alpha) up[- ]to[- ]date$/u
+const appCurrent = /^(?:am i up[- ]to[- ]date|is (?:alpha|my (?:alpha )?app|the alpha app) (?:up[- ]to[- ]date|current))$/u
 const installApp = /^(?:update alpha|install (?:the |an? )?(?:latest |new )?(?:alpha )?update(?: for alpha)?)$/u
 const checkSystem = /^(?:(?:check|look) for (?:(?:any|an?|new) )?(?:android(?: system)?|system|os|operating system) (?:software )?updates?|check for updates (?:for|to) (?:android|the (?:system|os))|is (?:android|my system) up[- ]to[- ]date)$/u
-const explainUpdate = /^(?:(?:how|where) (?:do i|can i|to) (?:install|download|check for) (?:an? |the |this |that )?(?:alpha )?updates?|(?:what(?:'s| is) new|what changed) in (?:the |this )?(?:alpha )?(?:update|release)|(?:show|read|give)(?: me)? (?:the )?release notes)$/u
+const explainUpdate = /^(?:(?:how|where) (?:do i|can i|to) (?:install|download|check for) (?:an? |the |this |that )?(?:latest |new )?(?:alpha )?updates?|(?:what(?:'s| is) new|what changed) in (?:the |this )?(?:alpha )?(?:update|release)|(?:show|read|give)(?: me)? (?:the )?release notes)$/u
 const explainOffer = /^(?:how|where) (?:do i|can i|to) (?:install|download) (?:it|this|that)$/u
 
 export function alphaUpdateRequest(turn: DeviceTurn): UpdateRequest | undefined {

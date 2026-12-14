@@ -337,11 +337,12 @@ function shownFile(turn: DeviceTurn, screen: ScreenDescription, words: OwnerScre
 
 function screenNote(turn: DeviceTurn): string | undefined {
   const screen = screenOf(turn)
-  if (!offered(turn) || screen === undefined) return undefined
+  if (screen === undefined) return undefined
   const words = requestWords(turn, screen)
-  const asked = [...new Set(askedOf(turn, words, screen))]
   const file = shownFile(turn, screen, words)
   if (file !== undefined) return file.note
+  if (!offered(turn)) return undefined
+  const asked = [...new Set(askedOf(turn, words, screen))]
   const lead = asked.length === 1 ? `${screenNow} The owner's words ask for ${asked[0]}: propose exactly that now, not a reply telling them to tap it.` : screenNow
   const question = words.kind === "Command" ? questionNote(words.command, screen, asked.length > 0) : questionNote("", screen, false)
   return `${lead}${question}`

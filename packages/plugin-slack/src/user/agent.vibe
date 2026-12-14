@@ -79,7 +79,7 @@ effect function slackbotScope(runtime: IAgentRuntime, message: Memory, { workspa
   if (/(?:^|\s)#[\p{L}\p{N}_.-]+\b.*\b(?:about|regarding|for)$/iu.test(before) || /^(?:[’']s )?(?:(?:messages?|posts?|said) )?in #[\p{L}\p{N}_.-]+[!?]*$/iu.test(after)) return undefined
   if (/\b(?:mentions? of|mentioning|containing|called|named|(?:messages?|threads?|posts?|chats?|dms?) (?:about|regarding))$/iu.test(before)) return undefined
   const scope = /\b(?:dms?|(?:private|direct) (?:messages?|chats?|conversations?)) (?:with|from)$/iu.test(before) ||
-    /^(?:[’']s )?(?:in (?:my |our )?)?(?:dms?|(?:private|direct) (?:messages?|chats?|conversations?))\b/iu.test(after) ? "direct" : "sender"
+    /^(?:[’']s )?(?:(?:(?:messages?|posts?) )?in (?:my |our )?)?(?:(?:latest|last|recent|newest|most recent|unread|new) )?(?:dms?|(?:private|direct) (?:messages?|chats?|conversations?))\b/iu.test(after) ? "direct" : "sender"
   const previous = /(?:^| )(\S+) (?:and|plus|as well as|&)(?: (?:messages? from|from|with))?$/iu.exec(before)?.[1]
   const next = /^(?:[’']s )?(?:(?:messages?|dms?) )?(?:and|plus|as well as|&) (?:from )?(.+?)$/iu.exec(after)?.[1]
   const other = (previous ?? next)?.replace(/[?!.]+$/u, "").replace(/ (?:messages?|dms?|today|yesterday|said|say)$/iu, "").replace(/[’']s$/iu, "")

@@ -1240,9 +1240,9 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
       conversation.push({ role: "user", content: "Note from the agent host: Your last response gave more than one terminal decision. None of its tools ran. Give one answer or a set of actions without a competing terminal decision." })
       continue plan
     }
-    const reply = dispositions.find(({ name }) => name === "REPLY")
     const rawWork = taken >= maxPlanSteps ? [] : answered.toolCalls.filter(({ name }) => !messageServiceActions.has(name))
     const { calls: work, cues: writtenCues } = cueOf(rawWork)
+    const reply = holdPreview && work.length > 0 ? undefined : dispositions.find(({ name }) => name === "REPLY")
     work.forEach((call, index) => {
       const cue = writtenCues[index]
       if (cue !== undefined) cueByCall.set(call, cue)
