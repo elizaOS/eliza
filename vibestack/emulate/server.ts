@@ -291,7 +291,7 @@ export function paginateSlice<T>(
   cursor: string | undefined,
   limit: number,
 ): { readonly items: readonly T[]; readonly nextCursor: string; readonly hasMore: boolean } {
-  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(Math.floor(limit), 200)) : 200;
+  const safeLimit = Number.isNaN(limit) || limit === Number.POSITIVE_INFINITY ? 200 : Math.max(1, Math.min(Math.floor(limit), 200));
   let offset = 0;
   if (cursor && cursor.length > 0) {
     const decoded = Number(Buffer.from(cursor, "base64url").toString("utf8"));
