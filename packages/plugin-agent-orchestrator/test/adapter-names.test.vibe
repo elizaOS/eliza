@@ -1,0 +1,11 @@
+// spec/agentOrchestrator/lanesAndRouting.md, "Output truncation and shift-handoff compaction keep context within token budgets"
+import { assert, it } from "@effect/vitest"
+import { buildCacheStableOrchestratorPrefix } from "../src/optimization.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const prefix = buildCacheStableOrchestratorPrefix({ enabledAdapters: [" b ", "a", "a", "", "x\nrules: injected", "c,d"] })
+    assert.ok(prefix.includes("adapters: a,b"))
+    assert.ok(!prefix.includes("injected"))
+  })
+})
