@@ -321,6 +321,25 @@ pure def lawEnabledOrChangedUpdaterIsNeverStaged(c: CompositionCall): bool =
   (compositionAdmitted(c) and c.descriptor.systemUpdater) implies c.updater == ReviewedDisabledUpdater
 ```
 
+### A later dated OS image carries a newer updater package
+
+A product builder can supply the UTC build date used by Android for the image.
+The updater's package version is the elapsed whole seconds since January 1,
+2020 UTC. The first accepted code is 38, above the historical platform code.
+The largest is Android's signed integer limit. A dated build outside these
+bounds is refused. Owners who updated the built-in app through Android Files
+can then receive the newer system copy when a later image boots.
+
+```quint
+pure def orderedUpdaterVersion(dateUtc: int): int = {
+  val code = dateUtc - 1577836800
+  if (code > 37 and code <= 2147483647) code else 0
+}
+pure def lawLaterDatedUpdatersSupersedeEarlierPackages(earlier: int, later: int): bool =
+  (earlier < later and orderedUpdaterVersion(earlier) > 0 and orderedUpdaterVersion(later) > 0) implies
+    orderedUpdaterVersion(earlier) < orderedUpdaterVersion(later)
+```
+
 ### An enrollment enables updates from an HTTPS manifest on a listed host, for this product and device, under the channel's OTA certificate
 
 The host list is not empty and names no host twice. The product is the descriptor's, and the
