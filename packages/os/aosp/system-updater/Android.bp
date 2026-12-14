@@ -14,8 +14,21 @@ java_library {
     sdk_version: "system_current",
 }
 
-android_app {
+soong_config_module_type {
+    name: "eliza_versioned_updater_app",
+    module_type: "android_app",
+    config_namespace: "eliza_system_updater",
+    value_variables: ["version_code"],
+    properties: ["aaptflags"],
+}
+
+eliza_versioned_updater_app {
     name: "ElizaSystemUpdater",
+    soong_config_variables: {
+        version_code: {
+            aaptflags: ["--version-code", "%s"],
+        },
+    },
     manifest: "AndroidManifest.xml",
     srcs: ["host/**/*.java"],
     resource_dirs: ["res"],
