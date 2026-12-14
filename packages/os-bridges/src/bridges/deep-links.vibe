@@ -20,7 +20,28 @@ export { deepLinksPlugin }
 
 const PLUGIN = "ElizaDeepLinks"
 const Receipt = Schema.Int.check(Schema.isGreaterThan(0)).pipe(Schema.brand("LinkReceipt"))
-const Link = Schema.Struct({ receipt: Receipt, url: Schema.String.check(Schema.isPattern(/^\S(?:[^\r\n]*\S)?$/)) })
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+// A followed link must name a visible address: \S alone admitted a url
+// made only of blank-rendering characters, which was then delivered and
+// opened (and its receipt consumed) as if a real link had been followed.
+// The first and last characters must render visibly; blank-rendering
+// characters inside a visible url are left exactly as given.
+const VISIBLE_EDGE = "[^\\s\\p{Default_Ignorable_Code_Point}\\u115F\\u1160\\u2800\\u3164\\uFFA0\\uFFFC\\u{16FE4}\\p{Cc}\\p{Cf}\\uFFF9-\\uFFFB\\u{13430}-\\u{1343F}]"
+const Link = Schema.Struct({ receipt: Receipt, url: Schema.String.check(Schema.isPattern(new RegExp(`^${VISIBLE_EDGE}(?:[^\\r\\n]*${VISIBLE_EDGE})?$`, "u"))) })
 const Pending = Schema.Struct({ link: Schema.NullOr(Link) })
 schema Cleared { cleared: boolean }
 
