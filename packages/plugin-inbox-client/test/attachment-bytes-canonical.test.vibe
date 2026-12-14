@@ -1,0 +1,11 @@
+// spec/inbox/outgoing.md, "Outgoing attachments fit both the account's policy and the shared limits"
+import { assert, it } from "@effect/vitest"
+import { attachmentBytes } from "../src/mailbox/attachments.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(attachmentBytes({ dataBase64: "!!!!" }), Number.POSITIVE_INFINITY)
+    assert.strictEqual(attachmentBytes({ dataBase64: "QQ==QQ==" }), Number.POSITIVE_INFINITY)
+    assert.strictEqual(Number.isFinite(attachmentBytes({ dataBase64: "QQ==" })), true)
+  })
+})

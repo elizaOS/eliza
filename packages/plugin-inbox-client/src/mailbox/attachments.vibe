@@ -52,6 +52,7 @@ export const outgoingAttachmentLimits = { maximumFiles, maximumTotalBytes } as c
 export error OutgoingAttachmentsRefused { check: Exclude<OutgoingCheck, "OutgoingFits">; maximumFiles: number; maximumBytes: number }
 
 export function attachmentBytes(file: { readonly dataBase64: string }): number {
+  if (canonicalBytes(file.dataBase64) === undefined) return Number.POSITIVE_INFINITY
   const padding = file.dataBase64.endsWith("==") ? 2 : file.dataBase64.endsWith("=") ? 1 : 0
   return encodedBytes(file.dataBase64.length, padding)
 }
