@@ -1,0 +1,116 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  buildModelInputBudget,
+  DEFAULT_CONTEXT_WINDOW_TOKENS,
+  DEFAULT_INPUT_RESERVE_TOKENS,
+  estimateTokensFromChars,
+  withModelInputBudgetProviderOptions,
+} from "../src/protocol.vibe"
+
+describe("model input budget estimation and provider option attachment", () => {
+  it('measures individual fields when completeRequest is undefined and falls back on non-positive context windows (spec/core/models.md, "Admission checks the complete request without changing its source bytes")', () => {
+    const budget = buildModelInputBudget({
+      completeRequest: undefined,
+      messages: [
+        { role: "user", content: "Summarize the full quarterly financial report." },
+      ],
+      system: "Be concise.",
+      estimationMode: "utf8-upper-bound",
+    })
+    assert.strictEqual(budget.estimatedInputTokens > 0, true)
+
+    const heuristicBudget = buildModelInputBudget({
+      completeRequest: undefined,
+      prompt: "0123456789abcdef",
+    })
+    assert.strictEqual(heuristicBudget.estimatedInputTokens, estimateTokensFromChars(16))
+
+    const negativeWindow = buildModelInputBudget({
+      prompt: "hello",
+      contextWindowTokens: -4096,
+    })
+    assert.strictEqual(negativeWindow.contextWindowTokens, DEFAULT_CONTEXT_WINDOW_TOKENS)
+    assert.strictEqual(
+      negativeWindow.dispatchThresholdTokens,
+      DEFAULT_CONTEXT_WINDOW_TOKENS - DEFAULT_INPUT_RESERVE_TOKENS,
+    )
+
+    assert.strictEqual(Object.is(estimateTokensFromChars(-0), 0), true)
+    assert.strictEqual(estimateTokensFromChars(-14), 0)
+    assert.strictEqual(estimateTokensFromChars(Number.NaN), 0)
+    assert.strictEqual(estimateTokensFromChars(Number.NEGATIVE_INFINITY), 0)
+  })
+
+  it('ignores array and inherited eliza fields when attaching model input budget to provider options (spec/core/models.md, "Admission checks the complete request without changing its source bytes")', () => {
+    const budget = buildModelInputBudget({
+      completeRequest: { prompt: "hello" },
+      estimationMode: "utf8-upper-bound",
+    })
+
+    const withArrayEliza = withModelInputBudgetProviderOptions(
+      {
+        openai: { store: false },
+        eliza: ["stray-entry"],
+      } as Record<string, unknown>,
+      budget,
+    )
+    assert.deepStrictEqual(withArrayEliza, {
+      openai: { store: false },
+      eliza: { modelInputBudget: budget },
+    })
+
+    const inheritedProviderOptions = Object.assign(
+      Object.create({ eliza: { inheritedSecret: true } }),
+      { anthropic: { cache: true } },
+    ) as Record<string, unknown>
+    const attachedInherited = withModelInputBudgetProviderOptions(
+      inheritedProviderOptions,
+      budget,
+    )
+    assert.deepStrictEqual(attachedInherited, {
+      anthropic: { cache: true },
+      eliza: { modelInputBudget: budget },
+    })
+
+    const attachedNull = withModelInputBudgetProviderOptions(
+      null as unknown as Record<string, unknown>,
+      budget,
+    )
+    assert.deepStrictEqual(attachedNull, {
+      eliza: { modelInputBudget: budget },
+    })
+  })
+
+  it('preserves explicit completeRequest authority, positive windows, zero reserve, and existing own eliza options (spec/core/models.md, "Admission checks the complete request without changing its source bytes")', () => {
+    const complete = buildModelInputBudget({
+      completeRequest: "abcd",
+      prompt: "this fallback field must not be added when completeRequest is defined",
+      contextWindowTokens: 32_000,
+      reserveTokens: 0,
+      estimationMode: "utf8-upper-bound",
+    })
+    assert.deepStrictEqual(complete, {
+      estimatedInputTokens: 4,
+      contextWindowTokens: 32_000,
+      reserveTokens: 0,
+      dispatchThresholdTokens: 32_000,
+      estimationMode: "utf8-upper-bound",
+    })
+
+    assert.strictEqual(estimateTokensFromChars(7), 2)
+    assert.strictEqual(estimateTokensFromChars(8), 3)
+
+    const merged = withModelInputBudgetProviderOptions<Record<string, unknown>>(
+      {
+        eliza: { traceId: "trace-1" },
+        google: { tier: "standard" },
+      },
+      complete,
+    )
+    assert.deepStrictEqual(merged, {
+      eliza: { traceId: "trace-1", modelInputBudget: complete },
+      google: { tier: "standard" },
+    })
+  })
+})

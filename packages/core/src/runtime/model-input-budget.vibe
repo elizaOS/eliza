@@ -52,6 +52,7 @@ effect function totalMeasure(values: readonly unknown[], mode: EstimationMode): 
 }
 
 export function estimateTokensFromChars(chars: number): number {
+  if (!Number.isFinite(chars) || chars <= 0) return 0
   return Math.ceil(chars / 3.5)
 }
 
@@ -74,7 +75,7 @@ interface ModelInput {
 effect function estimateModelInputTokens(args: ModelInput): number!ElizaError {
   const estimationMode = args.estimationMode ?? "heuristic"
   const upperBound = estimationMode === "utf8-upper-bound"
-  if (Object.hasOwn(args, "completeRequest")) {
+  if (Object.hasOwn(args, "completeRequest") && args.completeRequest !== undefined) {
     const measured = try textMeasure(args.completeRequest, estimationMode)
     return upperBound ? measured : estimateTokensFromChars(measured)
   }
@@ -108,12 +109,15 @@ export effect function buildModelInputBudget(args: ModelInput & {
   reserveTokens?: number
   modelName?: string
 }): ModelInputBudget!ElizaError {
-  const explicitWindow = Number.isFinite(args.contextWindowTokens) && args.contextWindowTokens
+  const explicitWindow = typeof args.contextWindowTokens === "number"
+      && Number.isFinite(args.contextWindowTokens)
+      && args.contextWindowTokens > 0
     ? Math.max(1, Math.floor(args.contextWindowTokens))
     : undefined
 
   const contextWindowTokens = explicitWindow ?? DEFAULT_CONTEXT_WINDOW_TOKENS
-  const reserveTokens = Number.isFinite(args.reserveTokens) && args.reserveTokens !== undefined
+  const reserveTokens = typeof args.reserveTokens === "number"
+      && Number.isFinite(args.reserveTokens)
     ? Math.max(0, Math.floor(args.reserveTokens))
     : DEFAULT_INPUT_RESERVE_TOKENS
 
@@ -136,11 +140,21 @@ export const buildModelInputBudgetOrThrow = thrown(buildModelInputBudget)
 export function withModelInputBudgetProviderOptions<
   T extends Record<string, unknown>,
 >(providerOptions: T, budget: ModelInputBudget): T {
-  const eliza = typeof providerOptions.eliza === "object" && providerOptions.eliza !== null
-    ? (providerOptions.eliza as Record<string, unknown>)
+  const baseOptions = typeof providerOptions === "object"
+      && providerOptions !== null
+      && !Array.isArray(providerOptions)
+    ? providerOptions
+    : ({} as T)
+  const rawEliza = Object.hasOwn(baseOptions, "eliza")
+    ? baseOptions.eliza
+    : undefined
+  const eliza = typeof rawEliza === "object"
+      && rawEliza !== null
+      && !Array.isArray(rawEliza)
+    ? (rawEliza as Record<string, unknown>)
     : {}
   return {
-    ...providerOptions,
+    ...baseOptions,
     eliza: {
       ...eliza,
       modelInputBudget: budget,
