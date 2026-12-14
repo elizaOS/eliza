@@ -1,0 +1,16 @@
+// spec/core/actionPlanning.md, "Only a registered action with valid arguments and a permitted role is invoked"
+import { assert, it } from "@effect/vitest"
+import { validateSchema } from "../src/actions/validate-tool-args.vibe"
+
+it("mutating a defaulted argument does not change the next call's default (spec/core/actionPlanning.md)", () => {
+  const schema = {
+    type: "object",
+    properties: {
+      opts: { type: "object", properties: { n: { type: "number" } }, default: { n: 1 } },
+    },
+  } as never
+  const first = validateSchema(schema, {}, "", []) as { opts: { n: number } }
+  first.opts.n = 99
+  const second = validateSchema(schema, {}, "", []) as { opts: { n: number } }
+  assert.strictEqual(second.opts.n, 1)
+})

@@ -119,6 +119,10 @@ function validateNumberBounds(
   }
 }
 
+function copyDefault(value: unknown): unknown {
+  return typeof value === "object" && value !== null ? structuredClone(value) : value
+}
+
 function validateObject(
   schema: JsonSchema,
   value: Record<string, unknown>,
@@ -183,7 +187,7 @@ function validateObject(
       childSchema.default !== undefined
       && !(schema.required ?? []).includes(key)
     ) {
-      defineOwnValue(output, key, childSchema.default)
+      defineOwnValue(output, key, copyDefault(childSchema.default))
     }
   }
 
