@@ -1,0 +1,10 @@
+// spec/meetings/index.md, "Story: Join a meeting as a disclosed transcription guest"
+import { assert, it } from "@effect/vitest"
+import { redactMeetingUrl } from "../src/types.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(redactMeetingUrl("https://meet.example/j/1?pwd\u200b=hunter2&api_key=abc&x=1"), "https://meet.example/j/1?pwd\u200b=[redacted]&api_key=[redacted]&x=1")
+    assert.strictEqual(redactMeetingUrl("https://meet.example/j/1?pwd=hunter2"), "https://meet.example/j/1?pwd=[redacted]")
+  })
+})
