@@ -204,7 +204,7 @@ export effect function validateDecisionParams(params: DecisionParams, provider: 
       })
     }
   }
-  if (params.timeoutMs !== undefined && (!Number.isFinite(params.timeoutMs) || params.timeoutMs <= 0)) {
+  if (params.timeoutMs !== undefined && (!Number.isFinite(params.timeoutMs) || params.timeoutMs <= 0 || params.timeoutMs > 4_294_967_295)) {
     throw new DecisionModelFailed({
       provider,
       stage: "validation",

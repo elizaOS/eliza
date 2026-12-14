@@ -1,0 +1,11 @@
+// run330a-decision-timeout-overflow
+import { assert, it } from "@effect/vitest"
+import { validateDecisionParams } from "../src/validation.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const questions = { q1: { type: "noul", instructions: "ok" } }
+    assert.strictEqual(Effect.runSyncExit(validateDecisionParams({ state: {}, questions, timeoutMs: 1e308 }, "test"))._tag, "Failure")
+    assert.strictEqual(Effect.runSyncExit(validateDecisionParams({ state: {}, questions, timeoutMs: 2000 }, "test"))._tag, "Success")
+  })
+})
