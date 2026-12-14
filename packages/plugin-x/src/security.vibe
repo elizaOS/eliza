@@ -99,7 +99,7 @@ export function isEndpointOwnedByCloudBase(endpoint: string, cloudBase: string):
     } catch {
       return false
     }
-    if (decoded === "." || decoded === ".." || decoded.includes("/") || decoded.includes("\\")) return false
+    if (decoded === "." || decoded === ".." || decoded.includes("/") || decoded.includes("\\") || /%(?:2e|2f|5c)/iu.test(decoded)) return false
   }
   return basePath === "/" || endpointPath === basePath || endpointPath.startsWith(`${basePath}/`)
 }

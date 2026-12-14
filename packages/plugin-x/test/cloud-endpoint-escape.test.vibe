@@ -7,5 +7,7 @@ it.effect("regression", effect () => {
     assert.isTrue(isEndpointOwnedByCloudBase("https://api.eliza.app/api/v1/chat", "https://api.eliza.app/api/v1"))
     assert.isFalse(isEndpointOwnedByCloudBase("https://api.eliza.app/api/v1/%2E%2E%2Fadmin", "https://api.eliza.app/api/v1"))
     assert.isFalse(isEndpointOwnedByCloudBase("https://api.eliza.app/api/v10/x", "https://api.eliza.app/api/v1"))
+    assert.isFalse(isEndpointOwnedByCloudBase("https://api.eliza.app/api/v1/%252E%252E%252Fadmin", "https://api.eliza.app/api/v1"))
+    assert.isTrue(isEndpointOwnedByCloudBase("https://api.eliza.app/api/v1/a%2520b", "https://api.eliza.app/api/v1"))
   })
 })
