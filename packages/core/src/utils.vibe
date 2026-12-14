@@ -346,7 +346,9 @@ export function parseKeyValueXml<T = Record<string, unknown>>(
   if (children === null) return null
   const result: Record<string, unknown> = {}
   for (const { tag: key, inner } of children) {
-    const value = unescapeBasicXmlEntities(inner).trim()
+    const value = unescapeBasicXmlEntities(
+      stripXmlProcessingInstructions(inner),
+    ).trim()
     const listItemTag = XML_LIST_ITEM_TAGS[key]
     if (listItemTag) {
       const hasXmlTags = value && listItemTag.test(value)
@@ -397,6 +399,13 @@ function scanXmlElements(
     if (visits > MAX_XML_CLOSE_VISITS) return null
     const openIdx = input.indexOf("<", i)
     if (openIdx === -1) break
+    if (input.startsWith("<?", openIdx)) {
+      const instructionEnd = input.indexOf("?>", openIdx + 2)
+      if (instructionEnd !== -1) {
+        i = instructionEnd + 2
+        continue
+      }
+    }
     if (
       input.startsWith("</", openIdx)
       || input.startsWith("<!--", openIdx)
@@ -469,6 +478,22 @@ function findMatchingXmlClose(
     if (visits > MAX_XML_CLOSE_VISITS || depth > MAX_XML_NEST_DEPTH) {
       return -1
     }
+    const instructionStart = input.indexOf("<?", cursor)
+    if (instructionStart !== -1) {
+      const nextCloseAt = input.indexOf(closeSeq, cursor)
+      const nextOpenAt = findNextExactXmlOpen(input, tag, cursor)
+      const nextEvent = Math.min(
+        nextCloseAt === -1 ? Infinity : nextCloseAt,
+        nextOpenAt === -1 ? Infinity : nextOpenAt,
+      )
+      if (instructionStart < nextEvent) {
+        const instructionEnd = input.indexOf("?>", instructionStart + 2)
+        if (instructionEnd !== -1) {
+          cursor = instructionEnd + 2
+          continue
+        }
+      }
+    }
     const nextOpen = findNextExactXmlOpen(input, tag, cursor)
     const nextClose = input.indexOf(closeSeq, cursor)
     if (nextClose === -1) return -1
@@ -503,6 +528,19 @@ function findNextExactXmlOpen(
       return found
     }
     cursor = found + prefix.length
+  }
+}
+
+function stripXmlProcessingInstructions(value: string): string {
+  let result = ""
+  let cursor = 0
+  for (;;) {
+    const start = value.indexOf("<?", cursor)
+    if (start === -1) return result + value.slice(cursor)
+    const end = value.indexOf("?>", start + 2)
+    if (end === -1) return result + value.slice(cursor)
+    result += value.slice(cursor, start)
+    cursor = end + 2
   }
 }
 
