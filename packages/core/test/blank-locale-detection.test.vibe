@@ -6,6 +6,8 @@ it("no locale is resolved from blank-rendering text", () => {
   assert.strictEqual(detectLocaleFromText("ho\u200bla, gracias"), "es")
   assert.strictEqual(detectLocaleFromText("bon\u200bjour, merci"), "fr")
   assert.strictEqual(detectLocaleFromText("\u200b"), null)
+  assert.strictEqual(detectLocaleFromText("hola\nmundo"), "es")
+  assert.strictEqual(detectLocaleFromText("hola\tmundo"), "es")
   assert.strictEqual(resolveOwnerLocale({ ownerLocale: "\u200b", recentMessage: "hola, gracias" }), "es")
   assert.strictEqual(resolveOwnerLocale({ ownerLocale: "\uFFFC", defaultLocale: "fr" }), "fr")
   assert.strictEqual(resolveOwnerLocale({ defaultLocale: "\u{16FE4}" }), "en")
