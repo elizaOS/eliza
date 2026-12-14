@@ -1,0 +1,11 @@
+// run319a-coding-basename-slash
+import { assert, it } from "@effect/vitest"
+import { basename } from "../src/lib/format.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.equal(basename("src/lib/"), "lib")
+    assert.equal(basename("src\\lib\\"), "lib")
+    assert.equal(basename("src/lib/format.vibe"), "format.vibe")
+  })
+})
