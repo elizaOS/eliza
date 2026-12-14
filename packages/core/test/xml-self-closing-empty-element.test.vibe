@@ -1,0 +1,49 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseKeyValueXml } from "../src/utils.vibe"
+
+it("self-closing XML elements parse as empty fields, like explicit empty elements (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><thought/><actions/></response>"),
+    { thought: "", actions: [] },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><thought>hi</thought><actions/></response>"),
+    { thought: "hi", actions: [] },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><thought /><name>Alice</name></response>"),
+    { thought: "", name: "Alice" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><providers/><evaluators/></response>"),
+    { providers: [], evaluators: [] },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml("<output><thought/><name>Alice</name></output>"),
+    { thought: "", name: "Alice" },
+  )
+  // Identical to the explicit empty-element spelling.
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><thought></thought><actions></actions></response>"),
+    { thought: "", actions: [] },
+  )
+  // A lone self-closing tag is not a wrapper, matching a lone empty element.
+  assert.strictEqual(parseKeyValueXml("<thought/>"), null)
+  assert.strictEqual(parseKeyValueXml("<thought></thought>"), null)
+  // Self-closing markup before or inside a field is untouched.
+  assert.deepStrictEqual(
+    parseKeyValueXml("<br/><response><thought>hi</thought></response>"),
+    { thought: "hi" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml("<response><thought>a<br/>b</thought></response>"),
+    { thought: "a<br/>b" },
+  )
+  assert.deepStrictEqual(
+    parseKeyValueXml(
+      "<response><thought><thought/></thought><name>Alice</name></response>",
+    ),
+    { thought: "<thought/>", name: "Alice" },
+  )
+})
