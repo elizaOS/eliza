@@ -802,6 +802,10 @@ module edge {
 import { ConnectorInteractionProfileRegistry } from edge
 export { ConnectorInteractionProfileRegistry }
 
+export function interactionMatrixCell(value: string): string {
+  return value.replace(/\|/g, "\\|").replace(/[\r\n]+/g, " ")
+}
+
 export effect function renderInteractionCapabilityMatrix(
   profiles: readonly ConnectorInteractionCapabilityProfile[],
 ): string!ElizaError {
@@ -815,7 +819,7 @@ export effect function renderInteractionCapabilityMatrix(
       const modes = INTERACTION_BLOCK_KINDS.map(
         (kind) => `${kind}:${profile.blocks[kind].modes.join("→")}`,
       ).join("<br>")
-      return `| ${profile.connector.source} | ${profile.connector.accountId} | ${profile.target.kind}:${profile.target.id} | ${modes} | ${profile.limits.buttons.maxCallbackBytes} | ${
+      return `| ${interactionMatrixCell(profile.connector.source)} | ${interactionMatrixCell(profile.connector.accountId)} | ${interactionMatrixCell(profile.target.kind)}:${interactionMatrixCell(profile.target.id)} | ${modes} | ${profile.limits.buttons.maxCallbackBytes} | ${
         profile.limits.attachments.supported
           ? `${profile.limits.attachments.maxCount} × ${profile.limits.attachments.maxBytesEach}`
           : "none"

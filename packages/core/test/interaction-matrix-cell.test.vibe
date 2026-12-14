@@ -1,0 +1,9 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { interactionMatrixCell } from "../src/messaging/interaction-profiles.vibe"
+
+it("an interaction profile stays on its own matrix row (spec/core/messaging.md, 'Story: Dispatch through a selected connector account')", () => {
+    assert.strictEqual(interactionMatrixCell("a|b"), "a\\|b")
+    assert.strictEqual(interactionMatrixCell("a\nb\r\nc"), "a b c")
+    assert.strictEqual(interactionMatrixCell("discord"), "discord")
+})
