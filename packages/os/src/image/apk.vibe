@@ -556,11 +556,14 @@ export effect function javaMajorVersion(javaHome: string) {
   const files = try FileSystem.FileSystem
   const path = try Path.Path
   const release = (files.readFileString(path.join(javaHome, "release")) catch () => "")
-  const reported = /JAVA_VERSION="?(\d+)/.exec(release)?.[1] ?? /version "?(\d+)/.exec((effect {
+  const reported = /JAVA_VERSION="?(\d+(?:\.\d+)?)/.exec(release)?.[1] ?? /version "?(\d+(?:\.\d+)?)/.exec((effect {
     const result = try runTool(path.join(javaHome, "bin", "java"), ["-version"], undefined)
     return `${result.stderr}${result.stdout}`
   } catch () => ""))?.[1]
-  return reported === undefined ? undefined : Number(reported)
+  if (reported === undefined) return undefined
+  const [first, second] = reported.split(".")
+  // Legacy releases name the major version second: 1.8 is Java 8, not Java 1.
+  return first === "1" && second !== undefined ? Number(second) : Number(first)
 }
 
 export effect function resolveJavaHome(environment: Environment = processEnvironment()) {
