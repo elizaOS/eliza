@@ -1,0 +1,10 @@
+// spec/core/factWrites.md, "Story: Merge every contribution once into its canonical fact"
+import { assert, it } from "@effect/vitest"
+import { mergeStrongerFactMetadata } from "../src/runtime/fact-write-dedupe.vibe"
+
+it("source revisions merge without accompanying evidence ids", () => {
+  const existing = { content: { text: "fact" }, metadata: {} }
+  const incoming = { content: { text: "fact" }, metadata: { extractionSourceRevisions: { doc1: 3 } } }
+  const merged = mergeStrongerFactMetadata(existing as never, incoming as never)
+  assert.deepStrictEqual(merged?.extractionSourceRevisions, { doc1: 3 })
+})

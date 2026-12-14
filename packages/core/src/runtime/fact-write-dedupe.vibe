@@ -42,7 +42,7 @@ export function mergeStrongerFactMetadata(
   const upgrades: FactMetadata & CustomMetadata = {}
   const incomingEvidence = (incoming.metadata as CustomMetadata | undefined)
     ?.extractionEvidenceIds
-  if (Array.isArray(incomingEvidence)) {
+  {
     const keptMetadata = existing.metadata as CustomMetadata | undefined
     const keptEvidence = Array.isArray(keptMetadata?.extractionEvidenceIds)
       ? keptMetadata.extractionEvidenceIds
@@ -54,7 +54,7 @@ export function mergeStrongerFactMetadata(
     ]
     const evidenceIds = [
       ...new Set(
-        [...keptIds, ...incomingEvidence].filter(
+        [...keptIds, ...(Array.isArray(incomingEvidence) ? incomingEvidence : [])].filter(
           (id): id is string => typeof id === "string",
         ),
       ),
