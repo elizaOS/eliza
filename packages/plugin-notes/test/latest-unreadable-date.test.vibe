@@ -1,0 +1,14 @@
+// spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked"
+import { assert, it } from "@effect/vitest"
+import { listIn } from "../src/collection.vibe"
+
+it.effect("regression", effect () => {
+  const note = (id: string, updatedAt: string) => ({
+    id, title: id, body: "", color: "yellow" as const,
+    createdAt: "2026-03-10T00:00:00.000Z", updatedAt,
+  })
+  const latest = try listIn([note("a", "not-a-date"), note("b", "2026-03-10T01:00:00.000Z")], { latestBy: "updatedAt" })
+  try Effect.try(() => {
+    assert.strictEqual(latest.length, 2)
+  })
+})

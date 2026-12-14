@@ -504,6 +504,8 @@ export effect function listIn(notes: readonly StickyNote[], query: NotesQuery): 
     : content === undefined || content.trim() === "" ? eligible : lookupMatches(eligible, "query", content).map(({ note }) => note)
   const latestBy = query.latestBy
   if (latestBy === undefined || matched.length === 0) return matched
-  const newest = Math.max(...matched.map((note) => Date.parse(note[latestBy])))
+  const stamps = matched.map((note) => Date.parse(note[latestBy]))
+  if (stamps.some((stamp) => !Number.isFinite(stamp))) return matched
+  const newest = Math.max(...stamps)
   return matched.filter((note) => Date.parse(note[latestBy]) === newest)
 }
