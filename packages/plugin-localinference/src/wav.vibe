@@ -23,9 +23,19 @@ module pure {
       if (ascii(bytes, at, "fmt ") && size >= 16) {
         format = { encoding: view.getUint16(body, true), channels: view.getUint16(body + 2, true), sampleRate: view.getUint32(body + 4, true), bits: view.getUint16(body + 14, true) }
       } else if (ascii(bytes, at, "data")) {
-        if (format === undefined || format.encoding !== 1 || format.channels !== 1 || format.bits !== 16 || format.sampleRate === 0) return undefined
-        const samples = new Float32Array(Math.floor(size / 2))
-        for (let index = 0; index < samples.length; index++) samples[index] = view.getInt16(body + index * 2, true) / 32768
+        const pcm16 = format?.encoding === 1 && format.bits === 16
+        const float32 = format?.encoding === 3 && format.bits === 32
+        if (format === undefined || (!pcm16 && !float32) || format.channels < 1 || format.sampleRate === 0) return undefined
+        const frameBytes = format.channels * (format.bits / 8)
+        const samples = new Float32Array(Math.floor(size / frameBytes))
+        for (let index = 0; index < samples.length; index++) {
+          let sum = 0
+          for (let channel = 0; channel < format.channels; channel++) {
+            const offset = body + index * frameBytes + channel * (format.bits / 8)
+            sum += pcm16 ? view.getInt16(offset, true) / 32768 : Math.max(-1, Math.min(1, view.getFloat32(offset, true)))
+          }
+          samples[index] = sum / format.channels
+        }
         return { sampleRate: format.sampleRate, samples }
       }
       at = body + size + (size % 2)
