@@ -745,7 +745,16 @@ export function appScript(root: string): "start" | "dev" | undefined {
 /** A terminal colour code, which development servers print around their address. */
 export const COLOUR = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
 /** The address a development server says it serves at, in a line it printed. @throws {never} */
-export const servedAt = (line: string) => line.replace(COLOUR, "").match(/https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d+[^\s]*/)?.[0]?.replace(/[.,;:)\]"'>]+$/, "");
+export const servedAt = (line: string) => {
+  const found = line.replace(COLOUR, "").match(/https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d+[^\s]*/)?.[0]?.replace(/[.,;:)\]"'>]+$/, "");
+  if (!found) return undefined;
+  try {
+    const url = new URL(found);
+    return !url.username && !url.password && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ? found : undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 /** `run()`, or what it returned the last time for the same fingerprint, if `keep` kept it then (cache.ts). */
 export type Remember = <T>(fingerprint: string, run: () => Promise<T>, keep: (result: T) => boolean) => Promise<T>;
