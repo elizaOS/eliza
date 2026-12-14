@@ -91,6 +91,7 @@ export function detectDomainLookalike(address, knownSites) {
   const normalizedHost = skeleton(host),
     normalized = skeleton(domain),
     brand = skeleton(parsed.domainWithoutSuffix ?? "");
+  const hostLabels = normalizedHost.split(".");
   const match = sites.find((site) => {
     const official = parse(site, options),
       label = official.domainWithoutSuffix ?? "";
@@ -98,7 +99,7 @@ export function detectDomainLookalike(address, knownSites) {
       `.${host}.`.includes(`.${site}.`) ||
       `.${normalizedHost}.`.includes(`.${site}.`) ||
       normalized === site ||
-      (label.length >= 5 && (brand === label || oneEdit(brand, label)))
+      (label.length >= 5 && (brand === label || oneEdit(brand, label) || hostLabels.includes(label)))
     );
   });
   return match
