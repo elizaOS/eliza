@@ -1,0 +1,11 @@
+// spec/notes/read.md, "Wire and authored content have different boundaries"
+import { assert, it } from "@effect/vitest"
+import { noteShareText } from "../src/format.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const shared = noteShareText({ title: "Memo", body: "\u200b", format: { kind: "voice", data: { audio: { transcript: "real words" } } } } as never)
+    assert.ok(shared.text.includes("Transcript\nreal words"))
+    assert.ok(!shared.text.includes("\u200b"))
+  })
+})

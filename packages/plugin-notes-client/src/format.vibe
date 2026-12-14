@@ -247,10 +247,12 @@ export function noteShareText(note: StickyNote): NoteShareText {
   const title = note.title.trim() === "" ? "Note" : note.title
   const data = note.format?.data ?? {}
   const authored = projectAuthoredNoteContent(note.format)
-  const body = note.body.startsWith("\n") ? note.body.slice(1) : note.body
+  const body = note.body.replace(/^(?:\r?\n)+/, "")
+  const renders = (value: string): boolean => value.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").trim() !== ""
   const kind = note.format?.kind ?? "text"
   const audio = data.audio
-  const transcript = body.trim() !== "" ? body : isJsonObject(audio) ? stringField(audio, "transcript") : ""
+  const savedTranscript = isJsonObject(audio) ? stringField(audio, "transcript") : ""
+  const transcript = renders(body) ? body : renders(savedTranscript) ? savedTranscript : ""
   const text = kind === "text" ? body
     : kind === "list" ? checklist(authored?.items ?? [])
     : kind === "link" ? [stringField(data, "url"), ...(authored?.clips ?? [])].filter((part) => part !== "").join("\n\n")
