@@ -735,7 +735,7 @@ function serializeToolCallArguments(args: unknown): string {
   return toWellFormedUnicode(safeJsonStringify(args ?? {}))
 }
 
-function normalizeMessageContentToWire(
+export function normalizeMessageContentToWire(
   message: ChatMessage,
   reasoningModel: string | undefined,
   toolNameMap: ReadonlyMap<string, string>,
@@ -785,9 +785,10 @@ function normalizeMessageContentToWire(
             reasoning += toWellFormedUnicode(record.text)
           }
         } else if (record.type === "tool-call") {
-          const id = typeof record.toolCallId === "string" ? record.toolCallId : typeof record.id === "string" ? record.id : ""
-          const rawName = typeof record.toolName === "string" ? record.toolName : typeof record.name === "string" ? record.name : ""
-          if (id && rawName) {
+          const renders = (value: string): string => value.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").trim()
+          const id = renders(typeof record.toolCallId === "string" ? record.toolCallId : typeof record.id === "string" ? record.id : "")
+          const rawName = renders(typeof record.toolName === "string" ? record.toolName : typeof record.name === "string" ? record.name : "")
+          if (id && rawName && !wireCalls.some((call) => call.id === id)) {
             const wireName = toolNameMap.get(rawName) ?? rawName
             wireCalls.push({
               id,
@@ -802,9 +803,13 @@ function normalizeMessageContentToWire(
       }
     }
     for (const call of message.toolCalls ?? []) {
-      const wireName = toolNameMap.get(call.name) ?? call.name
+      const renders = (value: string): string => value.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").trim()
+      const id = renders(call.id)
+      const name = renders(call.name)
+      if (!id || !name || wireCalls.some((kept) => kept.id === id)) continue
+      const wireName = toolNameMap.get(name) ?? name
       wireCalls.push({
-        id: call.id,
+        id,
         type: "function",
         function: {
           name: toWellFormedUnicode(wireName),
