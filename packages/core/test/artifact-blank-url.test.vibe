@@ -1,0 +1,9 @@
+// spec/core/authorization.md, "Memory and artifact scopes preserve their distinct compatibility decisions"
+import { assert, it } from "@effect/vitest"
+import { selectDisclosedArtifactUrl } from "../src/access-control/artifact-disclosure.vibe"
+
+it("an artifact is disclosed only at a url that reads (spec/core/authorization.md, 'Memory and artifact scopes preserve their distinct compatibility decisions')", () => {
+    assert.strictEqual(selectDisclosedArtifactUrl("full", { fullUrl: " " }), null)
+    assert.strictEqual(selectDisclosedArtifactUrl("redacted", { redactedUrl: "  " }), null)
+    assert.strictEqual(selectDisclosedArtifactUrl("full", { fullUrl: "https://example.test/a" })?.url, "https://example.test/a")
+})

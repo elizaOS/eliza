@@ -140,11 +140,11 @@ export function selectDisclosedArtifactUrl(
 ): DisclosedArtifactUrl | null {
   if (disclosure === "none") return null
   if (disclosure === "redacted") {
-    return typeof urls.redactedUrl === "string" && urls.redactedUrl.length > 0
+    return typeof urls.redactedUrl === "string" && urls.redactedUrl.trim().length > 0
       ? { disclosure, url: urls.redactedUrl, redacted: true }
       : null
   }
-  return typeof urls.fullUrl === "string" && urls.fullUrl.length > 0
+  return typeof urls.fullUrl === "string" && urls.fullUrl.trim().length > 0
     ? { disclosure, url: urls.fullUrl, redacted: false }
     : null
 }
