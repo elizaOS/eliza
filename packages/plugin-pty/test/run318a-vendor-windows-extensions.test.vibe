@@ -1,0 +1,10 @@
+// run318a-pty-vendor-windows-extensions
+import { assert, it } from "@effect/vitest"
+import { resolveClaudeCliBin } from "../src/vendor-cli-spec.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const resolved = resolveClaudeCliBin({ env: { PATH: "/bin", PATHEXT: ".EXE;.CMD;.BAT" }, exists: (p: string) => p.endsWith("claude.cmd") })
+    assert.ok(resolved.endsWith("claude.cmd"))
+  })
+})
