@@ -14,10 +14,14 @@ describe("signal read limit", () => {
     try Effect.flip(client.chats({ limit: 999 }))
     try Effect.flip(client.history("chat-1", undefined, Number.NaN))
     try Effect.flip(client.search("hello", undefined, undefined, 2.5))
+    try Effect.flip(client.chats({ limit: 0 }))
+    try Effect.flip(client.history("chat-1", undefined, -3))
     try Effect.try(() => assert.deepStrictEqual(paths, [
       "/api/signal/account/chats?limit=50",
       "/api/signal/account/history?chat=chat-1",
       "/api/signal/account/search?query=hello",
+      "/api/signal/account/chats?limit=0",
+      "/api/signal/account/history?chat=chat-1&limit=0",
     ]))
   })
 })

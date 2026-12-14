@@ -74,6 +74,7 @@ function query(entries: Readonly<Record<string, string | number | undefined>>): 
 }
 
 function readLimit(limit: number | undefined): number | undefined {
+  if (limit !== undefined && Number.isFinite(limit) && limit <= 0) return 0
   return limit !== undefined && Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, signalMaxReadLimit) : undefined
 }
 
