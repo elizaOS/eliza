@@ -106,7 +106,7 @@ export const DEFAULT_CRITERIA_TEMPLATES: Readonly<Record<OrchestratorTaskType, r
 
 export function detectTaskType(goal: string): OrchestratorTaskType {
   const lower = goal.toLowerCase()
-  if (/\b(deploy(?:ment|ing|ed|s)?|publish(?:ing|ed)?|releas(?:e|ing|ed)|ship to cloud)\b/u.test(lower)) return "deploy"
+  if (/\b(deploy(?:ments?|ing|ed|s)?|publish(?:ing|ed|es)?|releas(?:e|es|ing|ed)|ship to cloud)\b/u.test(lower)) return "deploy"
   if (/\b(view|dashboard|ui panel|widget|screen)\b/u.test(lower)) return "view-create"
   if (/\b(build an? app|create an? app|web app|scaffold app)\b/u.test(lower)) return "app-build"
   return "coding"

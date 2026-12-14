@@ -5,5 +5,8 @@ import { detectTaskType } from "../src/verification.vibe"
 it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(detectTaskType("prepare the deployment"), "deploy")
+    assert.strictEqual(detectTaskType("verify the releases"), "deploy")
+    assert.strictEqual(detectTaskType("check the deployments"), "deploy")
+    assert.strictEqual(detectTaskType("watch who publishes"), "deploy")
   })
 })
