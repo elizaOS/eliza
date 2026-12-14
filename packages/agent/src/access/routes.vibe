@@ -5,7 +5,7 @@ const methods = { GET: "Get", POST: "Post", PUT: "Put", PATCH: "Patch", DELETE: 
 const literal = /^[A-Za-z0-9._-]+$/
 const dots = /^\.+$/
 const placeholder = /^\{[a-z][A-Za-z]*\}$/
-const unsafe = /[\u0000-\u0020\u007f\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/
+const unsafe = /[\^@-\u0020\u007f\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/
 const isLiteral = (text: string) => literal.test(text) && !dots.test(text)
 const Path = Schema.String.check(Schema.makeFilter((path) =>
   path.startsWith("/") && path.slice(1).split("/").every((piece) => isLiteral(piece) || placeholder.test(piece))))
@@ -18,7 +18,7 @@ const Pattern = Schema.String.check(Schema.makeFilter((pattern) => {
 }))
 const Method = Schema.Literals(["GET", "POST", "PUT", "PATCH", "DELETE"])
 const Query = Schema.Struct({
-  key: Schema.String,
+  key: Schema.String.check(Schema.isPattern(/^\S+$/)),
   accepts: Schema.Union([
     Schema.Struct({ kind: Schema.Literal("any") }),
     Schema.Struct({ kind: Schema.Literal("pattern"), pattern: Pattern }),
@@ -29,15 +29,23 @@ const Route = Schema.Struct({
   method: Method,
   path: Path,
   stream: Schema.optionalKey(Schema.Boolean),
-  query: Schema.optionalKey(Schema.Array(Query)),
+  query: Schema.optionalKey(Schema.Array(Query).check(Schema.makeFilter((rules) =>
+    new Set(rules.map((rule) => rule.key)).size === rules.length))),
   maxBodyBytes: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
 })
 const RouteGroup = Schema.Struct({
-  prefixes: Schema.Array(Prefix),
+  prefixes: Schema.Array(Prefix).check(Schema.makeFilter((prefixes) =>
+    new Set(prefixes).size === prefixes.length)),
   id: Schema.optionalKey(Pattern),
   routes: Schema.Array(Route),
 })
-export const RouteList = Schema.Union([Schema.Array(Route), Schema.Array(RouteGroup)])
+export const RouteList = Schema.Union([Schema.Array(Route), Schema.Array(RouteGroup)]).check(
+  Schema.makeFilter((list) => {
+    const routes = list.flatMap((entry) => "routes" in entry ? entry.routes : [entry])
+    const keys = routes.map((route) => `${route.method} ${route.path}`)
+    return new Set(keys).size === keys.length
+  }),
+)
 
 export type Route = typeof Route.Type
 export type RouteGroup = typeof RouteGroup.Type

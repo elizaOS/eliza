@@ -1,0 +1,24 @@
+// spec/agent/access/routes.md, "Story: Admit only the routes a product lists"
+import { assert, it } from "@effect/vitest"
+import { Option, Schema } from "effect"
+import { RouteList } from "../src/access/routes.vibe"
+
+const decode = Schema.decodeUnknownOption(RouteList, { onExcessProperty: "error" })
+
+it("a route list names each route and query key once (spec/agent/access/routes.md)", () => {
+  assert.isTrue(Option.isSome(decode([{ method: "GET", path: "/status" }])))
+  assert.isTrue(Option.isNone(decode([
+    { method: "GET", path: "/status" },
+    { method: "GET", path: "/status" },
+  ])))
+  assert.isTrue(Option.isNone(decode([{
+    method: "GET",
+    path: "/status",
+    query: [{ key: "mode", accepts: { kind: "any" } }, { key: "mode", accepts: { kind: "pinned", value: "on" } }],
+  }])))
+  assert.isTrue(Option.isNone(decode([{
+    method: "GET",
+    path: "/status",
+    query: [{ key: "", accepts: { kind: "any" } }],
+  }])))
+})
