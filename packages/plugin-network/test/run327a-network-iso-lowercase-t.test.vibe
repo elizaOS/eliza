@@ -1,0 +1,9 @@
+// run327a-network-iso-lowercase-t
+import { assert, it } from "@effect/vitest"
+import { isoEpochDay } from "../src/dates.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(isoEpochDay("2026-01-02t00:00:00z"), Math.floor(Date.UTC(2026, 0, 2) / 86400000))
+  })
+})
