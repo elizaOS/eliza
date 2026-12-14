@@ -1,0 +1,22 @@
+// spec/relationships/index.md, "A snapshot shows only the asking tenant's graph"
+import { assert, it } from "@effect/vitest"
+import { makeMemoryGraphStore } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  const store = makeMemoryGraphStore({
+    revision: 3,
+    entities: [{ space: "owner", entityId: "ada", entityName: "Ada" }, { space: "other", entityId: "ada", entityName: "Ada" }],
+    edges: [{ edgeSpace: "owner", fromId: "ada", toId: "grace", relation: "knows" }, { edgeSpace: "other", fromId: "ada", toId: "grace", relation: "knows" }],
+    identities: [
+      { tenant: "owner", entity: "ada", identitySource: "email", identityValue: "ada@example.com" },
+      { tenant: "other", entity: "ada", identitySource: "email", identityValue: "ada@other.test" },
+    ],
+  })
+  const snapshot = try store.snapshot("owner")
+  try Effect.try(() => {
+    assert.deepStrictEqual(snapshot.entities.map((entity) => entity.space), ["owner"])
+    assert.deepStrictEqual(snapshot.edges.map((edge) => edge.edgeSpace), ["owner"])
+    assert.deepStrictEqual(snapshot.identities.map((identity) => identity.identityValue), ["ada@example.com"])
+    assert.strictEqual(snapshot.revision, 3)
+  })
+})
