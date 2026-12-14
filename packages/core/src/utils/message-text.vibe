@@ -38,6 +38,8 @@ export function extractUserText(raw: string): string {
       : ""
     if (captured) {
       text = captured
+    } else {
+      return ""
     }
   }
   return text.replace(LANGUAGE_INSTRUCTION_SUFFIX, "").trim()

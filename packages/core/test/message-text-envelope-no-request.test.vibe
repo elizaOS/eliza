@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { extractUserText } from "../src/utils/message-text.vibe"
+
+const envelope = "Answer the user request using the contextual documents"
+
+it("user text comes only from inside the request bounds (spec/core/protocols.md)", () => {
+  assert.strictEqual(extractUserText(`${envelope}\nSECRET DOC BODY`), "")
+  assert.strictEqual(extractUserText(`${envelope}\ndocs<user_request>hello</user_request>`), "hello")
+  assert.strictEqual(extractUserText("plain hello"), "plain hello")
+})
