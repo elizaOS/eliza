@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { cityForZone } from "../src/cities.vibe"
+
+describe("cityForZone zone spelling", () => {
+  it.effect("finds the city a zone spelled in another case names", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(cityForZone(" asia/tokyo ")?.city, "Tokyo")
+      assert.strictEqual(cityForZone("EUROPE/LONDON", "London")?.city, "London")
+    })
+  })
+})
