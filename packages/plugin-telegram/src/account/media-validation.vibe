@@ -96,7 +96,10 @@ export function decodeValidatedProfilePhoto(mime: TelegramProfilePhotoMime, base
   return decodeValidatedMedia(mime, base64)
 }
 
-const unsafeUploadFileNameChars = /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u
+// Blank fillers (Hangul fillers U+115F, U+1160, U+3164 and U+FFA0, and
+// Braille blank U+2800) render as empty space, padding a filename with
+// width nothing can be read from.
+const unsafeUploadFileNameChars = /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u115f\u1160\u2800\u3164\uffa0]/u
 
 export function sanitizeUploadFileName(fileName: string | undefined): string | undefined {
   if (fileName === undefined) return undefined
