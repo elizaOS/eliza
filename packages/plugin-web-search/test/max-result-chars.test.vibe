@@ -1,9 +1,16 @@
 // spec/webSearch/edge.md, "Provider outages stay distinct from zero-hit searches and prompt projections stay bounded"
 import { assert, it } from "@effect/vitest"
-import { searchKeylessWeb } from "../src/keyless-web-search.vibe"
+import { capResultText } from "../src/keyless-web-search.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof searchKeylessWeb, "function")
+    assert.deepStrictEqual(capResultText("abcdef", 3), { text: "abc", truncated: true })
+    assert.deepStrictEqual(capResultText("abc", 5), { text: "abc", truncated: false })
+    assert.deepStrictEqual(capResultText("abc", Number.NaN), { text: "abc", truncated: false })
+    assert.deepStrictEqual(capResultText("abc", undefined), { text: "abc", truncated: false })
+    const cut = capResultText("ab\u{1f600}cd", 3)
+    assert.strictEqual(cut.text, "ab")
+    assert.strictEqual(cut.truncated, true)
+    assert.strictEqual(cut.text.isWellFormed(), true)
   })
 })

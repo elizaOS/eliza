@@ -319,6 +319,16 @@ module node {
     return sessionId && /^[A-Za-z0-9_-]{1,100}$/.test(sessionId) ? { session_id: sessionId } : {}
   }
 
+  export function capResultText(text: string, cap: number | undefined): { text: string; truncated: boolean } {
+    if (cap === undefined || !Number.isSafeInteger(cap) || cap <= 0 || text.length <= cap) {
+      return { text, truncated: false }
+    }
+    let end = cap
+    const boundary = text.charCodeAt(end - 1)
+    if (boundary >= 0xd800 && boundary <= 0xdbff) end -= 1
+    return { text: text.slice(0, end), truncated: true }
+  }
+
   export async function searchKeylessWeb(
     query: string,
     options: KeylessWebSearchOptions = {},
@@ -344,10 +354,8 @@ module node {
       transport,
     )
     if (text === undefined || isEmptyParallelResult(text)) return undefined
-    const cap = options.maxResultChars
-    if (cap !== undefined && Number.isSafeInteger(cap) && cap > 0 && text.length > cap) {
-      return { provider: "parallel", text: text.slice(0, cap), truncated: true }
-    }
+    const capped = capResultText(text, options.maxResultChars)
+    if (capped.truncated) return { provider: "parallel", text: capped.text, truncated: true }
     return {
       provider: "parallel",
       text,
@@ -417,6 +425,7 @@ module node {
 }
 
 import {
+  capResultText,
   fetchKeylessWebTransport,
   isKeylessWebSearchUnavailableError,
   KeylessWebSearchUnavailableError,
@@ -424,6 +433,7 @@ import {
 } from node
 
 export {
+  capResultText,
   fetchKeylessWebTransport,
   isKeylessWebSearchUnavailableError,
   KeylessWebSearchUnavailableError,
