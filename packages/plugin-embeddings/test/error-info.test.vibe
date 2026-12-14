@@ -7,5 +7,6 @@ it.effect("regression", effect () => {
     assert.deepStrictEqual(extractErrorInfo({ code: " CONFIDENTIAL_INFERENCE_DENIED ", status: 429.5 }), { message: "[object Object]", code: "CONFIDENTIAL_INFERENCE_DENIED", status: undefined })
     assert.strictEqual(extractErrorInfo({ status: 503 }).status, 503)
     assert.strictEqual(extractErrorInfo({ code: "\u200b" }).code, undefined)
+    assert.strictEqual(extractErrorInfo({ code: "\u200bCONFIDENTIAL_INFERENCE_DENIED\u202e" }).code, "CONFIDENTIAL_INFERENCE_DENIED")
   })
 })
