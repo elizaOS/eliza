@@ -41,7 +41,10 @@ const pascal = (label: string) => {
 };
 
 /** A bound as `[least, greatest]`, when the metadata wrote it as two numbers. */
-const pair = (bound: unknown) => (Array.isArray(bound) && bound.length === 2 && bound.every((n) => typeof n === "number") ? (bound as [number, number]) : undefined);
+const pair = (bound: unknown) =>
+  Array.isArray(bound) && bound.length === 2 && bound.every((n) => typeof n === "number" && Number.isFinite(n)) && bound[0] <= bound[1]
+    ? (bound as [number, number])
+    : undefined;
 
 /** How many values a schema is sampled for: the first fills the default story, each other is a story. */
 const SAMPLES = 3;
