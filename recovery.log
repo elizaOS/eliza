@@ -803,3 +803,33 @@ The same rejected action on a9cc2309a1 returned false while both tabs showed a m
 
 16.14 A failed last account erasure could run once more without approval · 78fc672974
 A disposable database reproduced an extra erasure after the final failure. The corrected worker refused it on both new and retained requests. The final permitted success and operator restart still worked. Two QA files ran, 12,000 simulation traces found no violation, and 406 Quint replays agreed with TypeScript. These are simulations, with universal proofs tracked separately.
+
+December 14, 2026 · Pass 17
+Nine of the ten previously open Eliza changes merged, including the coding-agent work and the staging promotion. The follow-up at 8a9b41db83 covers task recovery and pnpm discovery. The two package runs passed 82 orchestrator and 90 coding-tools tests. The packed consumer QA rerun completed in 472 seconds. The earlier browser startup failure passed on rerun. Full verification, the reviewed lifecycle wording, Android instrumentation and the production promotion still require confirmation. The generic aggregate optimization is under review in VibeStack #485.
+
+17.1 A worker could retry after its coordinator failed · cd1b0ef600
+The original retry launched a second worker. The native retry now retains one session and never writes the follow-up file.
+
+17.2 Archived history could return no matches · cd1b0ef600
+The original archive count, default count and malformed request returned 0, 0 and no error. They now return 1, 0 and INVALID_STATUS. The merged journey also checks explicit exclusions.
+
+17.3 Two recovery controls were missing their story links · 26d3f7b394
+The trace originally rejected two controls. At 26d3f7b394 it found 1,170 linked stories, one model-only story and zero link errors. A link alone does not establish a passing test.
+
+17.4 An archive could vanish before the first worker started · 26d3f7b394
+The test originally saw an applied archive receipt and no record. Now the archive remains while cancellation removes a pristine placeholder. Neither path starts a worker.
+
+17.5 A retired coordinator left a new worker stranded · 26d3f7b394
+Before the fix the task reached three sessions, one active worker and an extra file. Now it stays at two sessions, zero active workers and no extra file. Stopping a coordinator while a contributor waits releases the slot to the next valid request.
+
+17.6 Resume invented coordinator authority · 26d3f7b394
+The regression saw an active task with authority and no worker. It now sees a refused resume, an open task and no authority. Starting a new coordinator then completes verification.
+
+17.7 The recovery walkthrough could not verify the file it promised to finish · 26d3f7b394
+The Git journey commits just the interrupted file, reopens the task, edits that same file and reaches done. The cancellation and retry flow passed in Studio and at 390 and 1,260 pixels.
+
+17.8 The build loop could miss a separately installed pnpm · 8a9b41db83
+The isolated layout reproduced exit 127. The command then passed with Node 26.13 and pnpm 10.24 installed separately in both supported layouts. All 90 package tests and six selected stories passed, along with typecheck, build and scoped lint.
+
+17.9 Cross-specification checks repeated work on every state machine · 426eb61fe6
+The 12-holder workload reduced the aggregate from 27 modules and 5,311,587 bytes of intermediate representation to 3 modules and 436,717 bytes. A separate comparison produced 93 identical files. Inserting a duplicate still failed at the original line and reverting it restored successful generation.
