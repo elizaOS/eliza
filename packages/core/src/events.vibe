@@ -173,8 +173,8 @@ export function normalizeShellNavigateViewPayload(
   data: Record<string, unknown>,
 ): ShellNavigateViewPayload {
   const views = Array.isArray(data.views)
-    ? data.views.filter(
-      (value): value is string => typeof value === "string" && value.trim().length > 0,
+    ? data.views.flatMap((value) =>
+      typeof value === "string" && value.trim().length > 0 ? [value.trim()] : []
     )
     : undefined
 

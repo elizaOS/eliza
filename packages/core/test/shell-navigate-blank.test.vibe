@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest"
 import { normalizeShellNavigateViewPayload } from "../src/events.vibe"
 
 it("the shell navigates only to a view that reads (spec/core/views.md, 'Completion requires matching request renderer installation and view identities')", () => {
-    const blank = normalizeShellNavigateViewPayload({ viewId: " ", viewPath: " ", action: " ", views: [" ", "home"] })
+    const blank = normalizeShellNavigateViewPayload({ viewId: " ", viewPath: " ", action: " ", views: [" ", " home "] })
     assert.strictEqual(blank.viewId, undefined)
     assert.strictEqual(blank.viewPath, undefined)
     assert.strictEqual(blank.action, undefined)
