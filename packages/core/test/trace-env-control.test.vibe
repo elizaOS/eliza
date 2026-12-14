@@ -8,6 +8,7 @@ it("no trace identifier breaks its own line (spec/core/execution.md)", () => {
       ELIZA_TRACE_ID: "abc\nforged log line",
       ELIZA_TASK_ID: "task 1",
       ORCHESTRATOR_SESSION_ID: " session-1 ",
+      ELIZA_PARENT_TRAJECTORY_STEP_ID: "abc\u0085forged",
     }),
     { sessionId: "session-1" },
   )

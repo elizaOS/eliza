@@ -29,7 +29,7 @@ export function resolveTraceCorrelationFromEnv(
 ): Partial<TraceCorrelation> {
   const clean = (value: string | undefined): string | undefined => {
     const trimmed = value?.trim()
-    return trimmed && !/[\s\u0000-\u001f\u007f]/.test(trimmed) ? trimmed : undefined
+    return trimmed && !/[\s\^@-\^_\u007f-\u009f]/.test(trimmed) ? trimmed : undefined
   }
   const traceId = clean(env[TRACE_ENV.TRACE_ID])
   const taskId = clean(env[TRACE_ENV.TASK_ID])
