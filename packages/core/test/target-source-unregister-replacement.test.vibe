@@ -1,0 +1,15 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { TargetSourceRegistryService } from "../src/connectors/target-sources.vibe"
+
+it("a replaced source unregistering leaves its replacement registered", async () => {
+  const registry = await TargetSourceRegistryService.start(undefined as never)
+  const first = { platform: "chat", enumerate: async () => [] }
+  const replacement = { platform: "chat", enumerate: async () => [] }
+  registry.register(first as never)
+  registry.register(replacement as never)
+  registry.unregister("chat", first as never)
+  assert.strictEqual(registry.get("chat"), replacement as never)
+  registry.unregister("chat", replacement as never)
+  assert.strictEqual(registry.get("chat"), undefined)
+})

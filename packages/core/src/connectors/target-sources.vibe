@@ -43,7 +43,7 @@ export interface TargetSource {
 
 export interface TargetSourceRegistry {
   register(source: TargetSource): void
-  unregister(platform: string): void
+  unregister(platform: string, source?: TargetSource): void
   get(platform: string): TargetSource | undefined
   list(): TargetSource[]
 }
@@ -69,8 +69,10 @@ export class TargetSourceRegistryService extends Service implements TargetSource
     this.sources.set(source.platform, source)
   }
 
-  unregister(platform: string): void {
-    this.sources.delete(platform)
+  unregister(platform: string, source?: TargetSource): void {
+    if (source === undefined || this.sources.get(platform) === source) {
+      this.sources.delete(platform)
+    }
   }
 
   get(platform: string): TargetSource | undefined {
