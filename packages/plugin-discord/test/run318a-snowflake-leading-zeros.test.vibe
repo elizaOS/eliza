@@ -1,0 +1,10 @@
+// run318a-discord-snowflake-leading-zeros
+import { assert, it } from "@effect/vitest"
+import { compareDiscordSnowflake } from "../src/coordination.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.ok(compareDiscordSnowflake("001", "2") < 0)
+    assert.equal(compareDiscordSnowflake("000", "0"), 0)
+  })
+})
