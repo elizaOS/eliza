@@ -1,0 +1,11 @@
+// spec/agentOrchestrator/lanesAndRouting.md, "Output truncation and shift-handoff compaction keep context within token budgets"
+import { assert, it } from "@effect/vitest"
+import { compactContextWindow, estimateTokensFromChars } from "../src/optimization.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(estimateTokensFromChars(Number.NaN), 0)
+    const compacted = compactContextWindow({ turns: ["a".repeat(4000), "b".repeat(4000), "c", "d"], windowTokens: 100, retainTailTurns: Number.NaN, taskGoal: "goal" })
+    assert.strictEqual(compacted.droppedTurns, 1)
+  })
+})

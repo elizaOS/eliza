@@ -69,7 +69,7 @@ export function readOutputArtifactSlice(
 }
 
 export function estimateTokensFromChars(chars: number): number {
-  if (chars <= 0) return 0
+  if (!Number.isFinite(chars) || chars <= 0) return 0
   return Math.ceil(chars / 3.5)
 }
 
@@ -181,7 +181,8 @@ export function compactContextWindow(args: {
     return { compacted: false, text: joined, estimatedTokens: currentTokens, droppedTurns: 0 }
   }
   const budgetTokens = usableTokenBudget(args.windowTokens)
-  const keepCount = Math.max(1, Math.min(args.retainTailTurns ?? 3, args.turns.length))
+  const statedRetain = args.retainTailTurns !== undefined && Number.isFinite(args.retainTailTurns) ? Math.trunc(args.retainTailTurns) : 3
+  const keepCount = Math.max(1, Math.min(statedRetain, args.turns.length))
   const dropped = args.turns.length - keepCount
   const retained = args.turns.slice(args.turns.length - keepCount)
   const olderSummary = dropped > 0
