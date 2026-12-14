@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { DEFAULT_INBOX_TRIAGE_CONFIG, loadInboxTriageConfig } from "../src/inbox/config.vibe"
+
+describe("loadInboxTriageConfig defaults", () => {
+  it("hands out a triage config the caller cannot mutate through", () => {
+    const loaded = loadInboxTriageConfig()
+    loaded.channels.push("mutated-channel")
+    loaded.autoReply.senderWhitelist.push("mutated-sender")
+    const reloaded = loadInboxTriageConfig()
+    assert.isFalse(reloaded.channels.includes("mutated-channel"))
+    assert.isFalse(reloaded.autoReply.senderWhitelist.includes("mutated-sender"))
+    assert.isFalse(DEFAULT_INBOX_TRIAGE_CONFIG.channels.includes("mutated-channel"))
+  })
+})

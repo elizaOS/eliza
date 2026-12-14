@@ -32,15 +32,16 @@ function deepMergeConfig(
   defaults: InboxTriageConfig,
   overrides: Partial<InboxTriageConfig>,
 ): InboxTriageConfig {
+  const base = structuredClone(defaults)
   return {
-    ...defaults,
+    ...base,
     ...overrides,
     autoReply: {
-      ...defaults.autoReply,
+      ...base.autoReply,
       ...(overrides.autoReply ?? {}),
     },
     triageRules: {
-      ...defaults.triageRules,
+      ...base.triageRules,
       ...(overrides.triageRules ?? {}),
     },
   }
@@ -59,8 +60,8 @@ export function loadInboxTriageConfig(
         return deepMergeConfig(DEFAULT_INBOX_TRIAGE_CONFIG, parsed)
       }
     } catch {
-      return { ...DEFAULT_INBOX_TRIAGE_CONFIG }
+      return structuredClone(DEFAULT_INBOX_TRIAGE_CONFIG)
     }
   }
-  return { ...DEFAULT_INBOX_TRIAGE_CONFIG }
+  return structuredClone(DEFAULT_INBOX_TRIAGE_CONFIG)
 }
