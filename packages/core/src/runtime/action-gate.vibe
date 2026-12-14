@@ -110,7 +110,7 @@ effect function readActionAllowlist(
       { code: "INVALID_ACTION_ALLOWLIST" },
     )
   }
-  cachedActionAllowlist = { raw, names: new Set(parsed as string[]) }
+  cachedActionAllowlist = { raw, names: new Set((parsed as string[]).map((name) => name.trim())) }
   return cachedActionAllowlist.names
 }
 

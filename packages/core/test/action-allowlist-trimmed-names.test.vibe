@@ -1,0 +1,9 @@
+// spec/core/actionPlanning.md, "An empty, malformed or stale allowlist stops boot"
+import { assert, it } from "@effect/vitest"
+import { readActionAllowlistOrThrow } from "../src/runtime/action-gate.vibe"
+
+it("a padded allowlist entry names its action (spec/core/actionPlanning.md)", () => {
+  const names = readActionAllowlistOrThrow({ ELIZA_ACTION_ALLOWLIST: '[" reply ", "reply"]' } as never)
+  assert.isTrue(names?.has("reply"))
+  assert.strictEqual(names?.size, 1)
+})
