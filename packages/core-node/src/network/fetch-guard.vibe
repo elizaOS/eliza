@@ -92,6 +92,10 @@ const CROSS_ORIGIN_STRIPPED_HEADERS = [
   "authorization",
   "proxy-authorization",
   "cookie",
+  "x-api-key",
+  "x-api-token",
+  "x-eliza-token",
+  "x-elizaos-token",
 ] as const
 
 const REDIRECT_BODY_STRIPPED_HEADERS = [
