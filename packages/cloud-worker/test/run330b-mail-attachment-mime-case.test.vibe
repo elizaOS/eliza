@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { composeMessage } from "../src/services/google/mail-compose.vibe"
+
+it.effect("a mail attachment named by a cased mime type is sent", () => effect {
+  const context = { from: "me@example.com", requestId: "1B2C3D4E-5F60-4A7B-8C9D-0E1F2A3B4C5D", grant: { accessToken: "t" }, forwarded: undefined }
+  const composed = try composeMessage(
+    { kind: "send", mode: "compose", to: ["ada@example.org"], subject: "hi", bodyText: "hello",
+      attachments: [{ name: "a.txt", mimeType: "Text/Plain", dataBase64: "aGVsbG8=" }] },
+    context
+  )
+  try Effect.try(() => {
+    assert.strictEqual(composed.review.attachments[0]?.mimeType, "text/plain")
+  })
+})
