@@ -1,0 +1,11 @@
+// run317a-maps-client-antimeridian-view
+import { assert, it } from "@effect/vitest"
+import { viewWithin } from "../src/screen/geometry.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const wrap = { north: 10, south: -10, east: -170, west: 170, zoom: 5 }
+    assert.strictEqual(viewWithin(wrap, wrap), true)
+    assert.strictEqual(viewWithin({ ...wrap, west: 0, east: 10 }, wrap), false)
+  })
+})

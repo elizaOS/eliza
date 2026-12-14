@@ -126,6 +126,9 @@ export function creditedArea(raw: MapView): MapView {
 
 export function viewWithin(rawView: MapView, area: MapView): boolean {
   const view = normalizedView(rawView)
-  return view.zoom === area.zoom && view.north <= area.north && view.south >= area.south
-    && (area.west === -180 && area.east === 180 || (view.east >= view.west && view.east <= area.east && view.west >= area.west))
+  if (view.zoom !== area.zoom || view.north > area.north || view.south < area.south) return false
+  if (area.west === -180 && area.east === 180) return true
+  const span = (west: number, east: number) => east >= west ? east - west : east + 360 - west
+  const offset = ((view.west - area.west) % 360 + 360) % 360
+  return offset + span(view.west, view.east) <= span(area.west, area.east)
 }
