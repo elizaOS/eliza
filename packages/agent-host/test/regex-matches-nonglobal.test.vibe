@@ -1,0 +1,9 @@
+// spec/agent/deviceActions/telephony.md, "A proposed number is the owner's own, written or spoken in this message and not only inside the text to send"
+import { assert, it } from "@effect/vitest"
+import { regexMatches } from "../src/device-actions/proposal/regex-matches.vibe"
+
+it("regexMatches terminates and finds every match for a pattern without the global flag", () => {
+  assert.deepStrictEqual(regexMatches("415 555", /\d+/).map(([match]) => match), ["415", "555"])
+  assert.deepStrictEqual(regexMatches("415 555", /\d+/g).map(([match]) => match), ["415", "555"])
+  assert.deepStrictEqual(regexMatches("ab", /x*/).map(([match]) => match), ["", "", ""])
+})
