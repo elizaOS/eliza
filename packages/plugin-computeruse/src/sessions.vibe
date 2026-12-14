@@ -1,4 +1,31 @@
 // spec/computerUse/sessions.md, "Story: Manage leased computer-use sessions with fresh observations"; spec/computerUse/index.md, "A command is scoped to one session generation, surface and authorized operation"; spec/computerUse/index.md, "A session grants only the operations its bound target can carry out, and each command is its own operation"; spec/computerUse/index.md, "A pending operation accepts only the observation for its own identifier and session generation"
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls) name nothing here: a value made
+// only of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; a visible value is returned
+// unmutated apart from trimming the ends. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? trimmed : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. Only a clean, visible id is returned,
+// trimmed of surrounding whitespace.
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = visibleText(value)
+  if (trimmed === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 import {
   acceptsComputerObservation,
   computerCommandAllowed,
@@ -346,10 +373,13 @@ export class ComputerUseSessionManager {
   }
 
   getMachineState(sessionId: string): SessionMachine | undefined {
-    return this.sessions.get(sessionId)?.machine
+    const key = visibleId(sessionId)
+    return key === undefined ? undefined : this.sessions.get(key)?.machine
   }
 
-  stepMachine(sessionId: string, event: SessionEvent): { readonly accepted: boolean; readonly state: SessionMachine } {
+  stepMachine(rawSessionId: string, event: SessionEvent): { readonly accepted: boolean; readonly state: SessionMachine } {
+    const sessionId = visibleId(rawSessionId)
+    if (sessionId === undefined) return { accepted: false, state: initialSessionMachine }
     let record = this.sessions.get(sessionId)
     if (!record) {
       const ts = new Date(this.now()).toISOString()
@@ -377,7 +407,7 @@ export class ComputerUseSessionManager {
 
   create(input: CreateComputerUseSessionInput, targetBound = false): ComputerUseSessionSnapshot {
     const id = nextUniqueId("cus")
-    const ownerId = (input.ownerId ?? LOCAL_HOST_PRINCIPAL).trim() || LOCAL_HOST_PRINCIPAL
+    const ownerId = visibleId(input.ownerId) ?? LOCAL_HOST_PRINCIPAL
     const nowMs = this.now()
     const ts = new Date(nowMs).toISOString()
     const clampedTtl = Math.max(5_000, Math.min(3_600_000, input.leaseTtlMs ?? this.defaultLeaseTtlMs))
@@ -391,8 +421,8 @@ export class ComputerUseSessionManager {
       id,
       ownerId,
       adapterId: `computeruse-${input.target.kind}`,
-      label: input.label?.trim() || `${input.target.kind} session`,
-      target: input.target,
+      label: visibleText(input.label) ?? `${input.target.kind} session`,
+      target: { kind: input.target.kind, ...(visibleId(input.target.targetId) === undefined ? {} : { targetId: visibleId(input.target.targetId) }), ...(visibleText(input.target.viewerUrl) === undefined ? {} : { viewerUrl: visibleText(input.target.viewerUrl) }) },
       createdAt: ts,
       updatedAt: ts,
       leaseExpiresAtMs: nowMs + clampedTtl,
@@ -413,14 +443,16 @@ export class ComputerUseSessionManager {
   }
 
   get(sessionId: string): ComputerUseSessionSnapshot | undefined {
-    const rec = this.sessions.get(sessionId)
+    const key = visibleId(sessionId)
+    const rec = key === undefined ? undefined : this.sessions.get(key)
     if (!rec) return undefined
     this.syncLeaseExpiry(rec)
     return this.toSnapshot(rec)
   }
 
-  renewHostLease(sessionId: string, ttlMs?: number): ComputerUseSessionSnapshot | undefined {
-    const rec = this.sessions.get(sessionId)
+  renewHostLease(rawSessionId: string, ttlMs?: number): ComputerUseSessionSnapshot | undefined {
+    const sessionId = visibleId(rawSessionId)
+    const rec = sessionId === undefined ? undefined : this.sessions.get(sessionId)
     if (!rec) return undefined
     this.syncLeaseExpiry(rec)
     if (rec.machine.status === "Closed" || rec.machine.status === "Stopping") return undefined
@@ -441,10 +473,11 @@ export class ComputerUseSessionManager {
     eventType: ComputerUseSessionEventType,
     options: { readonly syncLease?: boolean; readonly clearActive?: boolean; readonly markClosed?: boolean } = {},
   ): ComputerUseSessionSnapshot | undefined {
-    const rec = this.sessions.get(sessionId)
-    if (!rec) return undefined
+    const key = visibleId(sessionId)
+    const rec = key === undefined ? undefined : this.sessions.get(key)
+    if (!rec || key === undefined) return undefined
     if (options.syncLease) this.syncLeaseExpiry(rec)
-    const res = this.stepMachine(sessionId, event)
+    const res = this.stepMachine(key, event)
     if (!res.accepted) return undefined
     if (options.clearActive) rec.activeActionId = undefined
     if (options.markClosed) rec.closedAt = new Date(this.now()).toISOString()
@@ -469,7 +502,8 @@ export class ComputerUseSessionManager {
     return this.transitionLifecycle(sessionId, { type: "closeSession" }, "session.closed", { clearActive: true, markClosed: true })
   }
 
-  private async requireSession(sessionId: string): Promise<ManagedSessionRecord> {
+  private async requireSession(rawSessionId: string): Promise<ManagedSessionRecord> {
+    const sessionId = visibleId(rawSessionId) ?? rawSessionId
     const rec = this.sessions.get(sessionId)
     if (!rec) {
       throw new ComputerUseSessionError({ code: "session_not_found", message: `Session ${sessionId} not found` })
@@ -595,7 +629,8 @@ export class ComputerUseSessionManager {
   }
 
   getEvents(sessionId?: string, limit = 100): ComputerUseSessionEvent[] {
-    const filtered = sessionId ? this.events.filter((e) => e.sessionId === sessionId) : this.events
+    const key = sessionId === undefined ? undefined : visibleId(sessionId)
+    const filtered = sessionId === undefined ? this.events : key === undefined ? [] : this.events.filter((e) => e.sessionId === key)
     return filtered.slice(-Math.max(1, limit))
   }
 

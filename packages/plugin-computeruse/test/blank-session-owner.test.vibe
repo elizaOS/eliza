@@ -1,0 +1,23 @@
+// spec/computerUse/sessions.md, "Story: Manage leased computer-use sessions with fresh observations"
+import { assert, it } from "@effect/vitest"
+import { ComputerUseSessionManager, visibleText } from "../src/sessions.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it("no session is opened under a blank-rendering owner or label", () => {
+  const manager = new ComputerUseSessionManager()
+  const opened = manager.create({ ownerId: "\uFFFC", label: "\u2800", target: { kind: "host", targetId: "\u200b" } })
+  assert.strictEqual(opened.ownerId, "owner")
+  assert.strictEqual(opened.label, "host session")
+  assert.strictEqual(opened.target.targetId, undefined)
+  assert.strictEqual(manager.get(` ${opened.id} `)?.id, opened.id)
+  assert.strictEqual(manager.get("\u200b"), undefined)
+  const before = manager.list().length
+  const stepped = manager.stepMachine("\u0301", { type: "renewLease" } as never)
+  assert.strictEqual(stepped.accepted, false)
+  assert.strictEqual(manager.list().length, before)
+})
