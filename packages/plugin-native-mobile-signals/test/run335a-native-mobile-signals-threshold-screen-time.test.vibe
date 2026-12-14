@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import { classifyMobileSignal, screenTimeDataPresent } from "../src/index.vibe"
+
+describe("threshold screen-time signal", () => {
+  it.effect("publishes threshold screen-time events under the screen-time grant", effect () => {
+    const signal = {
+      source: "mobile_health",
+      permissions: { sleep: false, biometrics: false },
+      screenTime: { reportAvailable: false, coarseSummaryAvailable: false, thresholdEventsAvailable: true, android: null },
+    }
+    const healthGranted = { ...signal, permissions: { sleep: true, biometrics: false } }
+    try Effect.try(() => {
+      assert.strictEqual(classifyMobileSignal(signal as never), "ScreenTimeSignal")
+      assert.isTrue(screenTimeDataPresent(signal as never))
+      assert.strictEqual(classifyMobileSignal(healthGranted as never), "HealthSignal")
+      assert.isTrue(screenTimeDataPresent(healthGranted as never))
+    })
+  })
+})
