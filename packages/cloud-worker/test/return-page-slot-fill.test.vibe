@@ -1,0 +1,11 @@
+// spec/cloud/returnPages.md, "Story: Bring me back to the app when its link did not open"
+import { assert, it } from "@effect/vitest"
+import { fillPageSlots } from "../src/pages/forward-script.vibe"
+
+it("a return page slot is filled only where the template names it", () => {
+  const html = fillPageSlots("<h1>{{deploymentName}}</h1><a href=\"{{intentHref}}\">open</a>", {
+    deploymentName: "{{intentHref}}",
+    intentHref: "intent://example.com#Intent;scheme=https;end",
+  })
+  assert.strictEqual(html, "<h1>{{intentHref}}</h1><a href=\"intent://example.com#Intent;scheme=https;end\">open</a>")
+})

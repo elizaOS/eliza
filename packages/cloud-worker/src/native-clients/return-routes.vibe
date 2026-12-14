@@ -3,7 +3,7 @@ import { answerAt, connectedOnCloud, pageHeaders, payerPath, readOf, type Page, 
 import type { ReturnPurpose } from "../../gen/cloud__nativeClients__registry.effect.vibe"
 import { Refused } from "../http/refusal.vibe"
 import type { Route, RouteContext } from "../http/routes.vibe"
-import { forwardScriptHash, pageFile, pageSlots, styleHashes, type PageSlot, type PageTemplate } from "../pages/forward-script.vibe"
+import { fillPageSlots, forwardScriptHash, pageFile, styleHashes, type PageSlot, type PageTemplate } from "../pages/forward-script.vibe"
 import { PageTemplates } from "../pages/templates.vibe"
 import { Deployment, rowOf } from "@elizaos/cloud"
 import { Store } from "../store/connection.vibe"
@@ -15,10 +15,6 @@ const returnPurpose: Readonly<Record<Exclude<PagePurpose, "ConnectedPage">, Retu
   SignInPage: "SignInPurpose",
   BillingPage: "BillingPurpose",
   ConnectPage: "ConnectPurpose"
-}
-
-function escaped(value: string): string {
-  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\"", "&quot;").replaceAll("'", "&#39;")
 }
 
 type Shown = { readonly template: PageTemplate; readonly slots: Readonly<Partial<Record<PageSlot, string>>> }
@@ -56,7 +52,7 @@ effect function pageResponse(answer: PageAnswer) {
   const templates = try PageTemplates
   const loaded = try tryPromise({ try: () => templates.read(file), catch: () => new PageTemplateMissing({ file }) })
   if (loaded === undefined) throw new PageTemplateMissing({ file })
-  const html = Object.entries(slots).reduce((text, [slot, value]) => text.replaceAll(pageSlots[slot as PageSlot], escaped(value)), loaded)
+  const html = fillPageSlots(loaded, slots)
   const headers = pageHeaders(page)
   return HttpServerResponse.text(html, {
     contentType: "text/html; charset=utf-8",
