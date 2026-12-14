@@ -1,0 +1,20 @@
+// spec/calendar/actions.md, "A lookup finds the events that hold the most asked words, preferring their titles"
+import { assert, it } from "@effect/vitest"
+import { lookupMatches, tripEvents, visibleText } from "../src/plugin/lookup.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it("no event is looked up by a blank-rendering query or place", () => {
+  const events = [
+    { title: "Dentist", description: "", location: "Clinic", attendees: [], startAt: "2026-12-15T09:00:00Z", endAt: "2026-12-15T10:00:00Z" },
+    { title: "Flight", description: "", location: "Airport", attendees: [], startAt: "2026-12-16T09:00:00Z", endAt: "2026-12-16T10:00:00Z" },
+  ] as never
+  assert.deepStrictEqual(lookupMatches(events, "\u200b"), [])
+  assert.deepStrictEqual(lookupMatches(events, "\u0301"), [])
+  assert.deepStrictEqual(tripEvents(events, "\uFFFC"), [])
+  assert.strictEqual(lookupMatches(events, "dentist").length, 1)
+})
