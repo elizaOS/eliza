@@ -1,0 +1,13 @@
+// run327a-clock-alerts-duplicate-remote
+import { assert, it } from "@effect/vitest"
+import { deviceAlerts } from "../src/alerts.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const alarm = { id: 7, phase: "Ringing", fireAt: 1000, enabled: true, label: "Wake", vibrate: true, hour: 9, minute: 0, daysMask: 0 }
+    const snapshot = { zone: "UTC", alarms: { items: [alarm, alarm] }, timers: { items: [] } } as never
+    const out = deviceAlerts(snapshot)
+    assert.strictEqual(out.alerts.length, 1)
+    assert.strictEqual(out.known.length, 1)
+  })
+})
