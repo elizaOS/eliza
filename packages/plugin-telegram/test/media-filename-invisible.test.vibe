@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { sanitizeUploadFileName } from "../src/account/media-validation.vibe"
+
+it.effect("upload filenames with invisible format characters are refused", () => effect {
+  assert.isUndefined(sanitizeUploadFileName("a\u200bb.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("a\u2060b.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("a\ufeffb.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("a\u00adb.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("\u200b.pdf"))
+  assert.strictEqual(sanitizeUploadFileName("report.pdf"), "report.pdf")
+})
