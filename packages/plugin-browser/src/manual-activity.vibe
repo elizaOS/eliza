@@ -23,6 +23,11 @@ export function visibleText(value: string | undefined): string | undefined {
 export function visibleId(value: string | undefined): string | undefined {
   const trimmed = visibleText(value)
   if (trimmed === undefined) return undefined
+  // A combining mark at the start has no base character to combine with, so
+  // it is a lone mark prefixing the id: refuse it like any other
+  // blank-rendering character rather than forwarding a mark-prefixed id no
+  // clean identity will equal. Marks after a base character stay accepted.
+  if (/^\p{M}/u.test(trimmed)) return undefined
   return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
 }
 

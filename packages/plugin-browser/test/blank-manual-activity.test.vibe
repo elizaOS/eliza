@@ -15,6 +15,7 @@ it("no manual-activity answer is kept under a blank-rendering question key", () 
   assert.strictEqual(guide.acceptPersonAnswer(" q1 ", 2, 1), true)
   assert.strictEqual(guide.hasPersonAnswer("q1"), true)
   assert.strictEqual(guide.hasHostAnswer("\uFFFC"), false)
+  assert.strictEqual(guide.acceptPersonAnswer("\u0301q1", 2, 1), false)
 })
 
 it("no manual-activity evidence is read under a blank-rendering document or origin", () => {
