@@ -158,7 +158,7 @@ export function readStoryMarkup(root: string, dirs: readonly string[]): StoryMar
     const files = packageFiles(base, (f) => /\.(?:html?|[cm]?[jt]sx|vibex)$/i.test(f) && !isTestFile(f)
       && !/(?:^|\/)(?:test|tests|qa|e2e|emulators|generated|fixtures)\//.test(f));
     for (const rel of files) {
-      const file = dir + rel;
+      const file = dir === "" || dir.endsWith("/") ? dir + rel : dir + "/" + rel;
       if (seen.has(file)) continue;
       seen.add(file);
       const prototype = isPrototype(file) && /\.html?$/i.test(file);
