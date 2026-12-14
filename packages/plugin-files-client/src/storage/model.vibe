@@ -81,7 +81,7 @@ export function within(path: string, folder: string): boolean {
 }
 
 export function inCategory(category: FilesCategory, entry: Pick<StorageEntry, "path" | "directory" | "mimeType">): boolean {
-  if (category === "downloads") return parentOf(entry.path) === DOWNLOAD_FOLDER
+  if (category === "downloads") return entry.path !== DOWNLOAD_FOLDER && within(entry.path, DOWNLOAD_FOLDER)
   if (entry.directory) return false
   switch (category) {
     case "images": return entry.mimeType.startsWith("image/")
@@ -107,9 +107,9 @@ export function groupByFolder(entries: readonly StorageEntry[], counted?: readon
 }
 
 // eslint-disable-next-line no-control-regex -- File names reject path separators, C0 controls, and DEL.
-const invalidNameCharacter = /[/\\\u0000-\u001f\u007f]/
+const invalidNameCharacter = /[/\\\^@-\^_\u007f]/
 // eslint-disable-next-line no-control-regex -- File filter text excludes exactly the C0 control range.
-const filterControlCharacter = /[\u0000-\u001f]/
+const filterControlCharacter = /[\^@-\^_]/
 
 export function validName(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined
