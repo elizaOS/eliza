@@ -1,0 +1,12 @@
+// spec/browser/screen/index.md, "Story: Read the page I opened"
+import { assert, it } from "@effect/vitest"
+import { truncateCodePoints } from "../src/screen/reading.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(truncateCodePoints("abc", 2), "ab")
+    assert.strictEqual(truncateCodePoints("abc", -1), "")
+    assert.strictEqual(truncateCodePoints("abc", Number.NaN), "")
+    assert.strictEqual(truncateCodePoints("abc", 1.5), "a")
+  })
+})
