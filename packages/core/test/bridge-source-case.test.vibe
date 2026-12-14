@@ -1,0 +1,9 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { isInternalBridgeMessage } from "../src/messaging/automated-turns.vibe"
+
+it("an internal bridge message is recognized however its source is cased (spec/core/messaging.md)", () => {
+  assert.isTrue(isInternalBridgeMessage({ content: { source: "ACPX:SUB-AGENT-ROUTER" } } as never))
+  assert.isTrue(isInternalBridgeMessage({ content: { source: " Swarm_Synthesis " } } as never))
+  assert.isFalse(isInternalBridgeMessage({ content: { source: "telegram" } } as never))
+})
