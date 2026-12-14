@@ -114,6 +114,13 @@ export effect function getStatus(port: AppBlockerPlugin = AppBlocker) {
   return { ...raw, active: false, status: raw.status === "active" ? "inactive" : raw.status }
 }
 
+export function appBlockDurationMs(durationMinutes: number | null | undefined, nowMs: number): number | undefined {
+  if (durationMinutes == null) return undefined
+  if (!Number.isSafeInteger(durationMinutes) || durationMinutes <= 0) return Number.NaN
+  const delta = durationMinutes * 60000
+  return Number.isSafeInteger(delta) && Number.isSafeInteger(nowMs + delta) ? delta : Number.NaN
+}
+
 export effect function applyAppBlock(options: Parameters<AppBlockerPlugin["blockApps"]>[0], port: AppBlockerPlugin = AppBlocker) {
   const status = try getStatus(port)
   const engine = toAppBlockEngine(status.engine)
@@ -121,11 +128,11 @@ export effect function applyAppBlock(options: Parameters<AppBlockerPlugin["block
   const installedIds = [...new Set(options.packageNames ?? [])].filter((value) => value.trim() !== "")
   const pickedTokens = [...new Set(options.appTokens ?? [])].filter((value) => value.trim() !== "")
   const nowMs = try Clock.currentTimeMillis
-  const delta = (options.durationMinutes ?? 0) * 60000
-  if (options.durationMinutes != null && (!Number.isSafeInteger(delta) || delta <= 0 || !Number.isSafeInteger(nowMs + delta))) {
+  const delta = appBlockDurationMs(options.durationMinutes, nowMs)
+  if (delta !== undefined && Number.isNaN(delta)) {
     throw new AppBlockSelectionRefused()
   }
-  const interval: AppBlockInterval = options.durationMinutes == null ? { tag: "IndefiniteAppBlock" } : { tag: "TimedAppBlock", deadline: nowMs + delta }
+  const interval: AppBlockInterval = delta === undefined ? { tag: "IndefiniteAppBlock" } : { tag: "TimedAppBlock", deadline: nowMs + delta }
   if (!mayStartAppBlock(engine, grant, { installedIds, pickedTokens }, interval, nowMs)) throw new AppBlockSelectionRefused()
   return try nativeReply("ElizaAppBlocker", "blockApps", BlockResult, () => port.blockApps({
     packageNames: installedIds, appTokens: pickedTokens, durationMinutes: options.durationMinutes ?? null,

@@ -1,0 +1,12 @@
+// spec/nativeAppblocker/index.md, "Story: Block only the apps I selected for a chosen interval"
+import { assert, it } from "@effect/vitest"
+import { appBlockDurationMs } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(appBlockDurationMs(30, 1000), 1800000)
+    assert.isUndefined(appBlockDurationMs(null, 1000))
+    assert.isTrue(Number.isNaN(appBlockDurationMs(0.5, 1000)))
+    assert.isTrue(Number.isNaN(appBlockDurationMs(0, 1000)))
+  })
+})
