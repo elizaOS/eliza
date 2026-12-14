@@ -112,6 +112,8 @@ effect function product(cursor: Cursor): Num!ExpressionRefused {
     } else if (left.kind === "Int" && right.kind === "Int" && op === "%") {
       if (right.value === 0n) throw refused(cursor, { kind: "DivisionByZero" })
       left = try integer(cursor, left.value % right.value)
+    } else if (left.kind === "Int" && right.kind === "Int" && op === "/" && right.value !== 0n && left.value % right.value === 0n) {
+      left = try integer(cursor, left.value / right.value)
     } else {
       const divisor = toFloat(right)
       if (divisor === 0) throw refused(cursor, { kind: "DivisionByZero" })

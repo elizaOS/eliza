@@ -1,0 +1,12 @@
+// spec/agent/plugins/profile.md, "CALCULATE works out one arithmetic expression for any member and changes nothing"
+import { assert, it } from "@effect/vitest"
+import { calculate } from "../src/plugins/basic-actions.vibe"
+
+it.effect("an evenly dividing integer quotient is exact", effect () => {
+  const even = try calculate("4 / 2")
+  const uneven = try calculate("7 / 2")
+  try Effect.try(() => {
+    assert.deepStrictEqual(even, { expression: "4 / 2", value: "2", exact: true })
+    assert.deepStrictEqual(uneven, { expression: "7 / 2", value: "3.5", exact: false })
+  })
+})
