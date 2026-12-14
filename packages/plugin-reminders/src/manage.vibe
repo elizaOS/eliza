@@ -129,7 +129,13 @@ export function subtasksOf(value: unknown): ReminderSubtask[] | undefined {
 
 function listMatches(snapshot: RemindersSnapshot, name: string | undefined): ReminderList[] {
   const wanted = name?.toLowerCase()
-  return wanted === undefined ? [] : snapshot.lists.filter((list) => list.id.toLowerCase() === wanted || list.name.toLowerCase() === wanted)
+  if (wanted === undefined) return []
+  // An exact id match names one list outright: a second list that
+  // merely spells that id as its name does not make the id ambiguous,
+  // so naming a list by its id always resolves to that list.
+  const byId = snapshot.lists.filter((list) => list.id.toLowerCase() === wanted)
+  if (byId.length === 1) return byId
+  return byId.length > 1 ? byId : snapshot.lists.filter((list) => list.name.toLowerCase() === wanted)
 }
 
 function ambiguousListText(name: string, matches: readonly ReminderList[]): string {
