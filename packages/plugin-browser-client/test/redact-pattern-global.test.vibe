@@ -1,0 +1,12 @@
+// spec/browser/inference.md, "Each call binds one route and credential from the current account, and redacts non-system text, before sending"
+import { assert, it } from "@effect/vitest"
+import { redactTextValue } from "../src/inference.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(
+      redactTextValue("secret-1 and secret-2", { secretPatterns: [/secret-\d+/] }),
+      "[REDACTED] and [REDACTED]",
+    )
+  })
+})

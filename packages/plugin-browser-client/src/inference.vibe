@@ -41,7 +41,8 @@ export function redactTextValue(text: string, context: RedactionContext = {}): s
   }
   const patterns = context.secretPatterns ?? DEFAULT_SECRET_PATTERNS
   for (const pattern of patterns) {
-    out = out.replace(pattern, "[REDACTED]")
+    const global = pattern.global ? pattern : new RegExp(pattern.source, `${pattern.flags}g`)
+    out = out.replace(global, "[REDACTED]")
   }
   return out
 }
