@@ -1,0 +1,12 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { normalizeLanguage, visibleText } from "../src/i18n/language.vibe"
+
+it("a UI language is read past blank-rendering characters", () => {
+  assert.strictEqual(normalizeLanguage("ko\u200b"), "ko")
+  assert.strictEqual(normalizeLanguage("j\u200ba"), "ja")
+  assert.strictEqual(normalizeLanguage("zh\u200b-CN"), "zh-CN")
+  assert.strictEqual(normalizeLanguage("\uFFFC"), "en")
+  assert.strictEqual(normalizeLanguage("pt-BR"), "pt")
+  assert.strictEqual(visibleText("\u{16FE4}"), undefined)
+})

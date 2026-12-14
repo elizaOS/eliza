@@ -12,6 +12,20 @@ export const UI_LANGUAGES = [
 
 export type UiLanguage = (typeof UI_LANGUAGES)[number]
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 export const DEFAULT_UI_LANGUAGE: UiLanguage = "en"
 
 const UI_LANGUAGE_BY_TAG = new Map<string, UiLanguage>([
@@ -22,7 +36,10 @@ const UI_LANGUAGE_BY_TAG = new Map<string, UiLanguage>([
 
 export function normalizeLanguage(input: unknown): UiLanguage {
   if (typeof input !== "string") return DEFAULT_UI_LANGUAGE
-  const trimmed = input.trim()
+  // A language tag is looked up, not compared as an opaque id, so
+  // blank-rendering characters inside it carry no subtag meaning:
+  // "ko\u200b" names Korean, not the default.
+  const trimmed = input.trim().replace(BLANK_RENDERING, "")
   return UI_LANGUAGE_BY_TAG.get(trimmed)
     ?? UI_LANGUAGE_BY_TAG.get(trimmed.toLowerCase().split(/[-_]/u, 1)[0])
     ?? DEFAULT_UI_LANGUAGE
