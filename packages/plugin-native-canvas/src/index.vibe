@@ -58,11 +58,39 @@ schema RenderEventPayload {
   readonly fps: number
 }
 
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+// An identifier is the value looked up, so blank-rendering characters
+// inside it are stripped, not just checked: "id\u200b1" names the same
+// identifier as "id1", and an all-blank id names none.
+export function visibleId(value: string | undefined): string | undefined {
+  const cleaned = visibleText(value)?.replace(BLANK_RENDERING, "").trim()
+  return cleaned ? cleaned : undefined
+}
+
 export error CanvasLayerUnavailable { canvasId: string; layerId: string }
 export error CanvasOperationRefused { canvasId: string; operation: CanvasOperation }
 
 function hasValidFrameDimensions(frame: CanvasFrame): boolean {
   return Number.isSafeInteger(frame.widthPx) && Number.isSafeInteger(frame.heightPx) && validCanvasSize(frame.widthPx, frame.heightPx)
+}
+
+export function layerExistsIn(layers: readonly { readonly id: string }[], layerId: string): boolean {
+  const wanted = visibleId(layerId)
+  return wanted !== undefined && layers.some((layer) => visibleId(layer.id) === wanted)
 }
 
 function targetsLayer(command: CanvasDrawBatchCommand, layerId: string): boolean {
@@ -75,7 +103,7 @@ export effect function drawCanvasLayer(input: { frame: CanvasFrame; canvasId: st
     throw new CanvasLayerUnavailable({ canvasId, layerId })
   }
   const layers = try nativeReply("ElizaCanvas", "getLayers", Layers, () => port.getLayers({ canvasId }))
-  const layerExists = layerId !== "" && layers.layers.some((layer) => layer.id === layerId)
+  const layerExists = layerExistsIn(layers.layers, layerId)
   if (!mayUseCanvas(input.frame, canvasId, "DrawCanvas", layerExists) || !commands.every((command) => targetsLayer(command, layerId))) {
     throw new CanvasLayerUnavailable({ canvasId, layerId })
   }
@@ -88,7 +116,7 @@ export effect function clearCanvas(input: { frame: CanvasFrame; canvasId: string
   let layerExists = true
   if (layerId !== undefined) {
     const layers = try nativeReply("ElizaCanvas", "getLayers", Layers, () => port.getLayers({ canvasId }))
-    layerExists = layerId !== "" && layers.layers.some((layer) => layer.id === layerId)
+    layerExists = layerExistsIn(layers.layers, layerId)
   }
   if (!layerExists || !mayUseCanvas(frame, canvasId, "ClearCanvas", layerExists)) {
     throw new CanvasOperationRefused({ canvasId, operation: "ClearCanvas" })
