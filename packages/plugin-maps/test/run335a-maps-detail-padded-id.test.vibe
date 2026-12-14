@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import { mapsService, type MapsCloudLink } from "../src/service.vibe"
+
+describe("maps detail id padding", () => {
+  it.effect("reads the place a padded detail id names", effect () => {
+    const bodies: unknown[] = []
+    const link: MapsCloudLink = {
+      async request(request) {
+        bodies.push(request.body)
+        return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google", place: null } }
+      },
+    }
+    const place = try mapsService(link).detail(" place-1 ")
+    try Effect.try(() => {
+      assert.strictEqual(place, null)
+      assert.deepStrictEqual(bodies, [{ id: "place-1" }])
+    })
+  })
+})
