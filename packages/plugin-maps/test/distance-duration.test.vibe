@@ -1,0 +1,13 @@
+// spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself"
+import { assert, it } from "@effect/vitest"
+import { distanceText, durationText } from "../src/plugin.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(distanceText(Number.NaN), "0 m")
+    assert.strictEqual(distanceText(-250), "0 m")
+    assert.strictEqual(distanceText(1500), "1.5 km")
+    assert.strictEqual(durationText(Number.NaN), "1 min")
+    assert.strictEqual(durationText(-90), "1 min")
+  })
+})

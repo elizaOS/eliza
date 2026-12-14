@@ -104,12 +104,13 @@ function cardPlace(found: Place | AgentPlaceRef): MapsCardPlace {
   }
 }
 
-function distanceText(meters: number): string {
-  return meters < 995 ? `${meters < 10 ? Math.round(meters) : Math.round(meters / 10) * 10} m` : `${(meters / 1000).toFixed(1)} km`
+export function distanceText(meters: number): string {
+  const held = Number.isFinite(meters) && meters > 0 ? meters : 0
+  return held < 1000 ? `${Math.round(held / 10) * 10} m` : `${(held / 1000).toFixed(1)} km`
 }
 
-function durationText(seconds: number): string {
-  const minutes = Math.max(1, Math.round(seconds / 60))
+export function durationText(seconds: number): string {
+  const minutes = Math.max(1, Math.round((Number.isFinite(seconds) && seconds > 0 ? seconds : 0) / 60))
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`
 }
 
@@ -915,7 +916,7 @@ export const phonePositionProvider = defineProvider(phonePositionInstance, {
     const { reported, point, now } = try reportedPosition(message)
     const usable = point !== undefined
     const said = usable && reported !== undefined
-      ? `The phone reported its position with this message${reported.accuracyMeters === undefined ? "" : `, accurate to about ${distanceText(reported.accuracyMeters)}`}, ${(now - reported.capturedAt) / 1000 < 60 ? "just now" : `${durationText((now - reported.capturedAt) / 1000)} ago`}. A nearby Maps search uses it, and so does MAPS_ROUTE from here when it is accurate to 100 m.`
+      ? `The phone reported its position with this message${reported.accuracyMeters === undefined ? "" : `, accurate to about ${distanceText(reported.accuracyMeters)}`}, ${durationText(Math.max(60, (now - reported.capturedAt) / 1000))} ago. A nearby Maps search uses it, and so does MAPS_ROUTE from here when it is accurate to 100 m.`
       : reported === undefined
         ? "The phone did not report its position with this message; a nearby Maps search asks the phone for its location."
         : "The phone's reported position is too old to describe where it is now; a nearby Maps search asks the phone for its location."
