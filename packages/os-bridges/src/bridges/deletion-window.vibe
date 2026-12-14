@@ -192,7 +192,7 @@ const WireStaged = Schema.Struct({
 function recordOf(row: typeof WireEntry.Type): string | null {
   if (!isStagedRecordKind(row.kind)) return null
   const key = row.kind === "thread" ? row.target?.threadId : row.target?.id
-  return typeof key === "string" && key.length <= 64 && visibleId(key) !== undefined ? key : null
+  return typeof key === "string" && key.length <= 64 ? visibleId(key) ?? null : null
 }
 
 function entryOf(row: typeof WireEntry.Type): DeferredDeletionEntry {
@@ -211,7 +211,7 @@ function entryOf(row: typeof WireEntry.Type): DeferredDeletionEntry {
 
 export effect function parseDeletionsPending(raw: unknown): DeferredDeletionsPending!MalformedReply {
   const read = try decoded("ElizaActionJournal", "pending", WirePending, raw)
-  return { deletions: read.pending.map(entryOf), deletedOrigins: (read.deletedNoteOrigins ?? []).filter((origin) => visibleId(origin.id) !== undefined) }
+  return { deletions: read.pending.map(entryOf), deletedOrigins: (read.deletedNoteOrigins ?? []).flatMap((origin) => { const id = visibleId(origin.id); return id === undefined ? [] : [{ ...origin, id }] }) }
 }
 
 export effect function receiptPhase(method: "undo" | "dismiss", raw: unknown): DeletionPhase!MalformedReply {
@@ -226,7 +226,7 @@ export effect function parseStagedDeletion(plugin: string, method: string, kind:
 
 export function hiddenRecords(entries: readonly DeferredDeletionEntry[], kind: StagedRecordKind): ReadonlySet<string> {
   const wanted = KINDS[kind]
-  return new Set(entries.flatMap((entry) => (entry.kind === wanted && entry.record !== null && visibleId(entry.record) !== undefined && hiddenFromList(entry.phase, entry.window) ? [entry.record] : [])))
+  return new Set(entries.flatMap((entry) => (entry.kind === wanted && entry.record !== null && hiddenFromList(entry.phase, entry.window) ? [visibleId(entry.record)].filter((id): id is string => id !== undefined) : [])))
 }
 
 export function noticeOf(entry: DeferredDeletionEntry): DeletionNotice {

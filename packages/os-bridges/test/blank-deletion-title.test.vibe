@@ -12,9 +12,9 @@ it.live("a blank deletion title falls back and a blank record hides nothing", ()
   const pending = try parseDeletionsPending({
     pending: [
       { id: "op1", kind: "message", phase: "queued", window: "open", target: { row: { title: "\u200b" }, fields: { title: "Hello" }, id: "\uFFFC" } },
-      { id: "op2", kind: "contact", phase: "queued", window: "open", target: { id: "c1" } },
+      { id: "op2", kind: "contact", phase: "queued", window: "open", target: { id: " c1 " } },
     ],
-    deletedNoteOrigins: [{ kind: "event", id: "\u200b" }, { kind: "reminder", id: "r1" }],
+    deletedNoteOrigins: [{ kind: "event", id: "\u200b" }, { kind: "reminder", id: " r1 " }],
   })
   assert.strictEqual(pending.deletions[0]?.title, "Hello")
   assert.strictEqual(pending.deletions[0]?.record, null)
