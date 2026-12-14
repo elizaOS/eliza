@@ -43,7 +43,7 @@ export service SqlMigrationStore {
 }
 
 export effect function prepareSqlStore(desired: readonly SqlMigration[]) {
-  if (desired.some((migration, index) => migration.revision !== index + 1 || migration.checksum === "" || migration.sql === "")) {
+  if (desired.some((migration, index) => migration.revision !== index + 1 || migration.checksum.trim() === "" || migration.sql.trim() === "")) {
     throw new SqlMigrationFailed({ reason: "invalid migration sequence" })
   }
   const store = try SqlMigrationStore
