@@ -1,0 +1,10 @@
+// run326a-orchestrator-failure-reason-surrogate
+import { assert, it } from "@effect/vitest"
+import { extractFailureReason } from "../src/providers.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const out = extractFailureReason("x".repeat(136) + "\u{1F600}" + "tail")
+    assert.ok(out.isWellFormed())
+  })
+})

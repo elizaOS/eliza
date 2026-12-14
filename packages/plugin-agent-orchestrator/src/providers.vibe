@@ -325,7 +325,10 @@ export function verifiedUrlsExcludingDead(text: string, deadUrls: readonly strin
 export function extractFailureReason(text: string): string {
   const cleaned = sanitizeCompletionRelay(text)
   const firstLine = cleaned.split("\n").map((l) => l.trim()).find(Boolean) ?? "the subagent encountered an error"
-  return firstLine.length <= 140 ? firstLine : `${firstLine.slice(0, 137)}...`
+  if (firstLine.length <= 140) return firstLine
+  const cut = firstLine.slice(0, 137)
+  const last = cut.charCodeAt(cut.length - 1)
+  return `${last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut}...`
 }
 
 export const subAgentCompletionResponseEvaluator: ResponseHandlerEvaluator = {
