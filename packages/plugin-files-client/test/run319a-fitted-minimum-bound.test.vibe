@@ -1,0 +1,11 @@
+// run319a-files-fitted-minimum-bound
+import { assert, it } from "@effect/vitest"
+import { fittedSize } from "../src/documents/images.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const size = fittedSize(100, 50, 10, 20)
+    assert.ok(size.width <= 10 && size.height <= 10)
+    assert.deepEqual(fittedSize(100, 50, 10), { width: 10, height: 5 })
+  })
+})
