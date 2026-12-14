@@ -7,6 +7,12 @@ import { sshControl, sshRun, type Box, type Provider } from "./ssh.ts";
 
 interface Assignment { box: string }
 
+/** The `MemAvailable` figure (in KiB) a box reported, in bytes, or -1 when it reported nothing readable. */
+export function freeMemoryBytes(reported: string): number {
+  const kib = Number(reported.trim());
+  return reported.trim() !== "" && Number.isFinite(kib) && kib >= 0 ? kib * 1024 : -1;
+}
+
 function poolProvider(name: string, config: Extract<ProviderConfig, { kind: "ssh" }>): Provider {
   const targetOf = (box: PoolBox): Box => ({
     name: box.name,
@@ -19,7 +25,7 @@ function poolProvider(name: string, config: Extract<ProviderConfig, { kind: "ssh
   };
   const freeMemory = async (box: Box) => {
     const { code, stdout } = await sshRun(box.ssh, "awk '/MemAvailable/ {print $2}' /proc/meminfo", { timeoutMs: 15_000 });
-    return code === 0 ? Number(stdout.toString().trim()) * 1024 : -1;
+    return code === 0 ? freeMemoryBytes(stdout.toString()) : -1;
   };
   return {
     name,
