@@ -1,0 +1,13 @@
+// spec/notes/format.md, "A replace edit keeps authored text nonblank"
+import { assert, it } from "@effect/vitest"
+import { editAuthoredNoteFormat } from "../src/format.vibe"
+
+it.effect("regression", effect () => {
+  const format = { kind: "list", data: { items: [{ t: "buy milk", done: false }] } } as unknown as Parameters<typeof editAuthoredNoteFormat>[0]
+  const refused = editAuthoredNoteFormat(format, { field: "checklist", index: 0, expectedText: "buy milk", text: "   " }) catch () => undefined
+  const doneOnly = try editAuthoredNoteFormat(format, { field: "checklist", index: 0, expectedText: "buy milk", done: true })
+  try Effect.try(() => {
+    assert.strictEqual(refused, undefined)
+    assert.deepStrictEqual(doneOnly.data.items, [{ t: "buy milk", done: true }])
+  })
+})
