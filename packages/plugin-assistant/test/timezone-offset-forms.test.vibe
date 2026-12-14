@@ -1,0 +1,21 @@
+// spec/assistant/timezone.md, "Story: Run my day on my own clock"
+import { assert, it } from "@effect/vitest"
+import { resolveZone } from "../src/timezone.vibe"
+
+it("a zone stated as a UTC/GMT offset or an Indonesian abbreviation resolves (spec/assistant/timezone.md)", () => {
+  assert.strictEqual(resolveZone("UTC+7"), "+07:00")
+  assert.strictEqual(resolveZone("GMT+7"), "+07:00")
+  assert.strictEqual(resolveZone("UTC+07:00"), "+07:00")
+  assert.strictEqual(resolveZone("utc-5"), "-05:00")
+  assert.strictEqual(resolveZone("GMT-05:30"), "-05:30")
+  assert.strictEqual(resolveZone("+07"), "+07:00")
+  assert.strictEqual(resolveZone("WIB"), "Asia/Jakarta")
+  assert.strictEqual(resolveZone("WITA"), "Asia/Makassar")
+  assert.strictEqual(resolveZone("WIT"), "Asia/Jayapura")
+  assert.strictEqual(resolveZone("Asia/Jakarta"), "Asia/Jakarta")
+  assert.strictEqual(resolveZone("pacific time"), "America/Los_Angeles")
+  assert.isUndefined(resolveZone("UTC+24"))
+  assert.isUndefined(resolveZone("UTC+7:99"))
+  assert.isUndefined(resolveZone("Mars/Olympus"))
+  assert.isUndefined(resolveZone(""))
+})
