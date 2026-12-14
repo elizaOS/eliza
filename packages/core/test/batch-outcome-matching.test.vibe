@@ -1,0 +1,23 @@
+// spec/core/batchQueue.md, "A batched call settles successful items before retrying failures"
+import { assert, it } from "@effect/vitest"
+import { splitBatchOutcomes } from "../src/utils/batch-queue.vibe"
+
+it("a batch answer that does not match its batch loses no queued item (spec/core/batchQueue.md, 'A batched call settles successful items before retrying failures')", () => {
+    const a = { id: "a" }
+    const b = { id: "b" }
+    const c = { id: "c" }
+    const short = splitBatchOutcomes("q", [a, b, c], [{ item: a, success: true, retryCount: 0 }])
+    assert.deepStrictEqual(short.failures.map((failure) => failure.item), [a, b, c])
+    assert.deepStrictEqual(short.settled, [undefined, undefined, undefined])
+    const duplicated = splitBatchOutcomes("q", [a, b], [
+        { item: a, success: true, retryCount: 0 },
+        { item: a, success: true, retryCount: 0 },
+    ])
+    assert.deepStrictEqual(duplicated.failures.map((failure) => failure.item), [a, b])
+    const reordered = splitBatchOutcomes("q", [a, b], [
+        { item: b, success: false, error: new Error("nope"), retryCount: 0 },
+        { item: a, success: true, retryCount: 0 },
+    ])
+    assert.strictEqual(reordered.settled[0]?.item, a)
+    assert.deepStrictEqual(reordered.failures.map((failure) => failure.index), [1])
+})
