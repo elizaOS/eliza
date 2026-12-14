@@ -1,0 +1,12 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { readHttpStatus } from "../src/utils/model-errors.vibe"
+
+it("an HTTP status is read only as a status code (spec/core/protocols.md)", () => {
+  assert.isUndefined(readHttpStatus({ status: "0x1AD" }))
+  assert.isUndefined(readHttpStatus({ status: "429.0" }))
+  assert.isUndefined(readHttpStatus({ status: "4.29e2" }))
+  assert.isUndefined(readHttpStatus({ status: 99999 }))
+  assert.strictEqual(readHttpStatus({ status: "429" }), 429)
+  assert.strictEqual(readHttpStatus({ statusCode: 503 }), 503)
+})
