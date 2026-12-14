@@ -159,9 +159,13 @@ export function fencePreformatted(text: string): string {
 }
 
 export function capTranscriptForChat(text: string, maxChars = 1500): string {
-  if (text.length <= maxChars) return text
-  const headBudget = Math.floor(maxChars * 0.65)
-  const tailBudget = maxChars - headBudget
+  const bound = Number.isFinite(maxChars) ? Math.floor(maxChars) : 1500
+  if (bound <= 0) return ""
+  if (text.length <= bound) return text
+  const markerReserve = 40
+  const usable = Math.max(0, bound - markerReserve)
+  const headBudget = Math.floor(usable * 0.65)
+  const tailBudget = usable - headBudget
   const head = text.slice(0, headBudget)
   const tail = text.slice(-tailBudget)
   const headEnd = head.lastIndexOf("\n")
@@ -173,7 +177,8 @@ export function capTranscriptForChat(text: string, maxChars = 1500): string {
     .replace(/^\n/, "")
     .replace(/\n$/, "")
   const omitted = middle.length === 0 ? 0 : middle.split("\n").length
-  return `${headPart}\n... [${omitted} lines omitted] ...\n${tailPart}`
+  const capped = `${headPart}\n... [${omitted} lines omitted] ...\n${tailPart}`
+  return capped.length <= bound ? capped : capped.slice(0, bound)
 }
 
 export function given<M extends { readonly tag: string }>(maybe: M): Extract<M, { readonly given: unknown }>["given"] | undefined {

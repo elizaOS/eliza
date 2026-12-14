@@ -1,0 +1,12 @@
+// spec/codingTools/index.md, "Story: Use coding tools from chat"
+import { assert, it } from "@effect/vitest"
+import { capTranscriptForChat } from "../src/lib/format.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const capped = capTranscriptForChat("x".repeat(2000), Number.NaN)
+    assert.ok(capped.length <= 1500)
+    assert.ok(capped.includes("lines omitted"))
+    assert.strictEqual(capTranscriptForChat("hello", 0), "")
+  })
+})
