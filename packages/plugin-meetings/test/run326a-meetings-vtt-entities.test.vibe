@@ -1,0 +1,10 @@
+// run326a-meetings-vtt-entities
+import { assert, it } from "@effect/vitest"
+import { parseWebVtt } from "../src/zoom-import.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const cues = parseWebVtt("WEBVTT\n\n00:00.000 --> 00:02.000\nAna: &quot;hi&quot; &#39;ok&#39;")
+    assert.strictEqual(cues[0]?.text, "\"hi\" 'ok'")
+  })
+})
