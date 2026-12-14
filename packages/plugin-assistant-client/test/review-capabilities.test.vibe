@@ -1,0 +1,15 @@
+// spec/agent/deviceActions/operations.md, "A proposal is valid only when its shape, its need and its binding all hold"
+import { assert, it } from "@effect/vitest"
+import { foregroundReviewOperationAvailable, readForegroundReviewOperation } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const operation = readForegroundReviewOperation({ type: "notes_search", query: { kind: "content", text: "groceries" } })
+    assert.isDefined(operation)
+    if (operation !== undefined) {
+      assert.isTrue(foregroundReviewOperationAvailable(operation, ["notes.search.v1"]))
+      assert.isFalse(foregroundReviewOperationAvailable(operation, ["notes.local-record.v1,notes.search.v1"]))
+      assert.isFalse(foregroundReviewOperationAvailable(operation, [" notes.search.v1 "]))
+    }
+  })
+})
