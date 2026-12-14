@@ -968,14 +968,18 @@ module edge {
 
     private mintUniqueSurrogate(value: string, kind: string): string {
       const valueLower = value.toLowerCase()
+      let fallbackBase: string | undefined
       for (let attempt = 0; attempt < 512; attempt += 1) {
         const candidate = mintSurrogate(this.salt, kind, value, attempt)
-        if (this.isCandidateAvailable(candidate.toLowerCase(), valueLower)) {
+        const candidateLower = candidate.toLowerCase()
+        if (kind === "person" && candidateLower.includes(valueLower)) continue
+        fallbackBase ??= candidate
+        if (this.isCandidateAvailable(candidateLower, valueLower)) {
           return candidate
         }
       }
 
-      const base = mintSurrogate(this.salt, kind, value, 0)
+      const base = fallbackBase ?? mintSurrogate(this.salt, "other", value, 0)
       for (let tag = 2; ; tag += 1) {
         const candidate = kind === "email"
           ? base.replace("@", `+${tag}@`)
