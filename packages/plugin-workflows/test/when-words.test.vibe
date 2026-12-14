@@ -1,0 +1,21 @@
+// spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"
+import { describe, expect, it } from "@effect/vitest"
+import { clockWords, dayWords, instantWords } from "../src/when.vibe"
+
+describe("workflow time words", () => {
+  it("names an instant that cannot be read instead of throwing on the ISO fallback", () => {
+    expect(clockWords(Number.NaN, "UTC")).toBe("an unknown time")
+    expect(instantWords(Number.POSITIVE_INFINITY, "UTC")).toBe("an unknown time")
+    expect(clockWords(8_640_000_000_000_001, "UTC")).toBe("an unknown time")
+  })
+
+  it("still words a readable instant and day", () => {
+    expect(clockWords(Date.UTC(2026, 11, 14, 9, 5), "UTC")).toContain("9:05")
+    expect(dayWords("2026-12-14")).toBe("Mon, Dec 14")
+  })
+
+  it("does not roll an impossible day into the next month", () => {
+    expect(dayWords("2026-02-30")).toBe("2026-02-30")
+    expect(dayWords("not-a-day")).toBe("not-a-day")
+  })
+})
