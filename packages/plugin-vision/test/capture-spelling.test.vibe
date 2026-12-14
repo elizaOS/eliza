@@ -1,0 +1,10 @@
+// spec/vision/index.md, "Story: Control which of my visual sources the assistant can use"
+import { assert, it } from "@effect/vitest"
+import { resolveCaptureCommand } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(resolveCaptureCommand(" Darwin ", "ScreenSource" as never, "", "shot.png").bin, "/usr/sbin/screencapture")
+    assert.deepStrictEqual(resolveCaptureCommand("WIN32", "CameraSource" as never, " Video=Cam ", "shot.png").args[3], "video=Cam")
+  })
+})
