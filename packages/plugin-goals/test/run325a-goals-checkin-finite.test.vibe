@@ -1,0 +1,13 @@
+// run325a-goals-checkin-finite
+import { assert, it } from "@effect/vitest"
+import { inMemoryGoalDirectory } from "../src/store.vibe"
+
+it.effect("regression", effect () => {
+  const store = try inMemoryGoalDirectory()
+  const refused = try store.recordCheckin({ reviewOwner: "owner", reviewGoal: "goal", recordedAt: Number.NaN, reviewText: "x" } as never)
+  const recorded = try store.recordCheckin({ reviewOwner: "owner", reviewGoal: "goal", recordedAt: 1, reviewText: "x" } as never)
+  try Effect.try(() => {
+    assert.equal(refused, false)
+    assert.equal(recorded, true)
+  })
+})
