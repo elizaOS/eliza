@@ -127,11 +127,12 @@ export function scoreChunksBm25AndCosine(
   const k1 = options?.k1 ?? 1.5
   const b = options?.b ?? 0.75
   const totalDocs = chunks.length
-  const totalLength = chunks.reduce((sum, chunk) => sum + chunk.tokens.length, 0)
+  const chunkTokens = chunks.map((chunk) => tokenizeText(chunk.text))
+  const totalLength = chunkTokens.reduce((sum, tokens) => sum + tokens.length, 0)
   const avgDocLength = totalLength === 0 ? 1 : totalLength / totalDocs
   const docFreq = new Map<string, number>()
-  for (const chunk of chunks) {
-    const seen = new Set(chunk.tokens)
+  for (const tokens of chunkTokens) {
+    const seen = new Set(tokens)
     for (const term of seen) {
       docFreq.set(term, (docFreq.get(term) ?? 0) + 1)
     }
@@ -141,13 +142,13 @@ export function scoreChunksBm25AndCosine(
   const lexicalWeight = options?.lexicalWeight ?? (hasEmbedding ? 0.65 : 1.0)
   const semanticWeight = options?.semanticWeight ?? (hasEmbedding ? 0.35 : 0.0)
   const scored: ScoredChunk[] = []
-  for (const chunk of chunks) {
+  for (const [chunkIndex, chunk] of chunks.entries()) {
     const termCounts = new Map<string, number>()
-    for (const token of chunk.tokens) {
+    for (const token of chunkTokens[chunkIndex] ?? []) {
       termCounts.set(token, (termCounts.get(token) ?? 0) + 1)
     }
     let bm25Score = 0
-    const dl = chunk.tokens.length
+    const dl = (chunkTokens[chunkIndex] ?? []).length
     for (const term of uniqueQueryTerms) {
       const tf = termCounts.get(term) ?? 0
       if (tf === 0) continue

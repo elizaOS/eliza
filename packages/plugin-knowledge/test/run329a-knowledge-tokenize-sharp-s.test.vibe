@@ -1,10 +1,13 @@
-// run329a-knowledge-tokenize-sharp-s
+// spec/knowledge/index.md, "Story: Expose knowledge search, management, and context through the agent runtime"
 import { assert, it } from "@effect/vitest"
-import { tokenizeText } from "../src/retrieval.vibe"
+import { scoreChunksBm25AndCosine, tokenizeText } from "../src/retrieval.vibe"
 
-it.effect("regression", effect () => {
+it.effect("spec/knowledge/index.md, \"Story: Expose knowledge search, management, and context through the agent runtime\": sharp-s folds in tokenize and in search over stale stored tokens", effect () => {
   try Effect.try(() => {
     assert.deepStrictEqual(tokenizeText("Straße"), tokenizeText("Strasse"))
     assert.deepStrictEqual(tokenizeText("Straße"), ["strasse"])
+    const stale = [{ chunkId: "d#0", docId: "d", index: 0, text: "Die Straße ist lang", tokens: ["die", "straße", "ist", "lang"] }]
+    assert.strictEqual(scoreChunksBm25AndCosine("strasse", stale).length, 1)
+    assert.strictEqual(scoreChunksBm25AndCosine("straße", stale).length, 1)
   })
 })
