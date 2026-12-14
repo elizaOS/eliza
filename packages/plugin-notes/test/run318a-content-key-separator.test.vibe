@@ -1,0 +1,9 @@
+// run318a-notes-content-key-separator
+import { assert, it } from "@effect/vitest"
+import { plainNoteContentKey } from "../src/lookup.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.notEqual(plainNoteContentKey("a^@b", "c", "red"), plainNoteContentKey("a", "b^@c", "red"))
+  })
+})
