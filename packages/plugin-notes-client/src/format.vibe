@@ -224,6 +224,7 @@ export effect function editAuthoredNoteFormat(format: NoteFormat | undefined, ed
   const item = rows[edit.index]
   const text = typeof item === "string" ? item : isJsonObject(item) ? item.t : undefined
   if (typeof text !== "string" || text !== edit.expectedText) throw new AuthoredEditRefused({ reason: "Authored note text changed; nothing was edited." })
+  if (edit.text !== undefined && edit.text.trim() === "") throw new AuthoredEditRefused({ reason: "Authored note replacement requires nonblank text." })
   if (edit.done !== undefined && !target.check) throw new AuthoredEditRefused({ reason: "This authored field has no checklist state." })
   if (typeof item === "string") {
     if (edit.text !== undefined) rows[edit.index] = edit.text
