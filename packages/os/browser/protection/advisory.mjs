@@ -155,17 +155,11 @@ export function createProtectionAdvisory(
   let owner = null;
   let epoch = 0;
   const acknowledgements = new Map();
-  const committedAcknowledgements = new Map();
-  const acknowledgementGenerations = new Map();
-  const bumpAcknowledgementGeneration = (origin) => {
-    const next = (acknowledgementGenerations.get(origin) ?? 0) + 1;
-    acknowledgementGenerations.set(origin, next);
-    return next;
-  };
+  const pending = new Map();
   const displays = new Map();
   const tickets = new Map();
   const renders = new Map();
-  async function show(tabId, address) {
+  async function show(tabId, address, change) {
     const ticket = (tickets.get(tabId) ?? 0) + 1;
     tickets.set(tabId, ticket);
     const revision = epoch;
@@ -187,8 +181,7 @@ export function createProtectionAdvisory(
           address.slice(address.indexOf("#") + 1),
         ).origin;
         acknowledgements.delete(blockedOrigin);
-        committedAcknowledgements.delete(blockedOrigin);
-        bumpAcknowledgementGeneration(blockedOrigin);
+        pending.delete(blockedOrigin);
       } catch {
         /* Invalid warning address has no acknowledgement. */
       }
@@ -226,9 +219,10 @@ export function createProtectionAdvisory(
       acknowledgements.get(url.origin) !== evidence
     ) {
       acknowledgements.delete(url.origin);
-      committedAcknowledgements.delete(url.origin);
-      bumpAcknowledgementGeneration(url.origin);
     }
+    if (pending.has(url.origin) && pending.get(url.origin).evidence !== evidence)
+      pending.delete(url.origin);
+    if (change && pending.get(url.origin) !== change) return;
     if (replaced()) return;
     if (revision !== epoch) return again();
     const nonce = crypto.randomUUID();
@@ -251,7 +245,8 @@ export function createProtectionAdvisory(
                 ? labels.outdatedDetail
                 : labels.unavailableDetail,
             marked:
-              owner !== null && acknowledgements.get(url.origin) === evidence,
+              owner !== null &&
+              (change ? change.marked : acknowledgements.get(url.origin) === evidence),
             canMark: owner !== null,
           };
     // Bind the injection to the current URL before it starts. The page receipt is
@@ -261,6 +256,7 @@ export function createProtectionAdvisory(
     if (revision !== epoch) return again();
     const frame = await api.webNavigation.getFrame({ tabId, frameId: 0 });
     if (!frame?.documentId || frame.url !== address) return;
+    if (change && frame.documentId !== change.documentId) return;
     const work = (renders.get(tabId) ?? Promise.resolve())
       .catch(() => {})
       .then(async () => {
@@ -280,7 +276,7 @@ export function createProtectionAdvisory(
     const result = Array.isArray(results)
       ? results.find((value) => value?.frameId === 0)
       : undefined;
-    if (typeof result?.documentId !== "string") return;
+    if (result?.documentId !== frame.documentId) return;
     if (!state) return true;
     displays.set(tabId, {
       nonce,
@@ -349,25 +345,13 @@ export function createProtectionAdvisory(
     }
     if (origin !== shown.origin) return;
     const revision = epoch;
-    const generation = bumpAcknowledgementGeneration(origin);
-    const rollback = () => {
-      if (
-        epoch !== revision ||
-        acknowledgementGenerations.get(origin) !== generation
-      )
-        return;
-      bumpAcknowledgementGeneration(origin);
-      if (committedAcknowledgements.has(origin))
-        acknowledgements.set(origin, committedAcknowledgements.get(origin));
-      else acknowledgements.delete(origin);
-    };
-    if (message.marked) acknowledgements.set(origin, shown.evidence);
-    else acknowledgements.delete(origin);
+    const change = { ...shown, marked: message.marked };
+    pending.set(origin, change);
     const tabId = sender.tab.id;
-    const render = show(tabId, sender.url);
+    const render = show(tabId, sender.url, change);
     const ticket = tickets.get(tabId);
     const refuse = async () => {
-      rollback();
+      if (pending.get(origin) === change) pending.delete(origin);
       if (epoch === revision && tickets.get(tabId) === ticket) {
         await show(tabId, sender.url).catch(() => undefined);
       }
@@ -378,11 +362,12 @@ export function createProtectionAdvisory(
         if (
           drawn === true &&
           epoch === revision &&
-          acknowledgementGenerations.get(origin) === generation
+          tickets.get(tabId) === ticket &&
+          pending.get(origin) === change
         ) {
-          if (message.marked)
-            committedAcknowledgements.set(origin, shown.evidence);
-          else committedAcknowledgements.delete(origin);
+          pending.delete(origin);
+          if (change.marked) acknowledgements.set(origin, shown.evidence);
+          else acknowledgements.delete(origin);
           void refreshAll(tabId).catch(() => {});
           respond({ accepted: true });
           return;
@@ -408,8 +393,7 @@ export function createProtectionAdvisory(
     owner = value;
     epoch++;
     acknowledgements.clear();
-    committedAcknowledgements.clear();
-    acknowledgementGenerations.clear();
+    pending.clear();
     displays.clear();
     return refreshAll();
   }
