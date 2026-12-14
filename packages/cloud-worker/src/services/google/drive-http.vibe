@@ -1,11 +1,11 @@
 // spec/cloud/services/google/drive.md, "Every Drive route checks its auth class, usable grant, expected account and allowlisted Google origin"; spec/cloud/services/google/drive.md, "HTTP 429 and transient 503 responses back off exponentially up to a bounded retry limit"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { Deployment } from "@elizaos/cloud"
-import { driveBackoffMaxAttempts, driveBackoffMaxMs, driveRetryDelay } from "../../../gen/cloud__services__google__drive.effect.vibe"
+import { driveBackoffMaxAttempts, driveBackoffMaxMs, driveRetryDelay, transferRedirectAllowed, type DriveTransfer } from "../../../gen/cloud__services__google__drive.effect.vibe"
 import { millisPerSecond } from "../../../gen/cloud__shared__types.effect.vibe"
 import { refused, type Refused } from "../../http/refusal.vibe"
 import { boundedBytes, boundedText, ProviderBodyTooLarge } from "../../providers/bounded-body.vibe"
-import { assertAllowedGoogleFetchUrl, assertValidMimeType, resolveGoogleServiceBase, shouldAttachGoogleBearer, type GoogleApiService } from "./drive-validation.vibe"
+import { assertValidMimeType, driveTransferTarget, resolveGoogleServiceBase, type GoogleApiService } from "./drive-validation.vibe"
 
 module node {
   import { createHash, randomUUID } from "node:crypto"
@@ -142,25 +142,26 @@ effect function googleApiUrl() {
   return google.apiUrl
 }
 
-effect function sendOnce(request: HttpClientRequest.HttpClientRequest, allowResume308 = false) {
+type RedirectPolicy = "reject" | DriveTransfer
+
+effect function sendOnce(request: HttpClientRequest.HttpClientRequest, policy: RedirectPolicy) {
   const executed = effect {
-    return Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: allowResume308 ? "manual" : "error" }) catch effect () => {
+    return Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: policy === "reject" ? "error" : "manual" }) catch effect () => {
       throw refused("ProviderUnavailable")
     }
   }
   const response = try timeoutOrElse(executed, { duration: driveRequestTimeout, orElse: () => fail(refused("ProviderUnavailable")) })
   if (response.status >= 300 && response.status < 400) {
-    if (!allowResume308 || response.status !== 308 || response.headers["location"] !== undefined) {
-      throw refused("ProviderUnavailable")
-    }
+    if (policy === "reject") throw refused("ProviderUnavailable")
+    if (!transferRedirectAllowed(policy, response.status, response.headers["location"] !== undefined)) throw refused("ProviderInvalidResponse")
   }
   return response
 }
 
-effect function executeWithRetry(buildRequest: () => HttpClientRequest.HttpClientRequest, idempotentOrRead: boolean, allowResume308 = false) {
+effect function executeWithRetry(buildRequest: () => HttpClientRequest.HttpClientRequest, idempotentOrRead: boolean, policy: RedirectPolicy = "reject") {
   let attempt = 0
   while (true) {
-    const response = try sendOnce(buildRequest(), allowResume308)
+    const response = try sendOnce(buildRequest(), policy)
     if (response.status !== 429 && response.status !== 503) return response
     const delayMs = driveRetryDelay(response.status, attempt, idempotentOrRead)
     if (delayMs <= 0 || attempt >= driveBackoffMaxAttempts) return response
@@ -260,13 +261,17 @@ export effect function driveBinary(accessToken: string, path: string, options: {
 
 export effect function driveFetchTrustedBytes(targetUrl: string, options: { readonly maxBytes: number; readonly accessToken?: string }): DriveBinaryResult!Refused!(Deployment | HttpClient.HttpClient) {
   const apiUrl = try googleApiUrl()
-  const safeUrl = try assertAllowedGoogleFetchUrl(apiUrl, targetUrl, "signed")
-  const attachBearer = options.accessToken !== undefined && shouldAttachGoogleBearer(apiUrl, safeUrl)
-  const response = try executeWithRetry(() => {
-    let req = HttpClientRequest.get(safeUrl.toString())
-    if (attachBearer && options.accessToken !== undefined) req = HttpClientRequest.bearerToken(req, options.accessToken)
-    return req
-  }, true)
+  const token = options.accessToken
+  const target = try driveTransferTarget(apiUrl, targetUrl, token === undefined ? "SlideThumbnail" : "DownloadLink")
+  const request = HttpClientRequest.get(target.url.href)
+  let response = try executeWithRetry(() => target.authorization === "TransferBearer" && token !== undefined
+    ? HttpClientRequest.bearerToken(request, token) : request, true, token === undefined ? "reject" : "DownloadLink")
+  if (response.status >= 300 && response.status < 400) {
+    const location = response.headers["location"]
+    if (!location?.trim() || !URL.canParse(location, target.url)) throw refused("ProviderInvalidResponse")
+    const next = try driveTransferTarget(apiUrl, new URL(location, target.url).href, "DownloadFollowUp")
+    response = try executeWithRetry(() => HttpClientRequest.get(next.url.href), true, "DownloadFollowUp")
+  }
   if (response.status >= 200 && response.status < 300) {
     const bytes = boundedBytes(response, options.maxBytes) catch effect (failure) => {
       if (failure instanceof ProviderBodyTooLarge) throw refused("ContentTooLarge")
@@ -325,8 +330,8 @@ export effect function driveResumableStart(accessToken: string, method: "POST" |
   if (response.status >= 200 && response.status < 300) {
     const location = response.headers["location"]
     if (location === undefined || location.trim() === "") throw refused("ProviderInvalidResponse")
-    const verified = try assertAllowedGoogleFetchUrl(apiUrl, location.trim(), "bearer")
-    return verified.toString()
+    const verified = try driveTransferTarget(apiUrl, location.trim(), "UploadSession")
+    return verified.url.href
   }
   const errorText = boundedText(response, defaultErrorMaxBytes) catch () => ""
   const now = try Clock.currentTimeMillis
@@ -354,12 +359,12 @@ export effect function driveResumablePut(accessToken: string, sessionUri: string
 }): ResumablePutReply!Refused!(Deployment | HttpClient.HttpClient) {
   const safeMime = try assertValidMimeType(options.mimeType)
   const apiUrl = try googleApiUrl()
-  const safeUrl = try assertAllowedGoogleFetchUrl(apiUrl, sessionUri, "bearer")
+  const target = try driveTransferTarget(apiUrl, sessionUri, "UploadSession")
   const contentRange = options.probe || options.chunk === undefined
     ? `bytes */${options.totalBytes}`
     : `bytes ${options.offset}-${options.offset + options.chunk.byteLength - 1}/${options.totalBytes}`
   const response = try executeWithRetry(() => {
-    let req = HttpClientRequest.put(safeUrl.toString()).pipe(
+    let req = HttpClientRequest.put(target.url.href).pipe(
       HttpClientRequest.bearerToken(accessToken),
       HttpClientRequest.setHeader("content-range", contentRange)
     )
@@ -367,7 +372,7 @@ export effect function driveResumablePut(accessToken: string, sessionUri: string
       req = HttpClientRequest.bodyUint8Array(req, options.chunk, safeMime)
     }
     return req
-  }, true, true)
+  }, true, "UploadSession")
   if (response.status === 308) {
     const uploadedBytes = parseResumableRangeEnd(response.headers["range"], options.probe ? 0 : options.offset + (options.chunk?.byteLength ?? 0))
     return { complete: false, uploadedBytes }
