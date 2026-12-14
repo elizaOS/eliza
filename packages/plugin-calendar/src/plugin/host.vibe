@@ -262,8 +262,9 @@ export effect function calendarHost(options: CalendarHostOptions) {
     const account = try Ref.get(active)
     if (account === undefined) return undefined
     const accountFilter = targetAccount?.trim() || undefined
+    const wanted = calendarId?.trim() || undefined
     const writable = (try listed(account)).found.filter(({ row }) => writableRow(row)
-      && (calendarId === undefined || row.calendarId === calendarId)
+      && (wanted === undefined || row.calendarId === wanted)
       && (accountFilter === undefined || rowMatchesAccount(row, accountFilter)))
     const chosen = writable.find(({ row }) => row.provider === "eliza") ?? writable.find(({ row }) => row.primary) ?? writable[0]
     if (chosen === undefined) return undefined
