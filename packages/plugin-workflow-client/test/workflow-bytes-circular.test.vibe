@@ -1,0 +1,13 @@
+// spec/workflow/approvals.md, "Device steps require the exact reviewed scope and enrolled device"
+import { assert, it } from "@effect/vitest"
+import { workflowBytes } from "../src/contract/device.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const circular: Record<string, unknown> = {}
+    circular.self = circular
+    assert.isAbove(workflowBytes(circular), 65_536)
+    assert.isAbove(workflowBytes({ count: 1n }), 65_536)
+    assert.strictEqual(workflowBytes({ ok: true }), 11)
+  })
+})
