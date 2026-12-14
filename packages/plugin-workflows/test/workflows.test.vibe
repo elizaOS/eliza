@@ -760,6 +760,40 @@ it.live(`A stale workflow confirmation never blocks another operation (spec/work
   try check(() => assert.deepStrictEqual([code(stale), code(fresh), code(declined), cache.get(key)], ["applied", "WORKFLOW_CONFIRM_TARGET", "applied", undefined]))
 })
 
+it.live(`Confirm an accented workflow by its unaccented full name (spec/workflow/lifecycle.md, "A remove or rename acts only on what the owner's own words name"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name")`, effect () => {
+  const rig = try harness()
+  const cafeBrief = (try saved(rig, manual("Café brief", greeting.steps))).receipt
+  const cache = new Map<string, unknown>()
+  const runtime = stubRuntime({
+    ...chatRuntime(),
+    getCache: <T>(key: string) => Promise.resolve(cache.get(key) as T | undefined),
+    setCache: (key: string, value: unknown) => Promise.resolve(cache.set(key, value) !== undefined),
+    compareAndSetCache: (key: string, expected: unknown, next: unknown): Promise<boolean> => {
+      if (cache.get(key) !== expected) return Promise.resolve(false)
+      if (next === null) cache.delete(key)
+      else cache.set(key, next)
+      return Promise.resolve(true)
+    },
+  })
+  workflowInstances.set(runtime, { service: rig.service, digests: rig.digests, generated: rig.generated })
+  const said = (text: string, parameters: JsonObject) =>
+    promise(() => workflowAction.handler(runtime, { content: { text } as Content, roomId: "room-1", entityId: "owner-1" } as Memory, undefined, { parameters }) as Promise<ActionResult>)
+  const code = (result: ActionResult) => result.success ? "applied" : (result.data as { readonly code?: string } | undefined)?.code
+  const partial = try said("delete the cafe workflow", { action: "remove", workflowName: "cafe" })
+  const reply = try said("cafe brief", { action: "remove", workflowName: "cafe" })
+  const removed = try rig.client.detail(cafeBrief.workflowId)
+  const accentedReview = (try saved(rig, manual("Café review", greeting.steps))).receipt
+  const asciiReview = (try saved(rig, manual("Cafe review", greeting.steps))).receipt
+  const twinPartial = try said("delete the cafe workflow", { action: "remove", workflowName: "cafe" })
+  const twinCorrection = try said("café review", { action: "remove", workflowName: "cafe" })
+  cache.clear()
+  const namedModify = try said("Yes, move cafe review to 11pm", { action: "modify", workflowName: "Café review", instruction: "Move it to 11pm" })
+  const [accentedAfter, asciiAfter] = [try rig.client.detail(accentedReview.workflowId), try rig.client.detail(asciiReview.workflowId)]
+  try check(() => assert.deepStrictEqual(
+    [code(partial), code(reply), removed.removed, code(twinPartial), code(twinCorrection), asciiAfter.removed, accentedAfter.removed, code(namedModify)],
+    ["WORKFLOW_CONFIRM_TARGET", "applied", true, "WORKFLOW_CONFIRM_TARGET", "WORKFLOW_CONFIRM_TARGET", false, false, "WORKFLOW_EDIT_IN_VIEW"]))
+})
+
 it.live(`Change only the workflow the planner's name and ID agree on (spec/workflow/lifecycle.md, "A workflow change runs as the planner proposed it, which is the model's reading of the owner's request"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name")`, effect () => {
   const rig = try harness()
   const named = (try saved(rig, manual("Lunch and Learn", greeting.steps))).receipt.workflowId

@@ -14,6 +14,10 @@ function foldLatinMarks(value: string): string {
   return value.normalize("NFKD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFKC")
 }
 
+function replyCarriesNoFoldableMarks(words: string): boolean {
+  return spokenName(foldLatinMarks(words)) === spokenName(words)
+}
+
 function withoutFiller(value: string): string {
   const bare = value.replace(/(?<![\p{L}\p{N}])(?:the|my|workflows?|automations?)(?![\p{L}\p{N}])/gu, " ").replace(/\s+/g, " ").trim()
   return bare || value
@@ -22,12 +26,15 @@ function withoutFiller(value: string): string {
 export function namedInWords(name: string, words: string): boolean {
   const said = new Set(spokenName(words).split(" "))
   const named = withoutFiller(spokenName(name)).split(" ").filter((word) => word !== "")
-  return named.length > 0 && named.every((word) => said.has(word))
+  if (named.length > 0 && named.every((word) => said.has(word))) return true
+  if (!replyCarriesNoFoldableMarks(words)) return false
+  const folded = withoutFiller(spokenName(foldLatinMarks(name))).split(" ").filter((word) => word !== "")
+  return folded.length > 0 && folded.every((word) => said.has(word))
 }
 
 export function confirmationAnswer(words: string, name?: string): "none" | "yes" | "declined" {
   const said = spokenName(words).split(" ").filter((word) => word !== "")
-  const named = name === undefined ? [] : withoutFiller(spokenName(name)).split(" ").filter((word) => word !== "")
+  const named = name === undefined ? [] : withoutFiller(spokenName(replyCarriesNoFoldableMarks(words) ? foldLatinMarks(name) : name)).split(" ").filter((word) => word !== "")
   const outside: string[] = []
   let at = 0
   for (const word of said) {
@@ -56,6 +63,13 @@ export function nameMatchTier(stored: string, reference: string, folded = false)
   } catch {
     return undefined
   }
+}
+
+export function replyNameTier(stored: string, reference: string): "exact" | "bare" | "partial" | undefined {
+  const literal = nameMatchTier(stored, reference)
+  if (literal === "exact" || literal === "bare" || !replyCarriesNoFoldableMarks(reference)) return literal
+  const folded = nameMatchTier(stored, reference, true)
+  return folded === "exact" || folded === "bare" ? folded : literal
 }
 
 function createdOn(createdAt: string, timeZone: string): string | undefined {

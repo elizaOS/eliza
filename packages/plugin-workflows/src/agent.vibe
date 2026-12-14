@@ -11,7 +11,7 @@ import {
 } from "./automations.vibe"
 import { askedDay, clockWords, dayWords, instantWords, localDay, nextOccurrence, occurrencesOn, type NextCron, type Schedule } from "./when.vibe"
 import {
-  confirmationAnswer, nameMatchTier, namedInWords, normalizeWorkflowName, ownerWords, ownerZone, resolveWorkflowReference, searchWorkflows,
+  confirmationAnswer, namedInWords, normalizeWorkflowName, ownerWords, ownerZone, replyNameTier, resolveWorkflowReference, searchWorkflows,
   type ReferenceOptions, type WorkflowReferenceRefused, type WorkflowView,
 } from "./request.vibe"
 import { WorkflowRefused, type WorkflowService } from "./service/workflows.vibe"
@@ -268,7 +268,7 @@ effect function confirmChange(ask: Asking, target: ConfirmTarget, change: Strict
   const answer = confirmationAnswer(ask.words, target.name)
   // spec/workflow/index.md, "Story: Change only the workflow I named in chat"
   if (ownerConfirmed(true, matches === undefined && answer !== "declined" && namedInWords(target.name, ask.words), false)) return undefined
-  const replyName = matches === undefined ? undefined : nameMatchTier(target.name, ask.words)
+  const replyName = matches === undefined ? undefined : replyNameTier(target.name, ask.words)
   const answersQuestion = answer === "yes" || (answer === "none" && (replyName === "exact" || replyName === "bare"))
   const pending = ask.pending
   if (answer === "declined") {
