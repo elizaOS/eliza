@@ -12,4 +12,5 @@ it("an image is described in words, not padding (spec/core/media.md)", () => {
     { title: "Cat", description: "A cat", text: "A cat" },
   )
   assert.isNull(normalizeImageDescription({ title: "  ", description: " " }))
+  assert.isNull(normalizeImageDescription('{"title":"  ","description":" "}'))
 })
