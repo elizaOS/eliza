@@ -6,4 +6,6 @@ it("an artifact is disclosed only at a url that reads (spec/core/authorization.m
     assert.strictEqual(selectDisclosedArtifactUrl("full", { fullUrl: " " }), null)
     assert.strictEqual(selectDisclosedArtifactUrl("redacted", { redactedUrl: "  " }), null)
     assert.strictEqual(selectDisclosedArtifactUrl("full", { fullUrl: "https://example.test/a" })?.url, "https://example.test/a")
+    assert.strictEqual(selectDisclosedArtifactUrl("full", { fullUrl: " https://example.test/a " })?.url, "https://example.test/a")
+    assert.strictEqual(selectDisclosedArtifactUrl("redacted", { redactedUrl: " https://example.test/r " })?.url, "https://example.test/r")
 })
