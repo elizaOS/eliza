@@ -53,8 +53,10 @@ export function reminderWriteRequest(write: ReminderWrite, key: string): HttpCli
       return keyed(HttpClientRequest.delete(itemPath(write.id)), key)
     case "createList":
       return keyed(HttpClientRequest.post(`${remindersRoutePrefix}/lists`), key, write.list)
-    case "updateList":
-      return keyed(HttpClientRequest.patch(listPath(write.id)), key, write.list)
+    case "updateList": {
+      const { id: _listId, ...fields } = write.list
+      return keyed(HttpClientRequest.patch(listPath(write.id)), key, fields)
+    }
     case "deleteList":
       return keyed(HttpClientRequest.delete(listPath(write.id), { urlParams: { mode: write.removal } }), key)
   }
