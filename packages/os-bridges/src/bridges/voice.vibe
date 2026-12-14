@@ -536,10 +536,10 @@ export function createCloudStreamingSpeech(input: CloudStreamingSpeechOptions, p
   }
 
   const speak = async (text: string, signal: AbortSignal, onStarted: () => void): Promise<void> => {
-    await ensureOpened(signal)
-    if (!opened) throw new CloudSpeechRefused({ reason: "not-connected" })
     const value = visibleText(text)
     if (value === undefined) return
+    await ensureOpened(signal)
+    if (!opened) throw new CloudSpeechRefused({ reason: "not-connected" })
     if (value.length > MAX_PHRASE) throw new CloudSpeechRefused({ reason: "phrase-too-long" })
     await speakUtterance(port, utterances, sessionId, value, signal, onStarted, checkCurrent, stopped)
   }
