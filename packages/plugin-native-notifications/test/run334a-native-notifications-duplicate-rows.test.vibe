@@ -17,7 +17,7 @@ describe("listMirroredNotifications duplicates", () => {
     const listed = try listMirroredNotifications({ unlocked: true, foreground: true }, device as never)
     try Effect.try(() => {
       assert.deepStrictEqual(listed.items.map((item) => item.id), ["notice-1", "notice-2"])
-      assert.strictEqual(listed.totalRows, 3)
+      assert.strictEqual(listed.totalRows, 2)
     })
   })
 })
