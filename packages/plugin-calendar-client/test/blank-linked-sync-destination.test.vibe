@@ -1,0 +1,22 @@
+// spec/calendar/linkedSync.md, "Story: Link my resident calendar to a verified provider destination"; spec/calendar/linkedSync.md, "Story: Pause, resume or recover without replacing a newer sync decision"; spec/calendar/linkedSync.md, "Story: Keep a link local or move it to the selected destination only while sync is drained"
+import { assert, it } from "@effect/vitest"
+import { linkedSyncDestination, linkedSyncId, linkedSyncText } from "../src/client/linked-sync-api.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(linkedSyncText("\u200b"), undefined)
+  assert.strictEqual(linkedSyncText("\u0301"), undefined)
+  assert.strictEqual(linkedSyncText("\uFFFF"), undefined)
+  assert.strictEqual(linkedSyncText("\uD800"), undefined)
+  assert.strictEqual(linkedSyncText("\uE000"), undefined)
+  assert.strictEqual(linkedSyncText("\u0378"), undefined)
+  assert.strictEqual(linkedSyncText("e\u0301"), "e\u0301")
+})
+
+it("no linked calendar destination binds under a blank-rendering id", () => {
+  assert.throws(() => linkedSyncDestination({ connectorAccountId: "\u200b", providerCalendarId: "cal-1" }))
+  assert.throws(() => linkedSyncDestination({ connectorAccountId: "acct-1", providerCalendarId: "cal\u200b-1" }))
+  assert.throws(() => linkedSyncDestination({ connectorAccountId: "acct-1", providerCalendarId: "cal-1", grantId: "\u2800" }))
+  assert.deepStrictEqual(linkedSyncDestination({ connectorAccountId: " acct-1 ", providerCalendarId: " cal-1 " }),
+    { connectorAccountId: "acct-1", providerCalendarId: "cal-1" })
+  assert.strictEqual(linkedSyncId("\u0301link-1"), undefined)
+})
