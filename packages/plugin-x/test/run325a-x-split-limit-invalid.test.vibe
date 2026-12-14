@@ -1,0 +1,11 @@
+// run325a-x-split-limit-invalid
+import { assert, it } from "@effect/vitest"
+import { splitTweetContent } from "../src/limits-and-text.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const chunks = splitTweetContent("a".repeat(300), Number.NaN)
+    assert.equal(chunks.length > 1, true)
+    assert.equal(chunks.every((chunk) => chunk.length <= 280), true)
+  })
+})

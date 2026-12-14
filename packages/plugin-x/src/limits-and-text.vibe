@@ -117,6 +117,9 @@ export function splitTweetContent(
 ): string[] {
   const normalized = text.trim()
   if (normalized.length === 0) return []
+  const usableLimit = (value: number, fallback: number) => Number.isSafeInteger(value) && value > 0 ? value : fallback
+  maxLength = usableLimit(maxLength, X_TWEET_MAX_LENGTH)
+  firstChunkMaxLength = usableLimit(firstChunkMaxLength, maxLength)
   const firstBudget = Math.max(1, Math.min(firstChunkMaxLength, maxLength))
   if (countTwitterWeightedLength(normalized) <= firstBudget) return [normalized]
 
