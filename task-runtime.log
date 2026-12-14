@@ -1,0 +1,48 @@
+Eliza coding-agent recovery and build execution
+Before · interrupted task was discarded after an acknowledged archive
+- Expected
++ Received
+
+@@ -8,7 +8,7 @@
+      "lane-1",
+      "lane-2",
+    ],
+    0,
+    0,
+-   "archived",
++   undefined,
+  ]
+Before · third contributor on a blocked wave
+  actual: [ undefined, 3, 1, 'reopened.ts' ],
+  expected: [ 'TASK_COORDINATOR_UNAVAILABLE', 2, 0, '' ],
+Before · resume with no worker
+  actual: [ undefined, 'active', true ],
+  expected: [ 'TASK_COORDINATOR_UNAVAILABLE', 'open', false ],
+Before · pnpm separate from Node
+[00:21:24.099] ERROR (#7): Error [AssertionError]: [CodingTools] command_failed: exit 127
+After · separate pnpm installations, selected shell test
+flat
+      Tests  1 passed | 19 skipped (20)
+bin
+      Tests  1 passed | 19 skipped (20)
+After · combined head, Node 26.13.0 and pnpm 10.24.0 on macOS arm64
+8a9b41db8341096c66020aa15a42d40a725c5225
+ Test Files  6 passed (6)
+      Tests  82 passed (82)
+   Duration  52.14s (tests 60%, import 22%, transform 18%)
+ Test Files  6 passed (6)
+      Tests  90 passed (90)
+   Duration  55.46s (tests 47%, import 30%, transform 23%)
+Browser · compare 81c32869fb and 8a9b41db83
+passed 390 before
+passed 390 after
+passed 1260 before
+passed 1260 after
+stream,vp9,1260,880
+format,10.720000
+stream,vp9,1260,880
+format,8.160000
+stream,vp9,390,880
+format,8.840000
+stream,vp9,390,880
+format,8.280000
