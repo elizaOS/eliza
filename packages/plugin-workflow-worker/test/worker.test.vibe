@@ -85,7 +85,8 @@ it.live('Closure traces CommonJS .js require graphs and specific exports pattern
     "node_modules/cjs-dep/package.json": JSON.stringify({ name: "cjs-dep", version: "1.2.0", main: "./index.js" }),
     "node_modules/cjs-dep/index.js": 'try { require("missing-optional-pkg") } catch {}\ntry { require("cjs-optional") } catch {}\nconst sub = require("./lib/helper")\nexport * from "./esm-bridge.mjs"\nmodule.exports = sub\n',
     "node_modules/cjs-dep/esm-bridge.mjs": 'export const mjsVal = (skip: boolean) => skip ? require("mjs-ignored-require") : 2\n',
-    "node_modules/cjs-dep/lib/helper.js": 'module.exports = require("cjs-leaf")\n',
+    "node_modules/cjs-dep/lib/helper.js": 'module.exports = { leaf: require("cjs-leaf"), config: require("./config") }\n',
+    "node_modules/cjs-dep/lib/config.json": JSON.stringify({ enabled: true }),
     "node_modules/cjs-optional/package.json": JSON.stringify({ name: "cjs-optional", version: "0.1.0", main: "opt.js" }),
     "node_modules/cjs-optional/opt.js": "module.exports = 7\n",
     "node_modules/cjs-leaf/package.json": JSON.stringify({ name: "cjs-leaf", version: "0.4.0", main: "leaf.js" }),
@@ -145,6 +146,7 @@ it.live('Closure traces CommonJS .js require graphs and specific exports pattern
   try Effect.try(() => assert.deepStrictEqual(
     {
       hasCjsHelper: paths.includes("node_modules/cjs-dep/lib/helper.js"),
+      hasCjsConfig: paths.includes("node_modules/cjs-dep/lib/config.json"),
       hasCjsInModulePkg: paths.includes("node_modules/exports-dep/dist/cjs/legacy.cjs"),
       cjsLeafVersion: closure.dependencies["cjs-leaf"],
       cjsOptionalVersion: closure.dependencies["cjs-optional"],
@@ -156,6 +158,7 @@ it.live('Closure traces CommonJS .js require graphs and specific exports pattern
     },
     {
       hasCjsHelper: true,
+      hasCjsConfig: true,
       hasCjsInModulePkg: true,
       cjsLeafVersion: "0.4.0",
       cjsOptionalVersion: "0.1.0",
