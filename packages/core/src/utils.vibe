@@ -314,25 +314,26 @@ export function parseKeyValueXml<T = Record<string, unknown>>(
   if (!text) return null
   if (!isUtf8WithinByteBudget(text, MAX_XML_INPUT_BYTES)) return null
 
+  const source = stripXmlDoctypeDeclarations(text)
   let xmlContent: string | null = null
-  const responseStart = text.indexOf("<response>")
+  const responseStart = source.indexOf("<response>")
   if (responseStart !== -1) {
     const contentStart = responseStart + "<response>".length
-    const responseEnd = text.indexOf("</response>", contentStart)
+    const responseEnd = source.indexOf("</response>", contentStart)
     if (responseEnd !== -1) {
       if (responseEnd - contentStart > MAX_XML_BODY_BYTES) return null
-      xmlContent = text.slice(contentStart, responseEnd)
+      xmlContent = source.slice(contentStart, responseEnd)
     }
   }
 
   if (!xmlContent) {
-    const safeText = toWellFormedUnicode(text)
+    const safeText = toWellFormedUnicode(source)
     const looksLikeXml = /<[/!?A-Za-z_][^>\n]*>/.test(safeText)
     if (!looksLikeXml) {
       return null
     }
 
-    const firstBlock = scanXmlElements(text, true)?.[0]
+    const firstBlock = scanXmlElements(source, true)?.[0]
     if (!firstBlock) {
       logger.warn({ src: "core:utils" }, "Could not find XML block in text")
       return null
@@ -383,6 +384,108 @@ const XML_LIST_ITEM_TAGS: Record<string, RegExp | undefined> = {
 function isUtf8WithinByteBudget(value: string, maxBytes: number): boolean {
   if (value.length > maxBytes) return false
   return value.length * 3 <= maxBytes || utf8ByteLength(value) <= maxBytes
+}
+
+function stripXmlDoctypeDeclarations(text: string): string {
+  let result = ""
+  let cursor = 0
+  for (;;) {
+    const start = text.indexOf("<!DOCTYPE", cursor)
+    if (start === -1) return result + text.slice(cursor)
+    const end = xmlDoctypeDeclarationEnd(text, start)
+    if (end === -1) {
+      result += text.slice(cursor, start + 1)
+      cursor = start + 1
+      continue
+    }
+    result += text.slice(cursor, start)
+    cursor = end
+  }
+}
+
+function skipXmlWhitespace(input: string, index: number): number {
+  let i = index
+  while (i < input.length && /\s/.test(input[i])) i += 1
+  return i
+}
+
+function xmlQuotedLiteralEnd(input: string, index: number): number {
+  const quote = input[index]
+  if (quote !== '"' && quote !== "'") return -1
+  const end = input.indexOf(quote, index + 1)
+  return end === -1 ? -1 : end + 1
+}
+
+function xmlDoctypeDeclarationEnd(input: string, start: number): number {
+  let i = start + "<!DOCTYPE".length
+  if (!/\s/.test(input[i] ?? "")) return -1
+  i = skipXmlWhitespace(input, i)
+  const nameStart = i
+  while (
+    i < input.length
+    && (isXmlTagNameCode(input.charCodeAt(i)) || input[i] === ":")
+  ) {
+    i += 1
+  }
+  if (i === nameStart) return -1
+  i = skipXmlWhitespace(input, i)
+  if (input[i] === ">") return i + 1
+
+  for (const keyword of ["SYSTEM", "PUBLIC"]) {
+    if (
+      input.startsWith(keyword, i)
+      && /\s/.test(input[i + keyword.length] ?? "")
+    ) {
+      i = skipXmlWhitespace(input, i + keyword.length)
+      i = xmlQuotedLiteralEnd(input, i)
+      if (i === -1) return -1
+      if (keyword === "PUBLIC") {
+        i = skipXmlWhitespace(input, i)
+        i = xmlQuotedLiteralEnd(input, i)
+        if (i === -1) return -1
+      }
+      i = skipXmlWhitespace(input, i)
+      if (input[i] === ">") return i + 1
+      break
+    }
+  }
+
+  if (input[i] !== "[") return -1
+  let depth = 0
+  let quote = ""
+  while (i < input.length) {
+    if (quote) {
+      if (input[i] === quote) quote = ""
+      i += 1
+      continue
+    }
+    if (input.startsWith("<!--", i)) {
+      const end = input.indexOf("-->", i + 4)
+      if (end === -1) return -1
+      i = end + 3
+      continue
+    }
+    if (input.startsWith("<?", i)) {
+      const end = input.indexOf("?>", i + 2)
+      if (end === -1) return -1
+      i = end + 2
+      continue
+    }
+    const char = input[i]
+    if (char === '"' || char === "'") {
+      quote = char
+    } else if (char === "[") {
+      depth += 1
+    } else if (char === "]") {
+      depth -= 1
+      if (depth === 0) {
+        i = skipXmlWhitespace(input, i + 1)
+        return input[i] === ">" ? i + 1 : -1
+      }
+    }
+    i += 1
+  }
+  return -1
 }
 
 function scanXmlElements(
