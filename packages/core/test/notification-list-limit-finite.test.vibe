@@ -1,0 +1,15 @@
+// spec/core/notifications/payload.md, "Story: Keep notification data independent of the producer and observers"
+import { assert, it } from "@effect/vitest"
+import { limitNotificationList } from "../src/services/notification.vibe"
+
+it("a non-finite notification list limit returns no notifications instead of every one (spec/core/notifications/payload.md)", () => {
+  const items = [1, 2, 3]
+  assert.deepStrictEqual(limitNotificationList(items, undefined), [1, 2, 3])
+  assert.deepStrictEqual(limitNotificationList(items, 2), [1, 2])
+  assert.deepStrictEqual(limitNotificationList(items, 2.5), [1, 2])
+  assert.deepStrictEqual(limitNotificationList(items, Number.NaN), [])
+  assert.deepStrictEqual(limitNotificationList(items, Number.POSITIVE_INFINITY), [])
+  assert.deepStrictEqual(limitNotificationList(items, Number.NEGATIVE_INFINITY), [])
+  assert.deepStrictEqual(limitNotificationList(items, 0), [])
+  assert.deepStrictEqual(limitNotificationList(items, -1), [1, 2, 3])
+})
