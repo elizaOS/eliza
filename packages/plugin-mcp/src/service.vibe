@@ -72,7 +72,7 @@ export function parseMcpServersSetting(raw: unknown): Record<string, McpServerCo
   }
   if (!isSchemaNode(value)) return {}
   const container = isSchemaNode(value.servers) ? value.servers : value
-  const servers: Record<string, McpServerConfig> = {}
+  const servers: Record<string, McpServerConfig> = Object.create(null)
   for (const [serverId, entry] of Object.entries(container)) {
     const parsed = parseServerConfig(entry)
     if (parsed !== undefined) servers[serverId] = parsed

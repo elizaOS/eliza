@@ -1,0 +1,11 @@
+// run324a-mcp-proto-server-id
+import { assert, it } from "@effect/vitest"
+import { parseMcpServersSetting } from "../src/service.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const parsed = parseMcpServersSetting(JSON.stringify({ ["__proto__"]: { type: "stdio", command: "node" } }))
+    assert.equal(Object.hasOwn(parsed, "__proto__"), true)
+    assert.deepEqual(Object.keys(parsed), ["__proto__"])
+  })
+})
