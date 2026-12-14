@@ -1,0 +1,12 @@
+// spec/cloud/index.md, "Story: Connect Google mail and calendar"
+import { assert, it } from "@effect/vitest"
+import { composeMailboxAddress } from "../src/google-read.vibe"
+
+it("a compose address is read only when its labels can hold (spec/cloud/index.md)", () => {
+  assert.isUndefined(composeMailboxAddress("a@b..c.com"))
+  assert.isUndefined(composeMailboxAddress("a@b-.c.com"))
+  assert.isUndefined(composeMailboxAddress(".a@b.com"))
+  assert.isUndefined(composeMailboxAddress("a..b@b.com"))
+  assert.strictEqual(composeMailboxAddress("a@sub.b.co"), "a@sub.b.co")
+  assert.strictEqual(composeMailboxAddress("Ada <ada.lovelace@example.com>"), "ada.lovelace@example.com")
+})
