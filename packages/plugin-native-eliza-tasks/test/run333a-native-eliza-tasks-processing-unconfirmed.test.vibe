@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { elizaTasksMachine, scheduleTaskWake } from "../src/index.vibe"
+
+describe("scheduleTaskWake processing confirmation", () => {
+  it.effect("counts no processing wake the platform never confirmed", effect () => {
+    const port = {
+      scheduleNext: async () => ({ scheduled: true, identifier: "ai.eliza.tasks.refresh", earliestBeginAtMs: 2000, reason: null }),
+    } as never
+    provide elizaTasksMachine() {
+      const { schedule } = try scheduleTaskWake({ earliestBeginSec: 15, alsoProcessing: true }, port)
+      assert.isTrue(schedule.refreshAt > 0)
+      assert.strictEqual(schedule.processingAt, 0)
+    }
+  })
+})
