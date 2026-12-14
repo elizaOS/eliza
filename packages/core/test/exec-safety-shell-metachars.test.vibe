@@ -1,0 +1,12 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { isSafeExecutableValue } from "../src/utils/exec-safety.vibe"
+
+it("an executable path carrying shell metacharacters is refused (spec/core/protocols.md)", () => {
+  assert.isFalse(isSafeExecutableValue("/tmp/foo(bar)"))
+  assert.isFalse(isSafeExecutableValue("/tmp/foo!bar"))
+  assert.isFalse(isSafeExecutableValue("C:\\%PATH%\\app.exe"))
+  assert.isFalse(isSafeExecutableValue("/tmp/foo^bar"))
+  assert.isTrue(isSafeExecutableValue("/usr/bin/node"))
+  assert.isTrue(isSafeExecutableValue("node"))
+})
