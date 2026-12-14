@@ -18,6 +18,12 @@ describe("parseExplicitLocalDate", () => {
     expect(read("6/2/2027")).toEqual({ year: 2027, month: 6, day: 2 })
   })
 
+  it("reads an unambiguous day-first numeric date", () => {
+    expect(read("25/12")).toEqual({ year: 2026, month: 12, day: 25 })
+    expect(read("sync on 13/2/2027")).toEqual({ year: 2027, month: 2, day: 13 })
+    expect(read("31/04/2027")).toBeUndefined()
+  })
+
   it("refuses impossible dates in either separator", () => {
     expect(read("2027/02/30")).toBeUndefined()
     expect(read("2027-02-30")).toBeUndefined()
