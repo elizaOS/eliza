@@ -1,0 +1,12 @@
+// spec/files/requests.md, "Downloads is the Download folder with its folders, and a missing one is empty"
+import { assert, it } from "@effect/vitest"
+import { inCategory } from "../src/storage/model.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.isTrue(inCategory("downloads", { path: "Download/file.txt", directory: false, mimeType: "text/plain" }))
+    assert.isTrue(inCategory("downloads", { path: "Download/sub/file.txt", directory: false, mimeType: "text/plain" }))
+    assert.isFalse(inCategory("downloads", { path: "Download2/file.txt", directory: false, mimeType: "text/plain" }))
+    assert.isFalse(inCategory("downloads", { path: "file.txt", directory: false, mimeType: "text/plain" }))
+  })
+})
