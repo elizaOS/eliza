@@ -294,7 +294,7 @@ export class SchedulingService extends Service {
 
   registerEscalationLadder(ladder: EscalationLadder): boolean {
     if (!this.stepSync({ type: "registerPort", registry: "EscalationLadderRegistry" })) return false
-    this.escalationLadders.set(ladder.id, ladder)
+    this.escalationLadders.set(ladder.id, { ...ladder, delaysMs: [...ladder.delaysMs] })
     return true
   }
 
@@ -332,9 +332,10 @@ export class SchedulingService extends Service {
 
   resolveEscalationDelayMs(ladderId: string, followups: number): number | null {
     const ladder = this.escalationLadders.get(ladderId)
-    if (!ladder || followups >= ladder.maxSteps || ladder.delaysMs.length === 0) return null
-    const index = Math.min(Math.max(0, followups), ladder.delaysMs.length - 1)
-    return ladder.delaysMs[index]
+    if (!ladder || !Number.isInteger(followups) || followups < 0 || !Number.isInteger(ladder.maxSteps) || ladder.maxSteps <= 0) return null
+    if (followups >= ladder.maxSteps || ladder.delaysMs.length === 0) return null
+    const delay = ladder.delaysMs[Math.min(followups, ladder.delaysMs.length - 1)]
+    return Number.isFinite(delay) && delay >= 0 ? delay : null
   }
 
   async resolveAnchorTimeMs(providerId: string, taskId: string, nowMs: number): Promise<number | null> {

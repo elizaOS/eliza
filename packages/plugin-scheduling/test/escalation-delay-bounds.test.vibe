@@ -1,0 +1,17 @@
+// spec/scheduling/escalation.md, "An escalation delay is answered only for a whole follow-up count"
+import { assert, it } from "@effect/vitest"
+import { SchedulingService } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const service = new SchedulingService()
+    const delaysMs = [1000, 2000, 3000]
+    assert.strictEqual(service.registerEscalationLadder({ id: "ladder", delaysMs, maxSteps: 3 }), true)
+    delaysMs[0] = 9999
+    assert.strictEqual(service.resolveEscalationDelayMs("ladder", 0), 1000)
+    assert.strictEqual(service.resolveEscalationDelayMs("ladder", Number.NaN), null)
+    assert.strictEqual(service.resolveEscalationDelayMs("ladder", 1.5), null)
+    assert.strictEqual(service.resolveEscalationDelayMs("ladder", -1), null)
+    assert.strictEqual(service.resolveEscalationDelayMs("ladder", 3), null)
+  })
+})
