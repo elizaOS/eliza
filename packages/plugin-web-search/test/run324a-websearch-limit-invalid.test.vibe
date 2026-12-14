@@ -1,0 +1,11 @@
+// run324a-websearch-limit-invalid
+import { assert, it } from "@effect/vitest"
+import { canSearchInBrowser } from "../src/browser-search.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.equal(canSearchInBrowser({ limit: -1 }), false)
+    assert.equal(canSearchInBrowser({ limit: Number.NaN }), false)
+    assert.equal(canSearchInBrowser({ limit: 5 }), true)
+  })
+})
