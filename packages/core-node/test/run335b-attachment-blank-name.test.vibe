@@ -7,4 +7,8 @@ it("Blank attachment text and a fractional size are dropped", () => {
   assert.strictEqual(media.title, "Report")
   assert.strictEqual(media.size, undefined)
   assert.strictEqual(toMedia({ url: "https://example.com/a", size: 12 }).size, 12)
+  const trimmed = toMedia({ url: "https://example.com/a", description: "  Notes  ", text: "  hello  ", size: Number.MAX_SAFE_INTEGER + 1 })
+  assert.strictEqual(trimmed.description, "Notes")
+  assert.strictEqual(trimmed.text, "hello")
+  assert.strictEqual(trimmed.size, undefined)
 })
