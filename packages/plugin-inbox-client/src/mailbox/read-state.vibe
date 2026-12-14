@@ -52,6 +52,7 @@ export effect function mailReadStateGuard(): MailReadStateGuard!! {
   const kept = try Ref.make(initial)
   const view = try machineOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
   const generation = try Ref.make(0)
+  const serialize = (try Semaphore.make(1)).withPermits(1)
 
   effect function step(event: Event): (ReadStateView | undefined)!! {
     if (!enabled(try view.get(), event)) return undefined
@@ -68,13 +69,20 @@ export effect function mailReadStateGuard(): MailReadStateGuard!! {
     state: () => view.get(),
     effect set(client, grantId, input, explicit) {
       const key = JSON.stringify([grantId, input.messageId])
-      const now = try view.get()
-      const decision = changeDecision(now.inFlight, now.unconfirmed, now.refreshed, key, explicit)
-      if (decision === "ChangeBusy") return { status: "busy" } satisfies MailReadStateOutcome
-      if (decision === "ChangeSkipped") return { status: "skipped" } satisfies MailReadStateOutcome
-      if (decision === "ChangeNeedsFreshList") return { status: "needs-fresh-list" } satisfies MailReadStateOutcome
-      const capturedGeneration = try Ref.get(generation)
-      try step({ type: "beginChange", key, explicit })
+      const begun = try serialize(effect {
+        const now = try view.get()
+        const decision = changeDecision(now.inFlight, now.unconfirmed, now.refreshed, key, explicit)
+        if (decision === "ChangeBusy") return { outcome: { status: "busy" } satisfies MailReadStateOutcome }
+        if (decision === "ChangeSkipped") return { outcome: { status: "skipped" } satisfies MailReadStateOutcome }
+        if (decision === "ChangeNeedsFreshList") return { outcome: { status: "needs-fresh-list" } satisfies MailReadStateOutcome }
+        const capturedGeneration = try Ref.get(generation)
+        const started = try step({ type: "beginChange", key, explicit })
+        return started === undefined
+          ? { outcome: { status: "busy" } satisfies MailReadStateOutcome }
+          : { capturedGeneration }
+      })
+      if ("outcome" in begun) return begun.outcome
+      const capturedGeneration = begun.capturedGeneration
       const attempt = onInterrupt(setGmailReadState(client, grantId, input), () => settle(key, "ChangeFailed", capturedGeneration))
       const outcome: MailReadStateOutcome = Effect.map(attempt, (changed): MailReadStateOutcome =>
         changed === null ? { status: "unconfirmed" } : { status: "changed", ...changed }) catch (error) => ({ status: "failed", error })

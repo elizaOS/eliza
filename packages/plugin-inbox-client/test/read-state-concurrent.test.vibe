@@ -1,0 +1,36 @@
+// spec/inbox/readState.md, "One change per message is in flight, and an unconfirmed automatic change is not sent again"
+import { assert, it } from "@effect/vitest"
+import { mailReadStateGuard, type GmailReadStateClient } from "../src/mailbox/read-state.vibe"
+
+it.effect("regression", effect () => {
+  let dispatches = 0
+  const started = try Deferred.make<void>()
+  const gate = try Deferred.make<void>()
+  const client: GmailReadStateClient = {
+    effect gmailPrepareOperation(_grantId, requestId, proposal) {
+      return {
+        receipt: { requestId, kind: "mark-read" as const, reviewDigest: "digest", state: "prepared" as const, providerResult: null, rejectionCode: null },
+        review: proposal,
+      }
+    },
+    effect gmailDispatchOperation(_grantId, requestId, _reviewDigest, proposal) {
+      dispatches += 1
+      try Deferred.succeed(started, undefined)
+      try Deferred.await(gate)
+      return {
+        requestId, kind: "mark-read" as const, reviewDigest: "digest", state: "succeeded" as const,
+        providerResult: { messageId: proposal.messageId, unread: proposal.unread, historyId: "h1" }, rejectionCode: null,
+      }
+    },
+  }
+  const guard = try mailReadStateGuard()
+  const input = { messageId: "m1", expectedHistoryId: "h0", unread: false }
+  const first = try forkDetach(guard.set(client, "grant", input, true))
+  try Deferred.await(started)
+  const second = try guard.set(client, "grant", input, true)
+  assert.deepStrictEqual(second, { status: "busy" })
+  try Deferred.succeed(gate, undefined)
+  const firstOutcome = try Fiber.join(first)
+  assert.strictEqual(firstOutcome.status, "changed")
+  assert.strictEqual(dispatches, 1)
+})
