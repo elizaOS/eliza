@@ -1,0 +1,26 @@
+// spec/core/valueGuards.md, "Plain records require the intrinsic object prototype or a null prototype"
+import { assert, it } from "@effect/vitest"
+import { isNonEmptyString, readNonEmptyString } from "../src/utils/type-guards.vibe"
+
+it("a whitespace-only string does not read as non-empty (spec/core/valueGuards.md, \"Plain records require the intrinsic object prototype or a null prototype\")", () => {
+  assert.deepStrictEqual(
+    {
+      blank: readNonEmptyString("   "),
+      tabbed: readNonEmptyString("\t\n"),
+      empty: readNonEmptyString(""),
+      padded: readNonEmptyString(" view "),
+      plain: readNonEmptyString("view"),
+      nonString: readNonEmptyString(7),
+      guardAgrees: isNonEmptyString("   "),
+    },
+    {
+      blank: undefined,
+      tabbed: undefined,
+      empty: undefined,
+      padded: " view ",
+      plain: "view",
+      nonString: undefined,
+      guardAgrees: false,
+    },
+  )
+})
