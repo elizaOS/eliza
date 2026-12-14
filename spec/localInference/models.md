@@ -8,8 +8,8 @@ installed chat model can be active in the text engine. The agent host
 reads this state through model settings. Clients change it through the
 events below.
 
-Each catalog model has a role: a chat model serves the text, embedding
-and speech slots, an embedding model only the embedding slot, a PII router
+Each catalog model has a role: a chat model serves every slot but the two
+PII slots, an embedding model only the embedding slot, a PII router
 model only the PII router slot, and a PII detector model only the PII
 detector slot. The model's manifest records
 whether its evaluations passed; a model whose evaluations failed is a
