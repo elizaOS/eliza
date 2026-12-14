@@ -1,0 +1,12 @@
+// spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"
+import { assert, it } from "@effect/vitest"
+import { decodeProvisionMessage, encodeProvisionMessage } from "../src/account/wire.ts"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const encoded = encodeProvisionMessage({ aciIdentityKeyPublic: new Uint8Array([1]), aciIdentityKeyPrivate: new Uint8Array([2]), number: " +15550101234 ", aci: " aci-1 ", provisioningCode: " code ", userAgent: "  " })
+    const decoded = decodeProvisionMessage(encoded)
+    assert.strictEqual(decoded.number, "+15550101234")
+    assert.strictEqual(decoded.userAgent, undefined)
+  })
+})

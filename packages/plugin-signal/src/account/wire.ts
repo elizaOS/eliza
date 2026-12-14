@@ -257,11 +257,11 @@ export function decodeProvisionMessage(bytes: Uint8Array): DecodedProvisionMessa
     aciIdentityKeyPrivate,
     ...(pniIdentityKeyPublic === undefined ? {} : { pniIdentityKeyPublic }),
     ...(pniIdentityKeyPrivate === undefined ? {} : { pniIdentityKeyPrivate }),
-    ...(number === undefined || number === "" ? {} : { number }),
+    ...(number === undefined || number.trim() === "" ? {} : { number: number.trim() }),
     aci: aci.trim(),
-    ...(pni === undefined || pni === "" ? {} : { pni: pni.trim() }),
+    ...(pni === undefined || pni.trim() === "" ? {} : { pni: pni.trim() }),
     provisioningCode: provisioningCode.trim(),
-    ...(userAgent === undefined ? {} : { userAgent }),
+    ...(userAgent === undefined || userAgent.trim() === "" ? {} : { userAgent: userAgent.trim() }),
     ...(profileKey === undefined ? {} : { profileKey }),
   }
 }
