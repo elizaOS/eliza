@@ -1,0 +1,12 @@
+// spec/agent/conversation/planning.md, "A reply that says a text was sent or delivered past the phone's newest text receipt is asked for again, and that receipt's own status is the last resort"
+import { assert, it } from "@effect/vitest"
+import { sendClaimOf } from "../src/conversation/claims.vibe"
+
+it("a sent-text claim is heard past the words around it", () => {
+    assert.strictEqual(sendClaimOf("No problem, I sent the text."), "ClaimsSent")
+    assert.strictEqual(sendClaimOf("I sent it after lunch."), "ClaimsSent")
+    assert.strictEqual(sendClaimOf("I sent it once."), "ClaimsSent")
+    assert.strictEqual(sendClaimOf("I have not sent it yet."), "ClaimsNoSend")
+    assert.strictEqual(sendClaimOf("I didn't text her."), "ClaimsNoSend")
+    assert.strictEqual(sendClaimOf("It was not delivered."), "ClaimsNoSend")
+})
