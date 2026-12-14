@@ -53,6 +53,7 @@ import {
   parseContactsOutput,
   parseIMessageContactId,
   parseMessagesFromAppleScript,
+  rehostInboundAttachments,
   resolveBackfillRows,
   resolveHeartbeatIntervalMs,
   resolveIMessageAccount,
@@ -463,6 +464,18 @@ async function runNativeChatDbJourney(): Promise<void> {
     assert.isTrue(harness.events.some((e) => e.event === EventType.REACTION_RECEIVED))
     assert.isTrue(harness.events.some((e) => e.event === EventType.WORLD_JOINED))
     assert.strictEqual(harness.connectors.length, 1)
+
+    const voiceFile = writeTempFile(dir, "voice.m4a", "M4ADATA12345")
+    const clipFile = writeTempFile(dir, "clip.mp4", "MP4DATA12345")
+    const rehosted = await rehostInboundAttachments(harness.runtime, [
+      { guid: "att-m4a", filename: "voice.m4a", path: voiceFile, uti: "public.mpeg-4-audio", mimeType: null, totalBytes: 12, isSticker: false },
+      { guid: "att-mp4", filename: "clip.mp4", path: clipFile, uti: "public.mpeg-4", mimeType: null, totalBytes: 12, isSticker: false },
+    ], dir)
+    assert.strictEqual(rehosted.length, 2)
+    assert.strictEqual(rehosted[0]?.mimeType, "audio/mp4")
+    assert.strictEqual(rehosted[1]?.mimeType, "video/mp4")
+    assert.strictEqual(storedMedia[1]?.mimeType, "audio/mp4")
+    assert.strictEqual(storedMedia[2]?.mimeType, "video/mp4")
 
     const connector = harness.connectors[0]
     const searchHits = await connector.searchMessages!({ runtime: harness.runtime }, { query: "attributedBody", limit: 5 })
