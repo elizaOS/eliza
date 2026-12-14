@@ -1,0 +1,27 @@
+// spec/core/services.md, "Story: Acquire a declared service"
+import { assert, it } from "@effect/vitest"
+import { sanitizeTrajectoryJsonValue } from "../src/services/trajectory-json.vibe"
+
+it("a throwing branch does not lose the readable trajectory record (spec/core/services.md, 'Story: Acquire a declared service')", () => {
+    const record = {
+        tool: "search",
+        result: { hits: 3 },
+        detail: {
+            get payload(): unknown {
+                throw new Error("getter exploded")
+            },
+        },
+        steps: [{ ok: true }, {
+            get state(): unknown {
+                throw new Error("getter exploded")
+            },
+        }],
+    }
+    assert.deepStrictEqual(sanitizeTrajectoryJsonValue(record), {
+        tool: "search",
+        result: { hits: 3 },
+        detail: "[Unreadable]",
+        steps: [{ ok: true }, "[Unreadable]"],
+    })
+    assert.deepStrictEqual(sanitizeTrajectoryJsonValue({ a: [1, "x", null] }), { a: [1, "x", null] })
+})

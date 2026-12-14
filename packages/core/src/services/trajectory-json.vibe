@@ -110,10 +110,28 @@ function sanitizeTrajectoryJsonValueInternal(
   return toWellFormedUnicode(String(value))
 }
 
+function sanitizeTrajectoryJsonValueGuarded(
+  value: unknown,
+  state: SanitizationState,
+): JsonValue | undefined {
+  try {
+    return sanitizeTrajectoryJsonValueInternal(value, state)
+  } catch {
+    if (typeof value === "object" && value !== null) {
+      try {
+        state.seen.delete(value)
+      } catch {
+        return "[Unreadable]"
+      }
+    }
+    return "[Unreadable]"
+  }
+}
+
 export function sanitizeTrajectoryJsonValue(
   value: unknown,
 ): JsonValue | undefined {
-  return sanitizeTrajectoryJsonValueInternal(value, {
+  return sanitizeTrajectoryJsonValueGuarded(value, {
     seen: new WeakSet<object>(),
   })
 }
@@ -132,7 +150,7 @@ export function sanitizeTrajectoryJsonValueInBudget(
   value: unknown,
   budget: TrajectoryJsonBudget,
 ): JsonValue | undefined {
-  return sanitizeTrajectoryJsonValueInternal(value, budget.state)
+  return sanitizeTrajectoryJsonValueGuarded(value, budget.state)
 }
 
 export function sanitizeTrajectoryJsonObject(
