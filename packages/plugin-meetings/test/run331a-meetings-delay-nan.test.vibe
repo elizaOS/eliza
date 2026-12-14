@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { delayMs, schedulePeriodic } from "../src/timing.vibe"
+
+describe("meeting timing durations", () => {
+  it("waits no unbounded delay for a duration that is not a number", async () => {
+    await delayMs(Number.NaN)
+    await delayMs(Number.POSITIVE_INFINITY)
+    const handle = schedulePeriodic(Number.NaN, () => undefined)
+    handle.cancel()
+    assert.isFunction(handle.cancel)
+  })
+})
