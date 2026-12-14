@@ -1,0 +1,11 @@
+// spec/core/security.md, "Story: Trust only a request from this machine"
+import { assert, it } from "@effect/vitest"
+import { isLoopbackBindHost, isWildcardBindHost } from "../src/security/bind-host.vibe"
+
+it("a dotted loopback address reads as loopback (spec/core/security.md)", () => {
+  assert.isTrue(isLoopbackBindHost("127.0.0.1."))
+  assert.isTrue(isLoopbackBindHost("127.0.0.1.:8080"))
+  assert.isTrue(isLoopbackBindHost("localhost."))
+  assert.isFalse(isLoopbackBindHost("8.8.8.8."))
+  assert.isTrue(isWildcardBindHost("0.0.0.0."))
+})

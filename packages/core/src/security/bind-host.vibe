@@ -58,13 +58,13 @@ export function stripOptionalHostPort(value: string): string {
 }
 
 export function isLoopbackBindHost(host: string): boolean {
-  const address = stripOptionalHostPort(host)
+  const address = stripOptionalHostPort(host).replace(/\.$/, "")
   return address === "localhost" || address === "localhost."
     || address === "::1" || MAPPED_LOOPBACK.test(address)
     || parseIpv4(address)?.[0] === 127
 }
 
 export function isWildcardBindHost(host: string): boolean {
-  const address = stripOptionalHostPort(host)
+  const address = stripOptionalHostPort(host).replace(/\.$/, "")
   return address === "" || address === "0.0.0.0" || address === "::" || address === "::ffff:0:0"
 }
