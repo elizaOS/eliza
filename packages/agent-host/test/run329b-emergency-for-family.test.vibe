@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { emergencyServicesRequest } from "../src/device-actions/proposal/telephony/request.vibe"
+
+it.effect("an emergency call for a family member is heard as the request it is", () => effect {
+  try Effect.try(() => {
+    assert.strictEqual(emergencyServicesRequest("call an ambulance for my daughter"), true)
+    assert.strictEqual(emergencyServicesRequest("call police for my brother"), true)
+    assert.strictEqual(emergencyServicesRequest("call an ambulance for my emergency contact"), false)
+    assert.strictEqual(emergencyServicesRequest("call 911 now"), true)
+  })
+})
