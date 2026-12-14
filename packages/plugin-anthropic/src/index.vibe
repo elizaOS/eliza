@@ -208,8 +208,12 @@ effect function logOAuthQuota(response: Response): void!! {
   if (!util5h) return
   const util7d = response.headers.get("anthropic-ratelimit-unified-7d-utilization")
   const status5h = response.headers.get("anthropic-ratelimit-unified-5h-status")
-  const pct5h = (Number.parseFloat(util5h) * 100).toFixed(1)
-  const pct7d = util7d ? (Number.parseFloat(util7d) * 100).toFixed(1) : "?"
+  const utilization = (value: string | null): string => {
+    const parsed = value !== null && /^\d+(?:\.\d+)?$/.test(value.trim()) ? Number(value.trim()) : Number.NaN
+    return Number.isFinite(parsed) && parsed >= 0 && parsed <= 1 ? (parsed * 100).toFixed(1) : "?"
+  }
+  const pct5h = utilization(util5h)
+  const pct7d = utilization(util7d)
   logger.debug(`[Anthropic OAuth] Quota: 5h=${pct5h}% (${status5h ?? "unknown"}) | 7d=${pct7d}%`)
 }
 
