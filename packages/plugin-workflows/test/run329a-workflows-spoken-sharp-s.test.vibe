@@ -1,0 +1,10 @@
+// run329a-workflows-spoken-sharp-s
+import { assert, it } from "@effect/vitest"
+import { spokenName } from "../src/when.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(spokenName("Straße"), spokenName("Strasse"))
+    assert.strictEqual(spokenName("Straße"), "strasse")
+  })
+})
