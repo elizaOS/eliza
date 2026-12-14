@@ -1,0 +1,24 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseBooleanFromText } from "../src/utils.vibe"
+import { isTruthyEnvValue } from "../src/utils/env.vibe"
+
+it("parseBooleanFromText accepts enabled, the canonical truthy env spelling (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  // "enabled" is in TRUTHY_ENV_VALUES, so the same setting must not read
+  // true through isTruthyEnvValue and false through parseBooleanFromText.
+  for (const value of ["enabled", "Enabled", " ENABLED "]) {
+    assert.strictEqual(isTruthyEnvValue(value), true)
+    assert.strictEqual(parseBooleanFromText(value), true)
+  }
+  // Existing affirmative spellings are unchanged.
+  for (const value of ["yes", "Y", "true", "t", "1", "on", "enable"]) {
+    assert.strictEqual(parseBooleanFromText(value), true)
+  }
+  assert.strictEqual(parseBooleanFromText(true), true)
+  // Negative and empty spellings stay false.
+  for (const value of ["disabled", "false", "off", "no", "0", ""]) {
+    assert.strictEqual(parseBooleanFromText(value), false)
+  }
+  assert.strictEqual(parseBooleanFromText(undefined), false)
+  assert.strictEqual(parseBooleanFromText(null), false)
+})
