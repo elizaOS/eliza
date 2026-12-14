@@ -19,7 +19,7 @@ const ipv4Loopback = /^127\.0\.0\.1:(\d{1,5})$/
 export type Endpoint = { kind: "http"; port: number } | { kind: "socket"; path: string }
 
 function endpoint(mode: string, address: string): Endpoint | undefined {
-  if (mode === "--socket" && address.startsWith("/") && !address.includes("\u0000")) return { kind: "socket", path: address }
+  if (mode === "--socket" && address.startsWith("/") && !address.includes("\^@")) return { kind: "socket", path: address }
   const port = mode === "--http" ? Number(ipv4Loopback.exec(address)?.[1]) : 0
   return port >= 1 && port <= 65535 ? { kind: "http", port } : undefined
 }
@@ -50,7 +50,8 @@ export effect function readLaunch() {
 function urlShape(url: string): UrlShape {
   const address = URL.parse(url)
   if (address === null || address.protocol !== "https:") return "NotHttps"
-  return address.origin === url ? "HttpsOrigin" : "HttpsWithPath"
+  const bare = address.pathname === "/" && address.search === "" && address.hash === "" && address.username === "" && address.password === ""
+  return bare ? "HttpsOrigin" : "HttpsWithPath"
 }
 
 export function backendOf(model: LaunchDocument["model"]): Backend {

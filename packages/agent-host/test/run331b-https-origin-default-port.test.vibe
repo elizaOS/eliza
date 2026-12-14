@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { backendOf } from "../src/host/launch.vibe"
+
+const shape = (cloudBaseUrl: string) => {
+  const backend = backendOf({ backend: "cloud", cloudBaseUrl, smallModel: "s", largeModel: "l", imageModel: "i" })
+  return backend.tag === "CloudBackend" ? backend.baseUrlShape : backend.tag
+}
+
+it("An https origin spelled with its default port or a root slash is an origin", () => {
+  assert.deepStrictEqual(
+    ["https://cloud.example", "https://cloud.example:443", "https://cloud.example/", "https://cloud.example/api", "https://cloud.example/?x=1"].map(shape),
+    ["HttpsOrigin", "HttpsOrigin", "HttpsOrigin", "HttpsWithPath", "HttpsWithPath"],
+  )
+})
