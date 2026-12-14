@@ -7,6 +7,21 @@ import { resetPlugin, reviewReset, System } from "@elizaos/os-bridges"
 import type { AndroidRoleName, DataResetPlugin, LaunchTarget, SystemClient, SystemSettingsPage } from "@elizaos/os-bridges"
 import { isSystemHandoff, mayUseSystemSurface, type SystemAuthority, type SystemOperation } from "../gen/nativeSystem.effect.vibe"
 
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 export error SystemSurfaceRefused { operation: SystemOperation; authority: SystemAuthority }
 
 export interface NativeLocaleResult {
@@ -31,7 +46,7 @@ effect function webLocaleFallback(options: { readonly fallbackLocale?: string; r
     }
   }) catch () => ({ locale: "en-US", hour24: false })
   return {
-    locale: options.fallbackLocale ?? detected.locale,
+    locale: visibleText(options.fallbackLocale) ?? detected.locale,
     hour24: options.fallbackHour24 ?? detected.hour24,
     source: "web-fallback",
     nativeAvailable: false,
@@ -49,8 +64,12 @@ export effect function readNativeLocale(
   if (native === undefined) {
     return try webLocaleFallback(options)
   }
+  const nativeLocale = visibleText(native.locale)
+  if (nativeLocale === undefined) {
+    return try webLocaleFallback(options)
+  }
   return {
-    locale: native.locale,
+    locale: nativeLocale,
     hour24: native.hour24,
     source: "native",
     nativeAvailable: true,

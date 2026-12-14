@@ -1,0 +1,13 @@
+// spec/nativeSystem/index.md, "Story: Read the device locale the owner set"
+import { assert, it } from "@effect/vitest"
+import { readNativeLocale, visibleText } from "../src/index.vibe"
+
+it.effect('blank-rendering native locale reads as no locale', effect () => {
+  const device = { getLocaleInfo: async () => ({ locale: "\u200b", hour24: true }) }
+  const result = try readNativeLocale(device as never, { fallbackLocale: "fr-FR" })
+  assert.strictEqual(result.locale, "fr-FR")
+  assert.strictEqual(result.nativeAvailable, false)
+  const blankFallback = try readNativeLocale(device as never, { registered: false, fallbackLocale: "\uFFFC" })
+  assert.strictEqual(blankFallback.locale === "\uFFFC", false)
+  assert.strictEqual(visibleText("\u{16FE4}"), undefined)
+})
