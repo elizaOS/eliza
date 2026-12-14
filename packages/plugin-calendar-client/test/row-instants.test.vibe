@@ -1,0 +1,12 @@
+// spec/calendar/screen/index.md, "Rows shown are for the day the calendar is anchored to, from a source it may read"
+import { assert, it } from "@effect/vitest"
+import { androidWindowOf, reminderSpan, rowOnDay } from "../src/screen/rows.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(reminderSpan(Number.NaN), { begin: 0, end: 0 })
+    assert.strictEqual(rowOnDay({ begin: Number.NaN, end: 1 }, 0), false)
+    assert.strictEqual(rowOnDay({ begin: 0, end: 1 }, Number.NaN), false)
+    assert.deepStrictEqual(androidWindowOf({ begin: 86_400_000, end: 0, allDay: true }), { begin: 86_400_000, end: 86_400_000 })
+  })
+})

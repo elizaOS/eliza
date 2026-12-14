@@ -47,7 +47,8 @@ export type ShownRead = Omit<ShownRow, "id" | "source" | "revision" | "calendar"
 
 // spec/calendar/screen/index.md, "Calendar shows the reminders it is told of for the day it shows, among that day's events"
 export function reminderSpan(due: number): { readonly begin: number; readonly end: number } {
-  return { begin: due, end: Math.min(due + 15 * 60_000, dayStart(civilDay(due) + 1)) }
+  if (!Number.isFinite(due)) return { begin: 0, end: 0 }
+  return { begin: due, end: Math.max(due, Math.min(due + 15 * 60_000, dayStart(civilDay(due) + 1))) }
 }
 
 const weekdays: Readonly<Record<string, string>> = { MO: "Mon", TU: "Tue", WE: "Wed", TH: "Thu", FR: "Fri", SA: "Sat", SU: "Sun" }
@@ -70,6 +71,7 @@ export function repeatText(recurrence: ReadonlyArray<string>, recurring: boolean
 }
 
 export function rowOnDay(row: Pick<ShownRow, "begin" | "end">, day: number): boolean {
+  if (!Number.isFinite(row.begin) || !Number.isFinite(row.end) || !Number.isSafeInteger(day)) return false
   const first = civilDay(row.begin)
   const last = civilDay(Math.max(row.begin, row.end - 1))
   return first <= day && day <= last
@@ -85,7 +87,10 @@ export function matchesSearch(row: Pick<ShownRow, "title" | "place" | "notes">, 
 }
 
 export function androidWindowOf({ begin, end, allDay }: Pick<ShownRow, "begin" | "end" | "allDay">): { begin: number; end: number } {
-  return allDay ? { begin: utcStart(civilDay(begin)), end: utcStart(civilDay(end)) } : { begin, end }
+  if (!Number.isFinite(begin) || !Number.isFinite(end)) return { begin: 0, end: 0 }
+  if (!allDay) return { begin, end: Math.max(begin, end) }
+  const start = utcStart(civilDay(begin))
+  return { begin: start, end: Math.max(start, utcStart(civilDay(end))) }
 }
 
 export function pickOf(row: ShownRow): CalendarPick {
