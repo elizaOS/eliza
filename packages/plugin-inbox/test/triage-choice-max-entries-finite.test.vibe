@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { limitTriageChoiceEntries } from "../src/agent/choice-markers.vibe"
+
+it("a non-finite or non-positive triage choice cap refuses the markers", () => {
+  const entries = [1, 2, 3]
+  assert.deepStrictEqual(limitTriageChoiceEntries(entries, 2), [1, 2])
+  assert.deepStrictEqual(limitTriageChoiceEntries(entries, 2.5), [1, 2])
+  assert.deepStrictEqual(limitTriageChoiceEntries(entries, 0), [])
+  assert.deepStrictEqual(limitTriageChoiceEntries(entries, -1), [])
+  assert.deepStrictEqual(limitTriageChoiceEntries(entries, Number.NaN), [])
+  assert.deepStrictEqual(limitTriageChoiceEntries(entries, Number.POSITIVE_INFINITY), [])
+  assert.deepStrictEqual(limitTriageChoiceEntries(entries, Number.NEGATIVE_INFINITY), [])
+})
