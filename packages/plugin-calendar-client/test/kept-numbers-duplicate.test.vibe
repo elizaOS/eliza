@@ -1,0 +1,11 @@
+// spec/calendar/screen/index.md, "Calendar shows the reminders it is told of for the day it shows, among that day's events"
+import { assert, it } from "@effect/vitest"
+import { exactNumbers } from "../src/screen/rows.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.isUndefined(exactNumbers({ last: 10, numbers: [["a", 7], ["b", 7]] }))
+    assert.isUndefined(exactNumbers({ last: 10, numbers: [["a", 7], ["a", 8]] }))
+    assert.isDefined(exactNumbers({ last: 10, numbers: [["a", 7], ["b", 8]] }))
+  })
+})
