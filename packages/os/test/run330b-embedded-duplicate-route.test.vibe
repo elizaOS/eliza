@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { parseEmbeddedAgentData } from "../android/embedded-agent-config.mjs"
+
+const data = (baseUrl, routes) => ({
+  host: { schema: 1, service: "com.example.Service", notification: { channel: "c", title: "t", text: "x" },
+    cloud: { baseUrl }, routes },
+  character: { name: "Eliza", system: "help" },
+  policy: { schema: 1, actions: { allowed: { READ: true } }, plugins: { load: [] } }
+})
+const throws = (work) => { try { work(); return false } catch { return true } }
+
+it.effect("no embedded route is admitted twice", () => effect {
+  try Effect.try(() => {
+    const duplicate = [{ method: "GET", path: "/a" }, { method: "GET", path: "/a" }]
+    const distinct = [{ method: "GET", path: "/a" }, { method: "POST", path: "/a" }]
+    assert.strictEqual(throws(() => parseEmbeddedAgentData(data("https://example.com", duplicate))), true)
+    assert.strictEqual(throws(() => parseEmbeddedAgentData(data("https://example.com", distinct))), false)
+  })
+})

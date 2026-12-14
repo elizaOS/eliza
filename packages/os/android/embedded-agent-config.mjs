@@ -90,6 +90,7 @@ export function parseEmbeddedAgentData({ host, character, policy }) {
   flag(host, "persistMemory");
   if (!Array.isArray(host.routes) || host.routes.length === 0)
     fail("The embedded agent admits no route");
+  const seenRoutes = new Set();
   const routes = host.routes.map((route) => {
     const { method, path: template } = route;
     const stream = flag(route, "stream");
@@ -99,6 +100,9 @@ export function parseEmbeddedAgentData({ host, character, policy }) {
       /\/\.+(\/|$)/.test(template)
     )
       fail("Invalid embedded agent route");
+    if (seenRoutes.has(`${method} ${template}`))
+      fail("Invalid embedded agent route");
+    seenRoutes.add(`${method} ${template}`);
     const pattern = template
       .split("/")
       .slice(1)
