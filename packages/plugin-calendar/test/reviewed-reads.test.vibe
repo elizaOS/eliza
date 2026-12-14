@@ -366,6 +366,11 @@ it.effect(`Propose on my phone only the Calendar request I made (spec/calendar/r
   assert.deepStrictEqual([try free("Am I free tomorrow at 3pm?"), try free("am I free tomorrow morning?", morning), try free("Am I free tomorrow at 3pm Tokyo time?", { ...window, timeZone: "Asia/Tokyo" }),
     try free("Am I free tomorrow at 3pm?", window, { ...onHome, timeZone: undefined }), try free("am I free tomorrow morning?", { ...morning, start: "2026-11-23T00:00:00+01:00", end: "2026-11-23T12:00+01:00" })],
     [window, morning, "CALENDAR_OTHER_ZONE_NAMED", "CALENDAR_ZONE_UNAVAILABLE", morning])
+  assert.deepStrictEqual([
+    try create("Add lunch with Sam tomorrow at noon", { start: "2027-02-30T11:00:00.000Z", end: "2027-02-30T12:00:00.000Z" }),
+    try free("Am I free tomorrow at 3pm?", { ...window, start: "2027-02-30T14:00:00.000Z", end: "2027-02-30T15:00:00.000Z" }),
+    try free("Am I free tomorrow at 3pm?", { ...window, start: "2026-11-23T24:00:00.000Z", end: "2026-11-24T01:00:00.000Z" }),
+  ], ["DEVICE_OPERATION_INVALID", "DEVICE_OPERATION_INVALID", "DEVICE_OPERATION_INVALID"])
   assert.deepStrictEqual(asked, [])
 })
 
