@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { makeManualActivityGuide } from "../src/manual-activity.vibe"
+
+describe("acceptPersonAnswer epoch binding", () => {
+  it("accepts no manual-activity answer from a future epoch", () => {
+    const guide = makeManualActivityGuide()
+    assert.isFalse(guide.acceptPersonAnswer("key", 5, 4))
+    assert.isFalse(guide.hasPersonAnswer("key"))
+    assert.isTrue(guide.acceptPersonAnswer("key", 4, 4))
+    assert.isTrue(guide.hasPersonAnswer("key"))
+  })
+})
