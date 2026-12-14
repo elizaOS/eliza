@@ -1,0 +1,12 @@
+// spec/notes/read.md, "Story: Search private notes and share only what I select"
+import { assert, it } from "@effect/vitest"
+import { noteShareText } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const list = noteShareText({ id: "n1", title: "Groceries", body: "\nmilk and eggs", color: "yellow", format: { kind: "list", data: { items: [] } }, createdAt: "2026-03-10T00:00:00.000Z", updatedAt: "2026-03-10T00:00:00.000Z" })
+    assert.include(list.text, "milk and eggs")
+    const link = noteShareText({ id: "n2", title: "Reading", body: "\nnotes on the article", color: "yellow", format: { kind: "link", data: {} }, createdAt: "2026-03-10T00:00:00.000Z", updatedAt: "2026-03-10T00:00:00.000Z" })
+    assert.include(link.text, "notes on the article")
+  })
+})

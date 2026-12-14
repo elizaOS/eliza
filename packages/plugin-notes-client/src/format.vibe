@@ -252,8 +252,8 @@ export function noteShareText(note: StickyNote): NoteShareText {
   const audio = data.audio
   const transcript = body.trim() !== "" ? body : isJsonObject(audio) ? stringField(audio, "transcript") : ""
   const text = kind === "text" ? body
-    : kind === "list" ? checklist(authored?.items ?? [])
-    : kind === "link" ? [stringField(data, "url"), ...(authored?.clips ?? [])].filter((part) => part !== "").join("\n\n")
+    : kind === "list" ? checklist(authored?.items ?? []) || body
+    : kind === "link" ? [stringField(data, "url"), ...(authored?.clips ?? [])].filter((part) => part !== "").join("\n\n") || body
     : [
       "Voice note text (audio not included)",
       transcript !== "" ? `Transcript\n${transcript}`
