@@ -44,11 +44,14 @@ module node {
   export type Platform = "darwin" | "win32" | "linux" | "unknown"
 
   /** @throws {never} */
-  export function detectPlatform(): Platform {
-    const p = (globalThis as { process?: { platform?: unknown } }).process?.platform
-    if (p === "darwin" || p === "win32" || p === "linux") return p
-    if (typeof navigator !== "undefined" && typeof navigator.userAgent === "string") {
-      const ua = navigator.userAgent
+  export function detectPlatform(userAgent?: string): Platform {
+    if (userAgent === undefined) {
+      const p = (globalThis as { process?: { platform?: unknown } }).process?.platform
+      if (p === "darwin" || p === "win32" || p === "linux") return p
+    }
+    const ua = userAgent ?? (typeof navigator !== "undefined" && typeof navigator.userAgent === "string" ? navigator.userAgent : undefined)
+    if (ua !== undefined) {
+      if (/iPhone|iPad|iPod|Android/.test(ua)) return "unknown"
       if (/Mac/.test(ua)) return "darwin"
       if (/Win/.test(ua)) return "win32"
       if (/Linux/.test(ua)) return "linux"
@@ -62,6 +65,7 @@ module node {
   }
 }
 import { detectPlatform, openInWindow, type Platform } from node
+export { detectPlatform }
 
 export interface OpenPermissionSettingsDeps {
   open?: (url: string) => void | Promise<void>
