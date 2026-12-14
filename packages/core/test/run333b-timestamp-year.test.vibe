@@ -1,0 +1,6 @@
+import { assert, it } from "@effect/vitest"
+import { formatTimestamp } from "../src/utils/time-format.vibe"
+
+it("A timestamp from another year names its year", () => {
+  assert.include(formatTimestamp(Date.UTC(2020, 0, 2, 12)), "2020")
+})
