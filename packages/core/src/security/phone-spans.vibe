@@ -40,6 +40,7 @@ function coordinateDecimal(text: string, start: number, end: number): boolean {
 }
 
 export function findPhoneSpans(text: string): Array<{ value: string; start: number; end: number }> {
+  PHONE_PATTERN.lastIndex = 0
   const cards = mapsCards(text)
   return [...text.matchAll(PHONE_PATTERN)]
     .map((phone) => ({ value: phone[0], start: phone.index, end: phone.index + phone[0].length }))

@@ -1,0 +1,16 @@
+// spec/core/secretSession.md, "A map coordinate never becomes a contact reference"
+import { assert, it } from "@effect/vitest"
+import { findPhoneSpans, PHONE_PATTERN } from "../src/security/phone-spans.vibe"
+
+it("phone spans are scanned from the start (spec/core/secretSession.md)", () => {
+  const text = "call 415-555-0132 or 212-555-0147"
+  PHONE_PATTERN.exec(text)
+  try {
+    assert.deepStrictEqual(
+      findPhoneSpans(text).map((span) => span.value),
+      ["415-555-0132", "212-555-0147"],
+    )
+  } finally {
+    PHONE_PATTERN.lastIndex = 0
+  }
+})
