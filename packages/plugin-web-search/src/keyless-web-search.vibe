@@ -198,12 +198,12 @@ module node {
     }
   }
 
-  function parseRetryAfterMs(value: string | null, now = Date.now()): number | undefined {
+  export function parseRetryAfterMs(value: string | null, now = Date.now()): number | undefined {
     if (!value) return undefined
     const trimmed = value.trim()
     if (/^\d+$/.test(trimmed)) {
       const ms = Number(trimmed) * 1000
-      return Number.isFinite(ms) ? ms : undefined
+      return Number.isFinite(ms) ? Math.min(ms, 86_400_000) : undefined
     }
     const at = Date.parse(trimmed)
     return Number.isNaN(at) ? undefined : Math.max(0, at - now)
@@ -418,6 +418,7 @@ module node {
 
 import {
   fetchKeylessWebTransport,
+  parseRetryAfterMs,
   isKeylessWebSearchUnavailableError,
   KeylessWebSearchUnavailableError,
   searchKeylessWeb,
@@ -425,6 +426,7 @@ import {
 
 export {
   fetchKeylessWebTransport,
+  parseRetryAfterMs,
   isKeylessWebSearchUnavailableError,
   KeylessWebSearchUnavailableError,
   searchKeylessWeb,

@@ -1,9 +1,13 @@
 // spec/webSearch/edge.md, "Provider outages stay distinct from zero-hit searches and prompt projections stay bounded"
 import { assert, it } from "@effect/vitest"
-import { searchKeylessWeb } from "../src/keyless-web-search.vibe"
+import { parseRetryAfterMs } from "../src/keyless-web-search.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
-    assert.strictEqual(typeof searchKeylessWeb, "function")
+    assert.strictEqual(parseRetryAfterMs("30"), 30_000)
+    assert.strictEqual(parseRetryAfterMs("9".repeat(400)), undefined)
+    assert.strictEqual(parseRetryAfterMs("1000000000000"), 86_400_000)
+    assert.strictEqual(parseRetryAfterMs(null), undefined)
+    assert.strictEqual(parseRetryAfterMs("not a date"), undefined)
   })
 })
