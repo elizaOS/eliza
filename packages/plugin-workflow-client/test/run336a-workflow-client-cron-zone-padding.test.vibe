@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { cronWords } from "../src/screen/when.vibe"
+
+describe("cronWords zone padding", () => {
+  it.effect("reads the next run in the zone its padding names", effect () => {
+    const now = Date.parse("2026-12-15T00:00:00Z")
+    try Effect.try(() => {
+      assert.isTrue(cronWords("30 9 * * 1", " UTC ", now).startsWith("Next "))
+      assert.strictEqual(cronWords("30 9 * * 1", "   ", now), "Every Monday at 9:30am")
+    })
+  })
+})
