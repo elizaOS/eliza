@@ -1,8 +1,8 @@
 // spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"; spec/agent/conversation/planning.md, "An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended"
 import { assert, it } from "@effect/vitest"
-import { ChannelType, stringToUuid, type Action, type AgentRuntime, type Memory, type RegisteredEvaluator, type UUID } from "@elizaos/core"
+import { AgentRuntime, ChannelType, stringToUuid, type Action, type Memory, type RegisteredEvaluator, type UUID } from "@elizaos/core"
 import { configurePlannerProfile, isSafeParallelReadCall, readTurnContext, type AgentTurnProcessingOptions, type TurnTelemetry } from "../src/index.vibe"
-import { executeToolSearch } from "../src/conversation/planner-profile.vibe"
+import { executeToolSearch, maxSearchPayloadChars } from "../src/conversation/planner-profile.vibe"
 import { runTurnEvaluators } from "../src/conversation/turn-evaluators.vibe"
 import { compactToolSearchContent, maxToolSearchRecordBytes, recordedTurn, scrubToolRecord, toolRecordHolds, toolRecordOf } from "../src/conversation/tool-record.vibe"
 import { agendaOffer, mayAskForCalendarAgenda } from "../src/device-actions/agenda.vibe"
@@ -638,4 +638,153 @@ it.effect(`P1-7 and P1-8: turn-evaluators unify system prompt across 1-vs-N batc
     agendaGatePositives: [true, true, true, true, true, true],
     agendaGateNegatives: [false, false, false, false, false],
   }))
+})
+
+it.effect(`executeToolSearch enforces maxSearchPayloadChars when a single action, device_op, or app_guide entry exceeds the budget`, effect () => {
+  const runtime = try Effect.try(() => new AgentRuntime({ character: { name: "Alpha", bio: [] } }))
+  const oversizedParameters: NonNullable<Action["parameters"]> = Array.from({ length: 30 }, (_, index) => ({
+    name: `export_field_${index}`,
+    required: index < 4,
+    description: `Detailed export schema description number ${index} with extended validation guidance for archived records.`,
+    schema: {
+      type: "string",
+      description: `Schema field ${index} supporting structured formatting, filters, and nested serialization options.`,
+    },
+  }))
+  const hugeSchemaAction = sampleAction(
+    "BIG_DEFERRED_EXPORT",
+    "Export archived owner records with customizable columns.",
+    { parameters: oversizedParameters },
+  )
+  const hugeDescriptionAction = sampleAction(
+    "HUGE_DESCRIPTION_ACTION",
+    `Detailed description prefix. ${"Long explanation about deferred workflow behavior. ".repeat(90)}`,
+    { parameters: oversizedParameters },
+  )
+  const oversizedGuideBody = `Alpha guide header for troubleshooting notifications. ${"Step-by-step instructions for configuring delivery preferences and alert quiet hours. ".repeat(80)}`
+  const oversizedDeviceFamily: DeviceProposalFamily = {
+    name: "files",
+    app: "Photos",
+    types: ["gallery_item_open"] as never,
+    forms: [{
+      types: ["gallery_item_open"] as never,
+      schema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["type", "photoId"],
+        properties: Object.fromEntries([
+          ["type", { type: "string", enum: ["gallery_item_open"] }],
+          ["photoId", { type: "string", description: "Visible photo identifier." }],
+          ...Array.from({ length: 30 }, (_, index) => [
+            `meta_${index}`,
+            { type: "string", description: `Extended photo metadata descriptor ${index} for preview inspection and sharing.` },
+          ]),
+        ]),
+      },
+      guidance: ["Open the selected photo item with verified metadata."],
+      offered: () => true,
+      now: { available: () => true, unavailable: "always available" },
+    }],
+    guidance: () => ["Photos live on the phone."],
+    ground: (proposed) => Effect.succeed<Grounding>({ kind: "Grounded", operation: proposed.operation }),
+    proposedText: () => ({ forOwner: "Review photo request." }),
+    settledText: () => ({ forOwner: "Photo opened." }),
+  }
+  try registerDeviceProposalFamily(runtime, oversizedDeviceFamily)
+  configurePlannerProfile(runtime, {
+    coreTools: ["PROPOSE_DEVICE_ACTION"],
+    appGuideSections: [{
+      id: "guide.oversized",
+      title: "Oversized Notification Guide",
+      heading: "Notification Delivery",
+      keywords: ["notifications", "troubleshooting", "quiet"],
+      content: oversizedGuideBody,
+    }],
+  })
+  const message: Memory = {
+    id: try Effect.try(() => stringToUuid("oversized-search-msg") as UUID),
+    entityId: try Effect.try(() => stringToUuid("oversized-owner") as UUID),
+    roomId: try Effect.try(() => stringToUuid("oversized-room") as UUID),
+    agentId: runtime.agentId,
+    content: { text: "search oversized", source: "device" },
+  }
+
+  const bigActionRes = executeToolSearch(runtime, message, [hugeSchemaAction], { query: "export archived records", kind: "actions" }, ["OWNER"], false)
+  const bigDescRes = executeToolSearch(runtime, message, [hugeDescriptionAction], { query: "deferred workflow explanation", kind: "actions" }, ["OWNER"], false)
+  const bigGuideRes = executeToolSearch(runtime, message, [], { query: "troubleshooting notifications quiet hours", kind: "app_guide" }, ["OWNER"], false)
+  const bigDeviceRes = executeToolSearch(runtime, message, [], { query: "gallery photo metadata", kind: "device_ops" }, ["OWNER"], false)
+
+  const parsedAction = try Effect.try(() => JSON.parse(bigActionRes.text ?? "{}") as {
+    readonly count: number
+    readonly results: readonly { readonly kind?: string; readonly name?: string; readonly deferred?: boolean; readonly description?: string; readonly truncated?: boolean }[]
+  })
+  const parsedDesc = try Effect.try(() => JSON.parse(bigDescRes.text ?? "{}") as {
+    readonly count: number
+    readonly results: readonly { readonly kind?: string; readonly name?: string; readonly deferred?: boolean; readonly description?: string; readonly truncated?: boolean }[]
+  })
+  const parsedGuide = try Effect.try(() => JSON.parse(bigGuideRes.text ?? "{}") as {
+    readonly count: number
+    readonly results: readonly { readonly kind?: string; readonly id?: string; readonly title?: string; readonly content?: string; readonly truncated?: boolean }[]
+  })
+  const parsedDevice = try Effect.try(() => JSON.parse(bigDeviceRes.text ?? "{}") as {
+    readonly count: number
+    readonly results: readonly { readonly kind?: string; readonly type?: string; readonly family?: string; readonly guidance?: string; readonly truncated?: boolean }[]
+  })
+
+  try Effect.try(() => {
+    assert.isAbove(oversizedGuideBody.length, maxSearchPayloadChars)
+    assert.isAtMost((bigActionRes.text ?? "").length, maxSearchPayloadChars)
+    assert.isAtMost((bigDescRes.text ?? "").length, maxSearchPayloadChars)
+    assert.isAtMost((bigGuideRes.text ?? "").length, maxSearchPayloadChars)
+    assert.isAtMost((bigDeviceRes.text ?? "").length, maxSearchPayloadChars)
+    assert.deepStrictEqual({
+      actionCount: parsedAction.count,
+      actionKind: parsedAction.results[0]?.kind,
+      actionName: parsedAction.results[0]?.name,
+      actionDeferred: parsedAction.results[0]?.deferred,
+      actionDescription: parsedAction.results[0]?.description,
+      actionTruncated: parsedAction.results[0]?.truncated,
+      descCount: parsedDesc.count,
+      descKind: parsedDesc.results[0]?.kind,
+      descName: parsedDesc.results[0]?.name,
+      descHasPrefix: (parsedDesc.results[0]?.description ?? "").startsWith("Detailed description prefix."),
+      descTruncated: parsedDesc.results[0]?.truncated,
+      guideCount: parsedGuide.count,
+      guideKind: parsedGuide.results[0]?.kind,
+      guideId: parsedGuide.results[0]?.id,
+      guideTitle: parsedGuide.results[0]?.title,
+      guideHasPrefix: (parsedGuide.results[0]?.content ?? "").startsWith("Alpha guide header"),
+      guideTruncated: parsedGuide.results[0]?.truncated,
+      deviceCount: parsedDevice.count,
+      deviceKind: parsedDevice.results[0]?.kind,
+      deviceType: parsedDevice.results[0]?.type,
+      deviceFamily: parsedDevice.results[0]?.family,
+      deviceGuidance: parsedDevice.results[0]?.guidance,
+      deviceTruncated: parsedDevice.results[0]?.truncated,
+    }, {
+      actionCount: 1,
+      actionKind: "action",
+      actionName: "BIG_DEFERRED_EXPORT",
+      actionDeferred: true,
+      actionDescription: "Export archived owner records with customizable columns.",
+      actionTruncated: true,
+      descCount: 1,
+      descKind: "action",
+      descName: "HUGE_DESCRIPTION_ACTION",
+      descHasPrefix: true,
+      descTruncated: true,
+      guideCount: 1,
+      guideKind: "app_guide",
+      guideId: "guide.oversized",
+      guideTitle: "Oversized Notification Guide",
+      guideHasPrefix: true,
+      guideTruncated: true,
+      deviceCount: 1,
+      deviceKind: "device_op",
+      deviceType: "gallery_item_open",
+      deviceFamily: "files",
+      deviceGuidance: "Open the selected photo item with verified metadata.",
+      deviceTruncated: true,
+    })
+  })
 })

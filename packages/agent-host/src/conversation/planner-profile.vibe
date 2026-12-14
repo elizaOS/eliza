@@ -360,6 +360,143 @@ export function validateDeviceOperation(runtime: IAgentRuntime, operation: unkno
   return bestErrors ?? []
 }
 
+export const maxSearchPayloadChars = 2_800
+
+function truncateSearchText(value: string, maxChars: number): string {
+  if (maxChars <= 0) return ""
+  if (value.length <= maxChars) return value
+  if (maxChars <= 3) return value.slice(0, maxChars)
+  return `${value.slice(0, maxChars - 3)}...`
+}
+
+function compactSchemaSummary(schema: unknown): Record<string, unknown> {
+  if (typeof schema !== "object" || schema === null || Array.isArray(schema)) {
+    return { type: "object", properties: {} }
+  }
+  const record = schema as Record<string, unknown>
+  const out: Record<string, unknown> = {
+    type: typeof record.type === "string" ? record.type : "object",
+  }
+  if (Array.isArray(record.required)) {
+    const req = record.required.filter((item): item is string => typeof item === "string").slice(0, 16)
+    if (req.length > 0) out.required = req
+  }
+  if (typeof record.properties === "object" && record.properties !== null && !Array.isArray(record.properties)) {
+    const props: Record<string, unknown> = {}
+    for (const [key, spec] of Object.entries(record.properties as Record<string, unknown>).slice(0, 24)) {
+      const propType = typeof spec === "object" && spec !== null && !Array.isArray(spec)
+        && typeof (spec as Record<string, unknown>).type === "string"
+        ? (spec as Record<string, unknown>).type
+        : undefined
+      props[key] = propType === undefined ? {} : { type: propType }
+    }
+    out.properties = props
+  }
+  return out
+}
+
+function fitSearchStringField(
+  serialize: (entry: Record<string, unknown>) => string,
+  entry: Record<string, unknown>,
+  field: string,
+  maxChars: number,
+): Record<string, unknown> {
+  if (serialize(entry).length <= maxChars) return entry
+  const raw = typeof entry[field] === "string" ? entry[field] : ""
+  const empty = { ...entry, [field]: "" }
+  if (serialize(empty).length > maxChars) return empty
+  let low = 0
+  let high = raw.length
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2)
+    const candidate = { ...entry, [field]: truncateSearchText(raw, mid) }
+    if (serialize(candidate).length <= maxChars) low = mid
+    else high = mid - 1
+  }
+  return { ...entry, [field]: truncateSearchText(raw, low) }
+}
+
+function shrinkSingleSearchEntry(
+  query: string,
+  kind: string,
+  entry: Record<string, unknown>,
+  maxChars: number,
+): { readonly entry: Record<string, unknown>; readonly payload: string } {
+  const shrinkForQuery = (q: string): { readonly entry: Record<string, unknown>; readonly payload: string } => {
+    const serialize = (item: Record<string, unknown>) => JSON.stringify({ query: q, kind, count: 1, results: [item] })
+    const entryKind = entry.kind
+    if (entryKind === "action") {
+      const withCompactParams: Record<string, unknown> = {
+        kind: "action",
+        name: entry.name,
+        deferred: entry.deferred,
+        description: entry.description,
+        parameters: compactSchemaSummary(entry.parameters),
+        truncated: true,
+      }
+      const compactPayload = serialize(withCompactParams)
+      if (compactPayload.length <= maxChars) return { entry: withCompactParams, payload: compactPayload }
+      const withoutParams: Record<string, unknown> = {
+        kind: "action",
+        name: entry.name,
+        deferred: entry.deferred,
+        description: entry.description,
+        truncated: true,
+      }
+      const fitted = fitSearchStringField(serialize, withoutParams, "description", maxChars)
+      return { entry: fitted, payload: serialize(fitted) }
+    }
+    if (entryKind === "device_op") {
+      const withCompactSchema: Record<string, unknown> = {
+        kind: "device_op",
+        action: entry.action,
+        type: entry.type,
+        family: entry.family,
+        guidance: entry.guidance,
+        schema: compactSchemaSummary(entry.schema),
+        truncated: true,
+      }
+      const compactPayload = serialize(withCompactSchema)
+      if (compactPayload.length <= maxChars) return { entry: withCompactSchema, payload: compactPayload }
+      const withoutSchema: Record<string, unknown> = {
+        kind: "device_op",
+        action: entry.action,
+        type: entry.type,
+        family: entry.family,
+        guidance: entry.guidance,
+        truncated: true,
+      }
+      const fitted = fitSearchStringField(serialize, withoutSchema, "guidance", maxChars)
+      return { entry: fitted, payload: serialize(fitted) }
+    }
+    if (entryKind === "app_guide") {
+      const baseGuide: Record<string, unknown> = {
+        kind: "app_guide",
+        id: entry.id,
+        title: entry.title,
+        heading: entry.heading,
+        content: entry.content,
+        truncated: true,
+      }
+      let fitted = fitSearchStringField(serialize, baseGuide, "content", maxChars)
+      fitted = fitSearchStringField(serialize, fitted, "heading", maxChars)
+      fitted = fitSearchStringField(serialize, fitted, "title", maxChars)
+      return { entry: fitted, payload: serialize(fitted) }
+    }
+    const minimal: Record<string, unknown> = {
+      ...(typeof entry.kind === "string" ? { kind: entry.kind } : {}),
+      ...(typeof entry.name === "string" ? { name: entry.name } : {}),
+      ...(typeof entry.type === "string" ? { type: entry.type } : {}),
+      truncated: true,
+    }
+    return { entry: minimal, payload: serialize(minimal) }
+  }
+
+  const first = shrinkForQuery(query)
+  if (first.payload.length <= maxChars || query.length <= 200) return first
+  return shrinkForQuery(truncateSearchText(query, 200))
+}
+
 export function executeToolSearch(
   runtime: AgentRuntime,
   message: Memory,
@@ -464,12 +601,16 @@ export function executeToolSearch(
   }
 
   const ranked = hits.sort((left, right) => right.score - left.score).slice(0, limit).map(({ entry }) => entry)
-  const maxSearchPayloadChars = 2_800
   const fitted = [...ranked]
   let payload = JSON.stringify({ query, kind, count: fitted.length, results: fitted })
   while (fitted.length > 1 && payload.length > maxSearchPayloadChars) {
     fitted.pop()
     payload = JSON.stringify({ query, kind, count: fitted.length, results: fitted })
+  }
+  if (fitted.length === 1 && payload.length > maxSearchPayloadChars) {
+    const shrunk = shrinkSingleSearchEntry(query, kind, fitted[0]!, maxSearchPayloadChars)
+    fitted[0] = shrunk.entry
+    payload = shrunk.payload
   }
   return {
     success: true,
