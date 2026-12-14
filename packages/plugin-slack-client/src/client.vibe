@@ -51,7 +51,7 @@ function query(entries: Readonly<Record<string, string | undefined>>): string {
   return pairs.length === 0 ? "" : `?${pairs.join("&")}`
 }
 
-const piece = (value: string) => encodeURIComponent(value)
+const piece = (value: string) => value === "." || value === ".." ? value.replace(/\./g, "%2E") : encodeURIComponent(value)
 
 schema Done {
   readonly ok: true

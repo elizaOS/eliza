@@ -6,5 +6,7 @@ describe("slack deep links", () => {
     assert.strictEqual(slackConversationDeepLink("a/b", "c?d", "1#2"), "/slack/conversations/a%2Fb/c%3Fd/1%232")
     assert.strictEqual(slackDraftDeepLink("draft/1"), "/slack/drafts/draft%2F1")
     assert.strictEqual(slackConversationDeepLink("acct", "chan"), "/slack/conversations/acct/chan")
+    assert.strictEqual(slackConversationDeepLink("..", "."), "/slack/conversations/%2E%2E/%2E")
+    assert.strictEqual(slackDraftDeepLink(".."), "/slack/drafts/%2E%2E")
   })
 })
