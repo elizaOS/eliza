@@ -54,13 +54,13 @@ effect function assertFinitePositiveInteger(
   field: string,
 ): (number | undefined)!ElizaError {
   if (value === undefined) return undefined
-  if (!Number.isFinite(value) || value <= 0) {
+  if (!Number.isSafeInteger(value) || value <= 0) {
     throw new ElizaError(`Prepared model request ${field} must be positive`, {
       code: "MODEL_PREPARED_REQUEST_INVALID_BUDGET",
       context: { field },
     })
   }
-  return Math.floor(value)
+  return value
 }
 
 function preparedJsonGraphViolation(value: unknown): ElizaError | undefined {

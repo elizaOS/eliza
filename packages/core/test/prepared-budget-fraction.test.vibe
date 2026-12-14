@@ -1,0 +1,11 @@
+// spec/core/preparedRequests.md, "A request guard captures its exact admitted serialization"
+import { assert, it } from "@effect/vitest"
+import { createPreparedModelRequestGuardOrThrow } from "../src/runtime/prepared-model-request.vibe"
+
+it("a prepared-request budget is admitted only as a count that can hold (spec/core/preparedRequests.md, 'A request guard captures its exact admitted serialization')", () => {
+    const base = { provider: "p", model: "m", attemptLease: null, serializeRequest: () => "{}" } as never
+    assert.throws(() => createPreparedModelRequestGuardOrThrow({ ...base, contextWindowTokens: 0.5 } as never))
+    assert.throws(() => createPreparedModelRequestGuardOrThrow({ ...base, outputReserveTokens: 1.5 } as never))
+    const guard = createPreparedModelRequestGuardOrThrow({ ...base, contextWindowTokens: 1000, outputReserveTokens: 100 } as never)
+    assert.strictEqual(guard.budget.contextWindowTokens, 1000)
+})
