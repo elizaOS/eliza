@@ -1,0 +1,10 @@
+// spec/cloud/services/google/drive.md, "Story: Manage Trash, Sharing and Rate Limits without accidental loss or abuse"
+import { assert, it } from "@effect/vitest"
+import { isExternalPermissionTarget } from "../src/services/google/drive-validation.vibe"
+
+it("a permission target is read by the type it names (spec/cloud/services/google/drive.md)", () => {
+  assert.isFalse(isExternalPermissionTarget("owner@corp.example", "user", "teammate@corp.example"))
+  assert.isTrue(isExternalPermissionTarget("owner@corp.example", "Anyone", "teammate@corp.example"))
+  assert.isTrue(isExternalPermissionTarget("owner@corp.example", "public", "teammate@corp.example"))
+  assert.isTrue(isExternalPermissionTarget("owner@corp.example", " DOMAIN ", undefined, "other.example"))
+})

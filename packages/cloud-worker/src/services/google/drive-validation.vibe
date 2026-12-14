@@ -390,11 +390,13 @@ export effect function assertBatchRequestsSafe(requests: ReadonlyArray<unknown>)
 }
 
 export function isExternalPermissionTarget(ownerEmail: string, type: string, emailAddress?: string, domain?: string): boolean {
-  if (type === "anyone") return true
+  const kind = type.trim().toLowerCase()
+  if (kind === "anyone") return true
+  if (kind !== "user" && kind !== "group" && kind !== "domain") return true
   const normalizedOwner = ownerEmail.trim().toLowerCase()
   const at = normalizedOwner.lastIndexOf("@")
   const ownerDomain = at >= 0 ? normalizedOwner.slice(at + 1) : ""
-  if (type === "domain") {
+  if (kind === "domain") {
     const targetDomain = (domain ?? "").trim().toLowerCase()
     return ownerDomain === "" || consumerMailDomains.has(ownerDomain) || targetDomain !== ownerDomain
   }
