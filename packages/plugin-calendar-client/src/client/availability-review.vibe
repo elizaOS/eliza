@@ -6,6 +6,20 @@ import { AvailabilityEventRow, AvailabilitySourceRow, type AvailabilityUnavailab
   type SourcesAnswer } from "../availability/index.vibe"
 import { deviceTimeZone } from "../clock.vibe"
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 export interface AvailabilitySource {
   readonly id: string
   readonly name: string
@@ -51,7 +65,8 @@ export effect function abortablePause(milliseconds: number): void!! {
 }
 
 function label(value: unknown, fallback: string): string {
-  return typeof value === "string" && value.trim() !== "" && !value.includes("\0") ? value.trim().slice(0, 200) : fallback
+  const text = typeof value === "string" && !value.includes("\0") ? visibleText(value) : undefined
+  return text === undefined ? fallback : text.slice(0, 200)
 }
 
 export effect function parseAvailabilitySources(value: unknown): AvailabilitySource[]!AvailabilityProviderValue {

@@ -4,6 +4,20 @@ import type { CalendarAnswerScope, CalendarInvitationResponse, CalendarMutationR
 import type { CalendarWriteScope } from "../series/document.vibe"
 import type { CalendarRecurrence } from "../series/recurrence-rule.vibe"
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
 export interface CalendarFeedRequest {
   readonly side?: ConnectorSide
   readonly grantId?: string
@@ -102,7 +116,7 @@ function query(values: Readonly<Record<string, string | undefined>>): string {
 }
 
 async function required(value: string | undefined, sentence: string): Promise<string> {
-  if (value === undefined || value.trim() === "") throw new Error(sentence)
+  if (visibleText(value) === undefined) throw new Error(sentence)
   return value
 }
 
