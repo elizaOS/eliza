@@ -1,0 +1,14 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { detectLocaleFromText, resolveOwnerLocale, visibleText } from "../src/runtime/locale-detection.vibe"
+
+it("no locale is resolved from blank-rendering text", () => {
+  assert.strictEqual(detectLocaleFromText("ho\u200bla, gracias"), "es")
+  assert.strictEqual(detectLocaleFromText("bon\u200bjour, merci"), "fr")
+  assert.strictEqual(detectLocaleFromText("\u200b"), null)
+  assert.strictEqual(resolveOwnerLocale({ ownerLocale: "\u200b", recentMessage: "hola, gracias" }), "es")
+  assert.strictEqual(resolveOwnerLocale({ ownerLocale: "\uFFFC", defaultLocale: "fr" }), "fr")
+  assert.strictEqual(resolveOwnerLocale({ defaultLocale: "\u{16FE4}" }), "en")
+  assert.strictEqual(resolveOwnerLocale({ ownerLocale: "e\u200bs" }), "es")
+  assert.strictEqual(visibleText("\uFFFC"), undefined)
+})
