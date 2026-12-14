@@ -1,0 +1,10 @@
+// spec/cloud/client.md, "Story: Use the cloud from the device as configured"
+import { assert, it } from "@effect/vitest"
+import { renderPath, routesByName } from "../src/client/routes.vibe"
+
+it("a route renders only with every parameter it names (spec/cloud/client.md)", () => {
+  assert.strictEqual(renderPath(routesByName.mapsTile, { z: "1", x: "2", y: "3" }), "/api/v1/maps/tiles/1/2/3")
+  assert.throws(() => renderPath(routesByName.mapsTile, { z: "1", x: "2" } as never))
+  assert.throws(() => renderPath(routesByName.mapsTile, { z: "..", x: "2", y: "3" }))
+  assert.throws(() => renderPath(routesByName.mapsTile, { z: " ", x: "2", y: "3" }))
+})
