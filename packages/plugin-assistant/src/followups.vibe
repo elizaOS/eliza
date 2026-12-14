@@ -50,16 +50,49 @@ export interface TickReport {
   readonly readFailed: boolean
 }
 
+
+const FOLLOWUP_APPROVAL_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+const FOLLOWUP_APPROVAL_BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, noncharacters) name nothing here:
+// a value made only of them counted as given instead of reading as unset like
+// an empty one. Only an all-blank value reads as unset; blank edges are
+// stripped and a visible value is otherwise returned unmutated. Marks are
+// stripped for the emptiness test only, so base-plus-mark values stay visible.
+export function followupApprovalText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(FOLLOWUP_APPROVAL_BLANK_EDGE, "")
+  return cleaned.replace(FOLLOWUP_APPROVAL_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. A combining mark at the start has no base
+// character, so a mark-prefixed id is refused too; marks after a base stay
+// accepted. Only a clean, visible id is returned, trimmed of whitespace.
+export function followupApprovalId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (followupApprovalText(trimmed) === undefined) return undefined
+  return trimmed.replace(FOLLOWUP_APPROVAL_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 export effect function followupTick() {
   const now = try (try Facts).now()
   const index = try followupIndex()
-  const queue = (try Approvals).observeFollowups(index.followups.map((record) => record.approvalId)) catch () => undefined
-  const byId = new Map((queue ?? []).map((view) => [view.id, view]))
+  const queue = (try Approvals).observeFollowups(index.followups.flatMap((record) => { const approvalId = followupApprovalId(record.approvalId); return approvalId === undefined ? [] : [approvalId] })) catch () => undefined
+  const byId = new Map((queue ?? []).flatMap((view) => { const approvalId = followupApprovalId(view.id); return approvalId === undefined ? [] : [[approvalId, view] as const] }))
   let nextId = index.nextId
   const records: FollowupRecord[] = [...index.followups]
   for (const view of queue ?? []) {
-    if (view.state !== "pending" || records.some((record) => record.approvalId === view.id)) continue
-    records.push({ followupId: nextId, approvalId: view.id, title: view.reason.trim() || view.action, seenResolved: false, completed: false, prompt: true, sent: false, nextAt: now + firstAfter })
+    const approvalId = followupApprovalId(view.id)
+    if (approvalId === undefined || view.state !== "pending" || records.some((record) => followupApprovalId(record.approvalId) === approvalId)) continue
+    records.push({ followupId: nextId, approvalId, title: view.reason.trim() || view.action, seenResolved: false, completed: false, prompt: true, sent: false, nextAt: now + firstAfter })
     nextId += 1
   }
   const state: Followups = {
@@ -74,15 +107,16 @@ export effect function followupTick() {
   const delivered: string[] = []
   const due = new Map<number, number>()
   for (const record of records) {
-    if (record.nextAt > now || !canDeliverFollowup(fired, record.followupId)) continue
+    const approvalId = followupApprovalId(record.approvalId)
+    if (approvalId === undefined || record.nextAt > now || !canDeliverFollowup(fired, record.followupId)) continue
     const body = `An approval is still waiting for you: ${record.title}. Review it in your approvals.`
     const presentation = try issueReminderPresentation(body, body, "Approval waiting")
     if (presentation === undefined) continue
-    const shown = presenter.present({ taskId: `followup:${record.approvalId}`, kind: followupTickKind, roomId: undefined, presentation }) catch (failed) => ({ failed })
+    const shown = presenter.present({ taskId: `followup:${approvalId}`, kind: followupTickKind, roomId: undefined, presentation }) catch (failed) => ({ failed })
     if (shown !== undefined && sentAgain(shown.failed.ending)) continue
     fired = deliverFollowup(fired, record.followupId)
     due.set(record.followupId, now + repeatAfter)
-    delivered.push(record.approvalId)
+    delivered.push(approvalId)
   }
   const kept = records.map((record) => {
     const after = fired.followups.find((followup) => followup.followupId === record.followupId)

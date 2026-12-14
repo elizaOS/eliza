@@ -1,0 +1,18 @@
+// spec/assistant/followups.md, "Story: Remind me about approvals I left open, and stop once I answered"
+import { assert, it } from "@effect/vitest"
+import { followupApprovalId, followupApprovalText } from "../src/followups.vibe"
+
+it("blank-rendering follow-up approval text reads as unset", () => {
+  assert.strictEqual(followupApprovalText("\u200b"), undefined)
+  assert.strictEqual(followupApprovalText("\u0301"), undefined)
+  assert.strictEqual(followupApprovalText("\uFFFF"), undefined)
+  assert.strictEqual(followupApprovalText("\uFFFE"), undefined)
+  assert.strictEqual(followupApprovalText("e\u0301"), "e\u0301")
+})
+
+it("no follow-up is kept under a blank-rendering approval id", () => {
+  assert.strictEqual(followupApprovalId("\u2800"), undefined)
+  assert.strictEqual(followupApprovalId("approval\uFFFE-1"), undefined)
+  assert.strictEqual(followupApprovalId("\u0301approval-1"), undefined)
+  assert.strictEqual(followupApprovalId(" approval-1 "), "approval-1")
+})
