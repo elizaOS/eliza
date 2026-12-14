@@ -27,6 +27,11 @@ import { computeSlackV0Signature, timingSafeSignatureEqual } from node
 
 export { computeSlackV0Signature }
 
+export function normalizeSlackSignature(raw: string): string {
+  const trimmed = raw.trim()
+  return /^v0=/i.test(trimmed) ? `v0=${trimmed.slice(3).trim().toLowerCase()}` : trimmed
+}
+
 export interface SlackWebhookVerificationInput {
   readonly signingSecret: string
   readonly rawBody: string
@@ -82,8 +87,9 @@ export class SlackWebhookReplayGuard {
     const headerSec = Number.parseInt(rawTs, 10)
     const nowSec = input.nowSec ?? Math.floor(Date.now() / 1000)
     const replayKey = input.eventId?.trim() || `${rawTs}:${rawSig}`
-    const expected = computeSlackV0Signature(input.signingSecret, rawTs, input.rawBody)
-    const sigValid = rawSig.startsWith("v0=") && timingSafeSignatureEqual(expected, rawSig)
+    const expected = computeSlackV0Signature(input.signingSecret.trim(), rawTs, input.rawBody)
+    const presented = normalizeSlackSignature(rawSig)
+    const sigValid = presented.startsWith("v0=") && timingSafeSignatureEqual(expected, presented)
 
     if (!slackTimestampFresh(nowSec, headerSec, this.guardState.maxWindowSec)) {
       this.stepGuard({ type: "rejectWebhook", nowSec, headerSec, sigValid, replayKey })

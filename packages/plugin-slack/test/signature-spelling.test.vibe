@@ -1,0 +1,11 @@
+// spec/slack/security.md, "Webhook signature verification enforces timestamp freshness and bounded replay protection"
+import { assert, it } from "@effect/vitest"
+import { computeSlackV0Signature, normalizeSlackSignature } from "../src/security.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const expected = computeSlackV0Signature("secret", "123", "body")
+    assert.strictEqual(normalizeSlackSignature(expected.toUpperCase().replace("V0=", "V0=")), expected)
+    assert.strictEqual(normalizeSlackSignature(` ${expected} `), expected)
+  })
+})
