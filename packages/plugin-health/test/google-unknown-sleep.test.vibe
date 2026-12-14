@@ -1,0 +1,24 @@
+// spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"
+import { assert, it } from "@effect/vitest"
+import { decodeGoogleFitPayload } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  const t0 = Date.UTC(2026, 2, 10, 0, 0, 0)
+  const hour = 3_600_000
+  const segment = (stage: number | undefined, startHour: number) => ({
+    startTimeNanos: `${t0 + startHour * hour}000000`,
+    endTimeNanos: `${t0 + (startHour + 1) * hour}000000`,
+    dataTypeName: "com.google.sleep.segment",
+    ...(stage === undefined ? {} : { value: [{ intVal: stage }] }),
+  })
+  const decoded = try decodeGoogleFitPayload("owner-1", {
+    dataset: [{
+      dataSourceId: "derived:com.google.sleep.segment:com.google.android.gms:estimated_sleep",
+      point: [segment(0, 0), segment(7, 1), segment(undefined, 2), segment(1, 3), segment(5, 4)],
+    }],
+  })
+  try Effect.try(() => {
+    assert.strictEqual(decoded.observations.length, 1)
+    assert.strictEqual(decoded.observations[0]?.span.fromMs, t0 + 4 * hour)
+  })
+})
