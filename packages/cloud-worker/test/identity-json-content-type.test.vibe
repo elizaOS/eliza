@@ -1,0 +1,12 @@
+// spec/cloud/index.md, "Story: Sign in to the Cloud"
+import { assert, it } from "@effect/vitest"
+import { isJsonContentType } from "../src/identity.vibe"
+
+it("an identity request body is read past the spelling of its content type (spec/cloud/index.md, 'Story: Sign in to the Cloud')", () => {
+    assert.isTrue(isJsonContentType("application/json"))
+    assert.isTrue(isJsonContentType("Application/JSON; charset=utf-8"))
+    assert.isTrue(isJsonContentType(" application/json "))
+    assert.isFalse(isJsonContentType("text/plain"))
+    assert.isFalse(isJsonContentType(null))
+    assert.isFalse(isJsonContentType(undefined))
+})
