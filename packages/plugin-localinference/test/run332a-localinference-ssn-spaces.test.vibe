@@ -1,0 +1,10 @@
+import { assert, describe, it } from "@effect/vitest"
+import { defaultTranscriptRedactor } from "../src/transcript-privacy.vibe"
+
+describe("defaultTranscriptRedactor SSN forms", () => {
+  it("redacts a social security number written with spaces", () => {
+    assert.strictEqual(defaultTranscriptRedactor("ssn 123 45 6789 end").text, "ssn [REDACTED] end")
+    assert.strictEqual(defaultTranscriptRedactor("ssn 123.45.6789 end").text, "ssn [REDACTED] end")
+    assert.strictEqual(defaultTranscriptRedactor("ssn 123-45-6789 end").text, "ssn [REDACTED] end")
+  })
+})
