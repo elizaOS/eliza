@@ -1,0 +1,14 @@
+// spec/assistant/travel.md, "Story: Keep my trip to the day I said I am back"
+import { assert, it } from "@effect/vitest"
+import { travelUntilText } from "../src/travel.vibe"
+
+it("a blank-rendering return day reads as no day named", () => {
+  assert.strictEqual(travelUntilText(undefined), undefined)
+  assert.strictEqual(travelUntilText(""), undefined)
+  assert.strictEqual(travelUntilText("\u200b"), undefined)
+  assert.strictEqual(travelUntilText("\u0301"), undefined)
+  assert.strictEqual(travelUntilText("\uFFFF"), undefined)
+  assert.strictEqual(travelUntilText("\uFFFE"), undefined)
+  assert.strictEqual(travelUntilText(" \u200b2026-12-20\uFFFC "), "2026-12-20")
+  assert.strictEqual(travelUntilText("12-20"), "12-20")
+})
