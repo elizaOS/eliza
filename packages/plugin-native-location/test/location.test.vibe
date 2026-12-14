@@ -182,3 +182,28 @@ it.effect('A watch the machine refuses is cleared natively instead of leaking (s
     })
   }
 })
+
+it.effect('A fix just outside the coordinate bounds is rejected instead of rounding into range (spec/nativeLocation/index.md, "A fix is usable only with permission, valid coordinates, and allowed cache age")', effect () => {
+  const nowMs = try Clock.currentTimeMillis
+  const base = { latitude: 37.7749, longitude: -122.4194, accuracy: 8, timestamp: nowMs }
+  const clientFor = (coords: typeof base) => makeFakeLocationClient({
+    permission: { location: "granted", accuracy: "precise" },
+    reading: { kind: "fix", source: "fresh", coords, precise: true },
+  }).client
+  const pastPole = readCurrentDeviceLocation(clientFor({ ...base, latitude: 90.0000004 })) catch (error) => error instanceof NativeLocationRejected ? "rejected" : "other"
+  const pastAntimeridian = readCurrentDeviceLocation(clientFor({ ...base, longitude: -180.0000004 })) catch (error) => error instanceof NativeLocationRejected ? "rejected" : "other"
+  const negativeAccuracy = readCurrentDeviceLocation(clientFor({ ...base, accuracy: -0.0004 })) catch (error) => error instanceof NativeLocationRejected ? "rejected" : "other"
+  const atBounds = try readCurrentDeviceLocation(clientFor({ ...base, latitude: 90, longitude: 180, accuracy: 1 }))
+
+  try equal({
+    pastPole,
+    pastAntimeridian,
+    negativeAccuracy,
+    atBoundsKind: atBounds.kind,
+  }, {
+    pastPole: "rejected",
+    pastAntimeridian: "rejected",
+    negativeAccuracy: "rejected",
+    atBoundsKind: "fix",
+  })
+})
