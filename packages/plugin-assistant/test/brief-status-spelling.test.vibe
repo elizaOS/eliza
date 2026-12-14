@@ -1,0 +1,12 @@
+// spec/assistant/checkin.md, "Story: Brief me on my morning, evening or week when I ask"
+import { assert, it } from "@effect/vitest"
+import { briefStartOf, briefStatusIs } from "../src/brief.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(briefStatusIs(" goal_active ", "goalactive"), true)
+    assert.strictEqual(briefStatusIs("Active", "active"), true)
+    assert.strictEqual(briefStatusIs("paused", "active"), false)
+    assert.strictEqual(briefStartOf(Number.NaN) > briefStartOf(0), true)
+  })
+})

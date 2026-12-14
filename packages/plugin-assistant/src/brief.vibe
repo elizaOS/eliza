@@ -1,4 +1,12 @@
 // spec/assistant/checkin.md, "Story: Brief me on my morning, evening or week when I ask"; spec/assistant/checkin.md, "A brief is the kind the owner named, else the morning one before five in the evening and the evening one from then"; spec/assistant/checkin.md, "Story: Check in on me at the times I chose"; spec/assistant/checkin.md, "BRIEF composes owner briefs, recalibrates sections and schedules check-ins for the owner"
+
+export function briefStatusIs(status: string, word: string): boolean {
+  return status.trim().toLowerCase().replace(/[-_\s]/g, "") === word
+}
+
+export function briefStartOf(startAt: number): number {
+  return Number.isFinite(startAt) ? startAt : Number.MAX_SAFE_INTEGER
+}
 // spec/assistant/ownerBrief.md, "Story: See a private brief assembled from my connected data"; spec/calendar/actions.md, "The calendar reaches the agent only in a turn whose audience is the owner alone"
 import { OWNER_EXCLUSIVE_DISCLOSURE_GATE, defineAction, type Action, type ActionResult } from "@elizaos/core"
 import { briefKind, briefPeriod, ownerBriefAction, recapsTheDay, type BriefActionPeriod, type BriefActionSection, type BriefAsked, type BriefKind, type BriefPeriod, type MaybeBriefActionPeriod, type MaybeBriefActionSection } from "../gen/assistant__checkin.effect.vibe"
@@ -72,11 +80,11 @@ effect function briefFacts(kind: BriefKind, covers: BriefPeriod, now: number, zo
   const remindersDone = remindersDoneSince(todayStart) catch () => undefined
   const timeOf = (at: number) => wallText(at, zone)
   const eventLine = (event: CalendarEventFacts) =>
-    `- ${event.title}, ${calendarTime(event, zone)}${event.location === undefined || event.location.trim() === "" ? "" : `, at ${event.location.trim()}`}`
-  const active = goals?.filter(({ goal }) => goal.status === "GoalActive")
-  const habits = routines?.filter((routine) => routine.status === "active" && !routine.muted)
+    `- ${event.title}, ${calendarTime(event, zone)}${event.location === undefined || event.location.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").trim() === "" ? "" : `, at ${event.location.trim()}`}`
+  const active = goals?.filter(({ goal }) => briefStatusIs(goal.status, "goalactive"))
+  const habits = routines?.filter((routine) => briefStatusIs(routine.status, "active") && !routine.muted)
   const sections: Readonly<Record<Section, string>> = {
-    calendar: events === undefined ? unchecked("Calendar") : listed("Calendar", "No events.", [...events].sort((a, b) => a.startAt - b.startAt).map(eventLine)),
+    calendar: events === undefined ? unchecked("Calendar") : listed("Calendar", "No events.", [...events].sort((a, b) => briefStartOf(a.startAt) - briefStartOf(b.startAt)).map(eventLine)),
     todos: list === undefined ? unchecked("Open to-dos") : renderTodos(list.todos, false) || "# Current todos\nNo open to-dos.",
     goals: active === undefined ? unchecked("Goals") : listed("Goals", "No active goals.", active.map(({ record, goal }) => `- ${record.title}: ${standingWords[goalStanding(record, goal, now)] ?? goal.reviewState}`)),
     routines: habits === undefined ? unchecked("Routines") : listed("Routines", "No active routines.", habits.map((routine) => `- ${routine.title}, ${routineTimes(routine)}`)),
