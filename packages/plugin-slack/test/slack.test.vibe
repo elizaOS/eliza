@@ -1073,6 +1073,12 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
             "Summarize the latest message from Slackbot in #general, in one sentence without quoting it",
             "Summarize the latest message from Slackbot in #general without quoting it, in two short lines.",
             "Read Slackbot’s posts in #general, please summarize briefly.",
+            "In #general, summarize the latest message from Slackbot",
+            "Summarize messages from Slackbot in #general: one sentence.",
+            "Summarize Slackbot in #general, start the answer with #1",
+            "Summarize the most recent message in #general from Slackbot.",
+            "What did Slackbot say in #general?",
+            "Read Slackbot in #general, #1 only.",
           ]) {
             const channel = await ask(read, { channel: "#general" }, prompt)
             assert.deepEqual([channel?.success, channel?.data?.channel, channel?.data?.peer], [true, "CGENERAL", undefined])
@@ -1092,6 +1098,7 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
           assert.equal((await ask(read, { channel: "#general" }, request))?.data?.refusal, present ? "slackbot-scope" : "no-direct")
           assert.equal((await ask(read, { channel: "CNAME" }, "Read #slackbot"))?.success, true)
           assert.equal((await ask(read, { channel: "CGENERAL" }, "Check #general for mentions of Slackbot"))?.success, true)
+          assert.equal((await ask(read, { channel: "CNAME" }, "Read Slackbot in #general and #slackbot"))?.success, true)
           assert.equal((await ask(search, { query: "launch" }, "Summarize my workspace updates"))?.success, true)
           if (present) {
             const held = slack.holdNextReplyOf("conversations.history", "D01SLACKBOT")

@@ -70,6 +70,18 @@ function originalRequest(runtime: IAgentRuntime, message: Memory): string {
 
 type SlackbotScope = "direct" | "sender" | { readonly channel: string } | undefined
 
+function slackbotChannel(before: string, after: string): { readonly channel: string } | "several" | undefined {
+  const qualifier = /^(?:[’']s )?(?:(?:latest|last|recent|newest|most recent|unread|new) )?(?:(?:messages?|posts?|say|said|wrote|posted) )?(?:in|on|from) (?=#)/iu.exec(after)
+  const leading = /^(?:(?:in|on|from) )?(?=#)/iu.exec(before)
+  const preceding = /\b(?:in|on|from) (?=#[\p{L}\p{N}_.-]+ (?:by|from)$)/iu.exec(before)
+  const start = leading ?? preceding
+  const source = qualifier ? after.slice(qualifier[0].length) : start ? before.slice(start.index + start[0].length) : ""
+  const named = /^#([\p{L}\p{N}_.-]+?)(?=[.!?]*(?:[,:;\s]|$))/u.exec(source)
+  if (!named) return undefined
+  if (/^(?:,? (?:and |or |& |plus )(?:in )?|, *)#[\p{L}_-]/iu.test(source.slice(named[0].length))) return "several"
+  return { channel: named[1] }
+}
+
 effect function slackbotScope(runtime: IAgentRuntime, message: Memory, { workspaces, accounts }: SlackAgentPorts, account: SlackAccount): SlackbotScope!(SlackAsked | SlackFailure | SlackNoAccount) {
   const words = originalRequest(runtime, message)
   const target = /(?<![#\p{L}\p{N}_.-])(?:<@USLACKBOT(?:\|[^>]+)?>|@?(?:slackbot|USLACKBOT))(?![\p{L}\p{N}_-]|\.[\p{L}\p{N}])/iu.exec(words)
@@ -78,10 +90,12 @@ effect function slackbotScope(runtime: IAgentRuntime, message: Memory, { workspa
   const after = words.slice(target.index + target[0].length).trimStart()
   if (/(?:^|\s)#[\p{L}\p{N}_.-]+\b.*\b(?:about|regarding|for)$/iu.test(before)) return undefined
   if (/\b(?:mentions? of|mentioning|containing|called|named|(?:messages?|threads?|posts?|chats?|dms?) (?:about|regarding))$/iu.test(before)) return undefined
-  const channel = /^(?:[’']s )?(?:(?:messages?|posts?|said) )?in #([\p{L}\p{N}_.-]+?)(?=[.!?]*(?:[,\s]|$))/iu.exec(after)?.[1]
-  if (channel) return after.indexOf("#", after.indexOf("#") + 1) === -1 ? { channel } : undefined
   const scope = /\b(?:dms?|(?:private|direct) (?:messages?|chats?|conversations?)) (?:with|from)$/iu.test(before) ||
     /^(?:[’']s )?(?:(?:(?:messages?|posts?) )?in (?:my |our )?)?(?:(?:latest|last|recent|newest|most recent|unread|new) )?(?:dms?|(?:private|direct) (?:messages?|chats?|conversations?))\b/iu.test(after) ? "direct" : "sender"
+  if (scope !== "direct") {
+    const source = slackbotChannel(before, after)
+    if (source) return source === "several" ? undefined : source
+  }
   const previous = /(?:^| )(\S+) (?:and|plus|as well as|&)(?: (?:messages? from|from|with))?$/iu.exec(before)?.[1]
   const next = /^(?:[’']s )?(?:(?:messages?|dms?) )?(?:and|plus|as well as|&) (?:from )?(.+?)$/iu.exec(after)?.[1]
   const other = (previous ?? next)?.replace(/[?!.]+$/u, "").replace(/ (?:messages?|dms?|today|yesterday|said|say)$/iu, "").replace(/[’']s$/iu, "")
