@@ -1,0 +1,9 @@
+// spec/agent/deviceActions/telephony.md, "A proposed number is the owner's own, written or spoken in this message and not only inside the text to send"
+import { assert, it } from "@effect/vitest"
+import { spokenPhoneNumbers } from "../src/device-actions/proposal/telephony/spoken-number.vibe"
+
+it("a tens word followed by a typed digit reads as that two-digit number (spec/agent/deviceActions/telephony.md)", () => {
+  assert.include(spokenPhoneNumbers("call twenty 5 five"), "255")
+  assert.notInclude(spokenPhoneNumbers("call twenty 5 five"), "2055")
+  assert.include(spokenPhoneNumbers("call twenty five five"), "255")
+})
