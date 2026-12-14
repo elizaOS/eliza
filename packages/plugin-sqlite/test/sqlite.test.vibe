@@ -164,3 +164,40 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
     })
   }
 })
+
+it.effect("Sync pairing row columns when an update moves channel, sender, or time (spec/sqlite/index.md, \"A SQLite session fences competing writers with monotonic leases and atomic transactions\")", effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const databasePath = try tempDbPath("pairing-sync.sqlite")
+      const adapter = try openSqliteAdapter({ path: databasePath, agentId: AGENT_A })
+      try ensuring(tryPromise(async () => {
+        const requestId = "00000000-0000-0000-0000-000000000070" as UUID
+        const otherId = "00000000-0000-0000-0000-000000000071" as UUID
+        const entryId = "00000000-0000-0000-0000-000000000072" as UUID
+        await adapter.createPairingRequests([
+          { id: requestId, channel: "telegram", senderId: "sender-1", code: "111111", createdAt: new Date(1000), lastSeenAt: new Date(1000), agentId: AGENT_A },
+          { id: otherId, channel: "discord", senderId: "sender-2", code: "222222", createdAt: new Date(1500), lastSeenAt: new Date(1500), agentId: AGENT_A },
+        ])
+        await adapter.updatePairingRequests([
+          { id: requestId, channel: "discord", senderId: "sender-9", code: "111111", createdAt: new Date(2000), lastSeenAt: new Date(2000), agentId: AGENT_A },
+        ])
+        const [telegram] = await adapter.getPairingRequests([{ channel: "telegram", agentId: AGENT_A }])
+        assert.deepStrictEqual(telegram?.requests, [])
+        const [discord] = await adapter.getPairingRequests([{ channel: "discord", agentId: AGENT_A }])
+        assert.deepStrictEqual(discord?.requests.map((request) => request.id), [otherId, requestId])
+        assert.strictEqual(discord?.requests[1]?.senderId, "sender-9")
+        await adapter.createPairingAllowlistEntries([
+          { id: entryId, channel: "telegram", senderId: "sender-1", createdAt: new Date(1000), agentId: AGENT_A },
+        ])
+        await adapter.updatePairingAllowlistEntries([
+          { id: entryId, channel: "discord", senderId: "sender-9", createdAt: new Date(2000), agentId: AGENT_A },
+        ])
+        const [allowTelegram] = await adapter.getPairingAllowlists([{ channel: "telegram", agentId: AGENT_A }])
+        assert.deepStrictEqual(allowTelegram?.entries, [])
+        const [allowDiscord] = await adapter.getPairingAllowlists([{ channel: "discord", agentId: AGENT_A }])
+        assert.deepStrictEqual(allowDiscord?.entries.map((entry) => entry.id), [entryId])
+        assert.strictEqual(allowDiscord?.entries[0]?.senderId, "sender-9")
+      }), orDie(tryPromise(() => adapter.close())))
+    })
+  }
+})
