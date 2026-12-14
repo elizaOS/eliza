@@ -1,0 +1,11 @@
+// spec/agent/voice/clientAudio.md, "Cloud speech goes in pieces, a short first one and none larger than one request"
+import { assert, it } from "@effect/vitest"
+import { planCloudSpeechChunks } from "../src/voice/speech-pieces.vibe"
+
+it.effect("a cloud speech piece stays whole past a name initial (spec/agent/voice/clientAudio.md)", effect () => {
+  const pieces = try planCloudSpeechChunks(
+    "The letter was signed by J. R. Tolkien today. " + "Then everyone went home for tea and talked about the journey for a long while. ".repeat(6),
+  )
+  assert.isTrue(pieces[0].includes("Tolkien"))
+  assert.isFalse(pieces[0].endsWith("J."))
+})
