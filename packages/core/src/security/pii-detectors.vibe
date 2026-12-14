@@ -92,6 +92,7 @@ export function ipv4Valid(value: string): boolean {
 export function ibanValid(value: string): boolean {
   const s = value.replace(/\s/g, "").toUpperCase()
   if (!/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(s)) return false
+  if (IBAN_LENGTH_BY_COUNTRY.get(s.slice(0, 2)) !== s.length) return false
   const rearranged = s.slice(4) + s.slice(0, 4)
   let remainder = 0
   for (const ch of rearranged) {

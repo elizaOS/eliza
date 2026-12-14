@@ -1,0 +1,9 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { ibanValid } from "../src/security/pii-detectors.vibe"
+
+it("an IBAN is valid only at its country's length (spec/core/privacy.md)", () => {
+  assert.isTrue(ibanValid("DE89 3704 0044 0532 0130 00"))
+  assert.isFalse(ibanValid("DE863704004405320130"))
+  assert.isFalse(ibanValid("XX46370400440532013000"))
+})
