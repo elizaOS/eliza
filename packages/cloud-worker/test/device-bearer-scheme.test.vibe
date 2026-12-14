@@ -1,0 +1,12 @@
+// spec/cloud/identity/sessions.md, "Story: Stay signed in"
+import { assert, it } from "@effect/vitest"
+import { deviceBearerToken } from "../src/identity-store.vibe"
+
+it("a device bearer credential is read however its scheme is written (spec/cloud/identity/sessions.md, 'Story: Stay signed in')", () => {
+    assert.strictEqual(deviceBearerToken("Bearer eliza_mobile_abc"), "eliza_mobile_abc")
+    assert.strictEqual(deviceBearerToken("bearer eliza_mobile_abc"), "eliza_mobile_abc")
+    assert.strictEqual(deviceBearerToken("Bearer\teliza_mobile_abc"), "eliza_mobile_abc")
+    assert.strictEqual(deviceBearerToken("Basic eliza_mobile_abc"), undefined)
+    assert.strictEqual(deviceBearerToken("eliza_mobile_abc"), undefined)
+    assert.strictEqual(deviceBearerToken(null), undefined)
+})
