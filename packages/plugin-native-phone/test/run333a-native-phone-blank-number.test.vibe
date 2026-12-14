@@ -1,0 +1,26 @@
+import { assert, describe, it } from "@effect/vitest"
+import { openNativePhoneDialer, placeNativePhoneCall } from "../src/index.vibe"
+
+describe("native phone blank number", () => {
+  it.effect("opens no dialer and places no call for a blank number", effect () => {
+    let calls = 0
+    const status = {
+      voiceCapable: true,
+      roles: { dialer: { available: true, held: true } },
+      defaultDialer: "com.android.dialer",
+      permissions: { phoneState: "granted", callLog: "granted" },
+    }
+    const device = {
+      status: async () => status,
+      dial: async () => { calls += 1; return { status: "handed-off" } },
+      placeCall: async () => { calls += 1; return { status: "placed" } },
+    } as never
+    const dialed = try Effect.exit(openNativePhoneDialer("   ", device))
+    const placed = try Effect.exit(placeNativePhoneCall("", device))
+    assert.isTrue(Exit.isFailure(dialed))
+    assert.isTrue(Exit.isFailure(placed))
+    assert.strictEqual(calls, 0)
+    try openNativePhoneDialer("+14155550199", device)
+    assert.strictEqual(calls, 1)
+  })
+})
