@@ -525,9 +525,11 @@ it.live(`A settled phone read keeps its visible answer but not the private recei
     { name: propose, args: { operation: { type: "sms_latest_sender" } }, content: sender },
     { name: "run_action", args: { action: "messages_read_recent", args: { window: "today" } }, content: messages },
     { name: "run_action", args: { action: propose, args: { operation: { type: "calls_read_recent" } } }, content: '{"success":true,"text":"PRIVATE_CUT…' },
+    { name: "run_action", args: { action: "sms_compose", args: { operation: { type: "sms_latest_sender" } } }, content: sender },
+    { name: "run_action", args: { action: "sms_compose", args: { type: "messages_read_recent", window: "today" } }, content: messages },
     { name: propose, args: { operation: JSON.stringify({ type: "messages_read_selected" }) }, content: pending },
     { name: propose, args: { operation: { type: "sms_send" } }, content: submitted },
-    { name: "run_action", args: { action: "NOTES_GET", args: {} }, content: sibling },
+    { name: "run_action", args: { action: "NOTES_GET", args: { type: "messages_read_recent" } }, content: sibling },
   ]
   const exchange = {
     content: null,
@@ -554,7 +556,7 @@ it.live(`A settled phone read keeps its visible answer but not the private recei
     const prompt = completionsOf(cloud).at(-1)?.messages ?? []
     const tools = prompt.filter((m) => m.role === "tool").map((m) => m.content)
     return [next.text, prompt.some((m) => m.role === "assistant" && m.content === "The visible reply."),
-      sensitive.test(JSON.stringify(prompt)), tools.length, tools.slice(3)]
+      sensitive.test(JSON.stringify(prompt)), tools.length, tools.slice(-3)]
   })
   try Effect.try(() => assert.deepStrictEqual(seen, [0, 1].map(() => ["Four.", true, false, rows.length, [pending, submitted, sibling]])))
 }, 120_000)
