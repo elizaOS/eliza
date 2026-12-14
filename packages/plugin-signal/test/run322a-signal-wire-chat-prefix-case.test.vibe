@@ -1,0 +1,11 @@
+// run322a-signal-wire-chat-prefix-case
+import { assert, it } from "@effect/vitest"
+import { normalizeWireChatId } from "../src/account/backend-shared.ts"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.equal(normalizeWireChatId("ACI:abc-123"), "aci:abc-123")
+    assert.equal(normalizeWireChatId("GROUP:xyz"), "group:xyz")
+    assert.equal(normalizeWireChatId("NOTE:SELF"), "note:self")
+  })
+})

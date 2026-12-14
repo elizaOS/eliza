@@ -109,7 +109,7 @@ export function normalizeAttachmentMime(raw: string | undefined): SignalAttachme
 }
 
 export function normalizeWireChatId(raw: string): string {
-  const trimmed = raw.trim()
+  const trimmed = raw.trim().replace(/^(aci|group):/iu, (_match, prefix: string) => `${prefix.toLowerCase()}:`).replace(/^note:self$/iu, "note:self")
   if (trimmed.startsWith("aci:")) {
     const bare = trimmed.slice(4)
     if (BARE_UUID_RE.test(bare)) return `aci:${bare.toLowerCase()}`
