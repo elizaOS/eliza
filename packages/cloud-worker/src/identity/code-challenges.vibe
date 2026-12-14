@@ -193,7 +193,7 @@ effect function attempt<A, E, R>(tx: Tx, request: VerifyRequest, digest: string,
     const key = toText(row.key) ?? ""
     digests.set(key, try keyedDigest(`${key}:${request.code}`))
   }
-  const matched = rows.find((row) => sameText(toText(row.code_digest) ?? "", digests.get(toText(row.key) ?? "") ?? ""))
+  const matched = rows.find((row) => row.phase === "open" && sameText(toText(row.code_digest) ?? "", digests.get(toText(row.key) ?? "") ?? ""))
   const target = matched ?? rows.find((row) => row.phase === "open") ?? rows[0]
   if (target === undefined) return refusedBy(verifyRefusal(initial))
   const key = toText(target.key) ?? ""
