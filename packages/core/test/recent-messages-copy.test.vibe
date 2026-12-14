@@ -1,0 +1,13 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { getRecentMessagesData } from "../src/recent-messages-state.vibe"
+
+it("recent messages are handed out without handing out the state (spec/core/protocols.md)", () => {
+  const held = [{ id: "1" }]
+  const state = { data: { providers: { RECENT_MESSAGES: { data: { recentMessages: held } } } } }
+  const handed = getRecentMessagesData(state as never)
+  handed.push({ id: "injected" } as never)
+  assert.strictEqual(held.length, 1)
+  assert.strictEqual(getRecentMessagesData(state as never).length, 1)
+  assert.deepStrictEqual(getRecentMessagesData(undefined), [])
+})
