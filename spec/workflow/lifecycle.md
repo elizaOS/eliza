@@ -263,8 +263,9 @@ with its kind, whether it is on, and its schedule: its cron and zone or its
 one time, the times it runs on the day asked about, and its next run, and a
 task also when it last ran or that it has not run yet; a time on the day
 is when a row is scheduled, never a claim that it ran. The day
-is the one the planner names as `YYYY-MM-DD` on the owner's clock, else
-today. A row that is off has no times, a cron's times are found with the
+comes from a direct phone schedule question when it specifies one,
+otherwise from the planner's `YYYY-MM-DD` on the owner's clock or today.
+A row that is off has no times, a cron's times are found with the
 agent's own scheduler, at most twelve for a day. The day summary checks
 all matching rows even when the general list shows only a page. It shows
 up to the same limit of scheduled rows, reports how many scheduled rows
@@ -330,11 +331,31 @@ it was outside that page. If there is no due row and a source was unread,
 the summary can only report on the sources it read.
 
 When a phone user asks which workflows are scheduled, read the current
-list for the requested day in that turn. A change to a routine or a list
-in a previous answer cannot establish what is scheduled now. If a fresh
-read cannot be obtained, say that the schedule could not be verified.
+list for the requested day in that turn. Today, tonight and tomorrow
+follow the owner's local calendar. Ask again for an invalid date. A
+schedule question alone never starts a run or changes a workflow. A
+change to a routine, a failed lookup or a list in a previous answer
+cannot establish what is scheduled now. If a fresh read cannot be
+obtained, say that the schedule could not be verified.
 
 ```quint
+pure def scheduleDay(requested: str, planned: str, today: str, tomorrow: str): str =
+  if (requested == "tomorrow") tomorrow
+  else if (requested == "today" or requested == "tonight") today
+  else if (requested != "") requested else if (planned != "") planned else today
+pure def lawTheRequestedScheduleDayWins(requested: str, planned: str, today: str, tomorrow: str): bool =
+  requested != "" implies scheduleDay(requested, planned, today, tomorrow) == scheduleDay(requested, "", today, tomorrow)
+pure def lawAnUnspecifiedScheduleDayUsesThePlanOrToday(planned: str, today: str, tomorrow: str): bool =
+  scheduleDay("", planned, today, tomorrow) == (if (planned == "") today else planned)
+
+type ScheduleMove = RequireWorkflowList | AskForScheduleDate | ReadSchedule
+pure def scheduleMove(listing: bool, validDay: bool): ScheduleMove =
+  if (not(listing)) RequireWorkflowList else if (validDay) ReadSchedule else AskForScheduleDate
+pure def lawAScheduleQuestionCannotRunOrChangeAWorkflow(validDay: bool): bool =
+  scheduleMove(false, validDay) == RequireWorkflowList
+pure def lawAListNeedsAValidScheduleDate(validDay: bool): bool =
+  scheduleMove(true, validDay) == (if (validDay) ReadSchedule else AskForScheduleDate)
+
 type DaySummary = DueRows | NoDueRows | SomeSourcesUnread
 pure def daySummary(due: int, allSourcesRead: bool): DaySummary =
   if (due > 0) DueRows else if (allSourcesRead) NoDueRows else SomeSourcesUnread
