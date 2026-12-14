@@ -91,23 +91,27 @@ export effect function currentLocationWatch() {
 
 export effect function registerLocationWatch(watchId: string, grant: LocationGrant) {
   // A watch id is opaque: one carrying blank-rendering characters
-  // anywhere is refused rather than rewritten onto another watch.
-  if (visibleId(watchId) === undefined) {
+  // anywhere is refused rather than rewritten onto another watch. The
+  // trimmed id visibleId returns is the id sent, so registering and
+  // clearing always name the same watch.
+  const id = visibleId(watchId)
+  if (id === undefined) {
     throw new LocationWatchRefused({ reason: "Cannot register a location watch under an id that renders as nothing." })
   }
   const watch = try Machine
-  return watch.send({ type: "registerWatch", watchId, grant }) catch effect () => {
-    throw new LocationWatchRefused({ reason: `Cannot register location watch "${watchId}" with grant ${grant}.` })
+  return watch.send({ type: "registerWatch", watchId: id, grant }) catch effect () => {
+    throw new LocationWatchRefused({ reason: `Cannot register location watch "${id}" with grant ${grant}.` })
   }
 }
 
 export effect function clearLocationWatch(watchId: string) {
-  if (visibleId(watchId) === undefined) {
+  const id = visibleId(watchId)
+  if (id === undefined) {
     throw new LocationWatchRefused({ reason: "Cannot clear a location watch under an id that renders as nothing." })
   }
   const watch = try Machine
-  return watch.send({ type: "clearWatch", watchId }) catch effect () => {
-    throw new LocationWatchRefused({ reason: `Cannot clear location watch "${watchId}".` })
+  return watch.send({ type: "clearWatch", watchId: id }) catch effect () => {
+    throw new LocationWatchRefused({ reason: `Cannot clear location watch "${id}".` })
   }
 }
 
