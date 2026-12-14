@@ -26,6 +26,13 @@ export function dossierPresentText(value: string | undefined): string | undefine
   return cleaned.replace(DOSSIER_PRESENT_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
 }
 
+// The presented body is the model's visible reply, else the visible facts,
+// else nothing: a blank-rendering reply never masks visible facts, and a
+// blank body with blank facts presents no dossier at all.
+export function dossierPresentBody(said: string, facts: string): string | undefined {
+  return dossierPresentText(said) ?? dossierPresentText(facts)
+}
+
 const dossierKey = "dossier"
 const activityKinds = { foreground: "ForegroundActivity", unlock: "UnlockActivity" } as const satisfies Record<string, ActivityKind>
 const strict = { onExcessProperty: "error" } as const
@@ -117,7 +124,7 @@ export effect function presentDossier() {
   const { facts } = try collectFacts(at, zone)
   const zoneShown = dossierPresentText(zone)
   const said = (try Model).complete(`Prepare the owner's day for ${longDate(date)}${zoneShown === undefined ? "" : ` in their zone ${zoneShown}`}. Use only the facts given, in five to eight short lines.`, facts) catch () => ""
-  const body = dossierPresentText(said) ?? dossierPresentText(facts)
+  const body = dossierPresentBody(said, facts)
   if (body === undefined) return false
   const presentation = try issueReminderPresentation(body, body, "Your day")
   if (presentation === undefined) return false
