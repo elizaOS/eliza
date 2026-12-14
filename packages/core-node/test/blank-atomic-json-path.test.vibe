@@ -9,5 +9,8 @@ it.effect('blank-rendering text reads as unset', effect () => {
     assert.strictEqual(visibleText("\u0600"), undefined)
     assert.strictEqual(visibleText(" visible "), "visible")
     assert.throws(() => writeJsonAtomicSyncOrThrow("\u200b", { ok: true }))
+    assert.throws(() => writeJsonAtomicSyncOrThrow("/tmp/\u200b", { ok: true }))
+    assert.throws(() => writeJsonAtomicSyncOrThrow("/tmp/\u200b/state.json", { ok: true }))
+    assert.throws(() => writeJsonAtomicSyncOrThrow("./\uFFFC", { ok: true }))
   })
 })
