@@ -7,6 +7,8 @@ it("blank-rendering text reads as unset", () => {
   assert.strictEqual(visibleText("\u0301"), undefined)
   assert.strictEqual(visibleText("\uFFFF"), undefined)
   assert.strictEqual(visibleText("\uFFFE"), undefined)
+  assert.strictEqual(visibleText("\uD800"), undefined)
+  assert.strictEqual(visibleText("\uD83D\uDE00"), "\uD83D\uDE00")
   assert.strictEqual(visibleText("e\u0301"), "e\u0301")
 })
 
@@ -15,6 +17,8 @@ it("no evaluator is run under a blank-rendering name", () => {
     { name: "\uFFFF", priority: 1 },
     { name: "eval\u200buator", priority: 1 },
     { name: "\u0301gamma", priority: 1 },
+    { name: "\uD800", priority: 1 },
+    { name: "eval\uD800uator", priority: 1 },
     { name: " beta ", priority: 1 },
     { name: "alpha", priority: 1 },
   ] as never)
