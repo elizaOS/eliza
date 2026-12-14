@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { boundedComputerUseMaxSteps } from "../src/actions.vibe"
+
+describe("boundedComputerUseMaxSteps", () => {
+  it("falls back on a non-finite step bound", () => {
+    assert.strictEqual(boundedComputerUseMaxSteps(undefined), 10)
+    assert.strictEqual(boundedComputerUseMaxSteps(5), 5)
+    assert.strictEqual(boundedComputerUseMaxSteps(5.9), 5)
+    assert.strictEqual(boundedComputerUseMaxSteps(0), 1)
+    assert.strictEqual(boundedComputerUseMaxSteps(999), 30)
+    assert.strictEqual(boundedComputerUseMaxSteps(Number.NaN), 10)
+    assert.strictEqual(boundedComputerUseMaxSteps(Number.POSITIVE_INFINITY), 10)
+    assert.strictEqual(boundedComputerUseMaxSteps(Number.NEGATIVE_INFINITY), 10)
+  })
+})
