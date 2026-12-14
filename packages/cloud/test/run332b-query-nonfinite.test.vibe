@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { queryOf } from "../src/client/answer.vibe"
+
+it("queryOf drops a non-finite number like an absent one", () => {
+  assert.deepStrictEqual(
+    queryOf({ limit: 25, cursor: undefined, ratio: Number.NaN, ceiling: Number.POSITIVE_INFINITY, floor: Number.NEGATIVE_INFINITY, name: "all" }),
+    { limit: "25", name: "all" },
+  )
+})
