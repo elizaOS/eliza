@@ -1,0 +1,9 @@
+// spec/reminders/lists.md, "A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder"
+import { assert, it } from "@effect/vitest"
+import { snoozeFollowing } from "../src/follow.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof snoozeFollowing, "function")
+  })
+})

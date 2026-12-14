@@ -116,6 +116,7 @@ export effect function detachCompletedTask(book: Book, before: ReminderItem): Fo
 }
 
 export effect function snoozeFollowing(book: Book, item: ReminderItem, untilMs: number): Followed!RemindersUnavailable {
+  if (!Number.isSafeInteger(untilMs) || untilMs <= 0) return { item, followed: false }
   const tasks = book.tasks()
   if (tasks === undefined || item.completed || item.dueDate === null) return { item, followed: false }
   if (item.agentTaskId !== null && (try answered(tasks, item.agentTaskId, { kind: "verb", verb: { tag: "SnoozeUntil", until: untilMs } }, "Scheduled")) !== "applied") {
