@@ -1,0 +1,23 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"; spec/inbox/triage.md, "Each source message has at most one triage entry and a reply send claims once"; spec/inbox/triage.md, "Classifier output is accepted only with closed reasoning and structured JSON, and degraded platforms never claim a clean empty inbox"; spec/inbox/triage.md, "INBOX and the triage providers serve only the owner in inbox, email, messaging and task contexts"
+import { assert, it } from "@effect/vitest"
+import { inboxActionId, inboxActionText, inboxEntryId, inboxReplyBody } from "../src/agent/inbox-action.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(inboxActionText("\u200b"), undefined)
+  assert.strictEqual(inboxActionText("\u0301"), undefined)
+  assert.strictEqual(inboxActionText("\uFFFF"), undefined)
+  assert.strictEqual(inboxActionText("\uD800"), undefined)
+  assert.strictEqual(inboxActionText("\uE000"), undefined)
+  assert.strictEqual(inboxActionText("\u0378"), undefined)
+  assert.strictEqual(inboxActionText("e\u0301"), "e\u0301")
+})
+
+it("no inbox entry is named and no reply is sent by blank-rendering text", () => {
+  assert.strictEqual(inboxEntryId({ entryId: "\u200b" }), null)
+  assert.strictEqual(inboxEntryId({ entryId: "entry\u200b-1" }), null)
+  assert.strictEqual(inboxEntryId({ entryId: " entry-1 " }), "entry-1")
+  assert.deepStrictEqual(inboxReplyBody({ body: "\u2800" }), { given: true, body: null })
+  assert.deepStrictEqual(inboxReplyBody({}), { given: false, body: null })
+  assert.deepStrictEqual(inboxReplyBody({ body: " \u200bThanks\uFFFC " }), { given: true, body: "Thanks" })
+  assert.strictEqual(inboxActionId("\u0301entry-1"), undefined)
+})
