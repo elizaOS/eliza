@@ -200,6 +200,7 @@ it.effect(`Turn a scanned poster into a Calendar draft I review (spec/files/scan
   ], (fields) => map(Effect.flip(reviewScanEvent(fields, "text")), (refused) => refused.answer))
   const longNotes = try map(Effect.flip(reviewScanEvent(valid, "x".repeat(16_001))), (refused) => refused.answer)
   const converted = details("Launch\nOctober 10, 2026\n18:30\nTime zone: Europe/London")
+  const convertedHyphenated = details("Launch\nOctober 10, 2026\n18:30\nTime zone: America/Port-au-Prince")
   const rangeText = "Launch\nOctober 10, 2026\n6–8 PM UTC+02:00"
   const range = details(rangeText)
   const rangeDraft = try reviewScanEvent(range.fields, rangeText, now)
@@ -229,6 +230,7 @@ it.effect(`Turn a scanned poster into a Calendar draft I review (spec/files/scan
     assert.match(details("Open studio\nOctober 10\n7 PM").disclosures.join("\n"), /Year inferred/)
     assert.match(details("Event\nFriday, October 10, 2026\n7 PM").disclosures.join("\n"), /does not match/)
     assert.deepEqual({ date: converted.fields.date, time: converted.fields.time, sourceZone: converted.sourceZone }, { date: "2026-10-10", time: "13:30", sourceZone: "Europe/London" })
+    assert.deepEqual({ date: convertedHyphenated.fields.date, time: convertedHyphenated.fields.time, sourceZone: convertedHyphenated.sourceZone }, { date: "2026-10-10", time: "18:30", sourceZone: "America/Port-au-Prince" })
     assert.deepEqual([rangeDraft.date, rangeDraft.time, rangeDraft.minutes, rangeDraft.notes, range.sourceZone], ["2026-10-10", "12:00", 120, rangeText, "UTC+02:00"])
     assert.match(range.disclosures.join("\n"), /Start read as 18:00 by inferring PM/)
     assert.deepEqual([ambiguousRange.allDay, ambiguousRange.fields.time, ambiguousDraft], [false, "", "DateAndTimeMissing"])
