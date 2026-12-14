@@ -1,0 +1,29 @@
+// spec/os/image/product.md, "Story: Enroll in a channel and update the whole device"
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { startLocalOtaServer } from "../src/release/local-ota-server.vibe"
+
+it.layer(NodeServices.layer)("local ota suffix range", (it) => {
+  it.effect("serves the tail a suffix range asks for", () =>
+    effect {
+      const bytes = new TextEncoder().encode("0123456789")
+      const server = try startLocalOtaServer({
+        apk: {
+          schema: "grace-update/v1", variant: "tablet", versionCode: 42, versionName: "2.0.0",
+          signerSha256: "0".repeat(64), bytes,
+        },
+      })
+      try Effect.ensuring(
+        effect {
+          const artifact = server.requests.length
+          const response = try tryPromise(() => fetch(server.apkArtifactUrl!, { headers: { Range: "bytes=-3" } }))
+          assert.strictEqual(response.status, 206)
+          assert.strictEqual(response.headers.get("content-range"), "bytes 7-9/10")
+          assert.strictEqual(try tryPromise(() => response.text()), "789")
+          assert.isTrue(server.requests.length > artifact)
+        },
+        Effect.ignore(tryPromise(() => server.close())),
+      )
+    },
+  )
+})
