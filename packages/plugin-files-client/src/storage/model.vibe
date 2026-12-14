@@ -175,8 +175,12 @@ export function formatSize(bytes: number): string {
 }
 
 export function formatFree(volume: Pick<StorageVolume, "free" | "total" | "usage">): string {
-  if (volume.total > 0) return `${formatSize(volume.free)} free of ${formatSize(volume.total)}`
+  if (volume.total > 0) {
+    if (!Number.isFinite(volume.free) || volume.free < 0 || !Number.isFinite(volume.total)) return ""
+    return `${formatSize(Math.min(volume.free, volume.total))} free of ${formatSize(volume.total)}`
+  }
   if (volume.usage === undefined) return ""
+  if (!Number.isFinite(volume.usage.bytes) || volume.usage.bytes < 0 || !Number.isSafeInteger(volume.usage.files) || volume.usage.files < 0) return ""
   return `${formatSize(volume.usage.bytes)} in ${volume.usage.files} app ${volume.usage.files === 1 ? "file" : "files"}`
 }
 

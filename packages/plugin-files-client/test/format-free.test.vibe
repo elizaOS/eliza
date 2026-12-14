@@ -1,0 +1,11 @@
+// spec/files/requests.md, "An empty or complete claim needs a full, known listing"
+import { assert, it } from "@effect/vitest"
+import { formatFree } from "../src/storage/model.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(formatFree({ free: -5, total: 100 }), "")
+    assert.strictEqual(formatFree({ free: 250, total: 100 }), "100 B free of 100 B")
+    assert.strictEqual(formatFree({ free: 0, total: 0, usage: { bytes: 10, files: -2 } }), "")
+  })
+})
