@@ -1,0 +1,12 @@
+// spec/scheduling/index.md, "Every trigger kind evaluates due state and next fire time deterministically"
+import { assert, it } from "@effect/vitest"
+import { evaluateTrigger } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(evaluateTrigger({ kind: "once", atMs: Number.NaN }, 1000), { due: false, nextFireAtMs: null })
+    assert.deepStrictEqual(evaluateTrigger({ kind: "interval", intervalMs: 0, lastFiredAt: 0 }, 1000), { due: false, nextFireAtMs: null })
+    assert.deepStrictEqual(evaluateTrigger({ kind: "during_window", windowStartMs: 2000, windowEndMs: 1000 }, 500), { due: false, nextFireAtMs: null })
+    assert.deepStrictEqual(evaluateTrigger({ kind: "once", atMs: 2000 }, 1000), { due: false, nextFireAtMs: 2000 })
+  })
+})

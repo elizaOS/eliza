@@ -173,6 +173,18 @@ function toTriggerInput(spec: ScheduleTriggerSpec, nowMs: number): TriggerInput 
 }
 
 export function evaluateTrigger(spec: ScheduleTriggerSpec, nowMs: number): TriggerEvaluation {
+  const timesHold = Number.isFinite(nowMs) && (
+    spec.kind === "cron" || spec.kind === "event" || spec.kind === "after_task"
+      ? true
+      : spec.kind === "interval"
+        ? Number.isFinite(spec.intervalMs) && spec.intervalMs > 0 && Number.isFinite(spec.lastFiredAt ?? 0)
+        : spec.kind === "once"
+          ? Number.isFinite(spec.atMs) && Number.isFinite(spec.lastFiredAt ?? 0)
+          : spec.kind === "relative_to_anchor"
+            ? Number.isFinite(spec.anchorTimeMs) && Number.isFinite(spec.offsetMs)
+            : Number.isFinite(spec.windowStartMs) && Number.isFinite(spec.windowEndMs) && spec.windowEndMs > spec.windowStartMs
+  )
+  if (!timesHold) return { due: false, nextFireAtMs: null }
   const input = toTriggerInput(spec, nowMs)
   const due = triggerDue(input)
   if (spec.kind === "cron") {
