@@ -1,5 +1,5 @@
 // spec/os/browser/surface/lifecycle.md, "A command applies only with the owner's current session and epoch, and reconciling an owner destroys every surface it does not list"; spec/os/browser/surface/lifecycle.md, "A surface that crashed or lost its profile is closed before it is reported, once, to its owner's live realm"; spec/os/browser/surface/lifecycle.md, "A page's load state is reported as it was when sent, and a refused certificate is a security block that only a new address ends in this host model"; spec/os/browser/surface/lifecycle.md, "Each time the keyboard opens or closes it is reported once, with its height in host pixels"; spec/os/browser/surface/dock.md, "Each helper event fires once for the change it reports"
-import { nativeReply, settled } from "./bridge.vibe"
+import { MalformedReply, nativeReply, settled } from "./bridge.vibe"
 import type { BrowserDockState, ElizaSurfaceManagerPlugin, KeyboardChangedEvent, NavigationChangedEvent, SurfaceClosedEvent, SurfaceCrashedEvent, SurfaceOwnerOptions, SurfaceState, SurfaceStateList } from "./definitions/surface.ts"
 
 export type * from "./definitions/surface.ts"
@@ -83,6 +83,32 @@ export interface SurfaceListeners {
 
 const PLUGIN = "ElizaSurfaceManager"
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: a value made only of them
+// counted as given instead of reading as unset like an empty one. Only an
+// all-blank value reads as unset; a visible value is returned unmutated
+// apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. Only a clean, visible id is returned,
+// trimmed of surrounding whitespace.
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = visibleText(value)
+  if (trimmed === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
+
 schema Sharing = "isolated" | "shared"
 schema State {
   exists: boolean
@@ -137,7 +163,12 @@ schema HelperReturnFailed { code: string }
 schema HelperWindowClosed { reason: "website-opened" | "permission-revoked" }
 
 function sameRealm(realm: SurfaceOwnerOptions, event: SurfaceOwnerOptions): boolean {
-  return event.owner === realm.owner && event.session === realm.session && event.epoch === realm.epoch
+  return visibleId(realm.owner) !== undefined && visibleId(realm.session) !== undefined &&
+    event.owner === realm.owner && event.session === realm.session && event.epoch === realm.epoch
+}
+
+function realmRefused(method: string): Promise<never> {
+  return Promise.reject(new MalformedReply({ plugin: PLUGIN, method, issue: "A blank-rendering owner, session or surface id names no realm" }))
 }
 
 function heard<A>(shape: Schema.Codec<A>, deliver: (value: A) => void): (raw: unknown) => void {
@@ -153,10 +184,13 @@ async function listening(handles: Promise<SurfaceListeners>[]): Promise<SurfaceL
 }
 
 export function surfaceState(realm: SurfaceOwnerOptions, id: string, plugin: ElizaSurfaceManagerPlugin = surfacePlugin()): Promise<SurfaceState> {
+  if (visibleId(realm.owner) === undefined || visibleId(realm.session) === undefined || visibleId(id) === undefined) return realmRefused("getSurfaceState")
   return settled(nativeReply(PLUGIN, "getSurfaceState", State, () => plugin.getSurfaceState({ ...realm, id })))
+    .then((state) => ({ ...state, title: visibleText(state.title ?? undefined) ?? null, pageError: visibleText(state.pageError ?? undefined) ?? null }))
 }
 
 export function surfaceStates(realm: SurfaceOwnerOptions, plugin: ElizaSurfaceManagerPlugin = surfacePlugin()): Promise<SurfaceStateList> {
+  if (visibleId(realm.owner) === undefined || visibleId(realm.session) === undefined) return realmRefused("listSurfaceStates")
   return settled(nativeReply(PLUGIN, "listSurfaceStates", StateList, () => plugin.listSurfaceStates(realm)))
 }
 
