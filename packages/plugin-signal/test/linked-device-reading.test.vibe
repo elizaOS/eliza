@@ -1,0 +1,12 @@
+// spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"
+import { assert, it } from "@effect/vitest"
+import { linkedDeviceIdOf } from "../src/account/backends.ts"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(linkedDeviceIdOf(3), 3)
+    assert.strictEqual(linkedDeviceIdOf(2.5), 2)
+    assert.strictEqual(linkedDeviceIdOf(Number.NaN), 2)
+    assert.strictEqual(linkedDeviceIdOf(undefined), 2)
+  })
+})

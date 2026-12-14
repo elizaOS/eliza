@@ -157,6 +157,10 @@ interface HttpServiceCtx {
   readonly hydrate: () => Promise<void>
 }
 
+export function linkedDeviceIdOf(raw: number | undefined): number {
+  return raw !== undefined && Number.isSafeInteger(raw) && raw >= 2 ? raw : 2
+}
+
 function wsUrlOf(origin: string, path: string): string {
   const parsed = new URL(origin)
   const proto = parsed.protocol === "https:" ? "wss:" : "ws:"
@@ -596,13 +600,13 @@ function registrationAndLinkMethods(ctx: HttpServiceCtx): Pick<
       if (res.status >= 400) throw errorFromStatus(res.status, res.data, "INVALID_LINK_URI", "Could not finish linking this device.")
       const rawAci = readStr(res.data, "aci") ?? readStr(res.data, "uuid") ?? state.provisionedAci
       if (rawAci === undefined || rawAci === "") throw new SignalWireError(502, "UNREACHABLE", "Link response did not include an account ID.")
-      const deviceId = Math.max(2, Math.trunc(readNum(res.data, "deviceId") ?? 2))
+      const deviceId = linkedDeviceIdOf(readNum(res.data, "deviceId"))
       closeProvisioningWs(state)
       const result = buildAuthResult({
         aci: normalizeWireChatId(rawAci),
         ...(state.provisionedPni === undefined ? {} : { pni: state.provisionedPni }),
         ...(state.provisionedPhone === undefined ? {} : { phone: state.provisionedPhone }),
-        displayName: readStr(res.data, "displayName") ?? deviceName,
+        displayName: (readStr(res.data, "displayName")?.trim() || undefined) ?? deviceName,
         deviceId,
         deviceName,
         mode: "LinkedDevice",
