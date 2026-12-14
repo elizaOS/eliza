@@ -150,9 +150,10 @@ const datePatterns = [
   new RegExp(`\\b${dayWord}\\s+(?:of\\s+)?${monthWord}\\b`, "u"),
   /\b\d{4}-\d{1,2}-\d{1,2}\b/u,
   /\b(?:1[0-2]|0?[1-9])[/-](?:3[01]|[12]\d|0?[1-9])(?:[/-]\d{2,4})?\b/u,
+  /\b(?:3[01]|[12]\d|1[3-9])[/-](?:1[0-2]|0?[1-9])(?:[/-]\d{2,4})?\b/u,
   /(?<!\p{N})\d{1,2}\s*월\s*\d{1,2}\s*일|(?<!\p{N})\d{1,2}\s*月\s*\d{1,2}\s*[日号]/u,
 ]
-const nextDate = new RegExp(`\\bnext\\s+(?:${monthWord}\\b\\.?(?:\\s+${dayWord}\\b)?|(1[0-2]|0?[1-9])[/-](3[01]|[12]\\d|0?[1-9])\\b)`, "u")
+const nextDate = new RegExp(`\\bnext\\s+(?:${monthWord}\\b\\.?(?:\\s+${dayWord}\\b)?|(3[01]|[12]\\d|0?[1-9])[/-](3[01]|[12]\\d|0?[1-9])\\b)`, "u")
 
 function namesCalendarDate(text: string): boolean {
   const folded = text.normalize("NFKC").toLowerCase()
@@ -170,8 +171,10 @@ export function yearCueOf(text: string, today: LocalDate, sentClocks: readonly s
   const stated = [...folded.matchAll(/\b(?:19|20|21)\d{2}\b/g)].find((found) => !sentClocks.includes(found[0])) ?? null
   const next = nextDate.exec(folded)
   const named = next?.[1]
-  const month = next === null ? 0 : named !== undefined ? monthNames.indexOf(named.slice(0, 3)) + 1 : Number(next[3])
-  const day = next === null ? undefined : named !== undefined ? (next[2] === undefined ? undefined : Number(next[2])) : Number(next[4])
+  const first = next === null || named !== undefined ? 0 : Number(next[3])
+  const second = next === null || named !== undefined ? 0 : Number(next[4])
+  const month = next === null ? 0 : named !== undefined ? monthNames.indexOf(named.slice(0, 3)) + 1 : first > 12 ? second : first
+  const day = next === null ? undefined : named !== undefined ? (next[2] === undefined ? undefined : Number(next[2])) : first > 12 ? first : second
   const saysNextYear = nextMeansNextYear(nextYearWord.test(folded), next !== null, next !== null && notLaterThanToday(month, day, today))
   return {
     cue: yearCueFrom(saysNextYear, stated !== null, thisYearWord.test(folded)),
