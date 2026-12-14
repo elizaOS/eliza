@@ -18,6 +18,13 @@ it.effect("RecursiveCharacterTextSplitter validates chunk bounds and does not sp
   assert.deepStrictEqual(withoutSpace, ["supercalifragilistic"])
   assert.deepStrictEqual(withLeadingSpace, ["a", "supercalifragilistic"])
 
+  const paragraphSettings = try splitterSettings({ chunkSize: 30, chunkOverlap: 0 })
+  const lf = "First paragraph is here.\n\nSecond paragraph follows.\n\nThird one ends it."
+  const crlf = lf.replace(/\n/g, "\r\n")
+  const cr = lf.replace(/\n/g, "\r")
+  assert.deepStrictEqual(try splitWithSettings(paragraphSettings, crlf), try splitWithSettings(paragraphSettings, lf))
+  assert.deepStrictEqual(try splitWithSettings(paragraphSettings, cr), try splitWithSettings(paragraphSettings, lf))
+
   const invalidCases = [
     { chunkSize: 0, chunkOverlap: -1 },
     { chunkSize: -10, chunkOverlap: -20 },
