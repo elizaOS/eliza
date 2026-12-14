@@ -277,14 +277,14 @@ effect function asArray(value: unknown) {
   return value
 }
 
-function parseContentRangeTotal(contentRange: string | undefined, fallback: number): { readonly start: number; readonly end: number; readonly total: number } {
+export function parseContentRangeTotal(contentRange: string | undefined, fallback: number): { readonly start: number; readonly end: number; readonly total: number } {
   if (contentRange !== undefined) {
     const matched = /^bytes (\d+)-(\d+)\/(\d+|\*)$/.exec(contentRange.trim())
     if (matched !== null) {
       const start = Number(matched[1])
       const end = Number(matched[2])
       const total = matched[3] === "*" ? end + 1 : Number(matched[3])
-      if (Number.isSafeInteger(start) && Number.isSafeInteger(end) && Number.isSafeInteger(total)) {
+      if (Number.isSafeInteger(start) && Number.isSafeInteger(end) && Number.isSafeInteger(total) && end >= start && total > end) {
         return { start, end, total }
       }
     }

@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { parseContentRangeTotal } from "../src/services/google/drive.vibe"
+
+it.effect("a content range that cannot hold its bytes falls back", () => effect {
+  try Effect.try(() => {
+    assert.deepStrictEqual(parseContentRangeTotal("bytes 9-2/10", 4), { start: 0, end: 3, total: 4 })
+    assert.deepStrictEqual(parseContentRangeTotal("bytes 0-9/5", 4), { start: 0, end: 3, total: 4 })
+    assert.deepStrictEqual(parseContentRangeTotal("bytes 0-9/10", 4), { start: 0, end: 9, total: 10 })
+    assert.deepStrictEqual(parseContentRangeTotal("bytes 0-9/*", 4), { start: 0, end: 9, total: 10 })
+  })
+})
