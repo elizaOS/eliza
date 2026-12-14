@@ -1,6 +1,6 @@
 // spec/files/index.md, "Downloads is the Download folder with its folders"
 import { assert, it } from "@effect/vitest"
-import { inCategory } from "../src/storage/model.vibe"
+import { inCategory, validName } from "../src/storage/model.vibe"
 
 it.effect("regression", effect () => {
   try Effect.try(() => {
@@ -10,5 +10,8 @@ it.effect("regression", effect () => {
     assert.isFalse(inCategory("downloads", { path: "Download", directory: true, mimeType: "" }))
     assert.isFalse(inCategory("downloads", { path: "Documents/report.pdf", directory: false, mimeType: "application/pdf" }))
     assert.isFalse(inCategory("downloads", { path: "Downloaded/report.pdf", directory: false, mimeType: "application/pdf" }))
+    assert.strictEqual(validName("Report.pdf"), "Report.pdf")
+    assert.strictEqual(validName("a@b_c.txt"), "a@b_c.txt")
+    assert.isUndefined(validName("bad\u0001name"))
   })
 })
