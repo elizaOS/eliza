@@ -1,0 +1,11 @@
+// run327a-maps-point-coordinate-wrap
+import { assert, it } from "@effect/vitest"
+import { pointRef } from "../src/service.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const ref = pointRef({ latitude: 95, longitude: 190 }, undefined)
+    assert.strictEqual(ref.providerPlaceId, "coordinates:90,-170")
+    assert.deepStrictEqual(ref.coordinates, { latitude: 90, longitude: -170 })
+  })
+})
