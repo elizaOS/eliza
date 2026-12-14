@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { actionIntent } from "../src/client/stream-reader.vibe"
+
+it("an empty app label falls back to the app-less intent", () => {
+  assert.strictEqual(actionIntent("VIEWS", "Using "), "check the view")
+  assert.strictEqual(actionIntent("VIEWS", "Using  Photos"), "open Photos")
+  assert.strictEqual(actionIntent("VIEWS", "Using Photos"), "open Photos")
+})
