@@ -157,6 +157,10 @@ interface HttpServiceCtx {
   readonly hydrate: () => Promise<void>
 }
 
+export function signalWordIs(value: string | undefined, word: string): boolean {
+  return value !== undefined && value.trim().toLowerCase() === word
+}
+
 function wsUrlOf(origin: string, path: string): string {
   const parsed = new URL(origin)
   const proto = parsed.protocol === "https:" ? "wss:" : "ws:"
@@ -903,7 +907,7 @@ function handleInboundWsMessage(ctx: HttpServiceCtx, raw: unknown): void {
   if (typeof raw === "string") {
     let parsed: Record<string, unknown>
     try { parsed = asRecord(JSON.parse(raw)) } catch { return }
-    const type = readStr(parsed, "type") ?? readStr(parsed, "kind") ?? ""
+    const type = (readStr(parsed, "type") ?? readStr(parsed, "kind") ?? "").trim().toLowerCase()
     if (type === "revoked" || type === "unauthorized") {
       emit({ kind: "revoked" })
       return
@@ -916,7 +920,7 @@ function handleInboundWsMessage(ctx: HttpServiceCtx, raw: unknown): void {
     const chatRaw = readStr(envelope, "groupId") ?? readStr(envelope, "chat") ?? readStr(envelope, "sourceAci") ?? readStr(envelope, "source") ?? ""
     if (type === "typing" && chatRaw !== "") {
       const chat = normalizeWireChatId(chatRaw)
-      const typing = readStr(envelope, "action") === "started" || readBool(envelope, "typing") === true
+      const typing = signalWordIs(readStr(envelope, "action"), "started") || readBool(envelope, "typing") === true
       const existing = state.chats.get(chat)
       if (existing !== undefined) state.chats.set(chat, { ...existing, typing })
       emit({ kind: "typing", chat, typing })
@@ -925,19 +929,19 @@ function handleInboundWsMessage(ctx: HttpServiceCtx, raw: unknown): void {
     if (type === "receipt" && chatRaw !== "") {
       const chat = normalizeWireChatId(chatRaw)
       const receiptType = readStr(envelope, "receiptType")
-      const nextStatus = receiptType === "read" ? "read" as const : "delivered" as const
+      const nextStatus = signalWordIs(receiptType, "read") ? "read" as const : "delivered" as const
       const rows = state.messages.get(chat)
       if (rows !== undefined) {
         const timestamps = new Set(Array.isArray(envelope.timestamps) ? envelope.timestamps.filter((v): v is number => typeof v === "number") : [])
         state.messages.set(chat, rows.map((m) => (m.out && (timestamps.size === 0 || timestamps.has(m.timestamp) || timestamps.has(m.id)) ? { ...m, receiptStatus: nextStatus } : m)))
         void persist()
       }
-      emit(receiptType === "read" ? { kind: "read", chat } : { kind: "changed", chat })
+      emit(signalWordIs(receiptType, "read") ? { kind: "read", chat } : { kind: "changed", chat })
       return
     }
     if (type === "safety" && chatRaw !== "") {
       const chat = normalizeWireChatId(chatRaw)
-      const requested = readStr(envelope, "state") === "Verified" ? "Verified" : "Changed"
+      const requested = signalWordIs(readStr(envelope, "state"), "verified") ? "Verified" : "Changed"
       if (requested === "Verified") return
       const existing = state.chats.get(chat) ?? newInboundChat(chat, readStr(envelope, "senderName"))
       const newKey = readStr(envelope, "identityKey")
