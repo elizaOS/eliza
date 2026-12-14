@@ -1108,6 +1108,7 @@ describe("WP2 Native clients and pages: registry (spec/cloud/nativeClients/regis
     const admitted = try cloud.call(configPath("com.example.one", "staging", signInOne))
     const unknown = try cloud.call(configPath("com.example.nobody", "staging", signInOne))
     const otherEnvironment = try cloud.call(configPath("com.example.one", "production", signInOne))
+    const prototypeEnvironment = try cloud.call(configPath("com.example.one", "toString", signInOne))
     const wrongReturn = try cloud.call(configPath("com.example.one", "staging", `${web}/apps/one/billing`))
     const notAUrl = try cloud.call(configPath("com.example.one", "staging", "one-sign-in"))
     const linksBefore = try cloud.call("/.well-known/assetlinks.json")
@@ -1118,7 +1119,7 @@ describe("WP2 Native clients and pages: registry (spec/cloud/nativeClients/regis
       {
         writes,
         admitted: [admitted.status, admitted.body],
-        refusals: [unknown, otherEnvironment, wrongReturn, notAUrl, disabled].map((answer) => [answer.status, code(answer.body), (answer.body as { readonly retryable?: boolean }).retryable]),
+        refusals: [unknown, otherEnvironment, prototypeEnvironment, wrongReturn, notAUrl, disabled].map((answer) => [answer.status, code(answer.body), (answer.body as { readonly retryable?: boolean }).retryable]),
         linksBefore: (linksBefore.body as ReadonlyArray<{ readonly target: { readonly package_name: string } }>).map((statement) => statement.target.package_name),
         linksAfter: linksAfter.body
       },
@@ -1131,7 +1132,7 @@ describe("WP2 Native clients and pages: registry (spec/cloud/nativeClients/regis
           methods: { email: true, sms: true, google: true },
           google: { configured: true, serverClientId: "google-server-client", nativeSignIn: true }
         }],
-        refusals: [[400, "invalid_client", false], [400, "invalid_client", false], [400, "redirect_mismatch", false], [400, "redirect_mismatch", false], [403, "client_disabled", false]],
+        refusals: [[400, "invalid_client", false], [400, "invalid_client", false], [400, "invalid_request", false], [400, "redirect_mismatch", false], [400, "redirect_mismatch", false], [403, "client_disabled", false]],
         linksBefore: ["com.example.one", "com.example.two"],
         linksAfter: [{ relation: ["delegate_permission/common.handle_all_urls"], target: { namespace: "android_app", package_name: "com.example.one", sha256_cert_fingerprints: [fingerprint] } }]
       }
