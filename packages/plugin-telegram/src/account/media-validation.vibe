@@ -61,6 +61,12 @@ export function detectImageMediaMime(bytes: Uint8Array): TelegramMediaMime | und
   return undefined
 }
 
+function isOggOpusBytes(bytes: Uint8Array): boolean {
+  if (bytes.length < 36 || bytes[0] !== 0x4f || bytes[1] !== 0x67 || bytes[2] !== 0x67 || bytes[3] !== 0x53) return false
+  const packetStart = 27 + bytes[26]
+  return bytes[26] > 0 && bytes[27] >= 8 && bytes.length >= packetStart + 8 && bytes[packetStart] === 0x4f && bytes[packetStart + 1] === 0x70 && bytes[packetStart + 2] === 0x75 && bytes[packetStart + 3] === 0x73 && bytes[packetStart + 4] === 0x48 && bytes[packetStart + 5] === 0x65 && bytes[packetStart + 6] === 0x61 && bytes[packetStart + 7] === 0x64
+}
+
 export function validMediaPayloadBytes(mime: TelegramSendMediaMime, bytes: Uint8Array): boolean {
   if (bytes.length === 0 || bytes.length > telegramMediaMaxBytes) return false
   switch (mime) {
@@ -72,8 +78,8 @@ export function validMediaPayloadBytes(mime: TelegramSendMediaMime, bytes: Uint8
     case "text/plain":
     case "text/csv":
     case "application/json": return !bytes.includes(0)
-    case "audio/ogg":
-    case "audio/opus": return bytes.length >= 4 && bytes[0] === 0x4f && bytes[1] === 0x67 && bytes[2] === 0x67 && bytes[3] === 0x53
+    case "audio/ogg": return bytes.length >= 4 && bytes[0] === 0x4f && bytes[1] === 0x67 && bytes[2] === 0x67 && bytes[3] === 0x53
+    case "audio/opus": return isOggOpusBytes(bytes)
     case "audio/mpeg": return (bytes.length >= 3 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) || (bytes.length >= 2 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0)
     case "audio/mp4": return bytes.length >= 8 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70
     case "audio/webm": return bytes.length >= 4 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3
