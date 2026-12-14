@@ -109,9 +109,9 @@ export function slackAgent(connection: SlackAgentConnection, http: Layer.Layer<H
 }
 
 export function slackConversationDeepLink(accountId: string, channel: string, threadTs?: string): string {
-  return `/slack/conversations/${accountId}/${channel}${threadTs === undefined ? "" : `/${threadTs}`}`
+  return `/slack/conversations/${piece(accountId)}/${piece(channel)}${threadTs === undefined ? "" : `/${piece(threadTs)}`}`
 }
 
 export function slackDraftDeepLink(draftId: string): string {
-  return `/slack/drafts/${draftId}`
+  return `/slack/drafts/${piece(draftId)}`
 }
