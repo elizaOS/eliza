@@ -875,7 +875,7 @@ module node {
 
     async deleteAllMemories(roomIds: Core.UUID[], tableName: string): Promise<void> {
       if (roomIds.length === 0) return
-      this.openDb().prepare(`DELETE FROM eliza_memories WHERE table_name = ? AND room_id IN (${qMarks(roomIds.length)})`).run(tableName, ...roomIds)
+      this.openDb().prepare(`DELETE FROM eliza_memories WHERE agent_id = ? AND table_name = ? AND room_id IN (${qMarks(roomIds.length)})`).run(this.agentId, tableName, ...roomIds)
     }
 
     async countMemories(params: Parameters<Core.IDatabaseAdapter["countMemories"]>[0]): Promise<number> {
