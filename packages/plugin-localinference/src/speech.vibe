@@ -1,12 +1,39 @@
 // spec/localInference/speechRoute.md, "The owner's speech key speaks first, then a usable hosted account, then this device"; spec/localInference/speechRoute.md, "Once audio started, or when the person cancels, the turn ends on its route and holds nothing"
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls) name nothing here: a value made
+// only of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; a visible value is returned
+// unmutated apart from trimming the ends. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? trimmed : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. Only a clean, visible id is returned,
+// trimmed of surrounding whitespace.
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = visibleText(value)
+  if (trimmed === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 import { EngineUnavailable, InferenceEngine } from "./engine.vibe"
 import { decodeWav, encodeWav } from "./wav.vibe"
 
 export error SpeechInputRefused { reason: "empty-text" | "not-wav" | "no-audio" }
 
 export effect function speakLocally(text: string) {
+  if (visibleText(text) === undefined) throw new SpeechInputRefused({ reason: "empty-text" })
   const engine = try InferenceEngine
-  if (text.trim() === "") throw new SpeechInputRefused({ reason: "empty-text" })
   if (!(try engine.speechReady()).synthesis) throw new EngineUnavailable({ capability: "synthesis", reason: "on-device speech synthesis is not ready" })
   return encodeWav(try engine.synthesize(text))
 }
@@ -17,5 +44,5 @@ export effect function transcribeLocally(audio: Uint8Array) {
   if (pcm === undefined) throw new SpeechInputRefused({ reason: "not-wav" })
   if (pcm.samples.length === 0) throw new SpeechInputRefused({ reason: "no-audio" })
   if (!(try engine.speechReady()).transcription) throw new EngineUnavailable({ capability: "transcription", reason: "on-device transcription is not ready" })
-  return (try engine.transcribe(pcm)).trim()
+  return visibleText(try engine.transcribe(pcm)) ?? ""
 }

@@ -1,0 +1,16 @@
+// spec/localInference/speechRoute.md, "The owner's speech key speaks first, then a usable hosted account, then this device"
+import { assert, it } from "@effect/vitest"
+import { speakLocally, visibleText } from "../src/speech.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it.effect("no blank-rendering text is spoken locally", effect () => {
+  const refused = try Effect.flip(speakLocally("\uFFFC"))
+  assert.strictEqual(refused.reason, "empty-text")
+  const lone = try Effect.flip(speakLocally("\u0301"))
+  assert.strictEqual(lone.reason, "empty-text")
+})
