@@ -53,7 +53,11 @@ const nativeTabMembership = Schema.decodeUnknownOption(Schema.Struct({
 }))
 
 export const browserTabId = (tab: number): string => `tab${tab}`
-export const browserTabNumber = (id: string): number => (/^tab(\d+)$/.test(id) ? Number(id.slice(3)) : 0)
+export const browserTabNumber = (id: string): number => {
+  if (!/^tab\d+$/.test(id)) return 0
+  const tab = Number(id.slice(3))
+  return Number.isSafeInteger(tab) && browserTabId(tab) === id ? tab : 0
+}
 
 function field(record: unknown, key: string): unknown {
   return typeof record === "object" && record !== null ? (record as Readonly<Record<string, unknown>>)[key] : undefined
