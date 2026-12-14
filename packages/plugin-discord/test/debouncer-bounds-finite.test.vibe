@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { boundedDebouncerDelayMs, boundedDebouncerMaxBatch } from "../src/messaging.vibe"
+
+describe("channel debouncer bounds", () => {
+  it("falls back on non-finite debouncer bounds", () => {
+    assert.strictEqual(boundedDebouncerMaxBatch(undefined), 5)
+    assert.strictEqual(boundedDebouncerMaxBatch(3.9), 3)
+    assert.strictEqual(boundedDebouncerMaxBatch(0), 1)
+    assert.strictEqual(boundedDebouncerMaxBatch(999), 50)
+    assert.strictEqual(boundedDebouncerMaxBatch(Number.NaN), 5)
+    assert.strictEqual(boundedDebouncerMaxBatch(Number.POSITIVE_INFINITY), 5)
+    assert.strictEqual(boundedDebouncerDelayMs(undefined, 3_000), 3_000)
+    assert.strictEqual(boundedDebouncerDelayMs(1_500.9, 3_000), 1_500)
+    assert.strictEqual(boundedDebouncerDelayMs(-5, 3_000), 0)
+    assert.strictEqual(boundedDebouncerDelayMs(Number.NaN, 90_000), 90_000)
+    assert.strictEqual(boundedDebouncerDelayMs(Number.POSITIVE_INFINITY, 90_000), 90_000)
+  })
+})
