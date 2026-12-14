@@ -13,8 +13,21 @@ function isValidPort(raw: string): boolean {
   return Number.isInteger(port) && port >= 0 && port <= 65535
 }
 
+function rawUrlPort(raw: string): string | undefined {
+  const authority = raw.split("://", 2)[1]?.split(/[/?#]/u, 1)[0] ?? ""
+  const host = authority.slice(authority.lastIndexOf("@") + 1)
+  if (host.startsWith("[")) {
+    const close = host.indexOf("]")
+    return close >= 0 && host[close + 1] === ":" ? host.slice(close + 2) : undefined
+  }
+  const colon = host.lastIndexOf(":")
+  return colon >= 0 ? host.slice(colon + 1) : undefined
+}
+
 function urlHostname(raw: string): string | null {
   if (raw.includes("\\")) return null
+  const port = rawUrlPort(raw)
+  if (port !== undefined && !isValidPort(port)) return null
   try {
     const parsed = new URL(raw)
     if (
