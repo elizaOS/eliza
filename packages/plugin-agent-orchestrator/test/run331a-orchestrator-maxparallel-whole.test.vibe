@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { createDeterministicLanePlan } from "../src/routing.vibe"
+
+describe("createDeterministicLanePlan parallel cap", () => {
+  it("plans a lane wave at a whole parallel cap that can hold", () => {
+    assert.strictEqual(createDeterministicLanePlan({ parts: ["a"], maxParallel: Number.NaN }).maxParallel, 3)
+    assert.strictEqual(createDeterministicLanePlan({ parts: ["a"], maxParallel: 2.9 }).maxParallel, 2)
+    assert.strictEqual(createDeterministicLanePlan({ parts: ["a"], maxParallel: 99 }).maxParallel, 8)
+    assert.strictEqual(createDeterministicLanePlan({ parts: ["a"] }).maxParallel, 3)
+  })
+})
