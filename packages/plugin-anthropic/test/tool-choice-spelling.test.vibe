@@ -1,0 +1,11 @@
+// spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits"
+import { assert, it } from "@effect/vitest"
+import { readToolChoice } from "../src/tools.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(readToolChoice(" Auto " as never), { type: "auto" })
+    assert.deepStrictEqual(readToolChoice({ type: "tool", name: " search " } as never), { type: "tool", name: "search" })
+    assert.strictEqual(readToolChoice({ type: "tool", name: "\u200b" } as never), undefined)
+  })
+})
