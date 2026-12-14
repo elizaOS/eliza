@@ -93,6 +93,10 @@ function instant(value: unknown): number | undefined {
   return Number.isFinite(stamp) && new Date(stamp).toISOString().replace(".000Z", "Z") === value.replace(".000Z", "Z") ? stamp : undefined
 }
 
+export function selectedNoteStamp(note: Note, by: "created" | "updated"): number | undefined {
+  return by === "created" ? instant(note.createdAt) : instant(note.modifiedAt) ?? instant(note.updatedAt)
+}
+
 type Candidates = { readonly notes: readonly Note[]; readonly hit: SearchHit } | undefined
 
 function candidates(notes: readonly Note[], query: Query): Candidates {
@@ -101,7 +105,7 @@ function candidates(notes: readonly Note[], query: Query): Candidates {
     const matches = notes.filter((note) => fold(note.title).includes(needle))
     return notesBasis("ByTitle", notes.length, matches.length, false, 0) === "NoMatch" ? undefined : { notes: matches, hit: { query, basis: "title-match" } }
   }
-  const stamp = notes.map((note) => instant(query.by === "created" ? note.createdAt : note.modifiedAt ?? note.updatedAt))
+  const stamp = notes.map((note) => selectedNoteStamp(note, query.by))
   const known = stamp.every((value) => value !== undefined)
   const latest = known ? Math.max(...stamp) : undefined
   const matches = known ? notes.filter((_, index) => stamp[index] === latest) : notes

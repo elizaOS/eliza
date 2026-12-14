@@ -1,0 +1,11 @@
+// spec/notes/read.md, "Story: Search private notes and share only what I select"
+import { assert, it } from "@effect/vitest"
+import { selectedNoteStamp } from "../src/selected-read.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const note = { id: "n1", kind: "text" as const, title: "Groceries", modifiedAt: "not-a-date", updatedAt: "2026-03-10T00:00:00.000Z", createdAt: "2026-03-09T00:00:00.000Z" }
+    assert.strictEqual(selectedNoteStamp(note, "updated"), Date.parse("2026-03-10T00:00:00.000Z"))
+    assert.strictEqual(selectedNoteStamp(note, "created"), Date.parse("2026-03-09T00:00:00.000Z"))
+  })
+})
