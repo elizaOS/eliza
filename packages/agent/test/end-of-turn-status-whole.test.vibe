@@ -1,0 +1,10 @@
+// spec/agent/voice/session.md, "Only a complete end-of-turn score submits before the 1,200 ms long gap, which always submits"
+import { assert, it } from "@effect/vitest"
+import { decodeEndOfTurnReply } from "../src/voice/heuristics.vibe"
+
+it("a score is read only from a status that can hold (spec/agent/voice/session.md)", () => {
+  const body = { available: true, complete: true }
+  assert.strictEqual(decodeEndOfTurnReply(Number.NaN, body), "ScoringFailed")
+  assert.strictEqual(decodeEndOfTurnReply(200.5, body), "ScoringFailed")
+  assert.strictEqual(decodeEndOfTurnReply(200, body), "ScoredComplete")
+})
