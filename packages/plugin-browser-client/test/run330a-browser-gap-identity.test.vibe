@@ -1,0 +1,10 @@
+// run330a-browser-gap-identity
+import { assert, it } from "@effect/vitest"
+import { explainedGapIdentity } from "../src/manual-activity.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.notStrictEqual(explainedGapIdentity(1, "a:b", "c"), explainedGapIdentity(1, "a", "b:c"))
+    assert.strictEqual(explainedGapIdentity(1, "a", "b"), explainedGapIdentity(1, "a", "b"))
+  })
+})
