@@ -9,4 +9,6 @@ it("a Traditional Chinese locale does not claim Simplified replies", () => {
     assert.strictEqual(normalizeCharacterLanguage("zh-CN"), "zh-CN")
     assert.strictEqual(normalizeCharacterLanguage("zh"), "zh-CN")
     assert.strictEqual(normalizeCharacterLanguage("es-MX"), "es")
+    assert.strictEqual(normalizeCharacterLanguage("zh-cmn-Hant-TW"), "en")
+    assert.strictEqual(normalizeCharacterLanguage("zh-cmn-Hans-CN"), "zh-CN")
 })
