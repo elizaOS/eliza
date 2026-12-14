@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { captureModelLookupCaller } from "../src/utils/model-lookup-caller.vibe"
+
+it("a lookup trace stays within a bound that can hold (spec/core/protocols.md)", () => {
+  assert.isUndefined(captureModelLookupCaller(0))
+  assert.isUndefined(captureModelLookupCaller(-1))
+  assert.isUndefined(captureModelLookupCaller(Number.NaN))
+  const trace = captureModelLookupCaller(1)
+  if (trace !== undefined) assert.strictEqual(trace.callerStack.length, 1)
+})

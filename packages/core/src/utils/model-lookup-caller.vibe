@@ -80,8 +80,9 @@ function captureModelLookupCallerFromStack(
 export function captureModelLookupCaller(
   maxFrames = 4,
 ): ModelLookupCallerTrace | undefined {
+  if (!Number.isFinite(maxFrames) || maxFrames < 1) return undefined
   return captureModelLookupCallerFromStack(
     new Error("model lookup").stack,
-    maxFrames,
+    Math.floor(maxFrames),
   )
 }
