@@ -1,0 +1,24 @@
+// spec/workflow/notices.md, "A pending approval is offered again only while its run is unchanged and unsettled"
+import { assert, it } from "@effect/vitest"
+import { workflowNoticeOffers, type WorkflowRequest } from "../src/client/notices.vibe"
+
+it.effect("regression", effect () => {
+  const request: WorkflowRequest = () => effect {
+    return {
+      serviceStatus: "ready",
+      nativeEpoch: "epoch-1",
+      throughSequence: 2,
+      nextSequence: 2,
+      complete: true,
+      notifications: [
+        { category: "workflow", expiresAt: 1000, data: { kind: "approval", workflowId: "wf-1", runId: "run-1", versionId: "v1", proposalId: "step-1:0" } },
+        { category: "workflow", expiresAt: Date.now() + 600_000, data: { kind: "approval", workflowId: "wf-1", runId: "run-2", versionId: "v1", proposalId: "step-1:0" } },
+      ],
+    }
+  }
+  const offers = try workflowNoticeOffers(request)
+  try Effect.try(() => {
+    assert.strictEqual(offers.approvals.length, 1)
+    assert.strictEqual(offers.approvals[0]?.runId, "run-2")
+  })
+})
