@@ -72,6 +72,7 @@ function creditCardValid(match: string): boolean {
 }
 
 export function ssnValid(value: string): boolean {
+  if (!/^(?:\d{9}|\d{3}([ -])\d{2}\1\d{4})$/.test(value)) return false
   const d = value.replace(/\D/g, "")
   if (d.length !== 9) return false
   const area = d.slice(0, 3)
@@ -86,12 +87,13 @@ export function ssnValid(value: string): boolean {
 export function ipv4Valid(value: string): boolean {
   const parts = value.split(".")
   if (parts.length !== 4) return false
-  return parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255)
+  return parts.every((p) => /^(?:0|[1-9]\d{0,2})$/.test(p) && Number(p) <= 255)
 }
 
 export function ibanValid(value: string): boolean {
   const s = value.replace(/\s/g, "").toUpperCase()
   if (!/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(s)) return false
+  if (IBAN_LENGTH_BY_COUNTRY.get(s.slice(0, 2)) !== s.length) return false
   const rearranged = s.slice(4) + s.slice(0, 4)
   let remainder = 0
   for (const ch of rearranged) {

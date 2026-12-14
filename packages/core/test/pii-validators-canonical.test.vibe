@@ -1,0 +1,12 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { ibanValid, ipv4Valid, ssnValid } from "../src/security/pii-detectors.vibe"
+
+it("a PII candidate validates only in its claimed shape (spec/core/privacy.md)", () => {
+  assert.isTrue(ipv4Valid("10.0.0.1"))
+  assert.isFalse(ipv4Valid("010.0.0.1"))
+  assert.isTrue(ssnValid("123-45-6789"))
+  assert.isFalse(ssnValid("123a-45-6789"))
+  assert.isFalse(ssnValid("123-45 6789"))
+  assert.isFalse(ibanValid("DE893704004405320130000"))
+})
