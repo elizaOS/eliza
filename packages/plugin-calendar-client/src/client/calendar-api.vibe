@@ -116,9 +116,12 @@ function query(values: Readonly<Record<string, string | undefined>>): string {
 }
 
 export async function required(value: string | undefined, sentence: string): Promise<string> {
-  const cleaned = visibleText(value)?.replace(BLANK_RENDERING, "").trim()
-  if (!cleaned) throw new Error(sentence)
-  return cleaned
+  // A required key is opaque: refuse one carrying blank-rendering
+  // characters anywhere instead of stripping them, so two distinct
+  // caller keys can never collapse onto one server key.
+  const trimmed = visibleText(value)
+  if (trimmed === undefined || trimmed.replace(BLANK_RENDERING, "") !== trimmed) throw new Error(sentence)
+  return trimmed
 }
 
 export function createCalendarApi(fetch: CalendarFetch): CalendarApi {

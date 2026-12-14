@@ -11,7 +11,13 @@ it.effect('blank-rendering calendar text reads as unset', effect () => {
     assert.strictEqual(sources[0]?.account, "This phone")
     assert.strictEqual(visibleText("\u{16FE4}"), undefined)
     assert.strictEqual(visibleText(" key-1 "), "key-1")
-    assert.strictEqual(try required(" \u200bkey-1 ", "key required"), "key-1")
+    assert.strictEqual(try required(" key-1 ", "key required"), "key-1")
+    let embeddedRefused = false
+    try { try required("key\u200b-1", "key required") } catch { embeddedRefused = true }
+    assert.strictEqual(embeddedRefused, true)
+    let leadingRefused = false
+    try { try required(" \u200bkey-1 ", "key required") } catch { leadingRefused = true }
+    assert.strictEqual(leadingRefused, true)
     let refused = false
     try { try required("\uFFFC", "key required") } catch { refused = true }
     assert.strictEqual(refused, true)
