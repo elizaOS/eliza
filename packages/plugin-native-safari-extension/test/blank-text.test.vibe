@@ -6,6 +6,9 @@ it.effect("regression", effect () => {
   try Effect.try(() => {
     assert.strictEqual(safariRenderedText("  open it "), "open it")
     assert.strictEqual(safariRenderedText("\u200b"), undefined)
+    assert.strictEqual(safariRenderedText("\u00ad\u00ad\u00ad"), undefined)
+    assert.strictEqual(safariRenderedText("\u2063"), undefined)
+    assert.strictEqual(safariRenderedText("\u2800"), undefined)
     assert.strictEqual(safariRenderedText(undefined), undefined)
   })
 })

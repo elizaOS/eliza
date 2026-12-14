@@ -145,12 +145,12 @@ export effect function readSafariStatus(port: SafariExtensionPlugin = SafariExte
 
 export function safariRenderedText(value: string | undefined): string | undefined {
   const trimmed = value?.trim()
-  return trimmed === undefined || trimmed.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "") === "" ? undefined : trimmed
+  return trimmed === undefined || trimmed.replace(/[\p{Cf}\u2800\ufffc]/gu, "") === "" ? undefined : trimmed
 }
 
 export effect function updateSafariPolicy(policy: SafariPolicyUpdate, port: SafariExtensionPlugin = SafariExtension) {
-  const normalizedAllowed = policy.allowedDomains === undefined ? undefined : [...new Set(policy.allowedDomains.map(normalizeSafariDomain).filter((entry) => entry !== ""))]
-  const normalizedBlocked = policy.blockedDomains === undefined ? undefined : [...new Set(policy.blockedDomains.map(normalizeSafariDomain).filter((entry) => entry !== ""))]
+  const normalizedAllowed = policy.allowedDomains?.map(normalizeSafariDomain).filter((entry) => entry !== "")
+  const normalizedBlocked = policy.blockedDomains?.map(normalizeSafariDomain).filter((entry) => entry !== "")
   return try nativeReply("ElizaSafariExtension", "updatePolicy", SafariOkReplySchema, () => port.updatePolicy({
     ...(policy.passiveCaptureEnabled === undefined ? {} : { passiveCaptureEnabled: policy.passiveCaptureEnabled }),
     ...(policy.overlayPillEnabled === undefined ? {} : { overlayPillEnabled: policy.overlayPillEnabled }),
