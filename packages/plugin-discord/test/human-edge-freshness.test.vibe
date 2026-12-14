@@ -1,0 +1,28 @@
+// spec/discord/coordination.md, "Story: Coordinate multi-bot speaker leases and token-bound account disable policy"
+import { assert, it } from "@effect/vitest"
+import { DiscordGroupCoordinator } from "../src/index.vibe"
+
+it.effect(`Only a fresh human message resets the bot reply budget (spec/discord/coordination.md, "Story: Coordinate multi-bot speaker leases and token-bound account disable policy")`, effect () => {
+  const coord = new DiscordGroupCoordinator()
+  assert.strictEqual(coord.claimLease("ch-1", "bot-a", 10_000, 1000).outcome, "won")
+  assert.isTrue(coord.releaseLease("ch-1", "bot-a", 2000))
+  assert.isTrue(coord.shouldSuppressBotReply("ch-1"))
+
+  coord.recordHumanEdge("ch-1", "200000000000000002", "human-1", 2500)
+  assert.isFalse(coord.shouldSuppressBotReply("ch-1"))
+
+  assert.strictEqual(coord.claimLease("ch-1", "bot-a", 10_000, 3000).outcome, "won")
+  assert.isTrue(coord.releaseLease("ch-1", "bot-a", 4000))
+  assert.isTrue(coord.shouldSuppressBotReply("ch-1"))
+
+  // A redelivered copy of the same human message, and an older one arriving
+  // out of order, are not fresh turns and must not reset the budget again.
+  coord.recordHumanEdge("ch-1", "200000000000000002", "human-1", 4500)
+  assert.isTrue(coord.shouldSuppressBotReply("ch-1"))
+  coord.recordHumanEdge("ch-1", "200000000000000001", "human-1", 4600)
+  assert.isTrue(coord.shouldSuppressBotReply("ch-1"))
+  assert.strictEqual(coord.getHumanEdge("ch-1")?.lastHumanMessageId, "200000000000000002")
+
+  coord.recordHumanEdge("ch-1", "200000000000000003", "human-1", 4700)
+  assert.isFalse(coord.shouldSuppressBotReply("ch-1"))
+})
