@@ -1,0 +1,24 @@
+// spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"
+import { assert, it } from "@effect/vitest"
+import { signalAccountClient, visibleText } from "../src/client.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(visibleText("\u200b"), undefined)
+  assert.strictEqual(visibleText("\u0301"), undefined)
+  assert.strictEqual(visibleText("e\u0301"), "e\u0301")
+})
+
+it.effect("no Signal message is sent, edited or reacted by blank-rendering text", effect () => {
+  let calls = 0
+  const transport = { request: () => { calls += 1; return Effect.succeed({ status: 200, body: {} }) } }
+  const client = signalAccountClient(transport as never)
+  const sent = try Effect.flip(client.send("chat", "\u200b"))
+  const replied = try Effect.flip(client.reply("chat", 1, "\uFFFC"))
+  const edited = try Effect.flip(client.edit("chat", 1, "\u0301"))
+  const reacted = try Effect.flip(client.react("chat", 1, "\u2800"))
+  assert.strictEqual(sent.code, "SIGNAL_BLANK_TEXT")
+  assert.strictEqual(replied.code, "SIGNAL_BLANK_TEXT")
+  assert.strictEqual(edited.code, "SIGNAL_BLANK_TEXT")
+  assert.strictEqual(reacted.code, "SIGNAL_BLANK_TEXT")
+  assert.strictEqual(calls, 0)
+})

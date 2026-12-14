@@ -44,6 +44,33 @@ import {
   type Transport,
 } from "./wire.schema.vibe"
 
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls) name nothing here: a value made
+// only of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; a visible value is returned
+// unmutated apart from trimming the ends. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? trimmed : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. Only a clean, visible id is returned,
+// trimmed of surrounding whitespace.
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = visibleText(value)
+  if (trimmed === undefined) return undefined
+  return trimmed.replace(BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 export const signalAccountRoot = "/api/signal/account"
 export const signalAccountEvent = "signal:account"
 export const signalAccountFeed = "module"
@@ -273,11 +300,11 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
     setDisappearing: (chat, seconds) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/disappearing`, { seconds }),
     history: (chat, cursor, limit) => call(SignalMessagePageWire, "GET", `/history${query({ chat, cursor, limit })}`),
     search: (text, chat, cursor, limit) => call(SignalSearchPageWire, "GET", `/search${query({ query: text, chat, cursor, limit })}`),
-    send: (chat, text, key, attachmentIds) => call(SignalChangeWire, "POST", "/send", { chat, text, ...(key === undefined ? {} : { key }), ...(attachmentIds === undefined ? {} : { attachmentIds }) }),
-    reply: (chat, replyTo, text, key, attachmentIds) => call(SignalChangeWire, "POST", "/reply", { chat, replyTo, text, ...(key === undefined ? {} : { key }), ...(attachmentIds === undefined ? {} : { attachmentIds }) }),
+    send: (chat, text, key, attachmentIds) => visibleText(text) === undefined && (attachmentIds === undefined || attachmentIds.length === 0) ? Effect.fail(new SignalAccountRefused({ status: 400, code: "SIGNAL_BLANK_TEXT", message: "Write a message first." })) : call(SignalChangeWire, "POST", "/send", { chat, text, ...(key === undefined ? {} : { key }), ...(attachmentIds === undefined ? {} : { attachmentIds }) }),
+    reply: (chat, replyTo, text, key, attachmentIds) => visibleText(text) === undefined && (attachmentIds === undefined || attachmentIds.length === 0) ? Effect.fail(new SignalAccountRefused({ status: 400, code: "SIGNAL_BLANK_TEXT", message: "Write a message first." })) : call(SignalChangeWire, "POST", "/reply", { chat, replyTo, text, ...(key === undefined ? {} : { key }), ...(attachmentIds === undefined ? {} : { attachmentIds }) }),
     forward: (fromChat, toChat, message) => call(SignalChangeWire, "POST", "/forward", { fromChat, toChat, message }),
-    react: (chat, message, emoji) => call(SignalChangeWire, "POST", "/react", { chat, message, emoji }),
-    edit: (chat, message, text) => call(SignalChangeWire, "POST", "/edit", { chat, message, text }),
+    react: (chat, message, emoji) => visibleText(emoji) === undefined ? Effect.fail(new SignalAccountRefused({ status: 400, code: "SIGNAL_BLANK_TEXT", message: "Choose a reaction first." })) : call(SignalChangeWire, "POST", "/react", { chat, message, emoji }),
+    edit: (chat, message, text) => visibleText(text) === undefined ? Effect.fail(new SignalAccountRefused({ status: 400, code: "SIGNAL_BLANK_TEXT", message: "Write a message first." })) : call(SignalChangeWire, "POST", "/edit", { chat, message, text }),
     remove: (chat, message, forEveryone) => call(SignalChangeWire, "POST", "/delete", { chat, message, forEveryone }),
     markRead: (chat, upTo) => call(SignalReadWire, "POST", "/read", { chat, upTo }),
     effect sendTyping(chat, typing) { try call(Schema.Struct({ ok: Schema.Boolean }), "POST", "/typing", { chat, typing }) },
