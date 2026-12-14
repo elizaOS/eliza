@@ -929,12 +929,23 @@ export const phonePositionProvider = defineProvider(phonePositionInstance, {
   }),
 })
 
-function nearbyLookup(message: Memory): boolean {
+function directMapsRequest(message: Memory): string | undefined {
   const { source, task, attachments, inReplyTo, channelType } = message.content
   if (source !== "device" || task !== undefined || inReplyTo !== undefined || (attachments?.length ?? 0) > 0 ||
-    (channelType !== undefined && channelType !== ChannelType.DM && channelType !== ChannelType.VOICE_DM)) return false
-  const request = unwrapUserMessageText(message).toLowerCase().replace(/\s+/gu, " ").replace(/[.!?]+$/, "")
+    (channelType !== undefined && channelType !== ChannelType.DM && channelType !== ChannelType.VOICE_DM)) return undefined
+  return unwrapUserMessageText(message).trim().toLowerCase().replace(/\s+/gu, " ").replace(/[.!?]+$/, "")
     .replace(/^(?:(?:can|could|would) you )?(?:please )?/, "")
+}
+
+function requestsCoverage(message: Memory): boolean {
+  const request = directMapsRequest(message)
+  if (!request || readTurnContext(message).observation?.sensitive) return false
+  return /^(?:where (?:do|does) (?:alpha |cloud )?maps work|(?:which|what) (?:regions|areas|countries) (?:do|does) (?:alpha |cloud )?maps cover|what (?:travel |routing )?modes (?:do|does) (?:alpha |cloud )?maps support)$/u.test(request)
+}
+
+function nearbyLookup(message: Memory): boolean {
+  const request = directMapsRequest(message)
+  if (!request) return false
   const match = /^(?:find|list|show me|look up|search for) (?:(.+) (?:near me|nearby|around me)|nearby (.+?))(?: right now)?$/u.exec(request)
   if (match === null) return false
   const subject = match[1] ?? match[2]
@@ -956,6 +967,15 @@ export function createMapsPlugin(ports: MapsPluginPorts): AgentPlugin {
   const actions = mapsActions(ports)
   for (const action of actions) {
     showsApp(action, mapsContextDefinition.id)
+    // spec/maps/routing.md, "Asked where Maps works, the reply states only what Cloud Maps reports"
+    if (action.name === "MAPS_COVERAGE") turnReadsFirst.set(action, (_runtime, message) => requestsCoverage(message) ? [{
+      insteadOfView: "MAPS_COVERAGE_REQUIRED",
+      requiresSuccess: true,
+      unverifiedClaim: () => true,
+      reads: () => true,
+      note: "Call MAPS_COVERAGE for the current account. Use only its regions, modes, limits and attribution. A GPS signal does not establish coverage.",
+      notRead: "I couldn’t verify what Maps currently covers.",
+    }] : [])
     if (action.name === "MAPS_PLACE") turnReadsFirst.set(action, (_runtime, message) => nearbyLookup(message) ? [{
       requiresSuccess: true,
       unverifiedClaim: listsPlaces,

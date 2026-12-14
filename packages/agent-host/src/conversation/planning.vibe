@@ -353,6 +353,7 @@ export const turnNotes = new WeakMap<Action, (runtime: IAgentRuntime, message: M
 
 export interface ReadFirst {
   readonly requiresSuccess?: true
+  readonly insteadOfView?: string
   readonly note: string
   readonly notRead: string
   readonly unverifiedClaim?: (answer: string) => boolean
@@ -903,7 +904,7 @@ function settleCall(prior: Map<string, PriorCall>, item: Extract<PlannedCall, { 
   }
 }
 
-function plannedToolRunner(input: PlanInput, allActions: readonly Action[], named: ReadonlyMap<string, Action>, steps: PlannedStep[], conversation: ChatMessage[], cues: WeakMap<ToolCall, string>) {
+function plannedToolRunner(input: PlanInput, allActions: readonly Action[], named: ReadonlyMap<string, Action>, steps: PlannedStep[], conversation: ChatMessage[], cues: WeakMap<ToolCall, string>, viewRedirect?: ReadFirst) {
   const { runtime, message, state, roles, signal } = input
   const turnContext = readTurnContext(message)
   const hasOwnerWords = Boolean(message.content.text?.trim())
@@ -911,6 +912,8 @@ function plannedToolRunner(input: PlanInput, allActions: readonly Action[], name
   const hasContextSubject = turnContext.reviewedEmail !== undefined || turnContext.useSelectedVoiceNoteTranscript === true
   const seen = new Set<string>()
   const settlements = new Map<string, PriorCall>()
+  const redirect = (action: Action, params: Record<string, unknown>) => elsewhereOf(runtime, message, action, params) ??
+    (action.name === "VIEWS" && viewRedirect?.insteadOfView ? { code: viewRedirect.insteadOfView, text: viewRedirect.note } : undefined)
   let shown: ShownStep[] = []
   type BeforeWork = (call: ToolCall, label: string) => void | Promise<void>
   const admit = async (call: ToolCall): Promise<PlannedCall> => {
@@ -993,7 +996,7 @@ function plannedToolRunner(input: PlanInput, allActions: readonly Action[], name
           },
         }
       }
-      const elsewhere = elsewhereOf(runtime, message, target, targetArgs)
+      const elsewhere = redirect(target, targetArgs)
       if (!isTurnStep(callAdmission(elsewhere !== undefined)) && elsewhere !== undefined) return { kind: "done", call, result: elsewhereRefusal(elsewhere) }
       if (!unauthoredTurnAllowsCall(hasOwnerWords, hasAttachments, hasContextSubject, isReadOnlyForUnauthoredTurn(target.name, target, targetArgs))) {
         return {
@@ -1022,7 +1025,7 @@ function plannedToolRunner(input: PlanInput, allActions: readonly Action[], name
         },
       }
     }
-    const elsewhere = elsewhereOf(runtime, message, action, params)
+    const elsewhere = redirect(action, params)
     if (!isTurnStep(callAdmission(elsewhere !== undefined)) && elsewhere !== undefined) return { kind: "done", call, result: elsewhereRefusal(elsewhere) }
     if (!unauthoredTurnAllowsCall(hasOwnerWords, hasAttachments, hasContextSubject, isReadOnlyForUnauthoredTurn(call.name, action, params))) {
       return {
@@ -1240,9 +1243,9 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
   let askedAfterWork = false
   let askingPromise: string | undefined
   const cueByCall = new WeakMap<ToolCall, string>()
-  const runTools = plannedToolRunner(input, actions, named, steps, conversation, cueByCall)
   let canAcknowledge = input.onPlanningAcknowledgment !== undefined && !asksForQuietActions(message.content.text ?? "")
   const owedReads = actions.flatMap((action) => (turnReadsFirst.get(action)?.(runtime, message) ?? []).map((read) => ({ ...read, action: action.name })))
+  const runTools = plannedToolRunner(input, actions, named, steps, conversation, cueByCall, owedReads.find(read => read.insteadOfView !== undefined))
   const called: ToolCall[] = []
   let heldAsked = false
   const readOwed = (words: string) => owedReads.find((read) =>

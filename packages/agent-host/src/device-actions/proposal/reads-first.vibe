@@ -1,8 +1,10 @@
 // spec/agent/conversation/planning.md, "A question about the phone's texts or calls answered without reading them in this turn is asked to read them, and a sentence that they were not read is the last resort"
 import { phoneReadMatches, phoneTextsInScope } from "../../../gen/agent__conversation__planning.ts"
-import type { DeviceOperationType } from "@elizaos/agent"
+import { evaluateOwnerExclusiveDisclosure, OWNER_PRIVATE_DESTINATION_DISCLOSURE_BASIS, trustedDeliveryAudienceIsBoundToRuntime } from "@elizaos/core"
+import { readTurnContext, type DeviceOperationType } from "@elizaos/agent"
 import type { ReadFirst } from "../../conversation/planning.vibe"
-import type { DeviceTurn } from "./family.vibe"
+import { showsReviewCards, type DeviceTurn } from "./family.vibe"
+import { writesContactName } from "./telephony/names.vibe"
 import { availableNow, offeredForms } from "./registry.vibe"
 
 interface PhoneRecord {
@@ -108,10 +110,35 @@ function operationType(params: Record<string, unknown>): string {
   return typeof operation === "object" && operation !== null && "type" in operation && typeof operation.type === "string" ? operation.type : ""
 }
 
+export function requestedContactFilter(turn: DeviceTurn): string | undefined {
+  const { source, channelType, inReplyTo, attachments, task, metadata } = turn.message.content
+  if (source !== "device" || (channelType !== undefined && channelType !== "DM" && channelType !== "VOICE_DM") ||
+    inReplyTo !== undefined || task !== undefined || (attachments?.length ?? 0) > 0 || !showsReviewCards(turn) ||
+    (typeof metadata === "object" && metadata !== null && ("pendingReviews" in metadata || "quote" in metadata))) return undefined
+  const { observation, screen, reviewedEmail, browserPage, useSelectedVoiceNoteTranscript } = readTurnContext(turn.message)
+  if (observation?.view !== "contacts" || observation.sensitive || observation.selectedObject || !screen || screen.truncated ||
+    (screen.layer !== undefined && screen.layer !== "contacts-list") || reviewedEmail || browserPage || useSelectedVoiceNoteTranscript) return undefined
+  const owner = evaluateOwnerExclusiveDisclosure(turn.message)
+  if (!owner.allowed || owner.basis !== OWNER_PRIVATE_DESTINATION_DISCLOSURE_BASIS || !trustedDeliveryAudienceIsBoundToRuntime(turn.message, turn.runtime)) return undefined
+  const request = senderWords(turn.ownerText)
+  const query = /^find (\p{L}[\p{L}\p{M}’'-]*(?: \p{L}[\p{L}\p{M}’'-]*){0,3}) in (?:my )?contacts$/iu.exec(request)?.[1]
+  if (!query || /\b(?:and|or|then|also|phone|number|address|email|e-mail|company|birthday|everyone|all)\b/iu.test(query) || !writesContactName(request, query) ||
+    !turn.admit({ type: "contact_show", query })) return undefined
+  return query
+}
+
 export function readsFirst(turn: DeviceTurn, tool: string): readonly ReadFirst[] {
   const request = turn.ownerText.trim()
   if (excludesPhoneRead(request)) return []
   const offered = offeredForms(turn.runtime, turn).filter((form) => availableNow(form, turn)).flatMap(({ types }) => types)
+  if (offered.includes("contact_show") && requestedContactFilter(turn) !== undefined) return [{
+    insteadOfView: "CONTACT_FILTER_REQUIRED",
+    requiresSuccess: true,
+    unverifiedClaim: () => true,
+    reads: (params) => operationType(params) === "contact_show",
+    note: "The owner asked to filter Contacts. Seeing a name on screen does not apply a filter. Propose contact_show with only the name from the request. If deferred, use run_action with action=contact_show and args.query. Wait for review and do not claim the filter was applied.",
+    notRead: "I couldn't prepare that Contacts filter for review.",
+  }]
   if (latestSenderOnly(request)) {
     const available = offered.includes("sms_latest_sender")
     return [{

@@ -182,6 +182,89 @@ it.live('A view the turn\'s screen says it cannot show is refused before anythin
   })
 }, 120_000)
 
+it.live('A named Messages open needs one bodyless proposal from the current request (spec/agent/deviceActions/telephony.md, "A keypad, a Messages draft or a who-texted-me read runs without its card only as the owner asked")', effect () => {
+  const cloud = try cloudFake(deviceKey)
+  const agent = try startInProcess({
+    launch: {
+      callerRole: "owner", hostContextRevision: 1, backend: { kind: "cloud", origin: cloud.origin },
+      load: [deviceActionsModuleName, viewsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "VIEWS", "PROPOSE_DEVICE_ACTION"],
+      views: [...loaded.launch.views, { id: "messages", label: "Messages", path: "/messages" },
+        { id: "contacts", label: "Contacts", path: "/contacts" }],
+    },
+    frame: { credential: { version: 1, value: deviceKey } },
+  })
+  const runtime = agent.agent.runtime
+  try Effect.sync(() => configurePlannerProfile(runtime, { coreTools: ["VIEWS", "PROPOSE_DEVICE_ACTION"], directDeviceOps: ["sms_compose"] }))
+  const capabilities = ["sms.compose.v1", "sms.compose.v2", "contacts.show.v1"]
+  const device = { "x-eliza-device-id": runtime.agentId, "x-eliza-device-key": deviceKeyHex, "x-eliza-device-capabilities": capabilities.join(",") }
+  const registration = try ask(agent, { method: "POST", path: "/api/client-devices/register", headers: device, body: { capabilities, workflowProtocol: 1 } })
+  try Effect.try(() => assert.strictEqual(registration.status, 200))
+  const client = "messages-screen"
+  const submit = effect (words: string, replies: Parameters<typeof cloud.replaceScript>, sensitive = false, view = "home", pendingReview = false) => {
+    const opened = try ask(agent, { method: "POST", path: "/api/conversations", body: {} })
+    const { id } = (opened.body as { conversation: { id: string } }).conversation
+    const metadata = {
+      viewDelivery: "completed-action", viewClientId: client,
+      voiceUi: { viewDelivery: "completed-action", uiClientId: client, uiViews: ["home", "messages", "contacts"], agentActionMode: "direct-files-v1" },
+      observation: { view, revision: 1, sensitive },
+      ...(pendingReview ? { pendingReviews: [{ id: "held", status: "awaiting_decision" }] } : {}),
+      ...(view === "contacts" ? { screen: { view, revision: 1, controls: [{ role: "button", label: "Robin Green" }], text: "", truncated: false } } : {}),
+    }
+    const before = cloud.calls.length
+    try Effect.sync(() => cloud.replaceScript(...replies))
+    const response = try ask(agent, { method: "POST", path: `/api/conversations/${id}/messages`,
+      headers: { ...device, "x-elizaos-client-id": client }, body: { text: words, metadata } })
+    const body = response.body as { text: string; userMessageId: string; actionResults: readonly { action: string }[] }
+    const calls = cloud.calls.slice(before).filter(call => call.path.endsWith("/chat/completions"))
+    try Effect.try(() => assert.strictEqual(response.status, 200))
+    return { body, calls }
+  }
+  const replies = try Effect.try(() => ({
+    inbox: toolCalls("", { name: "VIEWS", arguments: { view: "messages", cue: "" } }),
+    contacts: toolCalls("", { name: "run_action", arguments: { action: "VIEWS", args: { view: "contacts" }, cue: "" } }),
+    filter: toolCalls("", { name: "run_action", arguments: { action: "contact_show", args: { query: "Green" }, cue: "" } }),
+    review: text("[answer] Review this request on your phone before it can run."),
+    opening: text("[answer] Opening Messages."),
+    clarify: text("[answer] In which app?"),
+    workspace: text("[answer] Which workspace?"),
+    hidden: text("[answer] I can't see this screen."),
+  }))
+  const propose = (operation: unknown) => toolCalls("", { name: "PROPOSE_DEVICE_ACTION", arguments: { operation, cue: "" } })
+  const open = (query: string) => ({ type: "sms_compose", target: { kind: "contact", query }, draft: true })
+  const positive = try submit("Open my messages with Avery Lee", [replies.inbox, propose(open("Avery Lee")), replies.opening])
+  const correction = try submit("Please open my texts with Jordan", [
+    propose({ ...open("Jordan"), body: "unrequested" }), propose(open("Jordan")), replies.opening,
+  ])
+  const whole = try submit("Open my messages with Sam Rivera", [
+    propose(open("Sam")), propose(open("Sam Rivera")), replies.opening,
+  ])
+  const filter = try submit("Find Green in my contacts", [replies.contacts, replies.filter, replies.review], false, "contacts")
+  const plain = try submit("Open Messages", [replies.inbox])
+  const read = try submit("What did Avery say?", [replies.clarify])
+  const other = try submit("Open my messages with Avery on Slack", [replies.workspace])
+  const sensitive = try submit("Open my messages with Avery", [replies.hidden], true)
+  const held = try submit("Open my messages with Avery", [replies.clarify], false, "home", true)
+  const pending = try ask(agent, { method: "GET", path: "/api/client-devices/proposals", headers: device })
+  const rows = (pending.body as { proposals: { payload: { operation: unknown; requestMessageId?: string } }[] }).proposals
+  try Effect.try(() => {
+    assert.include(JSON.stringify(positive.calls[1]?.body), "MESSAGES_THREAD_REQUIRED")
+    assert.deepStrictEqual(positive.body.actionResults.map(result => result.action), ["PROPOSE_DEVICE_ACTION"])
+    assert.include(JSON.stringify(filter.calls[1]?.body), "CONTACT_FILTER_REQUIRED")
+    assert.deepStrictEqual(filter.body.actionResults.map(result => result.action), ["PROPOSE_DEVICE_ACTION"])
+    const reviews = rows.filter(row => row.payload.requestMessageId === undefined)
+    assert.deepStrictEqual(reviews.map(row => row.payload.operation), [{ type: "contact_show", query: "Green" }])
+    assert.lengthOf(rows, 4)
+    for (const [result, who] of [[positive, "Avery Lee"], [correction, "Jordan"], [whole, "Sam Rivera"]] as const) {
+      assert.deepStrictEqual(rows.find(row => row.payload.requestMessageId === result.body.userMessageId)?.payload.operation, open(who))
+    }
+    assert.deepStrictEqual(plain.body.actionResults.map(result => result.action), ["VIEWS"])
+    for (const turn of [read, other, sensitive, held]) {
+      assert.lengthOf(turn.calls, 1)
+      assert.deepStrictEqual(turn.body.actionResults, [])
+    }
+  })
+}, 120_000)
+
 it.live('Alpha update guidance distinguishes a fresh app check from help, system updates and history (spec/agent/deviceActions/operations.md, "A system control changes one volume, the appearance or the text size as the owner asked, and reports only what the phone read back")', effect () => {
   const cloud = try cloudFake(deviceKey)
   const start = effect (path: string) => {
