@@ -1,0 +1,12 @@
+// spec/wallet/requests.md, "A wallet request id stays inside its route segment"
+import { assert, it } from "@effect/vitest"
+import { walletPaths } from "../src/wire.schema.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(walletPaths.review(7), "/api/wallet/requests/7/review")
+    assert.strictEqual(walletPaths.review("../../native-export" as unknown as number),
+      "/api/wallet/requests/..%2F..%2Fnative-export/review")
+    assert.strictEqual(walletPaths.decide(".." as unknown as number), "/api/wallet/requests/%2E%2E/decide")
+  })
+})

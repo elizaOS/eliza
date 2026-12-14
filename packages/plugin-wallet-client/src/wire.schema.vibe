@@ -273,6 +273,11 @@ export schema WalletRefusal {
   readonly code: "refused" | "unreachable" | "invalid_request"
 }
 
+function requestSegment(id: number): string {
+  const raw = String(id)
+  return raw === "." || raw === ".." ? raw.replace(/\./g, "%2E") : encodeURIComponent(raw)
+}
+
 export const walletPaths = {
   wallet: "/api/wallet",
   nativeExport: "/api/wallet/native-export",
@@ -284,6 +289,6 @@ export const walletPaths = {
   requests: "/api/wallet/requests",
   spendRoom: "/api/wallet/spend-room",
   previewOperation: "/api/wallet/operations/preview",
-  review: (id: number) => `/api/wallet/requests/${id}/review`,
-  decide: (id: number) => `/api/wallet/requests/${id}/decide`,
+  review: (id: number) => `/api/wallet/requests/${requestSegment(id)}/review`,
+  decide: (id: number) => `/api/wallet/requests/${requestSegment(id)}/decide`,
 } as const
