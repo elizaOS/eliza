@@ -1138,9 +1138,10 @@ function httpChatMethods(ctx: HttpServiceCtx): Pick<
     async setDisappearing(chat, seconds, signal) {
       const c = state.chats.get(chat)
       if (c === undefined) throw new SignalWireError(404, "CHAT_NOT_FOUND", "Chat not found.")
-      const res = await request("PUT", `/v1/messages/${encodeURIComponent(chat)}`, { type: "data", expireTimer: seconds }, signal)
+      const timer = asDisappearingTimer(seconds)
+      const res = await request("PUT", `/v1/messages/${encodeURIComponent(chat)}`, { type: "data", expireTimer: timer }, signal)
       if (res.status >= 400) throw errorFromStatus(res.status, res.data, "TIMER_FAILED", "Could not update disappearing messages timer.")
-      state.chats.set(chat, { ...c, disappearingSeconds: seconds })
+      state.chats.set(chat, { ...c, disappearingSeconds: timer })
       await persist()
       emit({ kind: "changed", chat })
     },
