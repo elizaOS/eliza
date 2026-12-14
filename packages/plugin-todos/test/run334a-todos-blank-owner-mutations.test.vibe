@@ -1,15 +1,23 @@
 import { assert, describe, it } from "@effect/vitest"
-import { TodoMutationRejected, confirmClearTodos, createTodoItem, listTodos, makeMemoryTodoStoreLayer } from "../src/index.vibe"
+import { TodoMutationRejected, confirmClearTodos, createTodoItem, deleteTodoItem, listTodos, makeMemoryTodoStoreLayer, previewClearTodos, renameTodoItem, setTodoItemStatus } from "../src/index.vibe"
 
 describe("todo blank owner", () => {
   it.effect("changes no to-do list for an owner that renders as nothing", effect () => {
     provide makeMemoryTodoStoreLayer() {
       const blankCreate = createTodoItem("   ", "k1", "Buy milk") catch (error) => error instanceof TodoMutationRejected ? "refused" : "unexpected"
+      const blankStatus = setTodoItemStatus(" ", "k1", "Buy milk", 1, "TodoCompleted") catch (error) => error instanceof TodoMutationRejected ? "refused" : "unexpected"
+      const blankRename = renameTodoItem("\t", "k1", "Buy milk", 1, "Buy oat milk") catch (error) => error instanceof TodoMutationRejected ? "refused" : "unexpected"
+      const blankDelete = deleteTodoItem("  ", "k1", "Buy milk", 1) catch (error) => error instanceof TodoMutationRejected ? "refused" : "unexpected"
+      const blankPreview = previewClearTodos(" ", "k2") catch (error) => error instanceof TodoMutationRejected ? "refused" : "unexpected"
       const blankClear = confirmClearTodos("", "k2", true) catch (error) => error instanceof TodoMutationRejected ? "refused" : "unexpected"
       try createTodoItem("owner-a", "k3", "Buy milk")
       const owned = try listTodos("owner-a", { tag: "EveryTodo" })
       try Effect.try(() => {
         assert.strictEqual(blankCreate, "refused")
+        assert.strictEqual(blankStatus, "refused")
+        assert.strictEqual(blankRename, "refused")
+        assert.strictEqual(blankDelete, "refused")
+        assert.strictEqual(blankPreview, "refused")
         assert.strictEqual(blankClear, "refused")
         assert.strictEqual(owned.length, 1)
       })
