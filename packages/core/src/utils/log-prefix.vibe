@@ -13,18 +13,40 @@ import { processArgs } from node
 
 let cachedPrefix: string | null = null
 
-function prefixFromPackageName(name: string): string {
-  const packageName = name.startsWith("@") ? (name.split("/")[1] ?? name) : name
-  return packageName.includes("eliza") ? "[eliza]" : `[${packageName}]`
+/**
+ * A prefix name comes from the environment or argv, so it must not be able to
+ * break out of its own brackets: control/format characters (newlines, bidi
+ * controls, zero-width characters) and brackets are dropped, whitespace is
+ * collapsed, and a name that renders as nothing counts as unset so the next
+ * source can still name the prefix.
+ */
+export function sanitizeLogPrefixName(name: string): string | null {
+  const cleaned = name
+    .replace(/[\p{Cc}\p{Cf}\[\]]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+  return cleaned.length > 0 ? cleaned : null
+}
+
+function prefixFromPackageName(name: string): string | null {
+  const packageName = name.startsWith("@") ? (name.split("/")[1] ?? "") : name
+  const cleaned = sanitizeLogPrefixName(packageName)
+  if (!cleaned) return null
+  return cleaned.includes("eliza") ? "[eliza]" : `[${cleaned}]`
 }
 
 function resolveLogPrefix(): string {
-  const appCliName = rawEnv("APP_CLI_NAME")?.trim()
-  if (appCliName) return `[${appCliName}]`
+  const appCliName = rawEnv("APP_CLI_NAME")
+  const cleanedAppCliName = appCliName ? sanitizeLogPrefixName(appCliName) : null
+  if (cleanedAppCliName) return `[${cleanedAppCliName}]`
   const packageName = rawEnv("npm_package_name")?.trim()
-  if (packageName) return prefixFromPackageName(packageName)
-  const name = processArgs().find((a) => a.startsWith("--name="))?.slice("--name=".length).trim()
-  return name ? `[${name}]` : "[eliza]"
+  if (packageName) {
+    const prefix = prefixFromPackageName(packageName)
+    if (prefix) return prefix
+  }
+  const name = processArgs().find((a) => a.startsWith("--name="))?.slice("--name=".length)
+  const cleanedName = name ? sanitizeLogPrefixName(name) : null
+  return cleanedName ? `[${cleanedName}]` : "[eliza]"
 }
 
 export function getLogPrefix(): string {
