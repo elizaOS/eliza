@@ -129,7 +129,11 @@ function collectConstraints(node: unknown, depth: number, all: Set<SchemaConstra
     if (keyword === "description" || keyword === "title") continue
     if (keyword === "required") {
       all.add("RequiredConstraint")
-      if (Array.isArray(value) && value.some((name) => typeof name !== "string" || !isSchemaNode(node.properties) || !Object.hasOwn(node.properties, name))) {
+      // A union projection keeps only its branches, so a required list
+      // beside the union is omitted from the wire shape like any other
+      // constraint the projection cannot carry.
+      if ((union !== undefined && Array.isArray(value) && value.length > 0)
+        || (Array.isArray(value) && value.some((name) => typeof name !== "string" || !isSchemaNode(node.properties) || !Object.hasOwn(node.properties, name)))) {
         omitted.add("RequiredConstraint")
       }
       continue
@@ -147,6 +151,16 @@ function collectConstraints(node: unknown, depth: number, all: Set<SchemaConstra
         for (const branch of value) collectConstraints(branch, depth, all, omitted, unionDepth + 1)
       }
       continue
+    }
+    // Shape keywords beside a union (properties, items, a restrictive
+    // additionalProperties) apply to the whole schema in JSON Schema, but
+    // the union projection drops them, so they are omitted constraints
+    // whose meaning the prompt description must retain.
+    if (union !== undefined && ((keyword === "properties" && isSchemaNode(value) && Object.keys(value).length > 0)
+      || keyword === "items"
+      || (keyword === "additionalProperties" && value !== true))) {
+      all.add("BoundsConstraint")
+      omitted.add("BoundsConstraint")
     }
     if (keyword === "properties" && isSchemaNode(value)) {
       for (const child of Object.values(value)) collectConstraints(child, depth + 1, all, omitted, unionDepth)
