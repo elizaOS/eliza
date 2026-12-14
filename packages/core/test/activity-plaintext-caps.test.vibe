@@ -1,0 +1,38 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { activityEventToPlaintext, trajectoryToPlaintext } from "../src/activity-plaintext.vibe"
+
+it('Activity and trajectory plaintext caps that arrive non-finite fall back to their defaults instead of dropping or unbounding the text (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  const long = "x".repeat(500)
+  const event = { eventType: "message", data: { text: long } }
+  const lengths = [undefined, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]
+    .map((maxLength) => activityEventToPlaintext(event, { maxLength })?.plaintext.length ?? -1)
+  assert.deepStrictEqual(lengths, [120, 120, 120, 120])
+  // Finite caps keep their meaning.
+  assert.deepStrictEqual(
+    [2.5, 10].map((maxLength) => activityEventToPlaintext(event, { maxLength })?.plaintext.length ?? -1),
+    [2, 10],
+  )
+
+  const trajectory = {
+    trajectory: { id: "t1", status: "done" },
+    events: Array.from({ length: 10 }, (_, index) => ({
+      type: "tool_call",
+      toolName: `tool${index}`,
+      success: true,
+      result: long,
+    })),
+  }
+  const nanItems = trajectoryToPlaintext(trajectory, { maxItems: Number.NaN, maxFieldLength: Number.NaN })
+  const infiniteItems = trajectoryToPlaintext(trajectory, {
+    maxItems: Number.POSITIVE_INFINITY,
+    maxFieldLength: Number.POSITIVE_INFINITY,
+  })
+  const shown = (text: string) => text.split("\n").filter((line) => line.startsWith("- tool")).length
+  assert.deepStrictEqual([shown(nanItems), shown(infiniteItems)], [6, 6])
+  // The field preview survives a NaN cap, truncated at the 180-char default.
+  assert.deepStrictEqual(
+    [nanItems.includes("x".repeat(180)), nanItems.includes("x".repeat(181))],
+    [true, false],
+  )
+})

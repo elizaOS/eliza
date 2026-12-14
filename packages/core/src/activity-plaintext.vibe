@@ -63,6 +63,15 @@ const DEFAULT_ACTIVITY_MAX_LENGTH = 120
 const DEFAULT_TRAJECTORY_MAX_ITEMS = 6
 const DEFAULT_TRAJECTORY_FIELD_LENGTH = 180
 
+// A non-finite cap must fall back to the default: NaN empties the plaintext
+// (dropping the event) or the item list, and Infinity lifts the bound the
+// cap exists to enforce. Finite caps keep their meaning, floored at zero.
+function normalizeCap(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value)
+    ? Math.max(0, Math.floor(value))
+    : fallback
+}
+
 function readString(value: unknown): string | undefined {
   return typeof value === "string" ? value.trim() : undefined
 }
@@ -677,7 +686,7 @@ export function activityEventToPlaintext(
   options: ActivityPlaintextOptions = {},
 ): ActivityPlaintextSummary | null {
   if (!isRecord(event)) return null
-  const maxLength = options.maxLength ?? DEFAULT_ACTIVITY_MAX_LENGTH
+  const maxLength = normalizeCap(options.maxLength, DEFAULT_ACTIVITY_MAX_LENGTH)
   if (event.type === "agent_event" || typeof event.stream === "string") {
     const agentSummary = summarizeAgentEvent(event, maxLength, options)
     if (agentSummary) return agentSummary
@@ -799,7 +808,7 @@ export function trajectoryEventToPlaintext(
   event: TrajectoryPlaintextEvent,
   options: TrajectoryPlaintextOptions = {},
 ): string {
-  const maxFieldLength = options.maxFieldLength ?? DEFAULT_TRAJECTORY_FIELD_LENGTH
+  const maxFieldLength = normalizeCap(options.maxFieldLength, DEFAULT_TRAJECTORY_FIELD_LENGTH)
   const type = readString(event.type) ?? "event"
   const label = firstString(event, [
     "actionName",
@@ -856,8 +865,8 @@ export function trajectoryToPlaintext(
 ): string {
   if (!isRecord(input)) return "Trajectory unavailable"
 
-  const maxItems = options.maxItems ?? DEFAULT_TRAJECTORY_MAX_ITEMS
-  const maxFieldLength = options.maxFieldLength ?? DEFAULT_TRAJECTORY_FIELD_LENGTH
+  const maxItems = normalizeCap(options.maxItems, DEFAULT_TRAJECTORY_MAX_ITEMS)
+  const maxFieldLength = normalizeCap(options.maxFieldLength, DEFAULT_TRAJECTORY_FIELD_LENGTH)
   const trajectory = trajectoryRecordFromInput(input)
   const id = readString(trajectory.id)
     ?? readString(trajectory.trajectoryId)
