@@ -1,0 +1,10 @@
+// spec/openai/index.md, "Tokenizer cache keys distinguish concrete model encodings"
+import { assert, it } from "@effect/vitest"
+import { resolveTokenizerEncodingName } from "../src/tokenizer.vibe"
+
+it("a provider-prefixed gpt-4.5 model resolves to the o200k encoding (spec/openai/index.md)", () => {
+  assert.strictEqual(resolveTokenizerEncodingName("openai/gpt-4.5-preview"), "o200k_base")
+  assert.strictEqual(resolveTokenizerEncodingName("azure/gpt-4.5"), "o200k_base")
+  assert.strictEqual(resolveTokenizerEncodingName("openai/gpt-4o"), "o200k_base")
+  assert.strictEqual(resolveTokenizerEncodingName("openai/gpt-4"), "cl100k_base")
+})
