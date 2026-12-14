@@ -1,0 +1,15 @@
+// spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document's removal state"
+import { assert, it } from "@effect/vitest"
+import { chunkText } from "../src/index.vibe"
+
+const alpha = "Alpha paragraph about durable local state."
+const beta = "Beta paragraph about retrieval scoring rules."
+const texts = (docId: string, text: string) => chunkText(docId, text, { maxChars: 64, overlapChars: 0 }).map((chunk) => chunk.text)
+
+it("splits chunks at a blank line holding spaces or a CR line ending (spec/knowledge/index.md)", () => {
+  assert.deepStrictEqual(texts("doc-spaces", `${alpha}\n   \n${beta}`), [alpha, beta])
+  assert.deepStrictEqual(texts("doc-tab", `${alpha}\n\t\n${beta}`), [alpha, beta])
+  assert.deepStrictEqual(texts("doc-cr", `${alpha}\r\r${beta}`), [alpha, beta])
+  assert.deepStrictEqual(texts("doc-plain", `${alpha}\n\n${beta}`), [alpha, beta])
+  assert.deepStrictEqual(texts("doc-single", "Alpha line.\nBeta line."), ["Alpha line.\nBeta line."])
+})
