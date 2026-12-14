@@ -1,0 +1,19 @@
+// spec/pty/policy.md, "Output slices stay within safe bounds"
+import { assert, it } from "@effect/vitest"
+import { formatBoundedTail } from "../src/session-store.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const small = formatBoundedTail("one\ntwo\nthree\nfour", 12, 2)
+    assert.isTrue(small.text.length <= 12)
+    assert.isTrue(small.text.split("\n").length <= 2)
+    assert.isTrue(small.truncated)
+    const roomy = formatBoundedTail("one\ntwo\nthree\nfour", 40, 2)
+    assert.isTrue(roomy.text.length <= 40)
+    assert.isTrue(roomy.text.split("\n").length <= 2)
+    assert.isTrue(roomy.text.endsWith("four"))
+    const whole = formatBoundedTail("one\ntwo", 40, 2)
+    assert.strictEqual(whole.text, "one\ntwo")
+    assert.isFalse(whole.truncated)
+  })
+})

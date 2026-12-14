@@ -43,14 +43,28 @@ export function formatBoundedTail(
   if (maxLines > 0 && lines.length > maxLines) {
     sliced = lines.slice(lines.length - maxLines).join("\n")
   }
-  const omittedChars = text.length - sliced.length
-  if (omittedChars <= 0) {
-    return { text: sliced, truncated: false, omittedChars: 0 }
-  }
-  return {
-    text: `[Truncated ${omittedChars} earlier chars]\n${sliced}`,
-    truncated: true,
-    omittedChars,
+  let body = sliced
+  for (;;) {
+    const omittedChars = text.length - body.length
+    if (omittedChars <= 0) {
+      return { text: body, truncated: false, omittedChars: 0 }
+    }
+    const notice = `[Truncated ${omittedChars} earlier chars]`
+    const bound = Number.isFinite(maxChars) ? Math.max(0, Math.floor(maxChars)) : notice.length + 1 + body.length
+    if (body === "") {
+      return { text: notice.slice(0, bound), truncated: true, omittedChars }
+    }
+    const lineExcess = maxLines > 0 ? body.split("\n").length + 1 - Math.floor(maxLines) : 0
+    const charExcess = notice.length + 1 + body.length - bound
+    if (lineExcess <= 0 && charExcess <= 0) {
+      return { text: `${notice}\n${body}`, truncated: true, omittedChars }
+    }
+    if (lineExcess > 0) {
+      body = body.split("\n").slice(lineExcess).join("\n")
+    } else {
+      body = body.slice(charExcess)
+      if (body.length > 0 && body.charCodeAt(0) >= 0xdc00 && body.charCodeAt(0) <= 0xdfff) body = body.slice(1)
+    }
   }
 }
 
