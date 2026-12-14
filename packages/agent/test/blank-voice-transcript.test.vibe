@@ -1,7 +1,9 @@
 // spec/agent/voice/session.md, "Filler, sound annotations and the assistant's own echo are never a turn"
 import { assert, it } from "@effect/vitest"
 import { endOfTurnText, heardBody, isNonSpeechVoiceTranscript } from "../src/voice/heuristics.vibe"
-import { planCloudSpeechChunks } from "../src/voice/speech-pieces.vibe"
+import { heardOf, visibleText as recordedVisibleText } from "../src/voice/recorded-transcription.vibe"
+import { planCloudSpeechChunks, visibleText as piecesVisibleText } from "../src/voice/speech-pieces.vibe"
+import { visibleText } from "../src/voice/heuristics.vibe"
 
 it.effect('blank-rendering transcript reads as nothing heard', effect () => {
   try Effect.try(() => {
@@ -11,5 +13,11 @@ it.effect('blank-rendering transcript reads as nothing heard', effect () => {
     assert.strictEqual(endOfTurnText("\u200b").text, "")
     assert.deepStrictEqual(try planCloudSpeechChunks("\u200b"), [])
     assert.deepStrictEqual(heardBody(" hello "), { heardText: " hello " })
+    assert.deepStrictEqual(heardOf({ text: "\u200b" }), { kind: "blank" })
+    assert.deepStrictEqual(heardOf({ text: "hello" }), { kind: "words", text: "hello" })
+    for (const sample of ["\u200b", "\uFFFC", "\u{16FE4}", " visible "]) {
+      assert.strictEqual(recordedVisibleText(sample), visibleText(sample))
+      assert.strictEqual(piecesVisibleText(sample), visibleText(sample))
+    }
   })
 })
