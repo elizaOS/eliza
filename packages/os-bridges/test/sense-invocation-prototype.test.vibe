@@ -1,0 +1,9 @@
+// spec/os/voice/invocation.md, "The renderer starts voice from a voice answer only while unlocked, visible, with no dialog, no connection prompt and no active voice"
+import { assert, it } from "@effect/vitest"
+import { parseAssistantInvocation } from "../src/bridges/sense.vibe"
+
+it("a prototype member name is not a voice origin (spec/os/voice/invocation.md)", () => {
+  assert.strictEqual(parseAssistantInvocation({ assistant: true, invocation: "constructor" }), "assist")
+  assert.strictEqual(parseAssistantInvocation({ assistant: true, invocation: "toString" }), "assist")
+  assert.strictEqual(parseAssistantInvocation({ assistant: true, invocation: "listener" }), "listener")
+})
