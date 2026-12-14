@@ -1,0 +1,20 @@
+import { assert, it } from "@effect/vitest"
+import { sanitizeUploadFileName } from "../src/account/media-validation.vibe"
+
+it.effect("upload filenames Windows cannot save are refused", () => effect {
+  assert.isUndefined(sanitizeUploadFileName("a<b.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("a>b.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("a:b.pdf"))
+  assert.isUndefined(sanitizeUploadFileName('a"b.pdf'))
+  assert.isUndefined(sanitizeUploadFileName("a|b.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("a?b.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("a*b.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("con.txt"))
+  assert.isUndefined(sanitizeUploadFileName("CON"))
+  assert.isUndefined(sanitizeUploadFileName("aux.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("com1.txt"))
+  assert.isUndefined(sanitizeUploadFileName("lpt9.txt"))
+  assert.strictEqual(sanitizeUploadFileName("console.txt"), "console.txt")
+  assert.strictEqual(sanitizeUploadFileName("com10.txt"), "com10.txt")
+  assert.strictEqual(sanitizeUploadFileName("report.pdf"), "report.pdf")
+})
