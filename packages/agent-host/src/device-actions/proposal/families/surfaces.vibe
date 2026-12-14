@@ -16,10 +16,10 @@ type CameraCapture = Extract<DeviceOperation, { readonly type: "camera_capture_p
 
 const text = (description: string): ActionParameterSchema => ({ type: "string", description })
 const libraryIds = (maximum: number): ActionParameterSchema => ({
-  type: "array", items: { type: "string" }, description: `1-${maximum} distinct phone-returned library ids`,
+  type: "array", items: { type: "string", minLength: 1 }, description: `1-${maximum} distinct phone-returned library ids`,
 })
 const openItem: ActionParameterSchema = { type: "boolean", enum: [true], description: "true = open item in Photos viewer" }
-const epoch = (description: string): ActionParameterSchema => ({ type: "integer", description })
+const epoch = (description: string): ActionParameterSchema => ({ type: "integer", minimum: 0, description })
 
 function branch(type: DeviceOperationType, required: readonly string[], properties: Readonly<Record<string, ActionParameterSchema>>): ActionParameterSchema {
   return { type: "object", additionalProperties: false, required: ["type", ...required], properties: { type: { type: "string", enum: [type] }, ...properties } }
@@ -141,7 +141,7 @@ const forms: readonly ProposalForm[] = [
     types: ["photos_filter"], offered: needed("PhotosFilter"),
     schema: branch("photos_filter", [], {
       from: epoch("Start (epoch ms)"), to: epoch("End (epoch ms)"), kind: { type: "string", enum: ["image", "video"] },
-      favorite: { type: "boolean" }, album: text("favorites|videos|camera|screenshots|custom:<id>"), text: text("<=80 chars"),
+      favorite: { type: "boolean" }, album: text("favorites|videos|camera|screenshots|custom:<id>"), text: { type: "string", maxLength: 80, description: "<=80 chars" },
     }),
   },
   { types: ["photos_open"], offered: needed("PhotosOpen"), schema: branch("photos_open", ["id"], { id: text("Library id the phone returned, never a file name; to open a photo the screen lists, screen_press its label") }) },
@@ -151,17 +151,17 @@ const forms: readonly ProposalForm[] = [
   },
   {
     types: ["photos_album_create"], offered: needed("PhotosAlbumCreate"),
-    schema: branch("photos_album_create", ["name", "ids"], { name: text("Album name (1-80 chars)"), ids: libraryIds(200) }),
+    schema: branch("photos_album_create", ["name", "ids"], { name: { type: "string", minLength: 1, maxLength: 80, description: "Album name (1-80 chars)" }, ids: libraryIds(200) }),
   },
   {
     types: ["photos_album_create"], offered: needed("PhotosAlbumCreate", true),
-    schema: branch("photos_album_create", ["name", "selected"], { name: text("Album name (1-80 chars)"), selected: openItem }),
+    schema: branch("photos_album_create", ["name", "selected"], { name: { type: "string", minLength: 1, maxLength: 80, description: "Album name (1-80 chars)" }, selected: openItem }),
   },
   { types: ["photos_share"], offered: needed("PhotosShare"), schema: branch("photos_share", ["ids"], { ids: libraryIds(100) }) },
   { types: ["photos_share"], offered: needed("PhotosShare", true), schema: branch("photos_share", ["selected"], { selected: openItem }) },
   {
     types: ["create_note"], guidance: [noteGuidance], offered: needed("CreateNote"), now: noteNow,
-    schema: branch("create_note", ["title", "body"], { title: text("Title (1-256 chars)"), body: text("Body (<=32000 chars)") }),
+    schema: branch("create_note", ["title", "body"], { title: { type: "string", minLength: 1, maxLength: 256, description: "Title (1-256 chars)" }, body: { type: "string", maxLength: 32000, description: "Body (<=32000 chars)" } }),
   },
   { types: ["open_view"], offered: needed("OpenView"), now: openViewNow, schema: branch("open_view", ["view"], { view: { type: "string", enum: [...supportedViews] } }) },
   {

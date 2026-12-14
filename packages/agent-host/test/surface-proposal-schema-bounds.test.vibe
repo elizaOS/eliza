@@ -1,0 +1,12 @@
+// spec/agent/deviceActions/surfaces.md, "Story: Propose a photo, a view, a Maps read or a Photos change only as my words and my screen name them"
+import { assert, it } from "@effect/vitest"
+import { surfacesFamily } from "../src/device-actions/proposal/families/surfaces.vibe"
+
+it("surface bounds live in the schema (spec/agent/deviceActions/surfaces.md)", () => {
+  const schemas = surfacesFamily.forms.map((form) => JSON.stringify(form.schema)).join("\n")
+  assert.include(schemas, '"minLength":1')
+  assert.include(schemas, '"maxLength":80')
+  assert.include(schemas, '"maxLength":256')
+  assert.include(schemas, '"maxLength":32000')
+  assert.include(schemas, '"minimum":0')
+})
