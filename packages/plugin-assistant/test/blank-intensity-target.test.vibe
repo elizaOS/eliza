@@ -17,3 +17,9 @@ it("no reminder intensity is kept under a blank-rendering target or message", ()
   assert.deepStrictEqual(intensityChangeIdentity({ kind: "routine", routineId: " routine-1 ", title: "Stretch" }, " msg-1 "),
     { recordKey: "reminder-intensity:routine:routine-1", id: "routine:routine-1", key: "reminder:intensity:msg-1" })
 })
+
+it("private-use, unassigned and lone-surrogate text reads as unset", () => {
+  assert.strictEqual(intensityTargetText("\uE000"), undefined)
+  assert.strictEqual(intensityTargetText("\u0378"), undefined)
+  assert.strictEqual(intensityTargetText("\uD800"), undefined)
+})
