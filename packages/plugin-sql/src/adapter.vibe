@@ -1827,8 +1827,8 @@ module node {
       for (const req of requests) {
         const agentId = this.own(req.agentId)
         await client.query(
-          "UPDATE eliza_pairing_requests SET data = $1::jsonb WHERE tenant_id = $2 AND agent_id = $3 AND id = $4",
-          [JSON.stringify({ ...req, agentId, createdAt: req.createdAt.toISOString(), lastSeenAt: req.lastSeenAt.toISOString() }), this.actor.tenantId, agentId, req.id],
+          "UPDATE eliza_pairing_requests SET channel = $1, sender_id = $2, created_at = $3, data = $4::jsonb WHERE tenant_id = $5 AND agent_id = $6 AND id = $7",
+          [req.channel, req.senderId, req.createdAt.getTime(), JSON.stringify({ ...req, agentId, createdAt: req.createdAt.toISOString(), lastSeenAt: req.lastSeenAt.toISOString() }), this.actor.tenantId, agentId, req.id],
         )
       }
     }
@@ -1852,8 +1852,8 @@ module node {
       for (const entry of entries) {
         const agentId = this.own(entry.agentId)
         await client.query(
-          "UPDATE eliza_pairing_allowlist SET data = $1::jsonb WHERE tenant_id = $2 AND agent_id = $3 AND id = $4",
-          [JSON.stringify({ ...entry, agentId, createdAt: entry.createdAt.toISOString() }), this.actor.tenantId, agentId, entry.id],
+          "UPDATE eliza_pairing_allowlist SET channel = $1, sender_id = $2, created_at = $3, data = $4::jsonb WHERE tenant_id = $5 AND agent_id = $6 AND id = $7",
+          [entry.channel, entry.senderId, entry.createdAt.getTime(), JSON.stringify({ ...entry, agentId, createdAt: entry.createdAt.toISOString() }), this.actor.tenantId, agentId, entry.id],
         )
       }
     }
