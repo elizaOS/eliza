@@ -102,6 +102,8 @@ export function selectGeofenceCandidates<
   for (const place of places) {
     const id = place.id.trim()
     if (id === "" || place.latitude === null || place.longitude === null || uniqueIds.has(id)) continue
+    if (!Number.isFinite(place.latitude) || place.latitude < -90 || place.latitude > 90) continue
+    if (!Number.isFinite(place.longitude) || place.longitude < -180 || place.longitude > 180) continue
     uniqueIds.add(id)
     eligible.push(place)
   }

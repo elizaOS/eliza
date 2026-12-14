@@ -1,0 +1,14 @@
+// spec/nativePhotoGraph/index.md, "Monitored geofence regions never exceed the platform limit of 20"
+import { assert, it } from "@effect/vitest"
+import { selectGeofenceCandidates } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const places = [
+      { id: "impossible", latitude: 999, longitude: 181 },
+      { id: "nan", latitude: Number.NaN, longitude: 10 },
+      { id: "home", latitude: -6.2, longitude: 106.8 },
+    ]
+    assert.deepStrictEqual(selectGeofenceCandidates(places).map((place) => place.id), ["home"])
+  })
+})
