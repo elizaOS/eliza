@@ -204,11 +204,15 @@ export function agentSaves(store: AgentSavedPlaceStore) {
     if (ownerEntityId === undefined) throw new MapsFailure({ code: "invalid-response", message: "A saved-place owner is required." })
     const name = visibleText(label) ?? visibleText(place.name) ?? ""
     if (!boundedText(name, 120)) throw new MapsFailure({ code: "invalid-response", message: "A saved-place name is required." })
+    const provider = visibleId(place.provider)
+    const providerPlaceId = visibleId(place.providerPlaceId)
+    if (provider === undefined || providerPlaceId === undefined) throw new MapsFailure({ code: "invalid-response", message: "A saved-place provider identity is required." })
+    const cleanPlace: AgentPlaceRef = { ...place, provider, providerPlaceId }
     const explicit = idempotencyKey === undefined ? undefined : visibleId(idempotencyKey)
     if (idempotencyKey !== undefined && (explicit === undefined || explicit.length > 200)) throw new MapsFailure({ code: "invalid-response", message: "The idempotency key is invalid." })
-    const digest = try mapError(tryPromise(() => sha256(JSON.stringify({ place, label: name }))), () => storage("Saved places could not be read."))
+    const digest = try mapError(tryPromise(() => sha256(JSON.stringify({ place: cleanPlace, label: name }))), () => storage("Saved places could not be read."))
     const key = explicit ?? `maps-save:${digest}`
-    const id = `maps-place:${try mapError(tryPromise(() => sha256(JSON.stringify([ownerEntityId, place.provider, place.providerPlaceId]))), () => storage("Saved places could not be read."))}`
+    const id = `maps-place:${try mapError(tryPromise(() => sha256(JSON.stringify([ownerEntityId, provider, providerPlaceId]))), () => storage("Saved places could not be read."))}`
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       const { revision, saves } = try load(ownerEntityId)
       const prior = saves.changes.find((change) => change.key === key)
@@ -236,7 +240,7 @@ export function agentSaves(store: AgentSavedPlaceStore) {
       const latest = saves.changes.at(-1)?.committedAt
       const committedAt = isoTime(Math.max(now, latest === undefined ? 0 : Date.parse(latest) + 1))
       const commit = mutationId()
-      const savedPlace: AgentSavedPlace = { id, ownerEntityId, place, label: name, createdAt: existing?.createdAt ?? committedAt, updatedAt: committedAt }
+      const savedPlace: AgentSavedPlace = { id, ownerEntityId, place: cleanPlace, label: name, createdAt: existing?.createdAt ?? committedAt, updatedAt: committedAt }
       const next: Saves = {
         version: 1, ownerEntityId,
         savedPlaces: existing === undefined ? [...saves.savedPlaces, savedPlace] : saves.savedPlaces.map((saved) => saved.id === id ? savedPlace : saved),
