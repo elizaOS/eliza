@@ -1,0 +1,10 @@
+// run326a-pty-base-url-query
+import { assert, it } from "@effect/vitest"
+import { resolveElizaCodeCloudTuple } from "../src/eliza-code-spec.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const tuple = resolveElizaCodeCloudTuple({ baseUrl: "https://api.example.com/v1?key=secret#frag" })
+    assert.strictEqual(tuple.baseUrl, "https://api.example.com/v1")
+  })
+})

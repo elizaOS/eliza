@@ -57,7 +57,7 @@ module node {
   }
 
   function toElizaCodeInferenceBaseUrl(value: string | undefined): string | undefined {
-    const normalized = trimmed(value)?.replace(/\/+$/, "")
+    const normalized = trimmed(value)?.split(/[?#]/)[0]?.replace(/\/+$/, "")
     return normalized?.replace(/\/api\/v1$/, "/v1")
   }
 
