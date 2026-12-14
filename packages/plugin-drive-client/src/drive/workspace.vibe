@@ -323,8 +323,14 @@ function extractDocBodyElements(elements: unknown, chunks: string[]): void {
     const paragraph = asRecord(item.paragraph)
     if (paragraph !== null && Array.isArray(paragraph.elements)) {
       for (const part of paragraph.elements) {
-        const run = asRecord(asRecord(part)?.textRun)
+        const element = asRecord(part)
+        const run = asRecord(element?.textRun)
         if (run !== null && typeof run.content === "string") chunks.push(run.content)
+        const person = asRecord(asRecord(element?.person)?.personProperties)
+        if (person !== null && typeof person.name === "string" && person.name !== "") chunks.push(person.name)
+        const link = asRecord(asRecord(element?.richLink)?.richLinkProperties)
+        if (link !== null && typeof link.title === "string" && link.title !== "") chunks.push(link.title)
+        else if (link !== null && typeof link.uri === "string" && link.uri !== "") chunks.push(link.uri)
       }
     }
     const table = asRecord(item.table)
