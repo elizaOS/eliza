@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { validateDecisionParams } from "../src/validation.vibe"
+
+describe("validateDecisionParams instructions", () => {
+  it.live("admits no question whose instructions say nothing", () => effect {
+    const emptyArray = try Effect.exit(validateDecisionParams(
+      { state: {}, questions: { q1: { type: "noul", instructions: [""] as never } } }, "test"))
+    assert.isTrue(Exit.isFailure(emptyArray))
+    const emptyObject = try Effect.exit(validateDecisionParams(
+      { state: {}, questions: { q1: { type: "noul", instructions: { text: "" } as never } } }, "test"))
+    assert.isTrue(Exit.isFailure(emptyObject))
+    const real = try Effect.exit(validateDecisionParams(
+      { state: {}, questions: { q1: { type: "noul", instructions: "pick one" } } }, "test"))
+    assert.isTrue(Exit.isSuccess(real))
+  })
+})
