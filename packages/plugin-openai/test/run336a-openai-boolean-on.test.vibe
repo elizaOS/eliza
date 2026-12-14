@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { getBooleanSetting } from "../src/config.vibe"
+
+describe("getBooleanSetting on spelling", () => {
+  it.effect("reads an on boolean setting as switched on", effect () => {
+    const runtime = { getSetting: (key: string) => key === "FEATURE" ? " On " : undefined }
+    try Effect.try(() => {
+      assert.strictEqual(getBooleanSetting(runtime as never, "FEATURE", false), true)
+      assert.strictEqual(getBooleanSetting(runtime as never, "MISSING", false), false)
+    })
+  })
+})
