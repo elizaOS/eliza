@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { decodeClefRequest } from "../src/clef-decisions.vibe"
+
+it("A candidate named None in any casing is refused", () => {
+  for (const id of ["none", "None", "NONE"]) {
+    assert.strictEqual(decodeClefRequest({ kind: "choice", goal: "pick", candidates: [{ id, label: "Nothing" }] })._tag, "None", id)
+  }
+})
