@@ -1,0 +1,12 @@
+// run324a-decision-origin-private
+import { assert, it } from "@effect/vitest"
+import { validateOriginUrl } from "../src/validation.vibe"
+
+it.effect("regression", effect () => {
+  const metadata = validateOriginUrl("https://169.254.169.254", "test") catch () => "refused"
+  const publicOrigin = try validateOriginUrl("https://api.example.com", "test")
+  try Effect.try(() => {
+    assert.equal(metadata, "refused")
+    assert.equal(publicOrigin, "https://api.example.com")
+  })
+})

@@ -91,8 +91,21 @@ export effect function validateOriginUrl(rawUrl: string, provider: string) {
       retryable: false,
     })
   }
-  const host = parsed.hostname.toLowerCase()
-  const isLoopback = host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]"
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/gu, "").replace(/\.+$/u, "")
+  const isLoopback = host === "localhost" || host === "127.0.0.1" || host === "::1"
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/u.exec(host)
+  const privateHost = host === "metadata.google.internal" || host === "metadata.goog" || host.endsWith(".local") || host.endsWith(".internal")
+    || (ipv4 !== null && (Number(ipv4[1]) === 10 || Number(ipv4[1]) === 0 || (Number(ipv4[1]) === 172 && Number(ipv4[2]) >= 16 && Number(ipv4[2]) <= 31) || (Number(ipv4[1]) === 192 && Number(ipv4[2]) === 168) || (Number(ipv4[1]) === 169 && Number(ipv4[2]) === 254) || (Number(ipv4[1]) === 100 && Number(ipv4[2]) >= 64 && Number(ipv4[2]) <= 127)))
+    || (host.includes(":") && (host.startsWith("fc") || host.startsWith("fd") || /^fe[89ab]/u.test(host)))
+  if (!isLoopback && privateHost) {
+    throw new DecisionModelFailed({
+      provider,
+      stage: "origin",
+      status: 0,
+      detail: "Decision model base URL must not name a private or metadata host.",
+      retryable: false,
+    })
+  }
   if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLoopback)) {
     throw new DecisionModelFailed({
       provider,
