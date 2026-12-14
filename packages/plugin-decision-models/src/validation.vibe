@@ -49,9 +49,31 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu
+
+// Blank-rendering characters (zero-width, Hangul/Braille blank fillers,
+// control or format controls) name nothing here: trim() alone let a value
+// made only of them count as given instead of reading as unset like an
+// empty one. Only an all-blank value reads as unset; a visible value is
+// returned unmutated apart from trimming the ends.
+export function visibleText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.replace(BLANK_RENDERING, "").trim() ? trimmed : undefined
+}
+
+// An opaque identifier carrying a blank-rendering character anywhere is
+// refused rather than stripped into a different identifier.
+export function visibleId(value: string | undefined): string | undefined {
+  const trimmed = value?.trim()
+  return trimmed === undefined || trimmed === "" || trimmed.replace(BLANK_RENDERING, "") !== trimmed ? undefined : trimmed
+}
+
 function hasNonEmptyInstructions(value: unknown): boolean {
   if (value === undefined || value === null) return false
-  if (typeof value === "string") return value.trim().length > 0
+  if (typeof value === "string") return visibleText(value) !== undefined
   if (Array.isArray(value)) return value.length > 0
   if (typeof value === "object") return Object.keys(value).length > 0
   return true
@@ -174,7 +196,7 @@ export effect function validateDecisionParams(params: DecisionParams, provider: 
         })
       }
       for (const optionKey of keys) {
-        if (optionKey.trim().length === 0) {
+        if (visibleId(optionKey) === undefined) {
           throw new DecisionModelFailed({
             provider,
             stage: "validation",
@@ -365,7 +387,7 @@ export effect function parseSystemOneResult(
       retryable: false,
     })
   }
-  const model = typeof raw.model === "string" && raw.model.trim().length > 0 ? raw.model.trim() : fallbackModel
+  const model = typeof raw.model === "string" ? visibleId(raw.model) ?? fallbackModel : fallbackModel
   const rawUsage = isPlainRecord(raw.usage) ? raw.usage : {}
   const inputTokens = typeof rawUsage.input_tokens === "number" && Number.isFinite(rawUsage.input_tokens)
     ? Math.max(0, Math.trunc(rawUsage.input_tokens))
