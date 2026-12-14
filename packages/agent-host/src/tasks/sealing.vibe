@@ -58,7 +58,7 @@ module node {
         key(purpose: TaskPurpose) {
           const found = keys.get(purpose)
           if (wiped || found === undefined) throw storageUnavailable("The task keys were retired")
-          return found
+          return Buffer.from(found)
         },
         wipe() {
           wiped = true

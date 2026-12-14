@@ -1,0 +1,13 @@
+// spec/agent/tasks/store.md, "A sealed record reads as a task only under the launch account's task-record key"
+import { assert, it } from "@effect/vitest"
+import { createTaskSealer, deriveTaskKeys } from "../src/tasks/sealing.vibe"
+
+it("a handed-out task key cannot rewrite the stored key (spec/agent/tasks/store.md, \"A sealed record reads as a task only under the launch account's task-record key\")", () => {
+    const keys = deriveTaskKeys(new Uint8Array(32).fill(7), { account: "owner", namespace: "tasks" })
+    const handed = keys.key("TaskRecord")
+    handed.fill(0)
+    assert.notDeepStrictEqual([...keys.key("TaskRecord")], [...new Uint8Array(32)])
+    const sealer = createTaskSealer(keys)
+    const sealed = sealer.seal("a task record", "TaskRecord")
+    assert.strictEqual(sealer.open(sealed, "TaskRecord"), "a task record")
+})
