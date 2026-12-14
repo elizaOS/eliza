@@ -10,6 +10,7 @@ import { remindersAction, remindersProvider, remindersRoutes } from "../src/agen
 import { remindersBook, type Book, type ReminderTasks } from "../src/follow.vibe"
 import { remindersStore } from "../src/store.vibe"
 import { createItem, createList, emptyReminders } from "../src/document.vibe"
+import { dueMinuteOf } from "../src/manage.vibe"
 
 module node {
   import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
@@ -776,4 +777,11 @@ it.effect("Capping a reminder title, notes or list name does not split an astral
     [item.title, item.notes, list.name],
     ["a".repeat(239), "b".repeat(1999), "c".repeat(79)],
   ))
+})
+
+it.effect('a due time written with a dot keeps its minute (spec/reminders/lists.md, "A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder")', effect () => {
+  assert.strictEqual(dueMinuteOf({ dueTime: "9.30" }), 570)
+  assert.strictEqual(dueMinuteOf({ dueTime: "9.30pm" }), 1290)
+  assert.strictEqual(dueMinuteOf({ dueTime: "9:30" }), 570)
+  assert.strictEqual(dueMinuteOf({ dueTime: "9.99" }), "invalid")
 })
