@@ -20,4 +20,16 @@ it("a batch answer that does not match its batch loses no queued item (spec/core
     ])
     assert.strictEqual(reordered.settled[0]?.item, a)
     assert.deepStrictEqual(reordered.failures.map((failure) => failure.index), [1])
+    const sameValue = splitBatchOutcomes("q", ["refresh", "refresh"], [
+        { item: "refresh", success: true, retryCount: 0 },
+        { item: "refresh", success: true, retryCount: 0 },
+    ])
+    assert.deepStrictEqual(sameValue.failures, [])
+    assert.deepStrictEqual(sameValue.settled.map((outcome) => outcome?.item), ["refresh", "refresh"])
+    const sameItem = splitBatchOutcomes("q", [a, a], [
+        { item: a, success: true, retryCount: 0 },
+        { item: a, success: false, error: new Error("second"), retryCount: 0 },
+    ])
+    assert.strictEqual(sameItem.settled[0]?.item, a)
+    assert.deepStrictEqual(sameItem.failures.map((failure) => failure.index), [1])
 })
