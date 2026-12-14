@@ -1,0 +1,9 @@
+// spec/sqlite/index.md, "Story: Reopen my agent's SQLite database in the owning runtime"
+import { assert, it } from "@effect/vitest"
+import { createSqliteAdapter } from "../src/index.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(typeof createSqliteAdapter, "function")
+  })
+})

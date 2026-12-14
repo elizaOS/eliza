@@ -44,7 +44,7 @@ module node {
 
   export function sqliteVersion(database: DatabaseSync): number {
     const row = database.prepare("PRAGMA user_version").get()
-    if (typeof row?.user_version !== "number" || !Number.isSafeInteger(row.user_version)) throw new Error("Invalid SQLite schema version")
+    if (typeof row?.user_version !== "number" || !Number.isSafeInteger(row.user_version) || row.user_version < 0) throw new Error("Invalid SQLite schema version")
     return row.user_version
   }
 
@@ -52,7 +52,7 @@ module node {
     database.exec("CREATE TABLE IF NOT EXISTS eliza_sqlite_owner (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), agent_id TEXT NOT NULL)")
     const row = database.prepare("SELECT agent_id FROM eliza_sqlite_owner WHERE singleton = 1").get()
     if (row === undefined) return undefined
-    if (typeof row.agent_id !== "string" || row.agent_id === "") throw new Error("Invalid SQLite owner marker")
+    if (typeof row.agent_id !== "string" || row.agent_id.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").trim() === "") throw new Error("Invalid SQLite owner marker")
     return row.agent_id
   }
 
@@ -66,7 +66,7 @@ module node {
     )
     const row = database.prepare("SELECT process_key, lease_generation FROM eliza_sqlite_lease WHERE singleton = 1").get()
     if (row === undefined) return undefined
-    if (typeof row.process_key !== "string" || row.process_key === "" || typeof row.lease_generation !== "number" || !Number.isSafeInteger(row.lease_generation)) {
+    if (typeof row.process_key !== "string" || row.process_key.replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]/gu, "").trim() === "" || typeof row.lease_generation !== "number" || !Number.isSafeInteger(row.lease_generation) || row.lease_generation <= 0) {
       throw new Error("Invalid SQLite lease marker")
     }
     return { processKey: row.process_key, leaseGeneration: row.lease_generation }
