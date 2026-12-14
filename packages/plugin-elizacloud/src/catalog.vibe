@@ -30,7 +30,7 @@ export function normalizeCloudModelIdentifier(raw: string): string {
   const trimmed = raw.trim()
   if (trimmed === "") return ""
   const colonAt = trimmed.indexOf("::")
-  const withoutProviderColon = colonAt > 0 ? trimmed.slice(colonAt + 2).trim() : trimmed
+  const withoutProviderColon = colonAt >= 0 ? trimmed.slice(colonAt + 2).trim() : trimmed
   return withoutProviderColon.toLowerCase()
 }
 

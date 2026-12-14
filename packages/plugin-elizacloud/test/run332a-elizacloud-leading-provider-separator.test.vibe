@@ -1,0 +1,10 @@
+import { assert, describe, it } from "@effect/vitest"
+import { normalizeCloudModelIdentifier } from "../src/catalog.vibe"
+
+describe("normalizeCloudModelIdentifier provider separator", () => {
+  it("reads a cloud model named after a leading provider separator", () => {
+    assert.strictEqual(normalizeCloudModelIdentifier("::GPT-4.1"), "gpt-4.1")
+    assert.strictEqual(normalizeCloudModelIdentifier("openai::GPT-4.1"), "gpt-4.1")
+    assert.strictEqual(normalizeCloudModelIdentifier("::"), "")
+  })
+})
