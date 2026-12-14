@@ -9,5 +9,10 @@ it.effect("no torn value is called sealed", () => effect {
     assert.strictEqual(sealer.isSealed(sealed + "!"), false)
     assert.strictEqual(sealer.isSealed("tasks-sealed-v1.AAAA"), false)
     assert.strictEqual(sealer.isSealed("plain"), false)
+    const tornAtBoundary = sealed.slice(0, -4)
+    assert.strictEqual(sealer.isSealed(tornAtBoundary), true)
+    let opened = true
+    try { sealer.open(tornAtBoundary, "TaskRecord") } catch { opened = false }
+    assert.strictEqual(opened, false)
   })
 })

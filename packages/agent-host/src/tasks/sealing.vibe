@@ -73,6 +73,8 @@ module node {
   export interface TaskSealer {
     seal(text: string, purpose: TaskPurpose): string
     open(value: string, purpose: TaskPurpose): string
+    /** Format check only: canonical base64url of at least IV+tag length. A value
+     * torn at a canonical boundary still passes; only open() authenticates. */
     isSealed(value: string): boolean
     wipe(): void
   }
