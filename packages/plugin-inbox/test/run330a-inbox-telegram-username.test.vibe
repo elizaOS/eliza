@@ -1,0 +1,11 @@
+// run330a-inbox-telegram-username
+import { assert, it } from "@effect/vitest"
+import { buildDeepLink } from "../src/inbox/deep-links.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(buildDeepLink({ source: "telegram", room: { username: "ab", chatId: "-100123" } }), "https://t.me/c/123")
+    assert.strictEqual(buildDeepLink({ source: "telegram", room: { username: "1abcde", chatId: "-100123" } }), "https://t.me/c/123")
+    assert.strictEqual(buildDeepLink({ source: "telegram", room: { username: "ana_channel" } }), "https://t.me/ana_channel")
+  })
+})

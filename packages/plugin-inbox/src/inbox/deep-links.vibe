@@ -63,7 +63,7 @@ export function buildDeepLink(args: {
   if (source === "telegram") {
     const username = [str(room.username), str(world.username)]
       .map((candidate) => candidate?.trim().replace(/^@+/, ""))
-      .find((candidate) => candidate !== undefined && /^[A-Za-z0-9_]+$/.test(candidate))
+      .find((candidate) => candidate !== undefined && /^[A-Za-z][A-Za-z0-9_]{3,30}[A-Za-z0-9]$/.test(candidate))
     if (username) {
       return args.messageId ? `https://t.me/${encodeURIComponent(username)}/${encodeURIComponent(args.messageId)}` : `https://t.me/${encodeURIComponent(username)}`
     }
