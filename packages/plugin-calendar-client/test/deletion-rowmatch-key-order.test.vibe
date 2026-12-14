@@ -1,0 +1,14 @@
+// spec/calendar/seriesScope.md, "Story: Delete the exact Calendar event or scope I selected"
+import { assert, it } from "@effect/vitest"
+import { rowMatch } from "../src/series/deletions.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const current = { id: "e1", calendarId: "primary", title: "A", body: "", location: "", begin: 1, end: 2, revision: "r1", responses: { "a@x": "yes", "b@x": "no" } }
+    const staged = { responses: { "b@x": "no", "a@x": "yes" }, revision: "r1", end: 2, begin: 1, location: "", body: "", title: "A", calendarId: "primary", id: "e1" }
+    const match = rowMatch([], current, staged)
+    assert.strictEqual(match.exactBytes, true)
+    assert.strictEqual(match.ownBytes, true)
+    assert.strictEqual(rowMatch([], current, { ...staged, title: "B" }).ownBytes, false)
+  })
+})

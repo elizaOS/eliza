@@ -70,9 +70,18 @@ function withEntry(document: CalendarDocument, entry: CalendarDeletion): Calenda
   return { ...document, deletions: { ...document.deletions, [entry.id]: entry } }
 }
 
+function stableBytes(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableBytes).join(",")}]`
+  if (typeof value === "object" && value !== null) {
+    const record = value as Readonly<Record<string, unknown>>
+    return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${stableBytes(record[key])}`).join(",")}}`
+  }
+  return JSON.stringify(value) ?? "undefined"
+}
+
 function own(row: CalendarRow): string {
   const { revision: _revision, excluded: _excluded, ...rest } = row
-  return JSON.stringify(rest)
+  return stableBytes(rest)
 }
 
 export function rowMatch(rows: readonly CalendarRow[], current: CalendarRow | undefined, staged: CalendarRow | undefined): RowMatch {
@@ -80,7 +89,7 @@ export function rowMatch(rows: readonly CalendarRow[], current: CalendarRow | un
     existsNow: current !== undefined,
     existed: staged !== undefined,
     computedNow: current !== undefined && current.seriesId !== undefined && !storedRow(rows, current),
-    exactBytes: JSON.stringify(current) === JSON.stringify(staged),
+    exactBytes: stableBytes(current) === stableBytes(staged),
     ownBytes: current !== undefined && staged !== undefined && own(current) === own(staged),
   }
 }
