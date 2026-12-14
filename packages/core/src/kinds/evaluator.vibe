@@ -36,8 +36,8 @@ function schemaOf(variants: readonly Variant[]): JSONSchema {
   return {
     type: "object",
     additionalProperties: false,
-    properties: tagged ? { kind: { type: "string", enum: variants.map((v) => v.wire) }, ...properties } : properties,
-    required: [...(tagged ? ["kind"] : []), ...names.filter((name) => variants.every((v) => v.fields.some((f) => f.name === name && !f.optional)))],
+    properties: tagged ? { ...properties, kind: { type: "string", enum: variants.map((v) => v.wire) } } : properties,
+    required: [...new Set([...(tagged ? ["kind"] : []), ...names.filter((name) => variants.every((v) => v.fields.some((f) => f.name === name && !f.optional)))])],
   }
 }
 

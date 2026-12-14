@@ -1,0 +1,18 @@
+// spec/kinds/agent.md, "An evaluator reads a finished turn into its input, and does what its effects name"
+import { assert, it } from "@effect/vitest"
+import { Schema } from "effect"
+import { defineEvaluator } from "../src/kinds/evaluator.vibe"
+
+it("an input field named kind does not replace the discriminator (spec/kinds/agent.md)", () => {
+  const input = Schema.Union([
+    Schema.Struct({ tag: Schema.Literal("Alpha"), kind: Schema.String }),
+    Schema.Struct({ tag: Schema.Literal("Beta"), kind: Schema.String }),
+  ])
+  const evaluator = defineEvaluator(
+    { instance: { name: "probe", machine: { spec: "probe" }, effects: [] }, input, receipt: () => undefined, debt: () => undefined } as never,
+    { description: "probe", keep: { Alpha: async () => undefined, Beta: async () => undefined } } as never,
+  )
+  const schema = evaluator.schema as { properties: Record<string, { enum?: string[] }>, required: string[] }
+  assert.deepStrictEqual(schema.properties.kind.enum, ["alpha", "beta"])
+  assert.strictEqual(schema.required.filter((name) => name === "kind").length, 1)
+})
