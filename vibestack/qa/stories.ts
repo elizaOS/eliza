@@ -80,6 +80,8 @@ export function slugifyStory(specFile: string, title: string): string {
     .replace(/\.md$/i, "");
   const cleanTitle = title.replace(STORY_HEADING, "");
   const cleanPart = (value: string) => value
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
