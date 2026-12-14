@@ -30,7 +30,7 @@ function sanitizeTrajectoryJsonValueInternal(
 
   if (value instanceof Date) return value.toJSON()
   if (value instanceof Error) {
-    return sanitizeTrajectoryJsonValueInternal(
+    return sanitizeTrajectoryJsonValueGuarded(
       { name: value.name, message: value.message, stack: value.stack },
       state,
     )
@@ -39,13 +39,13 @@ function sanitizeTrajectoryJsonValueInternal(
     return toWellFormedUnicode(value.toString())
   }
   if (value instanceof ArrayBuffer) {
-    return sanitizeTrajectoryJsonValueInternal(
+    return sanitizeTrajectoryJsonValueGuarded(
       { type: "ArrayBuffer", byteLength: value.byteLength },
       state,
     )
   }
   if (ArrayBuffer.isView(value)) {
-    return sanitizeTrajectoryJsonValueInternal(
+    return sanitizeTrajectoryJsonValueGuarded(
       {
         type: value.constructor.name || "ArrayBufferView",
         byteLength: value.byteLength,
@@ -59,7 +59,7 @@ function sanitizeTrajectoryJsonValueInternal(
     const output: Record<string, JsonValue> = {}
     for (const [keyValue, entry] of value.entries()) {
       const key = String(keyValue)
-      const sanitized = sanitizeTrajectoryJsonValueInternal(entry, state)
+      const sanitized = sanitizeTrajectoryJsonValueGuarded(entry, state)
       if (sanitized !== undefined) defineOwnValue(output, key, sanitized)
     }
     state.seen.delete(value)
@@ -70,7 +70,7 @@ function sanitizeTrajectoryJsonValueInternal(
     state.seen.add(value)
     const output: JsonValue[] = []
     for (const entry of value.values()) {
-      const sanitized = sanitizeTrajectoryJsonValueInternal(entry, state)
+      const sanitized = sanitizeTrajectoryJsonValueGuarded(entry, state)
       output.push(sanitized ?? null)
     }
     state.seen.delete(value)
@@ -82,7 +82,7 @@ function sanitizeTrajectoryJsonValueInternal(
     const output: JsonValue[] = []
     const length = value.length
     for (let i = 0; i < length; i += 1) {
-      const sanitized = sanitizeTrajectoryJsonValueInternal(value[i], state)
+      const sanitized = sanitizeTrajectoryJsonValueGuarded(value[i], state)
       output.push(sanitized ?? null)
     }
     state.seen.delete(value)
@@ -101,7 +101,7 @@ function sanitizeTrajectoryJsonValueInternal(
     }
     const output: Record<string, JsonValue> = {}
     for (const [key, entry] of entries) {
-      const sanitized = sanitizeTrajectoryJsonValueInternal(entry, state)
+      const sanitized = sanitizeTrajectoryJsonValueGuarded(entry, state)
       if (sanitized !== undefined) defineOwnValue(output, key, sanitized)
     }
     state.seen.delete(value)
