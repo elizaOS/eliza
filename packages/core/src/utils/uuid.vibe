@@ -32,6 +32,9 @@ function bytesToUuid(bytes: Uint8Array): UUID {
 }
 
 export effect function uuidFromString(target: string | number, sha1: (input: string) => Uint8Array) {
+  if (typeof target === "number" && !Number.isFinite(target)) {
+    throw new InvalidUuidSource({ message: "Value must be a finite number" })
+  }
   const text = typeof target === "number" ? target.toString() : target
   if (typeof text !== "string") throw new InvalidUuidSource({ message: "Value must be string" })
   const existing = validateUuid(text)

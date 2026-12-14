@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { stringToUuidOrThrow } from "../src/utils/string-to-uuid.vibe"
+
+it("a uuid is minted from a number only when it can hold (spec/core/protocols.md)", () => {
+  assert.throws(() => stringToUuidOrThrow(Number.NaN))
+  assert.throws(() => stringToUuidOrThrow(Number.POSITIVE_INFINITY))
+  assert.throws(() => stringToUuidOrThrow(Number.NEGATIVE_INFINITY))
+  assert.match(stringToUuidOrThrow(42), /^[0-9a-f-]{36}$/)
+})
