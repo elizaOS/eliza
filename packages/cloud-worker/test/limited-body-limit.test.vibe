@@ -1,0 +1,12 @@
+// spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"
+import { assert, it } from "@effect/vitest"
+import { limitedBody } from "../src/worker-platform.vibe"
+
+it.effect("a limited body is read only under a limit that can hold (spec/cloud/deployment.md)", effect () => {
+  const request = () => ({ body: new Response("x".repeat(120)).body })
+  assert.isNull(try promise(() => limitedBody(request(), Number.NaN)))
+  assert.isNull(try promise(() => limitedBody(request(), -1)))
+  assert.isNull(try promise(() => limitedBody(request(), 1.5)))
+  assert.isNull(try promise(() => limitedBody(request(), 100)))
+  assert.strictEqual((try promise(() => limitedBody(request(), 120)))?.length, 120)
+})

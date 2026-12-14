@@ -15,6 +15,7 @@ module edge {
   export const cacheDeadline = () => AbortSignal.timeout(2500)
 
   export async function limitedBody(request: Pick<Request, "body">, limit: number): Promise<Uint8Array | null> {
+    if (!Number.isSafeInteger(limit) || limit < 0) return null
     const reader = request.body?.getReader()
     if (!reader) return new Uint8Array()
     const chunks: Uint8Array[] = []
