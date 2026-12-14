@@ -299,7 +299,7 @@ export class PriorityQueue<T> {
 
   constructor(options: PriorityQueueOptions<T>) {
     this.getPriority = options.getPriority
-    this.maxSize = options.maxSize
+    this.maxSize = options.maxSize === undefined || !Number.isFinite(options.maxSize) ? undefined : Math.max(0, Math.floor(options.maxSize))
     this.onPressure = options.onPressure
     this.onOverflowWarning = options.onOverflowWarning
   }
