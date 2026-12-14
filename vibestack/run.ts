@@ -1190,6 +1190,7 @@ export function parseCommandString(command: string): ParsedCommand | undefined {
       inToken = true;
     }
   }
+  if (quote !== null) return undefined;
   if (inToken) tokens.push({ value: current, quotedBeforeEq });
   if (tokens.length === 0) return undefined;
 
@@ -1203,7 +1204,7 @@ export function parseCommandString(command: string): ParsedCommand | undefined {
     env[match[1]!] = match[2]!;
     idx += 1;
   }
-  if (idx >= tokens.length) return undefined;
+  if (idx >= tokens.length || tokens[idx]!.value === "") return undefined;
   return {
     command: tokens[idx]!.value,
     args: tokens.slice(idx + 1).map((t) => t.value),
