@@ -10,6 +10,7 @@ it("blank-rendering text reads as unset", () => {
   assert.strictEqual(calendarApiText("\uE000"), undefined)
   assert.strictEqual(calendarApiText("\u0378"), undefined)
   assert.strictEqual(calendarApiText("e\u0301"), "e\u0301")
+  assert.strictEqual(calendarApiText("event\u200b"), "event")
 })
 
 it("no calendar event is mutated under a blank-rendering event or mutation id", async () => {
@@ -21,6 +22,9 @@ it("no calendar event is mutated under a blank-rendering event or mutation id", 
   await assert.rejects(api.updateLifeOpsCalendarEvent("\u200b", { expectedProviderVersion: "v1", idempotencyKey: "key-1" } as never))
   await assert.rejects(api.createLifeOpsCalendarEvent({ title: "Dentist", idempotencyKey: "\u2800" } as never))
   await assert.rejects(api.deleteLifeOpsCalendarEvent("event-1", { expectedProviderVersion: "v\u200b1", idempotencyKey: "key-1" } as never))
+  await assert.rejects(api.deleteLifeOpsCalendarEvent("\u2800", { expectedProviderVersion: "v1", idempotencyKey: "key-1" } as never))
+  await assert.rejects(api.respondToLifeOpsCalendarEvent("event-1", { expectedProviderVersion: "v1", idempotencyKey: "key\u200b-1" } as never))
+  await assert.rejects(api.respondToLifeOpsCalendarEvent("\u0301event-1", { expectedProviderVersion: "v1", idempotencyKey: "key-1" } as never))
   assert.strictEqual(calls.length, 0)
   await api.updateLifeOpsCalendarEvent(" event-1 ", { expectedProviderVersion: " v1 ", idempotencyKey: " key-1 " } as never)
   assert.strictEqual(calls[0].path, "/api/lifeops/calendar/events/event-1")
