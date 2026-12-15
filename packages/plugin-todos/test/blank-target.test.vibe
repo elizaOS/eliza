@@ -1,0 +1,58 @@
+// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
+import { assert, it } from "@effect/vitest"
+import { todoTargetId, todoTargetText, parseTarget } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(todoTargetText("\u200b"), undefined)
+  assert.strictEqual(todoTargetText("\u2800"), undefined)
+  assert.strictEqual(todoTargetText("\uFFFC"), undefined)
+  assert.strictEqual(todoTargetText("\u{16FE4}"), undefined)
+  assert.strictEqual(todoTargetText("\u11A7"), undefined)
+  assert.strictEqual(todoTargetText("\u11FF"), undefined)
+  assert.strictEqual(todoTargetText("\u0301"), undefined)
+  assert.strictEqual(todoTargetText("\uFFFF"), undefined)
+  assert.strictEqual(todoTargetText("\uD800"), undefined)
+  assert.strictEqual(todoTargetText("\uE000"), undefined)
+  assert.strictEqual(todoTargetText("\u0378"), undefined)
+  assert.strictEqual(todoTargetText("e\u0301"), "e\u0301")
+  assert.strictEqual(todoTargetText("report\u200b"), "report")
+  assert.strictEqual(todoTargetText("Ana \u0301"), "Ana")
+  assert.strictEqual(todoTargetText("status"), "status")
+  assert.strictEqual(todoTargetText("class"), "class")
+  assert.strictEqual(todoTargetText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(todoTargetText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoTargetText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("select no to-do by a blank-rendering target", () => {
+  assert.strictEqual(todoTargetText("Buy milk"), "Buy milk")
+  assert.strictEqual(todoTargetText("\u200bBuy milk"), "Buy milk")
+  assert.strictEqual(todoTargetText("\u200b"), undefined)
+  assert.deepStrictEqual(parseTarget("\u200b", { todos: [{ todoId: 1, content: "\u200b", todoStatus: "TodoPending" }] } as never), { content: "", todoId: 0 })
+  assert.deepStrictEqual(parseTarget("\u200bbuy milk", { todos: [{ todoId: 2, content: "Buy milk", todoStatus: "TodoPending" }] } as never), { content: "Buy milk", todoId: 0 })
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(todoTargetText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(todoTargetText("hello \u{E0100}"), "hello")
+  assert.strictEqual(todoTargetText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(todoTargetText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(todoTargetText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(todoTargetText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(todoTargetText("\u180B"), undefined)
+  assert.strictEqual(todoTargetText("\u034F"), undefined)
+})
+
+it("loose matching keeps stored spellings distinct", () => {
+  const row = (todoId: number, content: string) => ({ todoId, content, todoStatus: "TodoPending" })
+  assert.deepStrictEqual(parseTarget("buy milk", { todos: [row(1, "\u200bBuy milk")] } as never), { content: "\u200bBuy milk", todoId: 0 })
+  assert.deepStrictEqual(parseTarget("buy milk", { todos: [row(1, "Buy milk"), row(2, "\u200bBuy milk")] } as never), { content: "buy milk", todoId: 0 })
+})
+
+it("a blank-edged t-N reference still selects by id", () => {
+  const state = { todos: [{ todoId: 1, content: "Buy milk", todoStatus: "TodoPending" }] } as never
+  assert.deepStrictEqual(parseTarget("t-1\u200b", state), { content: "t-1", todoId: 1 })
+  assert.deepStrictEqual(parseTarget("\u200bt-1", state), { content: "t-1", todoId: 1 })
+  assert.deepStrictEqual(parseTarget("t-1", state), { content: "t-1", todoId: 1 })
+  assert.deepStrictEqual(parseTarget("\u200b", state), { content: "", todoId: 0 })
+})
