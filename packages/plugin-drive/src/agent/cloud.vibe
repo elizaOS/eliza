@@ -1,4 +1,4 @@
-// spec/drive/index.md, "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval"; spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action"
+// spec/drive/index.md, "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval"; spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action"; spec/drive/index.md, "The agent reads managed Drive through the device's broker when the host names one, and otherwise through its cloud link"; spec/drive/index.md, "The drive broker's bearer leaves only to its shape check and the authorization header of a broker read"
 import { cloudServiceType, type CloudLinkService } from "@elizaos/agent-host"
 import { serviceContractKey, serviceOf, type IAgentRuntime } from "@elizaos/core"
 import {
@@ -7,6 +7,9 @@ import {
   type DriveAccount, type DriveAccountTier, type DriveFailure, type DriveScopeContext, type ManagedDriveClient,
   type ManagedDriveTransport,
 } from "@elizaos/plugin-drive-client"
+import { FetchHttpClient, type HttpClient } from "effect/http"
+import { driveReaderOf, managedDriveReadBrokerToken, Schemas, type SecretDriveBrokerBearer } from "../../gen/drive.effect.vibe"
+import { driveBrokerPrivate, driveBrokerTransport } from "./broker.vibe"
 
 const cloudLinkKey = serviceContractKey<typeof cloudServiceType, CloudLinkService>(
   cloudServiceType,
@@ -60,9 +63,31 @@ export function cloudLinkTransport(link: CloudLinkService): ManagedDriveTranspor
   }
 }
 
+export function driveTransportOf(
+  endpoint: string,
+  bearer: Redacted.Redacted<SecretDriveBrokerBearer> | undefined,
+  http: Layer.Layer<HttpClient.HttpClient>,
+  link: CloudLinkService | undefined,
+): ManagedDriveTransport | undefined {
+  switch (driveReaderOf(endpoint !== "", driveBrokerPrivate(endpoint, bearer), link !== undefined)) {
+    case "DeviceDriveBroker": return bearer === undefined ? undefined : driveBrokerTransport(endpoint, bearer, http, link === undefined ? undefined : cloudLinkTransport(link))
+    case "CloudDriveLinkMode": return link === undefined ? undefined : cloudLinkTransport(link)
+    case "DriveNotOffered": return undefined
+  }
+}
+
 export function agentDriveClient(runtime: IAgentRuntime): ManagedDriveClient | undefined {
-  const link = cloudLinkOf(runtime)
-  return link === undefined ? undefined : managedDriveClient(cloudLinkTransport(link))
+  const endpoint = runSync(
+    Effect.provide(
+      orDie(Config.withDefault(Config.String("ELIZA_MANAGED_DRIVE_READ_BROKER"), "")),
+      ConfigProvider.layer(ConfigProvider.fromEnv()),
+    ),
+  )
+  const bearer = typeof runtime.getSecret === "function"
+    ? runtime.getSecret(managedDriveReadBrokerToken.instance, Schemas.SecretDriveBrokerBearer)
+    : undefined
+  const transport = driveTransportOf(endpoint, bearer, FetchHttpClient.layer, cloudLinkOf(runtime))
+  return transport === undefined ? undefined : managedDriveClient(transport)
 }
 
 export type ReadableDriveAccount = DriveAccount & { readonly connectionId: string }

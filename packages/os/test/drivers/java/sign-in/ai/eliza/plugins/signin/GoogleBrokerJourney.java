@@ -33,6 +33,15 @@ public final class GoogleBrokerJourney {
   private static final String CALENDARS = "/api/v1/eliza/google/calendar/calendars?grantId=g1";
   private static final String CALENDAR_FEED = "/api/v1/eliza/google/calendar/feed?grantId=g1&calendarId=primary&expectedAccountId=sub1&timeMin=2026-12-09T00%3A00%3A00.000Z&timeMax=2026-12-10T00%3A00%3A00.000Z&timeZone=UTC";
   private static final String CALENDAR_EVENT = "/api/v1/eliza/google/calendar/events/ev_1-a?grantId=g1&calendarId=primary&expectedAccountId=sub1";
+  private static final String DRIVE_ABOUT = "/api/v1/eliza/google/drive/about?side=owner&grantId=g1";
+  private static final String DRIVE_DRIVES = "/api/v1/eliza/google/drive/drives?side=owner&grantId=g1&pageSize=50";
+  private static final String DRIVE_FILES = "/api/v1/eliza/google/drive/files?side=owner&grantId=g1&pageSize=25&trashed=false";
+  private static final String DRIVE_FILE = "/api/v1/eliza/google/drive/files/file_1-a?side=owner&grantId=g1";
+  private static final String DRIVE_FILE_CONTENT = "/api/v1/eliza/google/drive/files/file_1-a/content?side=owner&grantId=g1&rangeStart=0&rangeEnd=1023&previewKind=agent_text";
+  private static final String DRIVE_FILE_EXPORT = "/api/v1/eliza/google/drive/files/file_1-a/export?side=owner&grantId=g1&mimeType=text%2Fplain";
+  private static final String DRIVE_DOC = "/api/v1/eliza/google/drive/docs/doc_1?side=owner&grantId=g1";
+  private static final String DRIVE_SHEET_VALUES = "/api/v1/eliza/google/drive/sheets/sh_1/values?side=owner&grantId=g1&range=Sheet1!A1%3AB2";
+  private static final String DRIVE_SLIDE = "/api/v1/eliza/google/drive/slides/sl_1?side=owner&grantId=g1";
 
   private GoogleBrokerJourney() {}
 
@@ -141,6 +150,21 @@ public final class GoogleBrokerJourney {
       seen.add(take("calendarPost", ask(first, "POST", "/api/v1/eliza/google/calendar/events", first.bearer(), "", "{}")));
       seen.add(take("calendarPatch", ask(first, "PATCH", "/api/v1/eliza/google/calendar/events/ev_1-a", first.bearer(), "", "{}")));
       seen.add(take("calendarDelete", ask(first, "DELETE", "/api/v1/eliza/google/calendar/events/ev_1-a", first.bearer(), "", null)));
+      seen.add(take("driveAbout", read(first, DRIVE_ABOUT)));
+      seen.add(take("driveDrives", read(first, DRIVE_DRIVES)));
+      seen.add(take("driveFiles", read(first, DRIVE_FILES)));
+      seen.add(take("driveFile", read(first, DRIVE_FILE)));
+      seen.add(take("driveFileContent", read(first, DRIVE_FILE_CONTENT)));
+      seen.add(take("driveFileExport", read(first, DRIVE_FILE_EXPORT)));
+      seen.add(take("driveDoc", read(first, DRIVE_DOC)));
+      seen.add(take("driveSheetValues", read(first, DRIVE_SHEET_VALUES)));
+      seen.add(take("driveSlide", read(first, DRIVE_SLIDE)));
+      seen.add(take("driveFileTraversal", read(first, "/api/v1/eliza/google/drive/files/..%2Fabout?side=owner")));
+      seen.add(take("driveAbuseParam", read(first, "/api/v1/eliza/google/drive/files/file_1-a/content?side=owner&acknowledgeAbuse=true")));
+      seen.add(take("driveRawQueryParam", read(first, "/api/v1/eliza/google/drive/files?side=owner&q=trashed%3Dfalse")));
+      seen.add(take("drivePost", ask(first, "POST", "/api/v1/eliza/google/drive/files", first.bearer(), "", "{}")));
+      seen.add(take("drivePatch", ask(first, "PATCH", "/api/v1/eliza/google/drive/files/file_1-a", first.bearer(), "", "{}")));
+      seen.add(take("driveDelete", ask(first, "DELETE", "/api/v1/eliza/google/drive/files/file_1-a", first.bearer(), "", null)));
       seen.add(take("messageRead", read(first, "/api/v1/eliza/google/gmail/read?messageId=m1")));
       seen.add(take("unlistedField", read(first, "/api/v1/eliza/google/gmail/search?side=owner&messageId=m1")));
       seen.add(take("outsideThePrefix", ask(first, "GET", "", first.bearer(), "", null)));

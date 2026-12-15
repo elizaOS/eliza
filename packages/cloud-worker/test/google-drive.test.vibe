@@ -94,6 +94,16 @@ describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
       assert.strictEqual(aboutOk.headers["cache-control"], "no-store")
     })
 
+    drive.aboutRedirectLocation = "/google/api/drive/v3/files"
+    const beforeRedirectHits = drive.requests.length
+    const aboutRedirected = try cloud.call(`${driveBase}/about`, { headers })
+    drive.aboutRedirectLocation = undefined
+    try check(() => {
+      assert.strictEqual(aboutRedirected.status, 503)
+      assert.strictEqual((aboutRedirected.body as { readonly error?: string }).error, "provider_unavailable")
+      assert.isFalse(drive.requests.slice(beforeRedirectHits).some((req) => req.path === "/drive/v3/files"))
+    })
+
     drive.onBeforeReply = async () => {
       await Effect.runPromise(cloud.inside(disconnectGrant(owner, "drv", "owner")))
     }

@@ -347,6 +347,11 @@ public final class CloudRequestLawCheck {
       List.of("side", "grantId", "expectedAccountId"),
       List.of("side", "grantId", "calendarId", "expectedAccountId", "timeMin", "timeMax", "timeZone"),
       List.of("side", "grantId", "calendarId", "expectedAccountId"),
+      List.of("side", "grantId", "pageSize", "fullTextContains"),
+      List.of("side", "grantId", "q"),
+      List.of("side", "grantId", "rangeStart", "rangeEnd", "previewKind"),
+      List.of("side", "grantId", "acknowledgeAbuse"),
+      List.of("side", "grantId", "range", "valueRenderOption"),
       List.of("side", "messageId"), List.of("grantId"), List.of(""));
     for (GoogleBrokerPolicy.Read read : GoogleBrokerPolicy.Read.values())
       for (List<String> fields : fieldLists)

@@ -1,12 +1,64 @@
-// spec/drive/index.md, "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval"; spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action"; spec/drive/index.md, "DRIVE_READ, DRIVE_EDIT, DRIVE_ORGANIZE, DRIVE_SHARE and the Drive providers are offered to the owner alone in general and drive contexts"
+// spec/drive/index.md, "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval"; spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action"; spec/drive/index.md, "DRIVE_READ, DRIVE_EDIT, DRIVE_ORGANIZE, DRIVE_SHARE and the Drive providers are offered to the owner alone in general and drive contexts"; spec/drive/index.md, "The agent reads managed Drive through the device's broker when the host names one, and otherwise through its cloud link"; spec/drive/index.md, "The drive broker's bearer leaves only to its shape check and the authorization header of a broker read"
+module node {
+  import { Effect, Layer } from "effect"
+  import { HttpClient, HttpClientResponse } from "effect/http"
+
+  export interface DriveBrokerSent {
+    readonly method: string
+    readonly url: string
+    readonly authorization: string | undefined
+  }
+
+  /** @throws {never} */
+  export function driveBrokerHttp(answer: () => { readonly status: number; readonly body: string }) {
+    const sent: DriveBrokerSent[] = []
+    const client = HttpClient.make((request, url) => {
+      sent.push({ method: request.method, url: url.href, authorization: request.headers.authorization })
+      const reply = answer()
+      return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(reply.body, {
+        status: reply.status,
+        headers: { "content-type": "application/json" },
+      })))
+    })
+    return { sent, layer: Layer.succeed(HttpClient.HttpClient, client) }
+  }
+
+  /** @throws {never} */
+  export function withDriveBrokerEnv<A>(endpoint: string | undefined, token: string | undefined, run: () => A): A {
+    const prevUrl = process.env.ELIZA_MANAGED_DRIVE_READ_BROKER
+    const prevToken = process.env.ELIZA_MANAGED_DRIVE_READ_BROKER_TOKEN
+    if (endpoint === undefined) delete process.env.ELIZA_MANAGED_DRIVE_READ_BROKER
+    else process.env.ELIZA_MANAGED_DRIVE_READ_BROKER = endpoint
+    if (token === undefined) delete process.env.ELIZA_MANAGED_DRIVE_READ_BROKER_TOKEN
+    else process.env.ELIZA_MANAGED_DRIVE_READ_BROKER_TOKEN = token
+    try {
+      return run()
+    } finally {
+      if (prevUrl === undefined) delete process.env.ELIZA_MANAGED_DRIVE_READ_BROKER
+      else process.env.ELIZA_MANAGED_DRIVE_READ_BROKER = prevUrl
+      if (prevToken === undefined) delete process.env.ELIZA_MANAGED_DRIVE_READ_BROKER_TOKEN
+      else process.env.ELIZA_MANAGED_DRIVE_READ_BROKER_TOKEN = prevToken
+    }
+  }
+}
+
+import { driveBrokerHttp, withDriveBrokerEnv } from node
 import { assert, it } from "@effect/vitest"
 import { type CloudLinkReply, type CloudLinkRequest, type CloudLinkService } from "@elizaos/agent-host"
 import { AgentRuntime, Service, stringToUuid, type Action, type IAgentRuntime, type Memory, type State, type UUID } from "@elizaos/core"
+import { Schemas } from "../gen/drive.effect.vibe"
 import {
   DRIVE_MIME_TYPES,
   DRIVE_READ_CAPABILITY,
   DRIVE_WRITE_CAPABILITY,
+  DriveChangesDisabled,
+  DriveProtocolFailed,
+  DriveUnreachable,
+  agentDriveClient,
+  buildPromotedDriveReadActions,
+  classifyDriveError,
   driveAccessProvider,
+  driveBrokerTransport,
   driveContext,
   driveEditAction,
   driveOrganizeAction,
@@ -14,6 +66,8 @@ import {
   driveReadAction,
   driveRecentContextProvider,
   driveShareAction,
+  driveTransportOf,
+  managedDriveClient,
   runApprovedDriveAction,
   wrapUntrustedDriveData,
 } from "../src/index.vibe"
@@ -21,6 +75,8 @@ import {
 const story = {
   policy: 'spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action"',
   surface: 'spec/drive/index.md, "DRIVE_READ, DRIVE_EDIT, DRIVE_ORGANIZE, DRIVE_SHARE and the Drive providers are offered to the owner alone in general and drive contexts"',
+  broker: 'spec/drive/index.md, "The agent reads managed Drive through the device\'s broker when the host names one, and otherwise through its cloud link"',
+  bearer: 'spec/drive/index.md, "The drive broker\'s bearer leaves only to its shape check and the authorization header of a broker read"',
 }
 
 class FakeCloudLinkService extends Service implements CloudLinkService {
@@ -485,4 +541,94 @@ it.effect(`Drive reads Docs/Sheets with escaped apostrophe names/Slides, sanitiz
 
   const resolved = try promise(() => approvedWrite(runtime, plainMsg, driveShareAction, { action: "resolve_access_proposal", fileId: "file_1", proposalId: "prop_1", accept: true, role: "commenter" }))
   assert.isTrue(resolved?.success)
+})
+
+it.effect(`Drive reads route through the device broker when named, never fall back on invalid broker inputs, delegate writes to cloudLink, and expose DRIVE_STORAGE_QUOTA similes (${story.broker}; ${story.bearer})`, effect () => {
+  const endpoint = "http://127.0.0.1:41234/__owner-gmail"
+  const bearer = "b".repeat(64)
+  const held = (value: string) => {
+    const decoded = Schema.decodeUnknownOption(Schemas.SecretDriveBrokerBearer)(value)
+    return decoded._tag === "Some" ? Redacted.make(decoded.value) : undefined
+  }
+  const heldBearer = held(bearer)!
+  let brokerReply: { readonly status: number; readonly body: string } = { status: 200, body: "[]" }
+  const server = createFakeDriveServer()
+  const cloud = new FakeCloudLinkService(server.handler, true)
+  const { sent, layer: http } = driveBrokerHttp(() => brokerReply)
+
+  const accountsPath = "/api/v1/eliza/google/accounts?side=owner"
+  effect function readerOf(endpointNamed: string, bearerNamed: string, link: CloudLinkService | undefined) {
+    const transport = driveTransportOf(endpointNamed, held(bearerNamed), http, link)
+    if (transport === undefined) return "not offered"
+    const before = [sent.length, server.state.calls.length]
+    try orDie(transport.request(accountsPath, { method: "GET" }))
+    return sent.length > (before[0] ?? 0) ? "broker" : server.state.calls.length > (before[1] ?? 0) ? "cloud link" : "not offered"
+  }
+
+  assert.strictEqual(try readerOf("", bearer, cloud), "cloud link", `${story.broker}: without a broker the cloud link reads`)
+  assert.strictEqual(try readerOf("", bearer, undefined), "not offered", `${story.broker}: neither broker nor cloud link offers no read`)
+  assert.strictEqual(try readerOf(endpoint, bearer, cloud), "broker", `${story.broker}: a named private broker is the only reader`)
+  assert.strictEqual(try readerOf(endpoint, bearer, undefined), "broker", `${story.broker}: a named private broker reads even without a cloud link`)
+  for (const [named, presented] of [
+    ["http://localhost:41234/__owner-gmail", bearer],
+    ["https://127.0.0.1:41234/__owner-gmail", bearer],
+    ["http://127.0.0.1:41234/other", bearer],
+    ["http://127.0.0.1/__owner-gmail", bearer],
+    [`${endpoint}?x=1`, bearer],
+    [`${endpoint}/`, bearer],
+    ["http://user@127.0.0.1:41234/__owner-gmail", bearer],
+    [endpoint, "short"],
+    [endpoint, ""],
+    [endpoint, `${"t".repeat(63)}!`],
+  ] as const) {
+    assert.strictEqual(try readerOf(named, presented, cloud), "not offered", `${story.broker}: ${named} with invalid broker/bearer fails closed`)
+  }
+  assert.deepEqual(server.state.calls.map((c) => c.path), [accountsPath])
+
+  sent.splice(0)
+  brokerReply = { status: 200, body: JSON.stringify(server.state.accounts) }
+  const brokerOnly = managedDriveClient(driveBrokerTransport(endpoint, heldBearer, http))
+  const accounts = try brokerOnly.driveAccounts("owner")
+  assert.equal(accounts.length, 1)
+  assert.deepEqual(sent.map((s) => [s.method, s.url, s.authorization]), [["GET", `${endpoint}${accountsPath}`, `Bearer ${bearer}`]])
+  assert.isFalse(sent.some((s) => s.url.includes(bearer)), `${story.bearer}: bearer never appears in URL`)
+
+  const writeWithoutCloud = try Effect.result(driveBrokerTransport(endpoint, heldBearer, http).request("/api/v1/eliza/google/drive/files", { method: "POST", body: { name: "Doc" } }))
+  assert.isTrue(Result.isFailure(writeWithoutCloud) && writeWithoutCloud.failure instanceof DriveChangesDisabled)
+
+  const hybrid = driveTransportOf(endpoint, heldBearer, http, cloud)!
+  const beforeWriteBrokerHits = sent.length
+  const created = try hybrid.request("/api/v1/eliza/google/drive/files", { method: "POST", body: { name: "ViaCloud", mimeType: DRIVE_MIME_TYPES.folder } })
+  assert.isDefined(created)
+  assert.equal(sent.length, beforeWriteBrokerHits, `${story.broker}: writes never go to the loopback broker`)
+  assert.isTrue(server.state.calls.some((c) => c.method === "POST" && c.path === "/api/v1/eliza/google/drive/files"))
+
+  brokerReply = { status: 302, body: "" }
+  const redirectRes = try Effect.result(driveBrokerTransport(endpoint, heldBearer, http).request(accountsPath, { method: "GET" }))
+  assert.isTrue(Result.isFailure(redirectRes) && redirectRes.failure instanceof DriveUnreachable)
+
+  brokerReply = { status: 503, body: JSON.stringify({ reason: "cloud-unreachable" }) }
+  const offlineRes = try Effect.result(driveBrokerTransport(endpoint, heldBearer, http).request(accountsPath, { method: "GET" }))
+  assert.isTrue(Result.isFailure(offlineRes) && offlineRes.failure instanceof DriveUnreachable && classifyDriveError(offlineRes.failure) === "offline")
+
+  brokerReply = { status: 403, body: JSON.stringify({ reason: "mail-lease-upgrade-required" }) }
+  const leaseRes = try Effect.result(driveBrokerTransport(endpoint, heldBearer, http).request(accountsPath, { method: "GET" }))
+  assert.isTrue(Result.isFailure(leaseRes) && leaseRes.failure instanceof DriveProtocolFailed && classifyDriveError(leaseRes.failure) === "reauth-required")
+
+  brokerReply = { status: 403, body: JSON.stringify({ error: "access_denied", reason: "capability_missing" }) }
+  const cloudCapRes = try Effect.result(driveBrokerTransport(endpoint, heldBearer, http).request(accountsPath, { method: "GET" }))
+  assert.isTrue(Result.isFailure(cloudCapRes) && cloudCapRes.failure instanceof DriveProtocolFailed && classifyDriveError(cloudCapRes.failure) === "capability-missing")
+
+  const runtime = try createDriveRuntime("drive-broker-env-agent", cloud)
+  assert.isDefined(agentDriveClient(runtime))
+  assert.isUndefined(
+    withDriveBrokerEnv(endpoint, "too-short", () => agentDriveClient(runtime)),
+    `${story.broker}: invalid env bearer fails closed instead of falling back to cloudLink`,
+  )
+  assert.isDefined(withDriveBrokerEnv(endpoint, bearer, () => agentDriveClient(runtime)))
+
+  const quotaAction = buildPromotedDriveReadActions().find((action) => action.name === "DRIVE_STORAGE_QUOTA")
+  assert.isDefined(quotaAction)
+  assert.include(quotaAction?.similes ?? [], "GOOGLE_DRIVE_STORAGE")
+  assert.include(quotaAction?.similes ?? [], "DRIVE_STORAGE")
 })
