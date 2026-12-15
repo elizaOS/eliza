@@ -19,7 +19,8 @@ const RELEASE_VERSION = /^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
 const LATEST_RELEASE_TIMEOUT_MS = 30_000;
 
 export function versionedReleaseTarballUrl(pkg: ReleasePackage, version: string): string {
-  const bare = version.startsWith("v") ? version.slice(1) : version;
+  const trimmed = version.trim();
+  const bare = trimmed.startsWith("v") ? trimmed.slice(1).trim() : trimmed;
   return `${GITHUB_RELEASES_BASE}/download/v${bare}/${pkg}-${bare}.tgz`;
 }
 
@@ -42,7 +43,7 @@ async function latestReleaseVersion(): Promise<string> {
 }
 
 export async function resolveReleaseSpec(version?: string): Promise<string> {
-  const named = !version || version === "latest" ? await latestReleaseVersion() : version;
+  const named = !version?.trim() || version.trim() === "latest" ? await latestReleaseVersion() : version.trim();
   return RELEASE_VERSION.test(named) ? versionedReleaseTarballUrl("vibestack", named) : named;
 }
 
