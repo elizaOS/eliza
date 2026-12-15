@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { openNativePhoneDialer, phoneClient, placeNativePhoneCall, type PhoneNativePlugin, type TelephonyStatus } from "../src/index.vibe"
+import { NativePhoneRefused, openNativePhoneDialer, phoneClient, placeNativePhoneCall, type PhoneNativePlugin, type TelephonyStatus } from "../src/index.vibe"
 
 describe("native phone padded number", () => {
   it.effect("dials and calls the number its padding names", effect () => {
@@ -25,6 +25,13 @@ describe("native phone padded number", () => {
     const client = phoneClient(plugin as never as PhoneNativePlugin)
     try openNativePhoneDialer(" +14155550199 ", client)
     try placeNativePhoneCall(" +14155550199 ", client)
-    try Effect.try(() => assert.deepStrictEqual([dialed, placed], [["+14155550199"], ["+14155550199"]]))
+    const blankDial = openNativePhoneDialer("   ", client) catch (error) =>
+      error instanceof NativePhoneRefused ? error.operation : "unexpected"
+    const blankCall = placeNativePhoneCall("\u200b", client) catch (error) =>
+      error instanceof NativePhoneRefused ? error.operation : "unexpected"
+    try Effect.try(() => assert.deepStrictEqual(
+      [dialed, placed, blankDial, blankCall],
+      [["+14155550199"], ["+14155550199"], "OpenPhoneDialer", "PlaceNativeCall"],
+    ))
   })
 })
