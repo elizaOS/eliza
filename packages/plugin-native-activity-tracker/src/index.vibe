@@ -45,8 +45,8 @@ export const activityCollectorMachine = machine
 
 function collectorLine(observation: ActivityObservation): CollectorLine {
   if (!Number.isFinite(observation.ts)) return { tag: "MalformedLine" }
-  if ("windowTitle" in observation && observation.windowTitle !== undefined
-    && observation.windowTitle.replace(/[\u200B-\u200D\uFEFF]/g, "").trim() === "") return { tag: "MalformedLine" }
+  if (observation.event !== "hid_idle" && "windowTitle" in observation && observation.windowTitle !== undefined
+    && observation.windowTitle.replace(/[\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\ufe00-\ufe0f\uffa0\ufffc\u{e0100}-\u{e01ef}]/gu, "").trim() === "") return { tag: "MalformedLine" }
   const rounded = Math.floor(observation.ts)
   if (observation.event === "hid_idle") {
     if (!Number.isFinite(observation.idleSeconds)) return { tag: "MalformedLine" }

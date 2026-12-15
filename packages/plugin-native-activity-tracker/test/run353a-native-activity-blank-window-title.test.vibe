@@ -7,10 +7,12 @@ describe("parseCollectorLine blank-rendering window title", () => {
       const started = try startActivityCollector("MacCollector", true)
       const blank = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":"com.apple.Safari","appName":"Safari","windowTitle":"\\u200b"}', started.generation)
       const titled = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":"com.apple.Safari","appName":"Safari","windowTitle":"News"}', started.generation)
+      const wordJoiner = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":"com.apple.Safari","appName":"Safari","windowTitle":"\\u2060"}', started.generation)
       try stopActivityCollector()
       try Effect.try(() => {
         assert.strictEqual(Option.isNone(blank), true)
         assert.strictEqual(Option.isSome(titled), true)
+        assert.strictEqual(Option.isNone(wordJoiner), true)
       })
     }
   })
