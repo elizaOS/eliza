@@ -1,0 +1,25 @@
+// spec/reminders/editor.md, "Due time and recurrence always require a due date, due minutes stay in range, list id is valid and subtasks stay bounded"
+import { assert, it } from "@effect/vitest"
+import { alertInstant, createItem, emptyReminders, updateItem } from "../src/document.vibe"
+
+it.effect("a NaN due or alert minute is clamped into range instead of being stored as NaN", () => effect {
+  const start = Date.parse("2026-11-30T14:00:00.000Z")
+  const document = emptyReminders(start)
+  const created = createItem(document, start, {
+    id: "rem-nan",
+    title: "Take pills",
+    dueDate: "2026-12-01",
+    dueMinute: Number.NaN,
+    alertMinutes: Number.NaN,
+  })
+  const patched = updateItem(created.next ?? document, start, "rem-nan", {
+    dueMinute: Number.NaN,
+    alertMinutes: Number.NaN,
+  }).value
+
+  assert.strictEqual(created.value.dueMinute, 0)
+  assert.strictEqual(created.value.alertMinutes, 0)
+  assert.strictEqual(patched?.dueMinute, 0)
+  assert.strictEqual(patched?.alertMinutes, 0)
+  assert.strictEqual(Number.isFinite(alertInstant(created.value, "UTC") ?? Number.NaN), true)
+})
