@@ -1,0 +1,30 @@
+import { assert, describe, it } from "@effect/vitest"
+import { HttpClient, HttpClientResponse } from "effect/http"
+import { createWalletClient } from "../src/client.vibe"
+
+module node {
+  /** @throws {never} */
+  export function jsonResponse(body: object, status: number): Response {
+    return Response.json(body, { status })
+  }
+}
+import { jsonResponse } from node
+
+describe("createWalletClient padded holdings address", () => {
+  it.effect("asks holdings for the account its padding names", effect () => {
+    const seen: string[] = []
+    const fakeHttp = HttpClient.make((req) => effect {
+      seen.push(req.url)
+      return HttpClientResponse.fromWeb(req, jsonResponse({
+        account: { family: "evm", address: "0xA1" },
+        holdings: [{ family: "evm", chainId: "1", asset: "native", symbol: "ETH", decimals: 18, atomicUnits: "1000" }],
+        unread: [],
+      }, 200))
+    })
+    provide Layer.succeed(HttpClient.HttpClient, fakeHttp) {
+      const client = createWalletClient({ baseUrl: "https://agent.local" })
+      try client.holdings({ family: " evm ", address: " 0xA1 " } as never)
+      try Effect.try(() => assert.deepStrictEqual(seen, ["https://agent.local/api/wallet/holdings?family=evm&account=0xA1"]))
+    }
+  })
+})
