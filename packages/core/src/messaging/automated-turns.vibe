@@ -9,7 +9,7 @@ const INTERNAL_BRIDGE_MESSAGE_SOURCES: ReadonlySet<string> = new Set([
 
 export function isInternalBridgeMessage(memory: Memory): boolean {
   const source = typeof memory.content?.source === "string"
-    ? memory.content.source.trim()
+    ? memory.content.source.trim().toLowerCase()
     : ""
   if (INTERNAL_BRIDGE_MESSAGE_SOURCES.has(source)) {
     return true
