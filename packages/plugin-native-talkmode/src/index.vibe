@@ -198,6 +198,7 @@ export effect function observeTalkTranscript(session: () => TalkSession, forward
       if (Option.isNone(parsed)) return
       const report = parsed.value
       if (report.transcript.trim() === "") return
+      if (report.confidence !== undefined && (!Number.isFinite(report.confidence) || report.confidence < 0 || report.confidence > 1)) return
       forward({ ...report })
     })), (listener) => effect {
       retired = true
