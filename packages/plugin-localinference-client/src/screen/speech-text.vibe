@@ -136,6 +136,14 @@ module pure {
       .replace(clockWithMeridiem, clockSaid)
       .replace(bareClockTime, clockSaid)
       .replace(/(?<![\p{L}\d:./-])(\d{1,2})[ \t]*[-–][ \t]*(\d{1,2})(?![\p{L}\d:/-]|\.\d)/gu, "$1 to $2")
+      .replace(/(?<![\p{L}\d.])(19|20)(\d\d)(?![\p{L}\d]|\.\d)/gu, (whole: string, century: string, rest: string) => {
+        const tail = Number(rest)
+        if (whole === "2000") return "two thousand"
+        if (tail === 0) return `${numberWords(Number(century))} hundred`
+        if (tail < 10) return `${numberWords(Number(century))} oh ${ones[tail] ?? rest}`
+        if (tail < 20) return `${numberWords(Number(century))} ${ones[tail] ?? rest}`
+        return `${numberWords(Number(century))} ${tens[Math.floor(tail / 10)] ?? ""}${tail % 10 === 0 ? "" : `-${ones[tail % 10] ?? ""}`}`
+      })
       .replace(/(?<=\d)[ \t]?%(?![\p{L}\d])/gu, " percent")
       .replace(/(?<=\p{L}):(?=[ \t]+\S)/gu, ",")
       .replace(/\s+/g, " ")
