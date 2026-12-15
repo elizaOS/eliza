@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { scoreChunksBm25AndCosine } from "../src/retrieval.vibe"
+
+describe("scoreChunksBm25AndCosine duplicate chunk", () => {
+  it.effect("scores each chunk once however often it is listed", effect () => {
+    const chunk = { chunkId: "doc#0", docId: "doc", index: 0, text: "ferry", tokens: ["ferry"] }
+    const scored = scoreChunksBm25AndCosine("ferry", [chunk, chunk] as never)
+    const conflicting = { chunkId: "doc#0", docId: "doc", index: 0, text: "train", tokens: ["train"] }
+    const firstWins = scoreChunksBm25AndCosine("ferry", [chunk, conflicting] as never)
+    const trainGone = scoreChunksBm25AndCosine("train", [chunk, conflicting] as never)
+    try Effect.try(() => {
+      assert.deepStrictEqual(scored.map((item) => item.chunk.chunkId), ["doc#0"])
+      assert.deepStrictEqual(firstWins.map((item) => item.chunk.text), ["ferry"])
+      assert.deepStrictEqual(trainGone, [])
+    })
+  })
+})
