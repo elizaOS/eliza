@@ -55,17 +55,26 @@ export function getSetting(
     : resolveSetting(runtime, key, { defaultValue })
 }
 
+// A numeric spelling is a parsed token, not visible text recorded as given:
+// blank-rendering characters name nothing wherever they sit, so they are
+// stripped throughout before the digit test (like the boolean reader), while
+// an all-blank value still reads as unset and a visible non-numeric spelling
+// is returned for the caller to reject.
+export function embeddingNumericSettingValue(value: string | undefined): string | undefined {
+  const cleaned = embeddingNumericSettingText(value)
+  return cleaned === undefined ? undefined : cleaned.replace(EMBEDDING_NUMERIC_SETTING_BLANK_RENDERING, "").trim()
+}
+
 export effect function readPositiveIntegerSetting(
   runtime: IAgentRuntime,
   key: string,
   defaultValue: number,
 ): number!EmbeddingProviderFailed {
   const value = getSetting(runtime, key)
-  const cleaned = embeddingNumericSettingText(value)
-  if (cleaned === undefined) {
+  const trimmed = embeddingNumericSettingValue(value)
+  if (trimmed === undefined) {
     return defaultValue
   }
-  const trimmed = cleaned.replace(EMBEDDING_NUMERIC_SETTING_BLANK_RENDERING, "").trim()
   if (!DECIMAL_INTEGER_PATTERN.test(trimmed)) {
     throw providerFailure({ reason: `Setting '${key}' must be a valid integer, got: ${value}` })
   }
