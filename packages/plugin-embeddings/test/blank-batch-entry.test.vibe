@@ -25,4 +25,7 @@ it("embed no blank-rendering batch entry", () => {
   assert.strictEqual(embeddingBatchText("\u200b"), undefined)
   assert.strictEqual(embeddingBatchId("hello"), "hello")
   assert.strictEqual(embeddingBatchId("hel\u200blo"), undefined)
+  assert.strictEqual(embeddingBatchText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(embeddingBatchText("hello\u200b \u0301"), "hello")
+  assert.strictEqual(embeddingBatchText("e\u0301"), "e\u0301")
 })
