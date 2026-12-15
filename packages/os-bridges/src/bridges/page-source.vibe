@@ -89,7 +89,10 @@ export function pageSourceExcerpt(source: string): PageSource | undefined {
     .replace(/ *\n */g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim()
-  return text === "" ? undefined : { text: text.slice(0, MAX_READING_EXCERPT), truncated: text.length > MAX_READING_EXCERPT }
+  if (text === "") return undefined
+  const cut = text.slice(0, MAX_READING_EXCERPT)
+  const whole = /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut
+  return { text: whole, truncated: text.length > MAX_READING_EXCERPT }
 }
 
 type Body =
