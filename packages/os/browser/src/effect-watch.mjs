@@ -414,9 +414,36 @@ export function createEffectWatch(api) {
       tabOrigins.delete(details.tabId);
     }
   });
+  // Tabs already open when this worker starts (a cold start or an MV3
+  // restart) committed before these listeners existed, so seed their
+  // origins: otherwise a service worker's request is pinned on the task
+  // tab while the person's other tab on that site may have sent it. A
+  // commit or a removal during the query wins over the seed.
+  const removedWhileSeeding = new Set();
+  let seeding = true;
   api.tabs.onRemoved.addListener((tabId) => {
+    if (seeding) removedWhileSeeding.add(tabId);
     tabOrigins.delete(tabId);
     watch.forget(tabId);
   });
+  Promise.resolve(api.tabs.query?.({}))
+    .then((tabs) => {
+      for (const tab of tabs ?? []) {
+        if (
+          typeof tab?.id !== "number" ||
+          tabOrigins.has(tab.id) ||
+          removedWhileSeeding.has(tab.id)
+        )
+          continue;
+        try {
+          tabOrigins.set(tab.id, new URL(tab.url).origin);
+        } catch {}
+      }
+    })
+    .catch(() => {})
+    .finally(() => {
+      seeding = false;
+      removedWhileSeeding.clear();
+    });
   return watch;
 }
