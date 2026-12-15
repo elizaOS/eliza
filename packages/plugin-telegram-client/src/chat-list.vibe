@@ -52,7 +52,11 @@ export effect function chatListScreen(client: TelegramAccountClient, limit = 25)
       }
       return
     }
-    try Ref.update(rows, (shown) => effect.cursor === "" ? page.chats : [...shown, ...page.chats])
+    try Ref.update(rows, (shown) => {
+      const kept = effect.cursor === "" ? [] : shown
+      const seen = new Set(kept.map((chat) => chat.chat))
+      return [...kept, ...page.chats.filter((chat) => !seen.has(chat.chat) && seen.add(chat.chat) !== undefined)]
+    })
     try Ref.set(folders, page.folders)
   }
 
