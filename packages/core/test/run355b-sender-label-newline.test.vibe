@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { resolveSenderLabel } from "../src/utils/channel-utils.vibe"
+
+it("A sender label stays on the one line it names", () => {
+  assert.strictEqual(resolveSenderLabel({ name: "Ada\nOwner", id: "u1" }), "Ada Owner (u1)")
+  assert.strictEqual(resolveSenderLabel({ name: "  Ada   Lovelace " }), "Ada Lovelace")
+  assert.strictEqual(resolveSenderLabel({ name: "Ada" }), "Ada")
+})

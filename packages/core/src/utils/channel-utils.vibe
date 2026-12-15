@@ -231,7 +231,7 @@ export type SenderLabelParams = {
 }
 
 function normalizeLabel(value?: string): string | undefined {
-  const trimmed = value?.trim()
+  const trimmed = value?.replace(/[\s\u0000-\u001f\u007f]+/g, " ").trim()
   return trimmed ? trimmed : undefined
 }
 
