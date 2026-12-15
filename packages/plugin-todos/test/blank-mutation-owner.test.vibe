@@ -21,7 +21,7 @@ it("blank-rendering text reads as unset", () => {
 
 it("mutate no to-dos for a blank-rendering owner id", () => {
   assert.strictEqual(todoMutationOwnerId("owner-1"), "owner-1")
-  assert.strictEqual(todoMutationOwnerId("\\u200b"), undefined)
-  assert.strictEqual(todoMutationOwnerId("owner\\u200b-1"), undefined)
-  assert.strictEqual(todoMutationOwnerId("owner-1 \\u0301"), undefined)
+  assert.strictEqual(todoMutationOwnerId("\u200b"), undefined)
+  assert.strictEqual(todoMutationOwnerId("owner\u200b-1"), undefined)
+  assert.strictEqual(todoMutationOwnerId("owner-1 \u0301"), undefined)
 })
