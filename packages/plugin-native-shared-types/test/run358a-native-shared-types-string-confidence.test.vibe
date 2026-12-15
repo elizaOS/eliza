@@ -5,9 +5,12 @@ describe("changedSpeechResults string confidence", () => {
   it.effect("forwards no speech segment whose confidence is not a number", effect () => {
     const segments = changedSpeechResults({
       resultIndex: 0,
-      results: { length: 2,
+      results: { length: 5,
         0: { isFinal: true, 0: { transcript: "coerced", confidence: "0.9" } },
-        1: { isFinal: true, 0: { transcript: "measured", confidence: 0.9 } } },
+        1: { isFinal: true, 0: { transcript: "measured", confidence: 0.9 } },
+        2: { isFinal: true, 0: { transcript: "nan", confidence: Number.NaN } },
+        3: { isFinal: true, 0: { transcript: "infinite", confidence: Number.POSITIVE_INFINITY } },
+        4: { isFinal: true, 0: { transcript: "negative-infinite", confidence: Number.NEGATIVE_INFINITY } } },
     } as never)
     try Effect.try(() => assert.deepStrictEqual(segments.map((segment) => segment.transcript), ["measured"]))
   })
