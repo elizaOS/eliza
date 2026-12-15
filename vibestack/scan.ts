@@ -35,7 +35,7 @@ export function plainText(file: string, text: string): string {
   const lineOf = (at: number) => plain.slice(0, at).split("\n").length;
   const nul = plain.indexOf("\0");
   if (nul >= 0) throw new Error(`${file}:${lineOf(nul)}: NUL characters are not allowed`);
-  const odd = plain.search(/[\r\v\f\^E\u2028\u2029]/);
+  const odd = plain.search(/[\r\v\f\u0085\u2028\u2029]/);
   if (odd >= 0) throw new Error(`${file}:${lineOf(odd)}: line breaks other than \\n are not allowed; save the file with plain line endings`);
   return plain;
 }
