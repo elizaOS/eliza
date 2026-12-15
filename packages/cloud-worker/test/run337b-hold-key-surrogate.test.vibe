@@ -2,6 +2,11 @@ import { assert, it } from "@effect/vitest"
 import { renderHoldKey } from "../src/shared/metering.vibe"
 
 it("A request id with a lone surrogate still renders its hold key", () => {
-  const key = { service: "MeteredInference", caller: "caller", requestId: "req-\ud800", part: { tag: "WholeRequest" } } as never
-  assert.strictEqual(renderHoldKey({ organizationId: "org" }, key).includes("req-%EF%BF%BD"), true)
+  const keyOf = (requestId: string) => ({ service: "MeteredInference", caller: "caller", requestId, part: { tag: "WholeRequest" } }) as never
+  assert.strictEqual(renderHoldKey({ organizationId: "org" }, keyOf("req-\ud800")).includes("req-%uD800"), true)
+  const rendered = ["req-\ud800", "req-\ud801", "req-\ufffd", "req-%uD800", "req-\udc00"].map(
+    (requestId) => renderHoldKey({ organizationId: "org" }, keyOf(requestId)),
+  )
+  assert.strictEqual(new Set(rendered).size, rendered.length)
+  assert.strictEqual(renderHoldKey({ organizationId: "org" }, keyOf("req-1")), "org/inference/caller/req-1/request")
 })
