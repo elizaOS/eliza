@@ -99,7 +99,7 @@ export function getBooleanSetting(
   const value = getSetting(runtime, key)
   if (value === undefined) return defaultValue
   const normalized = value.trim().toLowerCase()
-  return normalized === "true" || normalized === "1" || normalized === "yes"
+  return normalized === "true" || normalized === "1" || normalized === "yes" || normalized === "on"
 }
 
 function nonEmptySetting(runtime: IAgentRuntime, key: string): string | undefined {
