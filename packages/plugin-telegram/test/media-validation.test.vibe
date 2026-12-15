@@ -27,4 +27,6 @@ it.effect("upload file names with an unassigned Telugu code point are refused (s
   assert.isUndefined(sanitizeUploadFileName("report\u0c0dsecret.pdf"))
   assert.isUndefined(sanitizeUploadFileName("a\u0c76b.pdf"))
   assert.strictEqual(sanitizeUploadFileName("report.pdf"), "report.pdf")
+  assert.strictEqual(sanitizeUploadFileName("a\u0c5cb.pdf"), "a\u0c5cb.pdf")
+  assert.strictEqual(sanitizeUploadFileName("\u0c05\u0c06.pdf"), "\u0c05\u0c06.pdf")
 })
