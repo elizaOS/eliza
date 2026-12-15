@@ -60,7 +60,7 @@ export function fieldsOf(event: CalendarEvent): CalendarEventFields {
 export function eventInWindow(event: Pick<CalendarEvent, "startAt" | "endAt">, timeMin: number, timeMax: number): boolean {
   const start = Date.parse(event.startAt)
   const end = Date.parse(event.endAt)
-  return Number.isFinite(start) && Number.isFinite(end) && (end === start ? start >= timeMin && start < timeMax : start < timeMax && end > timeMin)
+  return Number.isFinite(start) && Number.isFinite(end) && end >= start && (end === start ? start >= timeMin && start < timeMax : start < timeMax && end > timeMin)
 }
 
 export function guestAddresses(event: CalendarEvent): readonly string[] {
