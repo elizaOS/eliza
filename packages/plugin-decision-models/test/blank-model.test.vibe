@@ -1,0 +1,27 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"
+import { assert, it } from "@effect/vitest"
+import { decisionModelText, parseSystemOneResult } from "../src/validation.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(decisionModelText("\u200b"), undefined)
+  assert.strictEqual(decisionModelText("\u2800"), undefined)
+  assert.strictEqual(decisionModelText("\uFFFC"), undefined)
+  assert.strictEqual(decisionModelText("\u{16FE4}"), undefined)
+  assert.strictEqual(decisionModelText("\u11A7"), undefined)
+  assert.strictEqual(decisionModelText("\u11FF"), undefined)
+  assert.strictEqual(decisionModelText("\u0301"), undefined)
+  assert.strictEqual(decisionModelText("\uFFFF"), undefined)
+  assert.strictEqual(decisionModelText("\uD800"), undefined)
+  assert.strictEqual(decisionModelText("\uE000"), undefined)
+  assert.strictEqual(decisionModelText("\u0378"), undefined)
+  assert.strictEqual(decisionModelText("e\u0301"), "e\u0301")
+  assert.strictEqual(decisionModelText("report\u200b"), "report")
+  assert.strictEqual(decisionModelText("Ana \u0301"), "Ana")
+})
+
+it.effect("attribute no decision to a blank-rendering model name", effect () => {
+  const blank = try parseSystemOneResult({ answers: {}, model: "\u200b" }, {}, "provider", "fallback-model", 1)
+  assert.strictEqual(blank.model, "fallback-model")
+  const named = try parseSystemOneResult({ answers: {}, model: "model-1" }, {}, "provider", "fallback-model", 1)
+  assert.strictEqual(named.model, "model-1")
+})
