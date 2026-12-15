@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { resolveOpenAIBaseURL } from "../src/config.vibe"
+
+describe("resolveOpenAIBaseURL zero-width provider", () => {
+  it.effect("routes to the provider its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(
+        resolveOpenAIBaseURL((key) => ({ ELIZA_PROVIDER: "cere\u200bbras" }[key]), () => false),
+        "https://api.cerebras.ai/v1",
+      )
+      assert.strictEqual(resolveOpenAIBaseURL(() => undefined, () => false), "https://api.openai.com/v1")
+    })
+  })
+})
