@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { resolveStateDir } from "../src/utils/state-dir.vibe"
+
+it("A relative XDG state home is ignored", () => {
+  assert.strictEqual(resolveStateDir({ XDG_STATE_HOME: "state" } as never, () => "/home/test"), "/home/test/.local/state/eliza")
+  assert.strictEqual(resolveStateDir({ XDG_STATE_HOME: "/srv/state" } as never, () => "/home/test"), "/srv/state/eliza")
+})
