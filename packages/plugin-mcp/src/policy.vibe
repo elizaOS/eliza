@@ -159,7 +159,10 @@ export function filterMcpEnv(declared: Readonly<Record<string, string>>): {
       blocked.push(key)
       continue
     }
-    env[key] = value
+    // The edge-stripped text is what reaches the server, so no blank-rendering
+    // edge rides along on a visible value; interior characters stay as given
+    // and an empty value stays empty.
+    env[key] = value === "" ? "" : mcpEnvValueText(value) ?? value
   }
   return { env, blocked }
 }
