@@ -1,0 +1,21 @@
+import { assert, it } from "@effect/vitest"
+module node {
+  import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import path from "node:path"
+  export { mkdtempSync, rmSync, writeFileSync, tmpdir, path }
+}
+import { launchPlugins } from "../src/dev/launch.vibe"
+
+it("No blank plugin name loads from a launch file", () => {
+  const root = node.mkdtempSync(node.path.join(node.tmpdir(), "run342b-launch-"))
+  try {
+    const launch = node.path.join(root, "launch.json")
+    node.writeFileSync(launch, JSON.stringify({ policy: { plugins: { load: ["a", "  ", ""], product: "b" } } }))
+    assert.deepStrictEqual(launchPlugins(launch), ["a", "b"])
+    node.writeFileSync(launch, JSON.stringify({ policy: { plugins: { load: ["a"], product: " " } } }))
+    assert.deepStrictEqual(launchPlugins(launch), ["a"])
+  } finally {
+    node.rmSync(root, { recursive: true, force: true })
+  }
+})
