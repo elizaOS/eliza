@@ -52,4 +52,20 @@ describe("screen event canonical identity (spec/health/index.md, \"Interval summ
     assert.strictEqual(breakdown.activeMs, 6000)
     assert.strictEqual(breakdown.excludedCount, 2)
   })
+
+  it.effect("reads platform past case and padding only, and app identity by the name it names", () => effect {
+    const ownerId = "owner-1"
+    const batch = try decodeHealthConnectorPayload(ownerId, "raw", {
+      screenEvents: [
+        { subjectId: ownerId, sourceId: "windows", fromMs: 1000, untilMs: 4000, platform: "a/11", appId: "com.example.notes", foreground: true },
+        { subjectId: ownerId, sourceId: "windows", fromMs: 1000, untilMs: 4000, platform: "b/11", appId: "com.example.notes", foreground: true },
+        { subjectId: ownerId, sourceId: "windows", fromMs: 5000, untilMs: 8000, platform: "windows", appId: "C:\\Tools\\notes.exe", foreground: true },
+        { subjectId: ownerId, sourceId: "windows", fromMs: 5000, untilMs: 8000, platform: "windows", appId: "D:\\Other\\notes.exe", foreground: true },
+      ],
+    })
+    // Platform keeps every segment: a/11 and b/11 are different platforms.
+    // App identity is the name the event names, so the same notes.exe
+    // event recorded from two directories counts once.
+    assert.strictEqual(batch.screenEvents.length, 3)
+  })
 })
