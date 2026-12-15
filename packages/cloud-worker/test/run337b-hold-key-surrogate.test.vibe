@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { renderHoldKey } from "../src/shared/metering.vibe"
+
+it("A request id with a lone surrogate still renders its hold key", () => {
+  const key = { service: "MeteredInference", caller: "caller", requestId: "req-\ud800", part: { tag: "WholeRequest" } } as never
+  assert.strictEqual(renderHoldKey({ organizationId: "org" }, key).includes("req-%EF%BF%BD"), true)
+})

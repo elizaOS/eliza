@@ -85,7 +85,7 @@ export type HoldTicket = {
 
 export function renderHoldKey(owner: Pick<HoldOwner, "organizationId">, key: HoldKey): string {
   const part = key.part.tag === "WholeRequest" ? "request" : [key.part.direction, key.part.window].join("-")
-  return [owner.organizationId, serviceName(key.service), key.caller, key.requestId, part].map(encodeURIComponent).join("/")
+  return [owner.organizationId, serviceName(key.service), key.caller, key.requestId, part].map((value) => encodeURIComponent(value.toWellFormed())).join("/")
 }
 
 function serviceName(service: HoldKey["service"]) {
