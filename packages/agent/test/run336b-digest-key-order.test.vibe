@@ -4,4 +4,10 @@ import { digestOf } from "../src/device-actions/operation-schemas/digest.vibe"
 it("Key order does not change an operation digest", () => {
   assert.strictEqual(digestOf({ a: 1, b: { c: 2, d: 3 } }), digestOf({ b: { d: 3, c: 2 }, a: 1 }))
   assert.notStrictEqual(digestOf({ a: 1 }), digestOf({ a: 2 }))
+  assert.strictEqual(digestOf({ at: new Date(0) }), undefined)
+  assert.strictEqual(digestOf({ tags: new Set(["a"]) }), undefined)
+  assert.strictEqual(digestOf({ lookup: new Map([["a", 1]]) }), undefined)
+  assert.strictEqual(digestOf({ run: () => 1 }), undefined)
+  assert.strictEqual(digestOf({ marker: Symbol("a") }), undefined)
+  assert.strictEqual(digestOf([undefined, null]), digestOf([null, null]))
 })
