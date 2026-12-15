@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { parseClampedFloat, parsePositiveFloat } from "../src/utils/number-parsing.vibe"
+
+it("No float reads from a hex or binary spelling", () => {
+  assert.strictEqual(parsePositiveFloat("0x10"), undefined)
+  assert.strictEqual(parseClampedFloat("0b101", { fallback: 1 }), 1)
+  assert.strictEqual(parsePositiveFloat("1.5e2"), 150)
+  assert.strictEqual(parseClampedFloat("-.5", { fallback: 1 }), -0.5)
+})

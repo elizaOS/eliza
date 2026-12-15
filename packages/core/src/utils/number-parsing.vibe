@@ -114,6 +114,9 @@ export function parsePositiveFloat(
 ): number | undefined {
   const raw = sanitizeNumericText(value)
   if (!raw) return normalizeFallback(options?.fallback)
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(raw)) {
+    return normalizeFallback(options?.fallback)
+  }
 
   const parsed = Number(raw)
   if (!Number.isFinite(parsed) || parsed <= 0) {
@@ -138,6 +141,9 @@ export function parseClampedFloat(
 ): number | undefined {
   const raw = sanitizeNumericText(value)
   if (!raw) return normalizeFallback(options.fallback)
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(raw)) {
+    return normalizeFallback(options.fallback)
+  }
 
   const parsed = Number(raw)
   if (!Number.isFinite(parsed)) return normalizeFallback(options.fallback)
