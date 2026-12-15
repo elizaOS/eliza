@@ -56,6 +56,56 @@ export function hasNonLatinScript(text: string): boolean {
   return NON_LATIN_SCRIPT_RE.test(text)
 }
 
+const BYPASS_PLACEHOLDER_RE = /__ELIZA_(?:SECRET|CONTACT)_(?:[0-9a-f]{8,}_)?\d+__/g
+const BYPASS_ACCENTED_LATIN_RE = /[\u00C0-\u024F]/
+const BYPASS_HANDLE_RE = /(?:^|\s)@[A-Za-z0-9_.-]{2,}/
+const BYPASS_DIGITS_RE = /\d{4,}|\d{2,}[/-]\d{2,}/
+const BYPASS_MULTI_TITLE_RE = /\p{Lu}\p{Ll}+(?:\s+\p{Lu}\p{Ll}+)+/u
+const BYPASS_MID_TITLE_RE = /(?<=[\p{Ll},;:])\s+\p{Lu}\p{Ll}+/u
+const BYPASS_MID_ACRONYM_RE = /(?<=[\p{Ll}])\s+[A-Z]{2,}\b/u
+const BYPASS_TITLE_WORD_RE = /\p{Lu}\p{Ll}+/gu
+const BYPASS_CUE_RE =
+  /\b(?:my name|call me|i am|i'm|born|dob|birth|age|years old|yrs old|mr|mrs|ms|dr|prof|ceo|cto|manager|patient|doctor|husband|wife|mom|dad|mother|father|sister|brother|son|daughter|friend|colleague|client|customer|employee|address|live at|lives at|living in|street|avenue|road|boulevard|apt|suite|zip|postal|passport|license|licence|driver|ssn|itin|tax|iban|routing|account|mrn|medical|insurance|policy|member|visa|mastercard|amex|card|cvv|pin|password|passwd|secret|token|login|username|handle|email|mail|phone|mobile|cell|whatsapp|telegram|company|employer|hospital|clinic|school|university|bank|salary|income|diagnos|prescription|medication|allerg|je m'appelle|adresse|rue|ich hei|geboren|stra|wohne|me llamo|nacido|calle|direcci|meu nome|endere|chiamo|nato|indirizzo)\b/iu
+
+const SAFE_SENTENCE_STARTERS: ReadonlySet<string> = new Set([
+  "The", "This", "That", "These", "Those", "What", "When", "Where", "Why", "How", "Who", "Which",
+  "Can", "Could", "Would", "Should", "Will", "Do", "Does", "Did", "Is", "Are", "Was", "Were",
+  "Have", "Has", "Had", "Please", "Thanks", "Thank", "Yes", "No", "Ok", "Okay", "Sure", "Here",
+  "There", "Let", "Make", "Use", "Run", "Check", "Show", "List", "Get", "Set", "Add", "Remove",
+  "Delete", "Update", "Create", "Find", "Search", "Explain", "Describe", "Write", "Help", "Note",
+  "Warning", "Error", "Info", "Return", "Output", "Input", "Format", "Answer", "Respond", "Always",
+  "Never", "Only", "Keep", "Follow", "If", "While", "For", "In", "On", "At", "To", "From", "With",
+  "By", "About", "After", "Before", "All", "Any", "Some", "Each", "Every", "Not", "But", "And",
+  "Or", "So", "Also", "Just", "Now", "Then", "First", "Second", "Next", "Finally", "Remember",
+  "Important", "System", "User", "Assistant", "Tool", "Function", "Summary", "Result", "Status",
+  "Success", "Failed", "Done", "Ready", "True", "False", "Null", "None", "Default", "Option",
+  "Step", "Example", "Code", "File", "Path", "Line", "Type", "Value", "Key", "Data", "Text",
+  "Message", "Response", "Request", "Query", "Prompt", "Context", "Memory", "Task", "Action",
+  "State", "Config", "Settings", "Model", "Provider", "Plugin", "Service", "Agent", "Eliza",
+  "You", "We", "They", "It",
+])
+
+export function shouldBypassNeuralPii(residualText: string): boolean {
+  if (!residualText) return true
+  const stripped = residualText.includes("__ELIZA_")
+    ? residualText.replace(BYPASS_PLACEHOLDER_RE, " ").trim()
+    : residualText.trim()
+  if (stripped.length < 3) return true
+  if (hasNonLatinScript(stripped)) return false
+  if (BYPASS_ACCENTED_LATIN_RE.test(stripped)) return false
+  if (BYPASS_DIGITS_RE.test(stripped)) return false
+  if (BYPASS_HANDLE_RE.test(stripped)) return false
+  if (BYPASS_CUE_RE.test(stripped)) return false
+  if (BYPASS_MULTI_TITLE_RE.test(stripped)) return false
+  if (BYPASS_MID_TITLE_RE.test(stripped)) return false
+  if (BYPASS_MID_ACRONYM_RE.test(stripped)) return false
+  BYPASS_TITLE_WORD_RE.lastIndex = 0
+  for (const match of stripped.matchAll(BYPASS_TITLE_WORD_RE)) {
+    if (!SAFE_SENTENCE_STARTERS.has(match[0])) return false
+  }
+  return true
+}
+
 export interface EntitySpan {
   readonly kind: string
 
@@ -72,6 +122,8 @@ export interface PiiEntityRecognizer {
   readonly name: string
 
   recognize(text: string): Promise<EntitySpan[]>
+
+  recognizeBatch?(texts: readonly string[]): Promise<EntitySpan[][]>
 }
 
 export const PII_ENTITY_RECOGNIZER_SERVICE = "pii_entity_recognizer"
@@ -82,6 +134,7 @@ export interface PiiEntityRecognizerService {
   getRecognizer(): PiiEntityRecognizer | null
   isEnabled?(): boolean
   setEnabled?(enabled: boolean): Promise<void>
+  isLoaded?(): boolean
 }
 
 export interface RegexEntityRecognizerOptions {
@@ -90,10 +143,36 @@ export interface RegexEntityRecognizerOptions {
   email?: boolean
 
   phone?: boolean
+
+  dob?: boolean
+
+  accountId?: boolean
+
+  medicalId?: boolean
+
+  bankAccount?: boolean
 }
 
 const STREET_ADDRESS =
   /\b\d{1,6}[A-Za-z]?\s+(?:[\p{Lu}\p{Lt}][\p{L}\p{M}.'-]*|\d{1,4}(?:st|nd|rd|th|ST|ND|RD|TH))\s+(?:(?:(?:of|the|de|del|la|du|des|van|von)\s+)?(?:[\p{Lu}\p{Lt}][\p{L}\p{M}.'-]*|\d{1,4}(?:st|nd|rd|th|ST|ND|RD|TH))\s+){0,4}(?:(?:Street|Avenue|Boulevard|Road|Lane|Drive|Court|Way|Terrace|Place|Circle|Highway|Parkway|Loop|Trail|Plaza|Square|Row|Alley|Crescent|Pike|Walk|Path)\b|(?:St|Ave|Blvd|Rd|Ln|Dr|Ct|Ter|Pl|Cir|Hwy|Pkwy|Trl|Sq|Cres)\b\.?)(?:,?\s*(?:#\s*|(?:[Aa]pt|APT|[Ss]uite|SUITE|[Ss]te|STE|[Uu]nit|UNIT|[Ff]loor|FLOOR|[Ff]l|FL|[Bb]ldg|BLDG|[Rr]oom|ROOM|[Rr]m|RM)\b\.?\s+)[A-Za-z0-9]+(?:[-/][A-Za-z0-9]+)*)?(?:,\s*[\p{Lu}\p{Lt}][\p{L}\p{M}.'-]*(?:\s+[\p{Lu}\p{Lt}][\p{L}\p{M}.'-]*){0,3})?(?:,\s*[A-Z]{2})?(?:\s+\d{5}(?:-\d{4})?)?/gu
+
+const CUED_DOB =
+  /\b(?:dob|d\.o\.b\.|date\s+of\s+birth|birth\s*date|born(?:\s+on)?|geburtsdatum|geboren(?:\s+am)?|date\s+de\s+naissance|n[ée]e?\s+le|fecha\s+de\s+nacimiento|nacido\s+el|data\s+di\s+nascita|data\s+de\s+nascimento)\s*(?:is\s+|[:=#-]\s*)(\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2},?\s+\d{4}|\d{1,2}\s+(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{4})\b/giu
+
+const PREFIXED_ACCOUNT_ID =
+  /\b(?:(?:[A-Z]{2}-)?(?:ACCT|ACC|CUST|EMP|POL|MBR|PAT)[-_][A-Z0-9]{2,}(?:[-_][A-Z0-9]{2,})*)\b/g
+
+const CUED_ACCOUNT_ID =
+  /\b(?:account|customer|employee|member|policy|client)\s*(?:id|number|no\.?|#)\s*(?:is\s+|[:=#-]\s*)([A-Z]{1,4}[-_]?\d{4,}[A-Z0-9_-]*|\d{6,16})\b/gi
+
+const PREFIXED_MEDICAL_ID =
+  /\b(?:MRN|HC|MED)[-_]?\d{5,12}\b/g
+
+const CUED_MEDICAL_ID =
+  /\b(?:medical\s+record(?:\s+(?:number|no\.?|#))?|patient\s+(?:id|number|no\.?|#)|health\s*(?:card|insurance)\s*(?:id|number|no\.?|#)|mrn)\s*(?:is\s+|[:=#]\s*|\s+)([A-Z0-9]{2,}[-_]?[A-Z0-9-]{4,})\b/gi
+
+const CUED_BANK_ACCOUNT =
+  /\b(?:routing(?:\s+(?:number|no\.?|#))?|aba(?:\s+routing)?|bank\s+account(?:\s+(?:number|no\.?|#))?|checking(?:\s+account)?(?:\s+(?:number|no\.?|#))?|savings(?:\s+account)?(?:\s+(?:number|no\.?|#))?|sort\s+code|swift(?:\/bic)?)\s*(?:is\s+|[:=#-]\s*)(\d{2}-\d{2}-\d{2}|\d{8,17})\b/gi
 
 const UNSPACED_SCRIPT_CHAR =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Tibetan}\p{Script=Bopomofo}\p{Script=Yi}\u30FC\u3005-\u3007]/u
@@ -108,7 +187,7 @@ function escapeRegExp(literal: string): string {
 
 export class RegexEntityRecognizer implements PiiEntityRecognizer {
   readonly name = "regex"
-  private readonly detectors: { kind: string; pattern: RegExp }[]
+  private readonly detectors: { kind: string; pattern: RegExp; captureGroup?: number }[]
   private readonly detectEmail: boolean
   private readonly detectPhone: boolean
 
@@ -119,9 +198,23 @@ export class RegexEntityRecognizer implements PiiEntityRecognizer {
     if (options.address !== false) {
       this.detectors.push({ kind: "address", pattern: STREET_ADDRESS })
     }
+    if (options.dob !== false) {
+      this.detectors.push({ kind: "dob", pattern: CUED_DOB, captureGroup: 1 })
+    }
+    if (options.accountId !== false) {
+      this.detectors.push({ kind: "account_id", pattern: PREFIXED_ACCOUNT_ID })
+      this.detectors.push({ kind: "account_id", pattern: CUED_ACCOUNT_ID, captureGroup: 1 })
+    }
+    if (options.medicalId !== false) {
+      this.detectors.push({ kind: "medical_id", pattern: PREFIXED_MEDICAL_ID })
+      this.detectors.push({ kind: "medical_id", pattern: CUED_MEDICAL_ID, captureGroup: 1 })
+    }
+    if (options.bankAccount !== false) {
+      this.detectors.push({ kind: "bank_account", pattern: CUED_BANK_ACCOUNT, captureGroup: 1 })
+    }
   }
 
-  recognize(text: string): Promise<EntitySpan[]> {
+  private recognizeSync(text: string): EntitySpan[] {
     const spans: EntitySpan[] = []
     if (text) {
       if (this.detectEmail) {
@@ -129,14 +222,16 @@ export class RegexEntityRecognizer implements PiiEntityRecognizer {
           spans.push({ kind: "email", ...span })
         }
       }
-      for (const { kind, pattern } of this.detectors) {
+      for (const { kind, pattern, captureGroup } of this.detectors) {
         pattern.lastIndex = 0
         for (const match of text.matchAll(pattern)) {
-          const raw = match[0]
+          const raw = captureGroup !== undefined ? match[captureGroup] : match[0]
+          if (!raw) continue
           const leadingTrim = raw.length - raw.trimStart().length
           const value = raw.trim()
           if (!value) continue
-          const start = (match.index ?? 0) + leadingTrim
+          const relOffset = captureGroup !== undefined ? match[0].lastIndexOf(raw) : 0
+          const start = (match.index ?? 0) + Math.max(0, relOffset) + leadingTrim
           spans.push({ kind, value, start, end: start + value.length })
         }
       }
@@ -146,7 +241,15 @@ export class RegexEntityRecognizer implements PiiEntityRecognizer {
         }
       }
     }
-    return Promise.resolve(spans)
+    return spans
+  }
+
+  recognize(text: string): Promise<EntitySpan[]> {
+    return Promise.resolve(this.recognizeSync(text))
+  }
+
+  recognizeBatch(texts: readonly string[]): Promise<EntitySpan[][]> {
+    return Promise.resolve(texts.map((text) => this.recognizeSync(text)))
   }
 }
 
@@ -302,20 +405,17 @@ export class CompositeEntityRecognizer implements PiiEntityRecognizer {
   recognize(text: string): Promise<EntitySpan[]> {
     return runDetached(recognizeComposite(this.recognizers, this.blocklistLower, text))
   }
+
+  recognizeBatch(texts: readonly string[]): Promise<EntitySpan[][]> {
+    return runDetached(recognizeCompositeBatch(this.recognizers, this.blocklistLower, texts))
+  }
 }
 
-effect function recognizeComposite(
-  recognizers: readonly PiiEntityRecognizer[],
+function mergeRecognizerBatches(
+  batches: readonly EntitySpan[][],
   blocklistLower: ReadonlySet<string>,
   text: string,
-) {
-  if (!text) return []
-
-  const batches = try forEach(
-    recognizers,
-    (recognizer) => foreign(() => recognizer.recognize(text)),
-    { concurrency: "unbounded" },
-  )
+): EntitySpan[] {
   const candidates = batches
     .flatMap((spans, order) =>
       spans
@@ -358,14 +458,63 @@ effect function recognizeComposite(
   return kept
 }
 
+effect function recognizeComposite(
+  recognizers: readonly PiiEntityRecognizer[],
+  blocklistLower: ReadonlySet<string>,
+  text: string,
+) {
+  if (!text) return []
+
+  const batches = try forEach(
+    recognizers,
+    (recognizer) => foreign(() => recognizer.recognize(text)),
+    { concurrency: "unbounded" },
+  )
+  return mergeRecognizerBatches(batches, blocklistLower, text)
+}
+
+effect function recognizeCompositeBatch(
+  recognizers: readonly PiiEntityRecognizer[],
+  blocklistLower: ReadonlySet<string>,
+  texts: readonly string[],
+) {
+  if (texts.length === 0) return []
+  const perRecognizer = try forEach(
+    recognizers,
+    (recognizer) =>
+      foreign(() =>
+        recognizer.recognizeBatch
+          ? recognizer.recognizeBatch(texts)
+          : Promise.all(texts.map((text) => (text ? recognizer.recognize(text) : Promise.resolve([])))),
+      ),
+    { concurrency: "unbounded" },
+  )
+  return texts.map((text, index) =>
+    text
+      ? mergeRecognizerBatches(
+        perRecognizer.map((batch) => batch[index] ?? []),
+        blocklistLower,
+        text,
+      )
+      : [],
+  )
+}
+
 export interface CachingEntityRecognizerOptions {
   readonly maxEntries?: number
   readonly maxTextLength?: number
   readonly cacheKeyPrefix?: string | (() => string | null)
 }
 
-const DEFAULT_RECOGNIZER_CACHE_MAX_ENTRIES = 512
+const DEFAULT_RECOGNIZER_CACHE_MAX_ENTRIES = 2048
 const DEFAULT_RECOGNIZER_CACHE_MAX_TEXT_LENGTH = 65_536
+const DIRECT_CACHE_KEY_MAX_LENGTH = 128
+
+function recognizerCacheKey(prefix: string, text: string): string {
+  return text.length < DIRECT_CACHE_KEY_MAX_LENGTH
+    ? `${prefix}\0s\0${text}`
+    : `${prefix}\0h\0${text.length}\0${sha256Hex(text)}`
+}
 
 export class CachingEntityRecognizer implements PiiEntityRecognizer {
   readonly name: string
@@ -406,6 +555,17 @@ export class CachingEntityRecognizer implements PiiEntityRecognizer {
     this.cache.clear()
   }
 
+  private storeCacheEntry(key: string, spans: readonly EntitySpan[], generation: number): EntitySpan[] {
+    const snapshot = spans.map((span) => ({ ...span }))
+    if (generation !== this.generation) return snapshot
+    if (this.cache.size >= this.maxEntries) {
+      const oldest = this.cache.keys().next().value
+      if (oldest !== undefined) this.cache.delete(oldest)
+    }
+    this.cache.set(key, snapshot)
+    return snapshot.map((span) => ({ ...span }))
+  }
+
   async recognize(text: string): Promise<EntitySpan[]> {
     if (!text) return []
     const prefix = typeof this.keyPrefix === "function" ? this.keyPrefix() : this.keyPrefix
@@ -414,7 +574,7 @@ export class CachingEntityRecognizer implements PiiEntityRecognizer {
       this.missCount += 1
       return this.inner.recognize(text)
     }
-    const key = `${prefix}\0${text.length}\0${sha256Hex(text)}`
+    const key = recognizerCacheKey(prefix, text)
     const cached = this.cache.get(key)
     if (cached !== undefined) {
       this.cache.delete(key)
@@ -425,14 +585,76 @@ export class CachingEntityRecognizer implements PiiEntityRecognizer {
     this.missCount += 1
     const generation = this.generation
     const spans = await this.inner.recognize(text)
-    if (generation !== this.generation) return spans.map((span) => ({ ...span }))
-    const snapshot = spans.map((span) => ({ ...span }))
-    if (this.cache.size >= this.maxEntries) {
-      const oldest = this.cache.keys().next().value
-      if (oldest !== undefined) this.cache.delete(oldest)
+    return this.storeCacheEntry(key, spans, generation)
+  }
+
+  async recognizeBatch(texts: readonly string[]): Promise<EntitySpan[][]> {
+    if (texts.length === 0) return []
+    const prefix = typeof this.keyPrefix === "function" ? this.keyPrefix() : this.keyPrefix
+    if (prefix === null) return texts.map(() => [])
+
+    const results: EntitySpan[][] = texts.map(() => [])
+    const missTexts: string[] = []
+    const missKeys: (string | null)[] = []
+    const missTargets: number[][] = []
+    const pendingKeyToSlot = new Map<string, number>()
+
+    for (let i = 0; i < texts.length; i += 1) {
+      const text = texts[i]
+      if (!text) continue
+      if (text.length > this.maxTextLength) {
+        this.missCount += 1
+        missTexts.push(text)
+        missKeys.push(null)
+        missTargets.push([i])
+        continue
+      }
+      const key = recognizerCacheKey(prefix, text)
+      const cached = this.cache.get(key)
+      if (cached !== undefined) {
+        this.cache.delete(key)
+        this.cache.set(key, cached)
+        this.hitCount += 1
+        results[i] = cached.map((span) => ({ ...span }))
+        continue
+      }
+      const existingSlot = pendingKeyToSlot.get(key)
+      if (existingSlot !== undefined) {
+        this.hitCount += 1
+        missTargets[existingSlot].push(i)
+        continue
+      }
+      this.missCount += 1
+      const slot = missTexts.length
+      pendingKeyToSlot.set(key, slot)
+      missTexts.push(text)
+      missKeys.push(key)
+      missTargets.push([i])
     }
-    this.cache.set(key, snapshot)
-    return snapshot.map((span) => ({ ...span }))
+
+    if (missTexts.length === 0) return results
+
+    const generation = this.generation
+    const batchSpans = this.inner.recognizeBatch
+      ? await this.inner.recognizeBatch(missTexts)
+      : await Promise.all(missTexts.map((text) => this.inner.recognize(text)))
+
+    for (let slot = 0; slot < missTexts.length; slot += 1) {
+      const spans = batchSpans[slot] ?? []
+      const key = missKeys[slot]
+      const targets = missTargets[slot]
+      if (key !== null) {
+        const cloned = this.storeCacheEntry(key, spans, generation)
+        for (let t = 0; t < targets.length; t += 1) {
+          results[targets[t]] = t === 0 ? cloned : cloned.map((span) => ({ ...span }))
+        }
+      } else {
+        for (const target of targets) {
+          results[target] = spans.map((span) => ({ ...span }))
+        }
+      }
+    }
+    return results
   }
 }
 
@@ -517,6 +739,7 @@ export function canonicalKind(raw: string): string {
       return "username"
     case "ip_address":
     case "ipv4":
+    case "ipv6":
       return "ip_address"
     case "mac_address":
     case "mac-address":

@@ -4,8 +4,8 @@ import {
   type Action, type Asked, type ContextDefinition, type Handled, type IAgentRuntime, type Memory, type Refused, type State,
 } from "@elizaos/core"
 import {
-  DRIVE_MIME_TYPES, extractDocPlainText, extractSlideTextAndNotes, formatSheetValuesAsText,
-  type DriveFile, type DriveListFilter, type ManagedDriveClient,
+  DRIVE_MIME_TYPES, DriveProtocolFailed, classifyDriveError, extractDocPlainText, extractSlideTextAndNotes, formatSheetValuesAsText,
+  type DriveFailure, type DriveFile, type DriveListFilter, type DriveScopeContext, type ManagedDriveClient,
 } from "@elizaos/plugin-drive-client"
 import type { MaybeFlag, MaybeInt, MaybeText } from "../../gen/core__actionInput.effect.vibe"
 import { driveRead } from "../../gen/drive.effect.vibe"
@@ -35,7 +35,68 @@ const noCloudText = "Link this agent to Eliza Cloud to read Google Drive files."
 const ownerOnlyText = "Google Drive is private to the owner in an owner-only conversation."
 
 function decodeBase64Utf8(base64: string): string {
-  return new TextDecoder().decode(Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)))
+  const decoded = new TextDecoder().decode(Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)))
+  return decoded.startsWith("\uFEFF") ? decoded.slice(1) : decoded
+}
+
+function shouldFallbackToWorkspaceExport(error: DriveFailure): boolean {
+  if (!(error instanceof DriveProtocolFailed)) return false
+  const kind = classifyDriveError(error)
+  return kind === "rejected"
+    || kind === "service-unavailable"
+    || kind === "content-too-large"
+    || kind === "capability-missing"
+    || kind === "revision-conflict"
+}
+
+function refusedFromReadFailure(
+  operation: "read_file" | "list_permissions" | "list_access_proposals" | "other",
+  error: DriveFailure,
+): Refused {
+  if (error instanceof DriveProtocolFailed && classifyDriveError(error) === "rejected") {
+    if (error.status === 404) {
+      const text = "Google Drive could not find this file or your connected account does not have access to it."
+      return { refused: text, ...toldOwner(text), data: { failure: "rejected", reason: "not-found" } }
+    }
+    if (error.status === 403 && error.errorCode === "access_denied" && error.reason === "") {
+      if (operation === "list_permissions") {
+        const text = "Google Drive does not allow listing sharing permissions on this file for your connected account. Only file owners or editors with sharing permission can view the full permissions list."
+        return { refused: text, ...toldOwner(text), data: { failure: "rejected", reason: "insufficient-file-permissions" } }
+      }
+      if (operation === "list_access_proposals") {
+        const text = "Google Drive only lets file owners or approvers list pending access requests on a file."
+        return { refused: text, ...toldOwner(text), data: { failure: "rejected", reason: "insufficient-file-permissions" } }
+      }
+      if (operation === "read_file") {
+        const text = "Google Drive denied reading or exporting this file. Check that your connected account has permission to view and copy or export it."
+        return { refused: text, ...toldOwner(text), data: { failure: "rejected", reason: "file-permission-denied" } }
+      }
+    }
+  }
+  return refusedFromFailure(error)
+}
+
+effect function exportWorkspaceTextFallback(
+  client: ManagedDriveClient,
+  file: DriveFile,
+  exportMime: string,
+  scope: DriveScopeContext,
+): { readonly file: DriveFile; readonly bodyText: string; readonly revisionId: string }!DriveFailure {
+  const exported = try client.exportFile(file.id, exportMime, { sourceMimeType: file.mimeType }, scope)
+  return { file, bodyText: decodeBase64Utf8(exported.dataBase64), revisionId: file.headRevisionId ?? "" }
+}
+
+effect function readSheetValues(
+  client: ManagedDriveClient,
+  file: DriveFile,
+  requestedRange: string | undefined,
+  scope: DriveScopeContext,
+): { readonly file: DriveFile; readonly bodyText: string; readonly revisionId: string }!DriveFailure {
+  const sheet = try client.getSheet(file.id, { includeGridData: false }, scope)
+  const firstTitle = sheet.sheets[0]?.title ?? "Sheet1"
+  const range = requestedRange ?? `'${firstTitle.replaceAll("'", "''")}'!A1:Z50`
+  const values = try client.getSheetValues(file.id, range, { valueRenderOption: "FORMATTED_VALUE" }, scope)
+  return { file, bodyText: formatSheetValuesAsText(values), revisionId: file.headRevisionId ?? "" }
 }
 
 function clampLimit(requested: number | undefined, fallback = 25): number {
@@ -105,19 +166,26 @@ async function handleReadFileBody(
   const outcome = await runPromise(withVerifiedDriveGrant(client, accountId, false, effect (scope) => {
     const file = try client.getFile(fileId, scope)
     if (file.mimeType === DRIVE_MIME_TYPES.doc) {
-      const doc = try client.getDoc(file.id, scope)
-      return { file, bodyText: extractDocPlainText(doc), revisionId: doc.revisionId }
+      const docResult = try Effect.result(client.getDoc(file.id, scope))
+      if (Result.isSuccess(docResult)) {
+        return { file, bodyText: extractDocPlainText(docResult.success), revisionId: docResult.success.revisionId }
+      }
+      if (!shouldFallbackToWorkspaceExport(docResult.failure)) throw docResult.failure
+      return try exportWorkspaceTextFallback(client, file, DRIVE_MIME_TYPES.plainText, scope)
     }
     if (file.mimeType === DRIVE_MIME_TYPES.sheet) {
-      const sheet = try client.getSheet(file.id, { includeGridData: false }, scope)
-      const firstTitle = sheet.sheets[0]?.title ?? "Sheet1"
-      const range = requestedRange ?? `'${firstTitle.replaceAll("'", "''")}'!A1:Z50`
-      const values = try client.getSheetValues(file.id, range, { valueRenderOption: "FORMATTED_VALUE" }, scope)
-      return { file, bodyText: formatSheetValuesAsText(values), revisionId: file.headRevisionId ?? "" }
+      const sheetResult = try Effect.result(readSheetValues(client, file, requestedRange, scope))
+      if (Result.isSuccess(sheetResult)) return sheetResult.success
+      if (requestedRange !== undefined || !shouldFallbackToWorkspaceExport(sheetResult.failure)) throw sheetResult.failure
+      return try exportWorkspaceTextFallback(client, file, DRIVE_MIME_TYPES.csv, scope)
     }
     if (file.mimeType === DRIVE_MIME_TYPES.slide) {
-      const deck = try client.getSlide(file.id, scope)
-      return { file, bodyText: extractSlideTextAndNotes(deck), revisionId: deck.revisionId }
+      const deckResult = try Effect.result(client.getSlide(file.id, scope))
+      if (Result.isSuccess(deckResult)) {
+        return { file, bodyText: extractSlideTextAndNotes(deckResult.success), revisionId: deckResult.success.revisionId }
+      }
+      if (!shouldFallbackToWorkspaceExport(deckResult.failure)) throw deckResult.failure
+      return try exportWorkspaceTextFallback(client, file, DRIVE_MIME_TYPES.plainText, scope)
     }
     if (isReadableTextMime(file.mimeType)) {
       if (file.size === 0) return { file, bodyText: "", revisionId: file.headRevisionId ?? "" }
@@ -131,7 +199,7 @@ async function handleReadFileBody(
     }
   }))
   if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
-  if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+  if (outcome.kind === "failed") return refusedFromReadFailure("read_file", outcome.error)
   const { file, bodyText, revisionId } = outcome.value
   const framed = wrapUntrustedDriveData(`file:${file.id}:${file.name}`, bodyText, maxBytes)
   return {
@@ -270,7 +338,7 @@ export const driveReadAction = defineAction(driveRead, {
         access.client!.getFile(asked.fileId, scope),
       ))
       if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
-      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      if (outcome.kind === "failed") return refusedFromReadFailure("other", outcome.error)
       const file = outcome.value
       const summary = [
         `Name: ${sanitizeDriveLabel(file.name, 160)}`,
@@ -300,7 +368,7 @@ export const driveReadAction = defineAction(driveRead, {
         access.client!.listComments(asked.fileId, { pageSize: limit }, scope),
       ))
       if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
-      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      if (outcome.kind === "failed") return refusedFromReadFailure("other", outcome.error)
       const comments = outcome.value.comments.slice(0, DRIVE_MAX_LIST_ITEMS)
       const lines = comments.length === 0
         ? "No comments on this file."
@@ -316,7 +384,7 @@ export const driveReadAction = defineAction(driveRead, {
         access.client!.listPermissions(asked.fileId, { pageSize: DRIVE_MAX_LIST_ITEMS }, scope),
       ))
       if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
-      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      if (outcome.kind === "failed") return refusedFromReadFailure("list_permissions", outcome.error)
       const permissions = outcome.value.permissions.slice(0, DRIVE_MAX_LIST_ITEMS)
       const lines = permissions.length === 0
         ? "No permissions listed."
@@ -332,7 +400,7 @@ export const driveReadAction = defineAction(driveRead, {
         access.client!.listAccessProposals(asked.fileId, { pageSize: DRIVE_MAX_LIST_ITEMS }, scope),
       ))
       if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
-      if (outcome.kind === "failed") return refusedFromFailure(outcome.error)
+      if (outcome.kind === "failed") return refusedFromReadFailure("list_access_proposals", outcome.error)
       const proposals = outcome.value.accessProposals.slice(0, DRIVE_MAX_LIST_ITEMS)
       const lines = proposals.length === 0
         ? "No pending access requests."
@@ -369,7 +437,10 @@ export function buildPromotedDriveReadActions(): readonly Action[] {
       list_comments: { description: "List bounded comments on a Google Drive file.", similes: ["DRIVE_LIST_COMMENTS"] },
       list_permissions: { description: "List who has access to a Google Drive file.", similes: ["DRIVE_LIST_PERMISSIONS"] },
       list_access_proposals: { description: "List pending access requests on a Google Drive file.", similes: ["DRIVE_LIST_ACCESS_PROPOSALS"] },
-      storage_quota: { description: "Check Google Drive storage usage and quota.", similes: ["DRIVE_STORAGE_QUOTA"] },
+      storage_quota: {
+        description: "Check how much Google Drive storage space is used and remaining (total quota, Drive usage, and Trash usage).",
+        similes: ["DRIVE_STORAGE_QUOTA", "DRIVE_STORAGE", "GOOGLE_DRIVE_STORAGE", "DRIVE_QUOTA", "CHECK_DRIVE_STORAGE", "DRIVE_STORAGE_USAGE", "DRIVE_SPACE"],
+      },
     },
   })
 }

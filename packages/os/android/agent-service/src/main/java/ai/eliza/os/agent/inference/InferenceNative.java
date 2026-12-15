@@ -67,4 +67,13 @@ public interface InferenceNative {
   default String scanPii(long session, byte[] utf8, float routeThreshold, float nerThreshold, boolean recallFirst) {
     return null;
   }
+
+  /**
+   * Scans a batch of UTF-8 texts on a PII session and returns a JSON payload matching the UDS
+   * scanPiiBatch wire shape, or null when the native library does not expose batch scanning.
+   */
+  default String scanPiiBatch(
+      long session, byte[][] utf8Texts, float routeThreshold, float nerThreshold, boolean recallFirst) {
+    return null;
+  }
 }

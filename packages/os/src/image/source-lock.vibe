@@ -6,6 +6,7 @@ module node {
   import { createHash } from "node:crypto"
   import { existsSync } from "node:fs"
   import { lstat, readlink, readdir, realpath } from "node:fs/promises"
+  import { availableParallelism } from "node:os"
   import { basename, dirname, join } from "node:path"
   import { fileURLToPath } from "node:url"
   import { promisify } from "node:util"
@@ -70,6 +71,76 @@ module node {
   type WireFile = typeof WireFile.Type
   interface Expected { readonly ref: SourceProfileRef; readonly profile: typeof Profile.Type; readonly inventory: Inventory | undefined; readonly lock: S.SourceLock }
   export interface SourceObservation { readonly lock: S.SourceLock; readonly facts: S.SourceFacts; readonly patches: S.PatchEnvelope[]; readonly reference: SourceProfileRef; readonly projectCount: number; readonly releaseQualified: false }
+  type FileLimiter = <T>(signal: AbortSignal, run: () => Promise<T>) => Promise<T>
+  interface ProjectObservation {
+    readonly project: S.Project
+    readonly indexVisible: boolean
+    readonly indexChanges: readonly S.SourceChange[]
+    readonly changes: readonly S.SourceChange[]
+    readonly ignored: S.IgnoredTree | undefined
+    readonly heads: readonly S.SourceFile[]
+  }
+
+  function parallelism(): number {
+    try {
+      return Math.max(1, availableParallelism())
+    } catch {
+      return 1
+    }
+  }
+  function createFileLimiter(capacity: number): FileLimiter {
+    const limit = Math.max(1, capacity)
+    let active = 0
+    const waiters: (() => void)[] = []
+    return async <T>(signal: AbortSignal, run: () => Promise<T>): Promise<T> => {
+      if (signal.aborted) throw signal.reason ?? new Error("Source observation aborted")
+      if (active >= limit) await new Promise<void>((resolve) => { waiters.push(resolve) })
+      else active += 1
+      try {
+        if (signal.aborted) throw signal.reason ?? new Error("Source observation aborted")
+        return await run()
+      } finally {
+        const next = waiters.shift()
+        if (next !== undefined) next()
+        else active -= 1
+      }
+    }
+  }
+  async function mapBounded<T, R>(items: readonly T[], limit: number, signal: AbortSignal, run: (item: T, signal: AbortSignal) => Promise<R>): Promise<R[]> {
+    if (items.length === 0) return []
+    if (signal.aborted) throw signal.reason ?? new Error("Source observation aborted")
+    const controller = new AbortController()
+    const onAbort = () => controller.abort(signal.reason)
+    signal.addEventListener("abort", onAbort, { once: true })
+    const results = new Array<R>(items.length)
+    let next = 0
+    let failure: { readonly error: unknown } | undefined
+    const worker = async () => {
+      while (failure === undefined && !controller.signal.aborted) {
+        const index = next
+        if (index >= items.length) return
+        next = index + 1
+        try {
+          results[index] = await run(items[index], controller.signal)
+        } catch (error) {
+          if (failure === undefined) {
+            failure = { error }
+            controller.abort(error)
+          }
+          return
+        }
+      }
+    }
+    try {
+      const workers = Math.min(Math.max(1, limit), items.length)
+      await Promise.all(Array.from({ length: workers }, worker))
+      if (failure !== undefined) throw failure.error
+      if (signal.aborted) throw signal.reason ?? new Error("Source observation aborted")
+      return results
+    } finally {
+      signal.removeEventListener("abort", onAbort)
+    }
+  }
 
   function pathWithin(root: string, file: string): string {
     if (file.includes("\\")) throw new Error(`Source path must be explicit: ${file}`)
@@ -125,26 +196,42 @@ module node {
     }
     return { changes, added }
   }
-  async function workingChanges(root: string, project: string, entries: readonly CommittedEntry[], added: readonly string[], signal: AbortSignal): Promise<S.SourceChange[]> {
+  async function observeTrackedChange(root: string, project: string, entry: CommittedEntry): Promise<S.SourceChange | undefined> {
+    const observed = await observeCommittedEntry(root, entry, Number.MAX_SAFE_INTEGER)
+    if (observed.kind === "OpaqueGitlink") return undefined
+    if (observed.kind === "MissingFile") return { tag: "DeletedFile", project, path: entry.path }
+    if (observed.kind === "OtherFile") return { tag: "ChangedKind", project, path: entry.path }
+    if (!trackedEntryAdmitted(entry.mode, observed.kind, true, observed.execBits)) return { tag: "ChangedKind", project, path: entry.path }
+    if (observed.gitBlobSha1 !== entry.oid) return { tag: "ChangedFile", file: { project, path: entry.path, digest: observed.sha256 } }
+    return undefined
+  }
+  async function observeExtraChange(root: string, project: string, path: string): Promise<S.SourceChange> {
+    checkoutPath(root, path)
+    const observed = await observeCommittedEntry(root, { path, mode: "RegularEntry" }, Number.MAX_SAFE_INTEGER)
+    if (observed.kind === "MissingFile") return { tag: "DeletedFile", project, path }
+    if (observed.kind !== "RegularFile" || !trackedEntryAdmitted("RegularEntry", observed.kind, true, observed.execBits)) return { tag: "ChangedKind", project, path }
+    return { tag: "ChangedFile", file: { project, path, digest: observed.sha256 } }
+  }
+  async function workingChanges(
+    root: string,
+    project: string,
+    entries: readonly CommittedEntry[],
+    added: readonly string[],
+    signal: AbortSignal,
+    fileLimit: number,
+    limitFile: FileLimiter,
+  ): Promise<S.SourceChange[]> {
+    const tracked = await mapBounded(entries, fileLimit, signal, (entry, itemSignal) =>
+      limitFile(itemSignal, () => observeTrackedChange(root, project, entry)))
     const changes: S.SourceChange[] = []
-    for (const entry of entries) {
-      const observed = await observeCommittedEntry(root, entry, Number.MAX_SAFE_INTEGER)
-      if (observed.kind === "OpaqueGitlink") continue
-      if (observed.kind === "MissingFile") { changes.push({ tag: "DeletedFile", project, path: entry.path }); continue }
-      if (observed.kind === "OtherFile") { changes.push({ tag: "ChangedKind", project, path: entry.path }); continue }
-      if (!trackedEntryAdmitted(entry.mode, observed.kind, true, observed.execBits)) changes.push({ tag: "ChangedKind", project, path: entry.path })
-      else if (observed.gitBlobSha1 !== entry.oid) changes.push({ tag: "ChangedFile", file: { project, path: entry.path, digest: observed.sha256 } })
-    }
+    for (const change of tracked) if (change !== undefined) changes.push(change)
     const extra = new Set([...added, ...utf8.decode(await git(root, ["ls-files", "--others", "--exclude-standard", "-z"], signal)).split("\0").filter(Boolean)])
     const known = new Set(entries.map((entry) => entry.path))
-    for (const path of [...extra].sort()) {
-      if (known.has(path)) continue
-      checkoutPath(root, path)
-      const observed = await observeCommittedEntry(root, { path, mode: "RegularEntry" }, Number.MAX_SAFE_INTEGER)
-      if (observed.kind === "MissingFile") changes.push({ tag: "DeletedFile", project, path })
-      else if (observed.kind !== "RegularFile" || !trackedEntryAdmitted("RegularEntry", observed.kind, true, observed.execBits)) changes.push({ tag: "ChangedKind", project, path })
-      else changes.push({ tag: "ChangedFile", file: { project, path, digest: observed.sha256 } })
-    }
+    const extraPaths = [...extra].sort().filter((path) => !known.has(path))
+    for (const path of extraPaths) checkoutPath(root, path)
+    const extraChanges = await mapBounded(extraPaths, fileLimit, signal, (path, itemSignal) =>
+      limitFile(itemSignal, () => observeExtraChange(root, project, path)))
+    for (const change of extraChanges) changes.push(change)
     return changes
   }
   function expectedDigest(file: WireFile): string { return "link" in file ? digest(new TextEncoder().encode(file.link)) : file.sha256 }
@@ -349,20 +436,66 @@ module node {
     }
     return (await resolveRelease(selected)) ?? 0
   }
+  async function observeProject(
+    root: string,
+    project: string,
+    ignoredProjects: ReadonlySet<string>,
+    patches: readonly S.PatchEnvelope[],
+    signal: AbortSignal,
+    fileLimit: number,
+    limitFile: FileLimiter,
+  ): Promise<ProjectObservation> {
+    const directory = await realpath(pathWithin(root, project))
+    requireInside(root, directory)
+    const revision = await head(directory, signal)
+    const visible = await indexVisible(directory, signal)
+    const index = await indexChanges(directory, project, signal)
+    const changes = await workingChanges(directory, project, await tree(directory, revision, signal), index.added, signal, fileLimit, limitFile)
+    const ignoredNames = utf8.decode(await git(directory, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"], signal)).split("\0").filter(Boolean).sort()
+    let ignored: S.IgnoredTree | undefined
+    if (ignoredNames.length || ignoredProjects.has(project)) {
+      const files = await mapBounded(ignoredNames, fileLimit, signal, (name, itemSignal) =>
+        limitFile(itemSignal, () => observedFile(root, project + "/" + name)))
+      const hash = createHash("sha256")
+      for (const file of files) {
+        const record = file.link === undefined ? { path: file.path, sizeBytes: file.size, sha256: file.digest } : { path: file.path, link: file.link }
+        hash.update(JSON.stringify(record) + "\n")
+      }
+      ignored = { project, files: ignoredNames.length, digest: hash.digest("hex") }
+    }
+    const heads: S.SourceFile[] = []
+    for (const envelope of patches.filter((envelope) => envelope.project === project)) for (const file of envelope.files) {
+      let pre = ""
+      const entry = utf8.decode(await git(directory, ["ls-tree", "-z", revision, "--", file.path], signal))
+      if (entry !== "") {
+        const identity = /^100(?:644|755) blob ([a-f0-9]{40})\t/.exec(entry)?.[1]
+        if (identity === undefined || !entry.endsWith("\t" + file.path + "\0") || entry.split("\0").length !== 2) throw new Error("A patch preimage is not one regular committed file")
+        pre = digest(await git(directory, ["cat-file", "blob", identity], signal))
+      }
+      heads.push({ project, path: file.path, digest: pre })
+    }
+    return { project: { path: project, revision }, indexVisible: visible, indexChanges: index.changes, changes, ignored, heads }
+  }
   export async function observeSource(input: VerifySourceOptions, signal: AbortSignal): Promise<SourceObservation> {
     const selected = await expected(input.profile)
     const root = await realpath(input.sourceRoot)
+    const cpus = parallelism()
+    const projectLimit = Math.min(24, Math.max(4, cpus))
+    const fileLimit = Math.min(16, Math.max(8, cpus))
+    const limitFile = createFileLimiter(Math.min(64, Math.max(16, cpus * 2)))
     const projectsFile = (await readArtifact(pathWithin(root, ".repo/project.list"), 4 * 1024 * 1024)).bytes
     const actualPaths = utf8.decode(projectsFile).split(/\r?\n/).filter(Boolean)
     unique(actualPaths, "observed manifest project")
     for (const path of actualPaths) pathWithin(root, path)
     const known = selected.lock.projects.map((project) => project.path)
-    const ordered = [...known.filter((path) => actualPaths.includes(path)), ...actualPaths.filter((path) => !known.includes(path)).sort()]
+    const actualSet = new Set(actualPaths)
+    const knownSet = new Set(known)
+    const ordered = [...known.filter((path) => actualSet.has(path)), ...actualPaths.filter((path) => !knownSet.has(path)).sort()]
     const manifestRoot = pathWithin(root, ".repo/manifests")
     const manifestHead = await head(manifestRoot, signal)
     const manifestIndex = await indexChanges(manifestRoot, "", signal)
     const manifestExtras = utf8.decode(await git(manifestRoot, ["ls-files", "--others", "-z"], signal)).split("\0").filter(Boolean)
-    const manifestWorktree = await workingChanges(manifestRoot, "", await tree(manifestRoot, manifestHead, signal), [...manifestIndex.added, ...manifestExtras], signal)
+    const manifestWorktree = await workingChanges(manifestRoot, "", await tree(manifestRoot, manifestHead, signal), [...manifestIndex.added, ...manifestExtras], signal, fileLimit, limitFile)
     const facts: S.SourceFacts = { manifest: manifestHead, manifestClean: manifestIndex.changes.length === 0 && manifestWorktree.length === 0, manifestConfiguration: [], indexVisible: await indexVisible(manifestRoot, signal), projects: [], changes: [], indexChanges: [], ignored: [], generated: [], heads: [], archive: "", archiveBytes: 0, boardApi: 0, vintfApi: 0 }
     const config = [...selected.lock.manifestConfiguration.map((file) => file.path)]
     const localRoot = pathWithin(root, ".repo/local_manifests")
@@ -370,42 +503,28 @@ module node {
       await lstat(localRoot)
       for (const file of await inventoryPaths(root, ".repo/local_manifests")) if (!config.includes(file)) config.push(file)
     } catch (error) { if (typeof error !== "object" || error === null || !("code" in error) || error.code !== "ENOENT") throw error }
-    for (const path of config) { const file = await observedFile(root, path); facts.manifestConfiguration.push({ path, digest: file.digest }) }
+    const manifestConfiguration = await mapBounded(config, fileLimit, signal, (path, itemSignal) =>
+      limitFile(itemSignal, async () => ({ path, digest: (await observedFile(root, path)).digest })))
+    for (const item of manifestConfiguration) facts.manifestConfiguration.push(item)
     const patches: S.PatchEnvelope[] = []
     for (const reference of input.patches ?? []) patches.push(await patch(reference))
-    for (const project of ordered) {
-      const directory = await realpath(pathWithin(root, project))
-      requireInside(root, directory)
-      const revision = await head(directory, signal)
-      facts.projects.push({ path: project, revision })
-      facts.indexVisible = await indexVisible(directory, signal) && facts.indexVisible
-      const index = await indexChanges(directory, project, signal)
-      facts.indexChanges.push(...index.changes)
-      facts.changes.push(...await workingChanges(directory, project, await tree(directory, revision, signal), index.added, signal))
-      const ignored = utf8.decode(await git(directory, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"], signal)).split("\0").filter(Boolean).sort()
-      if (ignored.length || selected.lock.ignored.some((row) => row.project === project)) {
-        const hash = createHash("sha256")
-        for (const name of ignored) {
-          const file = await observedFile(root, project + "/" + name)
-          const record = file.link === undefined ? { path: file.path, sizeBytes: file.size, sha256: file.digest } : { path: file.path, link: file.link }
-          hash.update(JSON.stringify(record) + "\n")
-        }
-        facts.ignored.push({ project, files: ignored.length, digest: hash.digest("hex") })
-      }
-      for (const envelope of patches.filter((envelope) => envelope.project === project)) for (const file of envelope.files) {
-        let pre = ""
-        const entry = utf8.decode(await git(directory, ["ls-tree", "-z", revision, "--", file.path], signal))
-        if (entry !== "") {
-          const identity = /^100(?:644|755) blob ([a-f0-9]{40})\t/.exec(entry)?.[1]
-          if (identity === undefined || !entry.endsWith("\t" + file.path + "\0") || entry.split("\0").length !== 2) throw new Error("A patch preimage is not one regular committed file")
-          pre = digest(await git(directory, ["cat-file", "blob", identity], signal))
-        }
-        facts.heads.push({ project, path: file.path, digest: pre })
-      }
+    const ignoredProjects = new Set(selected.lock.ignored.map((row) => row.project))
+    const observedProjects = await mapBounded(ordered, projectLimit, signal, (project, projectSignal) =>
+      observeProject(root, project, ignoredProjects, patches, projectSignal, fileLimit, limitFile))
+    for (const observed of observedProjects) {
+      facts.projects.push(observed.project)
+      facts.indexVisible = observed.indexVisible && facts.indexVisible
+      for (const change of observed.indexChanges) facts.indexChanges.push(change)
+      for (const change of observed.changes) facts.changes.push(change)
+      if (observed.ignored !== undefined) facts.ignored.push(observed.ignored)
+      for (const headEntry of observed.heads) facts.heads.push(headEntry)
     }
     if (selected.inventory !== undefined) {
       const inventory = selected.inventory
-      for (const path of await inventoryPaths(root, inventory.generated.root)) { const file = await observedFile(root, path); facts.generated.push({ project: "", path, digest: file.digest }) }
+      const generatedPaths = await inventoryPaths(root, inventory.generated.root)
+      const generatedFiles = await mapBounded(generatedPaths, fileLimit, signal, (path, itemSignal) =>
+        limitFile(itemSignal, async () => ({ project: "", path, digest: (await observedFile(root, path)).digest })))
+      for (const item of generatedFiles) facts.generated.push(item)
       facts.generated.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
       if (input.factory === undefined || input.boardConfiguration === undefined || input.vendorManifest === undefined) throw new Error("Physical source verification requires its local factory, release board configuration and vendor VINTF manifest")
       const factory = await hashArtifact(input.factory, Number.MAX_SAFE_INTEGER)
@@ -414,7 +533,7 @@ module node {
       const vendorPath = pathWithin(root, input.vendorManifest)
       requireInside(root, await realpath(vendorPath))
       const vendor = utf8.decode((await readArtifact(vendorPath, 4 * 1024 * 1024)).bytes)
-      facts.boardApi = await readBoardApi(root, input.boardConfiguration, known.includes("build/release"))
+      facts.boardApi = await readBoardApi(root, input.boardConfiguration, knownSet.has("build/release"))
       facts.vintfApi = apiFrom(vendor, /<sepolicy>\s*<version>([0-9]{6})<\/version>\s*<\/sepolicy>/g)
     }
     facts.ignored.sort((a, b) => a.project < b.project ? -1 : a.project > b.project ? 1 : 0)

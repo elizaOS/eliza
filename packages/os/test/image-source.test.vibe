@@ -2,6 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { listenerGates, type ListenerRequest } from "../gen/os__image__listener.effect.vibe"
+import type { SourceChange, SourceFacts } from "../gen/os__image__sourceLock.effect.vibe"
 import { parseDigest, readApkSigner } from "../src/image/apk.vibe"
 import { prepareListenerSystemui, prepareListenerSystemuiSet, stageListener, verifyListenerQualification, verifyListenerSystemui } from "../src/image/listener.vibe"
 import { packageParts, wakeWords } from "../src/image/listener-admission.vibe"
@@ -11,13 +12,18 @@ import { commitTree, fixture, git, scratch, writeTree, type Tree } from "./suppo
 
 module node {
   import { createHash } from "node:crypto"
+  import { chmod } from "node:fs/promises"
 
   /** @throws {never} */
   export function sha256(value: string | Uint8Array) {
     return createHash("sha256").update(value).digest("hex")
   }
+
+  export async function setMode(file: string, mode: number): Promise<void> {
+    await chmod(file, mode)
+  }
 }
-import { sha256 } from node
+import { setMode, sha256 } from node
 
 const tools = androidTools()
 const skipped = tools.kind === "missing" ? tools.reason : null
@@ -242,3 +248,271 @@ it.live.skipIf(skipped !== null)(`Bind qualification to observed APK, package an
     assert.strictEqual((try exit(verifyListenerQualification({ file, sha256: sha256(record("0".repeat(64))) }, request, source, true)))._tag, "Failure")
   }
 }, 240_000)
+
+it.live('Observe multi-project, multi-file, ignored, generated and patched checkouts deterministically under bounded concurrency (spec/os/image/sourceLock.md, "Story: Build only from the source I pinned"; spec/os/image/sourceLock.md, "Every observed platform project and manifest input is bound by the lock"; spec/os/image/sourceLock.md, "A reviewed patch is admitted only when every file has its preimage at the pinned revision and its postimage in the checkout")', effect () => {
+  provide NodeServices.layer {
+    const files = try FileSystem.FileSystem
+    const path = try Path.Path
+    const work = try scratch("image-source-parallel")
+    const aosp = path.join(work, "aosp")
+    const board = 'name: "RELEASE_BOARD_API_LEVEL"\nvalue: { string_value: "202604" }\n'
+    const boardConfiguration = "build/release/flag_values/rel_fixture/RELEASE_BOARD_API_LEVEL.textproto"
+    const stockVendor = "<manifest><sepolicy><version>202604</version></sepolicy></manifest>\n"
+    const vendorRoot = "vendor/google_devices/fixture"
+    const vendorManifest = `${vendorRoot}/vintf/vendor/manifest.xml`
+    const manifestCommit = try repoAt(path.join(aosp, ".repo/manifests"), { "default.xml": "<manifest />\n" })
+    const lockOrder = [
+      "build/release",
+      "z-proj/one",
+      "a-proj/two",
+      "m-proj/three",
+      "k-proj/four",
+      "b-proj/five",
+      "y-proj/six",
+      "c-proj/seven",
+      "w-proj/eight",
+      "d-proj/nine",
+      "t-proj/ten",
+      "e-proj/eleven",
+    ]
+    const projects: { path: string; commit: string }[] = []
+    for (const project of lockOrder) {
+      const tree: Record<string, string | { readonly kind: "executable"; readonly content: string } | { readonly kind: "symlink"; readonly target: string }> = {
+        ".gitignore": "ignored/**\n",
+        "bin/tool-00.sh": { kind: "executable", content: `#!/bin/sh\necho ${project}-0\n` },
+        "bin/tool-01.sh": { kind: "executable", content: `#!/bin/sh\necho ${project}-1\n` },
+        "links/latest": { kind: "symlink", target: "../src/file-00.txt" },
+        "links/alt": { kind: "symlink", target: "../src/file-01.txt" },
+      }
+      for (let i = 0; i < 20; i += 1) {
+        const idx = String(i).padStart(2, "0")
+        tree[`src/file-${idx}.txt`] = `${project}:file:${idx}\n`
+      }
+      if (project === "build/release") tree[boardConfiguration.slice(project.length + 1)] = board
+      const dir = path.join(aosp, project)
+      let commit = try repoAt(dir, tree)
+      if (project === "a-proj/two") {
+        try git(dir, ["update-index", "--add", "--cacheinfo", `160000,${commit},opaque-child`])
+        try git(dir, ["-c", "commit.gpgsign=false", "commit", "--quiet", "--no-verify", "--message", "Pin opaque child"])
+        commit = try git(dir, ["rev-parse", "HEAD"])
+        try files.makeDirectory(path.join(dir, "opaque-child"), { recursive: true })
+      }
+      projects.push({ path: project, commit })
+    }
+    const overridesSpec = [
+      { project: "z-proj/one", rel: "src/file-02.txt", content: "override-z-one\n" },
+      { project: "m-proj/three", rel: "src/file-05.txt", content: "override-m-three\n" },
+      { project: "e-proj/eleven", rel: "src/file-10.txt", content: "override-e-eleven\n" },
+    ]
+    for (const item of overridesSpec) try writeTree(aosp, { [`${item.project}/${item.rel}`]: item.content })
+    const ignoredSpecProjects = ["z-proj/one", "a-proj/two", "y-proj/six", "d-proj/nine"]
+    const ignoredInputs: { project: string; files: number; sha256: string }[] = []
+    for (const project of ignoredSpecProjects) {
+      const records: string[] = []
+      const names: string[] = []
+      for (let i = 0; i < 18; i += 1) names.push(`ignored/item-${String(i).padStart(2, "0")}.dat`)
+      names.push("ignored/link-a", "ignored/link-b")
+      names.sort()
+      for (const name of names) {
+        const fullPath = `${project}/${name}`
+        if (name.includes("link-")) {
+          const target = "item-00.dat"
+          try writeTree(aosp, { [fullPath]: { kind: "symlink", target } })
+          records.push(JSON.stringify({ path: fullPath, link: target }) + "\n")
+        } else {
+          const body = `ignored:${fullPath}\n`
+          try writeTree(aosp, { [fullPath]: body })
+          const meta = asFile(fullPath, body)
+          records.push(JSON.stringify({ path: meta.path, sizeBytes: meta.sizeBytes, sha256: meta.sha256 }) + "\n")
+        }
+      }
+      ignoredInputs.push({ project, files: names.length, sha256: sha256(records.join("")) })
+    }
+    ignoredInputs.push({ project: "c-proj/seven", files: 0, sha256: sha256("") })
+    ignoredInputs.sort((a, b) => a.project < b.project ? -1 : a.project > b.project ? 1 : 0)
+
+    const generatedWire: ({ path: string; sha256: string; sizeBytes: number } | { path: string; link: string })[] = [asFile(vendorManifest, stockVendor)]
+    try writeTree(aosp, { [vendorManifest]: stockVendor })
+    for (let i = 0; i < 22; i += 1) {
+      const rel = `${vendorRoot}/blobs/blob-${String(i).padStart(2, "0")}.bin`
+      const body = `generated-blob-${i}\n`
+      try writeTree(aosp, { [rel]: body })
+      generatedWire.push(asFile(rel, body))
+    }
+    for (const name of ["link-0", "link-1"]) {
+      const rel = `${vendorRoot}/blobs/${name}`
+      const target = "blob-00.bin"
+      try writeTree(aosp, { [rel]: { kind: "symlink", target } })
+      generatedWire.push({ path: rel, link: target })
+    }
+    generatedWire.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
+
+    const projectList = [...lockOrder].sort().join("\n") + "\n"
+    const configuration: Readonly<Record<string, string>> = {
+      ".repo/manifest.xml": "<manifest><include name=\"default.xml\" /></manifest>\n",
+      ".repo/project.list": projectList,
+    }
+    try writeTree(aosp, configuration)
+    const manifest = { ...manifestTag, commit: manifestCommit, configuration: Object.entries(configuration).map(([name, content]) => asFile(name, content)) }
+    const factoryName = "parallel-factory.zip"
+    const factoryBytes = "parallel fixture factory bytes\n"
+    const inventory = {
+      schema: 1, target: "fixture", device: { codename: "fixture", androidRelease: "17" }, developmentOnly: false, releaseQualified: false,
+      manifest, factory: { filename: factoryName, ...asFile(factoryName, factoryBytes) }, projects,
+      overrides: overridesSpec.map((item) => asFile(`${item.project}/${item.rel}`, item.content)),
+      generated: { root: vendorRoot, files: generatedWire },
+      ignoredInputs,
+    }
+    const inventoryText = JSON.stringify(inventory)
+    const physical = {
+      kind: "physical", manifest, targets: ["fixture"], sourceInventory: { path: "sources/fixture.json", sha256: sha256(inventoryText) },
+      device: { sourceTarget: "fixture", codename: "fixture", androidRelease: "17", vendorApiLevel: "202604" },
+    }
+    const lockFile = path.join(work, "aosp.lock.json")
+    const factory = path.join(work, factoryName)
+    try writeTree(work, { "aosp.lock.json": JSON.stringify({ schemaVersion: 1, profiles: { physical } }), [factoryName]: factoryBytes, "sources/fixture.json": inventoryText })
+    const profile = try loadProfile({ name: "physical", lockFile })
+    const options = { profile, sourceRoot: aosp, boardConfiguration, vendorManifest, factory }
+
+    const commitOf = (project: string) => projects.find((entry) => entry.path === project)?.commit ?? ""
+    const inventoryDigest = sha256(inventoryText)
+    const patchAText = "patch-a\n"
+    const patchAManifest = JSON.stringify({
+      schema: 1, baselineLockSha256: inventoryDigest, project: "a-proj/two", revision: commitOf("a-proj/two"),
+      patch: "patch-a.patch", patchSha256: sha256(patchAText),
+      files: [{ path: "src/file-03.txt", beforeSha256: sha256("a-proj/two:file:03\n"), afterSha256: sha256("patched-a-03\n") }],
+    })
+    const patchBText = "patch-b\n"
+    const patchBManifest = JSON.stringify({
+      schema: 1, baselineLockSha256: inventoryDigest, project: "k-proj/four", revision: commitOf("k-proj/four"),
+      patch: "patch-b.patch", patchSha256: sha256(patchBText),
+      files: [
+        { path: "src/file-07.txt", beforeSha256: sha256("k-proj/four:file:07\n"), afterSha256: sha256("patched-k-07\n") },
+        { path: "src/added-by-patch.txt", beforeSha256: null, afterSha256: sha256("added-k-new\n") },
+      ],
+    })
+    try writeTree(work, { "patch-a.patch": patchAText, "patch-a.json": patchAManifest, "patch-b.patch": patchBText, "patch-b.json": patchBManifest })
+    const patchA = { name: "patch-a", manifestFile: path.join(work, "patch-a.json"), manifestSha256: sha256(patchAManifest), patchFile: path.join(work, "patch-a.patch") }
+    const patchB = { name: "patch-b", manifestFile: path.join(work, "patch-b.json"), manifestSha256: sha256(patchBManifest), patchFile: path.join(work, "patch-b.patch") }
+    try writeTree(aosp, {
+      "a-proj/two/src/file-03.txt": "patched-a-03\n",
+      "k-proj/four/src/file-07.txt": "patched-k-07\n",
+      "k-proj/four/src/added-by-patch.txt": "added-k-new\n",
+    })
+
+    const expectedFacts: SourceFacts = {
+      manifest: manifestCommit,
+      manifestClean: true,
+      manifestConfiguration: Object.entries(configuration).map(([name, content]) => ({ path: name, digest: sha256(content) })),
+      indexVisible: true,
+      projects: projects.map((entry) => ({ path: entry.path, revision: entry.commit })),
+      changes: [
+        { tag: "ChangedFile", file: { project: "z-proj/one", path: "src/file-02.txt", digest: sha256("override-z-one\n") } },
+        { tag: "ChangedFile", file: { project: "a-proj/two", path: "src/file-03.txt", digest: sha256("patched-a-03\n") } },
+        { tag: "ChangedFile", file: { project: "m-proj/three", path: "src/file-05.txt", digest: sha256("override-m-three\n") } },
+        { tag: "ChangedFile", file: { project: "k-proj/four", path: "src/file-07.txt", digest: sha256("patched-k-07\n") } },
+        { tag: "ChangedFile", file: { project: "k-proj/four", path: "src/added-by-patch.txt", digest: sha256("added-k-new\n") } },
+        { tag: "ChangedFile", file: { project: "e-proj/eleven", path: "src/file-10.txt", digest: sha256("override-e-eleven\n") } },
+      ],
+      indexChanges: [],
+      ignored: ignoredInputs.map((row) => ({ project: row.project, files: row.files, digest: row.sha256 })),
+      generated: generatedWire.map((file) => ({ project: "", path: file.path, digest: "link" in file ? sha256(file.link) : file.sha256 })),
+      heads: [
+        { project: "a-proj/two", path: "src/file-03.txt", digest: sha256("a-proj/two:file:03\n") },
+        { project: "k-proj/four", path: "src/file-07.txt", digest: sha256("k-proj/four:file:07\n") },
+        { project: "k-proj/four", path: "src/added-by-patch.txt", digest: "" },
+      ],
+      archive: sha256(factoryBytes),
+      archiveBytes: new TextEncoder().encode(factoryBytes).length,
+      boardApi: 202604,
+      vintfApi: 202604,
+    }
+    const patchedOptions = { ...options, patches: [patchA, patchB] }
+    for (let run = 0; run < 3; run += 1) {
+      const checked = try verifySource(patchedOptions)
+      assert.deepStrictEqual([checked.state.verdict, checked.problems, checked.projectsChecked], ["Match", [], lockOrder.length])
+      assert.deepStrictEqual(checked.state.read, expectedFacts)
+    }
+
+    try writeTree(aosp, {
+      "z-proj/one/src/file-15.txt": "mutated-z-15\n",
+      "b-proj/five/src/file-01.txt": "mutated-b-01\n",
+      "a-proj/two/untracked-z.txt": "extra-z\n",
+      "a-proj/two/untracked-a.txt": "extra-a\n",
+      "d-proj/nine/extra-b.txt": "nine-b\n",
+      "d-proj/nine/extra-a.txt": "nine-a\n",
+    })
+    try files.remove(path.join(aosp, "k-proj/four/src/file-02.txt"))
+    try tryPromise(() => setMode(path.join(aosp, "w-proj/eight/bin/tool-00.sh"), 0o644))
+    try writeTree(aosp, { "t-proj/ten/src/file-04.txt": "staged-ten-04\n" })
+    try git(path.join(aosp, "t-proj/ten"), ["add", "src/file-04.txt"])
+    try writeTree(aosp, { "t-proj/ten/src/file-04.txt": "t-proj/ten:file:04\n" })
+
+    const expectedMutatedChanges: SourceChange[] = [
+      { tag: "ChangedFile", file: { project: "z-proj/one", path: "src/file-02.txt", digest: sha256("override-z-one\n") } },
+      { tag: "ChangedFile", file: { project: "z-proj/one", path: "src/file-15.txt", digest: sha256("mutated-z-15\n") } },
+      { tag: "ChangedFile", file: { project: "a-proj/two", path: "src/file-03.txt", digest: sha256("patched-a-03\n") } },
+      { tag: "ChangedFile", file: { project: "a-proj/two", path: "untracked-a.txt", digest: sha256("extra-a\n") } },
+      { tag: "ChangedFile", file: { project: "a-proj/two", path: "untracked-z.txt", digest: sha256("extra-z\n") } },
+      { tag: "ChangedFile", file: { project: "m-proj/three", path: "src/file-05.txt", digest: sha256("override-m-three\n") } },
+      { tag: "DeletedFile", project: "k-proj/four", path: "src/file-02.txt" },
+      { tag: "ChangedFile", file: { project: "k-proj/four", path: "src/file-07.txt", digest: sha256("patched-k-07\n") } },
+      { tag: "ChangedFile", file: { project: "k-proj/four", path: "src/added-by-patch.txt", digest: sha256("added-k-new\n") } },
+      { tag: "ChangedFile", file: { project: "b-proj/five", path: "src/file-01.txt", digest: sha256("mutated-b-01\n") } },
+      { tag: "ChangedKind", project: "w-proj/eight", path: "bin/tool-00.sh" },
+      { tag: "ChangedFile", file: { project: "d-proj/nine", path: "extra-a.txt", digest: sha256("nine-a\n") } },
+      { tag: "ChangedFile", file: { project: "d-proj/nine", path: "extra-b.txt", digest: sha256("nine-b\n") } },
+      { tag: "ChangedFile", file: { project: "e-proj/eleven", path: "src/file-10.txt", digest: sha256("override-e-eleven\n") } },
+    ]
+    const expectedIndexChanges: SourceChange[] = [
+      { tag: "ChangedFile", file: { project: "t-proj/ten", path: "src/file-04.txt", digest: sha256("staged-ten-04\n") } },
+    ]
+    for (let run = 0; run < 2; run += 1) {
+      const mutated = try verifySource(patchedOptions)
+      assert.deepStrictEqual([mutated.state.verdict, mutated.problems], ["Mismatch", ["SourceChangeDiffers"]])
+      assert.deepStrictEqual(mutated.state.read.changes, expectedMutatedChanges)
+      assert.deepStrictEqual(mutated.state.read.indexChanges, expectedIndexChanges)
+    }
+
+    try writeTree(aosp, {
+      "z-proj/one/src/file-15.txt": "z-proj/one:file:15\n",
+      "b-proj/five/src/file-01.txt": "b-proj/five:file:01\n",
+      "k-proj/four/src/file-02.txt": "k-proj/four:file:02\n",
+    })
+    try files.remove(path.join(aosp, "a-proj/two/untracked-z.txt"))
+    try files.remove(path.join(aosp, "a-proj/two/untracked-a.txt"))
+    try files.remove(path.join(aosp, "d-proj/nine/extra-b.txt"))
+    try files.remove(path.join(aosp, "d-proj/nine/extra-a.txt"))
+    try tryPromise(() => setMode(path.join(aosp, "w-proj/eight/bin/tool-00.sh"), 0o755))
+    try git(path.join(aosp, "t-proj/ten"), ["restore", "--staged", "src/file-04.txt"])
+    assert.strictEqual((try verifySource(patchedOptions)).state.verdict, "Match")
+
+    const escapedDir = path.join(aosp, "y-proj/six/src")
+    const outsideDir = path.join(work, "outside-parallel")
+    try files.rename(escapedDir, outsideDir)
+    try files.symlink(outsideDir, escapedDir)
+    assert.strictEqual((try exit(verifySource(patchedOptions)))._tag, "Failure")
+    try files.remove(escapedDir)
+    try files.rename(outsideDir, escapedDir)
+    assert.deepStrictEqual((try verifySource(patchedOptions)).state.read, expectedFacts)
+
+    try writeTree(aosp, { "d-proj/nine/ignored/item-05.dat": "tampered-ignored\n" })
+    assert.deepStrictEqual((try verifySource(patchedOptions)).problems, ["SourceChangeDiffers"])
+    try writeTree(aosp, { "d-proj/nine/ignored/item-05.dat": "ignored:d-proj/nine/ignored/item-05.dat\n" })
+
+    try writeTree(aosp, { [`${vendorRoot}/blobs/blob-12.bin`]: "tampered-generated\n" })
+    assert.deepStrictEqual((try verifySource(patchedOptions)).problems, ["GeneratedDiffers"])
+    try writeTree(aosp, { [`${vendorRoot}/blobs/blob-12.bin`]: "generated-blob-12\n" })
+
+    const extraZCommit = try repoAt(path.join(aosp, "extra-z"), { "a.txt": "z\n" })
+    const extraACommit = try repoAt(path.join(aosp, "extra-a"), { "a.txt": "a\n" })
+    try writeTree(aosp, { ".repo/project.list": `${projectList}extra-z\nextra-a\n` })
+    const withExtra = try verifySource(patchedOptions)
+    assert.deepStrictEqual(withExtra.problems, ["ManifestConfigurationDiffers", "RevisionDiffers"])
+    assert.deepStrictEqual(withExtra.state.read.projects, [
+      ...expectedFacts.projects,
+      { path: "extra-a", revision: extraACommit },
+      { path: "extra-z", revision: extraZCommit },
+    ])
+  }
+}, 180_000)

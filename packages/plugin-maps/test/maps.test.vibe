@@ -2,7 +2,7 @@
 import { assert, it, layer } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { CloudError } from "@elizaos/cloud"
-import { activityLabel, turnNotes } from "@elizaos/agent-host"
+import { activityLabel, turnNotes, turnReadsFirst } from "@elizaos/agent-host"
 import { actionToJsonSchema, ChannelType, ContextRegistry, sha256Hex, TurnControllerRegistry, type ContentValue, type IAgentRuntime, type JsonObject, type Memory, type UUID } from "@elizaos/core"
 import { mapsChat, mapsToolCall } from "./support/cloud.ts"
 import {
@@ -452,6 +452,105 @@ const mapsChatFixture = Layer.effect(MapsChatFixture, effect {
 })
 
 layer(mapsChatFixture, { excludeTestServices: true, timeout: "3 minutes" })("Maps recovery over the resident API", (it) => {
+  it.effect('Hold a nearby listing until Maps is asked on this turn (spec/maps/phonePosition.md, "A position reported with the message serves a nearby search only while it is recent")', effect () => {
+    const { chat, bodies } = try MapsChatFixture
+    const opened = try tryPromise(() => chat.post("/api/conversations", {}))
+    const { conversation } = try Schema.decodeUnknownEffect(Schema.Struct({ conversation: Schema.Struct({ id: Schema.String }) }))(opened.body)
+    const path = `/api/conversations/${conversation.id}/messages`
+    const observation = { view: "home", revision: 1, sensitive: false, location: { ...here, accuracyMeters: 25, capturedAt: Date.now() } }
+    const read = Schema.decodeUnknownEffect(Schema.Struct({ text: Schema.String }))
+    const start = chat.prompts.length
+    const first = bodies.length
+    const invented = "1. Unverified Arcade — 400 m\n2. Unverified Arcade — 400 m"
+    try Effect.try(() => chat.script(
+      { content: invented },
+      mapsToolCall("MAPS_PLACE", { query: "pharmacy", useCurrentLocation: true }),
+      { content: "1. Near Pharmacy\n2. Far Pharmacy" },
+    ))
+    const found = try tryPromise(() => chat.post(path, { text: "Find pharmacies near me", metadata: { observation } }))
+    const card = recognizedMapsCards((try read(found.body)).text)[0]?.card
+    const verified = chat.prompts.length
+    try Effect.try(() => chat.script(mapsToolCall("REPLY", { text: "Unverified Arcade is 0.4 mi away." }), { content: "- Unverified Arcade" }))
+    const skipped = try tryPromise(() => chat.post(path, { text: "Could you list bakeries nearby?", metadata: { observation } }))
+    const withheld = (try read(skipped.body)).text
+    const checked = chat.prompts.length
+    try Effect.try(() => chat.script({ content: "[answer] Which place did you mean?" }))
+    const next = try tryPromise(() => chat.post(path, { text: "Directions to the first one." }))
+    const followUp = (try read(next.body)).text
+    try Effect.try(() => {
+      assert.deepStrictEqual([found.status, skipped.status, next.status], [200, 200, 200])
+      assert.deepStrictEqual([verified - start, checked - verified, chat.prompts.length - checked], [3, 2, 1])
+      assert.deepStrictEqual(bodies.slice(first).filter(({ path }) => path.endsWith("/places/search")).map(({ body }) => body), [{ query: "pharmacy", near: here }])
+      assert.deepStrictEqual(card?.kind === "places" ? card.places.map(({ name }) => name) : [], ["Near Pharmacy", "Far Pharmacy"])
+      assert.strictEqual(withheld, "I couldn't verify nearby results with Maps.")
+      assert.strictEqual(followUp, "Which place did you mean?")
+      assert.strictEqual(JSON.stringify(chat.prompts.at(-1)).includes(withheld), true)
+      assert.strictEqual(JSON.stringify([found.body, skipped.body, next.body, chat.prompts.slice(start)]).includes("Unverified Arcade"), false)
+    })
+
+    const prior = chat.prompts.length
+    try Effect.try(() => chat.script(
+      mapsToolCall("MAPS_PLACE", { query: "Broken Plaza", useCurrentLocation: true }),
+      { content: "[answer] Unverified Arcade is 400 m away." },
+      { content: "[answer] I couldn't verify that place.\n[reported 1: \"I couldn't verify that place.\"]" },
+    ))
+    const failed = try tryPromise(() => chat.post(path, { text: "Find Broken Plaza near me", metadata: { observation } }))
+    const response = (try read(failed.body)).text
+    try Effect.try(() => {
+      assert.strictEqual(failed.status, 200)
+      assert.deepStrictEqual(bodies.filter(({ path }) => path.endsWith("/places/search")).at(-1)?.body, { query: "Broken Plaza", near: here })
+      assert.strictEqual(chat.prompts.length - prior, 3)
+      assert.strictEqual(JSON.stringify([response, chat.prompts.slice(prior)]).includes("Unverified Arcade"), false)
+    })
+  })
+
+  it.effect('A reply sent alongside a nearby lookup cannot use results the model has not received (spec/maps/phonePosition.md, "A position reported with the message serves a nearby search only while it is recent")', effect () => {
+    const { chat } = try MapsChatFixture
+    const opened = try tryPromise(() => chat.post("/api/conversations", {}))
+    const { conversation } = try Schema.decodeUnknownEffect(Schema.Struct({ conversation: Schema.Struct({ id: Schema.String }) }))(opened.body)
+    const observation = { view: "home", revision: 1, sensitive: false, location: { ...here, accuracyMeters: 25, capturedAt: Date.now() } }
+    const before = chat.prompts.length
+    try Effect.try(() => chat.script(
+      { content: "", tool_calls: [
+        ...mapsToolCall("MAPS_PLACE", { query: "pharmacy", useCurrentLocation: true }).tool_calls ?? [],
+        ...mapsToolCall("REPLY", { text: "Unverified Arcade is 400 m away." }).tool_calls ?? [],
+      ] },
+      { content: "1. Near Pharmacy\n2. Far Pharmacy" },
+    ))
+    const response = try tryPromise(() => chat.post(`/api/conversations/${conversation.id}/messages`, { text: "Find pharmacies near me", metadata: { observation } }))
+    try Effect.try(() => {
+      assert.strictEqual(response.status, 200)
+      assert.strictEqual(chat.prompts.length - before, 2)
+      assert.strictEqual(JSON.stringify([response.body, chat.prompts.slice(before)]).includes("Unverified Arcade"), false)
+      assert.strictEqual(JSON.stringify(response.body).includes("Near Pharmacy"), true)
+    })
+  })
+
+  it.effect('Keep location questions, refusals and ordinary answers outside the missing nearby lookup (spec/maps/phonePosition.md, "A position reported with the message serves a nearby search only while it is recent")', effect () => {
+    const { chat, bodies } = try MapsChatFixture
+    const opened = try tryPromise(() => chat.post("/api/conversations", {}))
+    const { conversation } = try Schema.decodeUnknownEffect(Schema.Struct({ conversation: Schema.Struct({ id: Schema.String }) }))(opened.body)
+    const read = Schema.decodeUnknownEffect(Schema.Struct({ text: Schema.String }))
+    const start = chat.prompts.length
+    const first = bodies.length
+    const cases = [
+      ["Find bakeries near me", "Which neighborhood should I search?"],
+      ["List pharmacies near me", "I don't have permission to use your location."],
+      ["Find nearby pharmacies", "I need location access.\n1. Allow location permission.\n2. Repeat the search."],
+      ["How far is a mile?", "A mile is about 1.61 km."],
+      ["Write an example of a place near me.", "1. The library"],
+      ["Find my notes about parks near me", "1. A walk in the park"],
+      ["Find parks near the Ferry Building", "Which park?\n1. The park near the pier\n2. The park by the clock"],
+    ]
+    for (const [text, answer] of cases) {
+      try Effect.try(() => chat.script({ content: `[answer] ${answer}` }))
+      const response = try tryPromise(() => chat.post(`/api/conversations/${conversation.id}/messages`, { text }))
+      const words = (try read(response.body)).text
+      try Effect.try(() => assert.strictEqual(words, answer))
+    }
+    try Effect.try(() => assert.deepStrictEqual([chat.prompts.length - start, bodies.length - first], [cases.length, 0]))
+  })
+
   it.effect('Plan routes and hand off directions in the mode the owner named (spec/maps/routing.md, "A route is planned only in a travel mode Cloud Maps offers, by car when the owner named none"; spec/maps/routing.md, "Directions start on the phone only while it is connected for the turn, and are a link otherwise")', effect () => {
     const { chat, bodies } = try MapsChatFixture
     const opened = try tryPromise(() => chat.post("/api/conversations", {}))
@@ -1084,6 +1183,92 @@ function memoryStore(): AgentSavedPlaceStore {
     }),
   }
 }
+
+it.live('An earlier successful Maps lookup cannot supply coverage after the service goes offline (spec/maps/routing.md, "Asked where Maps works, the reply states only what Cloud Maps reports")', effect () => {
+  const { link } = linkFake()
+  let calls = 0
+  const account: MapsCloudLink = {
+    async request(request) {
+      if (request.path === "/api/v1/maps/capabilities" && ++calls > 1) throw new Error("offline")
+      return await link.request(request)
+    },
+  }
+  const act = actionRunner(createMapsPlugin({ cloud: () => account, navigation: () => sync(() => undefined), savedPlaces: () => undefined }))
+  const first = try act("MAPS_COVERAGE", ownerTurn("Where does Maps work?"), {})
+  const next = try act("MAPS_COVERAGE", ownerTurn("What countries does Cloud Maps cover?"), {})
+  try Effect.try(() => {
+    assert.isTrue(first.success)
+    assert.include(first.text ?? "", "World")
+    assert.strictEqual(calls, 2)
+    assert.isFalse(next.success)
+    assert.notInclude(next.text ?? "", "World")
+  })
+})
+
+it.live('A failed Maps coverage call cannot release an unsupported reply (spec/maps/routing.md, "Asked where Maps works, the reply states only what Cloud Maps reports")', effect () => {
+  const { link, bodies } = linkFake({})
+  const chat = try acquireRelease(tryPromise(() => mapsChat(mapsPlugin, link.request)), (running) => promise(() => running.close()))
+  const opened = try tryPromise(() => chat.post("/api/conversations", {}))
+  const { conversation } = try Schema.decodeUnknownEffect(Schema.Struct({ conversation: Schema.Struct({ id: Schema.String }) }))(opened.body)
+  const claim = "Maps covers every country with a GPS signal."
+  try Effect.try(() => chat.script(
+    { content: "", tool_calls: [
+      ...mapsToolCall("MAPS_COVERAGE", {}).tool_calls ?? [],
+      ...mapsToolCall("REPLY", { text: claim }).tool_calls ?? [],
+    ] },
+    { content: claim },
+    { content: claim },
+  ))
+  const response = try tryPromise(() => chat.post(`/api/conversations/${conversation.id}/messages`, { text: "Where does Maps work?" }))
+  const { text } = try Schema.decodeUnknownEffect(Schema.Struct({ text: Schema.String }))(response.body)
+  try Effect.try(() => {
+    assert.strictEqual(response.status, 200)
+    assert.isTrue(bodies.some(({ path }) => path.endsWith("/maps/capabilities")))
+    assert.strictEqual(text, "I couldn’t verify what Maps currently covers.")
+    assert.notInclude(JSON.stringify([response.body, chat.prompts]), claim)
+  })
+})
+
+it.effect('A direct question about where Maps works needs this turn’s coverage receipt (spec/maps/routing.md, "Asked where Maps works, the reply states only what Cloud Maps reports")', effect () => {
+  const coverage = mapsPlugin.actions?.find(({ name }) => name === "MAPS_COVERAGE")
+  if (coverage === undefined) return try die("Missing coverage action")
+  const guard = turnReadsFirst.get(coverage)
+  if (guard === undefined) return try die("Missing coverage check")
+  try Effect.try(() => {
+    const runtime = {} as IAgentRuntime
+    for (const text of ["Where does Maps work?", "Which regions does Alpha Maps cover?", "What countries does Cloud Maps cover?"]) {
+      const [read] = guard(runtime, ownerTurn(text))
+      assert.strictEqual(read?.requiresSuccess, true)
+      assert.strictEqual(read?.insteadOfView, "MAPS_COVERAGE_REQUIRED")
+      assert.strictEqual(read?.reads({}), true)
+      assert.strictEqual(read?.unverifiedClaim?.("Maps works wherever GPS works."), true)
+    }
+    const message = ownerTurn("Where does Maps work?")
+    for (const turn of [
+      ownerTurn("Find coffee near me"), ownerTurn("Where does Maps work and take me there?"),
+      ownerTurn("Give me a route to work"), ownerTurn("Open Maps"), ownerTurn("What areas does the train cover?"),
+      { ...message, content: { ...message.content, source: "trigger" } },
+      { ...message, content: { ...message.content, inReplyTo: message.roomId } },
+      { ...message, content: { ...message.content, metadata: { observation: { view: "maps", revision: 1, sensitive: true } } } },
+    ]) assert.deepStrictEqual(guard(runtime, turn), [])
+  })
+})
+
+it.effect('A location check or a different anchor cannot back a nearby result (spec/maps/phonePosition.md, "A position reported with the message serves a nearby search only while it is recent")', effect () => {
+  const action = mapsPlugin.actions?.find(({ name }) => name === "MAPS_PLACE")
+  if (action === undefined) return try die("No Maps lookup action")
+  const message = ownerTurn("Please find nearby bookstores")
+  const lookup = turnReadsFirst.get(action)?.({} as IAgentRuntime, message)[0]
+  if (lookup === undefined) return try die("No nearby lookup check")
+  const request = { query: "bookstore", useCurrentLocation: true }
+  const place = { ...here, name: "Unverified Arcade", categories: [], provider: "test", providerPlaceId: "test" }
+  try Effect.try(() => {
+    const card = appendMapsCard("", { kind: "place", place, attribution: null })
+    assert.strictEqual(lookup.unverifiedClaim?.(card), true)
+    assert.deepStrictEqual([request, { useCurrentLocation: true }, { query: "bookstore" }, { ...request, near: "Central Park" },
+      { ...request, nearSavedPlaceId: "home" }, { ...request, ...here }].map((params) => lookup.reads(params)), [true, false, false, false, false, false])
+  })
+})
 
 function ownerTurn(text: string, roomId: UUID = "00000000-0000-4000-8000-000000000002", id?: UUID): Memory {
   return { ...(id === undefined ? {} : { id }), entityId: "00000000-0000-4000-8000-000000000001", roomId, content: { text, source: "device" } }

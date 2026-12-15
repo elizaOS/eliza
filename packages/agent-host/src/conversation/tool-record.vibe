@@ -1,9 +1,11 @@
 // spec/agent/conversation/planning.md, "An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended"
 import { Schema } from "effect"
+import { deviceOperationTypes } from "@elizaos/agent"
 import { asRecord, truncateWellFormed, utf8ByteLength, type GenerateTextParams, type ToolCall } from "@elizaos/core"
 import { carriesARecord, maxTranscriptBytes, maxRecordedArguments, maxRecordedValueChars, recordedOutcome, recordedSteps, type RecordedOutcome } from "../../gen/agent__conversation__planning.ts"
 import type { PlannedStep } from "./planning.vibe"
-import { GET_LIVE_CONTEXT_NAME } from "./planner-profile.vibe"
+import { proposeDeviceAction } from "../../gen/agent__plugins__profile.ts"
+import { GET_LIVE_CONTEXT_NAME, RUN_ACTION_NAME, TOOL_SEARCH_NAME } from "./planner-profile.vibe"
 import { maxCueLength } from "./reply-text.vibe"
 
 type ChatMessage = NonNullable<GenerateTextParams["messages"]>[number]
@@ -76,6 +78,7 @@ const decodeRecord = Schema.decodeUnknownOption(StoredToolRecord)
 const cueName = "cue"
 const maxRecordedDepth = 4
 const maxRecordedLeaves = 16
+export const maxToolSearchRecordBytes = 1_536
 
 const outcomeWords: Readonly<Record<RecordedOutcome, string>> = {
   RecordedDone: "done",
@@ -179,32 +182,251 @@ function scrubUnknown(value: unknown, text: string, notice: string): unknown {
   return value
 }
 
-const oneTurnScopes = new Set(["screen", "device_status", "reviewed_email", "browser_page"])
+function compactSearchEntries(results: readonly unknown[]): Record<string, unknown>[] {
+  return results.flatMap((entry): Record<string, unknown>[] => {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return []
+    const item = entry as Record<string, unknown>
+    if (item.kind === "action" && typeof item.name === "string") {
+      return [{ kind: "action", name: item.name, ...(typeof item.deferred === "boolean" ? { deferred: item.deferred } : {}) }]
+    }
+    if (item.kind === "device_op" && typeof item.type === "string") {
+      return [{
+        kind: "device_op",
+        ...(typeof item.action === "string" ? { action: item.action } : {}),
+        type: item.type,
+        ...(typeof item.family === "string" ? { family: item.family } : {}),
+      }]
+    }
+    if (item.kind === "app_guide" && typeof item.id === "string") {
+      return [{ kind: "app_guide", id: item.id, ...(typeof item.title === "string" ? { title: item.title } : {}) }]
+    }
+    return []
+  })
+}
+
+export function compactToolSearchContent(content: string, maxBytes = maxToolSearchRecordBytes): string {
+  if (utf8ByteLength(content) <= maxBytes) return content
+  const parsed = parseJsonSafe(content)
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return content
+  const record = parsed as Record<string, unknown>
+  if (Array.isArray(record.results)) {
+    const compactResults = compactSearchEntries(record.results)
+    const compact = JSON.stringify({
+      ...(typeof record.query === "string" ? { query: record.query } : {}),
+      ...(typeof record.kind === "string" ? { kind: record.kind } : {}),
+      count: typeof record.count === "number" ? record.count : compactResults.length,
+      compacted: true,
+      results: compactResults,
+    })
+    return utf8ByteLength(compact) < utf8ByteLength(content) ? compact : content
+  }
+  const data = typeof record.data === "object" && record.data !== null && !Array.isArray(record.data)
+    ? record.data as Record<string, unknown>
+    : undefined
+  const textParsed = typeof record.text === "string" ? parseJsonSafe(record.text) : undefined
+  const textRecord = typeof textParsed === "object" && textParsed !== null && !Array.isArray(textParsed)
+    ? textParsed as Record<string, unknown>
+    : undefined
+  const sourceResults = Array.isArray(data?.results) ? data.results : Array.isArray(textRecord?.results) ? textRecord.results : undefined
+  if (sourceResults !== undefined) {
+    const compactResults = compactSearchEntries(sourceResults)
+    const query = typeof data?.query === "string" ? data.query : typeof textRecord?.query === "string" ? textRecord.query : undefined
+    const kind = typeof data?.kind === "string" ? data.kind : typeof textRecord?.kind === "string" ? textRecord.kind : undefined
+    const count = typeof data?.count === "number" ? data.count : typeof textRecord?.count === "number" ? textRecord.count : compactResults.length
+    const compactBody = {
+      ...(query === undefined ? {} : { query }),
+      ...(kind === undefined ? {} : { kind }),
+      count,
+      compacted: true,
+      results: compactResults,
+    }
+    const compact = JSON.stringify({
+      ...record,
+      text: JSON.stringify(compactBody),
+      ...(data === undefined ? {} : {
+        data: {
+          ...(data.readOnlyOperation === true ? { readOnlyOperation: true } : {}),
+          ...compactBody,
+        },
+      }),
+    })
+    return utf8ByteLength(compact) < utf8ByteLength(content) ? compact : content
+  }
+  return content
+}
+
+const volatileExternalSourcePattern = /Source:\s*(?:Screen of the owner's phone|Browser page open on the owner's phone)/u
+const markerFreeDeviceStatusPattern = /\bdevice_status\b[\s\S]{0,200}\b(?:latitude|longitude|selectedObject)\b/u
+const volatileToolMarkerPattern = /Source:\s*(?:Screen of the owner's phone|Browser page open on the owner's phone)|\\?"(?:device_status|selectedObject|screen|browserPage|browser_page|reviewedEmail|reviewed_email|device_screen|voiceUi|chatHeight|accuracyMeters|capturedAt)\\?"|\\?"observation\\?"[\s\S]{0,300}\\?"location\\?"|\bdevice_status\b[\s\S]{0,200}\b(?:latitude|longitude|selectedObject)\b/u
+const volatileToolKeySet = new Set(["selectedObject", "screen", "browserPage", "browser_page", "reviewedEmail", "reviewed_email", "voiceUi", "chatHeight"])
+
+function isDeviceLocationRecord(value: unknown, insideObservation: boolean): boolean {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
+  const record = value as Record<string, unknown>
+  const hasCoords = typeof record.latitude === "number" && typeof record.longitude === "number"
+  if (!hasCoords) return false
+  return insideObservation
+    || typeof record.accuracyMeters === "number"
+    || typeof record.capturedAt === "number"
+}
+
+export const unshownResult = "The owner sees none of this tool text. Your reply is the only thing you tell them, so say in it what this did or found."
+const omittedLiveContext = { compacted: true, omitted: true, reason: "ephemeral_live_context" }
+
+function emptyLiveScope([scope, value]: [string, unknown]): boolean {
+  const item = asRecord(value)
+  if (item === null) return false
+  const fields = Object.keys(item).length
+  switch (scope.trim().toLowerCase()) {
+    case "browser_page":
+    case "reviewed_email": return fields === 1 && item.available === false
+    case "voice_note": return fields === 1 && typeof item.useSelectedVoiceNoteTranscript === "boolean"
+    case "screen":
+    case "device_status": return fields === 2 && item.observation === null && item.voiceUi === null
+    default: return false
+  }
+}
+
+export function compactLiveContextContent(content: string): string {
+  const record = asRecord(parseJsonSafe(content))
+  const context = asRecord(asRecord(record?.data)?.context)
+  if (record?.success !== true || context === null || !Object.entries(context).every(emptyLiveScope) || record.text !== JSON.stringify(context)) {
+    return JSON.stringify(omittedLiveContext)
+  }
+  return JSON.stringify({
+    success: true,
+    text: record.text,
+    ...(Array.isArray(record.effects) ? { effects: [] } : {}),
+    data: { readOnlyOperation: true, scopes: Object.keys(context), context },
+    ...(record.owner === unshownResult ? { owner: unshownResult } : {}),
+  })
+}
+
+function sanitizeVolatileValue(value: unknown, depth = 0, insideObservation = false): { readonly changed: boolean; readonly value: unknown } {
+  if (depth > 8) return { changed: true, value: omittedLiveContext }
+  if (typeof value === "string") {
+    if (volatileExternalSourcePattern.test(value)) {
+      return { changed: true, value: "[omitted volatile external content]" }
+    }
+    if (volatileToolMarkerPattern.test(value)) {
+      const inner = parseJsonSafe(value)
+      if (inner !== undefined) {
+        const cleaned = sanitizeVolatileValue(inner, depth + 1, insideObservation)
+        if (cleaned.changed) return { changed: true, value: JSON.stringify(cleaned.value) }
+      }
+      if (value.trimStart().startsWith("{") && value.endsWith("\u2026")) {
+        return { changed: true, value: "[omitted volatile tool content]" }
+      }
+    }
+    return { changed: false, value }
+  }
+  if (Array.isArray(value)) {
+    let changed = false
+    const next = value.map((item) => {
+      const cleaned = sanitizeVolatileValue(item, depth + 1, insideObservation)
+      if (cleaned.changed) changed = true
+      return cleaned.value
+    })
+    return changed ? { changed: true, value: next } : { changed: false, value }
+  }
+  if (typeof value === "object" && value !== null) {
+    const record = value as Record<string, unknown>
+    if (isDeviceLocationRecord(record, insideObservation)) {
+      return { changed: true, value: { omitted: true, reason: "volatile_location" } }
+    }
+    let changed = false
+    const out: Record<string, unknown> = Object.create(null)
+    for (const [key, entry] of Object.entries(record)) {
+      if (key === "device_status") {
+        changed = true
+        out[key] = omittedLiveContext
+        continue
+      }
+      if (key === "location" && isDeviceLocationRecord(entry, insideObservation)) {
+        changed = true
+        continue
+      }
+      if (volatileToolKeySet.has(key)) {
+        changed = true
+        continue
+      }
+      const cleaned = sanitizeVolatileValue(entry, depth + 1, insideObservation || key === "observation")
+      if (cleaned.changed) changed = true
+      out[key] = cleaned.value
+    }
+    return changed ? { changed: true, value: out } : { changed: false, value }
+  }
+  return { changed: false, value }
+}
+
+export function sanitizeVolatileToolResultContent(content: string): string {
+  if (!volatileToolMarkerPattern.test(content)) return content
+  const parsed = parseJsonSafe(content)
+  if (parsed === undefined) {
+    if (
+      volatileExternalSourcePattern.test(content)
+      || markerFreeDeviceStatusPattern.test(content)
+      || (content.trimStart().startsWith("{") && content.endsWith("\u2026"))
+    ) {
+      return JSON.stringify({ compacted: true, omitted: true, reason: "volatile_tool_result" })
+    }
+    return content
+  }
+  const cleaned = sanitizeVolatileValue(parsed)
+  return cleaned.changed ? JSON.stringify(cleaned.value) : content
+}
+
+const phoneReadTypes = new Set([
+  "sms_latest_sender", "messages_read_selected", "messages_read_recent", "calls_read_recent", "voicemail_read_selected", "contact_read_selected",
+])
+
+function phoneReadCall(call: RecordedToolCall): boolean {
+  if (call.name !== proposeDeviceAction.name && call.name !== RUN_ACTION_NAME) return false
+  const args = asRecord(typeof call.arguments === "string" ? parseJsonSafe(call.arguments) : call.arguments)
+  const deferred = call.name === RUN_ACTION_NAME
+  const action = deferred && typeof args?.action === "string" ? args.action.trim().toLowerCase() : ""
+  if (deferred && action !== proposeDeviceAction.name.toLowerCase() && !deviceOperationTypes.some((type) => type === action)) return false
+  const input = deferred ? asRecord(args?.args) : args
+  const raw = input?.operation
+  const type = asRecord(typeof raw === "string" ? parseJsonSafe(raw) : raw)?.type ?? (deferred ? input?.type ?? action : undefined)
+  return typeof type === "string" && phoneReadTypes.has(type)
+}
 
 function historyExchange(exchange: RecordedExchange): RecordedExchange {
-  const oneTurn = new Map<string, string[]>()
+  const phoneReads = new Set<string>()
+  const liveReads = new Set<string>()
   for (const call of exchange.toolCalls) {
-    if (call.name !== GET_LIVE_CONTEXT_NAME) continue
-    const scopes = asRecord(typeof call.arguments === "string" ? parseJsonSafe(call.arguments) : call.arguments)?.scopes
-    if (!Array.isArray(scopes)) continue
-    const privateScopes = scopes.filter((key): key is string => typeof key === "string" && oneTurnScopes.has(key.trim().toLowerCase()))
-    if (privateScopes.length > 0) oneTurn.set(call.id, privateScopes)
+    if (phoneReadCall(call)) phoneReads.add(call.id)
+    if (call.name === GET_LIVE_CONTEXT_NAME) liveReads.add(call.id)
   }
-  if (oneTurn.size === 0) return exchange
   return {
     ...exchange,
     toolResults: exchange.toolResults.map((result) => {
-      const scopes = oneTurn.get(result.toolCallId)
-      if (scopes === undefined) return result
-      const data = asRecord(asRecord(parseJsonSafe(result.content))?.data)
-      const context = asRecord(data?.context)
-      if (context && scopes.every((key) => {
-        const value = asRecord(context[key])
-        return value?.available === false || (value?.observation === null && value.voiceUi === null && value.screen === undefined)
-      })) return result
-      return { ...result, content: '{"available":false,"reason":"previous_turn"}' }
+      if (phoneReads.has(result.toolCallId)) {
+        const envelope = asRecord(parseJsonSafe(result.content))
+        if (envelope === null || envelope.truncated === true) return { ...result, content: '{"available":false,"reason":"previous_turn"}' }
+        const data = asRecord(envelope.data)
+        const status = asRecord(data?.result)?.status
+        if (data?.state === "done" && (status === "found" || status === "read")) {
+          return { ...result, content: '{"success":true,"text":"A previous phone read completed. Its private result is omitted.","data":{"state":"done","executed":false}}' }
+        }
+      }
+      return compactToolResultForRecord(result, liveReads.has(result.toolCallId))
     }),
   }
+}
+
+function compactToolResultForRecord(result: RecordedToolResult, liveRead: boolean): RecordedToolResult {
+  if (liveRead || result.name === GET_LIVE_CONTEXT_NAME) {
+    const compacted = compactLiveContextContent(result.content)
+    return compacted === result.content ? result : { ...result, content: compacted }
+  }
+  if (result.name === TOOL_SEARCH_NAME) {
+    const compacted = compactToolSearchContent(result.content)
+    return compacted === result.content ? result : { ...result, content: compacted }
+  }
+  const sanitized = sanitizeVolatileToolResultContent(result.content)
+  return sanitized === result.content ? result : { ...result, content: sanitized }
 }
 
 function transcriptFits(transcript: readonly RecordedExchange[]): boolean {
@@ -386,12 +608,7 @@ export function recordedTurn(stored: unknown, redacted: boolean, replyId: string
         content: exchange.content,
         toolCalls: exchange.toolCalls.map((call) => ({ id: call.id, name: call.name, arguments: call.arguments })),
       },
-      ...exchange.toolResults.map((result): ChatMessage => ({
-        role: "tool",
-        toolCallId: result.toolCallId,
-        name: result.name,
-        content: result.content,
-      })),
+      ...exchange.toolResults.map((result): ChatMessage => ({ role: "tool", ...result })),
     ])
   }
   if (!carriesARecord(true, redacted, record.steps.length)) return []

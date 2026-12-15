@@ -1,0 +1,864 @@
+// spec/agent/conversation/planning.md, "Only a private device turn of the launch owner may use coding tools"
+// spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"
+import {
+  ModelType,
+  type Action, type ActionResult, type AgentRuntime, type DecisionAnswer, type DecisionParams, type DecisionQuestion,
+  type IAgentRuntime, type Memory, type RoleGateRole,
+} from "@elizaos/core"
+
+type DecisionState = DecisionParams["state"]
+import type { TurnContext } from "@elizaos/agent"
+import {
+  collectToolSearchCandidates, decisionTurnContext, plannerProfileOf, tokenize, toolSearchResult,
+  type DecisionRoutingConfig, type ToolSearchCandidate,
+} from "./planner-profile.vibe"
+
+export type DecisionTurnRoute =
+  | "answer_from_screen"
+  | "screen_control"
+  | "foreground_app_action"
+  | "other_app_action"
+  | "navigate_view"
+  | "general_chat"
+  | "clarify"
+
+export type DecisionModelTier = "fast_small" | "standard_large"
+
+export type DecisionMessagingSource = "sms" | "slack" | "telegram" | "signal" | "email"
+
+export interface DecisionShortlistAction {
+  readonly name: string
+  readonly domain: string
+  readonly description: string
+  readonly parameters: Record<string, unknown>
+  readonly score: number
+}
+
+export interface DecisionShortlistDeviceOp {
+  readonly type: string
+  readonly family: string
+  readonly guidance: string
+  readonly schema: Record<string, unknown>
+  readonly score: number
+}
+
+export interface DecisionShortlistGuide {
+  readonly id: string
+  readonly title: string
+  readonly content: string
+  readonly score: number
+}
+
+export interface PreTurnDecisionResult {
+  readonly usedDecisionModel: boolean
+  readonly provider?: string
+  readonly model?: string
+  readonly latencyMs: number
+  readonly timedOut: boolean
+  readonly turnRoute: DecisionTurnRoute
+  readonly turnRouteConfidence: number
+  readonly modelTier: DecisionModelTier
+  readonly modelTierConfidence: number
+  readonly selectedDomains: readonly string[]
+  readonly domainScores: Readonly<Record<string, number>>
+  readonly requestedSources: readonly DecisionMessagingSource[]
+  readonly sourceProbabilities: Readonly<Record<DecisionMessagingSource, number>>
+  readonly targetScreenControl?: { readonly label: string; readonly confidence: number }
+  readonly shortlistedActions: readonly DecisionShortlistAction[]
+  readonly shortlistedDeviceOps: readonly DecisionShortlistDeviceOp[]
+  readonly shortlistedGuides: readonly DecisionShortlistGuide[]
+  readonly preambleNote?: string
+}
+
+const DEFAULT_TIMEOUT_MS = 450
+const DEFAULT_SHORTLIST_LIMIT = 5
+const MAX_SHORTLIST_LIMIT = 8
+const DEFAULT_DOMAIN_THRESHOLD = 0.35
+const DEFAULT_SOURCE_THRESHOLD = 0.55
+const DEFAULT_FAST_TIER_CONFIDENCE = 0.85
+const DEFAULT_CONTROL_CONFIDENCE = 0.65
+const MAX_DECISION_QUESTIONS = 64
+const MAX_DOMAIN_CHOICES = 250
+const MAX_CONTROL_CHOICES = 48
+const MAX_PREAMBLE_CHARS = 2_800
+const MIN_FAST_ROUTE_CONFIDENCE = 0.6
+
+const CANDIDATE_SCORE_CRITERIA: readonly string[] = [
+  "Irrelevant",
+  "Weakly related",
+  "Moderately relevant",
+  "Strongly relevant",
+  "Primary required tool",
+]
+
+export interface ScoreEvaluation {
+  readonly expectedScore: number
+  readonly maxLevel: number
+  readonly normalizedScore: number
+  readonly highLevel: number
+  readonly highTailMass: number
+  readonly moderateLevel: number
+  readonly moderateTailMass: number
+  readonly calibratedConfidence: number
+}
+
+const ALL_SOURCES: readonly DecisionMessagingSource[] = ["sms", "slack", "telegram", "signal", "email"]
+
+const ALL_ROUTES: Readonly<Record<DecisionTurnRoute, string>> = {
+  answer_from_screen: "The user is asking a read-only question about what is currently visible on screen.",
+  screen_control: "The user wants to tap, press, toggle, or fill a specific visible control on the current screen.",
+  foreground_app_action: "The user wants to perform a domain action belonging to the currently open app.",
+  other_app_action: "The user wants to perform an action in an app different from the currently open view.",
+  navigate_view: "The user wants to open or navigate to a specific app or screen view.",
+  general_chat: "The user is asking a general knowledge, conversational, or formatting question needing no app tool.",
+  clarify: "The request is ambiguous or incomplete and needs a brief clarification question.",
+}
+
+const DOMAIN_PREFIX_MAP: Readonly<Record<string, string>> = {
+  drive: "drive",
+  slack: "slack",
+  telegram: "telegram",
+  signal: "signal",
+  maps: "maps",
+  browser: "browser",
+  notes: "notes",
+  inbox: "inbox",
+  calendar: "calendar",
+  clock: "clock",
+  reminders: "reminders",
+  owner: "reminders",
+  contacts: "contacts",
+  contact: "contacts",
+  wallet: "wallet",
+  weather: "weather",
+  workflow: "workflows",
+  camera: "camera",
+  photos: "photos",
+  photo: "photos",
+  phone: "phone_messages",
+  calls: "phone_messages",
+  sms: "phone_messages",
+  messages: "phone_messages",
+  voicemail: "phone_messages",
+  screen: "screen",
+  system: "system",
+  web: "web_search",
+  device: "device_control",
+}
+
+export function domainForActionName(name: string): string {
+  const tokens = tokenize(name)
+  const first = tokens[0]
+  if (first === undefined) return "general"
+  return Object.hasOwn(DOMAIN_PREFIX_MAP, first) ? DOMAIN_PREFIX_MAP[first] : first
+}
+
+function questionId(prefix: string, index: number): string {
+  return `${prefix}_${index}`
+}
+
+function noulScore(answer: DecisionAnswer | undefined): number {
+  if (answer?.type !== "noul") return 0
+  return Number.isFinite(answer.noul) ? Math.max(0, Math.min(1, answer.noul)) : 0
+}
+
+function clampUnit(value: number): number {
+  return Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0
+}
+
+function calibratedChoiceProbability(
+  answer: Extract<DecisionAnswer, { readonly type: "choice" }>,
+): number {
+  const chosenProb = answer.probabilities?.[answer.choice]
+  if (typeof chosenProb === "number" && Number.isFinite(chosenProb)) {
+    return clampUnit(chosenProb)
+  }
+  return clampUnit(answer.confidence)
+}
+
+export function evaluateScoreAnswer(
+  answer: DecisionAnswer | undefined,
+  criteriaCount?: number,
+): ScoreEvaluation {
+  const fallbackMax = Math.max(1, (criteriaCount ?? 2) - 1)
+  if (!answer || (answer.type === "score" && (!answer.probabilities || !answer.legend))) {
+    return {
+      expectedScore: 0,
+      maxLevel: fallbackMax,
+      normalizedScore: 0,
+      highLevel: Math.max(1, fallbackMax - 1),
+      highTailMass: 0,
+      moderateLevel: Math.max(1, Math.ceil(fallbackMax / 2)),
+      moderateTailMass: 0,
+      calibratedConfidence: 0,
+    }
+  }
+  if (answer.type === "noul") {
+    const prob = noulScore(answer)
+    return {
+      expectedScore: prob,
+      maxLevel: 1,
+      normalizedScore: prob,
+      highLevel: 1,
+      highTailMass: prob,
+      moderateLevel: 1,
+      moderateTailMass: prob,
+      calibratedConfidence: prob,
+    }
+  }
+  if (answer.type === "choice") {
+    const prob = calibratedChoiceProbability(answer)
+    return {
+      expectedScore: prob,
+      maxLevel: 1,
+      normalizedScore: prob,
+      highLevel: 1,
+      highTailMass: prob,
+      moderateLevel: 1,
+      moderateTailMass: prob,
+      calibratedConfidence: prob,
+    }
+  }
+
+  let maxLevel = criteriaCount !== undefined && criteriaCount >= 2 ? criteriaCount - 1 : 0
+  const probEntries: Array<{ readonly level: number; readonly prob: number }> = []
+  let totalProb = 0
+  let probExpected = 0
+  for (const [key, prob] of Object.entries(answer.probabilities)) {
+    const level = Number(key)
+    if (Number.isFinite(level) && level >= 0) {
+      if (level > maxLevel) maxLevel = level
+      if (Number.isFinite(prob) && prob >= 0) {
+        probEntries.push({ level, prob })
+        totalProb += prob
+        probExpected += level * prob
+      }
+    }
+  }
+  for (const key of Object.keys(answer.legend)) {
+    const level = Number(key)
+    if (Number.isFinite(level) && level >= 0 && level > maxLevel) maxLevel = level
+  }
+  if (maxLevel < 1) {
+    maxLevel = Math.max(1, Number.isFinite(answer.score) && answer.score > 0 ? Math.ceil(answer.score) : 1)
+  }
+
+  const expectedScore = Number.isFinite(answer.score) && answer.score >= 0
+    ? Math.min(maxLevel, answer.score)
+    : probEntries.length > 0
+      ? Math.max(0, Math.min(maxLevel, probExpected))
+      : 0
+  const normalizedScore = clampUnit(expectedScore / maxLevel)
+  const highLevel = Math.max(1, maxLevel - 1)
+  const moderateLevel = Math.max(1, Math.ceil(maxLevel / 2))
+
+  let highTailMass = normalizedScore
+  let moderateTailMass = normalizedScore
+  if (probEntries.length > 0 && totalProb > 0) {
+    let rawHigh = 0
+    let rawModerate = 0
+    for (const entry of probEntries) {
+      if (entry.level >= highLevel) rawHigh += entry.prob
+      if (entry.level >= moderateLevel) rawModerate += entry.prob
+    }
+    highTailMass = clampUnit(rawHigh)
+    moderateTailMass = clampUnit(rawModerate)
+  }
+
+  return {
+    expectedScore,
+    maxLevel,
+    normalizedScore,
+    highLevel,
+    highTailMass,
+    moderateLevel,
+    moderateTailMass,
+    calibratedConfidence: probEntries.length > 0 && totalProb > 0 ? highTailMass : normalizedScore,
+  }
+}
+
+export function isScoreRelevant(evaluation: ScoreEvaluation): boolean {
+  return evaluation.normalizedScore >= 0.45
+    || evaluation.highTailMass >= 0.5
+    || (evaluation.normalizedScore >= 0.35 && evaluation.moderateTailMass >= 0.6)
+}
+
+function isClearlyIrrelevant(evaluation: ScoreEvaluation): boolean {
+  return evaluation.normalizedScore < 0.25 && evaluation.highTailMass < 0.15 && evaluation.moderateTailMass < 0.25
+}
+
+function rankScoreOf(evaluation: ScoreEvaluation): number {
+  return clampUnit(evaluation.normalizedScore * 0.65 + evaluation.highTailMass * 0.35)
+}
+
+function choiceAnswer<T extends string>(
+  answer: DecisionAnswer | undefined,
+  allowed: readonly T[],
+  fallback: T,
+): { readonly choice: T; readonly confidence: number; readonly probabilities: Readonly<Record<string, number>> } {
+  if (answer?.type === "choice" && allowed.includes(answer.choice as T)) {
+    return {
+      choice: answer.choice as T,
+      confidence: calibratedChoiceProbability(answer),
+      probabilities: answer.probabilities ?? {},
+    }
+  }
+  return { choice: fallback, confidence: 0, probabilities: {} }
+}
+
+function hasDecisionModel(runtime: IAgentRuntime): boolean {
+  return typeof runtime.getModel === "function" && runtime.getModel(ModelType.DECISION) !== undefined
+}
+
+module node {
+  import { withoutCodingTokens } from "../models/chat.vibe"
+  import { ModelType, type DecisionParams, type DecisionResult, type IAgentRuntime } from "@elizaos/core"
+
+  /** @throws {unknown} */
+  export async function callDecisionBounded(
+    runtime: IAgentRuntime,
+    params: DecisionParams,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<{ readonly result?: DecisionResult; readonly timedOut: boolean; readonly latencyMs: number }> {
+    const startedAt = Date.now()
+    if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError")
+    const wire = JSON.stringify(params)
+    if (withoutCodingTokens(wire) !== wire) return { timedOut: false, latencyMs: Date.now() - startedAt }
+    const timeoutSignal = AbortSignal.timeout(timeoutMs)
+    const combinedSignal = signal === undefined ? timeoutSignal : AbortSignal.any([signal, timeoutSignal])
+    let onTimeout: (() => void) | undefined
+    const timeoutPromise = new Promise<undefined>((resolve) => {
+      onTimeout = () => resolve(undefined)
+      combinedSignal.addEventListener("abort", onTimeout, { once: true })
+    })
+    try {
+      const work = Promise.resolve(
+        runtime.useModel(ModelType.DECISION, { ...params, timeoutMs, signal: combinedSignal }),
+      ).catch((error: unknown) => {
+        if (signal?.aborted) throw error
+        return undefined
+      })
+      const settled = await Promise.race([work, timeoutPromise])
+      if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError")
+      return {
+        result: settled,
+        timedOut: timeoutSignal.aborted && settled === undefined,
+        latencyMs: Date.now() - startedAt,
+      }
+    } finally {
+      if (onTimeout !== undefined) combinedSignal.removeEventListener("abort", onTimeout)
+    }
+  }
+}
+import { callDecisionBounded } from node
+
+function decisionTimeout(config: DecisionRoutingConfig | undefined): number {
+  const ms = config?.timeoutMs
+  return ms !== undefined && Number.isFinite(ms) ? Math.max(50, Math.min(3_000, Math.trunc(ms))) : DEFAULT_TIMEOUT_MS
+}
+
+function buildSafeTurnState(
+  userText: string,
+  turnContext: TurnContext,
+  domains: readonly string[],
+  enabledControls: readonly { readonly role: string; readonly label: string }[],
+): DecisionState {
+  const observation = turnContext.observation !== undefined
+    ? {
+      view: turnContext.observation.view,
+      ...(turnContext.observation.selectedObject === undefined ? {} : { selectedObject: turnContext.observation.selectedObject }),
+    }
+    : null
+  const screen = turnContext.screen !== undefined
+    ? {
+      view: turnContext.screen.view,
+      ...(turnContext.screen.layer === undefined ? {} : { layer: turnContext.screen.layer }),
+      ...(turnContext.screen.tab === undefined ? {} : { tab: turnContext.screen.tab }),
+      truncated: turnContext.screen.truncated === true,
+      controls: enabledControls.map(({ role, label }, i) => ({ id: `ctrl_${i}`, role, label })),
+    }
+    : null
+  return {
+    userMessage: userText,
+    ...(observation === null ? {} : { observation }),
+    ...(screen === null ? {} : { screen }),
+    hasBrowserPage: turnContext.browserPage !== undefined,
+    hasReviewedEmail: turnContext.reviewedEmail !== undefined,
+    availableDomains: [...domains],
+  } as DecisionState
+}
+
+function compactParameters(parameters: Record<string, unknown>): Record<string, unknown> {
+  const rawProps = parameters.properties
+  if (typeof rawProps !== "object" || rawProps === null || Array.isArray(rawProps)) return parameters
+  const compactProps: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(rawProps as Record<string, unknown>)) {
+    if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+      const field = value as Record<string, unknown>
+      compactProps[key] = {
+        ...(field.type === undefined ? {} : { type: field.type }),
+        ...(field.enum === undefined ? {} : { enum: field.enum }),
+        ...(typeof field.description === "string" ? { description: field.description.slice(0, 120) } : {}),
+      }
+    } else {
+      compactProps[key] = value
+    }
+  }
+  return {
+    ...(parameters.type === undefined ? {} : { type: parameters.type }),
+    ...(Array.isArray(parameters.required) ? { required: parameters.required } : {}),
+    properties: compactProps,
+  }
+}
+
+export function formatDecisionPreamble(decision: Omit<PreTurnDecisionResult, "preambleNote">): string | undefined {
+  if (!decision.usedDecisionModel) return undefined
+  const lines: string[] = []
+  if (shouldSuppressPhoneReadNudge(decision, "PROPOSE_DEVICE_ACTION")) {
+    lines.push(`Likely messaging source(s): ${decision.requestedSources.join(", ")} (do not substitute phone SMS/texts).`)
+  }
+  if (decision.targetScreenControl !== undefined) {
+    lines.push("A visible control may match. Verify it against the current screen before proposing an action.")
+  }
+  if (decision.shortlistedActions.length > 0) {
+    const compact = decision.shortlistedActions.map((item) => ({
+      action: item.name,
+      description: item.description.slice(0, 160),
+      parameters: compactParameters(item.parameters),
+    }))
+    lines.push(`Shortlisted deferred actions for run_action (advisory; tool_search remains available): ${JSON.stringify(compact)}`)
+  }
+  if (decision.shortlistedDeviceOps.length > 0) {
+    const compact = decision.shortlistedDeviceOps.map((item) => ({
+      type: item.type,
+      family: item.family,
+      guidance: item.guidance.slice(0, 140),
+    }))
+    lines.push(`Shortlisted available device operations (advisory): ${JSON.stringify(compact)}`)
+  }
+  if (decision.shortlistedGuides.length > 0) {
+    const compact = decision.shortlistedGuides.map((item) => ({
+      id: item.id,
+      title: item.title,
+      content: item.content.slice(0, 420),
+    }))
+    lines.push(`Relevant Alpha App Guide (advisory): ${JSON.stringify(compact)}`)
+  }
+  if (lines.length === 0) return undefined
+  const body = `Advisory pre-turn routing shortlist:\n${lines.join("\n")}`
+  return body.length > MAX_PREAMBLE_CHARS ? `${body.slice(0, MAX_PREAMBLE_CHARS - 3)}...` : body
+}
+
+function emptyDecision(latencyMs: number, timedOut: boolean): PreTurnDecisionResult {
+  return {
+    usedDecisionModel: false,
+    latencyMs,
+    timedOut,
+    turnRoute: "other_app_action",
+    turnRouteConfidence: 0,
+    modelTier: "standard_large",
+    modelTierConfidence: 0,
+    selectedDomains: [],
+    domainScores: {},
+    requestedSources: [],
+    sourceProbabilities: { sms: 0, slack: 0, telegram: 0, signal: 0, email: 0 },
+    shortlistedActions: [],
+    shortlistedDeviceOps: [],
+    shortlistedGuides: [],
+  }
+}
+
+function screenControlChoices(controls: readonly { readonly role: string; readonly label: string }[]) {
+  const labels = new Set<string>()
+  return controls.filter(({ label }) => {
+    if (labels.has(label)) return false
+    labels.add(label)
+    return true
+  })
+}
+
+export async function classifyPreTurn(input: {
+  readonly runtime: AgentRuntime
+  readonly message: Memory
+  readonly actions: readonly Action[]
+  readonly callerRoles: readonly RoleGateRole[]
+  readonly group?: boolean
+  readonly signal?: AbortSignal
+  readonly config?: DecisionRoutingConfig
+}): Promise<PreTurnDecisionResult | undefined> {
+  const { runtime, message, actions, callerRoles, signal } = input
+  const group = input.group === true
+  const profile = plannerProfileOf(runtime)
+  const config = { ...profile.decisionRouting, ...input.config }
+  if (config.enabled === false || !hasDecisionModel(runtime)) return undefined
+  const userText = typeof message.content.text === "string" ? message.content.text.trim() : ""
+  if (userText === "") return undefined
+
+  const timeoutMs = decisionTimeout(config)
+  const shortlistLimit = Math.max(1, Math.min(MAX_SHORTLIST_LIMIT, config.shortlistLimit ?? DEFAULT_SHORTLIST_LIMIT))
+  const domainThreshold = config.domainThreshold ?? DEFAULT_DOMAIN_THRESHOLD
+  const sourceThreshold = config.sourceThreshold ?? DEFAULT_SOURCE_THRESHOLD
+  const controlConfidenceThreshold = config.controlConfidence ?? DEFAULT_CONTROL_CONFIDENCE
+
+  const allCandidates = collectToolSearchCandidates(runtime, message, actions, userText, "all", callerRoles, group)
+  const deferredActions = allCandidates.filter((item) => item.kind === "action" && item.deferred)
+  const availableDeviceOps = allCandidates.filter((item) => item.kind === "device_op")
+  const guideCandidates = allCandidates.filter((item) => item.kind === "app_guide")
+
+  const domainEntries = new Map<string, ToolSearchCandidate[]>()
+  for (const candidate of [...deferredActions, ...availableDeviceOps]) {
+    const domain = domainForActionName(candidate.label)
+    const bucket = domainEntries.get(domain) ?? []
+    bucket.push(candidate)
+    domainEntries.set(domain, bucket)
+  }
+  const domains = [...domainEntries.keys()].sort().slice(0, MAX_DOMAIN_CHOICES)
+
+  const turnContext = await decisionTurnContext(runtime, message, callerRoles, group)
+  const enabledControls = turnContext.screen !== undefined
+    ? turnContext.screen.controls
+      .filter((control) => control.disabled !== true && control.label.trim() !== "")
+      .slice(0, MAX_CONTROL_CHOICES)
+    : []
+
+  const questions: Record<string, DecisionQuestion> = {
+    turn_route: {
+      type: "choice",
+      instructions: "Classify the user's turn intent given userMessage and any visible screen context.",
+      criteria: ALL_ROUTES,
+    },
+    model_tier: {
+      type: "choice",
+      instructions: "Choose fast_small only for simple conversational answers or read-only answers directly from visible screen context requiring no multi-step tool orchestration; otherwise choose standard_large.",
+      criteria: {
+        fast_small: "Simple chat or direct read-only answer needing no multi-step tool planning.",
+        standard_large: "Action execution, tool planning, ambiguous request, or multi-step reasoning.",
+      },
+    },
+    needs_app_guide: {
+      type: "noul",
+      instructions: "Is the user asking a read-only How-do-I or Where-do-I question about Alpha features rather than asking Alpha to perform an action?",
+    },
+    source_sms: {
+      type: "noul",
+      instructions: "Is the user requesting to read or act on phone SMS/MMS text messages (not merely mentioning texts as a topic inside another app)?",
+    },
+    source_slack: {
+      type: "noul",
+      instructions: "Is the user requesting to read or act on Slack or Slackbot messages (not merely mentioning Slack as a topic inside phone texts)?",
+    },
+    source_telegram: {
+      type: "noul",
+      instructions: "Is the user requesting to read or act on Telegram chats (not merely mentioning Telegram as a topic elsewhere)?",
+    },
+    source_signal: {
+      type: "noul",
+      instructions: "Is the user requesting to read or act on Signal chats (not merely mentioning Signal as a topic elsewhere)?",
+    },
+    source_email: {
+      type: "noul",
+      instructions: "Is the user requesting to read or act on Gmail/Inbox email (not merely mentioning email as a topic inside phone texts or Slack)?",
+    },
+  }
+
+  if (domains.length >= 1) {
+    const domainCriteria: Record<string, string> = { none: "No deferred app domain is needed." }
+    for (const domain of domains) {
+      const sampleNames = (domainEntries.get(domain) ?? []).slice(0, 6).map((item) => item.label).join(", ")
+      domainCriteria[domain] = `Domain ${domain} (${sampleNames})`
+    }
+    questions.primary_domain = {
+      type: "choice",
+      instructions: "Select the primary deferred app domain best matching the user's request, or none if no deferred app domain is needed.",
+      criteria: domainCriteria,
+    }
+    questions.secondary_domain = {
+      type: "choice",
+      instructions: "If the user explicitly requests a second app domain in the same turn, select it; otherwise select none.",
+      criteria: domainCriteria,
+    }
+  }
+
+  const controlChoices = screenControlChoices(enabledControls)
+  if (controlChoices.length > 0) {
+    questions.target_screen_control = {
+      type: "choice",
+      instructions: "If the user wants to press, toggle, or fill a specific visible control on the current screen, pick its matching control key; otherwise pick none.",
+      criteria: {
+        none: "No visible screen control should be pressed or filled.",
+        ...Object.fromEntries(controlChoices.map((_, i) => [`ctrl_${i}`, `Control ctrl_${i} in screen.controls`])),
+      },
+    }
+  }
+
+  const remainingSlots = Math.max(0, MAX_DECISION_QUESTIONS - Object.keys(questions).length)
+  const preRankedCandidates = [...deferredActions, ...availableDeviceOps]
+    .sort((left, right) => right.lexicalScore - left.lexicalScore)
+    .slice(0, Math.min(remainingSlots, 32))
+  const candidateQuestionKeys = new Map<string, ToolSearchCandidate>()
+  for (let i = 0; i < preRankedCandidates.length; i += 1) {
+    const candidate = preRankedCandidates[i]
+    const key = questionId("cand", i)
+    candidateQuestionKeys.set(key, candidate)
+    questions[key] = {
+      type: "score",
+      instructions: `Relevance of ${candidate.label} (${candidate.summary}) to fulfilling userMessage.`,
+      criteria: CANDIDATE_SCORE_CRITERIA,
+    }
+  }
+
+  const state = buildSafeTurnState(userText, turnContext, domains, controlChoices)
+  const call = await callDecisionBounded(runtime, { state, questions }, timeoutMs, signal)
+  if (!call.result?.answers) return emptyDecision(call.latencyMs, call.timedOut)
+
+  const answers = call.result.answers
+  const route = choiceAnswer(answers.turn_route, Object.keys(ALL_ROUTES) as DecisionTurnRoute[], "other_app_action")
+  const tier = choiceAnswer(answers.model_tier, ["fast_small", "standard_large"] as const, "standard_large")
+
+  const sourceProbabilities: Record<DecisionMessagingSource, number> = {
+    sms: noulScore(answers.source_sms),
+    slack: noulScore(answers.source_slack),
+    telegram: noulScore(answers.source_telegram),
+    signal: noulScore(answers.source_signal),
+    email: noulScore(answers.source_email),
+  }
+  const requestedSources = ALL_SOURCES.filter((source) => sourceProbabilities[source] >= sourceThreshold)
+
+  const domainScores: Record<string, number> = {}
+  const domainKeys = ["none", ...domains]
+  const primaryDomain = choiceAnswer(answers.primary_domain, domainKeys, "none")
+  const secondaryDomain = choiceAnswer(answers.secondary_domain, domainKeys, "none")
+  for (const domain of domains) {
+    const p1 = primaryDomain.probabilities[domain] ?? (primaryDomain.choice === domain ? primaryDomain.confidence : 0)
+    const p2 = secondaryDomain.probabilities[domain] ?? (secondaryDomain.choice === domain ? secondaryDomain.confidence : 0)
+    domainScores[domain] = Math.max(p1, p2 * 0.85)
+  }
+  const selectedDomains = domains
+    .filter((domain) => (domainScores[domain] ?? 0) >= domainThreshold)
+    .sort((left, right) => (domainScores[right] ?? 0) - (domainScores[left] ?? 0))
+    .slice(0, 3)
+
+  let targetScreenControl: { readonly label: string; readonly confidence: number } | undefined
+  if (controlChoices.length > 0 && answers.target_screen_control !== undefined) {
+    const keys = ["none", ...controlChoices.map((_, i) => `ctrl_${i}`)]
+    const picked = choiceAnswer(answers.target_screen_control, keys, "none")
+    if (picked.choice !== "none" && picked.confidence >= controlConfidenceThreshold) {
+      const idx = Number(picked.choice.slice("ctrl_".length))
+      const label = Number.isInteger(idx) ? controlChoices[idx]?.label : undefined
+      if (label !== undefined) targetScreenControl = { label, confidence: picked.confidence }
+    }
+  }
+
+  const candidateEvals = new Map<string, ScoreEvaluation>()
+  for (const [key, candidate] of candidateQuestionKeys) {
+    const answer = answers[key]
+    if (answer !== undefined) {
+      candidateEvals.set(candidate.id, evaluateScoreAnswer(answer, CANDIDATE_SCORE_CRITERIA.length))
+    }
+  }
+  const requested = new Set(tokenize(userText))
+  const requestedTerm = (word: string) => requested.has(word) || requested.has(word + "s") ||
+    (word.length > 3 && word.endsWith("s") && requested.has(word.slice(0, -1)))
+  const scoredPool = [...deferredActions, ...availableDeviceOps]
+    .map((candidate) => {
+      const domain = domainForActionName(candidate.label)
+      const evalResult = candidateEvals.get(candidate.id)
+      const explicitlyIrrelevant = evalResult !== undefined && isClearlyIrrelevant(evalResult)
+      const hasEvidence = evalResult !== undefined || (candidate.lexicalScore > 0 &&
+        tokenize(candidate.label).some((word) => word !== domain && requestedTerm(word)))
+      const directScore = evalResult !== undefined && isScoreRelevant(evalResult) ? rankScoreOf(evalResult) : 0
+      const domainBoost = !explicitlyIrrelevant && hasEvidence && selectedDomains.includes(domain)
+        ? (domainScores[domain] ?? 0) * 0.6
+        : 0
+      const lexicalBoost = !explicitlyIrrelevant && candidate.lexicalScore > 0 ? Math.min(0.25, candidate.lexicalScore / 20) : 0
+      const combined = Math.max(directScore, domainBoost + lexicalBoost)
+      return { candidate, domain, combined, evalResult }
+    })
+    .filter(({ combined }) => combined >= 0.35)
+    .sort((left, right) =>
+      (right.combined - left.combined)
+      || ((right.evalResult?.expectedScore ?? 0) - (left.evalResult?.expectedScore ?? 0))
+      || ((right.evalResult?.highTailMass ?? 0) - (left.evalResult?.highTailMass ?? 0))
+      || (right.candidate.lexicalScore - left.candidate.lexicalScore),
+    )
+    .slice(0, shortlistLimit)
+
+  const shortlistedActions: DecisionShortlistAction[] = []
+  const shortlistedDeviceOps: DecisionShortlistDeviceOp[] = []
+  for (const { candidate, domain, combined } of scoredPool) {
+    if (candidate.kind === "action") {
+      shortlistedActions.push({
+        name: String(candidate.entry.name ?? candidate.label),
+        domain,
+        description: String(candidate.entry.description ?? ""),
+        parameters: (candidate.entry.parameters as Record<string, unknown> | undefined) ?? { type: "object", properties: {} },
+        score: combined,
+      })
+    } else if (candidate.kind === "device_op") {
+      shortlistedDeviceOps.push({
+        type: String(candidate.entry.type ?? candidate.label),
+        family: String(candidate.entry.family ?? domain),
+        guidance: String(candidate.entry.guidance ?? ""),
+        schema: (candidate.entry.schema as Record<string, unknown> | undefined) ?? {},
+        score: combined,
+      })
+    }
+  }
+
+  const needsGuideScore = noulScore(answers.needs_app_guide)
+  const shortlistedGuides: DecisionShortlistGuide[] = (config.includeAppGuide !== false && needsGuideScore >= 0.6)
+    ? guideCandidates
+      .filter(({ lexicalScore }) => lexicalScore > 0)
+      .sort((left, right) => right.lexicalScore - left.lexicalScore)
+      .slice(0, 2)
+      .map((candidate) => ({
+        id: String(candidate.entry.id ?? candidate.id),
+        title: String(candidate.entry.title ?? candidate.label),
+        content: String(candidate.entry.content ?? ""),
+        score: candidate.lexicalScore,
+      }))
+    : []
+
+  const base: Omit<PreTurnDecisionResult, "preambleNote"> = {
+    usedDecisionModel: true,
+    provider: call.result.provider,
+    model: call.result.model,
+    latencyMs: call.latencyMs,
+    timedOut: false,
+    turnRoute: route.choice,
+    turnRouteConfidence: route.confidence,
+    modelTier: tier.choice,
+    modelTierConfidence: tier.confidence,
+    selectedDomains,
+    domainScores,
+    requestedSources,
+    sourceProbabilities,
+    ...(targetScreenControl === undefined ? {} : { targetScreenControl }),
+    shortlistedActions,
+    shortlistedDeviceOps,
+    shortlistedGuides,
+  }
+  const preambleNote = formatDecisionPreamble(base)
+  return preambleNote === undefined ? base : { ...base, preambleNote }
+}
+
+export async function executeToolSearchWithDecision(
+  runtime: AgentRuntime,
+  message: Memory,
+  allActions: readonly Action[],
+  params: Readonly<Record<string, unknown>>,
+  callerRoles: readonly RoleGateRole[] = ["GUEST"],
+  group = false,
+  signal?: AbortSignal,
+): Promise<ActionResult> {
+  const query = typeof params.query === "string" ? params.query.trim() : ""
+  if (query === "") {
+    return { success: false, text: "tool_search requires a non-empty query string.", data: { readOnlyOperation: true, executionStatus: "not_started" } }
+  }
+  const rawKind = typeof params.kind === "string" ? params.kind.trim().toLowerCase() : "all"
+  const kind = rawKind === "actions" || rawKind === "device_ops" || rawKind === "app_guide" ? rawKind : "all"
+  const rawLimit = typeof params.limit === "number" && Number.isFinite(params.limit) ? Math.trunc(params.limit) : 5
+  const limit = Math.max(1, Math.min(8, rawLimit))
+
+  const candidates = collectToolSearchCandidates(runtime, message, allActions, query, kind, callerRoles, group)
+  const lexicalFallback = () => candidates
+    .filter((candidate) => candidate.lexicalScore > 0)
+    .sort((left, right) => right.lexicalScore - left.lexicalScore)
+    .slice(0, limit)
+    .map((candidate) => candidate.entry)
+
+  const profile = plannerProfileOf(runtime)
+  const config = profile.decisionRouting
+  if (config?.enabled === false || !hasDecisionModel(runtime) || candidates.length === 0) {
+    return toolSearchResult(query, kind, lexicalFallback())
+  }
+
+  const pool = [...candidates]
+    .sort((left, right) => right.lexicalScore - left.lexicalScore)
+    .slice(0, Math.min(48, MAX_DECISION_QUESTIONS))
+
+  const questions: Record<string, DecisionQuestion> = {}
+  const keyMap = new Map<string, ToolSearchCandidate>()
+  for (let i = 0; i < pool.length; i += 1) {
+    const candidate = pool[i]
+    const key = questionId("item", i)
+    keyMap.set(key, candidate)
+    questions[key] = {
+      type: "score",
+      instructions: `How relevant is ${candidate.kind} ${candidate.label} (${candidate.summary}) to the tool search query?`,
+      criteria: CANDIDATE_SCORE_CRITERIA,
+    }
+  }
+
+  const turnContext = await decisionTurnContext(runtime, message, callerRoles, group)
+  const activeView = turnContext.observation?.view
+  const state: DecisionState = {
+    query,
+    kind,
+    ...(activeView === undefined ? {} : { activeView }),
+  }
+  const timeoutMs = decisionTimeout(config)
+  const call = await callDecisionBounded(runtime, { state, questions }, timeoutMs, signal)
+  if (!call.result?.answers) {
+    return toolSearchResult(query, kind, lexicalFallback(), "lexical")
+  }
+
+  const reranked = [...keyMap.entries()]
+    .map(([key, candidate]) => {
+      const answer = call.result?.answers[key]
+      const evaluation = evaluateScoreAnswer(answer, CANDIDATE_SCORE_CRITERIA.length)
+      return {
+        candidate,
+        hasAnswer: answer !== undefined,
+        evaluation,
+        decisionScore: isScoreRelevant(evaluation) ? rankScoreOf(evaluation) : 0,
+      }
+    })
+    .filter(({ hasAnswer, evaluation, candidate }) =>
+      isScoreRelevant(evaluation)
+      || (!hasAnswer && candidate.lexicalScore >= 4)
+      || (hasAnswer && !isClearlyIrrelevant(evaluation) && candidate.lexicalScore >= 4),
+    )
+    .sort((left, right) =>
+      (right.decisionScore - left.decisionScore)
+      || (right.evaluation.expectedScore - left.evaluation.expectedScore)
+      || (right.evaluation.highTailMass - left.evaluation.highTailMass)
+      || (right.candidate.lexicalScore - left.candidate.lexicalScore),
+    )
+    .slice(0, limit)
+    .map(({ candidate }) => candidate.entry)
+
+  return toolSearchResult(query, kind, reranked.length > 0 ? reranked : lexicalFallback())
+}
+
+export function selectPlannerModel(
+  runtime: IAgentRuntime,
+  decision: PreTurnDecisionResult | undefined,
+  stepsCompleted: number,
+  owedReadsCount: number,
+): typeof ModelType.TEXT_SMALL | typeof ModelType.TEXT_LARGE {
+  if (decision === undefined || !decision.usedDecisionModel || stepsCompleted > 0 || owedReadsCount > 0) {
+    return ModelType.TEXT_LARGE
+  }
+  const profile = plannerProfileOf(runtime)
+  const minConfidence = profile.decisionRouting?.fastTierConfidence ?? DEFAULT_FAST_TIER_CONFIDENCE
+  const safeFastRoute = decision.turnRoute === "general_chat" || decision.turnRoute === "answer_from_screen"
+  if (decision.modelTier === "fast_small"
+    && decision.modelTierConfidence >= minConfidence
+    && decision.turnRouteConfidence >= MIN_FAST_ROUTE_CONFIDENCE
+    && safeFastRoute
+    && typeof runtime.getModel === "function" && runtime.getModel(ModelType.TEXT_SMALL) !== undefined) {
+    return ModelType.TEXT_SMALL
+  }
+  return ModelType.TEXT_LARGE
+}
+
+export function shouldSuppressPhoneReadNudge(
+  decision: PreTurnDecisionResult | undefined,
+  actionName: string,
+): boolean {
+  if (decision === undefined || !decision.usedDecisionModel) return false
+  if (actionName !== "PROPOSE_DEVICE_ACTION") return false
+  return decision.requestedSources.length > 0 && !decision.requestedSources.includes("sms")
+}

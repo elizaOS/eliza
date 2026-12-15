@@ -1,0 +1,479 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"
+import type {
+  DecisionAnswer,
+  DecisionImage,
+  DecisionImageMediaType,
+  DecisionParams,
+  DecisionQuestion,
+  DecisionResult,
+} from "@elizaos/core"
+
+export type DecisionJsonValue = DecisionParams["state"]
+
+export const MAX_DECISION_QUESTIONS = 64
+export const MIN_CHOICE_OPTIONS = 2
+export const MAX_CHOICE_OPTIONS = 255
+export const MIN_SCORE_LEVELS = 2
+export const MAX_SCORE_LEVELS = 10
+export const DEFAULT_DECISION_TIMEOUT_MS = 2_000
+export const MAX_CLEF2_IMAGES = 32
+export const MAX_CLEF2_IMAGE_BYTES = 16 * 1024 * 1024
+export const MAX_CLEF_SMALL_IMAGES = 4
+export const MAX_CLEF_SMALL_IMAGE_BYTES = 8 * 1024 * 1024
+
+const QUESTION_ID_PATTERN = /^[A-Za-z0-9_.-]{1,100}$/
+const DATA_URL_PREFIX_PATTERN = /^data:image\/(?:png|jpeg|jpg|webp);base64,/i
+const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/
+const ALLOWED_MEDIA_TYPES: ReadonlySet<string> = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+])
+
+export error DecisionModelFailed {
+  provider: string
+  stage: string
+  status: number
+  detail: string
+  retryable: boolean
+}
+
+export interface EncodedDecisionImage {
+  readonly mediaType: DecisionImageMediaType
+  readonly base64: string
+  readonly decodedBytes: number
+  readonly refId?: string
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function hasNonEmptyInstructions(value: unknown): boolean {
+  if (value === undefined || value === null) return false
+  if (typeof value === "string") return value.trim().length > 0
+  if (Array.isArray(value)) return value.length > 0
+  if (typeof value === "object") return Object.keys(value).length > 0
+  return true
+}
+
+function decodedBase64Length(base64: string): number {
+  const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0
+  return Math.max(0, Math.floor((base64.length * 3) / 4) - padding)
+}
+
+export effect function validateOriginUrl(rawUrl: string, provider: string) {
+  const parsed = try Effect.try({
+    try: () => new URL(rawUrl),
+    catch: () => new DecisionModelFailed({
+      provider,
+      stage: "origin",
+      status: 0,
+      detail: "Configured decision model base URL is not a valid URL.",
+      retryable: false,
+    }),
+  })
+  if (parsed.username !== "" || parsed.password !== "") {
+    throw new DecisionModelFailed({
+      provider,
+      stage: "origin",
+      status: 0,
+      detail: "Decision model base URL must not embed credentials.",
+      retryable: false,
+    })
+  }
+  if (parsed.search !== "" || parsed.hash !== "") {
+    throw new DecisionModelFailed({
+      provider,
+      stage: "origin",
+      status: 0,
+      detail: "Decision model base URL must not include query parameters or fragments.",
+      retryable: false,
+    })
+  }
+  const host = parsed.hostname.toLowerCase()
+  const isLoopback = host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]"
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLoopback)) {
+    throw new DecisionModelFailed({
+      provider,
+      stage: "origin",
+      status: 0,
+      detail: "Decision model base URL must use HTTPS or an HTTP loopback origin.",
+      retryable: false,
+    })
+  }
+  return parsed.toString().replace(/\/+$/, "")
+}
+
+export effect function validateDecisionParams(params: DecisionParams, provider: string) {
+  if (params.state === undefined) {
+    throw new DecisionModelFailed({
+      provider,
+      stage: "validation",
+      status: 400,
+      detail: "Decision request requires a state value.",
+      retryable: false,
+    })
+  }
+  if (!isPlainRecord(params.questions)) {
+    throw new DecisionModelFailed({
+      provider,
+      stage: "validation",
+      status: 400,
+      detail: "Decision request requires a questions map.",
+      retryable: false,
+    })
+  }
+  const entries = Object.entries(params.questions)
+  if (entries.length < 1 || entries.length > MAX_DECISION_QUESTIONS) {
+    throw new DecisionModelFailed({
+      provider,
+      stage: "validation",
+      status: 400,
+      detail: `Decision request must include between 1 and ${MAX_DECISION_QUESTIONS} questions (received ${entries.length}).`,
+      retryable: false,
+    })
+  }
+  for (const [id, question] of entries) {
+    if (!QUESTION_ID_PATTERN.test(id)) {
+      throw new DecisionModelFailed({
+        provider,
+        stage: "validation",
+        status: 400,
+        detail: `Invalid decision question id "${id}": must match [A-Za-z0-9_.-]{1,100}.`,
+        retryable: false,
+      })
+    }
+    if (!isPlainRecord(question) || !hasNonEmptyInstructions(question.instructions)) {
+      throw new DecisionModelFailed({
+        provider,
+        stage: "validation",
+        status: 400,
+        detail: `Decision question "${id}" requires non-empty instructions.`,
+        retryable: false,
+      })
+    }
+    if (question.type === "choice") {
+      if (!isPlainRecord(question.criteria)) {
+        throw new DecisionModelFailed({
+          provider,
+          stage: "validation",
+          status: 400,
+          detail: `Choice question "${id}" requires a criteria map.`,
+          retryable: false,
+        })
+      }
+      const keys = Object.keys(question.criteria)
+      if (keys.length < MIN_CHOICE_OPTIONS || keys.length > MAX_CHOICE_OPTIONS) {
+        throw new DecisionModelFailed({
+          provider,
+          stage: "validation",
+          status: 400,
+          detail: `Choice question "${id}" must define ${MIN_CHOICE_OPTIONS}..${MAX_CHOICE_OPTIONS} options (received ${keys.length}).`,
+          retryable: false,
+        })
+      }
+      for (const optionKey of keys) {
+        if (optionKey.trim().length === 0) {
+          throw new DecisionModelFailed({
+            provider,
+            stage: "validation",
+            status: 400,
+            detail: `Choice question "${id}" contains an empty option key.`,
+            retryable: false,
+          })
+        }
+      }
+    } else if (question.type === "score") {
+      if (!Array.isArray(question.criteria) || question.criteria.length < MIN_SCORE_LEVELS || question.criteria.length > MAX_SCORE_LEVELS) {
+        throw new DecisionModelFailed({
+          provider,
+          stage: "validation",
+          status: 400,
+          detail: `Score question "${id}" must define ${MIN_SCORE_LEVELS}..${MAX_SCORE_LEVELS} ordered levels.`,
+          retryable: false,
+        })
+      }
+    } else if (question.type !== "noul") {
+      throw new DecisionModelFailed({
+        provider,
+        stage: "validation",
+        status: 400,
+        detail: `Unsupported question type on "${id}".`,
+        retryable: false,
+      })
+    }
+  }
+  if (params.timeoutMs !== undefined && (!Number.isFinite(params.timeoutMs) || params.timeoutMs <= 0)) {
+    throw new DecisionModelFailed({
+      provider,
+      stage: "validation",
+      status: 400,
+      detail: "Decision timeoutMs must be a positive finite number.",
+      retryable: false,
+    })
+  }
+}
+
+export effect function encodeDecisionImages(
+  images: readonly DecisionImage[] | undefined,
+  provider: string,
+  maxImages: number,
+  maxTotalBytes: number,
+) {
+  if (images === undefined || images.length === 0) return [] as readonly EncodedDecisionImage[]
+  if (images.length > maxImages) {
+    throw new DecisionModelFailed({
+      provider,
+      stage: "validation",
+      status: 400,
+      detail: `Too many images for ${provider}: ${images.length} exceeds limit of ${maxImages}.`,
+      retryable: false,
+    })
+  }
+  const encoded: EncodedDecisionImage[] = []
+  let totalBytes = 0
+  for (let idx = 0; idx < images.length; idx++) {
+    const img = images[idx]!
+    if (!ALLOWED_MEDIA_TYPES.has(img.mediaType)) {
+      throw new DecisionModelFailed({
+        provider,
+        stage: "validation",
+        status: 400,
+        detail: `Unsupported image mediaType at index ${idx}: "${String(img.mediaType)}".`,
+        retryable: false,
+      })
+    }
+    let base64: string
+    let decodedBytes: number
+    if (img.data instanceof Uint8Array) {
+      if (img.data.byteLength > maxTotalBytes - totalBytes) {
+        throw new DecisionModelFailed({
+          provider,
+          stage: "validation",
+          status: 400,
+          detail: `Decoded image payload exceeds limit (${maxTotalBytes} bytes).`,
+          retryable: false,
+        })
+      }
+      if (img.data.byteLength === 0) {
+        throw new DecisionModelFailed({
+          provider,
+          stage: "validation",
+          status: 400,
+          detail: `Image at index ${idx} is empty.`,
+          retryable: false,
+        })
+      }
+      base64 = Base64.encode(img.data)
+      decodedBytes = img.data.byteLength
+    } else if (typeof img.data === "string") {
+      const stripped = img.data.trim().replace(DATA_URL_PREFIX_PATTERN, "").replace(/\s+/g, "")
+      if (stripped.length === 0 || stripped.length % 4 !== 0 || !BASE64_PATTERN.test(stripped)) {
+        throw new DecisionModelFailed({
+          provider,
+          stage: "validation",
+          status: 400,
+          detail: `Image at index ${idx} must be valid base64 data (remote URLs are not accepted).`,
+          retryable: false,
+        })
+      }
+      base64 = stripped
+      decodedBytes = decodedBase64Length(stripped)
+    } else {
+      throw new DecisionModelFailed({
+        provider,
+        stage: "validation",
+        status: 400,
+        detail: `Image at index ${idx} must be Uint8Array or base64 string.`,
+        retryable: false,
+      })
+    }
+    totalBytes += decodedBytes
+    if (totalBytes > maxTotalBytes) {
+      throw new DecisionModelFailed({
+        provider,
+        stage: "validation",
+        status: 400,
+        detail: `Decoded image payload (${totalBytes} bytes) exceeds limit (${maxTotalBytes} bytes).`,
+        retryable: false,
+      })
+    }
+    encoded.push({
+      mediaType: img.mediaType,
+      base64,
+      decodedBytes,
+      ...(img.refId !== undefined ? { refId: img.refId } : {}),
+    })
+  }
+  return encoded as readonly EncodedDecisionImage[]
+}
+
+effect function readProbability(value: unknown, provider: string, context: string) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) {
+    throw new DecisionModelFailed({
+      provider,
+      stage: "response",
+      status: 502,
+      detail: `Invalid probability for ${context}: expected finite number in [0, 1].`,
+      retryable: false,
+    })
+  }
+  return value
+}
+
+effect function readProbabilitiesMap(value: unknown, provider: string, questionId: string) {
+  if (!isPlainRecord(value)) {
+    throw new DecisionModelFailed({
+      provider,
+      stage: "response",
+      status: 502,
+      detail: `Answer "${questionId}" missing probabilities map.`,
+      retryable: false,
+    })
+  }
+  const out: Record<string, number> = Object.create(null)
+  for (const [k, v] of Object.entries(value)) {
+    out[k] = try readProbability(v, provider, `${questionId}.probabilities`)
+  }
+  return out
+}
+
+export effect function parseSystemOneResult(
+  raw: unknown,
+  requestedQuestions: Readonly<Record<string, DecisionQuestion>>,
+  provider: string,
+  fallbackModel: string,
+  latencyMs: number,
+) {
+  if (!isPlainRecord(raw)) {
+    throw new DecisionModelFailed({
+      provider,
+      stage: "response",
+      status: 502,
+      detail: "Decision provider returned a non-object JSON payload.",
+      retryable: false,
+    })
+  }
+  const rawAnswers = raw.answers
+  if (!isPlainRecord(rawAnswers)) {
+    throw new DecisionModelFailed({
+      provider,
+      stage: "response",
+      status: 502,
+      detail: "Decision provider response missing answers map.",
+      retryable: false,
+    })
+  }
+  const model = typeof raw.model === "string" && raw.model.trim().length > 0 ? raw.model.trim() : fallbackModel
+  const rawUsage = isPlainRecord(raw.usage) ? raw.usage : {}
+  const inputTokens = typeof rawUsage.input_tokens === "number" && Number.isFinite(rawUsage.input_tokens)
+    ? Math.max(0, Math.trunc(rawUsage.input_tokens))
+    : typeof rawUsage.prompt_tokens === "number" && Number.isFinite(rawUsage.prompt_tokens)
+      ? Math.max(0, Math.trunc(rawUsage.prompt_tokens))
+      : 0
+  const outputTokens = typeof rawUsage.output_tokens === "number" && Number.isFinite(rawUsage.output_tokens)
+    ? Math.max(0, Math.trunc(rawUsage.output_tokens))
+    : typeof rawUsage.completion_tokens === "number" && Number.isFinite(rawUsage.completion_tokens)
+      ? Math.max(0, Math.trunc(rawUsage.completion_tokens))
+      : 0
+
+  const answers: Record<string, DecisionAnswer> = Object.create(null)
+  for (const [id, question] of Object.entries(requestedQuestions)) {
+    const entry = rawAnswers[id]
+    if (!isPlainRecord(entry)) {
+      throw new DecisionModelFailed({
+        provider,
+        stage: "response",
+        status: 502,
+        detail: `Decision response missing answer for question "${id}".`,
+        retryable: false,
+      })
+    }
+    if (question.type === "noul") {
+      if (entry.type !== undefined && entry.type !== "noul") {
+        throw new DecisionModelFailed({
+          provider,
+          stage: "response",
+          status: 502,
+          detail: `Answer "${id}" type mismatch: expected "noul".`,
+          retryable: false,
+        })
+      }
+      answers[id] = {
+        type: "noul",
+        noul: try readProbability(entry.noul, provider, `${id}.noul`),
+      }
+    } else if (question.type === "choice") {
+      if (entry.type !== undefined && entry.type !== "choice") {
+        throw new DecisionModelFailed({
+          provider,
+          stage: "response",
+          status: 502,
+          detail: `Answer "${id}" type mismatch: expected "choice".`,
+          retryable: false,
+        })
+      }
+      if (typeof entry.choice !== "string" || !Object.hasOwn(question.criteria, entry.choice)) {
+        throw new DecisionModelFailed({
+          provider,
+          stage: "response",
+          status: 502,
+          detail: `Choice answer "${id}" selected an unknown option.`,
+          retryable: false,
+        })
+      }
+      answers[id] = {
+        type: "choice",
+        choice: entry.choice,
+        probabilities: try readProbabilitiesMap(entry.probabilities, provider, id),
+        confidence: try readProbability(entry.confidence, provider, `${id}.confidence`),
+      }
+    } else {
+      if (entry.type !== undefined && entry.type !== "score") {
+        throw new DecisionModelFailed({
+          provider,
+          stage: "response",
+          status: 502,
+          detail: `Answer "${id}" type mismatch: expected "score".`,
+          retryable: false,
+        })
+      }
+      if (typeof entry.score !== "number" || !Number.isFinite(entry.score) || entry.score < 0 || entry.score > question.criteria.length - 1) {
+        throw new DecisionModelFailed({
+          provider,
+          stage: "response",
+          status: 502,
+          detail: `Score answer "${id}" is outside its rating scale.`,
+          retryable: false,
+        })
+      }
+      const legend: Record<string, DecisionJsonValue> = Object.create(null)
+      if (isPlainRecord(entry.legend)) {
+        for (const [k, v] of Object.entries(entry.legend)) {
+          legend[k] = v as DecisionJsonValue
+        }
+      } else {
+        for (let i = 0; i < question.criteria.length; i++) {
+          legend[String(i)] = question.criteria[i] as DecisionJsonValue
+        }
+      }
+      answers[id] = {
+        type: "score",
+        score: entry.score,
+        legend,
+        probabilities: try readProbabilitiesMap(entry.probabilities, provider, id),
+        confidence: try readProbability(entry.confidence, provider, `${id}.confidence`),
+      }
+    }
+  }
+
+  const result: DecisionResult = {
+    provider,
+    model,
+    answers,
+    usage: { inputTokens, outputTokens },
+    latencyMs,
+  }
+  return result
+}

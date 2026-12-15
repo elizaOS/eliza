@@ -1,25 +1,62 @@
 // spec/agent/deviceActions/index.md, "Story: Enroll my device and revoke it"; spec/agent/deviceActions/capabilities.md, "Story: Offer the agent only what my device advertised"
 import { assert, it } from "@effect/vitest"
 import { allCapabilities, capabilityName } from "../gen/agent__deviceActions__capabilities.effect.vibe"
+import { enrolledAs } from "../src/device-actions/device-owner.auth.vibe"
+import { enrollment, offerRequest, recordRequestClaim, recordRequestDecision, recordRequestReceipt, requestSnapshot } from "../src/device-actions/store.vibe"
 import { call, host, scratch, startInProcess, type Reachable } from "./support/kernel.vibe"
 import type { Scratch } from "./support/scratch.ts"
 import type { LocalRequest } from "./support/socket-client.ts"
 
 module node {
   import { createHash } from "node:crypto"
+  import { Effect } from "effect"
+  import { stringToUuid, type AgentRuntime } from "@elizaos/core"
+  import { deviceEnrollment } from "../src/device-actions/enrollment.vibe"
+  import { deviceTurnFor, deviceTurnPort } from "../src/device-actions/proposal/turn.vibe"
+  import { offerProposal } from "../src/device-actions/proposal/offer.vibe"
+  import { parseLaunch } from "../src/host/launch.vibe"
+  import { launchDocument, launchFrame } from "./support/scratch.ts"
+
+  export async function beginFolderRequest(runtime: AgentRuntime, key: string, name: string) {
+    const { launch } = await Effect.runPromise(parseLaunch(JSON.stringify(launchDocument({ callerRole: "owner" })), JSON.stringify(launchFrame())))
+    const ownerEntityId = stringToUuid(`device-owner:${runtime.agentId}`)
+    const { deviceSender } = deviceEnrollment({ runtime, launch, ownerEntityId }, true)
+    const port = deviceTurnPort(runtime, deviceSender, { completesReads: false, viewsAllowed: false })
+    const roomId = stringToUuid("folder-conversation")
+    const id = stringToUuid(name)
+    const message = { agentId: runtime.agentId, entityId: ownerEntityId, roomId, id, content: { source: "device", text: "Create a Notes folder named Trips." } }
+    const headers = new Map([["x-eliza-device-id", runtime.agentId], ["x-eliza-device-key", key], ["x-eliza-device-capabilities", "notes.organize.v1"]])
+    const session = await port.begin({ headers, conversationId: roomId, requestId: id, message, signal: new AbortController().signal })
+    if (!session) throw new Error("The signed message did not bind an owner turn")
+    return async () => {
+      try {
+        return await session.run(async () => {
+          const turn = deviceTurnFor(runtime, message)
+          const checked = turn?.admit({ type: "notes_folder_create", name: "Trips" })
+          if (!turn || !checked) throw new Error("The current header must support creating a Notes folder")
+          const answer = await Effect.runPromise(offerProposal(turn, checked, { family: "notes", grounding: "GroundedForReview", readBack: false }, turn))
+          if (answer.kind !== "offered") return answer.kind
+          const state = await Effect.runPromise(answer.record.machine.get())
+          return { phase: state.phase.tag, message: state.origin.inReplyTo === id, reviewed: answer.record.terms.reviewed }
+        })
+      } finally {
+        await session.end()
+      }
+    }
+  }
 
   export function priorScope(identity: { readonly agentId: string; readonly enrollmentId: string; readonly installationId: string; readonly subjectUserId: string }): string {
     return createHash("sha256").update(JSON.stringify(identity)).digest("hex")
   }
 }
 
-import { priorScope } from node
+import { beginFolderRequest, priorScope } from node
 
 const key = "a".repeat(64)
 const otherKey = "b".repeat(64)
 const vocabulary = allCapabilities.map(capabilityName)
 
-type Asked = Omit<LocalRequest, "headers">
+type Asked = LocalRequest
 
 effect function booted(persistMemory: boolean, state?: Scratch) {
   return try startInProcess({ launch: { callerRole: "owner", persistMemory }, ...(state === undefined ? {} : { state }) })
@@ -27,6 +64,7 @@ effect function booted(persistMemory: boolean, state?: Scratch) {
 
 effect function device(reachable: Reachable, agentId: string, asked: Asked, deviceKey: string | null = key, deviceId: string = agentId, capabilities?: string) {
   const headers: Record<string, string> = {
+    ...asked.headers,
     ...(deviceKey === null ? {} : { "x-eliza-device-id": deviceId, "x-eliza-device-key": deviceKey }),
     ...(capabilities === undefined ? {} : { "x-eliza-device-capabilities": capabilities }),
   }
@@ -36,7 +74,80 @@ effect function device(reachable: Reachable, agentId: string, asked: Asked, devi
 
 const register = (workflowProtocol: number): Asked => ({ method: "POST", path: "/api/client-devices/register", body: { workflowProtocol } })
 const context: Asked = { method: "GET", path: "/api/client-devices/context" }
+const controlHeader = "system.controls.v1,notes.organize.v1"
+const upgrade = (registrationRevision: unknown, addedCapabilities: readonly string[]): Asked => ({
+  method: "POST", path: "/api/client-devices/upgrade", body: { registrationRevision, addedCapabilities, ownerConfirmed: true },
+  headers: { "x-eliza-device-capabilities": controlHeader },
+})
+const readback: Asked = { ...context, headers: { "x-eliza-device-context": "registered-capabilities-v1" } }
 const revoke: Asked = { method: "POST", path: "/api/client-devices/revoke", body: {} }
+
+it.live('An expired offer is idle and only active enrollment work blocks changes (spec/agent/deviceActions/capabilities.md, "Only confirmed missing controls offered now can be added while idle"; spec/agent/deviceActions/index.md, "A revoked enrollment retires every open offer, and nothing offered under it is served again")', effect () => {
+  const running = try startInProcess({ launch: { callerRole: "owner", persistMemory: false, hostContextRevision: 1 } })
+  const agentId = running.agent.status.agentId
+  const adapter = running.agent.runtime.adapter
+  const capability = "calendar.day-read.v1"
+  try device(running, agentId, { ...register(1), body: { capabilities: [capability] } })
+  const by = enrolledAs((try enrollment(adapter)).enrollment)
+  const opened = try device(running, agentId, readback)
+  const first = upgrade(opened.json.registrationRevision, ["system.controls.v1"])
+  const busy = { status: 409, json: { error: "device_busy" } }
+  effect function offer(proposalId: string) {
+    return try offerRequest(adapter, {
+      type: "offer", proposalId, digest: proposalId, capability, expiresAt: (try Clock.currentTimeMillis) + 600_000,
+      readBack: false, origin: { requestId: proposalId, conversationId: "c", inReplyTo: "m" },
+    }, by, { operation: { type: "calendar_read_day", date: "2026-12-13" }, binding: "NoBinding",
+      boundProfile: { tag: "NoRevisionRead" }, need: { required: ["CalendarDayReadV1"], oneOf: [] } })
+  }
+  const lapsed = try offer("lapsed")
+  assert.deepStrictEqual(try device(running, agentId, first), busy)
+  try lapsed.machine.send({ type: "elapse", elapsed: 660_000 }, by)
+  const unchanged = try requestSnapshot(adapter, "lapsed")
+  const allowed = try device(running, agentId, first)
+  assert.strictEqual(allowed.status, 200)
+  assert.deepStrictEqual(try requestSnapshot(adapter, "lapsed"), unchanged)
+  const next = upgrade(allowed.json.registrationRevision, ["notes.organize.v1"])
+  const pending = try offer("pending")
+  const claim = { proposalId: pending.proposalId, digest: "pending", by }
+  assert.strictEqual((try recordRequestDecision(adapter, { ...claim, approved: true })).kind, "decided")
+  assert.deepStrictEqual(try device(running, agentId, next), busy)
+  const taken = try recordRequestClaim(adapter, claim)
+  if (taken.kind !== "claimed") return try die(new Error("No synthetic claim"))
+  try pending.machine.send({ type: "elapse", elapsed: 660_000 }, by)
+  assert.deepStrictEqual(try device(running, agentId, next), busy)
+  const receipt = try recordRequestReceipt(adapter, {
+    proposalId: pending.proposalId, by, providerReceipt: { outcome: "unknown", operationId: pending.proposalId },
+    event: { type: "receipt", digest: claim.digest, attemptId: taken.binding.modelAttemptId, reportedOutcome: "ReportedUnknown" },
+  })
+  assert.strictEqual(receipt.kind, "recorded")
+  assert.deepStrictEqual(try device(running, agentId, next), busy)
+  assert.deepStrictEqual(try device(running, agentId, readback), allowed)
+  const dispatched = try offer("dispatched")
+  const another = { proposalId: dispatched.proposalId, digest: "dispatched", by }
+  assert.strictEqual((try recordRequestDecision(adapter, { ...another, approved: true })).kind, "decided")
+  assert.strictEqual((try recordRequestClaim(adapter, another)).kind, "claimed")
+  const list: Asked = { method: "GET", path: "/api/client-devices/proposals" }
+  const active = try device(running, agentId, list, key, agentId, capability)
+  assert.strictEqual(active.status, 200)
+  const rows = active.json.proposals as { id: string; state: string }[]
+  assert.deepStrictEqual(Object.fromEntries(rows.map(({ id, state }) => [id, state])), {
+    lapsed: "expired", pending: "reconciliation_required", dispatched: "executing",
+  })
+  assert.strictEqual((try device(running, agentId, revoke)).status, 200)
+  assert.strictEqual((try device(running, agentId, { ...register(1), body: { capabilities: [capability] } }, otherKey)).status, 200)
+  const fresh = try device(running, agentId, readback, otherKey)
+  assert.strictEqual(fresh.status, 200)
+  const queue = try device(running, agentId, list, otherKey, agentId, capability)
+  assert.strictEqual(queue.status, 200)
+  assert.deepStrictEqual(queue.json.proposals, [])
+  const upgraded = try device(running, agentId, upgrade(fresh.json.registrationRevision, ["system.controls.v1", "notes.organize.v1"]), otherKey)
+  assert.strictEqual(upgraded.status, 200)
+  assert.deepStrictEqual(upgraded.json.registeredCapabilities, [capability, "system.controls.v1", "notes.organize.v1"])
+  const uncertain = try requestSnapshot(adapter, pending.proposalId)
+  const sent = try requestSnapshot(adapter, dispatched.proposalId)
+  assert.deepStrictEqual([uncertain?.state.enrollment.tag, uncertain?.state.phase.tag], ["Revoked", "Receipted"])
+  assert.deepStrictEqual([sent?.state.enrollment.tag, sent?.state.phase.tag], ["Revoked", "Dispatched"])
+}, 180_000)
 
 it.live('Enroll my device under its own key, read its context, revoke it and enroll again under a new key, across a restart (spec/agent/deviceActions/index.md, "Story: Enroll my device and revoke it")', effect () => {
   const state = try scratch("device-enrollment")
@@ -54,12 +165,15 @@ it.live('Enroll my device under its own key, read its context, revoke it and enr
     [401, 401, 401, 401, 409, 400, 400],
   )
 
-  const registered = try device(first, agentId, { method: "POST", path: "/api/client-devices/register", body: { label: "Phone", workflowProtocol: 1 } })
+  const declared = ["calendar.day-read.v1", "calendar.draft.v1"]
+  const registered = try device(first, agentId, { method: "POST", path: "/api/client-devices/register", body: { label: "Phone", workflowProtocol: 1, capabilities: declared } })
   const enrollmentId = try Schema.decodeUnknownEffect(Schema.String)(registered.json.enrollmentId)
   assert.strictEqual(registered.status, 200)
   assert.deepStrictEqual(registered.json, { installationId: agentId, enrollmentId, capabilities: vocabulary, viewProfileVersion: 1 })
   assert.match(String(enrollmentId), /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/)
-  const again = try device(first, agentId, register(3))
+  const original = try device(first, agentId, readback)
+  const offered = ["system.controls.v1", "notes.organize.v1", ...declared]
+  const again = try device(first, agentId, { ...register(3), body: { workflowProtocol: 3, capabilities: offered } })
   const anotherKeyContext = try device(first, agentId, context, otherKey)
   assert.deepStrictEqual([again.status, again.json.enrollmentId, anotherKeyContext.status], [200, enrollmentId, 401])
 
@@ -70,24 +184,87 @@ it.live('Enroll my device under its own key, read its context, revoke it and enr
   assert.isTrue(typeof subjectUserId === "string" && subjectUserId !== "")
   const pinnedScope = try Effect.try(() => priorScope({ agentId, enrollmentId, installationId: agentId, subjectUserId }))
   assert.strictEqual(scope, pinnedScope)
+  const held = try device(first, agentId, readback, key, agentId, offered.join(","))
+  const revision = try Schema.decodeUnknownEffect(Schema.String)(held.json.registrationRevision)
+  assert.match(revision, /^[a-f0-9]{64}$/)
+  assert.deepStrictEqual(held, { status: 200, json: { ...served.json, registrationRevision: revision, registeredCapabilities: declared } })
+  assert.notStrictEqual(original.json.registrationRevision, revision)
+  const change = upgrade(revision, ["system.controls.v1"])
+  const stale = try device(first, agentId, upgrade(original.json.registrationRevision, ["system.controls.v1"]))
+  assert.deepStrictEqual(stale, { status: 409, json: { error: "registration_changed" } })
+  const wanted = { registrationRevision: revision, addedCapabilities: ["system.controls.v1"] }
+  for (const refused of [
+    { ...change, body: wanted }, { ...change, body: { ...wanted, ownerConfirmed: false } },
+    { ...change, body: { ...wanted, ownerConfirmed: true, scope } },
+    { ...change, headers: { ...change.headers, ...readback.headers } },
+    { ...change, headers: {} }, { ...change, headers: { "x-eliza-device-capabilities": "notes.organize.v1" } },
+    upgrade(revision, []), upgrade(revision, ["system.controls.v1", "system.controls.v1"]),
+    upgrade(revision, ["notes.organize.v1", "sms.compose.v1"]), upgrade(revision, ["not-a-control"]),
+  ]) assert.strictEqual((try device(first, agentId, refused)).status, 400)
+  assert.strictEqual((try device(first, agentId, change, otherKey)).status, 401)
+  assert.strictEqual((try device(first, agentId, change, null)).status, 401)
+  assert.strictEqual((try device(first, agentId, change, key, "other")).status, 401)
+  assert.deepStrictEqual(try device(first, agentId, readback), held)
+  const upgraded = try device(first, agentId, change)
+  const changedRevision = try Schema.decodeUnknownEffect(Schema.String)(upgraded.json.registrationRevision)
+  assert.notStrictEqual(changedRevision, revision)
+  assert.deepStrictEqual(upgraded, { status: 200, json: { ...served.json, registrationRevision: changedRevision, registeredCapabilities: [...declared, "system.controls.v1"] } })
+  assert.deepStrictEqual(try device(first, agentId, context), served)
+  assert.deepStrictEqual(try device(first, agentId, change), stale)
+  assert.strictEqual((try device(first, agentId, upgrade(changedRevision, ["notes.organize.v1", "system.controls.v1"]))).status, 400)
+  assert.deepStrictEqual(try device(first, agentId, readback), upgraded)
+  const invalid = try device(first, agentId, { ...context, headers: { "x-eliza-device-context": "unexpected" } })
+  assert.deepStrictEqual(invalid, { status: 400, json: { error: "invalid_device_context" } })
+  const denied = { status: 401, json: { error: "device_unauthorized" } }
+  assert.deepStrictEqual(try device(first, agentId, readback, key, "another-installation"), denied)
+  assert.deepStrictEqual(try device(first, agentId, readback, otherKey), denied)
+  assert.deepStrictEqual(try device(first, agentId, readback, null), denied)
   try host("first agent stop", () => first.agent.stop())
+
+  const visitor = try startInProcess({ launch: { callerRole: "user", persistMemory: true }, state })
+  assert.strictEqual(visitor.agent.status.agentId, agentId)
+  assert.deepStrictEqual(try device(visitor, agentId, readback), denied)
+  assert.strictEqual((try device(visitor, agentId, upgrade(changedRevision, ["notes.organize.v1"]))).status, 404)
+  try host("visitor stop", () => visitor.agent.stop())
+
+  const web = try startInProcess({ http: true, launch: { callerRole: "owner", persistMemory: true }, state })
+  assert.deepStrictEqual(try device(web, agentId, context), served)
+  assert.deepStrictEqual(try device(web, agentId, readback), denied)
+  assert.strictEqual((try device(web, agentId, upgrade(changedRevision, ["notes.organize.v1"]))).status, 404)
+  try host("web stop", () => web.agent.stop())
 
   const second = try booted(true, state)
   const restored = try device(second, agentId, context)
   assert.deepStrictEqual([second.agent.status.agentId, restored.status, restored.json], [agentId, 200, served.json])
+  assert.deepStrictEqual(try device(second, agentId, readback), upgraded)
+  const oldTurn = try host("begin the original folder request", () => beginFolderRequest(second.agent.runtime, key, "old-turn"))
+  const addedNotes = try device(second, agentId, upgrade(changedRevision, ["notes.organize.v1"]))
+  assert.deepStrictEqual(addedNotes.json.registeredCapabilities, [...declared, "system.controls.v1", "notes.organize.v1"])
+  assert.strictEqual(try host("finish the earlier request", () => oldTurn()), "refused")
+  assert.strictEqual((try device(second, agentId, register(3))).status, 200)
+  assert.deepStrictEqual((try device(second, agentId, readback)).json.registeredCapabilities, addedNotes.json.registeredCapabilities)
+  const freshTurn = try host("begin a new folder request", () => beginFolderRequest(second.agent.runtime, key, "fresh-turn"))
+  assert.deepStrictEqual(try host("offer the new request", () => freshTurn()), { phase: "Offered", message: true, reviewed: true })
   const wrongRevoke = try device(second, agentId, revoke, otherKey)
   const revoked = try device(second, agentId, revoke)
   const revokedContext = try device(second, agentId, context)
+  assert.deepStrictEqual(try device(second, agentId, readback), denied)
   const revokedAgain = try device(second, agentId, revoke)
   assert.deepStrictEqual(
     [wrongRevoke.status, revoked.status, revoked.json, revokedContext.status, revokedAgain.status],
     [401, 200, { revoked: true }, 401, 401],
   )
 
-  const reEnrolled = try device(second, agentId, register(1))
+  const reEnrolled = try device(second, agentId, { ...register(1), body: { workflowProtocol: 1, capabilities: [] } })
   const reEnrolledContext = try device(second, agentId, context)
+  const fresh = try device(second, agentId, readback)
+  assert.deepStrictEqual(fresh.json, { ...reEnrolledContext.json, registeredCapabilities: [], registrationRevision: fresh.json.registrationRevision })
+  assert.deepStrictEqual(try device(second, agentId, change), stale)
+  const both = try device(second, agentId, upgrade(fresh.json.registrationRevision, ["notes.organize.v1", "system.controls.v1"]))
+  assert.deepStrictEqual(both.json.registeredCapabilities, ["notes.organize.v1", "system.controls.v1"])
   const replaced = try device(second, agentId, register(1), otherKey)
   const replacedContext = try device(second, agentId, context)
+  assert.deepStrictEqual(try device(second, agentId, readback), denied)
   const replacedRevoke = try device(second, agentId, revoke)
   const refusedReplacement = try device(second, agentId, register(6))
   const current = try device(second, agentId, context, otherKey)
@@ -96,6 +273,9 @@ it.live('Enroll my device under its own key, read its context, revoke it and enr
     [200, 200, 200, 401, 401, 409, 200, replaced.json.enrollmentId],
   )
   assert.notStrictEqual(replaced.json.enrollmentId, enrollmentId)
+  const replacement = try device(second, agentId, readback, otherKey)
+  assert.deepStrictEqual(replacement.json, { ...current.json, registeredCapabilities: vocabulary, registrationRevision: replacement.json.registrationRevision })
+  assert.strictEqual((try device(second, agentId, change)).status, 401)
 }, 180_000)
 
 it.live(`The agent offers its whole vocabulary and changes the view profile only against the revision the device read (spec/agent/deviceActions/index.md, "Before it enrolls, a device reads the agent's identity and whole vocabulary, which changes nothing"; spec/agent/deviceActions/capabilities.md, "The enabled-view profile changes only against the revision the device read"; spec/agent/deviceActions/capabilities.md, "Phone, Messages and Contacts are offered and enabled only on a request that negotiated the telephony views")`, effect () => {
