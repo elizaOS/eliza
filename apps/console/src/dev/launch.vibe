@@ -36,7 +36,7 @@ export function fromAgent(message: unknown): FromAgent | undefined {
 }
 
 function isPluginModule(value: unknown): value is PluginModule {
-  return typeof value === "object" && value !== null && "name" in value && typeof value.name === "string" && "id" in value && typeof value.id === "string"
+  return typeof value === "object" && value !== null && "name" in value && typeof value.name === "string" && value.name.trim() !== "" && "id" in value && typeof value.id === "string" && value.id.trim() !== ""
 }
 
 export function toAgent(message: unknown): ToAgent | undefined {
