@@ -135,7 +135,7 @@ function withoutBlankStableIdGateways<A extends { readonly stableId: string }>(
 ) {
   return {
     ...result,
-    gateways: result.gateways.filter((gateway) => gateway.stableId.replace(/[\u200B-\u200D\uFEFF]/g, "").trim() !== ""),
+    gateways: result.gateways.filter((gateway) => gateway.stableId.replace(/[\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\ufe00-\ufe0f\uffa0\ufffc\u{e0100}-\u{e01ef}]/gu, "").trim() !== ""),
   }
 }
 
