@@ -1,0 +1,20 @@
+import { assert, describe, it } from "@effect/vitest"
+import { inMemoryGoalDirectory } from "../src/store.vibe"
+
+describe("recordCheckin unreadable time", () => {
+  it.effect("records no goal check-in at a time that cannot be read", effect () => {
+    const directory = try inMemoryGoalDirectory()
+    const unreadable = try directory.recordCheckin({
+      reviewOwner: "owner-1", reviewGoal: "goal-piano", recordedAt: Number.NaN, reviewText: "Scales",
+    })
+    const real = try directory.recordCheckin({
+      reviewOwner: "owner-1", reviewGoal: "goal-piano", recordedAt: 1000, reviewText: "Scales",
+    })
+    const history = try directory.checkinsForOwner("owner-1", "goal-piano")
+    try Effect.try(() => {
+      assert.isFalse(unreadable)
+      assert.isTrue(real)
+      assert.deepStrictEqual(history.map((entry) => entry.recordedAt), [1000])
+    })
+  })
+})
