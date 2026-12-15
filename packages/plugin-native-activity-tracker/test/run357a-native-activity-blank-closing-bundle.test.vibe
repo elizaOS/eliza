@@ -6,10 +6,14 @@ describe("parseCollectorLine blank-rendering closing bundle", () => {
     provide activityCollectorMachine() {
       const started = try startActivityCollector("MacCollector", true)
       const blank = try parseCollectorLine('{"ts":1714000000000,"event":"deactivate","bundleId":"\u200b","appName":"Safari"}', started.generation)
+      const wordJoiner = try parseCollectorLine('{"ts":1714000000000,"event":"deactivate","bundleId":"\u2060","appName":"Safari"}', started.generation)
+      const softHyphen = try parseCollectorLine('{"ts":1714000000000,"event":"deactivate","bundleId":"\u00ad","appName":"Safari"}', started.generation)
       const valid = try parseCollectorLine('{"ts":1714000000000,"event":"deactivate","bundleId":"com.apple.Safari","appName":"Safari"}', started.generation)
       try stopActivityCollector()
       try Effect.try(() => {
         assert.strictEqual(Option.isNone(blank), true)
+        assert.strictEqual(Option.isNone(wordJoiner), true)
+        assert.strictEqual(Option.isNone(softHyphen), true)
         assert.strictEqual(Option.isSome(valid), true)
       })
     }
