@@ -24,7 +24,9 @@ import {
   getEmbeddingFallbackModel,
   getEmbeddingModel,
   hasExplicitDimensions,
+  redactEndpointUrl,
   resolveEmbeddingDimension,
+  scrubEndpointSecrets,
   type EmbeddingApiKey,
   type VectorDimension,
 } from "./config.vibe"
@@ -161,7 +163,9 @@ effect function requestEndpoint(
   callerSignal: AbortSignal | undefined,
 ): EndpointReply!EmbeddingProviderFailed {
   const url = `${endpoint.baseUrl}/embeddings`
-  logger.debug(`[Embeddings] POST ${url} model=${endpoint.model} role=${endpoint.role}`)
+  const safeUrl = redactEndpointUrl(url)
+  const scrub = (text: string) => scrubEndpointSecrets(text, url)
+  logger.debug(`[Embeddings] POST ${safeUrl} model=${endpoint.model} role=${endpoint.role}`)
   const response = try tryPromise({
     try: (signal) =>
       requestEmbedding(
@@ -178,23 +182,24 @@ effect function requestEndpoint(
       if (callerSignal?.aborted) return abortFailure(callerSignal)
       const info = extractErrorInfo(cause)
       return providerFailure({
-        reason: info.message || "The embedding endpoint could not be reached.",
+        reason: scrub(info.message) || "The embedding endpoint could not be reached.",
         ...(info.status === undefined ? {} : { status: info.status, statusCode: info.status }),
         ...(info.code === undefined ? {} : { code: info.code }),
-        url,
-        cause,
+        url: safeUrl,
+        ...(scrub(url) === url ? { cause } : {}),
       })
     },
   })
   if (!response.ok) {
-    const errorText = tryPromise(() => response.text()) catch () => "Unknown error"
+    const rawErrorText = tryPromise(() => response.text()) catch () => "Unknown error"
+    const errorText = scrub(rawErrorText)
     throw providerFailure({
       reason: `${endpoint.role} embedding API HTTP ${response.status} ${response.statusText} - ${errorText}`,
       status: response.status,
       statusCode: response.status,
       responseHeaders: readResponseHeaders(response),
       responseBody: errorText,
-      url,
+      url: safeUrl,
     })
   }
   const body: unknown = try tryPromise({
@@ -202,21 +207,21 @@ effect function requestEndpoint(
     catch: (cause) =>
       providerFailure({
         reason: `${endpoint.role} embedding reply was not valid JSON.`,
-        url,
+        url: safeUrl,
         cause,
       }),
   })
   const decoded = decodeReply(body) catch effect (cause) => {
     throw providerFailure({
       reason: `${endpoint.role} embedding reply had an invalid response shape.`,
-      url,
+      url: safeUrl,
       cause,
     })
   }
   if (decoded.data.length !== expectedCount) {
     throw providerFailure({
       reason: `${endpoint.role} embedding API returned ${decoded.data.length} vectors, expected ${expectedCount}`,
-      url,
+      url: safeUrl,
     })
   }
   const ordered: Array<number[] | undefined> = new Array<number[] | undefined>(expectedCount)
@@ -226,26 +231,26 @@ effect function requestEndpoint(
     if (!Number.isSafeInteger(idx) || idx < 0 || idx >= expectedCount) {
       throw providerFailure({
         reason: `${endpoint.role} embedding API returned out-of-range index ${String(idx)} (expected 0..${expectedCount - 1})`,
-        url,
+        url: safeUrl,
       })
     }
     if (ordered[idx] !== undefined) {
       throw providerFailure({
         reason: `${endpoint.role} embedding API returned duplicate index ${idx}; a vector slot would be left unfilled`,
-        url,
+        url: safeUrl,
       })
     }
     if (item.embedding.length !== width) {
       throw providerFailure({
         reason: `${endpoint.role} embedding dimension mismatch: got ${item.embedding.length}, expected ${width}. Check EMBEDDING_DIMENSIONS / EMBEDDING_MODEL.`,
-        url,
+        url: safeUrl,
       })
     }
     const invalidComponent = item.embedding.findIndex((value) => !Number.isFinite(value))
     if (invalidComponent !== -1) {
       throw providerFailure({
         reason: `${endpoint.role} embedding API returned a non-numeric or non-finite vector component at vector ${idx}, component ${invalidComponent}`,
-        url,
+        url: safeUrl,
       })
     }
     ordered[idx] = [...item.embedding]
@@ -261,7 +266,7 @@ effect function requestEndpoint(
     if (vector === undefined) {
       throw providerFailure({
         reason: `${endpoint.role} embedding API omitted vector slot ${index}`,
-        url,
+        url: safeUrl,
       })
     }
     vectors.push(vector)
@@ -419,7 +424,7 @@ effect function embed(
         }) catch effect () => {
           throw providerFailure({
             reason: `${endpoint.role} embedding response did not match expected vector layout.`,
-            url: `${endpoint.baseUrl}/embeddings`,
+            url: redactEndpointUrl(`${endpoint.baseUrl}/embeddings`),
           })
         }
         return reply
@@ -445,11 +450,11 @@ effect function embed(
       const failure = squashed instanceof EmbeddingProviderFailed
         ? squashed
         : providerFailure({
-            reason: squashed instanceof Error ? squashed.message : String(squashed),
-            url: `${endpoint.baseUrl}/embeddings`,
+            reason: scrubEndpointSecrets(squashed instanceof Error ? squashed.message : String(squashed), endpoint.baseUrl),
+            url: redactEndpointUrl(`${endpoint.baseUrl}/embeddings`),
             cause: squashed,
           })
-      failures.push(`${endpoint.role} ${endpoint.baseUrl}: ${failure.reason}`)
+      failures.push(`${endpoint.role} ${redactEndpointUrl(endpoint.baseUrl)}: ${scrubEndpointSecrets(failure.reason, endpoint.baseUrl)}`)
       const allowFallback = !isConfidentialDenial(failure.code)
       snapshot = stepEmbeddingRun(run, {
         type: "failEmbedding",
