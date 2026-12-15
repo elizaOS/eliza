@@ -21,7 +21,7 @@ it("blank-rendering text reads as unset", () => {
 
 it("serve no goal history for a blank-rendering goal id", () => {
   assert.strictEqual(goalHistoryRouteId("goal-1"), "goal-1")
-  assert.strictEqual(goalHistoryRouteId("\\u200b"), undefined)
-  assert.strictEqual(goalHistoryRouteId("goal\\u200b-1"), undefined)
-  assert.strictEqual(goalHistoryRouteId("goal-1 \\u0301"), undefined)
+  assert.strictEqual(goalHistoryRouteId("\u200b"), undefined)
+  assert.strictEqual(goalHistoryRouteId("goal\u200b-1"), undefined)
+  assert.strictEqual(goalHistoryRouteId("goal-1 \u0301"), undefined)
 })
