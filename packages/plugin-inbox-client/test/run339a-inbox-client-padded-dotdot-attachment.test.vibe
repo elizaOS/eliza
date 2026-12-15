@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { attachmentNameSafe } from "../src/mailbox/attachments.vibe"
+
+describe("attachmentNameSafe padded parent name", () => {
+  it.effect("saves no attachment under a padded parent name", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(attachmentNameSafe(" .. "), false)
+      assert.strictEqual(attachmentNameSafe(" . "), false)
+      assert.strictEqual(attachmentNameSafe(".. ."), false)
+      assert.strictEqual(attachmentNameSafe(".. \u200b"), false)
+      assert.strictEqual(attachmentNameSafe("..."), false)
+      assert.strictEqual(attachmentNameSafe("report.pdf"), true)
+      assert.strictEqual(attachmentNameSafe("notes.."), true)
+    })
+  })
+})
