@@ -706,7 +706,8 @@ export const packageScripts = (root: string): Record<string, string> => manifest
 /** The script that runs the package's app, for Studio's preview and the explore stage: `start`, or `dev` when that neither is nor starts the studio. */
 export function appScript(root: string): "start" | "dev" | undefined {
   const scripts = packageScripts(root);
-  return scripts.start ? "start" : scripts.dev && !/\bspec(\.ts)? studio\b|\/\/#studio\b/.test(scripts.dev) ? "dev" : undefined;
+  const runs = (script: unknown) => typeof script === "string" && script.trim() !== "";
+  return runs(scripts.start) ? "start" : runs(scripts.dev) && !/\bspec(\.ts)? studio\b|\/\/#studio\b/.test(scripts.dev) ? "dev" : undefined;
 }
 
 /** A terminal colour code, which development servers print around their address. */
