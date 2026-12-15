@@ -1,0 +1,9 @@
+import { assert, describe, it } from "@effect/vitest"
+import { nextClock } from "../src/screen/index.vibe"
+
+describe("nextClock equality", () => {
+  it.effect("calls no schedule time next at the moment it is already due", effect () => {
+    const now = Date.UTC(2026, 11, 15, 8, 0)
+    try Effect.try(() => assert.strictEqual(nextClock("0 8 * * *", "UTC", now), Date.UTC(2026, 11, 16, 8, 0)))
+  })
+})
