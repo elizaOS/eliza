@@ -8,8 +8,14 @@ describe("setWakeAudioDevice blank-rendering device", () => {
     const port = { setAudioDevice: async () => { sets += 1 } }
     const refused = setWakeAudioDevice(lease, "\u200b", "listener-2", port as never) catch (error) =>
       error instanceof SwabbleLeaseRefused ? "refused" : "unexpected"
+    const zwjDevice = setWakeAudioDevice(lease, "\u200d", "listener-2", port as never) catch (error) =>
+      error instanceof SwabbleLeaseRefused ? "refused" : "unexpected"
+    const zwnjLease = setWakeAudioDevice(lease, "speaker-1", "\u200c", port as never) catch (error) =>
+      error instanceof SwabbleLeaseRefused ? "refused" : "unexpected"
     try Effect.try(() => {
       assert.strictEqual(refused, "refused")
+      assert.strictEqual(zwjDevice, "refused")
+      assert.strictEqual(zwnjLease, "refused")
       assert.strictEqual(sets, 0)
     })
   })
