@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { scrubMarkerKeyOrThrow } from "../src/security/pii-scrub-markers.vibe"
+
+it("No scrub marker key builds under a blank ruleset version", () => {
+  assert.throws(() => scrubMarkerKeyOrThrow("abc123", "   "))
+  assert.strictEqual(scrubMarkerKeyOrThrow("abc123", "1"), "pii:abc123:v1")
+})
