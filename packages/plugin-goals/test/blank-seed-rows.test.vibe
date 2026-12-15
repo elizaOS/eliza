@@ -26,3 +26,13 @@ it("seed no goal or check-in with blank-rendering text", () => {
   assert.strictEqual(goalSeedId("goal-1"), "goal-1")
   assert.strictEqual(goalSeedId("goal\u200b-1"), undefined)
 })
+
+it("visible graphemes and s-ending text survive blank cleaning", () => {
+  assert.strictEqual(goalSeedText("status"), "status")
+  assert.strictEqual(goalSeedText("class"), "class")
+  assert.strictEqual(goalSeedId("status"), "status")
+  assert.strictEqual(goalSeedText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(goalSeedText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(goalSeedText("#\uFE0F\u20E3"), "#\uFE0F\u20E3")
+  assert.strictEqual(goalSeedText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
