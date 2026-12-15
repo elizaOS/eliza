@@ -1,6 +1,6 @@
 // spec/embeddings/index.md, "An endpoint attempt uses the configured representation and count"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
 import { assert, it } from "@effect/vitest"
-import { embeddingBooleanSettingId, embeddingBooleanSettingText } from "../src/config.vibe"
+import { embeddingBooleanSettingId, embeddingBooleanSettingText, embeddingBooleanSettingValue } from "../src/config.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(embeddingBooleanSettingText("\u200b"), undefined)
@@ -21,7 +21,10 @@ it("blank-rendering text reads as unset", () => {
 
 it("treat no blank-rendering boolean setting as set", () => {
   assert.strictEqual(embeddingBooleanSettingText("true"), "true")
-  assert.strictEqual(embeddingBooleanSettingText("\\u200b"), undefined)
+  assert.strictEqual(embeddingBooleanSettingText("\u200b"), undefined)
   assert.strictEqual(embeddingBooleanSettingId("flag-1"), "flag-1")
-  assert.strictEqual(embeddingBooleanSettingId("flag\\u200b-1"), undefined)
+  assert.strictEqual(embeddingBooleanSettingId("flag\u200b-1"), undefined)
+  assert.strictEqual(embeddingBooleanSettingValue("tr\u200bue"), "true")
+  assert.strictEqual(embeddingBooleanSettingValue("y\u200bes"), "yes")
+  assert.strictEqual(embeddingBooleanSettingValue("\u200b"), undefined)
 })

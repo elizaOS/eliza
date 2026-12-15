@@ -118,13 +118,22 @@ module configEdge {
 import { getEmbeddingDimensions, getNumericSetting, validateEmbeddingDimension } from configEdge
 export { getEmbeddingDimensions, getNumericSetting, validateEmbeddingDimension }
 
+// A boolean spelling is a parsed token, not visible text recorded as given:
+// blank-rendering characters name nothing wherever they sit, so they are
+// stripped throughout before comparison (`tr\u200bue` reads as `true` like
+// the edge spellings), while an all-blank value still reads as unset.
+export function embeddingBooleanSettingValue(value: string | undefined): string | undefined {
+  const cleaned = embeddingBooleanSettingText(value)
+  return cleaned === undefined ? undefined : cleaned.replace(EMBEDDING_BOOLEAN_SETTING_BLANK_RENDERING, "")
+}
+
 export function getBooleanSetting(
   runtime: IAgentRuntime,
   key: string,
   defaultValue: boolean,
 ): boolean {
   const value = getSetting(runtime, key)
-  const cleaned = embeddingBooleanSettingText(value)
+  const cleaned = embeddingBooleanSettingValue(value)
   if (cleaned === undefined) return defaultValue
   const normalized = cleaned.trim().toLowerCase()
   return normalized === "true" || normalized === "1" || normalized === "yes"
