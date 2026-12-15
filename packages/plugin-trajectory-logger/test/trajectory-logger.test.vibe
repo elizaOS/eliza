@@ -168,3 +168,26 @@ it.effect(`Read the latest completed run when a trajectory id is reused (spec/tr
     )
   })
 })
+
+it.effect(`Attribute no late model call from a buffer-finished run to a reused trajectory id (spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers")`, effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 4 })
+  service.startTrajectory("agent-1", { trajectoryId: "turn-buffer-finished", source: "chat" })
+  const stepId = service.startStep("turn-buffer-finished", { timestamp: 1000 })
+  try service.dispatchBufferEvent({ type: "finishRun", runId: "turn-buffer-finished", errored: false })
+  service.startTrajectory("agent-1", { trajectoryId: "turn-buffer-finished", source: "task" })
+  service.logLlmCall({
+    stepId,
+    model: "gpt-5",
+    systemPrompt: "sys",
+    userPrompt: "plan",
+    response: "act",
+    purpose: "reasoning",
+    promptTokens: 120,
+    completionTokens: 40,
+    latencyMs: 85,
+  })
+  try Effect.try(() => {
+    assert.deepStrictEqual(service.getTrajectory("turn-buffer-finished")?.records, [])
+    assert.strictEqual(service.getTrajectory("turn-buffer-finished")?.source, "task")
+  })
+})
