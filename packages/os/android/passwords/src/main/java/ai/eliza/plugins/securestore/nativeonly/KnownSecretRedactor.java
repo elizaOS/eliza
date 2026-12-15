@@ -64,7 +64,8 @@ public final class KnownSecretRedactor {
   private static final class DigitNode {
     final int[] next = new int[10];
     int fail;
-    int matchLength;
+    int ownMatchLength;
+    int outLink = -1;
 
     DigitNode() {
       Arrays.fill(next, -1);
@@ -297,7 +298,7 @@ public final class KnownSecretRedactor {
         state = next;
       }
       DigitNode leaf = nodes.get(state);
-      if (digits.length() > leaf.matchLength) leaf.matchLength = digits.length();
+      if (digits.length() > leaf.ownMatchLength) leaf.ownMatchLength = digits.length();
     }
     ArrayDeque<Integer> queue = new ArrayDeque<>();
     DigitNode root = nodes.get(0);
@@ -319,8 +320,8 @@ public final class KnownSecretRedactor {
           int f = nodes.get(node.fail).next[d];
           DigitNode childNode = nodes.get(child);
           childNode.fail = f;
-          int failMatch = nodes.get(f).matchLength;
-          if (failMatch > childNode.matchLength) childNode.matchLength = failMatch;
+          DigitNode failNode = nodes.get(f);
+          childNode.outLink = failNode.ownMatchLength > 0 ? f : failNode.outLink;
           queue.add(child);
         } else {
           node.next[d] = nodes.get(node.fail).next[d];
@@ -445,17 +446,27 @@ public final class KnownSecretRedactor {
         }
         digitPositions[runLen++] = i;
         state = digitNodes.get(state).next[c - '0'];
-        int matchLen = digitNodes.get(state).matchLength;
-        if (matchLen > 0 && matchLen <= runLen) {
-          boolean nextIsDigit = (i + 1 < len) && isAsciiDigit(text.charAt(i + 1));
-          if (!nextIsDigit) {
-            int start = digitPositions[runLen - matchLen];
-            boolean prevIsDigit = (start > 0) && isAsciiDigit(text.charAt(start - 1));
-            int end = i + 1;
-            if (!prevIsDigit && (blocked.isEmpty() || !overlapsAny(start, end, blocked))) {
-              spans.add(new int[]{start, end});
+        // Try every match ending here, longest first, like scanText: the longest can fail the
+        // digit-boundary guard while a shorter suffix secret is a valid standalone match
+        // (vault 12345678 + 912345678, text "99-1234-5678": the 9-digit match starts right
+        // after a digit, the 8-digit one starts after '-').
+        DigitNode current = digitNodes.get(state);
+        int out = current.ownMatchLength > 0 ? state : current.outLink;
+        while (out != -1) {
+          int matchLen = digitNodes.get(out).ownMatchLength;
+          if (matchLen <= runLen) {
+            boolean nextIsDigit = (i + 1 < len) && isAsciiDigit(text.charAt(i + 1));
+            if (!nextIsDigit) {
+              int start = digitPositions[runLen - matchLen];
+              boolean prevIsDigit = (start > 0) && isAsciiDigit(text.charAt(start - 1));
+              int end = i + 1;
+              if (!prevIsDigit && (blocked.isEmpty() || !overlapsAny(start, end, blocked))) {
+                spans.add(new int[]{start, end});
+                break;
+              }
             }
           }
+          out = digitNodes.get(out).outLink;
         }
       } else if (runLen > 0 && isDigitSeparator(c) && ++sepRun <= MAX_CONSECUTIVE_SEPARATORS) {
         // Allowed separator inside a digit run; keep automaton state.
