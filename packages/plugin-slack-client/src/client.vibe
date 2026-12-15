@@ -113,5 +113,5 @@ export function slackConversationDeepLink(accountId: string, channel: string, th
 }
 
 export function slackDraftDeepLink(draftId: string): string {
-  return `/slack/drafts/${draftId}`
+  return `/slack/drafts/${encodeURIComponent(draftId)}`
 }
