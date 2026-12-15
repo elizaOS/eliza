@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { searchSafariMemory } from "../src/index.vibe"
+
+describe("searchSafariMemory blank-rendering query", () => {
+  it.effect("searches Safari memory by no query that renders as nothing", effect () => {
+    let asked: unknown
+    const port = {
+      getCapturedPages: async (options: unknown) => { asked = options; return { pages: [] } },
+    }
+    try searchSafariMemory("\u200b", 5, port as never)
+    try Effect.try(() => assert.deepStrictEqual(asked, { query: "", limit: 5 }))
+  })
+})
