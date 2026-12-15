@@ -632,3 +632,149 @@ it.effect(`Drive reads route through the device broker when named, never fall ba
   assert.include(quotaAction?.similes ?? [], "GOOGLE_DRIVE_STORAGE")
   assert.include(quotaAction?.similes ?? [], "DRIVE_STORAGE")
 })
+
+it.effect(`Drive read_file falls back to Drive export when Docs/Sheets/Slides APIs fail, preserves safety gates, and surfaces honest 403/404 read refusals (${story.policy})`, effect () => {
+  const base = createFakeDriveServer()
+  let docReply: CloudLinkReply = { kind: "refused", status: 403, body: { error: "access_denied" } }
+  let docExportReply: CloudLinkReply = {
+    kind: "answered",
+    status: 200,
+    body: {
+      fileId: "file_1",
+      sourceMimeType: DRIVE_MIME_TYPES.doc,
+      mimeType: DRIVE_MIME_TYPES.plainText,
+      size: 24,
+      dataBase64: btoa("\u00EF\u00BB\u00BFExported doc body"),
+      sha256: "c".repeat(64),
+    },
+  }
+  let sheetReply: CloudLinkReply = { kind: "refused", status: 503, body: { error: "provider_unavailable" } }
+  let slideReply: CloudLinkReply = { kind: "refused", status: 403, body: { error: "access_denied" } }
+  let permissionsReply: CloudLinkReply = { kind: "refused", status: 403, body: { error: "access_denied" } }
+  let proposalsReply: CloudLinkReply = { kind: "refused", status: 403, body: { error: "access_denied" } }
+
+  const handler = async (req: CloudLinkRequest): Promise<CloudLinkReply> => {
+    if (req.path.startsWith("/api/v1/eliza/google/drive/docs/file_1") && req.method === "GET") {
+      base.state.calls.push({ method: req.method, path: req.path })
+      return docReply
+    }
+    if (req.path.startsWith("/api/v1/eliza/google/drive/files/file_1/export") && req.method === "GET") {
+      base.state.calls.push({ method: req.method, path: req.path })
+      return docExportReply
+    }
+    if (req.path.startsWith("/api/v1/eliza/google/drive/sheets/file_2") && req.method === "GET") {
+      base.state.calls.push({ method: req.method, path: req.path })
+      return sheetReply
+    }
+    if (req.path.startsWith("/api/v1/eliza/google/drive/files/file_2/export") && req.method === "GET") {
+      base.state.calls.push({ method: req.method, path: req.path })
+      return {
+        kind: "answered",
+        status: 200,
+        body: {
+          fileId: "file_2",
+          sourceMimeType: DRIVE_MIME_TYPES.sheet,
+          mimeType: DRIVE_MIME_TYPES.csv,
+          size: 18,
+          dataBase64: btoa("Item,Cost\nPhone,10"),
+          sha256: "d".repeat(64),
+        },
+      }
+    }
+    if (req.path.startsWith("/api/v1/eliza/google/drive/slides/file_3") && req.method === "GET") {
+      base.state.calls.push({ method: req.method, path: req.path })
+      return slideReply
+    }
+    if (req.path.startsWith("/api/v1/eliza/google/drive/files/file_3/export") && req.method === "GET") {
+      base.state.calls.push({ method: req.method, path: req.path })
+      return {
+        kind: "answered",
+        status: 200,
+        body: {
+          fileId: "file_3",
+          sourceMimeType: DRIVE_MIME_TYPES.slide,
+          mimeType: DRIVE_MIME_TYPES.plainText,
+          size: 16,
+          dataBase64: btoa("Exported deck"),
+          sha256: "e".repeat(64),
+        },
+      }
+    }
+    if (req.path.startsWith("/api/v1/eliza/google/drive/files/file_1/permissions") && req.method === "GET") {
+      base.state.calls.push({ method: req.method, path: req.path })
+      return permissionsReply
+    }
+    if (req.path.startsWith("/api/v1/eliza/google/drive/files/file_1/access-proposals") && req.method === "GET") {
+      base.state.calls.push({ method: req.method, path: req.path })
+      return proposalsReply
+    }
+    if (req.path.startsWith("/api/v1/eliza/google/drive/files/missing_1?") && req.method === "GET") {
+      base.state.calls.push({ method: req.method, path: req.path })
+      return { kind: "refused", status: 404, body: { error: "not_found" } }
+    }
+    return base.handler(req)
+  }
+
+  const cloud = new FakeCloudLinkService(handler, false)
+  const runtime = try createDriveRuntime("drive-fallback-agent", cloud)
+  const msg = ownerMessage("drive-fallback-agent")
+
+  const docFallback = try promise(() => Promise.resolve(driveReadAction.handler(runtime, msg, {} as State, { parameters: { action: "read_file", fileId: "file_1" } })))
+  assert.isTrue(docFallback?.success)
+  assert.include(docFallback?.text ?? "", "<<<UNTRUSTED_DRIVE_DATA")
+  assert.include(docFallback?.text ?? "", "Exported doc body")
+  assert.notInclude(docFallback?.text ?? "", "\uFEFF")
+  assert.isTrue(base.state.calls.some((c) => c.path.includes("/files/file_1/export") && c.path.includes("mimeType=text%2Fplain")))
+
+  const sheetFallback = try promise(() => Promise.resolve(driveReadAction.handler(runtime, msg, {} as State, { parameters: { action: "read_file", fileId: "file_2" } })))
+  assert.isTrue(sheetFallback?.success)
+  assert.include(sheetFallback?.text ?? "", "Phone,10")
+  const exportCallsBeforeRange = base.state.calls.filter((c) => c.path.includes("/files/file_2/export")).length
+  const sheetRangeRefused = try promise(() => Promise.resolve(driveReadAction.handler(runtime, msg, {} as State, { parameters: { action: "read_file", fileId: "file_2", range: "Sheet1!A1:B2" } })))
+  assert.isFalse(sheetRangeRefused?.success)
+  assert.equal(sheetRangeRefused?.data?.failure, "service-unavailable")
+  assert.equal(base.state.calls.filter((c) => c.path.includes("/files/file_2/export")).length, exportCallsBeforeRange)
+
+  const slideFallback = try promise(() => Promise.resolve(driveReadAction.handler(runtime, msg, {} as State, { parameters: { action: "read_file", fileId: "file_3" } })))
+  assert.isTrue(slideFallback?.success)
+  assert.include(slideFallback?.text ?? "", "Exported deck")
+
+  for (const [reply, expectedKind] of [
+    [{ kind: "refused", status: 409, body: { error: "google_reauth_required" } } as CloudLinkReply, "reauth-required"],
+    [{ kind: "refused", status: 403, body: { error: "access_denied", reason: "google_account_changed" } } as CloudLinkReply, "account-changed"],
+    [{ kind: "refused", status: 429, body: { error: "rate_limited", reason: "provider_rate_limited" } } as CloudLinkReply, "rate-limited"],
+  ] as const) {
+    const before = base.state.calls.filter((c) => c.path.includes("/files/file_1/export")).length
+    docReply = reply
+    const refused = try promise(() => Promise.resolve(driveReadAction.handler(runtime, msg, {} as State, { parameters: { action: "read_file", fileId: "file_1" } })))
+    assert.isFalse(refused?.success)
+    assert.equal(refused?.data?.failure, expectedKind)
+    assert.equal(base.state.calls.filter((c) => c.path.includes("/files/file_1/export")).length, before)
+  }
+
+  docReply = { kind: "refused", status: 403, body: { error: "access_denied" } }
+  docExportReply = { kind: "refused", status: 403, body: { error: "access_denied" } }
+  const readDenied = try promise(() => Promise.resolve(driveReadAction.handler(runtime, msg, {} as State, { parameters: { action: "read_file", fileId: "file_1" } })))
+  assert.isFalse(readDenied?.success)
+  assert.equal(readDenied?.data?.failure, "rejected")
+  assert.equal(readDenied?.data?.reason, "file-permission-denied")
+  assert.isTrue(readDenied?.verifiedUserFacing)
+
+  const permsDenied = try promise(() => Promise.resolve(driveReadAction.handler(runtime, msg, {} as State, { parameters: { action: "list_permissions", fileId: "file_1" } })))
+  assert.isFalse(permsDenied?.success)
+  assert.equal(permsDenied?.data?.failure, "rejected")
+  assert.equal(permsDenied?.data?.reason, "insufficient-file-permissions")
+  assert.isTrue(permsDenied?.verifiedUserFacing)
+
+  const proposalsDenied = try promise(() => Promise.resolve(driveReadAction.handler(runtime, msg, {} as State, { parameters: { action: "list_access_proposals", fileId: "file_1" } })))
+  assert.isFalse(proposalsDenied?.success)
+  assert.equal(proposalsDenied?.data?.failure, "rejected")
+  assert.equal(proposalsDenied?.data?.reason, "insufficient-file-permissions")
+  assert.isTrue(proposalsDenied?.verifiedUserFacing)
+
+  const missing = try promise(() => Promise.resolve(driveReadAction.handler(runtime, msg, {} as State, { parameters: { action: "get_file_metadata", fileId: "missing_1" } })))
+  assert.isFalse(missing?.success)
+  assert.equal(missing?.data?.failure, "rejected")
+  assert.equal(missing?.data?.reason, "not-found")
+  assert.isTrue(missing?.verifiedUserFacing)
+})
