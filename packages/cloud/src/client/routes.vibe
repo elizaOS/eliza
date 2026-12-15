@@ -221,8 +221,8 @@ export function renderPath(route: DeviceRoute, values: Readonly<Record<string, s
 }
 
 export function admitsHeader(route: DeviceRoute, name: string): boolean {
-  const wanted = name.toLowerCase()
-  const listed = [...baseHeaders, ...route.headers].find((header) => header.toLowerCase() === wanted)
+  const wanted = name.trim().toLowerCase()
+  const listed = [...baseHeaders, ...route.headers].find((header) => header.trim().toLowerCase() === wanted)
   return listed !== undefined && tableAdmitsHeader(route, listed)
 }
 
