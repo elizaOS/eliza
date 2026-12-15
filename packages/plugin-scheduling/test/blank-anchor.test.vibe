@@ -1,6 +1,6 @@
 // spec/scheduling/index.md, "The scheduling spine enforces exclusive ticks, CAS anchor claims, and typed port registries"
 import { assert, it } from "@effect/vitest"
-import { makeMemoryScheduleAnchors, scheduleAnchorText } from "../src/index.vibe"
+import { makeMemoryScheduleAnchors, scheduleAnchorId, scheduleAnchorText } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(scheduleAnchorText("\u200b"), undefined)
@@ -26,4 +26,5 @@ it.effect("store no schedule anchor under a blank-rendering task id", effect () 
   assert.strictEqual(try anchors.read("\u200b"), undefined)
   try anchors.write("task-1", anchor)
   assert.deepStrictEqual(try anchors.read("task-1"), anchor)
+  assert.strictEqual(scheduleAnchorId("task-1 \u0301"), undefined)
 })
