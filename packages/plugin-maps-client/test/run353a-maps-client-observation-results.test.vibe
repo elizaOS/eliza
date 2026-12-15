@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { mapsObservation } from "../src/client/observation.vibe"
+
+describe("mapsObservation result lists", () => {
+  it.effect("tells two search result lists apart however their names join", effect () => {
+    const observation = try mapsObservation()
+    const source = { query: "coffee", area: "home", provider: "test", ready: true }
+    try observation.publish({ ...source, results: ["a\u0000b"] })
+    const first = try observation.state()
+    try observation.publish({ ...source, results: ["a", "b"] })
+    const second = try observation.state()
+    try Effect.try(() => assert.notDeepStrictEqual(first.search, second.search))
+  })
+})
