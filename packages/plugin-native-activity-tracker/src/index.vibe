@@ -46,7 +46,7 @@ export const activityCollectorMachine = machine
 function collectorLine(observation: ActivityObservation): CollectorLine {
   if (!Number.isFinite(observation.ts)) return { tag: "MalformedLine" }
   if (observation.event !== "hid_idle" && "windowTitle" in observation && observation.windowTitle !== undefined
-    && observation.windowTitle.replace(/[\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\ufe00-\ufe0f\uffa0\ufffc\u{e0100}-\u{e01ef}]/gu, "").trim() === "") return { tag: "MalformedLine" }
+    && observation.windowTitle.replace(/[\p{Cc}\p{Cs}\p{Mn}\p{Me}\p{Default_Ignorable_Code_Point}\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\ufffc\ufdd0-\ufdef\ufffe\uffff\u{1fffe}-\u{1ffff}\u{2fffe}-\u{2ffff}\u{3fffe}-\u{3ffff}\u{4fffe}-\u{4ffff}\u{5fffe}-\u{5ffff}\u{6fffe}-\u{6ffff}\u{7fffe}-\u{7ffff}\u{8fffe}-\u{8ffff}\u{9fffe}-\u{9ffff}\u{afffe}-\u{affff}\u{bfffe}-\u{bffff}\u{cfffe}-\u{cffff}\u{dfffe}-\u{dffff}\u{efffe}-\u{effff}\u{ffffe}-\u{fffff}\u{10fffe}-\u{10ffff}\u{e0100}-\u{e01ef}]/gu, "").trim() === "") return { tag: "MalformedLine" }
   const rounded = Math.floor(observation.ts)
   if (observation.event === "hid_idle") {
     if (!Number.isFinite(observation.idleSeconds)) return { tag: "MalformedLine" }
