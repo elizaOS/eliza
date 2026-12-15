@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { TaskScheduleRefused, elizaTasksMachine, scheduleTaskWake } from "../src/index.vibe"
+
+describe("scheduleTaskWake identifier", () => {
+  it.effect("records no refresh wake from a schedule naming another task", effect () => {
+    const port = {
+      scheduleNext: async () => ({ scheduled: true, identifier: "ai.eliza.tasks.processing", earliestBeginAtMs: 1700000900000, reason: null }),
+    }
+    provide elizaTasksMachine() {
+      const refused = scheduleTaskWake({ earliestBeginSec: 15 }, port as never) catch (error) => error instanceof TaskScheduleRefused ? "refused" : "other"
+      try Effect.try(() => assert.strictEqual(refused, "refused"))
+    }
+  })
+})
