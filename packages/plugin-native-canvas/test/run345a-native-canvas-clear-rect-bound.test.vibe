@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { CanvasOperationRefused, clearCanvas, type CanvasFrame } from "../src/index.vibe"
+
+describe("clearCanvas rect bound", () => {
+  it.effect("clears no canvas rect whose size cannot hold", effect () => {
+    let cleared = 0
+    const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+    const port = { clear: async () => { cleared += 1 }, getLayers: async () => ({ layers: [] }) }
+    const refused = clearCanvas({ frame, canvasId: "drawing", rect: { x: 0, y: 0, width: -10, height: 5 } }, port as never) catch (error) => error instanceof CanvasOperationRefused ? error.operation : "other"
+    try clearCanvas({ frame, canvasId: "drawing", rect: { x: 0, y: 0, width: 10, height: 5 } }, port as never)
+    try Effect.try(() => {
+      assert.strictEqual(refused, "ClearCanvas")
+      assert.strictEqual(cleared, 1)
+    })
+  })
+})
