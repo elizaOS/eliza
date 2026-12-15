@@ -220,6 +220,7 @@ export function createAtlas(): AtlasStore {
       spots: new Map([...current.spots].map(([place, spot]) => [place, withoutDetails(spot)])),
     })),
     forget: () => {
+      accounts.clear()
       byProvider.clear()
       handles.clear()
       tiles.clear()
