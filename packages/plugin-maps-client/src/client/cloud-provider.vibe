@@ -57,6 +57,7 @@ export interface CloudMapsBasemap {
 }
 
 export function retryWait(ms: number): string {
+  if (!Number.isFinite(ms)) return "a while"
   const seconds = Math.max(1, Math.ceil(ms / 1000))
   if (seconds < 90) return `about ${seconds} second${seconds === 1 ? "" : "s"}`
   const minutes = Math.ceil(seconds / 60)
