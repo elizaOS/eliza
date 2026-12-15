@@ -6,6 +6,9 @@ describe("isForegroundReviewType spelling", () => {
     try Effect.try(() => {
       assert.strictEqual(isForegroundReviewType(" Calendar_Availability "), true)
       assert.strictEqual(isForegroundReviewType("notes_search"), true)
+      assert.strictEqual(isForegroundReviewType("calendar-availability"), true)
+      assert.strictEqual(isForegroundReviewType("calendar availability"), true)
+      assert.strictEqual(isForegroundReviewType("notes-record"), false)
       assert.strictEqual(isForegroundReviewType("notes_record"), false)
     })
   })

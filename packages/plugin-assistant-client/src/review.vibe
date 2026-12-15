@@ -6,13 +6,20 @@ export type ForegroundReviewOperation = Extract<DeviceOperation, { readonly type
 
 const reviewTypes: ReadonlySet<string> = new Set(foregroundReviewTypes)
 
+const canonicalReviewType = (type: unknown): string | undefined =>
+  typeof type === "string" ? type.trim().toLowerCase().replace(/[\s-]+/gu, "_") : undefined
+
 export function isForegroundReviewType(type: unknown): boolean {
-  return typeof type === "string" && reviewTypes.has(type.trim().toLowerCase())
+  const canonical = canonicalReviewType(type)
+  return canonical !== undefined && reviewTypes.has(canonical)
 }
 
 export function readForegroundReviewOperation(value: unknown): ForegroundReviewOperation | undefined {
   const operation = readOperation(value)?.operation
-  return operation !== undefined && isForegroundReviewType(operation.type) ? operation as ForegroundReviewOperation : undefined
+  const canonical = operation !== undefined ? canonicalReviewType(operation.type) : undefined
+  return operation !== undefined && canonical !== undefined && reviewTypes.has(canonical)
+    ? { ...operation, type: canonical } as ForegroundReviewOperation
+    : undefined
 }
 
 export function isForegroundReviewOperation(value: unknown): value is ForegroundReviewOperation {
