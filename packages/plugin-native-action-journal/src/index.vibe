@@ -45,6 +45,9 @@ export effect function reserveJournalEntry(
     operationHash: held.operationHash.trim(),
     recordDigest: held.recordDigest.trim(),
   }
+  if (Object.values(reservation).some((identity) => identity === "")) {
+    throw new ActionJournalRefused({ reason: "Cannot reserve a journal entry under a blank identity." })
+  }
   const next = journal.send({ type: "reserve", held: reservation }) catch effect (error) => {
     throw new ActionJournalRefused({
       reason: `Cannot reserve proposal "${reservation.proposalId}" in scope "${reservation.ownerScope}" from phase ${error.state.tag}.`,
