@@ -6,9 +6,11 @@ describe("changedSpeechResults zero-width transcript", () => {
     const segments = changedSpeechResults({
       resultIndex: 0,
       results: {
-        length: 2,
+        length: 4,
         0: { isFinal: true, 0: { transcript: "\u200b", confidence: 0.9 } },
-        1: { isFinal: true, 0: { transcript: "hello", confidence: 0.9 } },
+        1: { isFinal: true, 0: { transcript: "\u200c\u200d", confidence: 0.9 } },
+        2: { isFinal: true, 0: { transcript: "\u00ad", confidence: 0.9 } },
+        3: { isFinal: true, 0: { transcript: "hello", confidence: 0.9 } },
       },
     })
     try Effect.try(() => assert.deepStrictEqual(segments.map((segment) => segment.transcript), ["hello"]))
