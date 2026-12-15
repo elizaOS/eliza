@@ -23,7 +23,7 @@ export function extractSessionContext(memory: Memory): SessionContext | null {
   const metaSessionKey = typeof metadata?.sessionKey === "string" && metadata.sessionKey.trim() ? metadata.sessionKey.trim() : undefined
   const metaSession = metadata?.session as SessionEntry | undefined
 
-  const sessionId = directSessionId ?? metaSessionId ?? metaSession?.sessionId
+  const sessionId = directSessionId ?? metaSessionId ?? (typeof metaSession?.sessionId === "string" && metaSession.sessionId.trim() ? metaSession.sessionId.trim() : undefined)
   const sessionKey = directSessionKey ?? metaSessionKey
 
   if (!sessionId && !sessionKey) {
