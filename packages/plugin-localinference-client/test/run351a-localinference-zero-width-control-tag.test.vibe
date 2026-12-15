@@ -5,6 +5,8 @@ describe("speakableText zero-width control tag", () => {
   it.effect("speaks no control tag its zero-width characters hide", effect () => {
     try Effect.try(() => {
       assert.strictEqual(speakableText("[APPRO\u200bVAL] hello").trim(), "hello")
+      assert.strictEqual(speakableText("[APPRO\u200cVAL] hello").trim(), "hello")
+      assert.strictEqual(speakableText("[APPRO\u200dVAL] hello").trim(), "hello")
       assert.strictEqual(speakableText("[APPROVAL] hello").trim(), "hello")
     })
   })
