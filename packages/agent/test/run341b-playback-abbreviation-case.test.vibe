@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { speechSegmentsWithSource } from "../src/voice/playback.vibe"
+
+it("A lowercase abbreviation does not end a sentence", () => {
+  assert.deepStrictEqual(
+    speechSegmentsWithSource("dr. smith went home. Then lunch.").map((segment) => segment.text),
+    ["dr. smith went home.", "Then lunch."],
+  )
+})
