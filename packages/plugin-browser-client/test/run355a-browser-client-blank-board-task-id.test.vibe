@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { validateBoardAnswerList } from "../src/website-goal.vibe"
+
+describe("validateBoardAnswerList blank-rendering task id", () => {
+  it.effect("keeps no board answer whose task id renders as nothing", effect () => {
+    const items = [
+      { taskId: "\u200b", cleanUrl: "https://example.test/ferry", observedAt: 1000, message: "Ferry at nine" },
+      { taskId: "task-2", cleanUrl: "https://example.test/ferry", observedAt: 1000, message: "Ferry at nine" },
+    ]
+    try Effect.try(() => {
+      assert.deepStrictEqual(validateBoardAnswerList(items, 1, 1, []).map((item) => item.taskId), ["task-2"])
+    })
+  })
+})
