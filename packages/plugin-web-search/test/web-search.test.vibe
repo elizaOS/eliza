@@ -413,6 +413,46 @@ describe("Authorized browser-first web search", () => {
     })
   })
 
+  it('cancels a dispatched browser search when the caller aborts, without keyless replay (spec/webSearch/index.md, "Story: Search the web through my selected profile")', async () => {
+    let markSnapshotStarted: () => void = () => undefined
+    const snapshotStarted = new Promise<void>((resolve) => {
+      markSnapshotStarted = resolve
+    })
+    class HangingBrowserService extends Service {
+      static override serviceType = "browser"
+      override capabilityDescription = "Stub browser dispatcher with a hanging snapshot."
+      override stop(): Promise<void> {
+        return Promise.resolve()
+      }
+      resolveTarget = async () => ({
+        id: "chromium-device",
+        getProfileId: () => "owner-profile",
+        supports: () => true,
+      })
+      execute = async (cmd: { subaction: string; url: string; id?: string }) => {
+        if (cmd.subaction === "open") {
+          return { targetId: "chromium-device", value: { profileId: "owner-profile", result: { id: "42" } } }
+        }
+        markSnapshotStarted()
+        return new Promise<never>(() => undefined)
+      }
+    }
+    const runtime = makeBrowserRuntime(
+      { targetId: "chromium-device", profileId: "owner-profile" },
+      null,
+      new HangingBrowserService(),
+    )
+    const keylessMock = vi.fn(async () => mcpResponse("should-not-run"))
+    setGlobalFetch(keylessMock as typeof fetch)
+
+    const controller = new AbortController()
+    const pending = searchBrowserFirstWeb(runtime, "train schedules", { signal: controller.signal })
+    await snapshotStarted
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ code: "WEB_SEARCH_BROWSER_UNAVAILABLE" })
+    expect(keylessMock).not.toHaveBeenCalled()
+  })
+
   it('opens and reads authorized browser tab, unwraps Google redirects, and never replays after dispatch failure (spec/webSearch/index.md, "Story: Search the web through my selected profile")', async () => {
     const executed: unknown[] = []
     let resolvedTargets = 0
