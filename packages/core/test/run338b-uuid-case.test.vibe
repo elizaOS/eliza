@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { validateUuid } from "../src/utils/uuid.vibe"
+
+it("A uuid reads in one case however it was written", () => {
+  assert.strictEqual(validateUuid("AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"), "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+  assert.strictEqual(validateUuid("not-a-uuid"), null)
+})
