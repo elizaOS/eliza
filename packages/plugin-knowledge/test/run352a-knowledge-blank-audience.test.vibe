@@ -16,8 +16,8 @@ describe("shared document blank-rendering audience", () => {
     const ingested = try service.ingestDocumentEffect({
       docId: "doc-shared", ownerId: "owner-1", title: "Guide",
       content: "Distributed consensus notes.", scope: "SharedDocument",
-      audience: ["\u200b", "viewer-2"],
+      audience: ["\u200b", "\u00ad", "viewer-2", "\u200bviewer-2", " viewer-3 "],
     })
-    try Effect.try(() => assert.deepStrictEqual(ingested.doc.audience, ["viewer-2"]))
+    try Effect.try(() => assert.deepStrictEqual(ingested.doc.audience, ["viewer-2", "viewer-3"]))
   })
 })
