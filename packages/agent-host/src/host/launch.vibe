@@ -65,7 +65,7 @@ export function launchModel(launch: LaunchDocument): LaunchModel {
   const { character, policy, account, retention } = launch
   return {
     schema: launch.schema,
-    character: { name: character.name, nameUnits: character.name.length, systemBlank: !/\S/.test(character.system) },
+    character: { name: character.name, nameUnits: character.name.length, systemBlank: !/\S/.test(character.system.replace(/[\u200b-\u200d\ufeff]/g, "")) },
     policy: {
       actionsAllowed: [...policy.actions.allowed], pluginsLoad: [...policy.plugins.load],
       productPlugin: policy.plugins.product === undefined ? { tag: "NoProductPlugin" } : { tag: "NamedProductPlugin", name: policy.plugins.product },
@@ -74,7 +74,7 @@ export function launchModel(launch: LaunchDocument): LaunchModel {
     account: account === undefined ? { tag: "NoAccount" } : { tag: "SignedIn", userId: account.userId, organizationId: account.organizationId },
     embeddings: launch.embeddings === "local" ? { tag: "LocalEmbeddings", dimensions: launch.embeddingDimensions ?? 0 } : { tag: "NoEmbeddings" },
     persistMemory: launch.persistMemory ?? false,
-    callerRole: launch.callerRole === "owner" ? "ChatAsOwner" : "ChatAsUser",
+    callerRole: launch.callerRole?.trim().toLowerCase() === "owner" ? "ChatAsOwner" : "ChatAsUser",
     google: {
       gmailChanges: launch.google?.gmailChanges ?? false,
       calendarEdits: launch.google?.calendarEdits ?? false,

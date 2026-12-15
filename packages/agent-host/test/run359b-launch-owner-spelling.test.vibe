@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { launchModel } from "../src/host/launch.vibe"
+
+it("The owner launches as the owner however the caller role is spelled", () => {
+  const model = launchModel({ character: { name: "Eliza", system: "\u200b" }, policy: { actions: { allowed: [] }, plugins: { load: [] } }, model: { backend: "none" }, callerRole: " Owner " } as never)
+  assert.strictEqual(model.callerRole, "ChatAsOwner")
+  assert.isTrue(model.character.systemBlank)
+})
