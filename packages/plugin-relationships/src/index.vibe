@@ -115,6 +115,12 @@ export function makeMemoryGraphStoreLayer(start: RelationshipGraph = initial) {
 export type GraphCacheAdapter = Pick<IDatabaseAdapter, "getCaches" | "setCaches">
 
 export function makeDatabaseGraphStore(adapter: GraphCacheAdapter, cacheKey = GRAPH_CACHE_KEY): GraphStore.Shape {
+  // A blank-only key reads as unset and uses the default; a visible but
+  // blank-contaminated key names a distinct store, so it refuses instead of
+  // silently collapsing onto the shared default graph.
+  if (graphDatabaseCacheId(cacheKey) === undefined && graphDatabaseCacheText(cacheKey) !== undefined) {
+    throw new RelationshipStoreFailure({ reason: "Relationship graph cache key is blank-contaminated" })
+  }
   const key = graphDatabaseCacheId(cacheKey) ?? GRAPH_CACHE_KEY
   const lock = Semaphore.makeUnsafe(1)
   const load = effect {

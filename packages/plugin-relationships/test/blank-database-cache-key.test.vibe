@@ -24,4 +24,6 @@ it("store no relationship graph under a blank-rendering cache key", () => {
   assert.strictEqual(graphDatabaseCacheId("\u200b"), undefined)
   assert.strictEqual(graphDatabaseCacheId("graph\u200b-key"), undefined)
   assert.strictEqual(graphDatabaseCacheId("graph-key \u0301"), undefined)
+  assert.strictEqual(graphDatabaseCacheText("\u200b"), undefined)
+  assert.strictEqual(graphDatabaseCacheText("graph\u200b-key"), "graph\u200b-key")
 })
