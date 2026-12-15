@@ -13,9 +13,12 @@ describe("listMirroredNotifications row time", () => {
         paused: false, history: true, historyUnavailable: false,
         apps: [{ packageName: "com.chat", label: "ChatApp", preview: true, available: true }],
       }),
-      list: async () => ({ items: [row("notice-1", 1700000000000), row("notice-2", -1), row("notice-3", NaN)], scope: "owner" }),
+      list: async () => ({ items: [row("notice-1", 1700000000000), row("notice-2", -1), row("notice-3", NaN), row("notice-4", Number.POSITIVE_INFINITY)], scope: "owner" }),
     }
     const listed = try listMirroredNotifications({ unlocked: true, foreground: true }, device as never)
-    try Effect.try(() => assert.deepStrictEqual(listed.items.map((item) => item.id), ["notice-1"]))
+    try Effect.try(() => {
+      assert.deepStrictEqual(listed.items.map((item) => item.id), ["notice-1"])
+      assert.strictEqual(listed.totalRows, 1)
+    })
   })
 })
