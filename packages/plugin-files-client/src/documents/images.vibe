@@ -110,7 +110,9 @@ export function fittedSize(width: number, height: number, bound: number = maxLon
   const long = longSide(width, height)
   const target = heldBound === maxLongSide ? scaledLongSide(width, height) : Math.min(long, heldBound)
   const scale = target / long
-  return { width: Math.max(floor, Math.round(width * scale)), height: Math.max(floor, Math.round(height * scale)) }
+  const cap = Math.max(1, Math.floor(heldBound))
+  const heldFloor = Math.min(floor, cap)
+  return { width: Math.min(cap, Math.max(heldFloor, Math.round(width * scale))), height: Math.min(cap, Math.max(heldFloor, Math.round(height * scale))) }
 }
 
 export effect function rasterOf(bitmap: Bitmap | undefined, width: number, height: number): Raster!ImageRefused {
