@@ -4,6 +4,8 @@ import { folderRequest, notesProposalText } from "../src/device-proposals.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(notesProposalText("\u200b"), undefined)
+  assert.strictEqual(notesProposalText("\u11A7"), undefined)
+  assert.strictEqual(notesProposalText("\u11FF"), undefined)
   assert.strictEqual(notesProposalText("\u2800"), undefined)
   assert.strictEqual(notesProposalText("\uFFFC"), undefined)
   assert.strictEqual(notesProposalText("\u{16FE4}"), undefined)
