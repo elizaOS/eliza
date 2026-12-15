@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { turnLooksComplete } from "../src/clef-decisions.vibe"
+
+it("A turn ending in the word point is finished", () => {
+  assert.strictEqual(turnLooksComplete("That is the point."), true)
+  assert.strictEqual(turnLooksComplete("It costs three point"), false)
+})
