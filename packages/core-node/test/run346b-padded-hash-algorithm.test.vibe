@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { createHashOrThrow } from "../src/utils/crypto-compat.vibe"
+
+it("A hash reads with an algorithm however its name is padded", () => {
+  assert.strictEqual(createHashOrThrow(" sha256 ").update("x").digest("hex"), "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881")
+  assert.strictEqual(createHashOrThrow("SHA256").update("x").digest("hex"), "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881")
+})
