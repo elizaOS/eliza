@@ -31,3 +31,14 @@ it("summarize no relationship with a blank-rendering relation or endpoint in con
   assert.strictEqual(graphContextId("entity-1"), "entity-1")
   assert.strictEqual(graphContextId("entity\u200b-1"), undefined)
 })
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(graphContextText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(graphContextText("hello \u{E0100}"), "hello")
+  assert.strictEqual(graphContextText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(graphContextText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(graphContextText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(graphContextText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(graphContextText("\u180B"), undefined)
+  assert.strictEqual(graphContextText("\u034F"), undefined)
+})
