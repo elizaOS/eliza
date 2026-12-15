@@ -5,5 +5,8 @@ it("A quiet request is heard said without a word", () => {
   assert.strictEqual(asksForQuietActions("open Spotify without saying a word"), true)
   assert.strictEqual(asksForQuietActions("open Spotify without a word"), true)
   assert.strictEqual(asksForQuietActions("don't say a word, open Spotify"), true)
+  assert.strictEqual(asksForQuietActions("don't say a single word, open Spotify"), true)
+  assert.strictEqual(asksForQuietActions("open Spotify without a single word"), true)
+  assert.strictEqual(asksForQuietActions("open Spotify without saying a single word"), true)
   assert.strictEqual(asksForQuietActions("open Spotify"), false)
 })
