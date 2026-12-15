@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { basicEmailValid } from "../src/security/basic-email.vibe"
+
+it("A local part holds only atom characters", () => {
+  assert.strictEqual(basicEmailValid('a"b@example.com'), false)
+  assert.strictEqual(basicEmailValid("a(b@example.com"), false)
+  assert.strictEqual(basicEmailValid("first.last+tag@example.com"), true)
+})
