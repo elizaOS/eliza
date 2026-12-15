@@ -693,7 +693,7 @@ export async function staleWorktrees(cwd: string): Promise<{ count: number; byte
 export function formatBytes(bytes: number): string {
   const units = ["B", "KB", "MB", "GB", "TB"];
   let i = 0;
-  let n = bytes;
+  let n = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
   while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
   return `${i ? n.toFixed(1) : n} ${units[i]}`;
 }
