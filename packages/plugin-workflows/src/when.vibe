@@ -66,7 +66,7 @@ function following(nextCron: NextCron, expression: string, after: number, timeZo
 export function nextOccurrence(schedule: Schedule, now: number, nextCron: NextCron): number | undefined {
   switch (schedule.kind) {
     case "cron": return following(nextCron, schedule.expression, now, schedule.timeZone)
-    case "once": return schedule.at > now ? schedule.at : undefined
+    case "once": return Number.isFinite(schedule.at) && Number.isFinite(now) && schedule.at > now && schedule.at <= 8640000000000000 ? schedule.at : undefined
     case "event":
     case "manual": return undefined
   }
