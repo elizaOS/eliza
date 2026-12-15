@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { spokenPhoneNumbers } from "../src/device-actions/proposal/telephony/spoken-number.vibe"
+
+it("A tens word followed by a written digit is one number", () => {
+  assert.include(spokenPhoneNumbers("call twenty 5 five five"), "2555")
+  assert.include(spokenPhoneNumbers("call twenty five five five"), "2555")
+})
