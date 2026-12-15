@@ -125,7 +125,7 @@ function firstPositionalArg(args: readonly string[]): string | undefined {
 export function validateStdioArgs(command: string, args: readonly string[]): string | undefined {
   for (const arg of args) {
     if (arg.includes("\0")) return "stdio arguments must not contain null bytes"
-    if (arg.replace(MCP_POLICY_BLANK_RENDERING, "") !== arg) return "stdio arguments must not contain blank-rendering characters"
+    if (arg.replace(MCP_POLICY_BLANK_RENDERING, "") !== arg || (arg.trim() !== "" && mcpPolicyText(arg) === undefined)) return "stdio arguments must not contain blank-rendering characters"
   }
   const normalized = normalizeMcpCommand(command)
   const blockedFlags = BLOCKED_FLAGS_BY_COMMAND[normalized]
