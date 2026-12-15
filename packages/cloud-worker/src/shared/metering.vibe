@@ -294,7 +294,7 @@ export function settlementOf(
 ): Settlement {
   switch (settlement.tag) {
     case "ChargeObserved":
-    case "ChargeMeasured": return { kind: "known", actual: settlement.actual }
+    case "ChargeMeasured": return Number.isFinite(settlement.actual) && settlement.actual >= 0 ? { kind: "known", actual: settlement.actual } : { kind: "unknown" }
     case "ChargeQuote": return { kind: "unknown" }
     case "ReleaseUncharged": return { kind: "release" }
     default: {
