@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { markJournalEntryApplying, reserveJournalEntry } from "../src/index.vibe"
+import { ActionJournalRefused, markJournalEntryApplying, reserveJournalEntry } from "../src/index.vibe"
 
 describe("markJournalEntryApplying padded attempt", () => {
   it.effect("marks a journal entry applying under the attempt its padding names", effect () => {
@@ -12,8 +12,14 @@ describe("markJournalEntryApplying padded attempt", () => {
       ownerScope: "owner-1", proposalId: "prop-42", operationId: "op-42",
       operationHash: "sha256:op42", recordDigest: "sha256:rec42",
     }, client as never)
+    const blank = markJournalEntryApplying("   ", client as never) catch (error) =>
+      error instanceof ActionJournalRefused ? "refused" : "unexpected"
+    const zeroWidth = markJournalEntryApplying("\u200b", client as never) catch (error) =>
+      error instanceof ActionJournalRefused ? "refused" : "unexpected"
     const next = try markJournalEntryApplying(" att-1 ", client as never)
     try Effect.try(() => {
+      assert.strictEqual(blank, "refused")
+      assert.strictEqual(zeroWidth, "refused")
       assert.deepStrictEqual(marked, ["att-1"])
       assert.strictEqual(next.tag === "Applying" ? next.attemptId : "", "att-1")
     })
