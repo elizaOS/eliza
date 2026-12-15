@@ -31,3 +31,14 @@ it("record no check-in with blank-rendering review text", () => {
   assert.strictEqual(goalRecordId("goal-1"), "goal-1")
   assert.strictEqual(goalRecordId("goal\u200b-1"), undefined)
 })
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(goalRecordText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(goalRecordText("hello \u{E0100}"), "hello")
+  assert.strictEqual(goalRecordText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(goalRecordText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(goalRecordText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(goalRecordText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(goalRecordText("\u180B"), undefined)
+  assert.strictEqual(goalRecordText("\u034F"), undefined)
+})
