@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { admitsHeader, idempotencyKey, routesByName } from "../src/client/routes.vibe"
+
+it("A header is admitted however its name is padded", () => {
+  assert.strictEqual(admitsHeader(routesByName.chatCompletions, ` ${idempotencyKey} `), true)
+  assert.strictEqual(admitsHeader(routesByName.chatCompletions, "\u200b" + idempotencyKey), true)
+  assert.strictEqual(admitsHeader(routesByName.chatCompletions, "x-not-a-header"), false)
+})
