@@ -215,7 +215,7 @@ export effect function observeTalkAudio(session: () => TalkSession, forward: Eve
       const parsed = Schema.decodeUnknownOption(AudioFrame)(raw)
       if (Option.isNone(parsed)) return
       const frame = parsed.value
-      if (frame.pcm16.replace(/[\u200B-\u200D\uFEFF]/g, "") === "" || frame.samples <= 0 || frame.sampleRate <= 0 ||
+      if (frame.pcm16.replace(/[\s\u200B-\u200D\u2060\uFEFF]/g, "") === "" || frame.samples <= 0 || frame.sampleRate <= 0 ||
           frame.frameIndex < 0 || !Number.isFinite(frame.timestamp) || frame.timestamp < 0 ||
           !Number.isFinite(frame.rms) || frame.rms < 0 || frame.rms > 1) return
       forward(frame)
@@ -238,7 +238,7 @@ export effect function observeTalkPlaybackFrames(session: () => TalkSession, for
       const parsed = Schema.decodeUnknownOption(PlaybackFrame)(raw)
       if (Option.isNone(parsed)) return
       const frame = parsed.value
-      if (frame.pcm16.replace(/[\u200B-\u200D\uFEFF]/g, "") === "" || frame.samples <= 0 || frame.sampleRate <= 0 ||
+      if (frame.pcm16.replace(/[\s\u200B-\u200D\u2060\uFEFF]/g, "") === "" || frame.samples <= 0 || frame.sampleRate <= 0 ||
           frame.channels <= 0 || frame.frameIndex < 0 || !Number.isFinite(frame.timestamp) || frame.timestamp < 0) return
       forward(frame)
     })), (listener) => effect {
