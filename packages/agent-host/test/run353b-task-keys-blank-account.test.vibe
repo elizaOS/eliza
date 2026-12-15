@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { deriveTaskKeys } from "../src/tasks/sealing.vibe"
+
+it("No task keys derive for an account named only by spaces", () => {
+  assert.throws(() => deriveTaskKeys(new Uint8Array(32).fill(1), { account: "   ", namespace: "tasks" }))
+  const keys = deriveTaskKeys(new Uint8Array(32).fill(1), { account: "user-1", namespace: "tasks" })
+  assert.strictEqual(keys.account, "user-1")
+  keys.wipe()
+})

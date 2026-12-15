@@ -48,7 +48,7 @@ module node {
   export function deriveTaskKeys(master: Uint8Array, scope: { readonly account: string; readonly namespace: string }): TaskKeys {
     try {
       if (master.length !== KEY_BYTES) throw storageUnavailable("The task storage key must be 32 bytes")
-      if (scope.account === "") throw storageUnavailable("Task keys need the launch account")
+      if (scope.account.trim() === "") throw storageUnavailable("Task keys need the launch account")
       const keys = new Map(taskPurposes.map((purpose) =>
         [purpose, Buffer.from(hkdfSync("sha256", master, Buffer.alloc(0), context(scope.account, scope.namespace, purpose), KEY_BYTES))]))
       let wiped = false
