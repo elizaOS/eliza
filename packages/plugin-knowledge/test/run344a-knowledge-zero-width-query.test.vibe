@@ -21,8 +21,12 @@ describe("searchDocuments zero-width query", () => {
     const hits = try service.searchDocumentsEffect("owner-1", "\u200b", {
       embed: async () => { embedded = true; return [1, 0, 0] },
     })
+    const joinerHits = try service.searchDocumentsEffect("owner-1", "\u2060\u00ad", {
+      embed: async () => { embedded = true; return [1, 0, 0] },
+    })
     try Effect.try(() => {
       assert.deepStrictEqual(hits, [])
+      assert.deepStrictEqual(joinerHits, [])
       assert.isFalse(embedded)
     })
   })
