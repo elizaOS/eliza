@@ -1,0 +1,20 @@
+import { assert, describe, it } from "@effect/vitest"
+import { makeDeviceDirectory } from "../src/index.vibe"
+
+describe("makeDeviceDirectory padded name", () => {
+  it.effect("makes the directory the padding of its name names", effect () => {
+    const sent: string[] = []
+    const device = {
+      storageState: async () => ({ status: "ready", access: "granted", volumes: [] }),
+      storageCreateFolder: async (input: { parent: string; name: string }) => {
+        sent.push(input.name)
+        return { status: "ready", path: `${input.parent}/${input.name}` }
+      },
+    }
+    const made = try makeDeviceDirectory({ rootPath: "/Documents", parent: "/Documents", name: " Notes " }, device as never)
+    try Effect.try(() => {
+      assert.deepStrictEqual(sent, ["Notes"])
+      assert.strictEqual(made.path, "/Documents/Notes")
+    })
+  })
+})
