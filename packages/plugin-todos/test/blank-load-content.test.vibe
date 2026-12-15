@@ -1,6 +1,6 @@
 // spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
 import { assert, it } from "@effect/vitest"
-import { todoLoadId, todoLoadText } from "../src/index.vibe"
+import { makeDatabaseTodoStore, TodosService, todoLoadId, todoLoadText } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(todoLoadText("\u200b"), undefined)
@@ -42,4 +42,21 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(todoLoadText("\u0628\u034F"), "\u0628\u034F")
   assert.strictEqual(todoLoadText("\u180B"), undefined)
   assert.strictEqual(todoLoadText("\u034F"), undefined)
+})
+
+it("database cache load drops blank content and keeps visible fields", async () => {
+  const storeMap = new Map<string, unknown>()
+  const adapter = {
+    async getCaches<T>(keys: string[]) { return new Map(keys.filter((k) => storeMap.has(k)).map((k) => [k, storeMap.get(k) as T])) },
+    async setCaches<T>(entries: Array<{ key: string; value: T }>) { for (const e of entries) storeMap.set(e.key, e.value); return true },
+  }
+  const service = new TodosService(undefined, makeDatabaseTodoStore(adapter as never))
+  await service.create("alice", "k1", "Buy milk")
+  const stored = storeMap.get("eliza:todos:alice") as { todos: unknown[] }
+  stored.todos.push({ todoId: 98, content: "\u200b", todoStatus: "TodoPending" }, { todoId: 99, content: "\u200bCall Ana", todoStatus: "TodoCompleted" })
+  const reopened = new TodosService(undefined, makeDatabaseTodoStore(adapter as never))
+  const rows = await reopened.list("alice")
+  assert.deepStrictEqual(rows.map((r) => r.value.content), ["Buy milk", "Call Ana"])
+  assert.deepStrictEqual(rows.map((r) => r.value.todoStatus), ["TodoPending", "TodoCompleted"])
+  assert.deepStrictEqual(await reopened.list("bob"), [])
 })
