@@ -7,6 +7,8 @@ describe("sanitizeHeaderValue blank value", () => {
       assert.strictEqual(sanitizeHeaderValue("\u200b"), null)
       assert.strictEqual(sanitizeHeaderValue("  "), null)
       assert.strictEqual(sanitizeHeaderValue(" Ferry  times "), "Ferry times")
+      assert.strictEqual(sanitizeHeaderValue("\u200c\u200d\u00ad\ufe0f"), null)
+      assert.strictEqual(sanitizeHeaderValue("a\u200bb"), "ab")
     })
   })
 })
