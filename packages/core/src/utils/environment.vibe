@@ -50,7 +50,7 @@ export function resolveSetting(
   options: ResolveSettingOptions = {},
 ): string | undefined {
   const fromRuntime = runtime?.getSetting(key)
-  if (fromRuntime !== undefined && fromRuntime !== null) {
+  if (fromRuntime !== undefined && fromRuntime !== null && String(fromRuntime).trim() !== "") {
     return String(fromRuntime)
   }
   return readEnv(key, options)
