@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { resolveTrajectoryGate } from "../src/runtime/trajectory-gate.vibe"
+
+it("A trajectory kill switch written as true disables logging", () => {
+  const gate = resolveTrajectoryGate({ ELIZA_DISABLE_TRAJECTORY_LOGGING: " true " } as never)
+  assert.strictEqual(gate.enabled, false)
+  assert.strictEqual(gate.reason, "disable-flag")
+})
