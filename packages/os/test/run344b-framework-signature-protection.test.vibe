@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { frameworkProtections } from "../src/image/holdings.vibe"
+
+it("A signature protection level reads as the privileged guard", () => {
+  const xml = '<permission android:name="android.permission.BIND" android:protectionLevel="signature" />'
+  assert.strictEqual(frameworkProtections(xml).get("android.permission.BIND"), "PrivilegedPermission")
+})
