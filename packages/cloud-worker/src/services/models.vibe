@@ -83,8 +83,8 @@ export effect function pricesFromSeed(tx: Tx, settings: InferenceSettings, input
   return rows
 }
 
-function bounded(tokens: number): number {
-  return Math.min(Math.max(tokens, 0), maxTokensPerSide)
+export function bounded(tokens: number): number {
+  return Number.isNaN(tokens) ? maxTokensPerSide : Math.min(Math.max(tokens, 0), maxTokensPerSide)
 }
 
 export effect function callCostFor(model: Model, counts: TokenCounts): number!! {

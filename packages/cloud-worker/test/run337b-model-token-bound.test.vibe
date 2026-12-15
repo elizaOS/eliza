@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { bounded } from "../src/services/models.vibe"
+
+it("A token count that is not a number prices at the bound", () => {
+  assert.strictEqual(bounded(Number.NaN), bounded(Number.POSITIVE_INFINITY))
+  assert.strictEqual(bounded(Number.NaN) > bounded(1), true)
+  assert.strictEqual(bounded(-5), 0)
+})
