@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { trimEndWhitespace } from "../src/utils/string-boundaries.vibe"
+
+it("A trailing boundary trims past its zero-width characters", () => {
+  assert.strictEqual(trimEndWhitespace("hello \u200b"), "hello")
+  assert.strictEqual(trimEndWhitespace("hel\u200blo "), "hel\u200blo")
+})
