@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { pointRef } from "../src/service.vibe"
+
+describe("pointRef blank-rendering name", () => {
+  it.effect("names a coordinate place by its coordinates when its name renders as nothing", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(pointRef({ latitude: 51.5, longitude: -0.12 }, "\u200b").name, "51.5, -0.12")
+      assert.strictEqual(pointRef({ latitude: 51.5, longitude: -0.12 }, "Home").name, "Home")
+    })
+  })
+})
