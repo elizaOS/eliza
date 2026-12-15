@@ -24,9 +24,11 @@ public final class PasswordEditorInstrumentedTest {
     }
   }
 
+  private enum Withdrawal { LOCK, REPLACED, REPLACED_WITH_BLANK_NUMBER, UNAVAILABLE_WITH_BLANK_MONTH }
+
   // spec/os/android/passwords/vault.md, "A native card editor saves only for its original unlock and owner"
   @Test public void cardEditorWithdrawsTheWholeDraftOnOwnerReplacementOrLock() {
-    for (boolean lock : new boolean[]{false, true}) {
+    for (Withdrawal withdrawal : Withdrawal.values()) {
       Object owner = new Object();
       AtomicBoolean current = new AtomicBoolean(true);
       AtomicInteger checks = new AtomicInteger();
@@ -42,6 +44,7 @@ public final class PasswordEditorInstrumentedTest {
               assertTrue(Thread.holdsLock(vault));
               assertTrue(Thread.holdsLock(owner));
               checks.incrementAndGet();
+              if (!current.get() && withdrawal == Withdrawal.UNAVAILABLE_WITH_BLANK_MONTH) throw new IllegalStateException();
               return current.get();
             }, new CardEditor.Result() {
               @Override public void saved(String id, long revision) { fail("Retired edit saved"); }
@@ -73,9 +76,16 @@ public final class PasswordEditorInstrumentedTest {
             assertEquals(8, drafts.size());
             for (EditText field : drafts) field.setText("1");
             drafts.get(4).setText("2038");
+            if (withdrawal == Withdrawal.REPLACED_WITH_BLANK_NUMBER || withdrawal == Withdrawal.UNAVAILABLE_WITH_BLANK_MONTH) {
+              drafts.get(withdrawal == Withdrawal.REPLACED_WITH_BLANK_NUMBER ? 1 : 3).setText("");
+              assertTrue(save.performClick());
+              assertEquals(0, cancelled.get());
+              assertEquals("1", drafts.get(0).getText().toString());
+              assertEquals(version, vault.useCards(store -> store.mutationVersion()).longValue());
+            }
             int before = checks.get();
             assertTrue(before > 0);
-            if (lock) {
+            if (withdrawal == Withdrawal.LOCK) {
               vault.lock();
             } else {
               synchronized (owner) { current.set(false); }

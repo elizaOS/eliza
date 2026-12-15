@@ -147,24 +147,26 @@ final class CardEditor implements Application.ActivityLifecycleCallbacks {
     if (finished) return;
     if (stale) { reload(); return; }
     try {
-      String numberDraft = cardNumber.getText().toString().trim();
-      if (entryId == null && numberDraft.isEmpty()) { error.setText(R.string.eliza_passwords_card_editor_invalid); return; }
-      int month = Integer.parseInt(expiryMonth.getText().toString().trim());
-      int year = Integer.parseInt(expiryYear.getText().toString().trim());
-      String cvvDraft = cvv.getText().toString().trim();
-      String addressDraft = billingAddress.getText().toString().trim();
-      PaymentCardVaultStore.CardInput input = new PaymentCardVaultStore.CardInput(
-        label.getText().toString(),
-        numberDraft.isEmpty() ? null : numberDraft,
-        cardholderName.getText().toString(),
-        month,
-        year,
-        billingZip.getText().toString(),
-        cvvDraft.isEmpty() ? null : cvvDraft,
-        null,
-        addressDraft.isEmpty() ? null : addressDraft,
-        null, null, null, null, null, null, null);
-      JSONObject saved = access.useEditorCards(ticket, ownerMonitor, stillCurrent, store -> store.commitCard(entryId, revision, input));
+      JSONObject saved = access.useEditorCards(ticket, ownerMonitor, stillCurrent, store -> {
+        String numberDraft = cardNumber.getText().toString().trim();
+        if (entryId == null && numberDraft.isEmpty()) throw new IllegalArgumentException();
+        int month = Integer.parseInt(expiryMonth.getText().toString().trim());
+        int year = Integer.parseInt(expiryYear.getText().toString().trim());
+        String cvvDraft = cvv.getText().toString().trim();
+        String addressDraft = billingAddress.getText().toString().trim();
+        PaymentCardVaultStore.CardInput input = new PaymentCardVaultStore.CardInput(
+          label.getText().toString(),
+          numberDraft.isEmpty() ? null : numberDraft,
+          cardholderName.getText().toString(),
+          month,
+          year,
+          billingZip.getText().toString(),
+          cvvDraft.isEmpty() ? null : cvvDraft,
+          null,
+          addressDraft.isEmpty() ? null : addressDraft,
+          null, null, null, null, null, null, null);
+        return store.commitCard(entryId, revision, input);
+      });
       finish(saved.getString("id"), saved.getLong("revision"));
     } catch (PasswordVaultStore.RevisionConflict conflict) {
       if (entryId == null) { error.setText(R.string.eliza_passwords_editor_changed_retry); return; }
