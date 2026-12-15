@@ -1,0 +1,62 @@
+import { assert, describe, it } from "@effect/vitest"
+import { decodeHealthConnectorPayload, screenBreakdown } from "../src/index.vibe"
+
+describe("Google Fit data type naming (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => {
+  it.effect("reads the type a Google Fit dataset names past a blank point type", () => effect {
+    const ownerId = "owner-1"
+    const sleep = try decodeHealthConnectorPayload(ownerId, "google_fit", {
+      dataset: [{
+        dataSourceId: "derived:com.google.sleep.segment:com.google.android.gms:estimated_sleep",
+        point: [
+          { startTimeMillis: 1000, endTimeMillis: 4000, dataTypeName: "", value: [{ intVal: 2 }] },
+          { startTimeMillis: 5000, endTimeMillis: 6000, dataTypeName: " ", value: [{ intVal: 1 }] },
+        ],
+      }],
+    })
+    assert.strictEqual(sleep.observations.length, 1)
+    assert.strictEqual(sleep.observations[0]?.kind, "SleepInterval")
+    assert.strictEqual(sleep.screenEvents.length, 0)
+
+    const screen = try decodeHealthConnectorPayload(ownerId, "google_fit", {
+      dataset: [{
+        dataSourceId: "derived:com.example.screen",
+        point: [{ startTimeMillis: 1000, endTimeMillis: 4000, dataTypeName: "  ", value: [{ stringVal: "foreground" }] }],
+      }],
+    })
+    assert.strictEqual(screen.screenEvents.length, 1)
+    assert.strictEqual(screen.observations.length, 1)
+    assert.strictEqual(screen.observations[0]?.kind, "ScreenInterval")
+    const breakdown = screenBreakdown(ownerId, { fromMs: 0, untilMs: 10_000 }, screen.screenEvents)
+    assert.strictEqual(breakdown.signalCounts.ForegroundUse, 1)
+    assert.strictEqual(breakdown.activeMs, 3000)
+    assert.strictEqual(breakdown.activeObservations.length, 1)
+  })
+
+  it.effect("leaves a type the point names, and a point naming none, as they were", () => effect {
+    const ownerId = "owner-1"
+    const batch = try decodeHealthConnectorPayload(ownerId, "google_fit", {
+      dataset: [
+        {
+          dataSourceId: "derived:com.google.step_count.delta",
+          point: [
+            { startTimeMillis: 1000, endTimeMillis: 4000, dataTypeName: "com.google.sleep.segment", value: [{ intVal: 2 }] },
+            { startTimeMillis: 5000, endTimeMillis: 6000, dataTypeName: " com.google.sleep.segment ", value: [{ intVal: 2 }] },
+          ],
+        },
+        {
+          dataSourceId: "derived:com.google.sleep.segment:com.google.android.gms:estimated_sleep",
+          point: [
+            { startTimeMillis: 7000, endTimeMillis: 8000, value: [{ intVal: 2 }] },
+            { startTimeMillis: 9000, endTimeMillis: 10_000, dataTypeName: "com.google.step_count.delta" },
+          ],
+        },
+        {
+          point: [{ startTimeMillis: 11_000, endTimeMillis: 12_000, dataTypeName: "" }],
+        },
+      ],
+    })
+    assert.strictEqual(batch.observations.filter((item) => item.kind === "SleepInterval").length, 3)
+    assert.strictEqual(batch.observations.filter((item) => item.kind === "ActivityInterval").length, 2)
+    assert.strictEqual(batch.screenEvents.length, 0)
+  })
+})
