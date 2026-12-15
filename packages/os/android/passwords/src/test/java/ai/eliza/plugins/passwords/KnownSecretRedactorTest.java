@@ -193,18 +193,12 @@ public final class KnownSecretRedactorTest {
 
   @Test
   public void shorterDigitSecretStillRedactsWhenLongerSuffixMatchFailsBoundary() {
-    // Adding a longer secret must not reduce redaction: with only 12345678 in the vault,
-    // "99-1234-5678" redacts; adding 912345678 made the digit automaton keep only the
-    // 9-digit match, which starts right after a digit and fails the boundary guard,
-    // so the 8-digit secret leaked verbatim.
     KnownSecretRedactor redactor = KnownSecretRedactor.compile(List.of("12345678", "912345678"));
 
     KnownSecretRedactor.RedactionResult res = redactor.redact("ref 99-1234-5678 end");
     assertEquals("ref 99-[REDACTED_SECRET] end", res.redacted());
     assertEquals(1, res.replacementCount());
 
-    // The longer secret itself still redacts standalone, and a longer digit run that
-    // merely contains a secret as a substring still does not.
     assertEquals("ref [REDACTED_SECRET] end", redactor.redact("ref 9123-45678 end").redacted());
     assertEquals("ref 9123456780 end", redactor.redact("ref 9123456780 end").redacted());
   }
