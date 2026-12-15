@@ -817,6 +817,7 @@ it.live('Message photos and allowed documents surface metadata, download within 
   const staleRefMsg = fake.deliver("user:2001", "Refreshed", { media: { kind: "photo", id: 5018, bytes: jpegBytes, width: 640, height: 480, staleRef: true } })
   const servicePhotoMsg = fake.deliver("user:777000", "Code card", { media: { kind: "photo", id: 5019, bytes: jpegBytes, width: 200, height: 200 } })
   const channelDocMsg = fake.deliver("channel:4001", "Spec", { from: "user:2002", media: { kind: "document", id: 5020, mime: "application/pdf", bytes: pdfBytes, name: "spec.pdf" } })
+  const charsetTextMsg = fake.deliver("user:2001", "", { media: { kind: "document", id: 5021, mime: "Text/Plain; charset=UTF-8", bytes: textBytes, name: "charset.txt" } })
   fake.deliver("channel:4001", "Follow-up", { from: "user:2002" })
 
   await until(() => agent.posted.some((n) => n.body === "Photo") && agent.posted.some((n) => n.body === "report.pdf"))
@@ -841,6 +842,8 @@ it.live('Message photos and allowed documents surface metadata, download within 
   assert.deepStrictEqual(await run(phone.messageMedia("user:2001", textMsg, "5006")), { mime: "text/plain", base64: Base64.encode(textBytes), name: "notes.txt" })
   assert.deepStrictEqual(await run(phone.messageMedia("user:2001", csvMsg, "5007")), { mime: "text/csv", base64: Base64.encode(csvBytes), name: "data.csv" })
   assert.deepStrictEqual(await run(phone.messageMedia("user:2001", jsonMsg, "5008")), { mime: "application/json", base64: Base64.encode(jsonBytes), name: "config.json" })
+  assert.deepStrictEqual(byId.get(charsetTextMsg)?.media, { kind: "document", id: "5021", mime: "text/plain", size: textBytes.length, name: "charset.txt" })
+  assert.deepStrictEqual(await run(phone.messageMedia("user:2001", charsetTextMsg, "5021")), { mime: "text/plain", base64: Base64.encode(textBytes), name: "charset.txt" })
 
   const uploadsBeforeRefusals = fake.asked.get("upload.getFile") ?? 0
   assert.deepStrictEqual([
