@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { parseListenerStatus } from "../src/bridges/sense.vibe"
+
+it("A listener state reads however it is spelled", () => {
+  const status = parseListenerStatus({ available: true, state: "listening", label: "Listening", listening: true })
+  assert.strictEqual(status.available, true)
+  assert.strictEqual(parseListenerStatus({ available: true, state: "paused-user" }).available, true)
+  assert.strictEqual(parseListenerStatus({ available: true, state: "PausedUser" }).available, true)
+  assert.strictEqual(parseListenerStatus({ available: true, state: "paused user" }).available, true)
+  assert.strictEqual(parseListenerStatus({ available: true, state: "WaitingForUnlock" }).available, true)
+  assert.strictEqual(parseListenerStatus({ available: true, state: "gone" }).available, false)
+})
