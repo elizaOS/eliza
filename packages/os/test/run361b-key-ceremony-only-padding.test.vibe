@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { eligible } from "../src/image/key-ceremony.vibe"
+
+it("The ceremony selects the keys the --only list names", () => {
+  assert.deepStrictEqual([...eligible(["release", "debug"], "release, debug,")], ["release", "debug"])
+  assert.deepStrictEqual([...eligible(["release"], undefined)], ["release"])
+})
