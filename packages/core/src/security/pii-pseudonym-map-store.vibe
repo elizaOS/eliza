@@ -1,6 +1,6 @@
 // spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/privacy.md, "A marker follows successful scrub and persisted pseudonym assignments"
 import { formatError } from "../utils/errors.vibe"
-import { Foreign, foreign } from "../edge.vibe"
+import { foreign } from "../edge.vibe"
 import { getSalt } from "../settings.vibe"
 import { BufferUtils } from "../utils/buffer.vibe"
 import { installedSecretCipher, sha256Digest } from "../utils/crypto-primitives.vibe"
@@ -15,7 +15,22 @@ const PII_PSEUDONYM_MAP_AAD_BYTES = new TextEncoder().encode(
   PII_PSEUDONYM_MAP_AAD,
 )
 
+const STRICT_UTF8_DECODER = new TextDecoder("utf-8", { fatal: true })
+
 const CIPHERTEXT_PREFIX = "v2"
+const AES_256_KEY_BYTES = 32
+const GCM_IV_BYTES = 12
+const GCM_TAG_BYTES = 16
+const CANONICAL_HEX_RE = /^[0-9a-fA-F]+$/
+const VISIBLE_SALT_STRIP_RE = /[\s\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202f\u2060\ufeff]/g
+
+function isCanonicalHex(value: string): boolean {
+  return value.length > 0 && value.length % 2 === 0 && CANONICAL_HEX_RE.test(value)
+}
+
+function hasUsableSalt(value: string): boolean {
+  return value.replace(VISIBLE_SALT_STRIP_RE, "").length > 0
+}
 
 export class PseudonymMapStoreError extends Data.TaggedError("PseudonymMapStoreError") {
   constructor(message: string) {
@@ -35,17 +50,59 @@ export interface EncryptedCachePseudonymMapStoreOptions {
   readonly encryptionSalt?: string
 }
 
-export effect function pseudonymMapKey(options: EncryptedCachePseudonymMapStoreOptions) {
-  const salt = options.encryptionSalt ?? try getSalt()
-  if (typeof salt !== "string" || salt.length === 0) {
+effect function assertAes256Key(key: Uint8Array) {
+  if (!(key instanceof Uint8Array) || key.length !== AES_256_KEY_BYTES) {
+    const actual = key instanceof Uint8Array ? `${key.length} bytes` : typeof key
     throw new PseudonymMapStoreError(
-      "no encryption salt available; refusing to operate an unencrypted map store",
+      `invalid AES-256 key (${actual}); expected ${AES_256_KEY_BYTES} bytes`,
     )
   }
-  return try Effect.try({
-    try: () => sha256Digest(salt).slice(0, 32),
-    catch: (cause) => new Foreign({ cause }),
+}
+
+effect function assertReadableCache(cache: ScrubMarkerCache) {
+  if (
+    cache === null
+    || typeof cache !== "object"
+    || typeof (cache as { getCache?: unknown }).getCache !== "function"
+  ) {
+    throw new PseudonymMapStoreError("cache must provide a getCache() function")
+  }
+}
+
+effect function assertWritableCache(cache: ScrubMarkerCache) {
+  if (
+    cache === null
+    || typeof cache !== "object"
+    || typeof (cache as { setCache?: unknown }).setCache !== "function"
+  ) {
+    throw new PseudonymMapStoreError("cache must provide a setCache() function")
+  }
+}
+
+export effect function assertPseudonymMapStoreCache(cache: ScrubMarkerCache) {
+  try assertReadableCache(cache)
+  try assertWritableCache(cache)
+}
+
+export effect function pseudonymMapKey(options: EncryptedCachePseudonymMapStoreOptions) {
+  if (options !== undefined && (options === null || typeof options !== "object")) {
+    throw new PseudonymMapStoreError("store options must be an object")
+  }
+  const explicitSalt = options?.encryptionSalt
+  const salt = explicitSalt !== undefined ? explicitSalt : try getSalt()
+  if (typeof salt !== "string" || !hasUsableSalt(salt)) {
+    throw new PseudonymMapStoreError(
+      "no usable encryption salt available; refusing to operate an unencrypted map store",
+    )
+  }
+  const derived = try Effect.try({
+    try: () => sha256Digest(salt).slice(0, AES_256_KEY_BYTES),
+    catch: (cause) => new PseudonymMapStoreError(
+      `key derivation failed: ${formatError(cause)}`,
+    ),
   })
+  try assertAes256Key(derived)
+  return derived
 }
 
 effect function mapCipher() {
@@ -56,6 +113,8 @@ effect function mapCipher() {
 }
 
 export effect function loadPseudonymMap(cache: ScrubMarkerCache, key: Uint8Array) {
+  try assertReadableCache(cache)
+  try assertAes256Key(key)
   const stored = try foreign(() => cache.getCache<string>(PII_PSEUDONYM_MAP_CACHE_KEY))
   if (stored === undefined || stored === null) return null
   if (typeof stored !== "string") {
@@ -69,14 +128,23 @@ export effect function loadPseudonymMap(cache: ScrubMarkerCache, key: Uint8Array
       "stored artifact is not v2 ciphertext; refusing to interpret it",
     )
   }
+  if (
+    !isCanonicalHex(parts[1])
+    || !isCanonicalHex(parts[2])
+    || !isCanonicalHex(parts[3])
+  ) {
+    throw new PseudonymMapStoreError(
+      "stored artifact has malformed hex encoding; refusing to interpret it",
+    )
+  }
   const cipher = try mapCipher()
   const bytes = try Effect.try({
     try: () => cipher.decryptAes256Gcm(
-      key,
+      key.slice(),
       BufferUtils.fromHex(parts[1]),
       BufferUtils.fromHex(parts[2]),
       BufferUtils.fromHex(parts[3]),
-      PII_PSEUDONYM_MAP_AAD_BYTES,
+      PII_PSEUDONYM_MAP_AAD_BYTES.slice(),
     ),
     catch: (failure) => new PseudonymMapStoreError(
       `decryption failed (wrong SECRET_SALT or tampered artifact): ${
@@ -84,8 +152,17 @@ export effect function loadPseudonymMap(cache: ScrubMarkerCache, key: Uint8Array
       }`,
     ),
   })
+  if (!(bytes instanceof Uint8Array)) {
+    throw new PseudonymMapStoreError(
+      "decryption failed: cipher returned non-byte output",
+    )
+  }
+  const decoded = try Effect.try({
+    try: () => STRICT_UTF8_DECODER.decode(bytes),
+    catch: () => new PseudonymMapStoreError("decrypted artifact is not valid UTF-8"),
+  })
   const parsed: unknown = try Effect.try({
-    try: () => JSON.parse(BufferUtils.bufferToString(bytes, "utf8")),
+    try: () => JSON.parse(decoded),
     catch: () => new PseudonymMapStoreError("decrypted artifact is not valid JSON"),
   })
   try assertValidSnapshot(parsed)
@@ -97,27 +174,62 @@ export effect function savePseudonymMap(
   key: Uint8Array,
   snapshot: PseudonymMapSnapshot,
 ) {
+  try assertWritableCache(cache)
+  try assertAes256Key(key)
   try assertValidSnapshot(snapshot)
   const plaintext = JSON.stringify(snapshot)
-  const iv = BufferUtils.randomBytes(12)
-  const cipher = try mapCipher()
-  const { ciphertext, tag } = try Effect.try({
-    try: () => cipher.encryptAes256Gcm(
-      key,
-      iv,
-      BufferUtils.fromString(plaintext, "utf8"),
-      PII_PSEUDONYM_MAP_AAD_BYTES,
+  const iv = try Effect.try({
+    try: () => BufferUtils.randomBytes(GCM_IV_BYTES),
+    catch: (failure) => new PseudonymMapStoreError(
+      `failed to generate encryption IV: ${formatError(failure)}`,
     ),
-    catch: (cause) => new Foreign({ cause }),
   })
-  const blob = `${CIPHERTEXT_PREFIX}:${BufferUtils.toHex(iv)}:${BufferUtils.toHex(ciphertext)}:${BufferUtils.toHex(tag)}`
-  if (!blob.startsWith(`${CIPHERTEXT_PREFIX}:`) || blob.includes("{")) {
+  if (!(iv instanceof Uint8Array) || iv.length !== GCM_IV_BYTES) {
+    throw new PseudonymMapStoreError(
+      `invalid encryption IV length; expected ${GCM_IV_BYTES} bytes`,
+    )
+  }
+  const cipher = try mapCipher()
+  const encrypted = try Effect.try({
+    try: () => cipher.encryptAes256Gcm(
+      key.slice(),
+      iv.slice(),
+      BufferUtils.fromString(plaintext, "utf8"),
+      PII_PSEUDONYM_MAP_AAD_BYTES.slice(),
+    ),
+    catch: (failure) => new PseudonymMapStoreError(
+      `encryption failed: ${formatError(failure)}`,
+    ),
+  })
+  if (
+    encrypted === null
+    || typeof encrypted !== "object"
+    || !(encrypted.ciphertext instanceof Uint8Array)
+    || encrypted.ciphertext.length === 0
+    || !(encrypted.tag instanceof Uint8Array)
+    || encrypted.tag.length !== GCM_TAG_BYTES
+  ) {
+    throw new PseudonymMapStoreError(
+      "refusing to persist a malformed ciphertext or authentication tag",
+    )
+  }
+  const ivHex = BufferUtils.toHex(iv)
+  const ciphertextHex = BufferUtils.toHex(encrypted.ciphertext)
+  const tagHex = BufferUtils.toHex(encrypted.tag)
+  if (
+    ivHex.length !== GCM_IV_BYTES * 2
+    || tagHex.length !== GCM_TAG_BYTES * 2
+    || !isCanonicalHex(ivHex)
+    || !isCanonicalHex(ciphertextHex)
+    || !isCanonicalHex(tagHex)
+  ) {
     throw new PseudonymMapStoreError(
       "refusing to persist a non-ciphertext pseudonym map artifact",
     )
   }
+  const blob = `${CIPHERTEXT_PREFIX}:${ivHex}:${ciphertextHex}:${tagHex}`
   const ok = try foreign(() => cache.setCache<string>(PII_PSEUDONYM_MAP_CACHE_KEY, blob))
-  if (!ok) {
+  if (ok !== true) {
     throw new PseudonymMapStoreError(
       "cache write failed; the map artifact was NOT persisted",
     )
@@ -130,6 +242,7 @@ module edge {
   import { PseudonymMapIntegrityError } from "./pii-pseudonym-map.vibe"
   import type { ScrubMarkerCache } from "./pii-scrub-markers.vibe"
   import {
+    assertPseudonymMapStoreCache,
     type EncryptedCachePseudonymMapStoreOptions,
     loadPseudonymMap,
     type PseudonymMapStore,
@@ -147,6 +260,7 @@ module edge {
       cache: ScrubMarkerCache,
       options: EncryptedCachePseudonymMapStoreOptions = {},
     ) {
+      runDetachedSync(asLegacy(Error, assertPseudonymMapStoreCache(cache), PseudonymMapStoreError))
       this.cache = cache
       this.key = runDetachedSync(asLegacy(Error, pseudonymMapKey(options), PseudonymMapStoreError))
     }
