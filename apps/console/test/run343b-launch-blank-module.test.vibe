@@ -5,4 +5,6 @@ it("No launch message names a blank plugin module", () => {
   assert.strictEqual(toAgent({ kind: "start", plugins: [{ name: "  ", id: "plugin-a" }] }), undefined)
   assert.strictEqual(toAgent({ kind: "start", plugins: [{ name: "plugin-a", id: "" }] }), undefined)
   assert.isDefined(toAgent({ kind: "start", plugins: [{ name: "plugin-a", id: "plugin-a" }] }))
+  assert.strictEqual(toAgent({ kind: "start", plugins: [{ name: "\u200b", id: "plugin-a" }] }), undefined)
+  assert.deepStrictEqual(toAgent({ kind: "start", plugins: [{ name: " plugin-a ", id: " plugin-a " }] }), { kind: "start", plugins: [{ name: "plugin-a", id: "plugin-a" }] })
 })
