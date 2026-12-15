@@ -10,8 +10,9 @@ describe("shareStoredTranscript padded grantee", () => {
       try recordTranscriptConsent("ConsentGranted")
       try redactStoredTranscript("OwnerRequester", { detailsFound: true, audioVerified: true })
       try shareStoredTranscript("OwnerRequester", " participant1 ", "RedactedShare", { detailsFound: true, audioVerified: true })
+      try shareStoredTranscript("OwnerRequester", "participant1\u200b", "RedactedShare", { detailsFound: true, audioVerified: true })
       const view = try currentTranscriptPrivacy()
-      try Effect.try(() => assert.deepStrictEqual(view.grants.map((grant) => grant.grantee), ["participant1"]))
+      try Effect.try(() => assert.deepStrictEqual(view.grants.map((grant) => grant.grantee), ["participant1", "participant1"]))
     }
   })
 })
