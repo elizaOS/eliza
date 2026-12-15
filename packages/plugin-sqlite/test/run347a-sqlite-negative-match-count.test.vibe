@@ -32,6 +32,9 @@ it.effect("returns no cached embeddings by a match count below zero", effect () 
         }
         assert.deepStrictEqual(await adapter.getCachedEmbeddings({ ...asked, query_match_count: -1 } as never), [])
         assert.strictEqual((await adapter.getCachedEmbeddings({ ...asked, query_match_count: 1 } as never)).length, 1)
+        assert.strictEqual((await adapter.getCachedEmbeddings({ ...asked, query_match_count: Number.POSITIVE_INFINITY } as never)).length, 2)
+        assert.deepStrictEqual(await adapter.getCachedEmbeddings({ ...asked, query_match_count: Number.NaN } as never), [])
+        assert.strictEqual((await adapter.getCachedEmbeddings({ ...asked, query_match_count: 1.9 } as never)).length, 1)
       })
     })
   }
