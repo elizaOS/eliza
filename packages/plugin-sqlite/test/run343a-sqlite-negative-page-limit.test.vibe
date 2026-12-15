@@ -1,0 +1,27 @@
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import type { UUID } from "@elizaos/core"
+import { openSqliteAdapter } from "../src/index.vibe"
+
+const AGENT = "00000000-0000-0000-0000-000000000001" as UUID
+const ENTITY_1 = "00000000-0000-0000-0000-000000000030" as UUID
+const ENTITY_2 = "00000000-0000-0000-0000-000000000031" as UUID
+
+it.effect("pages no rows by a limit below zero", effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const fs = try FileSystem.FileSystem
+      const path = try Path.Path
+      const folder = try fs.makeTempDirectoryScoped()
+      const adapter = try openSqliteAdapter({ path: path.join(folder, "page.sqlite"), agentId: AGENT })
+      try tryPromise(async () => {
+        await adapter.createEntities([
+          { id: ENTITY_1, agentId: AGENT, names: ["Ada Lovelace"] },
+          { id: ENTITY_2, agentId: AGENT, names: ["Ada Byron"] },
+        ])
+        assert.deepStrictEqual(await adapter.searchEntitiesByName({ query: "ada", agentId: AGENT, limit: -1 }), [])
+        assert.strictEqual((await adapter.searchEntitiesByName({ query: "ada", agentId: AGENT, limit: 1 })).length, 1)
+      })
+    })
+  }
+})
