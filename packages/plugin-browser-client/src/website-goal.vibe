@@ -353,7 +353,7 @@ export function validateBoardAnswerList(
     if (cleanHttpsAddress(item.cleanUrl) === undefined) continue
     if (item.message.trim().length === 0 || item.message.length > 400) continue
     seenTasks.add(item.taskId.trim())
-    valid.push(item)
+    valid.push({ ...item, taskId: item.taskId.trim() })
   }
   return valid
 }
