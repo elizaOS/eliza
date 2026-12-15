@@ -139,7 +139,7 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
     status: () => call(StatusWire, "GET", "/status"),
     sendPhone: (phone) => status("/sign-in/phone", { phone }),
     resendCode: () => status("/sign-in/resend"),
-    verifyCode: (code) => status("/sign-in/code", { code }),
+    verifyCode: (code) => status("/sign-in/code", { code: code.trim() }),
     checkPassword: (password) => status("/sign-in/password", { password }),
     qr: () => status("/sign-in/qr"),
     backToPhone: () => status("/sign-in/back"),
