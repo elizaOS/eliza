@@ -7,6 +7,9 @@ import { wifiClient, type ApprovedJoinResult, type ConnectOptions, type WiFiClie
 import { wifiJoinReport, type WifiRead } from "../gen/nativeWifi.effect.vibe"
 
 export effect function openNativeWifiPanel(requestedNetworkId: string, device: WiFiClient = wifiClient()) {
+  if (requestedNetworkId.replace(/[\s\u200b\ufeff\u2060]/gu, "") === "") {
+    return { panel: "Refused" as const, report: wifiJoinReport(requestedNetworkId, false, { tag: "WifiDisconnected" }) }
+  }
   const panel = try tryPromise(() => device.openInternetPanel())
   const awaitingApproval = panel === "Opened"
   return { panel, report: wifiJoinReport(requestedNetworkId, awaitingApproval, { tag: "WifiNoAnswer" }) }
