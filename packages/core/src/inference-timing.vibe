@@ -338,7 +338,7 @@ module edge {
       this.label = args.label
       this.roomId = args.roomId ?? null
       this.t0EpochMs = args.t0EpochMs ?? Date.now()
-      this.maxSpans = Math.max(1, args.maxSpans ?? DEFAULT_MAX_SPANS)
+      this.maxSpans = args.maxSpans !== undefined && Number.isFinite(args.maxSpans) ? Math.max(1, args.maxSpans) : DEFAULT_MAX_SPANS
     }
 
     /** @throws {never} */
