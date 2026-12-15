@@ -19,6 +19,7 @@ describe("slackAgent blank search query", () => {
     })
     const client = slackAgent({ base: "http://agent.local" }, Layer.succeed(HttpClient.HttpClient, fakeHttp))
     try client.search("T1", "   ", 2)
-    try Effect.try(() => assert.deepStrictEqual(seen, ["/api/slack/accounts/T1/search?page=2"]))
+    try client.search("T1", "\u200b", 2)
+    try Effect.try(() => assert.deepStrictEqual(seen, ["/api/slack/accounts/T1/search?page=2", "/api/slack/accounts/T1/search?page=2"]))
   })
 })
