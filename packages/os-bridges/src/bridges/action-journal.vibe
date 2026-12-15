@@ -56,6 +56,7 @@ export type JournalRequestProblem = "invalid-scope" | "invalid-proposal" | "inva
 export error InvalidJournalRequest { problem: JournalRequestProblem }
 
 const Fields = Schema.Record(Schema.String, Schema.Unknown)
+const AttemptId = Schema.String.check(Schema.isPattern(/\S/))
 const base = {
   scope: Schema.String.pipe(Schema.refine(isJournalScope)),
   proposalId: Schema.String.pipe(Schema.refine(isProposalId)),
@@ -66,13 +67,13 @@ const base = {
 }
 const Entry = Schema.Union([
   Schema.Struct({ ...base, phase: Schema.Literal("reserved") }),
-  Schema.Struct({ ...base, phase: Schema.Literal("applying"), attemptId: Schema.String, applyingAt: Schema.optionalKey(Schema.Number) }),
+  Schema.Struct({ ...base, phase: Schema.Literal("applying"), attemptId: AttemptId, applyingAt: Schema.optionalKey(Schema.Number) }),
   Schema.Struct({
     ...base,
     phase: Schema.Literal("terminal"),
     status: Schema.Literals(["succeeded", "failed", "unknown", "cancelled"]),
     summary: Schema.String,
-    attemptId: Schema.optionalKey(Schema.String),
+    attemptId: Schema.optionalKey(AttemptId),
     applyingAt: Schema.optionalKey(Schema.Number),
     finishedAt: Schema.optionalKey(Schema.Number),
     result: Schema.optionalKey(Fields),
