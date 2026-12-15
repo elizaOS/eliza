@@ -30,10 +30,10 @@ export const runStateOf = (phase: AgentProcess): AgentState => runStates[agentSt
 
 const backendName = { CloudBackend: "cloud", OwnKeyBackend: "own-key", NoBackend: "none" } as const
 
-function lastFailure(last: LastCloudFailure) {
+export function lastFailure(last: LastCloudFailure) {
   if (last.tag === "NoCloudFailure") return {}
   const { failure, at } = last
-  return { lastCloudFailure: { kind: failureName(failure), at, ...(failure.tag === "LimitReached" ? { retryAt: failure.retryAt } : {}) } }
+  return { lastCloudFailure: { kind: failureName(failure), at, ...(failure.tag === "LimitReached" && Number.isFinite(failure.retryAt) && failure.retryAt >= 0 ? { retryAt: failure.retryAt } : {}) } }
 }
 
 export function statusRoutes(view: StatusView): LocalRoute[] {
