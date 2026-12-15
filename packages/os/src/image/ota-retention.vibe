@@ -42,8 +42,9 @@ function placeholders(value: unknown): number {
   return Object.entries(value).reduce((count: number, [key, field]: [string, unknown]) => count + (key === "description" ? 0 : placeholders(field)), 0)
 }
 
-function buildKeys(fingerprint: string): BuildKeys {
-  return fingerprint.endsWith(":user/release-keys") ? "ReleaseKeys" : fingerprint.endsWith("/test-keys") ? "TestKeys" : "DevKeys"
+export function buildKeys(fingerprint: string): BuildKeys {
+  const trimmed = fingerprint.trim()
+  return trimmed.endsWith(":user/release-keys") ? "ReleaseKeys" : trimmed.endsWith("/test-keys") ? "TestKeys" : "DevKeys"
 }
 
 effect function inspect(channel: ReleaseChannel, recordFile: string, signedTargetFiles: string, signedImage: string) {
