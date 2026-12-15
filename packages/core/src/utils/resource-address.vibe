@@ -32,15 +32,23 @@ export function parseWebResourceAddress(value: string): URL | undefined {
 }
 
 export function containsResourceAddress(text: string): boolean {
-  return (
-    /\b[a-z][a-z0-9+.-]*:\/\/\S*/iu.test(text)
-    || text
-      .split(/\s+/u)
-      .some(
-        (token) =>
-          parseWebResourceAddress(
-            token.replace(/^[([<"'`]+|[)\]>"'`.,!?;]+$/gu, ""),
-          ) !== undefined,
-      )
-  )
+  const explicit = text.match(/\bhttps?:\/\/\S+/giu) ?? []
+  if (
+    explicit.some(
+      (candidate) =>
+        parseWebResourceAddress(
+          candidate.replace(/[)\]>"'`.,!?;]+$/gu, ""),
+        ) !== undefined,
+    )
+  ) {
+    return true
+  }
+  return text
+    .split(/\s+/u)
+    .some(
+      (token) =>
+        parseWebResourceAddress(
+          token.replace(/^[([<"'`]+|[)\]>"'`.,!?;]+$/gu, ""),
+        ) !== undefined,
+    )
 }
