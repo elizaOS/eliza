@@ -6,4 +6,6 @@ it("No time outside the twelve-hour clock is read", () => {
   assert.strictEqual(ungroundedTimeReply("12:60 PM", "What time is it?", clock), undefined)
   assert.strictEqual(ungroundedTimeReply("13 PM", "What time is it?", clock), undefined)
   assert.isDefined(ungroundedTimeReply("3 PM", "What time is it?", clock))
+  assert.strictEqual(ungroundedTimeReply("14:30:99", "What time is it?", clock), undefined)
+  assert.isDefined(ungroundedTimeReply("14:30:45", "What time is it?", clock))
 })
