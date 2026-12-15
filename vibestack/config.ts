@@ -276,7 +276,7 @@ function parseFaces(raw: unknown, field: string, source: string): OwnerFacesConf
   return faces;
 }
 
-function parseExplore(raw: unknown, field: string, source: string): OwnerExploreConfig {
+export function parseExplore(raw: unknown, field: string, source: string): OwnerExploreConfig {
   if (!isRecord(raw)) throw new Error(`${source}: ${field} must be an object`);
   const explore: OwnerExploreConfig = {};
   if (raw.command !== undefined) {
@@ -290,8 +290,8 @@ function parseExplore(raw: unknown, field: string, source: string): OwnerExplore
     explore.url = url;
   }
   if (raw.page !== undefined) {
-    const page = parseNonEmptyString(raw.page, `${field}.page`, source);
-    if (page.includes("\0") || page.split("/").includes("..")) {
+    const page = parseNonEmptyString(raw.page, `${field}.page`, source).replaceAll("\\", "/");
+    if (page.includes("\0") || page.startsWith("/") || /^[A-Za-z]:/.test(page) || page.split("/").includes("..")) {
       throw new Error(`${source}: ${field}.page must stay within the owner directory`);
     }
     explore.page = page;
