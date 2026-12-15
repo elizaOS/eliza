@@ -1,0 +1,24 @@
+// spec/notes/read.md, "Story: Ask about or change a phone note in my own words"; spec/notes/read.md, "A phone Notes operation is offered only where the turn's own screen selects the phone's Notes"; spec/notes/read.md, "A phone note proposal names only words the owner said and only the note the owner has open"; spec/notes/read.md, "A phone note is edited only from the note the owner shared, in a review of its own"; spec/notes/trash.md, "Story: Delete the phone note I asked to delete"; spec/notes/trash.md, "A phone note a lookup found is offered for deletion only when the model read the request as a deletion"; spec/notes/organize.md, "A proposed folder is one the device sent, or a new name the owner said"; spec/notes/organize.md, "Recording is offered with its own capability or with the full organize set"; spec/notes/organize.md, "A proposal is reviewed or run only on the unlocked phone in Home or Notes, and recording only in Notes"; spec/notes/organize.md, "Moving, creating a folder or restoring is reviewed first; filtering and recording may run directly"; spec/agent/deviceActions/index.md, "A durable claim allows at most one inference, even after a lost outcome"; spec/agent/deviceActions/index.md, "The proposal tool states each rule once, names no capability, and shares a branch only between forms that accept the same calls"
+import { assert, it } from "@effect/vitest"
+import { folderRequest, notesProposalText } from "../src/device-proposals.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(notesProposalText("\u200b"), undefined)
+  assert.strictEqual(notesProposalText("\u2800"), undefined)
+  assert.strictEqual(notesProposalText("\uFFFC"), undefined)
+  assert.strictEqual(notesProposalText("\u{16FE4}"), undefined)
+  assert.strictEqual(notesProposalText("\u0301"), undefined)
+  assert.strictEqual(notesProposalText("\uFFFF"), undefined)
+  assert.strictEqual(notesProposalText("\uD800"), undefined)
+  assert.strictEqual(notesProposalText("\uE000"), undefined)
+  assert.strictEqual(notesProposalText("\u0378"), undefined)
+  assert.strictEqual(notesProposalText("e\u0301"), "e\u0301")
+  assert.strictEqual(notesProposalText("report\u200b"), "report")
+  assert.strictEqual(notesProposalText("Ana \u0301"), "Ana")
+})
+
+it("no device folder is proposed under a blank-rendering name", () => {
+  assert.strictEqual(folderRequest("create a folder named \u200b"), undefined)
+  assert.strictEqual(folderRequest("create a folder named \u2800"), undefined)
+  assert.strictEqual(folderRequest("create a notes folder named Trips\u200b")?.name, "Trips")
+})

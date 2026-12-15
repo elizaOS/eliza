@@ -17,6 +17,26 @@ import {
 } from "@elizaos/plugin-notes-client"
 import { sameTitle, titleAppearsAsNamedPhrase } from "./lookup.vibe"
 
+
+const NOTES_PROPOSAL_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+const NOTES_PROPOSAL_BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, lone surrogates, private-use or
+// unassigned code points, noncharacters) name nothing here: a value made only
+// of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; blank edges are stripped and a
+// visible value is otherwise returned unmutated. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible. A lone mark
+// dangling after whitespace at the trailing edge is stripped with it.
+export function notesProposalText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(NOTES_PROPOSAL_BLANK_EDGE, "").replace(/\s[\p{M}\s]*$/u, "")
+  return cleaned.replace(NOTES_PROPOSAL_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
 type Operation<T extends DeviceOperationType> = Extract<DeviceOperation, { readonly type: T }>
 type Selected = NonNullable<NonNullable<DeviceTurn["observation"]>["selectedObject"]>
 type Fields = { readonly title: string; readonly body: string }
@@ -180,7 +200,7 @@ function sameTarget(a: NotesTarget | undefined, b: NotesTarget | undefined): boo
   return a !== undefined && b !== undefined && a.sourceId === b.sourceId && a.sourceRevision === b.sourceRevision && a.noteId === b.noteId && a.revision === b.revision
 }
 
-function folderRequest(words: string) {
+export function folderRequest(words: string) {
   const request = words.trim().replace(/\s+/gu, " ").replace(/[?!.]$/u, "")
     .replace(/^(?:in (?:my )?notes,? )?(?:(?:can|could|would|will) you )?(?:please )?/iu, "")
     .replace(/(?: in (?:my )?notes)?(?:,? please)?$/iu, "")
@@ -188,8 +208,9 @@ function folderRequest(words: string) {
   if (!object) return undefined
   const named = /^(?:notes? )?folder (?:in (?:my )?notes )?(?:(?:named|called|titled|for) )?(.+)$/iu.exec(object)?.[1]
     ?? /^(.+) folder$/iu.exec(object)?.[1]
-  return named === undefined ? undefined : {
-    name: named.replace(/^["“'‘](.+)["”'’]$/u, "$1"),
+  const name = named === undefined ? undefined : notesProposalText(named.replace(/^["“'‘](.+)["”'’]$/u, "$1"))
+  return name === undefined ? undefined : {
+    name,
     inNotes: /^(?:notes? folder |folder in (?:my )?notes )/iu.test(object),
   }
 }
@@ -404,7 +425,7 @@ effect function readEdit(runtime: IAgentRuntime, request: string, fields: Fields
   const extracted = parseJsonModelRecord(answer)
   const keys = ["requiresInput", "clarification", "changes", "textEdit"]
   if (extracted === null || Object.keys(extracted).length !== keys.length || !keys.every((key) => Object.hasOwn(extracted, key))) throw unread("The edit was not a Notes patch")
-  const clarification = typeof extracted.clarification === "string" && extracted.clarification.trim() !== "" ? extracted.clarification.trim() : undefined
+  const clarification = typeof extracted.clarification === "string" ? notesProposalText(extracted.clarification) : undefined
   if (extracted.requiresInput === true) return { reading: "NeedsMoreInput", ...(clarification === undefined ? {} : { clarification }) }
   const changes = extracted.changes
   if (extracted.requiresInput !== false || !Array.isArray(changes)) throw unread("The edit did not settle its intent")
