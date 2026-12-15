@@ -1523,11 +1523,11 @@ export function readCargoPackageName(cargoTomlPath: string): string | undefined 
       const line = rawLine.replace(/#.*$/, "").trim();
       if (!line) continue;
       if (line.startsWith("[")) {
-        inPkg = /^\[package\]$/i.test(line);
+        inPkg = /^\[\s*(?:"package"|'package'|package)\s*\]$/.test(line);
         continue;
       }
       if (!inPkg) continue;
-      const match = /^name\s*=\s*["']([^"']+)["']/.exec(line);
+      const match = /^(?:"name"|'name'|name)\s*=\s*["']([^"']+)["']/.exec(line);
       if (match) return match[1]!.trim().replaceAll("-", "_");
     }
   } catch { /* ignore unreadable Cargo.toml */ }
