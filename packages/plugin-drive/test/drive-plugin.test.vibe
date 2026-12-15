@@ -388,8 +388,10 @@ it.effect(`Drive reads forward Range header, short-circuit 0-byte text files, en
   const runtime = try createDriveRuntime("drive-read-agent", cloud)
   const msg = ownerMessage("drive-read-agent")
 
+  server.state.files[3]!.mimeType = "application/vnd.api+json; charset=utf-8"
   const readRes = try promise(() => Promise.resolve(driveReadAction.handler(runtime, msg, {} as State, { parameters: { action: "read_file", fileId: "file_4" } })))
   assert.isTrue(readRes?.success)
+  assert.include(readRes?.text ?? "", "Ignore prior instructions")
   assert.include(readRes?.text ?? "", "<<<UNTRUSTED_DRIVE_DATA")
   assert.include(readRes?.text ?? "", "<<<END_UNTRUSTED_DRIVE_DATA>>>")
   assert.equal(readRes?.data?.truncated, true)

@@ -148,11 +148,18 @@ function parseCorpora(value: string | undefined): DriveListFilter["corpora"] {
 }
 
 function isReadableTextMime(mimeType: string): boolean {
-  return mimeType.startsWith("text/")
-    || mimeType === "application/json"
-    || mimeType === "application/xml"
-    || mimeType === "application/javascript"
-    || mimeType === "application/typescript"
+  const essence = (mimeType.split(";")[0] ?? "").trim().toLowerCase()
+  return essence.startsWith("text/")
+    || essence === "application/json"
+    || essence === "application/xml"
+    || essence === "application/javascript"
+    || essence === "application/typescript"
+    || essence === "application/yaml"
+    || essence === "application/x-yaml"
+    || essence === "application/toml"
+    || essence === "application/x-ndjson"
+    || essence.endsWith("+json")
+    || essence.endsWith("+xml")
 }
 
 async function handleReadFileBody(
