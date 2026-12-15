@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { openNativeWifiPanel } from "../src/index.vibe"
+
+describe("openNativeWifiPanel blank network", () => {
+  it.effect("opens no internet panel for a network that renders as nothing", effect () => {
+    let panels = 0
+    const device = {
+      openInternetPanel: async () => { panels += 1; return "Opened" },
+    }
+    const result = try openNativeWifiPanel("  ", device as never)
+    try Effect.try(() => {
+      assert.strictEqual(result.panel, "Refused")
+      assert.strictEqual(panels, 0)
+    })
+  })
+})
