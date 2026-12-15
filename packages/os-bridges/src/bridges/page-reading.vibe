@@ -14,7 +14,7 @@ export const SENSITIVE_READING_MESSAGE = "This page may contain credentials or v
 export error SensitiveReading { code: typeof SENSITIVE_PAGE; message: string }
 
 export const sensitiveReadingPattern =
-  /(?:api[\s_-]*key|access[\s_-]*token|refresh[\s_-]*token|password|passphrase|passcode|credential|(?<![a-z])vaults?(?![a-z])|one[\s-]*time[\s-]*(?:password|code)|verification[\s-]*code|security[\s-]*code|authentication[\s-]*code|recovery[\s-]*(?:code|key|phrase)|backup[\s-]*(?:code|key)|seed[\s-]*phrase|secret[\s-]*key|private[\s-]*key|authenticator|two[\s-]*factor|multi[\s-]*factor|(?<![a-z])sign[\s-]*in(?![a-z])|(?<![a-z])log[\s-]*in(?![a-z])|\botp\b|\bmfa\b|\b2fa\b)/i
+  /(?:api[\s_-]*key|access[\s_-]*token|refresh[\s_-]*token|password|passphrase|passcode|credential|(?<![a-z])vaults?(?![a-z])|one[\s-]*time[\s-]*(?:password|code)|verification[\s-]*code|security[\s-]*code|authentication[\s-]*code|recovery[\s-]*(?:code|key|phrase)|backup[\s-]*(?:code|key)|seed[\s-]*phrase|secret[\s-]*key|private[\s-]*key|authenticator|two[\s-]*factor|multi[\s-]*factor|(?<![a-z])sign[\s-]*in(?![a-z])|(?<![a-z])log[\s-]*in(?![a-z])|(?<![a-z0-9])otp(?![a-z0-9])|(?<![a-z0-9])mfa(?![a-z0-9])|(?<![a-z0-9])2fa(?![a-z0-9]))/i
 
 const PASSWORD_SERVICES = [
   "pass.proton.me",
@@ -55,8 +55,10 @@ function normalized(value: string): string {
   return value.normalize("NFKC").replace(INVISIBLE, "")
 }
 
+const sensitiveCamelPattern = /(?<![A-Za-z0-9])(?:[Oo][Tt][Pp]|[Mm][Ff][Aa]|2[Ff][Aa])(?=[A-Z])/
+
 function sensitiveWords(value: string): boolean {
-  return sensitiveReadingPattern.test(value) || sensitiveReadingPattern.test(readingWords(value))
+  return sensitiveReadingPattern.test(value) || sensitiveCamelPattern.test(value) || sensitiveReadingPattern.test(readingWords(value))
 }
 
 export function sensitiveReadingText(text: string): boolean {
