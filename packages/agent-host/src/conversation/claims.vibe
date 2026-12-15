@@ -17,7 +17,7 @@ const sentClaim = new RegExp([
   String.raw`\b(?:I(?:['’]ve| have)?|it(?:['’]s| is| was| has been)?|(?:text|message|sms)\s+(?:is|was|has\s+been))\s+(?:(?:just|now|already)\s+)?(?:sent|texted)\b`,
   String.raw`\bsent\s+(?:it|that|your\s+(?:text|message))\b`,
 ].join("|"), "i")
-const deliveryClaim = new RegExp(String.raw`^(?:[✅✓]\s*)?delivered\b|\breceived\s+it\b|${theText}[^.!?]*?\b(?:(?:was|is|has\s+been|got)\s+delivered|arrived|got\s+there|been\s+received)\b`, "i")
+const deliveryClaim = new RegExp(String.raw`^(?:[✅✓]\s*)?delivered\b|\breceived\s+it\b|${theText}[^.!?]*?\b(?:(?:(?:was|is|has\s+been|got)\s+)?delivered|arrived|got\s+there|been\s+received)\b`, "i")
 
 function claimingSentences(reply: string): string[] {
   return reply.split(/(?<=[.!?])\s+|\n+|\s+[—–]\s+/).map((sentence) => sentence.trim()).filter((sentence) => sentence !== "" && !negation.test(sentence))
