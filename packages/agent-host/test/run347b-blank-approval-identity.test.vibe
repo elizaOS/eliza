@@ -9,4 +9,8 @@ it.effect("No approval request is queued that names nobody and nothing", () => e
   assert.strictEqual(exit._tag, "Failure")
   const exit2 = try Effect.exit(queue.request({ ...row, id: "req-1", action: " " }))
   assert.strictEqual(exit2._tag, "Failure")
+  const exit3 = try Effect.exit(queue.request({ ...row, id: " req-1 ", action: "schedule_event" }))
+  assert.strictEqual(exit3._tag, "Failure")
+  const exit4 = try Effect.exit(queue.request({ ...row, id: "req-1", subjectUserId: " user-1 ", action: "schedule_event" }))
+  assert.strictEqual(exit4._tag, "Failure")
 })
