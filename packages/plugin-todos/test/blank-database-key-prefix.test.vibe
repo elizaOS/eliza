@@ -1,0 +1,29 @@
+// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
+import { assert, it } from "@effect/vitest"
+import { todoDatabasePrefixId, todoDatabasePrefixText } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(todoDatabasePrefixText("\u200b"), undefined)
+  assert.strictEqual(todoDatabasePrefixText("\u2800"), undefined)
+  assert.strictEqual(todoDatabasePrefixText("\uFFFC"), undefined)
+  assert.strictEqual(todoDatabasePrefixText("\u{16FE4}"), undefined)
+  assert.strictEqual(todoDatabasePrefixText("\u11A7"), undefined)
+  assert.strictEqual(todoDatabasePrefixText("\u11FF"), undefined)
+  assert.strictEqual(todoDatabasePrefixText("\u0301"), undefined)
+  assert.strictEqual(todoDatabasePrefixText("\uFFFF"), undefined)
+  assert.strictEqual(todoDatabasePrefixText("\uD800"), undefined)
+  assert.strictEqual(todoDatabasePrefixText("\uE000"), undefined)
+  assert.strictEqual(todoDatabasePrefixText("\u0378"), undefined)
+  assert.strictEqual(todoDatabasePrefixText("e\u0301"), "e\u0301")
+  assert.strictEqual(todoDatabasePrefixText("report\u200b"), "report")
+  assert.strictEqual(todoDatabasePrefixText("Ana \u0301"), "Ana")
+})
+
+it("store no to-dos under a blank-rendering database key prefix", () => {
+  assert.strictEqual(todoDatabasePrefixId("eliza:todos:"), "eliza:todos:")
+  assert.strictEqual(todoDatabasePrefixId("\u200b"), undefined)
+  assert.strictEqual(todoDatabasePrefixId("todos\u200b:"), undefined)
+  assert.strictEqual(todoDatabasePrefixId("todos: \u0301"), undefined)
+  assert.strictEqual(todoDatabasePrefixText("\u200b"), undefined)
+  assert.strictEqual(todoDatabasePrefixText("todos\u200b:"), "todos\u200b:")
+})
