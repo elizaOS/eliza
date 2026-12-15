@@ -1,0 +1,52 @@
+import { assert, describe, it } from "@effect/vitest"
+import { decodeHealthConnectorPayload, screenBreakdown } from "../src/index.vibe"
+
+describe("raw health identity normalization", () => {
+  it.effect("reads the owner and source a raw payload names past their padding", () => effect {
+    const ownerId = "owner-1"
+    const batch = try decodeHealthConnectorPayload(ownerId, "raw", {
+      observations: [
+        { subjectId: ownerId, sourceId: " ios ", kind: "ScreenInterval", span: { fromMs: 1000, untilMs: 4000 } },
+        { subjectId: ownerId, sourceId: "   ", kind: "SleepInterval", span: { fromMs: 1000, untilMs: 4000 } },
+      ],
+      screenEvents: [
+        { subjectId: " owner-1 ", sourceId: "ios", fromMs: 1000, untilMs: 4000, appId: "com.example.notes", foreground: true },
+        { subjectId: ownerId, sourceId: " ios ", fromMs: 1000, untilMs: 4000, appId: "com.example.notes", foreground: true },
+      ],
+    })
+    assert.strictEqual(batch.screenEvents.length, 1)
+    assert.strictEqual(batch.screenEvents[0]?.subjectId, ownerId)
+    assert.strictEqual(batch.screenEvents[0]?.sourceId, "ios")
+    assert.strictEqual(batch.observations.length, 1)
+    assert.strictEqual(batch.observations[0]?.kind, "ScreenInterval")
+    assert.strictEqual(batch.observations[0]?.sourceId, "ios")
+    assert.strictEqual(batch.observations.filter((item) => item.kind === "SleepInterval").length, 0)
+    const breakdown = screenBreakdown(ownerId, { fromMs: 0, untilMs: 10_000 }, batch.screenEvents)
+    assert.strictEqual(breakdown.signalCounts.ForegroundUse, 1)
+    assert.strictEqual(breakdown.activeMs, 3000)
+    assert.strictEqual(breakdown.activeObservations.length, 1)
+    assert.strictEqual(breakdown.sources.length, 1)
+    assert.strictEqual(breakdown.sources[0], "ios")
+  })
+
+  it.effect("leaves exact identities and other subjects as they were", () => effect {
+    const ownerId = "owner-1"
+    const batch = try decodeHealthConnectorPayload(ownerId, "raw", {
+      observations: [
+        { subjectId: ownerId, sourceId: "watch", kind: "SleepInterval", span: { fromMs: 1000, untilMs: 4000 } },
+        { subjectId: " other ", sourceId: "watch", kind: "SleepInterval", span: { fromMs: 1000, untilMs: 4000 } },
+      ],
+      screenEvents: [
+        { subjectId: ownerId, sourceId: "ios", fromMs: 1000, untilMs: 4000, appId: "com.example.notes", foreground: true },
+        { subjectId: ownerId, sourceId: "", fromMs: 5000, untilMs: 6000, appId: "com.example.editor", foreground: true },
+      ],
+    })
+    assert.strictEqual(batch.screenEvents.length, 2)
+    assert.strictEqual(batch.observations.length, 2)
+    assert.strictEqual(batch.observations.filter((item) => item.kind === "SleepInterval").length, 1)
+    const breakdown = screenBreakdown(ownerId, { fromMs: 0, untilMs: 10_000 }, batch.screenEvents)
+    assert.strictEqual(breakdown.signalCounts.ForegroundUse, 2)
+    assert.strictEqual(breakdown.activeMs, 3000)
+    assert.strictEqual(breakdown.activeObservations.length, 1)
+  })
+})
