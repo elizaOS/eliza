@@ -34,6 +34,6 @@ export function isExpectedLocalEmbeddingUnavailability(
     details.code === "LOCAL_INFERENCE_UNAVAILABLE"
     && details.modelType === ModelType.TEXT_EMBEDDING
     && details.reason !== undefined
-    && EXPECTED_UNAVAILABLE_REASONS.has(details.reason)
+    && EXPECTED_UNAVAILABLE_REASONS.has(details.reason.trim().toLowerCase().replace(/[\s-]+/g, "_"))
   )
 }
