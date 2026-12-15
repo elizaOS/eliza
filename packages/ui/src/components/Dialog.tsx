@@ -8,6 +8,7 @@ export type DialogContentProps = ComponentProps<typeof DialogPrimitive.Content> 
   closeLabel?: string;
 };
 export type DialogTitleProps = ComponentProps<typeof DialogPrimitive.Title>;
+export type DialogDescriptionProps = ComponentProps<typeof DialogPrimitive.Description>;
 
 /** A modal task: holds a `DialogTrigger` and a `DialogContent`. */
 export function Dialog(props: DialogProps) {
@@ -26,7 +27,6 @@ export function DialogContent({ closeLabel = "Close", className, children, ...pr
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="fixed inset-0 bg-foreground/50" />
       <DialogPrimitive.Content
-        aria-describedby={undefined}
         className={cn("fixed top-1/2 left-1/2 flex w-full max-w-md -translate-1/2 flex-col gap-4 rounded-lg border border-border bg-popover p-6 text-popover-foreground shadow-lg outline-none", className)}
         {...props}
       >
@@ -44,4 +44,9 @@ export function DialogContent({ closeLabel = "Close", className, children, ...pr
 /** The dialog's heading and accessible name. */
 export function DialogTitle({ className, ...props }: DialogTitleProps) {
   return <DialogPrimitive.Title className={cn("text-base leading-none font-semibold", className)} {...props} />;
+}
+
+/** The dialog's accessible description; Radix wires it into the content's `aria-describedby`. */
+export function DialogDescription({ className, ...props }: DialogDescriptionProps) {
+  return <DialogPrimitive.Description className={cn("text-sm text-muted-foreground", className)} {...props} />;
 }
