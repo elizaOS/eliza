@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { createDecipheriv } from "../src/utils/crypto-compat.vibe"
+
+it.effect("An uppercase decipher algorithm is read as the cipher it names", effect () => {
+  const decipher = try createDecipheriv("AES-256-CBC", new Uint8Array(32), new Uint8Array(16))
+  assert.strictEqual(typeof decipher.update, "function")
+})

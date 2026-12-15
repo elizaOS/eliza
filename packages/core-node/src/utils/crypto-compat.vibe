@@ -103,7 +103,7 @@ effect function validateKeyAndGcmIv(key: Uint8Array, iv: Uint8Array) {
 }
 
 export effect function createDecipheriv(algorithm: string, key: Uint8Array, iv: Uint8Array) {
-  if (algorithm !== "aes-256-cbc") {
+  if (algorithm.toLowerCase() !== "aes-256-cbc") {
     throw new UnsupportedAlgorithm({ message: `Unsupported algorithm: ${algorithm}. Only 'aes-256-cbc' is supported.` })
   }
   try validateKeyAndIv(key, iv)
