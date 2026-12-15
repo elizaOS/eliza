@@ -6,7 +6,11 @@ describe("attachmentNameSafe padded parent name", () => {
     try Effect.try(() => {
       assert.strictEqual(attachmentNameSafe(" .. "), false)
       assert.strictEqual(attachmentNameSafe(" . "), false)
+      assert.strictEqual(attachmentNameSafe(".. ."), false)
+      assert.strictEqual(attachmentNameSafe(".. \u200b"), false)
+      assert.strictEqual(attachmentNameSafe("..."), false)
       assert.strictEqual(attachmentNameSafe("report.pdf"), true)
+      assert.strictEqual(attachmentNameSafe("notes.."), true)
     })
   })
 })
