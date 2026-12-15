@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { Effect, Exit } from "effect"
+import { needed } from "../src/operator/prices.vibe"
+
+it("No model prices under an id that renders as nothing", async () => {
+  const flags = (value: string) => ({ values: () => [value] }) as never
+  assert.isTrue(Exit.isFailure(await Effect.runPromiseExit(needed(flags("   "), "model"))))
+  assert.strictEqual(await Effect.runPromise(needed(flags(" model-1 "), "model")), "model-1")
+})

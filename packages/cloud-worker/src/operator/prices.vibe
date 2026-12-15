@@ -16,9 +16,9 @@ effect function offered(): InferenceSettings!Refused!Deployment {
   return inference
 }
 
-effect function needed(flags: OperatorFlags, name: string): string!PriceFlagsInvalid {
-  const value = flags.values(name)[0]
-  if (value === undefined) throw new PriceFlagsInvalid({ problem: `--${name} is required` })
+export effect function needed(flags: OperatorFlags, name: string): string!PriceFlagsInvalid {
+  const value = flags.values(name)[0]?.trim()
+  if (!value) throw new PriceFlagsInvalid({ problem: `--${name} is required` })
   return value
 }
 
