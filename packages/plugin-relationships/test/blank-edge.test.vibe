@@ -1,0 +1,27 @@
+// spec/relationships/index.md, "Story: Resolve people and manage the graph inside my agent"; spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"; spec/relationships/index.md, "The two endpoints of a relationship must belong to the requested tenant"; spec/relationships/index.md, "Merging duplicates retargets the edges of that tenant and preserves other tenants"; spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges"; spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them"
+import { assert, it } from "@effect/vitest"
+import { graphEdgeId, graphEdgeText } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(graphEdgeText("\u200b"), undefined)
+  assert.strictEqual(graphEdgeText("\u2800"), undefined)
+  assert.strictEqual(graphEdgeText("\uFFFC"), undefined)
+  assert.strictEqual(graphEdgeText("\u{16FE4}"), undefined)
+  assert.strictEqual(graphEdgeText("\u11A7"), undefined)
+  assert.strictEqual(graphEdgeText("\u11FF"), undefined)
+  assert.strictEqual(graphEdgeText("\u0301"), undefined)
+  assert.strictEqual(graphEdgeText("\uFFFF"), undefined)
+  assert.strictEqual(graphEdgeText("\uD800"), undefined)
+  assert.strictEqual(graphEdgeText("\uE000"), undefined)
+  assert.strictEqual(graphEdgeText("\u0378"), undefined)
+  assert.strictEqual(graphEdgeText("e\u0301"), "e\u0301")
+  assert.strictEqual(graphEdgeText("report\u200b"), "report")
+  assert.strictEqual(graphEdgeText("Ana \u0301"), "Ana")
+})
+
+it("add no graph relationship under a blank-rendering space or endpoint", () => {
+  assert.strictEqual(graphEdgeId("entity-1"), "entity-1")
+  assert.strictEqual(graphEdgeId("\u200b"), undefined)
+  assert.strictEqual(graphEdgeId("entity\u200b-1"), undefined)
+  assert.strictEqual(graphEdgeId("entity-1 \u0301"), undefined)
+})
