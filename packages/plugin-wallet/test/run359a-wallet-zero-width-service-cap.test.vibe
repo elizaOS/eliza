@@ -1,0 +1,10 @@
+import { assert, describe, it } from "@effect/vitest"
+import { spendCaps } from "../src/networks.vibe"
+
+describe("spendCaps zero-width service name", () => {
+  it.effect("reads a service spend cap under the service its zero-width characters hide", effect () => {
+    const setting = (key: string) => key === "WALLET_EVM_SERVICE_MYSERVICE_MAX_REQUEST_ATOMIC" ? "50" : ""
+    const caps = spendCaps(setting, "EvmWallet", "my\u200bservice")
+    try Effect.try(() => assert.strictEqual(caps?.serviceRequest, "50"))
+  })
+})
