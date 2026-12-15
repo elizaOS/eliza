@@ -1,6 +1,6 @@
 // spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport"
 import { assert, it } from "@effect/vitest"
-import { mcpEnvValueId, mcpEnvValueText } from "../src/policy.vibe"
+import { filterMcpEnv, mcpEnvValueId, mcpEnvValueText } from "../src/policy.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(mcpEnvValueText("\u200b"), undefined)
@@ -27,4 +27,7 @@ it("pass no blank-rendering environment value to an MCP server", () => {
   assert.strictEqual(mcpEnvValueId("value\u200b-1"), undefined)
   assert.strictEqual(mcpEnvValueText("sk-123\u200b"), "sk-123")
   assert.strictEqual(mcpEnvValueText("\u200bsk-123"), "sk-123")
+  const filtered = filterMcpEnv({ GOOD: "token-1", EMPTY: "", BLANK: "\u200b", EDGED: "sk-123\u200b", PADDED: " token " })
+  assert.deepStrictEqual(filtered.env, { GOOD: "token-1", EMPTY: "" })
+  assert.deepStrictEqual(filtered.blocked, ["BLANK", "EDGED", "PADDED"])
 })

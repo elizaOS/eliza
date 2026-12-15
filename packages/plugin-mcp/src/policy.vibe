@@ -64,7 +64,22 @@ const MCP_ENV_VALUE_BLANK_EDGE =
 // dangling after whitespace at the trailing edge is stripped with it.
 export function mcpEnvValueText(value: string | undefined): string | undefined {
   if (value === undefined) return undefined
-  const cleaned = value.trim().replace(MCP_ENV_VALUE_BLANK_EDGE, "").replace(/\s[\p{M}\s]*$/u, "")
+  const trimmed = value.trim()
+  let cleaned = trimmed.replace(MCP_ENV_VALUE_BLANK_EDGE, "").replace(/\s[\p{M}\s]*$/u, "")
+  // A trailing blank edge followed by a dangling mark ("hello\u200b\u0301")
+  // blocks the edge strip, so strip blank-or-whitespace plus dangling marks
+  // and re-run the edge strip until stable; base-plus-mark endings stay.
+  let previous = ""
+  while (cleaned !== previous) {
+    previous = cleaned
+    cleaned = cleaned
+      .replace(new RegExp(`(?:\s|${MCP_ENV_VALUE_BLANK_RENDERING.source})[\p{M}\s]*$`, "u"), "")
+      .replace(MCP_ENV_VALUE_BLANK_EDGE, "")
+  }
+  // A variation selector after a visible base is part of the grapheme
+  // ("❤️"), not blank edge filler; a lone selector still reads as unset.
+  const selector = new RegExp(`([\uFE0E\uFE0F])(?:\s|${MCP_ENV_VALUE_BLANK_RENDERING.source})*$`, "u").exec(trimmed)
+  if (selector !== null && cleaned !== "" && !cleaned.endsWith(selector[1])) cleaned += selector[1]
   return cleaned.replace(MCP_ENV_VALUE_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
 }
 
@@ -155,14 +170,14 @@ export function filterMcpEnv(declared: Readonly<Record<string, string>>): {
   const env: Record<string, string> = {}
   const blocked: string[] = []
   for (const [key, value] of Object.entries(declared)) {
-    if (key === "" || BLOCKED_OBJECT_KEYS.has(key) || isBlockedSpawnEnvKey(key) || key.includes("\0") || value.includes("\0") || (value !== "" && mcpEnvValueText(value) === undefined)) {
+    if (key === "" || BLOCKED_OBJECT_KEYS.has(key) || isBlockedSpawnEnvKey(key) || key.includes("\0") || value.includes("\0") || (value !== "" && mcpEnvValueText(value) !== value)) {
       blocked.push(key)
       continue
     }
-    // The edge-stripped text is what reaches the server, so no blank-rendering
-    // edge rides along on a visible value; interior characters stay as given
-    // and an empty value stays empty.
-    env[key] = value === "" ? "" : mcpEnvValueText(value) ?? value
+    // Visible values pass exactly as given (empty stays empty); an all-blank
+    // or edge-contaminated/padded value was blocked above instead of being
+    // silently mutated before reaching the server.
+    env[key] = value
   }
   return { env, blocked }
 }
