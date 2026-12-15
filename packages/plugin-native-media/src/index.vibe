@@ -10,7 +10,7 @@ import { mayUseMedia, type MediaFence, type MediaOperation } from "../gen/native
 export error MediaSelectionRefused { operation: MediaOperation; itemId: string }
 
 function validFenceIntegers(fence: MediaFence): boolean {
-  return Number.isSafeInteger(fence.providerRevision) && Number.isSafeInteger(fence.accessEpoch)
+  return fence.userScope === fence.userScope.trim() && fence.volumeId === fence.volumeId.trim() && Number.isSafeInteger(fence.providerRevision) && Number.isSafeInteger(fence.accessEpoch)
 }
 
 function libraryPermits(access: LibraryAccess, kind?: MediaKind): boolean {
