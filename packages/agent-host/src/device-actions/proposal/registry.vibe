@@ -61,5 +61,6 @@ export function messageNote(runtime: IAgentRuntime, turn: DeviceTurn): string | 
     ...registeredFamilies(runtime).flatMap((family) => family.now?.(turn) ?? []),
     ...[...heldBack].map(([reason, types]) => `${types.join(", ")} ${types.length === 1 ? "is" : "are"} not available on this message: ${reason}.`),
   ]
-  return notes.length === 0 ? undefined : [...new Set(notes)].join(" ")
+  const written = [...new Set(notes.map((note) => note.trim()).filter((note) => note.replace(/\p{Cf}/gu, "") !== ""))]
+  return written.length === 0 ? undefined : written.join(" ")
 }
