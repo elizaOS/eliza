@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { defineProvider } from "../src/kinds/provider.vibe"
+
+it("A provider gates by the role its padding names", () => {
+  const provider = defineProvider({ instance: { name: "p", contexts: [], ownContexts: [" wallet ", "  "], role: " owner ", ownerOnly: false } as never }, {} as never)
+  assert.strictEqual(provider.roleGate?.minRole, "OWNER")
+  assert.deepStrictEqual(provider.contexts, ["wallet"])
+})
