@@ -84,6 +84,9 @@ const story = {
 it.effect(`Sanitize inert mail previews, links, and headers without leaking HTML or credentials (${story.display})`, effect () => {
   assert.equal(decodeMailPreview("Hello &amp; &#x27;world&#39;\u200b\u00a0  &nbsp; test"), "Hello & 'world' test")
   assert.equal(stripHtmlToPlainText("<div><script>alert(1)</script><style>body{}</style>Hi <b>Ana</b> &amp; team</div>"), "Hi Ana & team")
+  assert.equal(stripHtmlToPlainText("<p>Price &#128;5 &#150; today</p>"), "Price \u20ac5 \u2013 today")
+  assert.equal(decodeMailPreview("&#147;Hello&#148; &#153;"), "\u201cHello\u201d \u2122")
+  assert.equal(decodeMailPreview("a&#x81;b"), "a\ufffdb")
   assert.equal(compactMailSnippet("<p>Line one</p><p>Line two</p>", 24), "Line one Line two")
   const astralSnippet = compactMailSnippet(`${"x".repeat(178)}\u{1F600}${"y".repeat(50)}`, 180)
   assert.equal(astralSnippet, `${"x".repeat(178)}…`)
