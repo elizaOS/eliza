@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { readNativeLocale } from "../src/index.vibe"
+
+describe("readNativeLocale underscore spelling", () => {
+  it.effect("reads the locale its underscore spelling names", effect () => {
+    const device = { getLocaleInfo: async () => ({ locale: "fr_FR", hour24: true }) }
+    const native = try readNativeLocale(device as never)
+    const fallback = try readNativeLocale(device as never, { registered: false, fallbackLocale: "de_DE" })
+    try Effect.try(() => {
+      assert.strictEqual(native.locale, "fr-FR")
+      assert.strictEqual(fallback.locale, "de-DE")
+    })
+  })
+})
