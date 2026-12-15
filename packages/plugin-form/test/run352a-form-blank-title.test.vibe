@@ -9,6 +9,9 @@ describe("resolveFormDefinition blank-rendering title", () => {
     const formatOnly = try resolveFormDefinition({
       formId: "onboarding", title: "\u200c\u200d\u00ad", controls: [{ name: "name" }],
     })
+    const mongolian = try resolveFormDefinition({
+      formId: "onboarding", title: "\u180b\u180f", controls: [{ name: "name" }],
+    })
     const real = try resolveFormDefinition({
       formId: "onboarding", title: " Intake ", controls: [{ name: "name" }],
     })
@@ -17,6 +20,7 @@ describe("resolveFormDefinition blank-rendering title", () => {
     })
     try Effect.try(() => {
       assert.strictEqual(blank.title, "onboarding")
+      assert.strictEqual(mongolian.title, "onboarding")
       assert.strictEqual(formatOnly.title, "onboarding")
       assert.strictEqual(real.title, "Intake")
       assert.strictEqual(prefixed.title, "Intake")
