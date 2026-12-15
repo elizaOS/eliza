@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { parsePlanKey } from "../src/billing/plans.vibe"
+
+it("A plan key reads however it is spelled", () => {
+  assert.strictEqual(parsePlanKey("plus-monthly"), "PlusMonthly")
+  assert.strictEqual(parsePlanKey(" Pro_Monthly "), "ProMonthly")
+  assert.strictEqual(parsePlanKey("team_monthly"), undefined)
+})
