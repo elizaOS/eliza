@@ -28,7 +28,7 @@ schema Refusal { readonly error: RefusalReason }
 const decodeRefusal = Schema.decodeUnknownOption(Refusal)
 
 function query(entries: Readonly<Record<string, string | number | undefined>>): string {
-  const pairs = Object.entries(entries).flatMap(([name, value]) => value === undefined || (typeof value === "string" && value.trim() === "") || (typeof value === "number" && !Number.isFinite(value)) ? [] : [`${encodeURIComponent(name)}=${encodeURIComponent(String(value))}`])
+  const pairs = Object.entries(entries).flatMap(([name, value]) => value === undefined || (typeof value === "string" && value.replace(/[\s\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0]+/gu, "") === "") || (typeof value === "number" && !Number.isFinite(value)) ? [] : [`${encodeURIComponent(name)}=${encodeURIComponent(String(value))}`])
   return pairs.length === 0 ? "" : `?${pairs.join("&")}`
 }
 

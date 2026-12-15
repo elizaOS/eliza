@@ -13,5 +13,7 @@ describe("telegramAccountClient blank query", () => {
     const client = telegramAccountClient(transport as never)
     client.chats({ filter: "all", query: "   ", limit: Number.NaN }) catch () => undefined
     try Effect.try(() => assert.strictEqual(asked, "/api/telegram/account/chats?filter=all"))
+    client.chats({ filter: "all", query: "\u200b", limit: Number.NaN }) catch () => undefined
+    try Effect.try(() => assert.strictEqual(asked, "/api/telegram/account/chats?filter=all"))
   })
 })
