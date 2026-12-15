@@ -41,6 +41,33 @@ export service GraphStore {
   merge(tenant: string, seenRevision: number, targetId: string, sourceIds: readonly string[], edges: readonly GraphEdge[]): boolean!RelationshipStoreFailure
 }
 
+const GRAPH_IDENTITY_CLAIM_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+const GRAPH_IDENTITY_CLAIM_BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, lone surrogates, private-use or
+// unassigned code points, noncharacters) name nothing here: a value made only
+// of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; blank edges are stripped and a
+// visible value is otherwise returned unmutated. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible. A lone mark
+// dangling after whitespace at the trailing edge is stripped with it.
+export function graphIdentityClaimText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(GRAPH_IDENTITY_CLAIM_BLANK_EDGE, "").replace(/\s[\p{M}\s]*$/u, "")
+  return cleaned.replace(GRAPH_IDENTITY_CLAIM_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+export function graphIdentityClaimId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (graphIdentityClaimText(trimmed) !== trimmed) return undefined
+  return trimmed.replace(GRAPH_IDENTITY_CLAIM_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 const GRAPH_CACHE_KEY = "eliza:relationships:graph"
 const decodeGraph = Schema.decodeUnknownOption(Schemas.RelationshipGraph)
 
@@ -165,7 +192,24 @@ export effect function addGraphRelationship(edge: GraphEdge) {
   return try store.mutate({ type: "addRelationship", edge })
 }
 
+// An email-shaped identity value is checked by part: the local part keeps the
+// strict identifier test, while the domain exempts ZWNJ/ZWJ where IDNA permits
+// them contextually (Persian/Arabic orthography), so a visible IDN email is
+// recorded and only a blank or blank-contaminated domain is refused.
+export function graphIdentityClaimValue(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const at = value.lastIndexOf("@")
+  if (at <= 0) return graphIdentityClaimId(value)
+  const local = value.slice(0, at)
+  const domain = value.slice(at + 1)
+  if (graphIdentityClaimId(local) !== local) return undefined
+  const domainSansJoiners = domain.replace(/[\u200C\u200D]/gu, "")
+  if (domain === "" || graphIdentityClaimText(domain) !== domain || domainSansJoiners.replace(GRAPH_IDENTITY_CLAIM_BLANK_RENDERING, "") !== domainSansJoiners) return undefined
+  return value
+}
+
 export effect function recordGraphIdentity(claim: GraphIdentity) {
+  if (graphIdentityClaimId(claim.tenant) !== claim.tenant || graphIdentityClaimId(claim.entity) !== claim.entity || graphIdentityClaimId(claim.identitySource) !== claim.identitySource || graphIdentityClaimValue(claim.identityValue) !== claim.identityValue) throw new RelationshipStoreFailure({ reason: "Identity claim refused: blank-rendering tenant, entity, source or value" })
   const store = try GraphStore
   return try store.mutate({ type: "recordIdentity", claim })
 }
