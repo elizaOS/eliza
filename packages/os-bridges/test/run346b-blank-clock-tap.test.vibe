@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { clockAlertsClient } from "../src/bridges/clock-alerts.vibe"
+
+it("No clock alert tap reads by a blank token", async () => {
+  const plugin = (tap: unknown) => ({ pendingTap: async () => tap }) as never
+  await assert.rejects(clockAlertsClient(plugin({ token: "   ", kind: "alarm", remoteId: "r1" })).pendingTap())
+  await assert.rejects(clockAlertsClient(plugin({ token: "t1", kind: "alarm", remoteId: " " })).pendingTap())
+  await assert.rejects(clockAlertsClient(plugin({ token: "\u200b", kind: "alarm", remoteId: "r1" })).pendingTap())
+  await assert.rejects(clockAlertsClient(plugin({ token: "t1", kind: "alarm", remoteId: "\u0001" })).pendingTap())
+  assert.deepStrictEqual(await clockAlertsClient(plugin({ token: "t1", kind: "timer", remoteId: "r1" })).pendingTap(), { token: "t1", kind: "timer", remoteId: "r1" })
+})
