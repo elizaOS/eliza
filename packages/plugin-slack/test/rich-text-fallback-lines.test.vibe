@@ -1,0 +1,30 @@
+// spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
+import { assert, it } from "@effect/vitest"
+import { blockFallbackText } from "../src/user/rich.vibe"
+
+it('rich_text fallback keeps sections and list items on separate lines (spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands")', () => {
+  const text = blockFallbackText([
+    {
+      type: "rich_text",
+      elements: [
+        { type: "rich_text_section", elements: [{ type: "text", text: "Deploy finished." }] },
+        {
+          type: "rich_text_list",
+          style: "bullet",
+          elements: [
+            { type: "rich_text_section", elements: [{ type: "text", text: "API green" }] },
+            { type: "rich_text_section", elements: [{ type: "text", text: "DB green" }] },
+          ],
+        },
+        {
+          type: "rich_text_section",
+          elements: [
+            { type: "text", text: "See " },
+            { type: "link", url: "https://example.com/run", text: "" },
+          ],
+        },
+      ],
+    },
+  ])
+  assert.strictEqual(text, "Deploy finished.\nAPI green\nDB green\nSee https://example.com/run")
+})

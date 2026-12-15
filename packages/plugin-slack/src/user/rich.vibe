@@ -272,12 +272,13 @@ export function normalizeSlackBlocks(rawBlocks: readonly unknown[] | null | unde
 function richTextLeafText(node: unknown): string {
   const obj = recordOf(node)
   if (obj === undefined) return ""
+  if (obj["type"] === "link" && typeof obj["url"] === "string") return typeof obj["text"] === "string" && obj["text"] !== "" ? obj["text"] : obj["url"]
   if (typeof obj["text"] === "string") return obj["text"]
   if (obj["type"] === "user" && typeof obj["user_id"] === "string") return `<@${obj["user_id"]}>`
   if (obj["type"] === "channel" && typeof obj["channel_id"] === "string") return `<#${obj["channel_id"]}>`
-  if (obj["type"] === "link" && typeof obj["url"] === "string") return typeof obj["text"] === "string" ? obj["text"] : obj["url"]
   const nested = Array.isArray(obj["elements"]) ? obj["elements"] : []
-  return nested.map(richTextLeafText).join("")
+  const separator = obj["type"] === "rich_text" || obj["type"] === "rich_text_list" ? "\n" : ""
+  return nested.map(richTextLeafText).filter((part) => part !== "").join(separator)
 }
 
 export function blockFallbackText(rawBlocks: readonly unknown[] | null | undefined): string {
