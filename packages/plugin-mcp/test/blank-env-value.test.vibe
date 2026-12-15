@@ -31,3 +31,13 @@ it("pass no blank-rendering environment value to an MCP server", () => {
   assert.deepStrictEqual(filtered.env, { GOOD: "token-1", EMPTY: "" })
   assert.deepStrictEqual(filtered.blocked, ["BLANK", "EDGED", "PADDED"])
 })
+
+it("visible graphemes and s-ending text survive blank cleaning", () => {
+  assert.strictEqual(mcpEnvValueText("status"), "status")
+  assert.strictEqual(mcpEnvValueText("class"), "class")
+  assert.strictEqual(mcpEnvValueId("status"), "status")
+  assert.strictEqual(mcpEnvValueText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(mcpEnvValueText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpEnvValueText("#\uFE0F\u20E3"), "#\uFE0F\u20E3")
+  assert.strictEqual(mcpEnvValueText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
