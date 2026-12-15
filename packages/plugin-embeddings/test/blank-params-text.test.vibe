@@ -37,3 +37,14 @@ it("visible graphemes and s-ending text survive blank cleaning", () => {
   assert.strictEqual(embeddingParamsText("#\uFE0F\u20E3"), "#\uFE0F\u20E3")
   assert.strictEqual(embeddingParamsText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
 })
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(embeddingParamsText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(embeddingParamsText("hello \u{E0100}"), "hello")
+  assert.strictEqual(embeddingParamsText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(embeddingParamsText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(embeddingParamsText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(embeddingParamsText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(embeddingParamsText("\u180B"), undefined)
+  assert.strictEqual(embeddingParamsText("\u034F"), undefined)
+})
