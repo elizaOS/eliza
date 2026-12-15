@@ -160,7 +160,7 @@ export const goalViewsAction: Action = defineAction(goalViewsActionInstance, {
       const row: GoalViewRow = {
         ownerId,
         goalId: input.goalId.trim(),
-        title: input.title.trim(),
+        title: goalActionText(input.title) ?? "",
         goalStatus: input.status.tag === "SomeGoalStatus" ? input.status.given : "GoalActive",
         goalReview: input.review.tag === "SomeGoalReview" ? input.review.given : "ReviewIdle",
       }

@@ -25,4 +25,6 @@ it("serve no goal action for a blank-rendering goal id or title", () => {
   assert.strictEqual(goalActionId("goal\u200b-1"), undefined)
   assert.strictEqual(goalActionText("Run daily"), "Run daily")
   assert.strictEqual(goalActionText("\u200b"), undefined)
+  assert.strictEqual(goalActionText("\u200bRun daily"), "Run daily")
+  assert.strictEqual(goalActionText("Run daily\u200b"), "Run daily")
 })
