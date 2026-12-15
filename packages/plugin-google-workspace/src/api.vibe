@@ -103,7 +103,7 @@ export function confirmedMailRecipient(
   contactAddress: string,
   exactAddresses: readonly string[],
 ): AddressDecision {
-  return selectRecipient(claim, contactAddress, [...new Set(exactAddresses)])
+  return selectRecipient(claim, contactAddress.trim(), [...new Set(exactAddresses.map((address) => address.trim()))])
 }
 
 export effect function queryWorkspace(
