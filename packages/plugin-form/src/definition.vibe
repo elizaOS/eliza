@@ -108,7 +108,7 @@ effect function collectControls(
         path,
         segments,
         parentPath,
-        label: control.label?.trim() || path,
+        label: control.label?.replace(/[\u200b\ufeff\u2060]/gu, "").trim() ? control.label.trim() : path,
         required: control.required ?? false,
         requiresConfirmation: control.requiresConfirmation ?? false,
         dependsOn: normalizedDeps,

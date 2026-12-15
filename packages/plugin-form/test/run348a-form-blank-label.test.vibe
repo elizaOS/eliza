@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { resolveFormDefinition } from "../src/definition.vibe"
+
+describe("resolveFormDefinition blank label", () => {
+  it.effect("names no form field by a label that renders as nothing", effect () => {
+    const resolved = try resolveFormDefinition({
+      formId: "onboarding",
+      controls: [{ name: "name", label: "\u200b" }, { name: "city", label: "City" }],
+    })
+    try Effect.try(() => assert.deepStrictEqual(resolved.fields.map((field) => field.label), ["name", "City"]))
+  })
+})
