@@ -403,6 +403,10 @@ export function todoClearCountId(value: string | undefined): string | undefined 
   return trimmed.replace(TODO_CLEAR_COUNT_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
 }
 
+export function todoClearBlankSuffix(blankCount: number): string {
+  return blankCount > 0 ? ` plus ${blankCount} blank-rendering item${blankCount === 1 ? "" : "s"}` : ""
+}
+
 export const todosAction = defineAction(todoActionInstance, {
   description: "Owner's persistent to-do list. Supports create, start, complete, cancel, reopen, rename, delete, list_todos, and two-step clear.",
   similes: ["TODOS", "CREATE_TODO", "COMPLETE_TODO", "CANCEL_TODO", "RENAME_TODO", "DELETE_TODO", "LIST_TODOS", "CLEAR_TODOS"],
@@ -505,17 +509,18 @@ export const todosAction = defineAction(todoActionInstance, {
             const todo = before.todos.find((t) => t.todoId === id)
             return todo !== undefined && todoClearCountText(todo.content) !== undefined
           }).length
+          const blankPreviewCount = previewed.previewIds.length - previewCount
           return {
-            asked: `This clears ${previewCount} to-dos. Reply yes to confirm.`,
-            data: { outcome: "preview", count: previewCount },
+            asked: `This clears ${previewCount} to-dos${todoClearBlankSuffix(blankPreviewCount)}. Reply yes to confirm.`,
+            data: { outcome: "preview", count: previewCount, blankCount: blankPreviewCount },
           }
         }
         const affirmed = (input.confirmed.tag === "SomeFlag" && input.confirmed.given) || isAffirmativeConfirmationReply(tools.message)
         const after = await service.confirmClear(ownerId, key, affirmed)
         return {
           filed: [] as const,
-          text: affirmed ? `Cleared ${before.todos.filter((t) => todoClearCountText(t.content) !== undefined).length - after.todos.filter((t) => todoClearCountText(t.content) !== undefined).length} to-dos.` : "Kept your to-do list as it was.",
-          data: { outcome: affirmed ? "cleared" : "cancelled", remaining: after.todos.filter((t) => todoClearCountText(t.content) !== undefined).length },
+          text: affirmed ? `Cleared ${before.todos.filter((t) => todoClearCountText(t.content) !== undefined).length - after.todos.filter((t) => todoClearCountText(t.content) !== undefined).length} to-dos${todoClearBlankSuffix(before.todos.filter((t) => todoClearCountText(t.content) === undefined).length - after.todos.filter((t) => todoClearCountText(t.content) === undefined).length)}.` : "Kept your to-do list as it was.",
+          data: { outcome: affirmed ? "cleared" : "cancelled", remaining: after.todos.filter((t) => todoClearCountText(t.content) !== undefined).length, blankRemaining: after.todos.filter((t) => todoClearCountText(t.content) === undefined).length },
         }
       }),
   },

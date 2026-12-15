@@ -1,6 +1,6 @@
 // spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
 import { assert, it } from "@effect/vitest"
-import { todoClearCountId, todoClearCountText } from "../src/index.vibe"
+import { todoClearBlankSuffix, todoClearCountId, todoClearCountText } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(todoClearCountText("\u200b"), undefined)
@@ -40,4 +40,10 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(todoClearCountText("\u0628\u034F"), "\u0628\u034F")
   assert.strictEqual(todoClearCountText("\u180B"), undefined)
   assert.strictEqual(todoClearCountText("\u034F"), undefined)
+})
+
+it("blank-rendering clear items are disclosed separately", () => {
+  assert.strictEqual(todoClearBlankSuffix(0), "")
+  assert.strictEqual(todoClearBlankSuffix(1), " plus 1 blank-rendering item")
+  assert.strictEqual(todoClearBlankSuffix(2), " plus 2 blank-rendering items")
 })
