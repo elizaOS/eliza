@@ -280,6 +280,18 @@ export interface ScreenStateStoreOptions {
   readonly maxImages?: number
 }
 
+export function boundedObservationMaxEntries(maxEntries: number | undefined, fallback: number): number {
+  return maxEntries === undefined || !Number.isFinite(maxEntries)
+    ? fallback
+    : Math.max(1, Math.floor(maxEntries))
+}
+
+export function boundedObservationMaxImages(maxImages: number | undefined, fallback: number, maxEntries: number): number {
+  return maxImages === undefined || !Number.isFinite(maxImages)
+    ? Math.max(0, Math.min(maxEntries, fallback))
+    : Math.max(0, Math.min(maxEntries, Math.floor(maxImages)))
+}
+
 export class ScreenStateStore {
   private readonly threshold: number
   private readonly freshnessMs: number
@@ -289,8 +301,8 @@ export class ScreenStateStore {
   constructor(options: ScreenStateStoreOptions = {}) {
     this.threshold = options.hammingThreshold ?? SCREEN_STATE_HAMMING_THRESHOLD
     this.freshnessMs = options.freshnessMs ?? SCREEN_STATE_DEFAULT_FRESHNESS_MS
-    const maxEntries = Math.max(1, options.maxEntries ?? initialObservationWindow.maxEntries)
-    const maxImages = Math.max(0, Math.min(maxEntries, options.maxImages ?? initialObservationWindow.maxImages))
+    const maxEntries = boundedObservationMaxEntries(options.maxEntries, initialObservationWindow.maxEntries)
+    const maxImages = boundedObservationMaxImages(options.maxImages, initialObservationWindow.maxImages, maxEntries)
     this.windowState = { ...initialObservationWindow, maxEntries, maxImages }
   }
 
