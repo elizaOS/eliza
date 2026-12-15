@@ -56,6 +56,20 @@ it.effect("Signal client decodes routes and drives chat list and conversation sc
           },
         })
       }
+      if (path.includes("cursor=h1")) {
+        return Effect.succeed<SignalAccountReply>({
+          status: 200,
+          body: {
+            messages: [
+              { id: 42, chat: "aci:alice", senderId: "aci:alice", senderName: "Alice", timestamp: 1000, text: "Hello from Signal", out: false, reactions: [] },
+              { id: 41, chat: "aci:alice", senderId: "aci:alice", senderName: "Alice", timestamp: 999, text: "Earlier", out: false, reactions: [] },
+            ],
+            cursor: "",
+            unread: 1,
+            readUpTo: 42,
+          },
+        })
+      }
       if (path.startsWith("/api/signal/account/history?")) {
         return Effect.succeed<SignalAccountReply>({
           status: 200,
@@ -70,7 +84,7 @@ it.effect("Signal client decodes routes and drives chat list and conversation sc
               out: false,
               reactions: [],
             }],
-            cursor: "",
+            cursor: "h1",
             unread: 1,
             readUpTo: 42,
           },
@@ -145,6 +159,7 @@ it.effect("Signal client decodes routes and drives chat list and conversation sc
       front: true,
     },
   })
+  try thread.send({ type: "loadOlder" })
   const sent = try thread.send({ type: "send", text: "", attachmentIds: ["att-1"] })
   const afterSend = try thread.view()
   try thread.send({ type: "deleteForMe", msg: 43 })
@@ -170,9 +185,9 @@ it.effect("Signal client decodes routes and drives chat list and conversation sc
     assert.strictEqual(listView.chats[0]?.unread, 0)
     assert.strictEqual((markReadCalls[0]?.body as { upTo?: number } | undefined)?.upTo, 42)
     assert.strictEqual(sent, true)
-    assert.strictEqual(afterSend.messages.length, 2)
+    assert.deepStrictEqual(afterSend.messages.map((message) => message.id), [43, 42, 41])
     assert.strictEqual(afterSend.messages[0]?.attachments?.[0]?.id, "att-1")
-    assert.strictEqual(afterDelete.messages.length, 1)
+    assert.deepStrictEqual(afterDelete.messages.map((message) => message.id), [42, 41])
     assert.strictEqual(afterFailedVerify.state.safetyState, "Changed")
     assert.strictEqual(blockedSend, false)
     assert.strictEqual(afterOkVerify.state.safetyState, "Verified")
