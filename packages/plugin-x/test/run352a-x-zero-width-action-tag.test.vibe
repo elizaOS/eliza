@@ -5,6 +5,8 @@ describe("parseActionResponseFromText zero-width tag", () => {
   it.effect("reads the action tag its zero-width characters hide", effect () => {
     try Effect.try(() => {
       assert.isTrue(parseActionResponseFromText("[LI\u200bKE] this").like)
+      assert.isTrue(parseActionResponseFromText("[LI\u200cKE] this").like)
+      assert.isTrue(parseActionResponseFromText("[LI\u00adKE] this").like)
       assert.isTrue(parseActionResponseFromText("[REPLY] hi").reply)
       assert.isFalse(parseActionResponseFromText("hello").like)
     })
