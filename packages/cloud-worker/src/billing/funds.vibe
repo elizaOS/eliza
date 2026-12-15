@@ -18,7 +18,7 @@ export effect function readFunds(tx: Tx, organizationId: string, lock = true): F
 }
 
 export function creditAvailable(funds: Funds): number {
-  return funds.creditBalance - funds.creditHeld
+  return Math.max(0, funds.creditBalance - funds.creditHeld)
 }
 
 export effect function stepFunds(tx: Tx, organizationId: string, event: Event, now: number, requestKey: string): Funds!FundsFailure {
