@@ -1,0 +1,28 @@
+// spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"; spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"
+import { assert, it } from "@effect/vitest"
+import { mcpNestedParameterId, mcpNestedParameterText } from "../src/schema.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpNestedParameterText("\u200b"), undefined)
+  assert.strictEqual(mcpNestedParameterText("\u2800"), undefined)
+  assert.strictEqual(mcpNestedParameterText("\uFFFC"), undefined)
+  assert.strictEqual(mcpNestedParameterText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpNestedParameterText("\u11A7"), undefined)
+  assert.strictEqual(mcpNestedParameterText("\u11FF"), undefined)
+  assert.strictEqual(mcpNestedParameterText("\u0301"), undefined)
+  assert.strictEqual(mcpNestedParameterText("\uFFFF"), undefined)
+  assert.strictEqual(mcpNestedParameterText("\uD800"), undefined)
+  assert.strictEqual(mcpNestedParameterText("\uE000"), undefined)
+  assert.strictEqual(mcpNestedParameterText("\u0378"), undefined)
+  assert.strictEqual(mcpNestedParameterText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpNestedParameterText("report\u200b"), "report")
+  assert.strictEqual(mcpNestedParameterText("Ana \u0301"), "Ana")
+})
+
+it("project no nested MCP parameter with a blank-rendering name", () => {
+  assert.strictEqual(mcpNestedParameterId("query"), "query")
+  assert.strictEqual(mcpNestedParameterId("\u200b"), undefined)
+  assert.strictEqual(mcpNestedParameterId("que\u200bry"), undefined)
+  assert.strictEqual(mcpNestedParameterText("\u200bSearch query"), "Search query")
+  assert.strictEqual(mcpNestedParameterText("\u200b"), undefined)
+})
