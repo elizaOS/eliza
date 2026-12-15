@@ -107,7 +107,7 @@ const visibilitiesByName: Readonly<Record<VisibilityName, NotificationVisibility
   secret: "VisibilitySecret",
 }
 
-const packageNamePattern = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/
+const packageNamePattern = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)*$/
 const maxPackageNameLength = 128
 
 const bareCodePattern = /^\s*(?:[A-Z]-\d{4,8}|\d{4,8}|\d{3}[-\s]\d{3}|\d{4}[-\s]\d{4})\s*$/i
