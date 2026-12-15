@@ -38,10 +38,10 @@ function kindOf(text: string | undefined): MethodKind | undefined {
   return text === "email" || text === "phone" || text === "google" ? text : text === "sms" ? "phone" : undefined
 }
 
-function labelOf(entry: Entry): string {
+export function labelOf(entry: Entry): string {
   switch (entry.kind) {
     case "email": return entry.subject
-    case "phone": return `•••${entry.subject.slice(-4)}`
+    case "phone": return entry.subject.length <= 4 ? "•••" : `•••${entry.subject.slice(-4)}`
     case "google": return "Google"
     default: {
       const _exhaustive: never = entry.kind
