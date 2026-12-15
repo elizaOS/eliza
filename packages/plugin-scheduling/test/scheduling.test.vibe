@@ -93,7 +93,27 @@ it.effect(`Coordinate registries and exclusive reminder tick hooks via Schedulin
     },
   })
 
+  service.registerGate({ id: "allow", evaluate: () => true })
+  service.registerCompletionCheck({ id: "done-check", isCompleted: ({ taskId }) => taskId === "already-done" })
+  service.registerEscalationLadder({ id: "urgent", delaysMs: [60_000, 300_000], maxSteps: 2 })
+  service.registerAnchorProvider({ id: "morning", resolveAnchorTimeMs: () => 10_000 })
+  service.registerConsolidationPolicy({ id: "dedup", consolidate: (ids) => [...new Set(ids)] })
+  service.registerTickHook({
+    id: "reminders",
+    onTick: async ({ epoch }) => {
+      hookEpochs.push(epoch)
+      nestedTickResult = await service.runTick(20_000)
+    },
+  })
+
   try tryPromise(async () => {
+    const spine = service.getSpineState()
+    assert.strictEqual(spine.gateCount, 1)
+    assert.strictEqual(spine.completionCheckCount, 1)
+    assert.strictEqual(spine.escalationLadderCount, 1)
+    assert.strictEqual(spine.anchorProviderCount, 1)
+    assert.strictEqual(spine.consolidationPolicyCount, 1)
+    assert.strictEqual(spine.tickHooksRegistered, 1)
     assert.isTrue(await service.evaluateGates("dossier", 15_000))
     assert.isTrue(await service.isTaskAlreadyCompleted("already-done", 15_000))
     assert.strictEqual(service.resolveEscalationDelayMs("urgent", 0), 60_000)
