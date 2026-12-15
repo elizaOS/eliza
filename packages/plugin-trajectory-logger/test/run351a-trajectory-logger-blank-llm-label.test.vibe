@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { TrajectoryLoggerService } from "../src/index.vibe"
+
+describe("TrajectoryLoggerService blank-rendering label", () => {
+  it.effect("labels no model call by a step type that renders as nothing", effect () => {
+    const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+    const runId = service.startTrajectory("agent-1", { trajectoryId: "turn-1", source: "chat" })
+    const stepId = service.startStep(runId, { timestamp: 1000 })
+    service.logLlmCall({ stepId, runId, stepType: "\u200b", model: "m", provider: "p" } as never)
+    const records = service.getTrajectory(runId)?.records ?? []
+    try Effect.try(() => assert.strictEqual(records.at(-1)?.label, "response"))
+  })
+})
