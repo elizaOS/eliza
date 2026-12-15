@@ -31,7 +31,7 @@ export function fromAgent(message: unknown): FromAgent | undefined {
   if (typeof message !== "object" || message === null || !("kind" in message)) return undefined
   if (message.kind === "restart" && "cause" in message && (message.cause === "AdapterChanged" || message.cause === "AgentCrashed")) return { kind: "restart", cause: message.cause }
   if (message.kind === "console" && "event" in message) return { kind: "console", event: message.event }
-  if (message.kind === "invoke" && "id" in message && typeof message.id === "string" && "payload" in message) return { kind: "invoke", id: message.id, payload: message.payload }
+  if (message.kind === "invoke" && "id" in message && typeof message.id === "string" && message.id.trim() !== "" && "payload" in message) return { kind: "invoke", id: message.id, payload: message.payload }
   return undefined
 }
 
