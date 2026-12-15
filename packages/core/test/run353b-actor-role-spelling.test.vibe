@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { actorFromAccessContext } from "../src/access-control/filter.vibe"
+
+it("An actor role reads however its case or padding is written", () => {
+  assert.strictEqual(actorFromAccessContext({ requesterEntityId: "u1", role: " admin " } as never, "agent-1" as never).role, "ADMIN")
+  assert.strictEqual(actorFromAccessContext({ requesterEntityId: "u1", role: "owner" } as never, "agent-1" as never).role, "OWNER")
+  assert.strictEqual(actorFromAccessContext({ requesterEntityId: "u1", role: "nobody" } as never, "agent-1" as never).role, "UNRESOLVED")
+})
