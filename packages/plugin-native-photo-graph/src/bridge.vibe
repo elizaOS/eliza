@@ -101,7 +101,7 @@ export function selectGeofenceCandidates<
   const eligible: T[] = []
   for (const place of places) {
     const id = place.id.trim()
-    if (id === "" || place.latitude === null || place.longitude === null || uniqueIds.has(id)) continue
+    if (id === "" || place.latitude === null || place.longitude === null || !Number.isFinite(place.latitude) || Math.abs(place.latitude) > 90 || !Number.isFinite(place.longitude) || Math.abs(place.longitude) > 180 || uniqueIds.has(id)) continue
     uniqueIds.add(id)
     eligible.push(place)
   }
