@@ -146,8 +146,23 @@ export function getEmbeddingModel(runtime: IAgentRuntime): string {
   return nonEmptySetting(runtime, "EMBEDDING_MODEL") ?? DEFAULT_EMBEDDING_MODEL
 }
 
+// A base URL is checked by part: the raw host must render visibly and carry no
+// blank-rendering characters, exempting ZWNJ/ZWJ where IDNA permits them
+// contextually in an internationalized host; path/query are left as given.
+export function embeddingFallbackBaseUrlUrl(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (embeddingFallbackBaseUrlText(trimmed) === undefined) return undefined
+  const authority = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/([^/?#]*)/u.exec(trimmed)?.[1] ?? ""
+  const hostRaw = (authority.split("@").at(-1) ?? "").replace(/:\d+$/u, "")
+  if (hostRaw === "") return embeddingFallbackBaseUrlId(trimmed)
+  const hostSansJoiners = hostRaw.replace(/[\u200C\u200D]/gu, "")
+  if (embeddingFallbackBaseUrlText(hostRaw) === undefined || hostSansJoiners.replace(EMBEDDING_FALLBACK_BASE_URL_BLANK_RENDERING, "") !== hostSansJoiners) return undefined
+  return trimmed
+}
+
 export function getEmbeddingFallbackBaseURL(runtime: IAgentRuntime): string | undefined {
-  return embeddingFallbackBaseUrlId(nonEmptySetting(runtime, "EMBEDDING_FALLBACK_BASE_URL"))
+  return embeddingFallbackBaseUrlUrl(nonEmptySetting(runtime, "EMBEDDING_FALLBACK_BASE_URL"))
 }
 
 export function getEmbeddingFallbackApiKey(runtime: IAgentRuntime): EmbeddingApiKey | undefined {
