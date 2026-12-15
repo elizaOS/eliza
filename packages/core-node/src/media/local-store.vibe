@@ -87,5 +87,5 @@ export function getLocalServerUrl(path: string): string {
       throw new Error(`local server path segment "${segment}" would break out of its path`)
     }
   }
-  return `http://localhost:${port}${normalizedPath.replace(/[#? \\\^@-\^_\u007f]/g, (char) => encodeURIComponent(char))}`
+  return `http://localhost:${port}${normalizedPath.replace(/[#? \\\u0000-\u001f\u007f]/g, (char) => encodeURIComponent(char))}`
 }
