@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { Effect, Exit } from "effect"
+import { parseStoreLocation } from "../src/store/store.vibe"
+
+it("A store location reads however its scheme is spelled", async () => {
+  assert.deepStrictEqual(await Effect.runPromise(parseStoreLocation(" PGLITE ")), { kind: "pglite", file: undefined })
+  assert.deepStrictEqual(await Effect.runPromise(parseStoreLocation("pglite: db.sqlite ")), { kind: "pglite", file: "db.sqlite" })
+  assert.isTrue(Exit.isFailure(await Effect.runPromiseExit(parseStoreLocation("pglite:   "))))
+})
