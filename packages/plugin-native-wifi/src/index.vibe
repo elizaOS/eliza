@@ -19,6 +19,10 @@ export effect function joinNativeWifi(network: ConnectOptions, device: WiFiClien
     const receipt: ApprovedJoinResult = { status: "savedNetwork" }
     return { receipt, report: wifiJoinReport(network.ssid, panel === "Opened", { tag: "WifiNoAnswer" }) }
   }
+  if (capabilities !== undefined && !capabilities.approvedJoin && !capabilities.internetPanel) {
+    const receipt: ApprovedJoinResult = { status: "notConnected" }
+    return { receipt, report: wifiJoinReport(network.ssid, false, { tag: "WifiDisconnected" }) }
+  }
   const receipt = try tryPromise(() => device.addNetworkWithApproval(network))
   if (receipt.status === "savedNetwork") {
     const panel = capabilities?.internetPanel === false

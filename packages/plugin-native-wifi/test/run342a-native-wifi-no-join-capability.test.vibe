@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { joinNativeWifi } from "../src/index.vibe"
+
+describe("joinNativeWifi no join capability", () => {
+  it.effect("asks for no approved join the device cannot approve or panel", effect () => {
+    let joins = 0
+    const device = {
+      getCapabilities: async () => ({ sdk: 28, approvedJoin: false, internetPanel: false }),
+      addNetworkWithApproval: async () => { joins += 1; return { status: "connected" } },
+      openInternetPanel: async () => "Refused",
+    }
+    const joined = try joinNativeWifi({ ssid: "HomeWifi" }, device as never)
+    try Effect.try(() => {
+      assert.strictEqual(joined.report, "WifiNotJoined")
+      assert.strictEqual(joins, 0)
+    })
+  })
+})
