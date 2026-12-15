@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { imageAdmitted } from "../src/documents/images.vibe"
+
+describe("imageAdmitted upper-case type", () => {
+  it.effect("admits the scan image its upper-case type names", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(imageAdmitted({ type: "Image/PNG", size: 10 }), true)
+      assert.strictEqual(imageAdmitted({ type: "image/gif", size: 10 }), false)
+    })
+  })
+})
