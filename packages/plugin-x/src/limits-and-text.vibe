@@ -95,18 +95,37 @@ function splitTokenToBudget(token: string, limit: number): string[] {
   const parts: string[] = []
   let current = ""
   let weight = 0
-  for (const ch of token) {
-    const cp = ch.codePointAt(0)
-    const chWeight = cp === undefined ? 1 : codePointWeight(cp)
-    if (weight + chWeight > limit && current.length > 0) {
-      parts.push(current)
-      current = ""
-      weight = 0
-    }
-    current += ch
-    weight += chWeight
+  const flush = () => {
+    if (current.length > 0) parts.push(current)
+    current = ""
+    weight = 0
   }
-  if (current.length > 0) parts.push(current)
+  const addText = (text: string) => {
+    for (const ch of text) {
+      const cp = ch.codePointAt(0)
+      const chWeight = cp === undefined ? 1 : codePointWeight(cp)
+      if (weight + chWeight > limit && current.length > 0) flush()
+      current += ch
+      weight += chWeight
+    }
+  }
+  let cursor = 0
+  URL_PATTERN.lastIndex = 0
+  for (const match of token.matchAll(URL_PATTERN)) {
+    const start = match.index ?? 0
+    if (start > cursor) addText(token.slice(cursor, start))
+    const url = match[0].slice(0, urlMatchLength(match[0]))
+    if (URL_WEIGHT > limit) {
+      addText(url)
+    } else {
+      if (weight + URL_WEIGHT > limit && current.length > 0) flush()
+      current += url
+      weight += URL_WEIGHT
+    }
+    cursor = start + url.length
+  }
+  if (cursor < token.length) addText(token.slice(cursor))
+  flush()
   return parts
 }
 
