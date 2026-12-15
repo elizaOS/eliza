@@ -140,6 +140,67 @@ function resolveEndpoint(runtime: IAgentRuntime, attempt: EmbeddingAttempt): End
   }
 }
 
+const EMBEDDING_HTTP_ERROR_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+const EMBEDDING_HTTP_ERROR_BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, lone surrogates, private-use or
+// unassigned code points, noncharacters) name nothing here: a value made only
+// of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; blank edges are stripped and a
+// visible value is otherwise returned unmutated. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible. A lone mark
+// dangling after whitespace at the trailing edge is stripped with it.
+export function embeddingHttpErrorText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  let cleaned = trimmed.replace(EMBEDDING_HTTP_ERROR_BLANK_EDGE, "").replace(/\s[\p{M}\s]*$/u, "")
+  // A trailing blank edge followed by a dangling mark ("hello\u200b\u0301")
+  // blocks the edge strip, so strip blank-or-whitespace plus dangling marks
+  // and re-run the edge strip until stable; base-plus-mark endings stay.
+  let previous = ""
+  while (cleaned !== previous) {
+    previous = cleaned
+    cleaned = cleaned
+      .replace(new RegExp(`(?:\\s|${EMBEDDING_HTTP_ERROR_BLANK_RENDERING.source})[\\p{M}\\s]*$`, "u"), "")
+      .replace(EMBEDDING_HTTP_ERROR_BLANK_EDGE, "")
+  }
+  // A variation selector after a visible base is part of the grapheme
+  // ("❤️"), not blank edge filler; a lone selector still reads as unset.
+  const selector = new RegExp(`([\\uFE00-\\uFE0F\\u{E0100}-\\u{E01EF}])(?:\\s|${EMBEDDING_HTTP_ERROR_BLANK_RENDERING.source})*$`, "u").exec(trimmed)
+  const selectorBase = selector === null ? undefined : [...trimmed.slice(0, selector.index)].at(-1)
+  if (selector !== null && selectorBase !== undefined && !/\s/u.test(selectorBase) && !new RegExp(`^(?:${EMBEDDING_HTTP_ERROR_BLANK_RENDERING.source})$`, "u").test(selectorBase) && cleaned !== "" && !cleaned.endsWith(selector[1])) cleaned += selector[1]
+  // Keycap sequences ("1️⃣") and tag-sequence flags (black flag plus tag
+  // characters) are visible graphemes too: their extenders are blank-class
+  // or marks, so restore them after the trailing strip like the selector.
+  const grapheme = new RegExp(`([#*0-9]\\uFE0F?\\u20E3|\\u{1F3F4}[\\u{E0020}-\\u{E007F}]+)(?:\\s|${EMBEDDING_HTTP_ERROR_BLANK_RENDERING.source})*$`, "u").exec(trimmed)
+  if (grapheme !== null && cleaned !== "" && !cleaned.endsWith(grapheme[1])) {
+    const base = grapheme[1].startsWith("\u{1F3F4}") ? "\u{1F3F4}" : grapheme[1][0]
+    if (cleaned.endsWith(base)) cleaned += grapheme[1].slice(base.length)
+  }
+  // Other trailing grapheme extenders are visible too: Mongolian free
+  // variation selectors, the combining grapheme joiner, and a ZWJ/ZWNJ
+  // directly after an Indic virama select the rendered form, so restore
+  // them like the selector when they directly follow a visible base; a
+  // lone or whitespace-dangling extender still reads as unset/stripped.
+  const extender = new RegExp(`([\\u180B-\\u180D\\u180F\\u034F]|[\\u094D\\u09CD\\u0A4D\\u0ACD\\u0B4D\\u0BCD\\u0C4D\\u0CCD\\u0D4D\\u0DCA\\u17D1\\u17D3\\u1B44\\uA98B\\uA9C0][\\u200C\\u200D])(?:\\s|${EMBEDDING_HTTP_ERROR_BLANK_RENDERING.source})*$`, "u").exec(trimmed)
+  const extenderBase = extender === null ? undefined : [...trimmed.slice(0, extender.index)].at(-1)
+  if (extender !== null && extenderBase !== undefined && !/\s/u.test(extenderBase) && !new RegExp(`^(?:${EMBEDDING_HTTP_ERROR_BLANK_RENDERING.source})$`, "u").test(extenderBase) && cleaned !== "" && !cleaned.endsWith(extender[1])) {
+    cleaned += cleaned.endsWith(extender[1][0]) ? extender[1].slice(1) : extender[1]
+  }
+  return cleaned.replace(EMBEDDING_HTTP_ERROR_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+export function embeddingHttpErrorId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (embeddingHttpErrorText(trimmed) !== trimmed) return undefined
+  return trimmed.replace(EMBEDDING_HTTP_ERROR_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 function abortFailure(callerSignal: AbortSignal | undefined): EmbeddingProviderFailed {
   const cause = callerSignal?.reason
   const detail = cause instanceof Error && cause.message.length > 0
@@ -187,9 +248,11 @@ effect function requestEndpoint(
     },
   })
   if (!response.ok) {
-    const errorText = tryPromise(() => response.text()) catch () => "Unknown error"
+    const rawErrorText = tryPromise(() => response.text()) catch () => "Unknown error"
+    const errorText = embeddingHttpErrorText(rawErrorText) ?? "Unknown error"
+    const statusText = embeddingHttpErrorText(response.statusText) ?? ""
     throw providerFailure({
-      reason: `${endpoint.role} embedding API HTTP ${response.status} ${response.statusText} - ${errorText}`,
+      reason: `${endpoint.role} embedding API HTTP ${response.status}${statusText === "" ? "" : ` ${statusText}`} - ${errorText}`,
       status: response.status,
       statusCode: response.status,
       responseHeaders: readResponseHeaders(response),
