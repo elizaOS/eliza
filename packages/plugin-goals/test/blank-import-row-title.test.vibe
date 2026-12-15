@@ -41,3 +41,11 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(goalImportRowText("\u180B"), undefined)
   assert.strictEqual(goalImportRowText("\u034F"), undefined)
 })
+
+it("a dangling mark after a grapheme extender strips alone", () => {
+  assert.strictEqual(goalImportRowText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(goalImportRowText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(goalImportRowText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(goalImportRowText("\u0301"), undefined)
+  assert.strictEqual(goalImportRowText("hello \u0301"), "hello")
+})
