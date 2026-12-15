@@ -56,11 +56,7 @@ export function getFileExtension(filePath?: string | null): string | undefined {
 
   let base = candidate.split(/[\\/]/).pop() ?? ""
   if (/[?#]/.test(base)) {
-    const beforeSuffix = base.split(/[?#]/, 1)[0] ?? ""
-    const prefixDot = beforeSuffix.lastIndexOf(".")
-    if (prefixDot > 0 && prefixDot < beforeSuffix.length - 1) {
-      base = beforeSuffix
-    }
+    base = base.split(/[?#]/, 1)[0] ?? ""
   }
   const dotIndex = base.lastIndexOf(".")
   if (dotIndex <= 0) return undefined
