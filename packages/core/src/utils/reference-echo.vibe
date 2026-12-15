@@ -9,7 +9,8 @@ export function describeUserReference(
   const safeFallback = typeof fallback === "string" ? fallback : "target"
   const trimmed = toWellFormedUnicode(safeRef.trim())
   const nameShaped = trimmed.length > 0 && trimmed.length <= 64 && !/[\r\n]/.test(trimmed)
-  return nameShaped ? `"${trimmed}"` : safeFallback
+  const visible = /[^\s\u2800]/u.test(trimmed)
+  return nameShaped && visible ? `"${trimmed}"` : safeFallback
 }
 
 export function userReferenceLogView(reference: string): string {
