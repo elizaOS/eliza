@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseActionResponseFromText } from "../src/limits-and-text.vibe"
+
+describe("parseActionResponseFromText zero-width tag", () => {
+  it.effect("reads the action tag its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.isTrue(parseActionResponseFromText("[LI\u200bKE] this").like)
+      assert.isTrue(parseActionResponseFromText("[REPLY] hi").reply)
+      assert.isFalse(parseActionResponseFromText("hello").like)
+    })
+  })
+})

@@ -252,7 +252,7 @@ export function isDuplicateTweetText(candidate: string, recentPosts: readonly st
 }
 
 export function parseActionResponseFromText(text: string): ActionResponse {
-  const upper = text.toUpperCase()
+  const upper = text.replace(/[\u200b\ufeff\u2060]/gu, "").toUpperCase()
   return {
     like: upper.includes("[LIKE]"),
     retweet: upper.includes("[RETWEET]") || upper.includes("[REPOST]"),
