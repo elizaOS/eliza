@@ -581,6 +581,27 @@ it.effect("An open page answers Android ready once, holds with Continue update w
   } |> Effect.scoped(%) |> Effect.provide(%, paging(device, host))
 })
 
+it.effect("A page lets go of an update whose outcome names a prototype member once Android is idle (spec/os/launcherUpdate/page.md, \"An unknown outcome lets a page go only once Android's updater is idle, and then neither reconnects nor explains\")", () => {
+  const device = phone()
+  const host: Host = { saved: true, saves: 0, reconnects: 0, told: [] }
+  device.state = { pending: true, phase: "preparing", activationId: "a7", bridgeId: "b7", automatic: true }
+  return effect {
+    try Effect.forkScoped(followLauncherPage(Stream.never))
+    try settle()
+    const held = (try page()).mount
+    device.state = { activationId: "a7", bridgeId: "b7", outcome: "toString", idle: true }
+    try later(1_000)
+    const settled = try page()
+    assert.deepStrictEqual({
+      held, activation: settled.activation, mount: settled.mount,
+      answers: device.answers, reconnects: host.reconnects, told: host.told,
+    }, {
+      held: "Holding", activation: 0, mount: "Mounted",
+      answers: [{ activationId: "a7", ready: true }], reconnects: 0, told: [],
+    })
+  } |> Effect.scoped(%) |> Effect.provide(%, paging(device, host))
+})
+
 it.effect("A page refuses an update during a recording and, once the manual update fails, tells the owner to finish first; a page that cannot read the update holds; a page whose build cannot tell it of an update reads it every second, and leaves no listener behind (spec/os/launcherUpdate/page.md, \"A page is ready for an update only with no voice turn, connection step, call or recording under way, and for a hands-off update only while the phone is still idle\"; spec/os/launcherUpdate/page.md, \"A page that cannot read the update state holds rather than mount\")", () => {
   const device = phone()
   const host: Host = { saved: true, saves: 0, reconnects: 0, told: [] }
