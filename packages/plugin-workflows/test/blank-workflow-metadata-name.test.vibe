@@ -4,6 +4,8 @@ import { workflowMetadataText, workflowServiceText } from "../src/service/workfl
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(workflowServiceText("\u200b"), undefined)
+  assert.strictEqual(workflowServiceText("\u11A7"), undefined)
+  assert.strictEqual(workflowServiceText("\u11FF"), undefined)
   assert.strictEqual(workflowServiceText("\u0301"), undefined)
   assert.strictEqual(workflowServiceText("\uFFFF"), undefined)
   assert.strictEqual(workflowServiceText("\uD800"), undefined)
