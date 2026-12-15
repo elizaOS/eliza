@@ -1,0 +1,28 @@
+// spec/goals/index.md, "Story: Review my goals and check-in history"; spec/goals/index.md, "Only the owner's goals are returned in the selected status group"; spec/goals/index.md, "A goal's history is scoped to the exact owner and goal identifier"
+import { assert, it } from "@effect/vitest"
+import { goalRouteListId, goalRouteListText } from "../src/routes.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(goalRouteListText("\u200b"), undefined)
+  assert.strictEqual(goalRouteListText("\u2800"), undefined)
+  assert.strictEqual(goalRouteListText("\uFFFC"), undefined)
+  assert.strictEqual(goalRouteListText("\u{16FE4}"), undefined)
+  assert.strictEqual(goalRouteListText("\u11A7"), undefined)
+  assert.strictEqual(goalRouteListText("\u11FF"), undefined)
+  assert.strictEqual(goalRouteListText("\u0301"), undefined)
+  assert.strictEqual(goalRouteListText("\uFFFF"), undefined)
+  assert.strictEqual(goalRouteListText("\uD800"), undefined)
+  assert.strictEqual(goalRouteListText("\uE000"), undefined)
+  assert.strictEqual(goalRouteListText("\u0378"), undefined)
+  assert.strictEqual(goalRouteListText("e\u0301"), "e\u0301")
+  assert.strictEqual(goalRouteListText("report\u200b"), "report")
+  assert.strictEqual(goalRouteListText("Ana \u0301"), "Ana")
+})
+
+it("return no goal with a blank-rendering title from the goals route", () => {
+  assert.strictEqual(goalRouteListText("Run daily"), "Run daily")
+  assert.strictEqual(goalRouteListText("\u200bRun daily"), "Run daily")
+  assert.strictEqual(goalRouteListText("\u200b"), undefined)
+  assert.strictEqual(goalRouteListId("goal-1"), "goal-1")
+  assert.strictEqual(goalRouteListId("goal\u200b-1"), undefined)
+})
