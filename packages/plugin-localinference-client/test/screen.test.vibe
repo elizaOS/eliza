@@ -124,6 +124,8 @@ it.effect(`A streamed reply is said a sentence at a time, with dates, times, ran
     "The U.S. economy grew.",
     "Done.",
   ]))
+  const quoted = takeCompleteSentences('She said "Done." Then left.', false)
+  try Effect.try(() => assert.deepStrictEqual(quoted.ready, ['She said "Done."', "Then left."]))
   for (const partial of ["J. K.", "The U.S."]) {
     const held = takeCompleteSentences(partial, false)
     try Effect.try(() => assert.deepStrictEqual([held.ready, held.consumed], [[], 0]))
