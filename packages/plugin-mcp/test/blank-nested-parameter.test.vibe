@@ -26,3 +26,13 @@ it("project no nested MCP parameter with a blank-rendering name", () => {
   assert.strictEqual(mcpNestedParameterText("\u200bSearch query"), "Search query")
   assert.strictEqual(mcpNestedParameterText("\u200b"), undefined)
 })
+
+it("visible graphemes and s-ending text survive blank cleaning", () => {
+  assert.strictEqual(mcpNestedParameterText("status"), "status")
+  assert.strictEqual(mcpNestedParameterText("class"), "class")
+  assert.strictEqual(mcpNestedParameterId("status"), "status")
+  assert.strictEqual(mcpNestedParameterText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(mcpNestedParameterText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpNestedParameterText("#\uFE0F\u20E3"), "#\uFE0F\u20E3")
+  assert.strictEqual(mcpNestedParameterText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
