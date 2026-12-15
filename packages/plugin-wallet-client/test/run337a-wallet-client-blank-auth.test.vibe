@@ -1,0 +1,29 @@
+import { assert, describe, it } from "@effect/vitest"
+import { HttpClient, HttpClientResponse } from "effect/http"
+import { createWalletClient } from "../src/client.vibe"
+
+module node {
+  /** @throws {never} */
+  export function jsonResponse(body: object, status: number): Response {
+    return Response.json(body, { status })
+  }
+}
+import { jsonResponse } from node
+
+describe("wallet client blank credential", () => {
+  it.effect("sends no authorization header for a credential that renders as nothing", effect () => {
+    const seen: (string | undefined)[] = []
+    const fakeHttp = HttpClient.make((req) => effect {
+      seen.push(req.headers["authorization"])
+      return HttpClientResponse.fromWeb(req, jsonResponse({ error: "The wallet is off.", code: "refused" }, 409))
+    })
+    provide Layer.succeed(HttpClient.HttpClient, fakeHttp) {
+      const blank = createWalletClient({ baseUrl: "https://agent.local", token: "   " })
+      const refused = blank.status() catch (error) => error
+      try Effect.try(() => {
+        assert.strictEqual(seen[0], undefined)
+        assert.strictEqual(refused instanceof Error || typeof refused === "object", true)
+      })
+    }
+  })
+})
