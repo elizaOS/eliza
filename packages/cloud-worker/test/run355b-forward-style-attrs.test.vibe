@@ -4,5 +4,7 @@ import { styleHashes } from "../src/pages/forward-script.vibe"
 it("The style a return page carries with its attributes hashes too", () => {
   assert.strictEqual(styleHashes("<style media=\"screen\">a{color:red}</style>").length, 1)
   assert.deepStrictEqual(styleHashes("<STYLE>a{color:red}</STYLE>"), styleHashes("<style>a{color:red}</style>"))
+  assert.deepStrictEqual(styleHashes("<style data-note=\"a>b\">a{color:red}</style>"), styleHashes("<style>a{color:red}</style>"))
+  assert.deepStrictEqual(styleHashes("<style data-note='a>b'>a{color:red}</style>"), styleHashes("<style>a{color:red}</style>"))
   assert.strictEqual(styleHashes("<p>none</p>").length, 0)
 })
