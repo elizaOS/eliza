@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { declares } from "../src/kinds/endpoint.vibe"
+
+it("No endpoint serves on another machine declaration", () => {
+  const declared = [{ method: "Get", path: "/status", does: "read", as: "", machine: { spec: "spec/a.md" } }] as never
+  assert.strictEqual(declares(declared, { method: "Get", path: "/status", does: "read", as: "", machine: { spec: "spec/b.md" } } as never), false)
+  assert.strictEqual(declares(declared, { method: "Get", path: "/status", does: "read", as: "", machine: { spec: "spec/a.md" } } as never), true)
+})
