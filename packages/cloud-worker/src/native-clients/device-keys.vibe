@@ -86,7 +86,7 @@ function iso(at: number): string { return new Date(at).toISOString() }
 export function deviceName(raw: string | undefined): string | null {
   if (raw === undefined) return null
   const name = raw.trim()
-  if (!/[^\s\u2800]/u.test(name)) return null
+  if (name.replace(/[\s\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\ufffc\u{e0100}-\u{e01ef}]/gu, "") === "") return null
   return name.length >= 1 && name.length <= 80 && !/[\p{Cc}\p{Cf}]/u.test(name) ? name : null
 }
 

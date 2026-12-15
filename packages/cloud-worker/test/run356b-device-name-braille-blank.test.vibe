@@ -3,5 +3,8 @@ import { deviceName } from "../src/native-clients/device-keys.vibe"
 
 it("A device name that renders as nothing is refused", () => {
   assert.strictEqual(deviceName("\u2800\u2800"), null)
+  assert.strictEqual(deviceName("\u3164\u3164"), null)
+  assert.strictEqual(deviceName("\uffa0"), null)
+  assert.strictEqual(deviceName("\u115f\u1160"), null)
   assert.strictEqual(deviceName("Pixel 9"), "Pixel 9")
 })
