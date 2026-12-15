@@ -137,7 +137,7 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
   const status = (path: string, body: unknown = {}) => call(StatusWire, "POST", path, body)
   return {
     status: () => call(StatusWire, "GET", "/status"),
-    sendPhone: (phone) => status("/sign-in/phone", { phone }),
+    sendPhone: (phone) => status("/sign-in/phone", { phone: phone.trim() }),
     resendCode: () => status("/sign-in/resend"),
     verifyCode: (code) => status("/sign-in/code", { code }),
     checkPassword: (password) => status("/sign-in/password", { password }),
