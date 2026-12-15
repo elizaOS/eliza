@@ -196,7 +196,12 @@ export function promptFor(m: Manifest | undefined, { check }: { check: string },
     text = `${head}\n\n${lines.slice(0, n).join("\n")}${more(lines.length - n)}`;
     if (text.length <= cap) return text;
   }
-  const cut = head.slice(0, cap);
-  const last = cut.charCodeAt(cut.length - 1);
-  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
+  let cut = head.slice(0, cap);
+  while (cut.length > 0) {
+    const last = cut.charCodeAt(cut.length - 1);
+    const next = head[cut.length] ?? "";
+    if ((last >= 0xd800 && last <= 0xdbff) || cut.endsWith("\u200d") || /[\p{M}\u200d\ufe0f]/u.test(next)) cut = cut.slice(0, -1);
+    else break;
+  }
+  return cut;
 }
