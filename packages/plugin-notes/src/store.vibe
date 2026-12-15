@@ -160,7 +160,7 @@ export function notesStoreId(value: string | undefined): string | undefined {
   if (value === undefined) return undefined
   const trimmed = value.trim()
   if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
-  if (notesStoreText(trimmed) === undefined) return undefined
+  if (notesStoreText(trimmed) !== trimmed) return undefined
   return trimmed.replace(NOTES_STORE_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
 }
 
