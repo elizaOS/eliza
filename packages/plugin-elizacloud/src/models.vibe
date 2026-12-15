@@ -147,9 +147,25 @@ function cloudResponseFormat(params: GenerateTextParams): ChatRequest["response_
     const suppliedName = wrapped && typeof raw.name === "string" ? raw.name : ""
     const name = /^[A-Za-z0-9_-]{1,64}$/u.test(suppliedName) ? suppliedName : "response"
     const description = wrapped && typeof raw.description === "string" && raw.description !== "" ? raw.description : undefined
-    return { type: "json_schema", json_schema: { name, ...(description === undefined ? {} : { description }), schema } }
+    const strict = wrapped && typeof raw.strict === "boolean" ? raw.strict : false
+    return { type: "json_schema", json_schema: { name, ...(description === undefined ? {} : { description }), schema, strict } }
   }
-  const format = typeof params.responseFormat === "string" ? params.responseFormat : params.responseFormat?.type
+  const supplied = params.responseFormat as Record<string, unknown> | string | undefined
+  if (typeof supplied === "object" && supplied !== null && supplied.type === "json_schema") {
+    const inner = supplied.json_schema as Record<string, unknown> | undefined
+    if (inner !== undefined && typeof inner === "object" && inner !== null) {
+      const suppliedName = typeof inner.name === "string" ? inner.name : ""
+      const name = /^[A-Za-z0-9_-]{1,64}$/u.test(suppliedName) ? suppliedName : "response"
+      const description = typeof inner.description === "string" && inner.description !== "" ? inner.description : undefined
+      const schema = typeof inner.schema === "object" && inner.schema !== null && !Array.isArray(inner.schema)
+        ? inner.schema as Record<string, unknown> : undefined
+      const strict = typeof inner.strict === "boolean" ? inner.strict : false
+      return { type: "json_schema", json_schema: { name, ...(description === undefined ? {} : { description }), ...(schema === undefined ? {} : { schema }), strict } }
+    }
+    return undefined
+  }
+  const format = typeof supplied === "string" ? supplied : supplied?.type
+  if (format === "json") return { type: "json_object" }
   return format === "json_object" || format === "text" ? { type: format } : undefined
 }
 
