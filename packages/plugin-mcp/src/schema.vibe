@@ -87,7 +87,8 @@ export function mcpNestedParameterText(value: string | undefined): string | unde
   // A variation selector after a visible base is part of the grapheme
   // ("❤️"), not blank edge filler; a lone selector still reads as unset.
   const selector = new RegExp(`([\\uFE00-\\uFE0F\\u{E0100}-\\u{E01EF}])(?:\\s|${MCP_NESTED_PARAMETER_BLANK_RENDERING.source})*$`, "u").exec(trimmed)
-  if (selector !== null && cleaned !== "" && !cleaned.endsWith(selector[1])) cleaned += selector[1]
+  const selectorBase = selector === null ? undefined : [...trimmed.slice(0, selector.index)].at(-1)
+  if (selector !== null && selectorBase !== undefined && !/\s/u.test(selectorBase) && !new RegExp(`^(?:${MCP_NESTED_PARAMETER_BLANK_RENDERING.source})$`, "u").test(selectorBase) && cleaned !== "" && !cleaned.endsWith(selector[1])) cleaned += selector[1]
   // Keycap sequences ("1️⃣") and tag-sequence flags (black flag plus tag
   // characters) are visible graphemes too: their extenders are blank-class
   // or marks, so restore them after the trailing strip like the selector.
@@ -95,6 +96,16 @@ export function mcpNestedParameterText(value: string | undefined): string | unde
   if (grapheme !== null && cleaned !== "" && !cleaned.endsWith(grapheme[1])) {
     const base = grapheme[1].startsWith("\u{1F3F4}") ? "\u{1F3F4}" : grapheme[1][0]
     if (cleaned.endsWith(base)) cleaned += grapheme[1].slice(base.length)
+  }
+  // Other trailing grapheme extenders are visible too: Mongolian free
+  // variation selectors, the combining grapheme joiner, and a ZWJ/ZWNJ
+  // directly after an Indic virama select the rendered form, so restore
+  // them like the selector when they directly follow a visible base; a
+  // lone or whitespace-dangling extender still reads as unset/stripped.
+  const extender = new RegExp(`([\\u180B-\\u180D\\u180F\\u034F]|[\\u094D\\u09CD\\u0A4D\\u0ACD\\u0B4D\\u0BCD\\u0C4D\\u0CCD\\u0D4D\\u0DCA\\u17D1\\u17D3\\u1B44\\uA98B\\uA9C0][\\u200C\\u200D])(?:\\s|${MCP_NESTED_PARAMETER_BLANK_RENDERING.source})*$`, "u").exec(trimmed)
+  const extenderBase = extender === null ? undefined : [...trimmed.slice(0, extender.index)].at(-1)
+  if (extender !== null && extenderBase !== undefined && !/\s/u.test(extenderBase) && !new RegExp(`^(?:${MCP_NESTED_PARAMETER_BLANK_RENDERING.source})$`, "u").test(extenderBase) && cleaned !== "" && !cleaned.endsWith(extender[1])) {
+    cleaned += cleaned.endsWith(extender[1][0]) ? extender[1].slice(1) : extender[1]
   }
   return cleaned.replace(MCP_NESTED_PARAMETER_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
 }

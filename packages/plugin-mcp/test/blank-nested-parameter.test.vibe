@@ -1,6 +1,6 @@
 // spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"; spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"
 import { assert, it } from "@effect/vitest"
-import { mcpNestedParameterId, mcpNestedParameterText } from "../src/schema.vibe"
+import { mcpNestedParameterId, mcpNestedParameterText, mcpToolParameters } from "../src/schema.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(mcpNestedParameterText("\u200b"), undefined)
@@ -35,4 +35,22 @@ it("visible graphemes and s-ending text survive blank cleaning", () => {
   assert.strictEqual(mcpNestedParameterText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
   assert.strictEqual(mcpNestedParameterText("#\uFE0F\u20E3"), "#\uFE0F\u20E3")
   assert.strictEqual(mcpNestedParameterText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(mcpNestedParameterText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(mcpNestedParameterText("hello \u{E0100}"), "hello")
+  assert.strictEqual(mcpNestedParameterText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(mcpNestedParameterText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(mcpNestedParameterText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(mcpNestedParameterText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(mcpNestedParameterText("\u180B"), undefined)
+  assert.strictEqual(mcpNestedParameterText("\u034F"), undefined)
+})
+
+it("blank-named nested required property and its required entry disappear", () => {
+  const [parameter] = mcpToolParameters({ type: "object", properties: { outer: { type: "object", properties: { "\u200b": { type: "string" }, visible: { type: "string" } }, required: ["\u200b", "visible"] } } })
+  const projected = JSON.stringify(parameter?.schema)
+  assert.strictEqual(projected.includes("\u200b"), false)
+  assert.strictEqual(projected.includes("visible"), true)
 })
