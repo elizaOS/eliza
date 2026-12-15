@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { terminalSession } from "../src/billing/checkout-readback.vibe"
+
+it("A paid checkout naming no subscription closes", () => {
+  assert.deepStrictEqual(terminalSession({ status: "complete", payment_status: "paid", subscription: null } as never), { kind: "closed" })
+  assert.deepStrictEqual(terminalSession({ status: "complete", payment_status: "paid", subscription: "sub_1" } as never), { kind: "closed", subscriptionId: "sub_1" })
+  assert.deepStrictEqual(terminalSession({ status: "open", payment_status: "unpaid", subscription: null } as never), { kind: "pending" })
+})

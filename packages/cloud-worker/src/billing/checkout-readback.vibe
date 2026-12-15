@@ -46,10 +46,10 @@ effect function expireAndSee(scope: CheckoutScope, target: CheckoutReference, kn
   return after.kind === "applied" && matchesSession(scope, target, after.value, live) ? after.value : undefined
 }
 
-function terminalSession(session: StripeCheckoutSession | undefined): CheckoutSettlement {
+export function terminalSession(session: StripeCheckoutSession | undefined): CheckoutSettlement {
   if (session?.status === "expired") return closed
-  if (session?.status === "complete" && session.payment_status === "paid" && session.subscription !== null)
-    return { kind: "closed", subscriptionId: session.subscription }
+  if (session?.status === "complete" && session.payment_status === "paid")
+    return session.subscription === null ? closed : { kind: "closed", subscriptionId: session.subscription }
   return pending
 }
 
