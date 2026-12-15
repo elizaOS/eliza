@@ -16,8 +16,10 @@ describe("observeTaskWakes wake times", () => {
         try observeTaskWakes((wake) => { observed.push(wake.kind) }, { remotePushEnabled: true }, port as never)
         handler?.({ kind: "refresh", identifier: "ai.eliza.tasks.refresh", deadlineSec: 25, firedAtMs: 1700000000000.5, payload: {} })
         handler?.({ kind: "processing", identifier: "ai.eliza.tasks.processing", deadlineSec: -5, firedAtMs: 1700000000000, payload: {} })
+        handler?.({ kind: "refresh", identifier: "ai.eliza.tasks.refresh", deadlineSec: 25, firedAtMs: -1, payload: {} })
+        handler?.({ kind: "processing", identifier: "ai.eliza.tasks.processing", deadlineSec: 25, firedAtMs: 1700000000000, payload: {} })
       })
     }
-    try Effect.try(() => assert.deepStrictEqual(observed, []))
+    try Effect.try(() => assert.deepStrictEqual(observed, ["processing"]))
   })
 })
