@@ -188,9 +188,13 @@ export effect function addGraphEntity(space: string, entityId: string, entityNam
 }
 
 export effect function addGraphRelationship(edge: GraphEdge) {
-  if (graphRelationText(edge.relation) === undefined) throw new RelationshipStoreFailure({ reason: "Graph mutation refused: blank-rendering relation label" })
+  const relation = graphRelationText(edge.relation)
+  if (relation === undefined) throw new RelationshipStoreFailure({ reason: "Graph mutation refused: blank-rendering relation label" })
   const store = try GraphStore
-  return try store.mutate({ type: "addRelationship", edge })
+  // The cleaned label is what is stored, so labels differing only by
+  // blank-rendering edges record one identical edge; visible interior
+  // characters stay as given.
+  return try store.mutate({ type: "addRelationship", edge: { ...edge, relation } })
 }
 
 export effect function recordGraphIdentity(claim: GraphIdentity) {

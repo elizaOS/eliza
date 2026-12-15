@@ -25,4 +25,6 @@ it("record no relationship under a blank-rendering relation label", () => {
   assert.strictEqual(graphRelationText("knows\u200bwell"), "knows\u200bwell")
   assert.strictEqual(graphRelationId("knows"), "knows")
   assert.strictEqual(graphRelationId("kno\u200bws"), undefined)
+  assert.strictEqual(graphRelationText("knows\u200b"), "knows")
+  assert.strictEqual(graphRelationText("\u200bknows"), "knows")
 })
