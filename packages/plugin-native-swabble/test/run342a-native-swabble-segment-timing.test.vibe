@@ -1,0 +1,23 @@
+import { assert, describe, it } from "@effect/vitest"
+import { observeWakeTranscript, type WakeLease } from "../src/index.vibe"
+
+describe("observeWakeTranscript segment timing", () => {
+  it.effect("forwards no wake transcript by a segment timing that cannot hold", effect () => {
+    const lease: WakeLease = { leaseId: "listener-1", enabled: true, microphoneGranted: true, ownerEnabled: true }
+    const seen: string[] = []
+    let handler: ((event: unknown) => void) | undefined
+    const port = {
+      addListener: async (_name: string, listener: (event: unknown) => void) => {
+        handler = listener
+        return { remove: async () => {} }
+      },
+    }
+    try scoped(effect {
+      try observeWakeTranscript(() => lease, (event) => { seen.push(event.transcript) }, port as never)
+      handler?.({ transcript: "early", isFinal: true, segments: [{ text: "early", start: -1, duration: 0.5, isFinal: true }] })
+      handler?.({ transcript: "backwards", isFinal: true, segments: [{ text: "backwards", start: 0, duration: -0.5, isFinal: true }] })
+      handler?.({ transcript: "play music", isFinal: true, segments: [{ text: "play music", start: 0, duration: 0.5, isFinal: true }] })
+    })
+    try Effect.try(() => assert.deepStrictEqual(seen, ["play music"]))
+  })
+})
