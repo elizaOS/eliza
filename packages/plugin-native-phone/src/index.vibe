@@ -55,7 +55,10 @@ export effect function openNativePhoneDialer(
   device: PhoneClient = phoneClient(),
   options: PhoneAuthorityOptions = {},
 ) {
-  try authorizePhoneOperation(device, options, "OpenPhoneDialer")
+  const { authority } = try authorizePhoneOperation(device, options, "OpenPhoneDialer")
+  if (number.replace(/[\u200B-\u200D\uFEFF]/g, "").trim() === "") {
+    throw new NativePhoneRefused({ operation: "OpenPhoneDialer", authority })
+  }
   return try tryPromise(() => device.dial(number))
 }
 
@@ -64,7 +67,10 @@ export effect function placeNativePhoneCall(
   device: PhoneClient = phoneClient(),
   options: PhoneAuthorityOptions = {},
 ) {
-  try authorizePhoneOperation(device, options, "PlaceNativeCall")
+  const { authority } = try authorizePhoneOperation(device, options, "PlaceNativeCall")
+  if (number.replace(/[\u200B-\u200D\uFEFF]/g, "").trim() === "") {
+    throw new NativePhoneRefused({ operation: "PlaceNativeCall", authority })
+  }
   return try tryPromise(() => device.placeCall(number))
 }
 

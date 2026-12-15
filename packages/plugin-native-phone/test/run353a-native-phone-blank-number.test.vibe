@@ -1,0 +1,28 @@
+import { assert, describe, it } from "@effect/vitest"
+import { NativePhoneRefused, openNativePhoneDialer, placeNativePhoneCall } from "../src/index.vibe"
+
+describe("phone blank-rendering number", () => {
+  it.effect("dials and calls no number that renders as nothing", effect () => {
+    const dialled: string[] = []
+    const status = {
+      voiceCapable: true,
+      roles: { dialer: { available: true, held: true, eligible: true } },
+      defaultDialer: "com.android.dialer",
+      permissions: { phoneState: "granted", callLog: "granted" },
+    }
+    const device = {
+      status: async () => status,
+      dial: async (number: string) => { dialled.push(number); return {} },
+      placeCall: async (number: string) => { dialled.push(number); return {} },
+    }
+    const dialRefused = openNativePhoneDialer("\u200b", device as never)
+      catch (error) => error instanceof NativePhoneRefused ? "refused" : "other"
+    const callRefused = placeNativePhoneCall("\u200b", device as never)
+      catch (error) => error instanceof NativePhoneRefused ? "refused" : "other"
+    try Effect.try(() => {
+      assert.strictEqual(dialRefused, "refused")
+      assert.strictEqual(callRefused, "refused")
+      assert.deepStrictEqual(dialled, [])
+    })
+  })
+})
