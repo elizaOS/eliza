@@ -85,14 +85,20 @@ const ECHO_PROCLITIC_SUFFIX_RE = new RegExp(
   "u",
 )
 
-const ECHO_INVISIBLE_RE = /[\u00ad\u200b-\u200d\u2060\ufeff]+/gu
+const ECHO_INVISIBLE_RE =
+  /[\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180e\u2800\u3164\ufe00-\ufe0f\uffa0\u{e0100}-\u{e01ef}]+/gu
 const ECHO_SEPARATOR_RE = /[\s_\-\u2010-\u2015\u2212]+/gu
 
+function stripInvisibleChars(value: string): string {
+  return value.replace(ECHO_INVISIBLE_RE, "")
+}
+
+function normalizeClusterId(value: string): string {
+  return stripInvisibleChars(value).trim()
+}
+
 function normalizeEchoCandidate(value: string): string {
-  return value
-    .normalize("NFKC")
-    .toLowerCase()
-    .replace(ECHO_INVISIBLE_RE, "")
+  return stripInvisibleChars(value.normalize("NFKC").toLowerCase())
     .replace(ECHO_SEPARATOR_RE, " ")
     .trim()
 }
@@ -393,7 +399,10 @@ effect function validateScrubResult(
   const assignedSurrogates = new Map<string, string>()
   if (options.pseudonymAssignments) {
     for (const assignment of options.pseudonymAssignments) {
-      assignedSurrogates.set(assignment.entityClusterId.trim(), assignment.surrogate)
+      const normalizedKey = normalizeClusterId(assignment.entityClusterId)
+      if (normalizedKey.length > 0) {
+        assignedSurrogates.set(normalizedKey, assignment.surrogate)
+      }
     }
   }
   const seenClusterSurrogates = new Map<string, string>()
@@ -426,20 +435,21 @@ effect function validateScrubResult(
         } is not present in the source text`,
       )
     }
+    const clusterKey = typeof verdict.entityClusterId === "string"
+      ? normalizeClusterId(verdict.entityClusterId)
+      : undefined
     if (
       verdict.entityClusterId !== undefined
-      && (typeof verdict.entityClusterId !== "string"
-        || verdict.entityClusterId.trim().length === 0)
+      && (clusterKey === undefined || clusterKey.length === 0)
     ) {
       throw new PiiScrubFabricationError(
         `verdict for ${JSON.stringify(verdict.span)} has invalid entityClusterId`,
       )
     }
-    const clusterKey = verdict.entityClusterId?.trim()
     if (verdict.kind === "pii") {
       if (
         typeof verdict.replacement !== "string"
-        || verdict.replacement.replace(ECHO_INVISIBLE_RE, "").trim().length === 0
+        || stripInvisibleChars(verdict.replacement).trim().length === 0
       ) {
         throw new PiiScrubFabricationError(
           `pii verdict for ${

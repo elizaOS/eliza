@@ -60,6 +60,24 @@ it.effect("rejects replacements that obfuscate raw-span echoes with invisible ch
   )
   assertFabricationError(unicodeDashEcho, "echoes the raw span")
 
+  const invisibleSeparatorEcho = try Effect.flip(
+    assertValidScrubResult(
+      {
+        modelId: "test-scrub-model",
+        rulesetVersion: RULESET_VERSION,
+        verdicts: [
+          { kind: "pii", span: "Alice Smith", replacement: "Ali\u2063ce Smith" },
+        ],
+      },
+      {
+        rulesetVersion: RULESET_VERSION,
+        text: "Contact Alice Smith soon",
+        requiredSpans: ["Alice Smith"],
+      },
+    ),
+  )
+  assertFabricationError(invisibleSeparatorEcho, "echoes the raw span")
+
   const invisibleOnly = try Effect.flip(
     assertValidScrubResult(
       {
@@ -77,6 +95,42 @@ it.effect("rejects replacements that obfuscate raw-span echoes with invisible ch
     ),
   )
   assertFabricationError(invisibleOnly, "missing a replacement")
+
+  const formatOnly = try Effect.flip(
+    assertValidScrubResult(
+      {
+        modelId: "test-scrub-model",
+        rulesetVersion: RULESET_VERSION,
+        verdicts: [
+          { kind: "pii", span: "Alice Smith", replacement: "\u2063" },
+        ],
+      },
+      {
+        rulesetVersion: RULESET_VERSION,
+        text: "Contact Alice Smith soon",
+        requiredSpans: ["Alice Smith"],
+      },
+    ),
+  )
+  assertFabricationError(formatOnly, "missing a replacement")
+
+  const fillerOnly = try Effect.flip(
+    assertValidScrubResult(
+      {
+        modelId: "test-scrub-model",
+        rulesetVersion: RULESET_VERSION,
+        verdicts: [
+          { kind: "pii", span: "Alice Smith", replacement: "\u2800\u3164" },
+        ],
+      },
+      {
+        rulesetVersion: RULESET_VERSION,
+        text: "Contact Alice Smith soon",
+        requiredSpans: ["Alice Smith"],
+      },
+    ),
+  )
+  assertFabricationError(fillerOnly, "missing a replacement")
 
   try assertValidScrubResult(
     {
@@ -124,6 +178,59 @@ it.effect("enforces assigned and intra-batch surrogate consistency across whites
     ),
   )
   assertFabricationError(paddedMismatch, "mismatches assigned surrogate")
+
+  const invisiblePrefixedMismatch = try Effect.flip(
+    assertValidScrubResult(
+      {
+        modelId: "test-scrub-model",
+        rulesetVersion: RULESET_VERSION,
+        verdicts: [
+          {
+            kind: "pii",
+            span: "Alice Smith",
+            replacement: "Fabricated Person",
+            entityClusterId: "\u200bcluster-1",
+          },
+        ],
+      },
+      {
+        rulesetVersion: RULESET_VERSION,
+        text: "Contact Alice Smith soon",
+        requiredSpans: ["Alice Smith"],
+        pseudonymAssignments: [
+          {
+            entityClusterId: "cluster-1",
+            surrogate: "Elena Vance",
+            kind: "person",
+          },
+        ],
+      },
+    ),
+  )
+  assertFabricationError(invisiblePrefixedMismatch, "mismatches assigned surrogate")
+
+  const invisibleClusterId = try Effect.flip(
+    assertValidScrubResult(
+      {
+        modelId: "test-scrub-model",
+        rulesetVersion: RULESET_VERSION,
+        verdicts: [
+          {
+            kind: "pii",
+            span: "Alice Smith",
+            replacement: "Elena Vance",
+            entityClusterId: "\u200b\u2063",
+          },
+        ],
+      },
+      {
+        rulesetVersion: RULESET_VERSION,
+        text: "Contact Alice Smith soon",
+        requiredSpans: ["Alice Smith"],
+      },
+    ),
+  )
+  assertFabricationError(invisibleClusterId, "invalid entityClusterId")
 
   const intraBatchConflict = try Effect.flip(
     assertValidScrubResult(
