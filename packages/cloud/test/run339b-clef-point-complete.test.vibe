@@ -3,5 +3,10 @@ import { turnLooksComplete } from "../src/clef-decisions.vibe"
 
 it("A turn ending in the word point is finished", () => {
   assert.strictEqual(turnLooksComplete("That is the point."), true)
+  assert.strictEqual(turnLooksComplete("that's the point"), true)
   assert.strictEqual(turnLooksComplete("It costs three point"), false)
+  assert.strictEqual(turnLooksComplete("the rate is twenty point"), false)
+  assert.strictEqual(turnLooksComplete("it weighs one hundred point"), false)
+  assert.strictEqual(turnLooksComplete("it is twenty-one point"), false)
+  assert.strictEqual(turnLooksComplete("we went there and"), false)
 })
