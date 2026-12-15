@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { classifyScreenSignal } from "../src/signals.vibe"
+
+describe("classifyScreenSignal screen saver label", () => {
+  it.effect("classifies a screen saver signal as screen blank", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(classifyScreenSignal({ classification: "screen saver", foreground: true }), "ScreenBlank")
+      assert.strictEqual(classifyScreenSignal({ classification: "foreground", foreground: true }), "ForegroundUse")
+    })
+  })
+})
