@@ -120,7 +120,7 @@ export function blankText(t: number[]): boolean {
 
 //@ pure
 function isContinuation(c: number): boolean {
-  return c >= 128 && c <= 191
+  return Number.isInteger(c) && c >= 128 && c <= 191
 }
 
 //@ pure
@@ -128,7 +128,7 @@ function utf8Width(b: number[], i: number): number {
   //@ requires 0 <= i && i < b.length
   //@ ensures 0 <= \result && i + \result <= b.length
   const a = b[i]
-  if (a >= 0 && a < 128) return 1
+  if (Number.isInteger(a) && a >= 0 && a < 128) return 1
   if (a < 194 || a > 244 || i + 1 >= b.length) return 0
   const c = b[i + 1]
   if (a < 224) return isContinuation(c) ? 2 : 0

@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { utf8Valid } from "../src/client/relay-frames.ts"
+
+it("A value that is not a byte is not utf8 text", () => {
+  assert.strictEqual(utf8Valid([65, -1]), false)
+  assert.strictEqual(utf8Valid([65.5]), false)
+  assert.strictEqual(utf8Valid([65, 195, 169]), true)
+})
