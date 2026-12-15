@@ -77,7 +77,8 @@ function canonicalOf(value: unknown): string {
     const entries = Object.entries(value).filter(([, item]) => item !== undefined).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
     return `{${entries.map(([name, item]) => `${JSON.stringify(name)}:${canonicalOf(item)}`).join(",")}}`
   }
-  if (value === null || typeof value === "string" || typeof value === "number" || typeof value === "boolean") return JSON.stringify(value)
+  if (typeof value === "number") return Object.is(value, -0) ? "-0" : String(value)
+  if (value === null || typeof value === "string" || typeof value === "boolean") return JSON.stringify(value)
   throw new TypeError("digestOf only digests plain JSON values")
 }
 
