@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { deepLinksClient } from "../src/bridges/deep-links.vibe"
+
+it("No followed link opens whose url carries a space", async () => {
+  const plugin = { pending: async () => ({ link: { receipt: 1, url: "https://example.com/a b" } }) } as never
+  const client = deepLinksClient(async () => {}, plugin)
+  let refused = false
+  try { await client.poll() } catch { refused = true }
+  assert.strictEqual(refused, true)
+})
