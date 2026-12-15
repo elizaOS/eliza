@@ -1,6 +1,6 @@
 // spec/embeddings/index.md, "Story: Embed every input in the configured vector space"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
 import { assert, it } from "@effect/vitest"
-import { embeddingErrorCodeId, embeddingErrorCodeText } from "../src/embedding.vibe"
+import { embeddingErrorCodeId, embeddingErrorCodeText, embeddingErrorCodeValue } from "../src/embedding.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(embeddingErrorCodeText("\u200b"), undefined)
@@ -25,4 +25,7 @@ it("read no blank-rendering embedding error code", () => {
   assert.strictEqual(embeddingErrorCodeText("ERR\u200bOR"), "ERR\u200bOR")
   assert.strictEqual(embeddingErrorCodeId("E1"), "E1")
   assert.strictEqual(embeddingErrorCodeId("E\u200b1"), undefined)
+  assert.strictEqual(embeddingErrorCodeValue("\u200bCONFIDENTIAL_INFERENCE_DENIED"), "CONFIDENTIAL_INFERENCE_DENIED")
+  assert.strictEqual(embeddingErrorCodeValue("ERR\u200bOR"), "ERROR")
+  assert.strictEqual(embeddingErrorCodeValue("\u200b"), undefined)
 })

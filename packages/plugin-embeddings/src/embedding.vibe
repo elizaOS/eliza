@@ -96,6 +96,15 @@ export function embeddingErrorCodeId(value: string | undefined): string | undefi
   return trimmed.replace(EMBEDDING_ERROR_CODE_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
 }
 
+// An error code is a parsed token compared against expected codes, not
+// visible text recorded as given: blank-rendering characters name nothing
+// wherever they sit, so they are stripped throughout before the code is
+// stored or compared, while an all-blank code still reads as absent.
+export function embeddingErrorCodeValue(value: string | undefined): string | undefined {
+  const cleaned = embeddingErrorCodeText(value)
+  return cleaned === undefined ? undefined : cleaned.replace(EMBEDDING_ERROR_CODE_BLANK_RENDERING, "").trim()
+}
+
   /** @throws {never} */
   export function readResponseHeaders(response: Response): Record<string, string> {
     const out: Record<string, string> = {}
@@ -117,8 +126,8 @@ export function embeddingErrorCodeId(value: string | undefined): string | undefi
     let current: unknown = cause
     for (let depth = 0; depth < 6 && typeof current === "object" && current !== null; depth += 1) {
       const record = current as { code?: unknown; status?: unknown; statusCode?: unknown; cause?: unknown }
-      if (code === undefined && typeof record.code === "string" && embeddingErrorCodeText(record.code) !== undefined) {
-        code = record.code
+      if (code === undefined && typeof record.code === "string") {
+        code = embeddingErrorCodeValue(record.code)
       }
       if (status === undefined) {
         const candidate = typeof record.statusCode === "number"
@@ -135,8 +144,8 @@ export function embeddingErrorCodeId(value: string | undefined): string | undefi
     return { message, code, status }
   }
 }
-import { embeddingErrorCodeId, embeddingErrorCodeText, extractErrorInfo, readResponseHeaders } from node
-export { embeddingErrorCodeId, embeddingErrorCodeText }
+import { embeddingErrorCodeId, embeddingErrorCodeText, embeddingErrorCodeValue, extractErrorInfo, readResponseHeaders } from node
+export { embeddingErrorCodeId, embeddingErrorCodeText, embeddingErrorCodeValue }
 import { requestEmbedding } from "./request.egress.vibe"
 
 function normalizeBaseUrl(baseUrl: string): string {
