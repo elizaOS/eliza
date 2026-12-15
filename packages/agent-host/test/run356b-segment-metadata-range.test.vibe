@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { segmentMetadataOf } from "../src/conversation/history.vibe"
+
+const valid = { type: "message-content-segment", messageId: "123e4567-e89b-12d3-a456-426614174000", sourceKind: "message-text", sourceRevision: "1", segmentVersion: 1, ordinal: 0, byteStart: 0, byteEnd: 2, segmentSha256: "a".repeat(64), timestamp: 1 }
+
+it("Segment metadata with an impossible range is refused", () => {
+  assert.isDefined(segmentMetadataOf(valid))
+  assert.isUndefined(segmentMetadataOf({ ...valid, byteEnd: -1 }))
+  assert.isUndefined(segmentMetadataOf({ ...valid, ordinal: 0.5 }))
+  assert.isUndefined(segmentMetadataOf({ ...valid, segmentSha256: "not-a-digest" }))
+})
