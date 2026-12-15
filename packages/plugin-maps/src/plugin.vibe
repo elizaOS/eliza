@@ -174,9 +174,11 @@ function coordinatesOf(params: Params): Coordinate | undefined {
   return typeof latitude === "number" && typeof longitude === "number" && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180 ? { latitude, longitude } : undefined
 }
 
+const streetSuffix = /\b(?:street|st|avenue|ave|road|rd|boulevard|blvd|lane|ln|drive|dr|court|ct|place|pl|square|sq|terrace|ter|highway|hwy|parkway|pkwy|alley|trail|trl|circle|cir|way)\.?$/iu
+
 export function addressArea(address: string | undefined): string | undefined {
   const parts = (address ?? "").split(",").map((part) => part.trim()).filter(Boolean)
-  const street = parts.length > 1 && (parts.length >= 3 || /\d/.test(parts[0] ?? ""))
+  const street = parts.length > 1 && (parts.length >= 3 || /\d/.test(parts[0] ?? "") || streetSuffix.test(parts[0] ?? ""))
   const area = (street ? parts.slice(1) : parts).map((part) => part.split(/\s+/).filter((word) => !/\d/.test(word)).join(" ")).filter(Boolean).slice(-3)
   return area.length === 0 ? undefined : area.join(", ")
 }
