@@ -197,17 +197,18 @@ export effect function confirmClearTodos(ownerId: string, key: string, affirmed:
   return try store.mutate(ownerId, { type: "confirmClear", key, affirmed })
 }
 
-function parseTarget(target: string, state: Todos): { readonly content: string; readonly todoId: number } {
+function parseTarget(target: string, state: Todos): { readonly content: string; readonly todoId: number; readonly candidates: readonly Todo[] } {
   const trimmed = target.trim()
   const refMatch = /^t-(\d+)$/u.exec(trimmed)
   if (refMatch) {
     const parsed = Number(refMatch[1])
-    if (Number.isSafeInteger(parsed) && parsed > 0) return { content: `t-${parsed}`, todoId: parsed }
+    if (Number.isSafeInteger(parsed) && parsed > 0) return { content: `t-${parsed}`, todoId: parsed, candidates: [] }
   }
   const normalized = normalizeTodoText(trimmed)
-  const looseMatches = [...new Set(state.todos.filter((t) => normalizeTodoText(t.content) === normalized).map((t) => t.content))]
-  if (looseMatches.length === 1) return { content: looseMatches[0], todoId: 0 }
-  return { content: trimmed, todoId: 0 }
+  const looseMatches = state.todos.filter((t) => normalizeTodoText(t.content) === normalized)
+  if (looseMatches.length > 1) return { content: trimmed, todoId: 0, candidates: looseMatches }
+  if (looseMatches.length === 1) return { content: looseMatches[0].content, todoId: 0, candidates: [] }
+  return { content: trimmed, todoId: 0, candidates: [] }
 }
 
 function statusFilterOf(raw: string): TodoListFilter {
@@ -323,10 +324,22 @@ async function runTodoTargetMutation(
   }) => Promise<Todos>,
   formatSuccess: (content: string) => string,
   suggestNearMiss = false,
+  renamed?: string,
 ) {
   return withOwnerTodos(runtime, async (service, ownerId) => {
     const before = await runPromise(service.getState(ownerId))
-    const { content, todoId } = parseTarget(target, before)
+    const { content, todoId, candidates } = parseTarget(target, before)
+    const asked = todoId > 0 ? content : target.trim()
+    const replayed = messageId !== undefined && before.mutations.some((mutation) =>
+      mutation.key.startsWith(`${messageId}:${actionTag}:`) &&
+      normalizeTodoText(mutation.request.requestContent) === normalizeTodoText(asked) &&
+      (renamed === undefined || mutation.request.requestRenamed === renamed))
+    if (replayed) {
+      return { filed: [] as const, text: "That request was already recorded. Nothing changed.", data: { outcome: "replayed" } }
+    }
+    if (candidates.length > 1) {
+      return { refused: `${candidates.length} to-dos match "${target}", so nothing was changed. Which one did you mean: ${candidates.map((t) => `"${t.content}" (t-${t.todoId})`).join(", ")}?` }
+    }
     const key = `${messageId ?? "msg"}:${actionTag}:${todoId || content}`
     const after = await mutate({ service, ownerId, before, content, todoId, key })
     if (after.lastOutcome === "Missed") {
@@ -412,6 +425,8 @@ export const todosAction = defineAction(todoActionInstance, {
         input.target,
         ({ service, ownerId, key, content, todoId }) => service.rename(ownerId, key, content, todoId, renamed),
         (content) => `Renamed "${content}" to "${renamed}".`,
+        false,
+        renamed,
       )
     },
     Delete: (input, tools) =>
