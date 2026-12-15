@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { gmailAddress } from "../src/billing/grant-codes.vibe"
+
+it("No gmail address reads whose local part is not dot-separated atoms", () => {
+  assert.strictEqual(gmailAddress(".a..b.@gmail.com"), undefined)
+  assert.strictEqual(gmailAddress("a.b+tag@gmail.com"), "a.b+tag@gmail.com")
+  assert.strictEqual(gmailAddress("a@googlemail.com"), undefined)
+})
