@@ -68,12 +68,21 @@ const MOUNT_OWNERS: ReadonlyMap<string, string> = new Map([
 
 export effect function rewriteFstabAvbOwners(content: string, sourceLabel: string) {
   const seen = new Set<string>()
+  const mounts = new Set<string>()
   const out: string[] = []
   for (const line of content.split("\n")) {
-    const block = /^\s*([^#\s]+)\s/.exec(line)?.[1]
+    const fields = /^\s*([^#\s]+)\s+(\S+)/.exec(line)
+    const block = fields?.[1]
     if (block === undefined) {
       out.push(line)
       continue
+    }
+    const mount = fields?.[2]
+    if (mount !== undefined) {
+      if (mounts.has(mount)) {
+        throw new VerifiedBootStagingRefused({ target: sourceLabel, message: `Duplicate mount point ${mount} in ${sourceLabel}` })
+      }
+      mounts.add(mount)
     }
     const slash = block.lastIndexOf("/")
     const part = slash < 0 ? block : block.slice(slash + 1)
