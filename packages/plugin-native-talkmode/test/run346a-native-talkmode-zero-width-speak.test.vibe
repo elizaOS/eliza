@@ -1,0 +1,27 @@
+import { assert, describe, it } from "@effect/vitest"
+import { TalkSessionRefused, speakTalkMode } from "../src/index.vibe"
+
+describe("speakTalkMode zero-width text", () => {
+  it.effect("speaks no text that renders as nothing", effect () => {
+    let spoken = 0
+    const session = {
+      conversationId: "talk-1", ownerSession: true, active: true,
+      captureLease: true, outputFocus: true, onCall: false,
+    }
+    const port = {
+      speak: async () => { spoken += 1; return { completed: true, interrupted: false, usedSystemTts: false } },
+    }
+    const refused = speakTalkMode(session, { text: "\u200b" }, port as never) catch (error) =>
+      error instanceof TalkSessionRefused ? "refused" : "unexpected"
+    const refusedJoiner = speakTalkMode(session, { text: "\u200d" }, port as never) catch (error) =>
+      error instanceof TalkSessionRefused ? "refused" : "unexpected"
+    const refusedHyphen = speakTalkMode(session, { text: " \u00ad " }, port as never) catch (error) =>
+      error instanceof TalkSessionRefused ? "refused" : "unexpected"
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.strictEqual(refusedJoiner, "refused")
+      assert.strictEqual(refusedHyphen, "refused")
+      assert.strictEqual(spoken, 0)
+    })
+  })
+})
