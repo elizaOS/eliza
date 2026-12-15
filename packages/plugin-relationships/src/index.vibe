@@ -167,7 +167,13 @@ export effect function addGraphRelationship(edge: GraphEdge) {
 
 export effect function recordGraphIdentity(claim: GraphIdentity) {
   const store = try GraphStore
-  return try store.mutate({ type: "recordIdentity", claim })
+  const scoped = {
+    tenant: claim.tenant.trim(),
+    entity: claim.entity.trim(),
+    identitySource: claim.identitySource.trim(),
+    identityValue: claim.identityValue.trim(),
+  }
+  return try store.mutate({ type: "recordIdentity", claim: scoped })
 }
 
 export effect function mergeEntities(tenant: string, targetId: string, sourceIds: readonly string[]) {
