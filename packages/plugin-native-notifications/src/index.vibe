@@ -47,6 +47,7 @@ function defaultRowAccess(row: NoticeRow): NoticeRowAccess {
 function appAllowsPreview(status: MirrorStatus, row: NoticeRow, previewsEnabled: boolean): boolean {
   if (!previewsEnabled) return false
   if (row.source === "own") return true
+  if (row.appLabel.replace(/[\s\u200b\ufeff\u2060]/gu, "") === "") return false
   const matched = status.apps.filter((app) => app.label === row.appLabel)
   return matched.length > 0 && matched.every((app) => app.available && app.preview)
 }
