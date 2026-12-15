@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { phoneAuthorityFromStatus } from "../src/index.vibe"
+
+describe("phoneAuthorityFromStatus permission spelling", () => {
+  it.effect("reads a granted permission however its spelling names it", effect () => {
+    const status = {
+      voiceCapable: true,
+      roles: { dialer: { available: true, held: true, eligible: true } },
+      defaultDialer: "com.android.dialer",
+      permissions: { phoneState: " Granted ", callLog: "GRANTED" },
+    }
+    const authority = phoneAuthorityFromStatus(status as never)
+    try Effect.try(() => {
+      assert.strictEqual(authority.callGrant, true)
+      assert.strictEqual(authority.historyGrant, true)
+    })
+  })
+})
