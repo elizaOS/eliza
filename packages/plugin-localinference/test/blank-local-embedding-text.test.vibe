@@ -4,6 +4,8 @@ import { localEmbeddingText } from "../src/embeddings.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(localEmbeddingText("\u200b"), undefined)
+  assert.strictEqual(localEmbeddingText("\u11A7"), undefined)
+  assert.strictEqual(localEmbeddingText("\u11FF"), undefined)
   assert.strictEqual(localEmbeddingText("\u2800"), undefined)
   assert.strictEqual(localEmbeddingText("\uFFFC"), undefined)
   assert.strictEqual(localEmbeddingText("\u{16FE4}"), undefined)
