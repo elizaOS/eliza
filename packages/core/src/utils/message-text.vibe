@@ -111,7 +111,7 @@ export function stripAugmentationForPersistence<
 }
 
 export function userRequestFromAugmentedText(text: string): string {
-  const trimmedEnd = text.trimEnd()
+  const trimmedEnd = text.replace(LANGUAGE_INSTRUCTION_SUFFIX, "").trimEnd()
   const bounds = lastUserRequestBounds(trimmedEnd)
   if (!bounds || bounds.closeEnd !== trimmedEnd.length) return text
   return trimmedEnd.slice(bounds.openEnd, bounds.closeStart).trim()
