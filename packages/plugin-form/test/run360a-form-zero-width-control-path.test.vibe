@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { resolveFormDefinition } from "../src/definition.vibe"
+
+describe("resolveFormDefinition zero-width control path", () => {
+  it.effect("names a form field by the path its zero-width characters hide", effect () => {
+    const definition = try resolveFormDefinition({ formId: "intake", controls: [{ name: "na\u200bme" }] })
+    try Effect.try(() => {
+      assert.deepStrictEqual(definition.order, ["name"])
+      assert.strictEqual(definition.fields[0]?.path, "name")
+    })
+  })
+})
