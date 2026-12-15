@@ -208,7 +208,7 @@ export effect function resolveFormDefinition(input: FormDefinitionInput): Resolv
   return {
     formId,
     title: input.title?.trim() || formId,
-    description: input.description?.trim() || "",
+    description: (input.description ?? "").replace(/[\s\u200b\ufeff\u2060]/gu, "") ? (input.description ?? "").trim() : "",
     ttlMs,
     fields,
     fieldMap,

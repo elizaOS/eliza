@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { resolveFormDefinition } from "../src/definition.vibe"
+
+describe("resolveFormDefinition blank-rendering description", () => {
+  it.effect("describes no form by a description that renders as nothing", effect () => {
+    const blank = try resolveFormDefinition({
+      formId: "onboarding", description: "\u200b", controls: [{ name: "name" }],
+    })
+    const real = try resolveFormDefinition({
+      formId: "onboarding", description: " Intake notes ", controls: [{ name: "name" }],
+    })
+    try Effect.try(() => {
+      assert.strictEqual(blank.description, "")
+      assert.strictEqual(real.description, "Intake notes")
+    })
+  })
+})
