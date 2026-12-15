@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { isAffirmativeConfirmationReply } from "../src/utils/confirmation.vibe"
+
+const reply = (text: string) => ({ content: { text } }) as never
+
+it("A thumbs up settles a confirmation", () => {
+  assert.isTrue(isAffirmativeConfirmationReply(reply("👍")))
+  assert.isTrue(isAffirmativeConfirmationReply(reply("👍🏽")))
+  assert.isFalse(isAffirmativeConfirmationReply(reply("👎")))
+  assert.isFalse(isAffirmativeConfirmationReply(reply("👍?")))
+})
