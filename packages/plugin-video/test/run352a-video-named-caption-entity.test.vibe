@@ -11,6 +11,10 @@ describe("normalizeCaptionText named reference", () => {
         ["nine &ndash; ten", "nine – ten"],
         ["caf&eacute; &copy; 2026", "café © 2026"],
         ["&amp;eacute;", "&eacute;"],
+        ["caf&#233;", "café"],
+        ["it&#8217;s late", "it's late"],
+        ["it&#x2019;s late", "it's late"],
+        ["&amp;#233;", "&#233;"],
       ]
       for (const [input, expected] of cases) assert.strictEqual(normalizeCaptionText(input), expected)
     })
