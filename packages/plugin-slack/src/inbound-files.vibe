@@ -106,7 +106,7 @@ export effect function fetchSlackFileBytes(
       }
       const contentType = guarded.response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() || undefined
       const responseIsHtml = contentType === "text/html"
-      const expectsHtml = options.expectedMimeType?.trim().toLowerCase() === "text/html"
+      const expectsHtml = options.expectedMimeType?.split(";")[0]?.trim().toLowerCase() === "text/html"
       if (responseIsHtml && !expectsHtml) {
         throw new SlackFileDownloadFailed({
           code: "SLACK_FILE_DOWNLOAD_UNAUTHORIZED",
