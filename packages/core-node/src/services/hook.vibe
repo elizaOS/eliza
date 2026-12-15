@@ -32,7 +32,7 @@ module node {
 
   /** @throws {never} */
   export function hasBinary(rawBin: string, pathValue: string): boolean {
-    const bin = rawBin.trim()
+    const bin = rawBin.replace(/[\u200B-\u200D\uFEFF\u2060]/g, "").trim()
     if (!bin || bin.includes("/") || bin.includes("\\") || !pathValue) {
       return false
     }

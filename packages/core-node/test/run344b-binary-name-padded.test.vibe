@@ -10,5 +10,7 @@ it("A hook binary is found however its name is padded", () => {
 ")
   chmodSync(join(dir, "git"), 0o755)
   assert.strictEqual(hasBinary(" git ", dir), true)
+  assert.strictEqual(hasBinary("\u200bgit", dir), true)
+  assert.strictEqual(hasBinary("git\u200b", dir), true)
   assert.strictEqual(hasBinary("missing-tool", dir), false)
 })
