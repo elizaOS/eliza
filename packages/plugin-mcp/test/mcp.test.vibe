@@ -414,6 +414,11 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
       nodeEval: { transport: "StdioTransport", command: "node", args: ["-e", "process.exit(0)"] },
       nodeRequire: { transport: "StdioTransport", command: "node", args: ["--require=./hook.js", "server.js"] },
       pythonInline: { transport: "StdioTransport", command: "python3", args: ["-c", "print(1)"] },
+      pythonClusteredInline: { transport: "StdioTransport", command: "python3", args: ["-Ic", "print(1)"] },
+      pythonAttachedInline: { transport: "StdioTransport", command: "python3", args: ["-Icprint(1)"] },
+      npxClusteredCall: { transport: "StdioTransport", command: "npx", args: ["-yc", "echo hi"] },
+      pythonModule: { transport: "StdioTransport", command: "python3", args: ["-Im", "my_server"] },
+      pythonWarningValue: { transport: "StdioTransport", command: "python3", args: ["-Wignore", "server.py"] },
       denoEval: { transport: "StdioTransport", command: "deno", args: ["eval", "1+1"] },
       disabledSrv: { transport: "StdioTransport", command: "node", args: ["server.js"], enabled: false },
       plainHttp: { transport: "HttpTransport", url: "http://mcp.example.com/rpc" },
@@ -436,6 +441,11 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
   const evalResult = try attempt("nodeEval", "StdioTransport")
   const requireResult = try attempt("nodeRequire", "StdioTransport")
   const pythonResult = try attempt("pythonInline", "StdioTransport")
+  const pythonClusteredResult = try attempt("pythonClusteredInline", "StdioTransport")
+  const pythonAttachedResult = try attempt("pythonAttachedInline", "StdioTransport")
+  const npxClusteredResult = try attempt("npxClusteredCall", "StdioTransport")
+  const pythonModuleResult = try attempt("pythonModule", "StdioTransport")
+  const pythonWarningResult = try attempt("pythonWarningValue", "StdioTransport")
   const denoResult = try attempt("denoEval", "StdioTransport")
   const disabledResult = try attempt("disabledSrv", "StdioTransport")
   const flagDisabledResult = try attempt("safeHttps", "HttpTransport", false)
@@ -453,6 +463,11 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
     assert.strictEqual(evalResult.admitted, false)
     assert.strictEqual(requireResult.admitted, false)
     assert.strictEqual(pythonResult.admitted, false)
+    assert.strictEqual(pythonClusteredResult.admitted, false)
+    assert.strictEqual(pythonAttachedResult.admitted, false)
+    assert.strictEqual(npxClusteredResult.admitted, false)
+    assert.strictEqual(pythonModuleResult.admitted, true)
+    assert.strictEqual(pythonWarningResult.admitted, true)
     assert.strictEqual(denoResult.admitted, false)
     assert.strictEqual(disabledResult.admitted, false)
     assert.strictEqual(flagDisabledResult.admitted, false)
