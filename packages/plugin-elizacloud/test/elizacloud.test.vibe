@@ -359,7 +359,7 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
       const inlineVision = try tryPromise(() => handleCloudTextLarge(runtime, {
         messages: [{ role: "user", content: [
           { type: "text", text: "inspect this" },
-          { type: "image", image: Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a), mediaType: "image/png" },
+          { type: "image", image: Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a), mediaType: " image/png ; charset=binary" },
           { type: "image", image: new Uint8Array(0), mediaType: "image/png" },
           { type: "image", image: new Uint8Array([0, 255, 0, 128, 1, 0]).subarray(1, 5), mediaType: "image/png" },
         ] }],
