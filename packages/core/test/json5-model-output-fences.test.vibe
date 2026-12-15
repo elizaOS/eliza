@@ -214,3 +214,12 @@ it.effect("Read whole model responses with formal and compact fences (spec/core/
     unlabeled: '{"ok": true}',
   })
 })
+
+it.effect("parseJsonObject reads a trailing comma a model leaves before a closing brace or bracket (spec/core/execution.md, \"Story: Settle an action before publishing its callback\")", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(parseJsonObject('{"ok": true,}'), { ok: true })
+    assert.deepStrictEqual(parseJsonObject('{"items": [1, 2,], "nested": {"name": "x",},}'), { items: [1, 2], nested: { name: "x" } })
+    assert.deepStrictEqual(parseJsonObject('{"text": "a,]", "ok": true,}'), { text: "a,]", ok: true })
+    assert.deepStrictEqual(parseJsonObject('{"text": "a,}",}'), { text: "a,}" })
+  })
+})
