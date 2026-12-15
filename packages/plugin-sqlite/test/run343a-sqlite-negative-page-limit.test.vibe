@@ -21,6 +21,8 @@ it.effect("pages no rows by a limit below zero", effect () => {
         ])
         assert.deepStrictEqual(await adapter.searchEntitiesByName({ query: "ada", agentId: AGENT, limit: -1 }), [])
         assert.strictEqual((await adapter.searchEntitiesByName({ query: "ada", agentId: AGENT, limit: 1 })).length, 1)
+        assert.strictEqual((await adapter.searchEntitiesByName({ query: "ada", agentId: AGENT, limit: Number.POSITIVE_INFINITY })).length, 2)
+        assert.deepStrictEqual(await adapter.searchEntitiesByName({ query: "ada", agentId: AGENT, limit: Number.NaN }), [])
       })
     })
   }

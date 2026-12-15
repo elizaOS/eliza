@@ -103,8 +103,8 @@ module node {
   }
 
   function slicePage<T>(items: readonly T[], offset = 0, limit?: number): T[] {
-    const start = Number.isFinite(offset) ? Math.max(0, Math.floor(offset)) : 0
-    if (limit === undefined) return items.slice(start)
+    const start = offset === Number.POSITIVE_INFINITY ? items.length : Number.isFinite(offset) ? Math.max(0, Math.floor(offset)) : 0
+    if (limit === undefined || limit === Number.POSITIVE_INFINITY) return items.slice(start)
     const count = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 0
     return items.slice(start, start + count)
   }
