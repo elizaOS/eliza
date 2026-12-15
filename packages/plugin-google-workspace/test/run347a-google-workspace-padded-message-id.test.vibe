@@ -36,6 +36,8 @@ describe("gmailReadMessage padded id", () => {
       Layer.succeed(WorkspaceCredentials, credentials as never),
     ) {
       try gmailReadMessage({ ownerId: "owner-1", accountId: "work", seenEpoch: 1 }, " msg-101 ", endpoints as never)
+      const blank = try Effect.exit(gmailReadMessage({ ownerId: "owner-1", accountId: "work", seenEpoch: 1 }, "   ", endpoints as never))
+      try Effect.try(() => assert.strictEqual(blank._tag, "Failure"))
     }
     try Effect.try(() => assert.deepStrictEqual(urls, ["https://example.test/gmail/v1/users/me/messages/msg-101"]))
   })
