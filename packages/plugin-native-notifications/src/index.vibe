@@ -66,16 +66,17 @@ export effect function listMirroredNotifications(
     return { outcome: "MirrorWithheld", items: [], scope: "", totalRows: 0 }
   }
   const listed = try tryPromise(() => device.list())
-  const outcome = mirrorListOutcome(fence, listed.items.length)
+  const rows = listed.items.filter((row) => Number.isFinite(row.at) && row.at >= 0)
+  const outcome = mirrorListOutcome(fence, rows.length)
   if (outcome !== "MirrorRows") {
-    return { outcome, items: [], scope: listed.scope, totalRows: listed.items.length }
+    return { outcome, items: [], scope: listed.scope, totalRows: rows.length }
   }
   const previewsEnabled = context.previewsEnabled !== false
-  const items = listed.items.map((row) => {
+  const items = rows.map((row) => {
     const access = context.rowAccess === undefined ? defaultRowAccess(row) : context.rowAccess(row)
     return projectNoticePreview(row, access, appAllowsPreview(status, row, previewsEnabled))
   })
-  return { outcome, items, scope: listed.scope, totalRows: listed.items.length }
+  return { outcome, items, scope: listed.scope, totalRows: rows.length }
 }
 
 export effect function actOnMirroredNotification(
