@@ -1,0 +1,33 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
+import { assert, it } from "@effect/vitest"
+import { mcpParseArgsId, mcpParseArgsText } from "../src/service.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpParseArgsText("\u200b"), undefined)
+  assert.strictEqual(mcpParseArgsText("\u2800"), undefined)
+  assert.strictEqual(mcpParseArgsText("\uFFFC"), undefined)
+  assert.strictEqual(mcpParseArgsText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpParseArgsText("\u11A7"), undefined)
+  assert.strictEqual(mcpParseArgsText("\u11FF"), undefined)
+  assert.strictEqual(mcpParseArgsText("\u0301"), undefined)
+  assert.strictEqual(mcpParseArgsText("\uFFFF"), undefined)
+  assert.strictEqual(mcpParseArgsText("\uD800"), undefined)
+  assert.strictEqual(mcpParseArgsText("\uE000"), undefined)
+  assert.strictEqual(mcpParseArgsText("\u0378"), undefined)
+  assert.strictEqual(mcpParseArgsText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpParseArgsText("report\u200b"), "report")
+  assert.strictEqual(mcpParseArgsText("Ana \u0301"), "Ana")
+  assert.strictEqual(mcpParseArgsText("status"), "status")
+  assert.strictEqual(mcpParseArgsText("class"), "class")
+  assert.strictEqual(mcpParseArgsText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(mcpParseArgsText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpParseArgsText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("parse no MCP server argument with blank-rendering text", () => {
+  assert.strictEqual(mcpParseArgsText("--port"), "--port")
+  assert.strictEqual(mcpParseArgsText("\u200b"), undefined)
+  assert.strictEqual(mcpParseArgsText("\u200b--port"), undefined)
+  assert.strictEqual(mcpParseArgsId("server-1"), "server-1")
+  assert.strictEqual(mcpParseArgsId("server\u200b-1"), undefined)
+})
