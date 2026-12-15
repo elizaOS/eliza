@@ -61,7 +61,7 @@ export function createWalletClient(options: WalletClientOptions = {}): WalletCli
     const http = try HttpClient.HttpClient
     const url = endpointUrl(baseUrl, path)
     let req = method === "GET" ? HttpClientRequest.get(url) : HttpClientRequest.post(url)
-    if (token !== undefined && token !== "") req = HttpClientRequest.setHeader(req, "authorization", `Bearer ${token}`)
+    if (token !== undefined && token.replace(/[\s\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0]+/gu, "") !== "") req = HttpClientRequest.setHeader(req, "authorization", `Bearer ${token}`)
     if (body !== undefined) {
       req = HttpClientRequest.bodyText(req, JSON.stringify(body), "application/json")
     }

@@ -20,8 +20,12 @@ describe("wallet client blank credential", () => {
     provide Layer.succeed(HttpClient.HttpClient, fakeHttp) {
       const blank = createWalletClient({ baseUrl: "https://agent.local", token: "   " })
       const refused = blank.status() catch (error) => error
+      const zeroWidth = createWalletClient({ baseUrl: "https://agent.local", token: "\u200b" })
+      const refusedZeroWidth = zeroWidth.status() catch (error) => error
       try Effect.try(() => {
         assert.strictEqual(seen[0], undefined)
+        assert.strictEqual(seen[1], undefined)
+        assert.strictEqual(refusedZeroWidth instanceof Error || typeof refusedZeroWidth === "object", true)
         assert.strictEqual(refused instanceof Error || typeof refused === "object", true)
       })
     }
