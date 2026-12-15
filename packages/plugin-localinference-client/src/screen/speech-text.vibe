@@ -129,7 +129,7 @@ module pure {
     return sentence
       .replace(namedDate, (_, day: string | undefined, month: string, date: string) => {
         const fullDay = day === undefined ? undefined : weekdays.find((name) => name.toLowerCase().startsWith(day.toLowerCase()))
-        const fullMonth = months.find((name) => name.toLowerCase().startsWith(month.toLowerCase())) ?? month
+        const fullMonth = month.toLowerCase().startsWith("sept") ? "September" : months.find((name) => name.toLowerCase().startsWith(month.toLowerCase())) ?? month
         return `${fullDay === undefined ? "" : `${fullDay}, `}${fullMonth} ${ordinals[Number(date)] ?? date}`
       })
       .replace(clockRange, (_, from?: string, to?: string, fromBare?: string, toBare?: string) => `${clockSaid(from ?? fromBare ?? "")} to ${clockSaid(to ?? toBare ?? "")}`)
