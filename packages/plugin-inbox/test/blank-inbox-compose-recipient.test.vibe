@@ -4,6 +4,8 @@ import { inboxComposeNames, inboxComposeText, named } from "../src/agent/compose
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(inboxComposeText("\u200b"), undefined)
+  assert.strictEqual(inboxComposeText("\u11A7"), undefined)
+  assert.strictEqual(inboxComposeText("\u11FF"), undefined)
   assert.strictEqual(inboxComposeText("\u0301"), undefined)
   assert.strictEqual(inboxComposeText("\uFFFF"), undefined)
   assert.strictEqual(inboxComposeText("\uD800"), undefined)
