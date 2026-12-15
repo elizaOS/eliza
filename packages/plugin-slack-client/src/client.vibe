@@ -59,7 +59,7 @@ schema Done {
 
 export function slackAgent(connection: SlackAgentConnection, http: Layer.Layer<HttpClient.HttpClient>): SlackAgent {
   effect function call<A, I>(method: "GET" | "POST", path: string, schema: Schema.Codec<A, I>, body?: unknown): A!SlackAgentFailed {
-    const root = connection.base.trim()
+    const root = connection.base.replace(/^[\s\u200b-\u200d\ufeff\u2060]+|[\s\u200b-\u200d\ufeff\u2060]+$/gu, "")
     const base = method === "GET" ? HttpClientRequest.get(root + path) : HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(root + path), body ?? {})
     const request = connection.authorization === undefined ? base : HttpClientRequest.setHeader(base, "authorization", Redacted.value(connection.authorization))
     const exchange = effect {
