@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { startTriggerEvents } from "../src/schedule/trigger-events.vibe"
+
+it("No event trigger runs for an event with a blank id", async () => {
+  const handlers: Array<(payload: unknown) => Promise<void>> = []
+  const received: string[] = []
+  const runtime = { registerEvent: (_name: string, handler: never) => handlers.push(handler), unregisterEvent: () => {}, reportError: () => {} }
+  const target = { eventTriggers: async () => ["trigger-1"], receiveEvent: async (_trigger: string, eventId: string) => { received.push(eventId) } }
+  const events = startTriggerEvents(runtime as never, target)
+  await handlers[0]({ message: { id: "   " } })
+  await events.idle()
+  assert.deepStrictEqual(received, [])
+  await handlers[0]({ message: { id: "event-1" } })
+  await events.idle()
+  assert.deepStrictEqual(received, ["event-1"])
+  await events.stop()
+})

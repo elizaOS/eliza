@@ -14,7 +14,7 @@ module node {
     stop(): Promise<void>
   }
 
-  const Id = Schema.String.check(Schema.isMinLength(1))
+  const Id = Schema.String.check(Schema.isPattern(/\S/))
   const messageEvent = Schema.decodeUnknownOption(Schema.Struct({ message: Schema.Struct({ id: Id, metadata: Schema.optional(Schema.Unknown) }) }))
   const raisedByTrigger = Schema.decodeUnknownOption(Schema.Struct({ triggerId: Id }))
 
