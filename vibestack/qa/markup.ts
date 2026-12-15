@@ -111,7 +111,7 @@ function jsxBindings(file: string, text: string, result: StoryMarkup) {
     const style = new Map<string, TS.Node>();
     props(attrs.get("style"), style);
     const display = literal(style.get("display"));
-    return typeof display === "string" && display.trim().toLowerCase().replace(/\s*!important$/, "") === "none";
+    return typeof display === "string" && display.trim().toLowerCase().replace(/\s*!\s*important$/, "") === "none";
   };
   const visit = (node: TS.Node, inactive = false) => {
     if (!inactive && (ts.isConditionalExpression(node) || ts.isIfStatement(node))) {
