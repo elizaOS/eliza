@@ -1,0 +1,28 @@
+// spec/core/canonicalJson.md, "Story: Hash the same snapshot safely and deterministically"
+import { assert, it } from "@effect/vitest"
+import { AGENT_BACKUP_CANONICAL_JSON, canonicalJsonString } from "../src/canonical-json.vibe"
+import { stableJson } from "../src/runtime/stable-json.vibe"
+
+it.effect("refuses non-finite numbers instead of writing them as null (spec/core/canonicalJson.md, \"Story: Hash the same snapshot safely and deterministically\")", () =>
+  effect {
+    const refused: boolean[] = []
+    for (const value of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      refused.push(Exit.isFailure(try Effect.exit(Effect.try(() => canonicalJsonString({ a: value }, AGENT_BACKUP_CANONICAL_JSON)))))
+      refused.push(Exit.isFailure(try Effect.exit(Effect.try(() => canonicalJsonString([value], AGENT_BACKUP_CANONICAL_JSON)))))
+      refused.push(Exit.isFailure(try Effect.exit(Effect.try(() => stableJson({ a: value })))))
+      refused.push(Exit.isFailure(try Effect.exit(Effect.try(() => stableJson([value])))))
+    }
+    const written = try Effect.try(() => ({
+      canonicalNull: canonicalJsonString({ a: null }, AGENT_BACKUP_CANONICAL_JSON),
+      canonicalFinite: canonicalJsonString({ a: 1.5 }, AGENT_BACKUP_CANONICAL_JSON),
+      stableNull: stableJson({ a: null }),
+      stableFinite: stableJson({ a: 1.5 }),
+    }))
+    assert.deepStrictEqual(refused, [true, true, true, true, true, true, true, true, true, true, true, true])
+    assert.deepStrictEqual(written, {
+      canonicalNull: "{\"a\":null}",
+      canonicalFinite: "{\"a\":1.5}",
+      stableNull: "{\"a\":null}",
+      stableFinite: "{\"a\":1.5}",
+    })
+  })
