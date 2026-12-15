@@ -293,6 +293,8 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
 
   const sheetText = formatSheetValuesAsText({ range: "Sheet1!A1:B2", majorDimension: "ROWS", values: [["Item", "Cost"], ["Phone", 799]] })
   assert.include(sheetText, "Phone\t799")
+  const columnSheetText = formatSheetValuesAsText({ range: "Sheet1!A1:B3", majorDimension: "COLUMNS", values: [["Item", "Phone", "Pen"], ["Cost", 799]] })
+  assert.equal(columnSheetText, "Range: Sheet1!A1:B3\nItem\tCost\nPhone\t799\nPen\t")
   assert.deepEqual(buildSheetAddTab("Summary"), { addSheet: { properties: { title: "Summary" } } })
   assert.deepEqual(buildSheetFreezeRows(0, 1), { updateSheetProperties: { properties: { sheetId: 0, gridProperties: { frozenRowCount: 1 } }, fields: "gridProperties.frozenRowCount" } })
   assert.deepEqual(buildSlideCreate(1, "lay_1"), { createSlide: { insertionIndex: 1, slideLayoutReference: { layoutId: "lay_1" } } })
