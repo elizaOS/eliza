@@ -81,7 +81,7 @@ export function parsePiiSwapList(value: unknown): string[] {
   if (typeof value !== "string") return []
   return value
     .split(",")
-    .map((part) => part.trim())
+    .map((part) => part.replace(/[\u200b-\u200d\ufeff]/g, "").trim())
     .filter(Boolean)
 }
 
