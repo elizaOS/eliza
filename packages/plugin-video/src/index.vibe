@@ -301,7 +301,7 @@ export function normalizeCaptionText(text: string): string {
         .replace(/\{\\[^}]*\}/g, "")
         .replace(/&#(\d+);|&#x([0-9a-fA-F]+);/g, (reference, decimal, hex) => {
           const code = Number.parseInt(decimal ?? hex, decimal === undefined ? 16 : 10)
-          return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : reference
+          return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : reference
         })
         .replace(/&nbsp;/g, " ")
         .replace(/&lt;/g, "<")
