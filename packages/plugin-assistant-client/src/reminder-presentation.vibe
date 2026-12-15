@@ -31,6 +31,7 @@ export effect function reminderPresentationAuthority(): ReminderPresentationAuth
   const machine = try machineOver(() => Ref.get(held), (next) => Ref.set(held, next))
 
   effect function step(event: ReminderPresentationEvent): (ReminderAuthority | undefined)!! {
+    if (event.type === "issue" && event.identity.replace(/[\s\u200b\ufeff\u2060]/gu, "") === "") return undefined
     const next = machine.send(event) catch () => undefined
     return next
   }
@@ -42,8 +43,9 @@ export effect function reminderPresentationAuthority(): ReminderPresentationAuth
       const bodyPresent = body.trim() !== ""
       const titlePresent = title.trim() !== ""
       const startsWithBody = chatText.startsWith(body)
+      const identityRenders = identity.replace(/[\s\u200b\ufeff\u2060]/gu, "") !== ""
       const current = try machine.get()
-      if (!canIssue(current, identity, bodyPresent, titlePresent, startsWithBody)) {
+      if (!identityRenders || !canIssue(current, identity, bodyPresent, titlePresent, startsWithBody)) {
         throw new ReminderPresentationInvalid({ reason: "REMINDER_PRESENTATION_INVALID" })
       }
       const next = try step({ type: "issue", identity, body, chatText, title, bodyPresent, titlePresent, startsWithBody })
