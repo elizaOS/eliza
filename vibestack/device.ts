@@ -104,7 +104,7 @@ export function appDirAt(baseUrl: string): Promise<string | undefined> {
 }
 
 function namesAnAddress(host: string | undefined): boolean {
-  const name = URL.parse(`http://${host ?? ""}`)?.hostname.replace(/^\[(.*)\]$/, "$1") ?? "";
+  const name = (URL.parse(`http://${host ?? ""}`)?.hostname.replace(/^\[(.*)\]$/, "$1") ?? "").replace(/\.$/, "");
   return name === "localhost" || net.isIP(name) !== 0;
 }
 
