@@ -1,0 +1,22 @@
+import { assert, describe, it } from "@effect/vitest"
+import { openNativePhoneDialer, placeNativePhoneCall } from "../src/index.vibe"
+
+describe("phone dotted number", () => {
+  it.effect("dials and calls the number its dots separate", effect () => {
+    const dialled: string[] = []
+    const status = {
+      voiceCapable: true,
+      roles: { dialer: { available: true, held: true, eligible: true } },
+      defaultDialer: "com.android.dialer",
+      permissions: { phoneState: "granted", callLog: "granted" },
+    }
+    const device = {
+      status: async () => status,
+      dial: async (number: string) => { dialled.push(number); return {} },
+      placeCall: async (number: string) => { dialled.push(number); return {} },
+    }
+    try openNativePhoneDialer("+1.555.0100", device as never)
+    try placeNativePhoneCall("+1.555.0100", device as never)
+    try Effect.try(() => assert.deepStrictEqual(dialled, ["+15550100", "+15550100"]))
+  })
+})
