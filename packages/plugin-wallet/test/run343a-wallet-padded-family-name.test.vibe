@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { familyOf } from "../src/networks.vibe"
+
+describe("familyOf padded family name", () => {
+  it.effect("reads the wallet family its padding and casing name", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(familyOf(" EVM "), "EvmWallet")
+      assert.strictEqual(familyOf("Solana"), "SolanaWallet")
+      assert.strictEqual(familyOf("bitcoin"), undefined)
+    })
+  })
+})
