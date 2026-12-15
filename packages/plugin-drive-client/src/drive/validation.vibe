@@ -183,7 +183,7 @@ function columnLettersToIndex(letters: string): number {
 export function parseBoundedSheetRange(range: string): { readonly rows: number; readonly cols: number } | null {
   const trimmed = range.trim()
   const bang = trimmed.indexOf("!")
-  if (bang >= 0 && trimmed.slice(0, bang).replace(/^'|'$/g, "").replace(/''/g, "'").trim() === "") return null
+  if (bang >= 0 && trimmed.slice(0, bang).replace(/^'|'$/g, "").replace(/''/g, "'").replace(/[\s\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u11a7\u11ff\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc\p{Mn}\p{Me}\p{Cf}\p{Co}\p{Cn}\p{Cs}]+/gu, "") === "") return null
   const match = a1CellPattern.exec(trimmed)
   if (match === null) return null
   const startCol = columnLettersToIndex(match[1])

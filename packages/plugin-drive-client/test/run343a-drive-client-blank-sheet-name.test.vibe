@@ -5,6 +5,8 @@ describe("parseBoundedSheetRange blank sheet name", () => {
   it.effect("bounds no sheet range by a sheet name that names nothing", effect () => {
     try Effect.try(() => {
       assert.isNull(parseBoundedSheetRange("'   '!A1:B2"))
+      assert.isNull(parseBoundedSheetRange("'\u200b'!A1:B2"))
+      assert.isNull(parseBoundedSheetRange("'\u200c'!A1:B2"))
       assert.isNull(parseBoundedSheetRange("   !A1:B2"))
       assert.deepStrictEqual(parseBoundedSheetRange("Sheet1!A1:B2"), { rows: 2, cols: 2 })
       assert.deepStrictEqual(parseBoundedSheetRange("A1:B2"), { rows: 2, cols: 2 })
