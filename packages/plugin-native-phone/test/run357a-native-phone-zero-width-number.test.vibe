@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { openNativePhoneDialer, placeNativePhoneCall } from "../src/index.vibe"
+import { NativePhoneRefused, openNativePhoneDialer, placeNativePhoneCall } from "../src/index.vibe"
 
 describe("phone zero-width number", () => {
   it.effect("dials and calls the number its zero-width characters hide", effect () => {
@@ -16,7 +16,15 @@ describe("phone zero-width number", () => {
       placeCall: async (number: string) => { dialled.push(number); return {} },
     }
     try openNativePhoneDialer("+1\u200b5550100", device as never)
-    try placeNativePhoneCall("+1\u200b5550100", device as never)
-    try Effect.try(() => assert.deepStrictEqual(dialled, ["+15550100", "+15550100"]))
+    try placeNativePhoneCall("+1\u20605550100", device as never)
+    const blankDial = openNativePhoneDialer("\u200b\u2060", device as never)
+      catch (error) => error instanceof NativePhoneRefused ? "refused" : "other"
+    const blankCall = placeNativePhoneCall("\u200b", device as never)
+      catch (error) => error instanceof NativePhoneRefused ? "refused" : "other"
+    try Effect.try(() => {
+      assert.deepStrictEqual(dialled, ["+15550100", "+15550100"])
+      assert.strictEqual(blankDial, "refused")
+      assert.strictEqual(blankCall, "refused")
+    })
   })
 })
