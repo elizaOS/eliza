@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { decodeMailPreview } from "../src/mailbox/preview.vibe"
+
+describe("decodeMailPreview tab and newline entities", () => {
+  it.effect("reads a tab or newline entity as the space it shows", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(decodeMailPreview("a&Tab;b&NewLine;c"), "a b c")
+      assert.strictEqual(decodeMailPreview("a&amp;b"), "a&b")
+    })
+  })
+})
