@@ -124,7 +124,9 @@ effect function buildAccountStatus(
 
 export effect function accountStatus(runtime: IAgentRuntime, explicitLink?: CloudLinkService): CloudAccountStatus!CloudAccountUnavailable {
   const svc = ensureService(runtime)
-  const link = explicitLink ?? svc.getBoundLink()
+  const boundAtEntry = svc.getBoundLink()
+  const link = explicitLink ?? boundAtEntry
+  const connectionChanged = () => svc.getBoundLink() !== boundAtEntry && svc.getBoundLink() !== link
   const baseUrl = resolveCloudBaseUrl(runtime)
   const validated = validateCloudOrigin(baseUrl)
   if (!validated.allowed) {
@@ -137,7 +139,7 @@ export effect function accountStatus(runtime: IAgentRuntime, explicitLink?: Clou
       throw new CloudAccountUnavailable({ reason: "Cloud returned an unreadable account profile." })
     }
     const accountId = account.data.id
-    if ((explicitLink ?? svc.getBoundLink()) !== link) {
+    if (connectionChanged()) {
       throw new CloudAccountUnavailable({ reason: "The Cloud connection changed during the account request." })
     }
     const attached = try tryPromise({
@@ -145,7 +147,7 @@ export effect function accountStatus(runtime: IAgentRuntime, explicitLink?: Clou
       catch: () => new CloudAccountUnavailable({ reason: "Cloud connection could not be attached for this account." }),
     })
     const epoch = attached.link.epoch
-    if ((explicitLink ?? svc.getBoundLink()) !== link) {
+    if (connectionChanged()) {
       throw new CloudAccountUnavailable({ reason: "The Cloud connection changed during the account request." })
     }
     try tryPromise({
@@ -156,7 +158,7 @@ export effect function accountStatus(runtime: IAgentRuntime, explicitLink?: Clou
     const billing = snapshotFromResponse(billingRaw) catch effect () => {
       throw new CloudAccountUnavailable({ reason: "Cloud returned an unreadable billing snapshot." })
     }
-    if ((explicitLink ?? svc.getBoundLink()) !== link) {
+    if (connectionChanged()) {
       throw new CloudAccountUnavailable({ reason: "The Cloud connection changed during the funding request." })
     }
     const observed = try tryPromise({
@@ -167,7 +169,7 @@ export effect function accountStatus(runtime: IAgentRuntime, explicitLink?: Clou
       const raw = try readViaLink(link, "/api/v1/models")
       return try Schema.decodeUnknownEffect(ModelListBody)(raw)
     }) catch () => undefined
-    if ((explicitLink ?? svc.getBoundLink()) !== link) {
+    if (connectionChanged()) {
       throw new CloudAccountUnavailable({ reason: "The Cloud connection changed during the catalog request." })
     }
     return try buildAccountStatus(accountId, validated.origin, epoch, billing, catalog, models, observed)

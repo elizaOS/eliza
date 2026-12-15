@@ -469,5 +469,40 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
       assert.isTrue(statusB.view.profileReady)
       assert.isTrue(statusB.view.creditsReady)
     })
+    const explicitGate = deferredReply()
+    let explicitAsked = false
+    const explicitLinkA = linkAnswering(() => { explicitAsked = true; return explicitGate.promise })
+    const staleExplicit = fork effect { return (accountStatus(runtime, explicitLinkA)) catch (err) => err.reason }
+    while (!explicitAsked) try Effect.yieldNow
+    service!.bindLink(linkAnswering((request) => Promise.resolve({
+      kind: "answered" as const,
+      body: request.path === "/api/v1/user"
+        ? { success: true, data: { id: "owner-b" } }
+        : request.path === "/api/v1/billing/limits"
+          ? { data: { schemaVersion: 3, observedAt: Date.now(), account: { status: "active" }, balance: { usdMicros: 25_500_000, revision: 1 }, plan: { key: "free", source: "free", effectiveUntil: null }, subscription: null, grant: null, allowance: null, funding: { inference: "creditsOnly", speech: "creditsOnly", maps: "creditsOnly" } } }
+          : { object: "list", data: [{ id: "openai/gpt-4.1-mini" }, { id: "anthropic/claude-sonnet-4-5" }] },
+    })))
+    const reattachedB = try tryPromise(() => service!.attach("owner-b", origin))
+    try Effect.try(() => explicitGate.resolve({ kind: "answered", body: { success: true, data: { id: "owner-a" } } }))
+    const explicitOutcome = try join staleExplicit
+    try Effect.try(() => {
+      assert.strictEqual(explicitOutcome, "The Cloud connection changed during the account request.")
+      assert.strictEqual(service!.currentView().link.accountId, "owner-b")
+      assert.strictEqual(service!.currentView().link.epoch, reattachedB.link.epoch)
+    })
+    const explicitLogoutGate = deferredReply()
+    let explicitLogoutAsked = false
+    const explicitLinkA2 = linkAnswering(() => { explicitLogoutAsked = true; return explicitLogoutGate.promise })
+    service!.bindLink(explicitLinkA2)
+    const staleExplicitLogout = fork effect { return (accountStatus(runtime, explicitLinkA2)) catch (err) => err.reason }
+    while (!explicitLogoutAsked) try Effect.yieldNow
+    service!.bindLink(undefined)
+    try tryPromise(() => service!.detach())
+    try Effect.try(() => explicitLogoutGate.resolve({ kind: "answered", body: { success: true, data: { id: "owner-a" } } }))
+    const explicitLogoutOutcome = try join staleExplicitLogout
+    try Effect.try(() => {
+      assert.strictEqual(explicitLogoutOutcome, "The Cloud connection changed during the account request.")
+      assert.strictEqual(service!.currentView().link.accountId, "")
+    })
   })
 })
