@@ -4,6 +4,8 @@ import { workflowGoogleId, workflowGoogleIdentity, workflowGoogleText } from "..
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(workflowGoogleText("\u200b"), undefined)
+  assert.strictEqual(workflowGoogleText("\u11A7"), undefined)
+  assert.strictEqual(workflowGoogleText("\u11FF"), undefined)
   assert.strictEqual(workflowGoogleText("\u2800"), undefined)
   assert.strictEqual(workflowGoogleText("\uFFFC"), undefined)
   assert.strictEqual(workflowGoogleText("\u{16FE4}"), undefined)
