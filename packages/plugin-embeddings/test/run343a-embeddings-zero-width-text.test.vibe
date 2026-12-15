@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { handleTextEmbedding } from "../src/embedding.vibe"
+
+describe("handleTextEmbedding zero-width text", () => {
+  it.effect("embeds no text that renders as nothing", effect () => {
+    const runtime = { getSetting: () => undefined } as never
+    const refused = try tryPromise({
+      try: () => handleTextEmbedding(runtime, "\u200b"),
+      catch: () => "refused",
+    }) catch () => "refused"
+    try Effect.try(() => assert.strictEqual(refused, "refused"))
+  })
+})

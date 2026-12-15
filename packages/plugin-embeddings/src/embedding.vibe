@@ -345,7 +345,7 @@ effect function embed(
   let promptLabel: string
   if (request.kind === "EmbedOne") {
     const trimmed = request.text.trim()
-    if (trimmed.length === 0) {
+    if (trimmed.replace(/[\s\u200b\ufeff\u2060]/gu, "") === "") {
       throw providerFailure({ reason: "Cannot generate embedding for empty text" })
     }
     const wellFormed = toWellFormedUnicode(trimmed)
@@ -356,7 +356,7 @@ effect function embed(
     const prepared: string[] = []
     for (let index = 0; index < request.texts.length; index += 1) {
       const raw = request.texts[index]
-      if (typeof raw !== "string" || raw.trim().length === 0) {
+      if (typeof raw !== "string" || raw.replace(/[\s\u200b\ufeff\u2060]/gu, "") === "") {
         throw providerFailure({ reason: `Cannot generate embedding for empty text at index ${index}` })
       }
       prepared.push(toWellFormedUnicode(raw.trim()))
