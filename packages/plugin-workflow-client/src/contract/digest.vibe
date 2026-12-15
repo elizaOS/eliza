@@ -114,8 +114,9 @@ export function workflowDigestText(value: string | undefined): string | undefine
 }
 
 export effect function digestText(value: unknown, maximum: number): string!DigestRefused {
-  if (typeof value !== "string" || workflowDigestText(value) === undefined || value.length > maximum || value.includes("\0")) return try refuse("Invalid digest text")
-  return value
+  const cleaned = typeof value === "string" ? workflowDigestText(value) : undefined
+  if (typeof value !== "string" || cleaned === undefined || value.length > maximum || value.includes("\0")) return try refuse("Invalid digest text")
+  return cleaned
 }
 
 export effect function digestId(value: unknown): string!DigestRefused {
