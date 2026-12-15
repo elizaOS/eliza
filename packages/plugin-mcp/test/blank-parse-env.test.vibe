@@ -1,6 +1,6 @@
 // spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
 import { assert, it } from "@effect/vitest"
-import { mcpParseEnvId, mcpParseEnvText, mcpParseEnvValue } from "../src/service.vibe"
+import { mcpParseEnvId, mcpParseEnvText, mcpParseEnvValue, parseMcpServersSetting } from "../src/service.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(mcpParseEnvText("\u200b"), undefined)
@@ -52,4 +52,10 @@ it("interior blank-rendering env values do not parse", () => {
   assert.strictEqual(mcpParseEnvValue("e\u0301"), true)
   assert.strictEqual(mcpParseEnvValue("1\uFE0F\u20E3"), true)
   assert.strictEqual(mcpParseEnvValue("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), true)
+})
+
+it("parsed server env drops blank entries and keeps exact ones", () => {
+  const parsed = parseMcpServersSetting({ srv: { transport: "StdioTransport", command: "node", env: { KEEP: "token", EMPTY: "", BLANK: "\u200b", INNER: "tok\u200ben", "\u200b": "x" } } })
+  const config = parsed.srv as { env: Record<string, string> }
+  assert.deepStrictEqual(config.env, { KEEP: "token", EMPTY: "" })
 })
