@@ -48,3 +48,11 @@ it("loose matching keeps stored spellings distinct", () => {
   assert.deepStrictEqual(parseTarget("buy milk", { todos: [row(1, "\u200bBuy milk")] } as never), { content: "\u200bBuy milk", todoId: 0 })
   assert.deepStrictEqual(parseTarget("buy milk", { todos: [row(1, "Buy milk"), row(2, "\u200bBuy milk")] } as never), { content: "buy milk", todoId: 0 })
 })
+
+it("a blank-edged t-N reference still selects by id", () => {
+  const state = { todos: [{ todoId: 1, content: "Buy milk", todoStatus: "TodoPending" }] } as never
+  assert.deepStrictEqual(parseTarget("t-1\u200b", state), { content: "t-1", todoId: 1 })
+  assert.deepStrictEqual(parseTarget("\u200bt-1", state), { content: "t-1", todoId: 1 })
+  assert.deepStrictEqual(parseTarget("t-1", state), { content: "t-1", todoId: 1 })
+  assert.deepStrictEqual(parseTarget("\u200b", state), { content: "", todoId: 0 })
+})
