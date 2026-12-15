@@ -169,7 +169,10 @@ function isPrivateOrMetadataHost(host: string): boolean {
 }
 
 export function validateMcpHttpUrl(rawUrl: string, allowLocalHttp = false): { readonly url: URL } | { readonly reason: string } {
-  if (mcpHttpUrlText(rawUrl) === undefined || rawUrl.replace(MCP_HTTP_URL_BLANK_RENDERING, "") !== rawUrl) return { reason: "MCP HTTP URL must not contain blank-rendering characters" }
+  const authority = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/([^/?#]*)/u.exec(rawUrl)?.[1] ?? ""
+  const hostRaw = (authority.split("@").at(-1) ?? "").replace(/:\d+$/u, "")
+  const hostSansJoiners = hostRaw.replace(/[\u200C\u200D]/gu, "")
+  if (hostRaw !== "" && (mcpHttpUrlText(hostRaw) === undefined || hostSansJoiners.replace(MCP_HTTP_URL_BLANK_RENDERING, "") !== hostSansJoiners)) return { reason: "MCP HTTP URL must not contain blank-rendering characters in its host" }
   let parsed: URL
   try {
     parsed = new URL(rawUrl)
