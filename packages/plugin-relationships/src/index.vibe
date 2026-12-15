@@ -150,9 +150,10 @@ export effect function resolveIdentity(tenant: string, source: string, identity:
 }
 
 export effect function readRelationships(tenant: string) {
-  if (tenant === "") return []
-  const graph = try (try GraphStore).snapshot(tenant)
-  return graphFor(graph.edges, graph.entities, tenant)
+  const wanted = tenant.trim()
+  if (wanted === "") return []
+  const graph = try (try GraphStore).snapshot(wanted)
+  return graphFor(graph.edges, graph.entities, wanted)
 }
 
 export effect function addGraphEntity(space: string, entityId: string, entityName: string) {
