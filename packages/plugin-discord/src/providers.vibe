@@ -154,7 +154,7 @@ export const discordDeliveryGuardEvaluator: RegisteredEvaluator = defineEvaluato
   description: "Verifies Discord turn hygiene: checks channel staleness and confirms no stranded reactions or expired speaker leases remain.",
   background: true,
   shouldRun: async (context) => {
-    const source = context.message.content?.source
+    const source = (context.message.content?.source ?? "").trim().toLowerCase()
     return source === "discord" || source === "discord-local"
   },
   resolveOutputWhen: () => true,
