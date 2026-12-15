@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { changedSpeechResults } from "../src/index.vibe"
+
+describe("changedSpeechResults duplicate segment", () => {
+  it.effect("forwards each identical speech segment once however often it is delivered", effect () => {
+    const segments = changedSpeechResults({
+      resultIndex: 0,
+      results: {
+        length: 3,
+        0: { isFinal: true, 0: { transcript: "hello", confidence: 0.9 } },
+        1: { isFinal: true, 0: { transcript: "hello", confidence: 0.9 } },
+        2: { isFinal: true, 0: { transcript: "again", confidence: 0.9 } },
+      },
+    })
+    try Effect.try(() => assert.deepStrictEqual(segments.map((segment) => segment.transcript), ["hello", "again"]))
+  })
+})
