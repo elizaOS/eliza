@@ -6,4 +6,12 @@ it("A lowercase abbreviation does not end a sentence", () => {
     speechSegmentsWithSource("dr. smith went home. Then lunch.").map((segment) => segment.text),
     ["dr. smith went home.", "Then lunch."],
   )
+  assert.deepStrictEqual(
+    speechSegmentsWithSource('He said "Dr. Smith left." Then lunch.').map((segment) => segment.text),
+    ['He said "Dr. Smith left."', "Then lunch."],
+  )
+  assert.deepStrictEqual(
+    speechSegmentsWithSource("(Dr. Smith left.) Then lunch.").map((segment) => segment.text),
+    ["(Dr. Smith left.)", "Then lunch."],
+  )
 })
