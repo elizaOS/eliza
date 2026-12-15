@@ -4,4 +4,5 @@ import { wireName } from "../src/http/refusal.vibe"
 it("An acronym stays together in a refusal name", () => {
   assert.strictEqual(wireName("HTTPError"), "http_error")
   assert.strictEqual(wireName("AllowanceExhausted"), "allowance_exhausted")
+  assert.strictEqual(wireName("OAuthError"), "oauth_error")
 })
