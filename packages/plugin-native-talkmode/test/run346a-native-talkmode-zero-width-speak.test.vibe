@@ -13,8 +13,14 @@ describe("speakTalkMode zero-width text", () => {
     }
     const refused = speakTalkMode(session, { text: "\u200b" }, port as never) catch (error) =>
       error instanceof TalkSessionRefused ? "refused" : "unexpected"
+    const refusedJoiner = speakTalkMode(session, { text: "\u200d" }, port as never) catch (error) =>
+      error instanceof TalkSessionRefused ? "refused" : "unexpected"
+    const refusedHyphen = speakTalkMode(session, { text: " \u00ad " }, port as never) catch (error) =>
+      error instanceof TalkSessionRefused ? "refused" : "unexpected"
     try Effect.try(() => {
       assert.strictEqual(refused, "refused")
+      assert.strictEqual(refusedJoiner, "refused")
+      assert.strictEqual(refusedHyphen, "refused")
       assert.strictEqual(spoken, 0)
     })
   })
