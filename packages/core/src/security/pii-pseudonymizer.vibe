@@ -14,6 +14,10 @@ export const MAX_PII_PSEUDONYM_WALK_BYTES = 16 * 1024 * 1024
 export const MAX_PII_PSEUDONYM_KEY_BYTES = 1024
 export const PII_PSEUDONYM_UNBOUNDED = "PII_PSEUDONYM_UNBOUNDED"
 
+export interface CollectPiiLeavesOptions {
+  readonly excludeAuthored?: boolean
+}
+
 export interface PseudonymEntry {
   readonly value: string
 
@@ -326,6 +330,7 @@ export function opaqueImageField(mediaType: string | undefined, key: string, val
 module walk {
   import { ElizaError } from "../errors.vibe"
   import {
+    type CollectPiiLeavesOptions,
     isPiiPseudonymUnbounded,
     imageMediaType,
     opaqueImageField,
@@ -338,6 +343,49 @@ module walk {
     validArrayLength,
   } from "./pii-pseudonymizer.vibe"
   import { isRuntimeAbortSignal } from "./runtime-abort-signal.vibe"
+
+  const AUTHORED_PII_SKIP_FIELDS: ReadonlySet<string> = new Set([
+    "tools",
+    "responseSchema",
+    "model",
+    "provider",
+    "stopSequences",
+    "responseFormat",
+    "grammar",
+    "responseSkeleton",
+    "toolChoice",
+  ])
+
+  const STRUCTURAL_ROLE_VALUES: ReadonlySet<string> = new Set([
+    "system",
+    "user",
+    "assistant",
+    "tool",
+    "developer",
+    "function",
+  ])
+
+  const STRUCTURAL_TYPE_VALUES: ReadonlySet<string> = new Set([
+    "text",
+    "image",
+    "image_url",
+    "tool_use",
+    "tool_result",
+    "thinking",
+    "object",
+    "string",
+    "number",
+    "boolean",
+    "array",
+  ])
+
+  function isStructuralLiteral(key: string, value: unknown): boolean {
+    if (typeof value !== "string") return false
+    if (key === "role") return STRUCTURAL_ROLE_VALUES.has(value)
+    if (key === "type") return STRUCTURAL_TYPE_VALUES.has(value)
+    if (key === "mediaType" || key === "mimeType") return /^[a-z]+\/[a-z0-9.+-]+$/i.test(value)
+    return false
+  }
   type PiiPseudonymWalkContext = {
     visits: number
     bytes: number
@@ -433,6 +481,7 @@ module walk {
     ctx: PiiPseudonymWalkContext,
     mapString: (text: string) => string,
     field?: string,
+    excludeAuthored = false,
   ): unknown {
     if (typeof value === "string") {
       reservePiiPseudonymBytes(ctx, value.length)
@@ -462,7 +511,7 @@ module walk {
         return mapOwnArray(
           size,
           (index) => ownValueDescriptor(value, index),
-          (item) => walkPiiPseudonymValue(item, depth + 1, ctx, mapString, field),
+          (item) => walkPiiPseudonymValue(item, depth + 1, ctx, mapString, field, excludeAuthored),
         )
       }
 
@@ -486,6 +535,15 @@ module walk {
         if (!("value" in descriptor)) {
           failPiiPseudonymUnbounded({ accessor: true, key })
         }
+        if (excludeAuthored && ((depth === 0 && AUTHORED_PII_SKIP_FIELDS.has(key)) || isStructuralLiteral(key, descriptor.value))) {
+          Object.defineProperty(next, key, {
+            configurable: true,
+            enumerable: true,
+            value: descriptor.value,
+            writable: true,
+          })
+          continue
+        }
         const skipOpaqueImageValue = mediaType !== undefined &&
           inspectPiiWalk("imageField", () => opaqueImageField(mediaType, key, descriptor.value))
         Object.defineProperty(next, key, {
@@ -493,7 +551,7 @@ module walk {
           enumerable: true,
           value: skipOpaqueImageValue
             ? descriptor.value
-            : walkPiiPseudonymValue(descriptor.value, depth + 1, ctx, mapString, depth === 0 ? key : field),
+            : walkPiiPseudonymValue(descriptor.value, depth + 1, ctx, mapString, depth === 0 ? key : field, excludeAuthored),
           writable: true,
         })
       }
@@ -514,13 +572,24 @@ module walk {
   }
 
   /** @throws {ElizaError} */
-  export function collectPiiLeaves(params: unknown, systemPrompt?: string): string[] {
+  export function collectPiiLeaves(
+    params: unknown,
+    systemPrompt?: string,
+    options: CollectPiiLeavesOptions = {},
+  ): string[] {
     const parts: string[] = []
     const ctx = createPiiPseudonymWalkContext()
-    walkPiiPseudonymValue(params, 0, ctx, (text) => {
-      parts.push(text)
-      return text
-    })
+    walkPiiPseudonymValue(
+      params,
+      0,
+      ctx,
+      (text) => {
+        parts.push(text)
+        return text
+      },
+      undefined,
+      options.excludeAuthored === true,
+    )
     if (systemPrompt) {
       reservePiiPseudonymBytes(ctx, systemPrompt.length)
       parts.push(systemPrompt)
@@ -542,8 +611,9 @@ export const collectPiiPromptTextOrThrow = thrown(collectPiiPromptText)
 export effect function collectPiiPromptLeaves(
   params: unknown,
   systemPrompt?: string,
+  options?: CollectPiiLeavesOptions,
 ) {
-  return try Effect.try({ try: () => collectPiiLeaves(params, systemPrompt), catch: elizaErrorOrForeign })
+  return try Effect.try({ try: () => collectPiiLeaves(params, systemPrompt, options), catch: elizaErrorOrForeign })
 }
 
 export const collectPiiPromptLeavesOrThrow = thrown(collectPiiPromptLeaves)
@@ -570,14 +640,26 @@ export effect function learnPseudonymsFromLeaves(
 ) {
   const recognizer = session["recognizer"]
   if (!recognizer) return false
-  let routedSecrets = false
+  const uniqueMasked: string[] = []
   const seen = new Set<string>()
   for (const leaf of leaves) {
     if (!leaf) continue
     const masked = secretSession ? secretSession.maskReferencesForPiiRecognition(leaf) : leaf
     if (!masked || seen.has(masked)) continue
     seen.add(masked)
-    const spans = try foreign(() => recognizer.recognize(masked))
+    uniqueMasked.push(masked)
+  }
+  if (uniqueMasked.length === 0) return false
+
+  const batchRecognizer = recognizer.recognizeBatch
+  const spansList = batchRecognizer && uniqueMasked.length > 1
+    ? try foreign(() => batchRecognizer.call(recognizer, uniqueMasked))
+    : try forEach(uniqueMasked, (masked) => foreign(() => recognizer.recognize(masked)), { concurrency: 1 })
+
+  let routedSecrets = false
+  for (let i = 0; i < uniqueMasked.length; i += 1) {
+    const masked = uniqueMasked[i]
+    const spans = spansList[i] ?? []
     if (secretSession) {
       const personal = []
       for (const span of spans) {
@@ -762,6 +844,9 @@ module edge {
     substitutePseudonymsInValue,
   } from "./pii-pseudonymizer.vibe"
 
+  const MAX_CORPUS_LOWER_CHARS = 65_536
+  const MAX_CORPUS_TOKENS = 16_384
+
   export class PseudonymSession {
     private readonly salt: string
     private readonly blocklist: ReadonlySet<string>
@@ -777,6 +862,8 @@ module edge {
     private readonly retiredSurrogatesLower = new Set<string>()
 
     private readonly knownValuesLower = new Set<string>()
+
+    private readonly corpusTokens = new Set<string>()
 
     private corpusLower = ""
 
@@ -820,9 +907,23 @@ module edge {
       return runDetached(learnPseudonyms(this, text))
     }
 
+    private recordCorpusLower(lowerText: string): void {
+      if (!lowerText) return
+      const appended = `${this.corpusLower}\n${lowerText}`
+      this.corpusLower = appended.length > MAX_CORPUS_LOWER_CHARS
+        ? appended.slice(appended.length - MAX_CORPUS_LOWER_CHARS)
+        : appended
+      if (this.corpusTokens.size < MAX_CORPUS_TOKENS) {
+        for (const token of lowerText.match(/[\p{L}\p{M}\p{N}]+/gu) ?? []) {
+          this.corpusTokens.add(token)
+          if (this.corpusTokens.size >= MAX_CORPUS_TOKENS) break
+        }
+      }
+    }
+
     /** @throws {never} */
     learnSpans(sourceText: string, spans: readonly EntitySpan[]): void {
-      if (sourceText) this.corpusLower += `\n${sourceText.toLowerCase()}`
+      if (sourceText) this.recordCorpusLower(sourceText.toLowerCase())
 
       const incoming: { value: string; kind: string }[] = []
       for (const span of spans) {
@@ -832,7 +933,7 @@ module edge {
         const lower = value.toLowerCase()
         this.knownValuesLower.add(lower)
         if (!this.corpusLower.includes(lower)) {
-          this.corpusLower += `\n${lower}`
+          this.recordCorpusLower(lower)
         }
         if (!this.valueToEntry.has(value)) {
           incoming.push({ value, kind: span.kind })
@@ -978,6 +1079,7 @@ module edge {
       if (this.retiredSurrogatesLower.has(candidateLower)) return false
       if (this.knownValuesLower.has(candidateLower)) return false
       if (this.blocklist.has(candidateLower)) return false
+      if (this.corpusTokens.has(candidateLower)) return false
       if (this.corpusLower.includes(candidateLower)) return false
       return true
     }
