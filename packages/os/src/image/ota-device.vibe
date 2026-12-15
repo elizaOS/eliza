@@ -19,7 +19,8 @@ export effect function deviceTools(serial: string, adb: string = "adb", fastboot
 }
 
 export function slotOf(value: string | undefined): Slot {
-  return value === "_a" || value === "a" ? "SlotA" : value === "_b" || value === "b" ? "SlotB" : "NoSlot"
+  const suffix = value?.trim().toLowerCase()
+  return suffix === "_a" || suffix === "a" ? "SlotA" : suffix === "_b" || suffix === "b" ? "SlotB" : "NoSlot"
 }
 
 export function slotArgument(slot: Slot): "a" | "b" | null {
