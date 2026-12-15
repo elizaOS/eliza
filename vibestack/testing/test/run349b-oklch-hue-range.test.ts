@@ -12,5 +12,8 @@ describe("oklch hue", () => {
     expect(() => parseTokens(tokens("360.5"))).toThrow(/oklch/);
     expect(parseTokens(tokens("360")).radius).toBe("1rem");
     expect(parseTokens(tokens("359.9")).radius).toBe("1rem");
+    expect(parseTokens(tokens("090")).radius).toBe("1rem");
+    expect(parseTokens(tokens("00")).radius).toBe("1rem");
+    expect(() => parseTokens(tokens("0999"))).toThrow(/oklch/);
   });
 });
