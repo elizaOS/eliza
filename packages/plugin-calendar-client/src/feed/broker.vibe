@@ -75,7 +75,7 @@ export function managedBrokerId(value: string | undefined): string | undefined {
   if (value === undefined) return undefined
   const trimmed = value.trim()
   if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
-  if (managedBrokerText(trimmed) === undefined) return undefined
+  if (managedBrokerText(trimmed) !== trimmed) return undefined
   return trimmed.replace(MANAGED_BROKER_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
 }
 

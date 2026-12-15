@@ -1,6 +1,6 @@
 // spec/calendar/managedFeed.md, "Story: Read the connected Calendar and keep its source information intact"; spec/calendar/managedFeed.md, "The resident accepts only a whole Cloud answer for the exact selected calendar"; spec/calendar/actions.md, "The managed Google calendar is read and changed as one of the active account's calendars"
 import { assert, it } from "@effect/vitest"
-import { managedBrokerText, managedExternalId } from "../src/feed/broker.vibe"
+import { managedBrokerId, managedBrokerText, managedExternalId } from "../src/feed/broker.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(managedBrokerText("\u200b"), undefined)
@@ -23,4 +23,6 @@ it("resolve no managed external id by a blank-rendering identity", () => {
   const source = { grantId: "grant-1", calendarId: "cal-1" } as never
   assert.strictEqual(managedExternalId(source, "grant-1:cal-1:evt-1"), "evt-1")
   assert.strictEqual(managedExternalId(source, "grant-1:cal-1:\u200b"), undefined)
+  assert.strictEqual(managedBrokerId("grant-1"), "grant-1")
+  assert.strictEqual(managedBrokerId("grant-1 \u0301"), undefined)
 })
