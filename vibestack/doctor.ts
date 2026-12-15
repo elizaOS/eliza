@@ -269,8 +269,8 @@ export function highestMajor(range: string): number | undefined {
   const majors = spec.split("||").map((branch) => {
     const bounds = branch.trim();
     if (/(?:^|\s)>=?\s*v?\d/.test(bounds) && !/</.test(bounds)) return Infinity;
-    const upper = /<(=?)\s*v?(\d+)(?:\.(\d+))?(?:\.(\d+))?/.exec(bounds);
-    if (upper) return Number(upper[2]) - (upper[1] === "" && !Number(upper[3] ?? 0) && !Number(upper[4] ?? 0) ? 1 : 0);
+    const uppers = [...bounds.matchAll(/<(=?)\s*v?(\d+)(?:\.(\d+))?(?:\.(\d+))?/g)];
+    if (uppers.length) return Math.min(...uppers.map((upper) => Number(upper[2]) - (upper[1] === "" && !Number(upper[3] ?? 0) && !Number(upper[4] ?? 0) ? 1 : 0)));
     const major = /^[\^~=v\s<]*(\d+)/.exec(bounds.replace(/^>=?\s*v?\d[^\s]*\s*/, ""))?.[1];
     return major === undefined ? Infinity : Number(major);
   });
