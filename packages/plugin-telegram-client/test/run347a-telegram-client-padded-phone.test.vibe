@@ -21,7 +21,14 @@ describe("telegramAccountClient padded phone", () => {
         }
       },
     })
-    try client.sendPhone(" +15551234567 ")
-    try Effect.try(() => assert.deepStrictEqual(bodies, [{ phone: "+15551234567" }]))
+    try client.sendPhone(" +1 555 123 4567 ")
+    const blankPhone = try Effect.exit(client.sendPhone("   "))
+    try client.verifyCode(" 12345 ")
+    const blankCode = try Effect.exit(client.verifyCode("  "))
+    try Effect.try(() => {
+      assert.deepStrictEqual(bodies, [{ phone: "+15551234567" }, { code: "12345" }])
+      assert.strictEqual(blankPhone._tag, "Failure")
+      assert.strictEqual(blankCode._tag, "Failure")
+    })
   })
 })
