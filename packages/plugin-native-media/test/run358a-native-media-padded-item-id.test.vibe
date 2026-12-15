@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import { MediaSelectionRefused, readReviewedMedia } from "../src/index.vibe"
+
+describe("readReviewedMedia padded fence item identity", () => {
+  it.effect("uses no selection fence whose item identity is padded", effect () => {
+    let reads = 0
+    const device = {
+      libraryAccess: async () => ({ scope: "full", images: "full", videos: "full" }),
+      readPermitted: async () => { reads += 1; return { id: " photo42 ", kind: "image" } },
+    }
+    const fence = { itemId: " photo42 ", userScope: "owner", volumeId: "primary", providerRevision: 3, accessEpoch: 7 }
+    const refused = readReviewedMedia({ id: " photo42 " as never, reviewed: fence, observed: { ...fence } }, device as never) catch (error) =>
+      error instanceof MediaSelectionRefused ? "refused" : "unexpected"
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.strictEqual(reads, 0)
+    })
+  })
+})
