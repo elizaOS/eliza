@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { mapsFundingOf } from "../src/billing/policy.vibe"
+
+it("Maps fund as the deployment spelling names it", () => {
+  assert.strictEqual(mapsFundingOf({ provider: "osm", funding: " Included " } as never), "MapsIncluded")
+  assert.strictEqual(mapsFundingOf({ provider: "None", funding: "included" } as never), "MapsFromAccount")
+  assert.strictEqual(mapsFundingOf(undefined), "MapsFromAccount")
+})

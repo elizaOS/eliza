@@ -92,7 +92,7 @@ export effect function computeIncludedFor(tx: Tx, caller: { readonly userId: str
 }
 
 export function mapsFundingOf(maps: EnvironmentProfile["maps"]): MapsFunding {
-  return maps !== undefined && maps.provider !== "none" && maps.funding === "included" ? "MapsIncluded" : "MapsFromAccount"
+  return maps !== undefined && maps.provider.trim().toLowerCase() !== "none" && maps.funding.trim().toLowerCase() === "included" ? "MapsIncluded" : "MapsFromAccount"
 }
 
 export effect function laneFor(tx: Tx, organizationId: string, serviceKind: MeteredService, now: number, userId?: string, mapsFunding: MapsFunding = "MapsFromAccount"): FundingLane!StoreFailure {
