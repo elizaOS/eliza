@@ -43,7 +43,11 @@ function given(options: unknown): Readonly<Record<string, unknown>> {
   return typeof raw === "object" && raw !== null ? raw as Record<string, unknown> : {}
 }
 
-const named = (value: unknown) => Array.isArray(value) ? value.length > 0 : typeof value === "string" ? inboxComposeText(value) !== undefined : value !== undefined && value !== null && value !== false
+// A list names something only when at least one entry does: a list of
+// blank-rendering strings reads as unset, like a bare blank string.
+export const named = (value: unknown): boolean => Array.isArray(value)
+  ? value.some((entry) => typeof entry === "string" ? inboxComposeText(entry) !== undefined : entry !== undefined && entry !== null && entry !== false)
+  : typeof value === "string" ? inboxComposeText(value) !== undefined : value !== undefined && value !== null && value !== false
 
 const decodeNames = Schema.decodeUnknownOption(Schema.Array(Schema.String))
 
