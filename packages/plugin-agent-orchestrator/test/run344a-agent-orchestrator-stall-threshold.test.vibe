@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { detectStalledSessions } from "../src/index.vibe"
+
+describe("detectStalledSessions threshold bound", () => {
+  it.effect("calls no session stalled by a threshold below zero", effect () => {
+    const sessions = [{ id: "s1", status: "running", lastActivityAt: 9000 }] as never
+    try Effect.try(() => {
+      assert.deepStrictEqual(detectStalledSessions(sessions, 10_000, -1), [])
+      assert.strictEqual(detectStalledSessions(sessions, 10_000 + 180_000, -1).length, 1)
+    })
+  })
+})
