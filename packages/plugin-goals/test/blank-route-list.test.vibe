@@ -26,3 +26,13 @@ it("return no goal with a blank-rendering title from the goals route", () => {
   assert.strictEqual(goalRouteListId("goal-1"), "goal-1")
   assert.strictEqual(goalRouteListId("goal\u200b-1"), undefined)
 })
+
+it("visible graphemes and s-ending text survive blank cleaning", () => {
+  assert.strictEqual(goalRouteListText("status"), "status")
+  assert.strictEqual(goalRouteListText("class"), "class")
+  assert.strictEqual(goalRouteListId("status"), "status")
+  assert.strictEqual(goalRouteListText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(goalRouteListText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(goalRouteListText("#\uFE0F\u20E3"), "#\uFE0F\u20E3")
+  assert.strictEqual(goalRouteListText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
