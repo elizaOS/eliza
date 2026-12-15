@@ -1,0 +1,27 @@
+// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
+import { assert, it } from "@effect/vitest"
+import { todoMemorySeedId, todoMemorySeedText } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(todoMemorySeedText("\u200b"), undefined)
+  assert.strictEqual(todoMemorySeedText("\u2800"), undefined)
+  assert.strictEqual(todoMemorySeedText("\uFFFC"), undefined)
+  assert.strictEqual(todoMemorySeedText("\u{16FE4}"), undefined)
+  assert.strictEqual(todoMemorySeedText("\u11A7"), undefined)
+  assert.strictEqual(todoMemorySeedText("\u11FF"), undefined)
+  assert.strictEqual(todoMemorySeedText("\u0301"), undefined)
+  assert.strictEqual(todoMemorySeedText("\uFFFF"), undefined)
+  assert.strictEqual(todoMemorySeedText("\uD800"), undefined)
+  assert.strictEqual(todoMemorySeedText("\uE000"), undefined)
+  assert.strictEqual(todoMemorySeedText("\u0378"), undefined)
+  assert.strictEqual(todoMemorySeedText("e\u0301"), "e\u0301")
+  assert.strictEqual(todoMemorySeedText("report\u200b"), "report")
+  assert.strictEqual(todoMemorySeedText("Ana \u0301"), "Ana")
+})
+
+it("seed no to-dos under a blank-rendering owner id", () => {
+  assert.strictEqual(todoMemorySeedId("owner-1"), "owner-1")
+  assert.strictEqual(todoMemorySeedId("\u200b"), undefined)
+  assert.strictEqual(todoMemorySeedId("owner\u200b-1"), undefined)
+  assert.strictEqual(todoMemorySeedId("owner-1 \u0301"), undefined)
+})
