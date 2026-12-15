@@ -137,9 +137,17 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
   const status = (path: string, body: unknown = {}) => call(StatusWire, "POST", path, body)
   return {
     status: () => call(StatusWire, "GET", "/status"),
-    sendPhone: (phone) => status("/sign-in/phone", { phone }),
+    sendPhone: (phone) => {
+      const cleaned = phone.replace(/\s+/g, "")
+      if (cleaned === "") throw new TelegramAccountInvalid({ path: "/sign-in/phone" })
+      return status("/sign-in/phone", { phone: cleaned })
+    },
     resendCode: () => status("/sign-in/resend"),
-    verifyCode: (code) => status("/sign-in/code", { code }),
+    verifyCode: (code) => {
+      const cleaned = code.trim()
+      if (cleaned === "") throw new TelegramAccountInvalid({ path: "/sign-in/code" })
+      return status("/sign-in/code", { code: cleaned })
+    },
     checkPassword: (password) => status("/sign-in/password", { password }),
     qr: () => status("/sign-in/qr"),
     backToPhone: () => status("/sign-in/back"),

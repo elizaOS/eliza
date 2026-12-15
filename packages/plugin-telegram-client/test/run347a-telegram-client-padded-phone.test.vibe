@@ -1,0 +1,34 @@
+import { assert, describe, it } from "@effect/vitest"
+import { telegramAccountClient } from "../src/index.vibe"
+
+describe("telegramAccountClient padded phone", () => {
+  it.effect("signs in with the phone number its padding names", effect () => {
+    const bodies: unknown[] = []
+    const client = telegramAccountClient({
+      effect request(_method, _path, body) {
+        bodies.push(body)
+        return {
+          status: 200,
+          body: {
+            configured: true, now: 100,
+            auth: {
+              stage: "Authenticated", work: "Idle", ticket: 3, account: 1001,
+              credentialRev: 1, floodUntil: 0, resendAt: 0, qrExpiresAt: 0,
+              clock: 100, trouble: "Fine",
+            },
+            user: { id: 1001, firstName: "Ana", lastName: "Silva", username: "anasilva" },
+          },
+        }
+      },
+    })
+    try client.sendPhone(" +1 555 123 4567 ")
+    const blankPhone = try Effect.exit(client.sendPhone("   "))
+    try client.verifyCode(" 12345 ")
+    const blankCode = try Effect.exit(client.verifyCode("  "))
+    try Effect.try(() => {
+      assert.deepStrictEqual(bodies, [{ phone: "+15551234567" }, { code: "12345" }])
+      assert.strictEqual(blankPhone._tag, "Failure")
+      assert.strictEqual(blankCode._tag, "Failure")
+    })
+  })
+})
