@@ -111,11 +111,11 @@ function invalidRequest(problem: string): CloudError {
   return new CloudError({ failure: { tag: "CloudRefused", code: "InvalidRequest", reason: "NoReason" }, cause: problem })
 }
 
-effect function originOf(base: string): string!CloudError {
+export effect function originOf(base: string): string!CloudError {
   if (!originText.test(base)) throw invalidRequest("The cloud base must be an origin")
   const url = try Effect.try({ try: () => new URL(base), catch: () => invalidRequest("The cloud base must be an origin") })
   const scheme = url.protocol === "https:" ? "Https" : url.protocol === "http:" ? "Http" : "OtherScheme"
-  const loopback = url.hostname === "localhost" || url.hostname === "[::1]" || ipv4Loopback.test(url.hostname)
+  const loopback = url.hostname === "localhost" || url.hostname === "localhost." || url.hostname === "[::1]" || ipv4Loopback.test(url.hostname)
   if (url.href !== `${url.origin}/` || !originAccepted({ scheme, loopback, hasPath: url.pathname !== "/", hasQueryOrFragment: url.search !== "" || url.hash !== "" })) {
     throw invalidRequest("The cloud base must be an HTTPS origin or an HTTP loopback origin")
   }
