@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { inMemoryGoalDirectory } from "../src/store.vibe"
+
+describe("upsertGoal padded id", () => {
+  it.effect("stores a goal under the identifier its padding names", effect () => {
+    const directory = try inMemoryGoalDirectory()
+    const row = { ownerId: "owner-1", goalId: "goal-piano", title: "Piano", goalStatus: "GoalActive", goalReview: "ReviewIdle" } as never
+    try directory.upsertGoal({ ...row, goalId: " goal-piano " })
+    try directory.upsertGoal(row)
+    const rows = try directory.listForOwner("owner-1")
+    try Effect.try(() => assert.deepStrictEqual(rows.map((goal) => goal.goalId), ["goal-piano"]))
+  })
+})
