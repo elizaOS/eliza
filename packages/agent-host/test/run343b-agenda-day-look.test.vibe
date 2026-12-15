@@ -4,5 +4,6 @@ import { mayAskForCalendarAgenda } from "../src/device-actions/agenda.vibe"
 it("An agenda is asked for from how the day looks", () => {
   assert.strictEqual(mayAskForCalendarAgenda("what does tomorrow look like?"), true)
   assert.strictEqual(mayAskForCalendarAgenda("how does today look"), true)
+  assert.strictEqual(mayAskForCalendarAgenda("how does the day look?"), true)
   assert.strictEqual(mayAskForCalendarAgenda("what does this look like?"), false)
 })
