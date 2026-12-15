@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseActionResponseFromText } from "../src/limits-and-text.vibe"
+
+describe("parseActionResponseFromText spaced tag", () => {
+  it.effect("reads the action tag its spacing names", effect () => {
+    try Effect.try(() => {
+      assert.isTrue(parseActionResponseFromText("[ LIKE ] this").like)
+      assert.isTrue(parseActionResponseFromText("[REPLY] hi").reply)
+      assert.isFalse(parseActionResponseFromText("hello").like)
+    })
+  })
+})
