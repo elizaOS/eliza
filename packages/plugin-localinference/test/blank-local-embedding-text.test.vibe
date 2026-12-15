@@ -1,0 +1,24 @@
+// spec/localInference/textAndEmbeddings.md, "An embedding is computed only by the model assigned to embeddings"; spec/localInference/textAndEmbeddings.md, "Vectors are compared only within one vector space"; spec/localInference/textAndEmbeddings.md, "The operator's embedding endpoint wins, then the hosted service when chosen, then the device"
+import { assert, it } from "@effect/vitest"
+import { localEmbeddingText } from "../src/embeddings.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(localEmbeddingText("\u200b"), undefined)
+  assert.strictEqual(localEmbeddingText("\u2800"), undefined)
+  assert.strictEqual(localEmbeddingText("\uFFFC"), undefined)
+  assert.strictEqual(localEmbeddingText("\u{16FE4}"), undefined)
+  assert.strictEqual(localEmbeddingText("\u0301"), undefined)
+  assert.strictEqual(localEmbeddingText("\uFFFF"), undefined)
+  assert.strictEqual(localEmbeddingText("\uD800"), undefined)
+  assert.strictEqual(localEmbeddingText("\uE000"), undefined)
+  assert.strictEqual(localEmbeddingText("\u0378"), undefined)
+  assert.strictEqual(localEmbeddingText("e\u0301"), "e\u0301")
+  assert.strictEqual(localEmbeddingText("report\u200b"), "report")
+  assert.strictEqual(localEmbeddingText("Ana \u0301"), "Ana")
+})
+
+it("no embedding is computed for blank-rendering text", () => {
+  assert.strictEqual(localEmbeddingText("\u2800"), undefined)
+  assert.strictEqual(localEmbeddingText(" \u200b "), undefined)
+  assert.strictEqual(localEmbeddingText(" weekly digest\u200b "), "weekly digest")
+})
