@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { cacheKeyOf } from "../src/models/chat.vibe"
+
+it("A prompt cache keys by the key its padding names", () => {
+  const params = (promptCacheKey: string) => ({ providerOptions: { cerebras: { promptCacheKey } } }) as never
+  assert.strictEqual(cacheKeyOf(params(" workflow-1 ")), "workflow-1")
+  assert.strictEqual(cacheKeyOf(params("\u200b")), undefined)
+})

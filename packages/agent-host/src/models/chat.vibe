@@ -713,10 +713,11 @@ function hintOf(params: GenerateTextParams): ThinkingHint {
   return thinking === "low" ? "ThinkingLow" : thinking === "off" ? "ThinkingOff" : "NoThinkingHint"
 }
 
-function cacheKeyOf(params: GenerateTextParams): string | undefined {
+export function cacheKeyOf(params: GenerateTextParams): string | undefined {
   const cerebras = params.providerOptions?.cerebras
   const key = typeof cerebras === "object" && cerebras !== null ? (cerebras as { promptCacheKey?: unknown }).promptCacheKey : undefined
-  return typeof key === "string" && key.trim() !== "" ? key : undefined
+  const written = typeof key === "string" ? key.replace(/[\u200b-\u200d\ufeff]/g, "").trim() : ""
+  return written === "" ? undefined : written
 }
 
 const efforts: Record<ReasoningEffort, string | undefined> = { ProviderDefault: undefined, EffortLow: "low", EffortNone: "none" }
