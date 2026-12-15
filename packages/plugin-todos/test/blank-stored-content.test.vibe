@@ -1,0 +1,47 @@
+// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
+import { assert, it } from "@effect/vitest"
+import { todoStoredContentId, todoStoredContentText } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(todoStoredContentText("\u200b"), undefined)
+  assert.strictEqual(todoStoredContentText("\u2800"), undefined)
+  assert.strictEqual(todoStoredContentText("\uFFFC"), undefined)
+  assert.strictEqual(todoStoredContentText("\u{16FE4}"), undefined)
+  assert.strictEqual(todoStoredContentText("\u11A7"), undefined)
+  assert.strictEqual(todoStoredContentText("\u11FF"), undefined)
+  assert.strictEqual(todoStoredContentText("\u0301"), undefined)
+  assert.strictEqual(todoStoredContentText("\uFFFF"), undefined)
+  assert.strictEqual(todoStoredContentText("\uD800"), undefined)
+  assert.strictEqual(todoStoredContentText("\uE000"), undefined)
+  assert.strictEqual(todoStoredContentText("\u0378"), undefined)
+  assert.strictEqual(todoStoredContentText("e\u0301"), "e\u0301")
+  assert.strictEqual(todoStoredContentText("report\u200b"), "report")
+  assert.strictEqual(todoStoredContentText("Ana \u0301"), "Ana")
+  assert.strictEqual(todoStoredContentText("status"), "status")
+  assert.strictEqual(todoStoredContentText("class"), "class")
+  assert.strictEqual(todoStoredContentText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(todoStoredContentText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoStoredContentText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("store no to-do content with blank-rendering edges", () => {
+  assert.strictEqual(todoStoredContentText("Buy milk"), "Buy milk")
+  assert.strictEqual(todoStoredContentText("\u200bBuy milk\u200b"), "Buy milk")
+  assert.strictEqual(todoStoredContentText("\u200b"), undefined)
+  assert.strictEqual(todoStoredContentId("t-3"), "t-3")
+  assert.strictEqual(todoStoredContentId("t\u200b-3"), undefined)
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(todoStoredContentText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(todoStoredContentText("hello \u{E0100}"), "hello")
+  assert.strictEqual(todoStoredContentText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(todoStoredContentText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(todoStoredContentText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(todoStoredContentText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(todoStoredContentText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(todoStoredContentText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoStoredContentText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(todoStoredContentText("\u180B"), undefined)
+  assert.strictEqual(todoStoredContentText("\u034F"), undefined)
+})
