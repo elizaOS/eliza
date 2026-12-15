@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import { NativeContactsUnavailable, createNativeContact } from "../src/index.vibe"
+
+describe("createNativeContact blank-rendering display name", () => {
+  it.effect("creates no contact under a display name that renders as nothing", effect () => {
+    let created = 0
+    const device = {
+      status: async () => ({ available: true, readable: true, writable: true }),
+      createContact: async () => { created += 1; return { status: "saved", id: "202" } },
+    }
+    const draft = { displayName: "\u200b", phoneNumbers: [], emailAddresses: [] }
+    const refused = createNativeContact(device as never, draft as never) catch (error) =>
+      error instanceof NativeContactsUnavailable ? "refused" : "unexpected"
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.strictEqual(created, 0)
+    })
+  })
+})
