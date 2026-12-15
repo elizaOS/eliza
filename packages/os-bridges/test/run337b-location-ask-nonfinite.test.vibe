@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { locationAsk, LOCATION_TIMEOUT_MS } from "../src/bridges/location.vibe"
+
+it("A max age or timeout that is not a number falls back", () => {
+  assert.deepStrictEqual(locationAsk({ maxAge: Number.NaN, timeout: -1 }), { maxAgeMs: 0, timeoutMs: LOCATION_TIMEOUT_MS, wantsPrecise: true })
+  assert.strictEqual(locationAsk({ maxAge: 5000, timeout: 2000 }).maxAgeMs, 5000)
+})
