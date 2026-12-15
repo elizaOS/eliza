@@ -103,7 +103,7 @@ export function getBooleanSetting(
 }
 
 function nonEmptySetting(runtime: IAgentRuntime, key: string): string | undefined {
-  const value = getSetting(runtime, key)?.trim()
+  const value = getSetting(runtime, key)?.replace(/[\u200b\ufeff\u2060]/gu, "").trim()
   return value && value.length > 0 ? value : undefined
 }
 

@@ -1,0 +1,9 @@
+import { assert, describe, it } from "@effect/vitest"
+import { getEmbeddingModel } from "../src/config.vibe"
+
+describe("getEmbeddingModel zero-width setting", () => {
+  it.effect("embeds with no model whose name renders as nothing", effect () => {
+    const runtime = { getSetting: () => "\u200b\ufeff" }
+    try Effect.try(() => assert.strictEqual(getEmbeddingModel(runtime as never), "text-embedding-3-small"))
+  })
+})
