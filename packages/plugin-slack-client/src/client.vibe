@@ -59,7 +59,8 @@ schema Done {
 
 export function slackAgent(connection: SlackAgentConnection, http: Layer.Layer<HttpClient.HttpClient>): SlackAgent {
   effect function call<A, I>(method: "GET" | "POST", path: string, schema: Schema.Codec<A, I>, body?: unknown): A!SlackAgentFailed {
-    const base = method === "GET" ? HttpClientRequest.get(connection.base + path) : HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(connection.base + path), body ?? {})
+    const root = connection.base.replace(/^[\s\u200b-\u200d\ufeff\u2060]+|[\s\u200b-\u200d\ufeff\u2060]+$/gu, "")
+    const base = method === "GET" ? HttpClientRequest.get(root + path) : HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(root + path), body ?? {})
     const request = connection.authorization === undefined ? base : HttpClientRequest.setHeader(base, "authorization", Redacted.value(connection.authorization))
     const exchange = effect {
       const response = HttpClient.execute(request) catch effect () => { throw new SlackAgentFailed({ status: 0, code: "SLACK_AGENT_UNREACHABLE", message: "The agent could not be reached." }) }
