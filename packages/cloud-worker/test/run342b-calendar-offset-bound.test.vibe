@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { parseCalendarWindowBound } from "../src/services/google/calendar-time.vibe"
+
+it("No calendar bound sits at an offset no zone has", () => {
+  assert.strictEqual(parseCalendarWindowBound("2026-01-01T00:00:00+23:59", 3), undefined)
+  assert.strictEqual(parseCalendarWindowBound("2026-01-01T00:00:00-12:01", 3), undefined)
+  assert.isDefined(parseCalendarWindowBound("2026-01-01T00:00:00+14:00", 3))
+  assert.isDefined(parseCalendarWindowBound("2026-01-01T00:00:00-12:00", 3))
+})
