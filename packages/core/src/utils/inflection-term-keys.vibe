@@ -3,11 +3,12 @@ export function inflectionTermKeys(term: string): string[] {
   const lower = term.toLowerCase()
   const keys = new Set<string>([lower])
   let base = lower
-  if (base.length >= 5 && base.endsWith("ies")) {
+  const invariant = lower === "news" || lower === "series" || lower === "species"
+  if (!invariant && base.length >= 5 && base.endsWith("ies")) {
     base = `${base.slice(0, -3)}y`
-  } else if (base.length >= 5 && base.endsWith("sses")) {
+  } else if (!invariant && base.length >= 5 && base.endsWith("sses")) {
     base = base.slice(0, -2)
-  } else if (base.length >= 4 && base.endsWith("s") && !base.endsWith("ss")) {
+  } else if (!invariant && base.length >= 4 && base.endsWith("s") && !base.endsWith("ss") && !base.endsWith("us") && !base.endsWith("is")) {
     base = base.slice(0, -1)
   }
   keys.add(base)
