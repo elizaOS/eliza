@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { DriveValidationFailed } from "../src/drive/failures.vibe"
+import { validateDriveListPagination } from "../src/drive/validation.vibe"
+
+describe("validateDriveListPagination blank token", () => {
+  it.effect("lists no Drive page by a token that names nothing", effect () => {
+    const refused = validateDriveListPagination(10, "   ") catch (error) =>
+      error instanceof DriveValidationFailed ? "refused" : "unexpected"
+    try Effect.try(() => assert.strictEqual(refused, "refused"))
+  })
+})

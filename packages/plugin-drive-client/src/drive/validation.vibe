@@ -86,6 +86,9 @@ export function buildDriveQuery(filter: DriveListFilter): string {
 }
 
 export effect function validateDriveListPagination(pageSize: number | undefined, pageToken: string | undefined): { readonly pageSize: number; readonly pageToken: string | undefined }!DriveValidationFailed {
+  if (pageToken !== undefined && pageToken.trim() === "") {
+    throw new DriveValidationFailed({ field: "pagination", detail: "pageSize must be 1..50 and pageToken 1..4096 characters" })
+  }
   const outcome = driveListAdmission({
     pageSizeGiven: pageSize !== undefined,
     pageSize: pageSize ?? 0,
