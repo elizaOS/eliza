@@ -1,0 +1,28 @@
+import { assert, describe, it } from "@effect/vitest"
+import { listAllContacts, setNativeContactsBridge } from "../src/index.vibe"
+
+describe("listAllContacts duplicate phones", () => {
+  it.effect("lists each contact phone once however often it is stored", effect () => {
+    setNativeContactsBridge({
+      loadContacts: () => JSON.stringify({ ok: true, contacts: [] }),
+      listAllContacts: () => JSON.stringify({
+        ok: true,
+        contacts: [{
+          id: "person-1", name: "Alice Smith", firstName: "Alice", lastName: "Smith",
+          phones: [
+            { label: "mobile", value: "+15551234567" },
+            { label: "mobile", value: "+15551234567" },
+            { label: "home", value: "+1 555-123-4567" },
+          ],
+          emails: [{ label: "home", value: "alice@example.com" }],
+        }],
+      }),
+      addContact: () => JSON.stringify({ ok: true, id: "person-2" }),
+      updateContact: () => JSON.stringify({ ok: true, id: "person-1" }),
+      deleteContact: () => JSON.stringify({ ok: true, id: "person-1" }),
+    })
+    const contacts = try tryPromise(() => listAllContacts())
+    setNativeContactsBridge(null)
+    try Effect.try(() => assert.deepStrictEqual(contacts[0]?.phones.map((phone) => phone.value), ["+15551234567"]))
+  })
+})
