@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { windowKey } from "../src/shared/rate-limit.vibe"
+
+it("Two rate windows stay apart however their names join", () => {
+  const a = windowKey({ subject: "c", rule: { name: "a|b" } as never })
+  const b = windowKey({ subject: "b|c", rule: { name: "a" } as never })
+  assert.notStrictEqual(a, b)
+})
