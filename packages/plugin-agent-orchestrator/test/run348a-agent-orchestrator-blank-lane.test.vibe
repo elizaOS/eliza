@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import { createDeterministicLanePlan } from "../src/routing.vibe"
+
+describe("createDeterministicLanePlan blank part", () => {
+  it.effect("plans no lane for a part that names no task", effect () => {
+    const plan = createDeterministicLanePlan({ parts: ["", "  ", "ship it"] })
+    const middle = createDeterministicLanePlan({
+      parts: ["first", "  ", "second"],
+      dependencies: { "lane-3": ["lane-1"] },
+    })
+    const allBlank = createDeterministicLanePlan({ parts: ["", "  "] })
+    try Effect.try(() => {
+      assert.deepStrictEqual(plan.lanes.map((lane) => lane.task), ["ship it"])
+      assert.deepStrictEqual(middle.lanes.map((lane) => lane.id), ["lane-1", "lane-3"])
+      assert.deepStrictEqual(middle.lanes[1]?.dependencies, ["lane-1"])
+      assert.deepStrictEqual(allBlank.lanes, [])
+    })
+  })
+})
