@@ -88,7 +88,7 @@ export function copyLocalImports(
     if (seen.has(from)) continue;
     const dest = path.resolve(destFileDir, matchedRel);
     const relFromBound = path.relative(resolvedBound, dest);
-    if (relFromBound.startsWith("..") || path.isAbsolute(relFromBound)) continue;
+    if (relFromBound === ".." || relFromBound.startsWith(`..${path.sep}`) || path.isAbsolute(relFromBound)) continue;
     seen.add(from);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     const importedText = fs.readFileSync(from, "utf8");
