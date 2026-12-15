@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeBrowsing } from "../src/bridges/browsing-session.vibe"
+
+it("No tab title is saved cut through a character", () => {
+  const title = "a".repeat(199) + "\u{1F600}"
+  const saved = normalizeBrowsing({ history: [], tabs: [{ id: "tab1", url: "https://example.com/", title }], cur: "tab1" })
+  assert.strictEqual(saved.tabs[0]?.title.length, 199)
+  assert.strictEqual(saved.tabs[0]?.title.isWellFormed(), true)
+})
