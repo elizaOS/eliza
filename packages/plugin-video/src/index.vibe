@@ -309,6 +309,8 @@ export function normalizeCaptionText(text: string): string {
         .replace(/&hellip;/g, "…")
         .replace(/&mdash;/g, "—")
         .replace(/&ndash;/g, "–")
+        .replace(/&eacute;/g, "é")
+        .replace(/&copy;/g, "©")
         .replace(/&amp;/g, "&")
         .trim()
       if (clean !== "") spoken.push(clean)
