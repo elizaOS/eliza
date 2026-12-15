@@ -55,7 +55,7 @@ type IdentityField = "agentId" | "provider" | "side" | "grantId" | "calendarId" 
 const sameField: CacheIdentity = { agent: 0, provider: 0, side: 0, grant: 0, calendar: 0, external: 0, account: 0 }
 
 export function cacheWriteAllowed(cached: CalendarEvent | undefined, candidate: CalendarEvent): boolean {
-  const identity: IdentityField[] = ["agentId", "provider", "side", "grantId", "calendarId", "externalId", "connectorAccountId"]
+  const identity: readonly (IdentityField | "externalId" | "connectorAccountId")[] = ["agentId", "provider", "side", "grantId", "calendarId", "externalId", "connectorAccountId"]
   if (identity.some((field) => feedCacheId(candidate[field]) !== candidate[field])) return false
   const differs = (field: IdentityField) => cached !== undefined && cached[field] !== candidate[field] ? 1 : 0
   return cacheWriteResult({ present: cached !== undefined, identity: sameField, payload: 0 }, {
