@@ -1,0 +1,32 @@
+import { assert, describe, it } from "@effect/vitest"
+import { slackAgent } from "../src/index.vibe"
+
+module node {
+  import { Effect, Layer } from "effect"
+  import { HttpClient, HttpClientResponse } from "effect/http"
+
+  export function mockHttp() {
+    const sent: string[] = []
+    const client = HttpClient.make((request, url) => {
+      sent.push(`${url.origin}${url.pathname}`)
+      return Effect.succeed(HttpClientResponse.fromWeb(
+        request,
+        new Response(JSON.stringify({ accounts: [], signIn: "available" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      ))
+    })
+    return { sent, layer: Layer.succeed(HttpClient.HttpClient, client) }
+  }
+}
+import { mockHttp } from node
+
+describe("slackAgent padded base url", () => {
+  it.effect("calls the Slack agent under the base url its padding names", effect () => {
+    const api = mockHttp()
+    const client = slackAgent({ base: " http://agent.local " }, api.layer)
+    try client.accounts()
+    try Effect.try(() => assert.deepStrictEqual(api.sent, ["http://agent.local/api/slack/accounts"]))
+  })
+})
