@@ -1067,9 +1067,10 @@ export function normalizeWorkspacePatterns(rawPatterns: readonly string[]): Work
     let body = raw.trim().replace(/\\/g, "/");
     const negated = body.startsWith("!");
     if (negated) body = body.slice(1).trim();
-    while (body.startsWith("./")) body = body.slice(2);
-    body = body.replace(/\/+$/, "");
-    if (!body || body === ".") continue;
+    const rooted = body.startsWith("/");
+    const segments = body.split("/").filter((segment) => segment !== "" && segment !== ".");
+    if (segments.length === 0) continue;
+    body = (rooted ? "/" : "") + segments.join("/");
     if (negated) {
       if (!seenExclude.has(body)) {
         seenExclude.add(body);
