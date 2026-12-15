@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { parseListenerStatus } from "../src/bridges/sense.vibe"
+
+it("A blank listener label falls back to its name", () => {
+  const status = parseListenerStatus({ available: true, state: "OFF", label: "   " })
+  assert.strictEqual(status.available && status.label, "Listening off")
+})
