@@ -35,6 +35,18 @@ describe("observeMobileSignals sleep stage", () => {
           },
           warnings: [], metadata: {},
         } as never)
+        listener?.({
+          source: "mobile_health", platform: "ios", state: "sleeping", observedAt: 4000,
+          idleState: "idle", idleTimeSeconds: 120, onBattery: true, healthSource: "healthkit",
+          screenTime: { reportAvailable: true, coarseSummaryAvailable: true },
+          permissions: { sleep: false, biometrics: false },
+          sleep: { available: false, isSleeping: false, asleepAt: null, awakeAt: null, durationMinutes: 420, stage: null },
+          biometrics: {
+            sampleAt: null, heartRateBpm: null, restingHeartRateBpm: null,
+            heartRateVariabilityMs: null, respiratoryRate: null, bloodOxygenPercent: null,
+          },
+          warnings: [], metadata: {},
+        } as never)
       })
     }
     try Effect.try(() => assert.deepStrictEqual(seen, []))
