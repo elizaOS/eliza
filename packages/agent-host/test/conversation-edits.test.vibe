@@ -1,4 +1,5 @@
 module node {
+import { segmentMetadataOf } from "../src/conversation/history.vibe"
   import { randomUUID } from "node:crypto"
   import { collectMessageContentSegmentIds, MESSAGE_CONTENT_SEGMENT_TABLE, stringToUuid, type AgentRuntime, type Log, type Memory, type UUID } from "@elizaos/core"
   import { conversationStore } from "../src/conversation/conversations.vibe"
@@ -255,3 +256,14 @@ it.effect('Redact a secret: the message, its exact copies and the model-call log
     })
   })
 }, 180_000)
+
+it.effect('Read history a page at a time: a stored segment whose byte range cannot hold its text is not admitted as stored content (spec/agent/conversation/conversations.md, "Story: Read history a page at a time")', () => effect {
+  const segment = { type: "message-content-segment", messageId: "6f1c1f3e-1d2b-4c55-9a0e-2f7f0c9d1a11", sourceKind: "message-text", sourceRevision: "r1", segmentVersion: 1, ordinal: 0, byteStart: 0, byteEnd: 5, segmentSha256: "a".repeat(64), timestamp: 1 }
+  try Effect.try(() => {
+    assert.isDefined(segmentMetadataOf(segment))
+    assert.isUndefined(segmentMetadataOf({ ...segment, ordinal: -1 }))
+    assert.isUndefined(segmentMetadataOf({ ...segment, byteStart: 10, byteEnd: 5 }))
+    assert.isUndefined(segmentMetadataOf({ ...segment, byteEnd: 2.5 }))
+    assert.isUndefined(segmentMetadataOf({ ...segment, timestamp: Number.NaN }))
+  })
+})
