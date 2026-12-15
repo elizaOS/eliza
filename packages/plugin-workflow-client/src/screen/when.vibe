@@ -17,10 +17,15 @@ module words {
     const [minute = "", hour = "", date = "", month = "", weekday = ""] = parts
     if (month !== "*") return undefined
     const step = /^\*\/(\d+)$/.exec(minute)
-    if (step && hour === "*" && date === "*" && weekday === "*") {
+    if (step && hour === "*" && date === "*") {
       const minutes = Number(step[1])
       if (minutes <= 0 || 60 % minutes !== 0) return undefined
-      return minutes === 1 ? "Every minute" : `Every ${String(minutes)} minutes`
+      const every = minutes === 1 ? "Every minute" : `Every ${String(minutes)} minutes`
+      if (weekday === "*") return every
+      if (weekday === "1-5") return `${every} on weekdays`
+      if (weekday === "0,6") return `${every} on weekends`
+      if (/^[0-7]$/.test(weekday)) return `${every} on ${dayNames[Number(weekday) % 7] ?? ""}s`
+      return undefined
     }
     if (minute === "0" && hour === "*" && date === "*" && weekday === "*") return "Every hour"
     if (!/^\d+$/.test(minute) || !/^\d+$/.test(hour) || date !== "*" || Number(minute) > 59 || Number(hour) > 23) return undefined
