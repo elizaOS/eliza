@@ -375,10 +375,12 @@ export class TrajectoryLoggerService extends Service {
 
   annotateStep(params: { readonly trajectoryId?: string; readonly stepId: string; readonly evaluatorName?: string; readonly actionName?: string }): void {
     const trajectoryId = params.trajectoryId ?? this.stepToTrajectory.get(params.stepId)
-    const kind: TraceKind = params.evaluatorName ? { tag: "EvaluationRecord" } : { tag: "ToolInvocation" }
+    const evaluatorName = params.evaluatorName?.replace(/[\s\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0]+/gu, "").trim() ? params.evaluatorName.trim() : undefined
+    const actionName = params.actionName?.replace(/[\s\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0]+/gu, "").trim() ? params.actionName.trim() : undefined
+    const kind: TraceKind = evaluatorName ? { tag: "EvaluationRecord" } : { tag: "ToolInvocation" }
     this.recordActiveTrace(trajectoryId, kind, (last) => ({
       ...last,
-      label: params.evaluatorName ?? params.actionName ?? last.label,
+      label: evaluatorName || actionName || last.label,
       stepId: params.stepId,
     }))
   }
