@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { noteOriginTitle } from "../src/client.vibe"
+
+describe("noteOriginTitle blank-rendering title", () => {
+  it.effect("titles no note origin by a title that renders as nothing", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(noteOriginTitle({ title: "\u200b" }), "Voice note")
+      assert.strictEqual(noteOriginTitle({ title: " Ferry " }), "Ferry")
+    })
+  })
+})
