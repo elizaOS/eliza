@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { boundaryOf } from "../src/conversation/heard.vibe"
+
+it("A heard boundary at the end of the reply reads as the whole reply heard", () => {
+  assert.strictEqual(boundaryOf({ content: { heardBoundary: 5 } } as never, 5), 5)
+  assert.strictEqual(boundaryOf({ content: { heardBoundary: 6 } } as never, 5), undefined)
+  assert.strictEqual(boundaryOf({ content: { heardBoundary: 0 } } as never, 5), 0)
+})
