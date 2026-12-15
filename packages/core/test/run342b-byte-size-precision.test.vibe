@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { formatByteSize } from "../src/utils/format-bytes.vibe"
+
+it("A byte size formats at a precision that exists", () => {
+  assert.strictEqual(formatByteSize(2048, { precision: -1 }), "2 KB")
+  assert.strictEqual(formatByteSize(2048, { precision: Number.POSITIVE_INFINITY }), "2.0 KB")
+  assert.strictEqual(formatByteSize(2048, { precision: 2 }), "2.00 KB")
+})
