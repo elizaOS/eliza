@@ -285,13 +285,17 @@ export function escapeHtml(text: string): string {
     .replaceAll("'", "&#39;");
 }
 
+export function boundedPaginateLimit(limit: number): number {
+  return !Number.isFinite(limit) ? 50 : Math.max(1, Math.min(200, Math.floor(limit)));
+}
+
 /** Paginate an array using an opaque base64url offset cursor. */
 export function paginateSlice<T>(
   items: readonly T[],
   cursor: string | undefined,
   limit: number,
 ): { readonly items: readonly T[]; readonly nextCursor: string; readonly hasMore: boolean } {
-  const safeLimit = Math.max(1, Math.min(limit, 200));
+  const safeLimit = boundedPaginateLimit(limit);
   let offset = 0;
   if (cursor && cursor.length > 0) {
     const decoded = Number(Buffer.from(cursor, "base64url").toString("utf8"));
