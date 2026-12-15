@@ -70,6 +70,7 @@ module node {
     return seen
   }
 
+  // An array (duplicated) or unrecognized header is not trusted: it reads as no fetch metadata.
   export function fetchSite(header: string | string[] | undefined): FetchSite {
     switch (typeof header === "string" ? header.trim().toLowerCase() : header) {
       case "same-origin": return "SameOrigin"
