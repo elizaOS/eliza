@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { parseBooleanValue } from "../src/utils/boolean.vibe"
+
+it("No boolean reads from a vocabulary word that says nothing", () => {
+  assert.strictEqual(parseBooleanValue("", { truthy: [""] }), undefined)
+  assert.strictEqual(parseBooleanValue("   ", { falsy: ["  "] }), undefined)
+  assert.strictEqual(parseBooleanValue("yes", { truthy: [" yes "] }), true)
+})
