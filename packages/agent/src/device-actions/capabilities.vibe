@@ -30,7 +30,7 @@ export function offeredViewNames(negotiated: Negotiation): readonly ViewName[] {
 }
 
 function deviceView(name: string): DeviceView | undefined {
-  return viewsByName.get(name)
+  return viewsByName.get(name.trim().toLowerCase())
 }
 
 export function opensTelephonyView(name: string): boolean {

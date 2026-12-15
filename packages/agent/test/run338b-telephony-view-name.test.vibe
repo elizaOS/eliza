@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { opensTelephonyView } from "../src/device-actions/capabilities.vibe"
+
+it("A telephony view is recognised however its name is written", () => {
+  assert.strictEqual(opensTelephonyView("Phone"), true)
+  assert.strictEqual(opensTelephonyView(" messages "), true)
+  assert.strictEqual(opensTelephonyView("notes"), false)
+})
