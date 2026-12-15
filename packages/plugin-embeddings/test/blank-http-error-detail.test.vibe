@@ -1,0 +1,43 @@
+// spec/embeddings/index.md, "Story: Embed every input in the configured vector space"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
+import { assert, it } from "@effect/vitest"
+import { embeddingHttpErrorId, embeddingHttpErrorText } from "../src/embedding.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(embeddingHttpErrorText("\u200b"), undefined)
+  assert.strictEqual(embeddingHttpErrorText("\u2800"), undefined)
+  assert.strictEqual(embeddingHttpErrorText("\uFFFC"), undefined)
+  assert.strictEqual(embeddingHttpErrorText("\u{16FE4}"), undefined)
+  assert.strictEqual(embeddingHttpErrorText("\u11A7"), undefined)
+  assert.strictEqual(embeddingHttpErrorText("\u11FF"), undefined)
+  assert.strictEqual(embeddingHttpErrorText("\u0301"), undefined)
+  assert.strictEqual(embeddingHttpErrorText("\uFFFF"), undefined)
+  assert.strictEqual(embeddingHttpErrorText("\uD800"), undefined)
+  assert.strictEqual(embeddingHttpErrorText("\uE000"), undefined)
+  assert.strictEqual(embeddingHttpErrorText("\u0378"), undefined)
+  assert.strictEqual(embeddingHttpErrorText("e\u0301"), "e\u0301")
+  assert.strictEqual(embeddingHttpErrorText("report\u200b"), "report")
+  assert.strictEqual(embeddingHttpErrorText("Ana \u0301"), "Ana")
+  assert.strictEqual(embeddingHttpErrorText("status"), "status")
+  assert.strictEqual(embeddingHttpErrorText("class"), "class")
+  assert.strictEqual(embeddingHttpErrorText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(embeddingHttpErrorText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(embeddingHttpErrorText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("report no blank-rendering HTTP error detail for an embedding request", () => {
+  assert.strictEqual(embeddingHttpErrorText("rate limited"), "rate limited")
+  assert.strictEqual(embeddingHttpErrorText("\u200brate limited"), "rate limited")
+  assert.strictEqual(embeddingHttpErrorText("\u200b"), undefined)
+  assert.strictEqual(embeddingHttpErrorId("Too Many Requests"), "Too Many Requests")
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(embeddingHttpErrorText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(embeddingHttpErrorText("hello \u{E0100}"), "hello")
+  assert.strictEqual(embeddingHttpErrorText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(embeddingHttpErrorText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(embeddingHttpErrorText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(embeddingHttpErrorText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(embeddingHttpErrorText("\u180B"), undefined)
+  assert.strictEqual(embeddingHttpErrorText("\u034F"), undefined)
+})
