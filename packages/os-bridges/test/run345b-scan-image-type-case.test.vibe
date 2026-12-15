@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { scanImageAdmitted } from "../src/bridges/camera.vibe"
+
+it("A scan image is admitted however its type is cased", () => {
+  assert.strictEqual(scanImageAdmitted({ type: "image/JPEG", size: 10 }), true)
+  assert.strictEqual(scanImageAdmitted({ type: "text/plain", size: 10 }), false)
+})
