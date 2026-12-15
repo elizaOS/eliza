@@ -411,8 +411,9 @@ function resolveLocalPackage(root: string, fromPath: string): { spec: string; di
   return { spec: `file:${rel.startsWith(".") ? rel : `./${rel}`}`, dir: pkgDir };
 }
 
-function isCatalogAllowedVersion(spec: string): boolean {
-  return !/^(?:file:|link:|workspace:|https?:|git\+|git:|github:)/i.test(spec);
+export function isCatalogAllowedVersion(spec: string): boolean {
+  const trimmed = spec.trim();
+  return trimmed !== "" && !/^(?:file:|link:|workspace:|catalog:|https?:|git\+|git:|github:)/i.test(trimmed);
 }
 
 function formatYamlScalar(value: string): string {
