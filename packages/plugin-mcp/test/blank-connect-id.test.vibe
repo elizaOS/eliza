@@ -1,6 +1,6 @@
 // spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
 import { assert, it } from "@effect/vitest"
-import { mcpConnectId, mcpConnectText } from "../src/service.vibe"
+import { McpService, mcpConnectId, mcpConnectText } from "../src/service.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(mcpConnectText("\u200b"), undefined)
@@ -40,4 +40,17 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(mcpConnectText("\u0628\u034F"), "\u0628\u034F")
   assert.strictEqual(mcpConnectText("\u180B"), undefined)
   assert.strictEqual(mcpConnectText("\u034F"), undefined)
+})
+
+it("a blank-id server can still be disconnected", async () => {
+  const service = McpService.create({ servers: { "\u200bsrv": { transport: "StdioTransport", command: "node", args: [], env: {}, enabled: true, serverEpoch: 1 } } as never })
+  assert.strictEqual(await service.connect("\u200bsrv"), undefined)
+  const entries = (service as never as { entries: Map<string, { status: string; lastError?: string }> }).entries
+  const entry = entries.get("\u200bsrv")
+  assert.ok(entry)
+  entry.status = "connected"
+  entry.lastError = "boom"
+  service.disconnect("\u200bsrv")
+  assert.strictEqual(service.getServers()[0]?.status, "disconnected")
+  assert.strictEqual(service.getServers()[0]?.lastError, undefined)
 })

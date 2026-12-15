@@ -266,7 +266,6 @@ export class McpService extends Service {
   }
 
   disconnect(serverId: string): void {
-    if (mcpConnectId(serverId) !== serverId) return
     const entry = this.entries.get(serverId)
     if (entry === undefined) return
     entry.status = "disconnected"
