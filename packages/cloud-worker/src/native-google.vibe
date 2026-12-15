@@ -11,7 +11,7 @@ const nonce = /^[0-9a-f]{64}$/
 export error GoogleCredentialRejected
 
 export function authorizedPresenterOf(azp: unknown): string | undefined {
-  return typeof azp === "string" && azp.trim() !== "" ? azp.trim() : undefined
+  return typeof azp === "string" && azp.replace(/\p{Cf}/gu, "").trim() !== "" ? azp.trim() : undefined
 }
 
 export interface VerifiedNativeGoogle {
