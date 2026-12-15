@@ -87,7 +87,7 @@ export function getBooleanSetting(runtime: IAgentRuntime, key: string, defaultVa
 }
 
 function compatibleProvider(value: string | undefined): "openai" | "cerebras" | "evolink" | undefined {
-  const provider = value?.trim().toLowerCase()
+  const provider = value?.replace(/[\u200b\ufeff\u2060]/gu, "").trim().toLowerCase()
   return provider === "openai" || provider === "cerebras" || provider === "evolink"
     ? provider
     : undefined
