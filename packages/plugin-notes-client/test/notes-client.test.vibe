@@ -4,6 +4,8 @@ import {
   NOTES_LIST_FILTER_CAPABILITY,
   clipLongTranscript,
   createNotesClient,
+  editAuthoredNoteFormat,
+  projectAuthoredNoteContent,
   draftRecoveryMode,
   evaluateTranscriptionWindow,
   mayPublishSilence,
@@ -249,4 +251,11 @@ it.effect('Notes audio custody governs retention plans, operation receipts, tran
     assert.isFalse(mayUploadWindow(emptyWin.result, true, true, false))
     assert.isTrue(mayPublishSilence(emptyWin.result, true, true, false))
   })
+})
+
+it.effect('Change only the exact reviewed recording and retain its operation receipt: a voice summary row is edited at the place the projection shows it, past a row that is not text (spec/notes/audioCustody.md, "Story: Change only the exact reviewed recording and retain its operation receipt")', effect () => {
+  const format = { kind: "voice" as const, data: { summary: [42, "hello"] } }
+  const projected = projectAuthoredNoteContent(format)
+  const edited = try editAuthoredNoteFormat(format, { field: "voice-summary", index: 0, expectedText: "hello", text: "hi" })
+  try Effect.try(() => assert.deepStrictEqual([projected?.summary, edited.data.summary], [["hello"], [42, "hi"]]))
 })
