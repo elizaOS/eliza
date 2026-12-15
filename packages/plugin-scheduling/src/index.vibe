@@ -181,7 +181,10 @@ export function evaluateTrigger(spec: ScheduleTriggerSpec, nowMs: number): Trigg
   }
   if (spec.kind === "interval") {
     const next = nextIntervalFireAt(spec.lastFiredAt ?? 0, spec.intervalMs, nowMs)
-    return { due, nextFireAtMs: next > 0 ? next : null }
+    if (!(next > 0)) return { due, nextFireAtMs: null }
+    if (next > nowMs) return { due, nextFireAtMs: next }
+    const missed = Math.floor((nowMs - next) / spec.intervalMs) + 1
+    return { due, nextFireAtMs: next + missed * spec.intervalMs }
   }
   if (spec.kind === "once") {
     return { due, nextFireAtMs: (spec.lastFiredAt ?? 0) === 0 && spec.atMs > nowMs ? spec.atMs : null }
