@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { hasReasoningResidue, REASONING_TAG_ALTERNATION, stripPairedTagBlocks } from "../src/utils/reasoning-tags.vibe"
+
+it("A reasoning block closed with a slash is stripped", () => {
+  assert.strictEqual(stripPairedTagBlocks("<think>secret</think/>shown", REASONING_TAG_ALTERNATION), "shown")
+  assert.strictEqual(stripPairedTagBlocks("<think>secret</think>shown", REASONING_TAG_ALTERNATION), "shown")
+  assert.isTrue(hasReasoningResidue("</think/>"))
+})
