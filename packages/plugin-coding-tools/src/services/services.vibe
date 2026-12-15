@@ -152,8 +152,11 @@ module node {
       ? [systemRoot, path.join(systemRoot, "System32"), path.join(systemRoot, "System32", "WindowsPowerShell", "v1.0")]
       : ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
     const bins = [path.dirname(process.execPath), ...systemBins]
-    for (const home of [env.JAVA_HOME, env.GOROOT, env.CARGO_HOME]) {
-      if (home && path.isAbsolute(home)) bins.push(path.join(home, "bin"))
+    const pnpmHome = process.env.PNPM_HOME
+    for (const home of [env.JAVA_HOME, env.GOROOT, env.CARGO_HOME, pnpmHome]) {
+      if (!home || !path.isAbsolute(home) || home.includes(path.delimiter)) continue
+      if (home === pnpmHome) bins.push(home)
+      bins.push(path.join(home, "bin"))
     }
     return { ...env, PATH: bins.join(path.delimiter), PWD: cwd }
   }

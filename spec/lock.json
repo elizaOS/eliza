@@ -14615,6 +14615,15 @@
         "aba13cb62623",
         "eb3f5dcb9e07",
         "caffe35bcb4e"
+      ],
+      "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval / The agent reads managed Drive through the device's broker when the host names one, and otherwise through its cloud link": [
+        "a2f9d1aed677",
+        "6227a3aa2033"
+      ],
+      "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval / The drive broker's bearer leaves only to its shape check and the authorization header of a broker read": [
+        "d36d21272de0",
+        "48b36affffc3",
+        "28827681e449"
       ]
     },
     "spec/elizaCloud/index.md": {
@@ -21480,7 +21489,7 @@
         "82cd251f72e9"
       ],
       "Story: Start my agent with my character, policy and model / Only a cloud launch is handed the mail broker, by its address and a bearer for that launch, never a credential": [
-        "5eaed9434153",
+        "21f587465d21",
         "43ce5ba85312",
         "82cd251f72e9"
       ],
@@ -21528,7 +21537,7 @@
       ],
       "Story: Embed, speak and transcribe on my phone through my app alone / Only the app's own process is served, for an operation the host offers, within its frame limit and its model storage": [
         "2db8f2cdb512",
-        "b596f0ee0795"
+        "9502c54aff60"
       ],
       "Story: Embed, speak and transcribe on my phone through my app alone / One pass runs at a time on its own context, nothing is freed under it, and a failed pass drops the context it used": [
         "f1c513a63112",
@@ -25335,8 +25344,8 @@
         "9d58a046bbbf"
       ],
       "Story: Let my agent read my mail without holding a mail credential / The broker forwards only the owner's Gmail and Calendar reads, with the lease, while the launch's owner holds it": [
-        "2cb81e3e3b8c",
-        "09d5f5082105",
+        "137f85b1a5bf",
+        "1f4f52c18392",
         "f6c70ea7336b"
       ],
       "Story: Let my agent read my mail without holding a mail credential / The agent gets the cloud's status and body, or a refusal naming why nothing was read, and never the credential that read it": [

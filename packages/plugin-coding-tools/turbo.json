@@ -1,0 +1,8 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "test": {
+      "env": ["PNPM_HOME", "VIBESTACK_QUINT_EVALUATOR"]
+    }
+  }
+}

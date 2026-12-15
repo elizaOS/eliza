@@ -16,7 +16,7 @@ module node {
   import { outcomesGuidance, proposalEffectReceipts, textSendCheck } from "./receipts.vibe"
   import { excludesPhoneRead, latestSenderOnly, phoneRecordRead, readsFirst, requestedContactFilter, singlePhoneHistory } from "./reads-first.vibe"
   import { pressOwed } from "./families/screen.vibe"
-  import { alphaUpdateRequest } from "./families/system.vibe"
+  import { alphaUpdateRequest, requestedSystemChange } from "./families/system.vibe"
   import { namedThreadNote, namedThreadRequest, opensNamedThread } from "./families/telephony.vibe"
   import { availableNow, familyOf, messageNote, negotiatedPart, offeredForms, registeredFamilies } from "./registry.vibe"
   import { deviceTurnFor } from "./turn.vibe"
@@ -398,6 +398,8 @@ module node {
       unverifiedClaim: answer => answer.trim().length > 0,
       reads: params => opensNamedThread(params.operation, thread),
     }]
+    const setting = requestedSystemChange(turn, deviceProposalAction.instance.name)
+    if (setting) return [setting]
     return [...readsFirst(turn, deviceProposalAction.instance.name), ...pressOwed(turn, deviceProposalAction.instance.name)]
   })
 
