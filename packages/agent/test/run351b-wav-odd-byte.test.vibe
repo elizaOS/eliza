@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { encodeMonoPcm16BytesWav } from "../src/voice/capture.vibe"
+
+it.effect("A pcm16 wav holds no half sample at its end", () => effect {
+  const wav = try encodeMonoPcm16BytesWav([new Uint8Array([1, 2, 3])], 16000)
+  try Effect.try(() => {
+    assert.strictEqual(wav.length, 46)
+    assert.strictEqual(new DataView(wav.buffer, wav.byteOffset).getUint32(40, true), 2)
+    assert.deepStrictEqual([...wav.slice(44)], [1, 2])
+  })
+})
