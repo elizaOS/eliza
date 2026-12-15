@@ -28,6 +28,7 @@ import {
   inboxReadAction,
   inboxRoutes,
   inboxTriageProvider,
+  isSafeHeaderEmailAddress,
   managedInboxRead,
   normalizeGeneratedGmailReplyDraftBody,
   parseFlagsEffect,
@@ -1263,6 +1264,12 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   assert.isNull(extractAsciiEmailAddress(".ana@example.com"))
   assert.isNull(extractAsciiEmailAddress("ana.@example.com"))
   assert.isNull(extractAsciiEmailAddress("ana..lee@example.com"))
+  assert.equal(extractAsciiEmailAddress("O'Brien <o'brien@example.com>"), "o'brien@example.com")
+  assert.equal(extractAsciiEmailAddress("first=last@example.com"), "first=last@example.com")
+  assert.equal(extractAsciiEmailAddress("user!name@example.com"), "user!name@example.com")
+  assert.equal(extractAsciiEmailAddress("'bob@example.com'"), "bob@example.com")
+  assert.isTrue(isSafeHeaderEmailAddress("o'brien@example.com"))
+  assert.isFalse(isSafeHeaderEmailAddress("o'brien@example.com,x@y.com"))
   assert.equal(buildDeepLink({ source: "slack", world: { teamId: "T1" }, room: { channelId: "C1" }, messageId: "p1700000000123456" }), "https://app.slack.com/client/T1/C1/thread/C1-1700000000.123456")
   assert.equal(buildDeepLink({ source: "imessage", room: { chatId: "iMessage;-;+15551234567" } }), "imessage://+15551234567")
   assert.equal(buildDeepLink({ source: "imessage", room: { handle: "+15551234567" } }), "imessage://+15551234567")
@@ -1314,6 +1321,7 @@ it.effect(`Enforce RFC 8058 unsubscribe method selection, explicit owner authori
   assert.deepEqual(parseMailtoUnsubscribe("<mailto:unsub@ex.com?Subject=Bye&Body=tok+123>"), { recipient: "unsub@ex.com", subject: "Bye", body: "tok+123" })
   assert.isNull(parseMailtoUnsubscribe("<mailto:u@ex.com%0D%0ABcc:victim@ex.com>"))
   assert.isNull(parseMailtoUnsubscribe("<mailto:u@ex.com?subject=Bye%0D%0ABcc:victim@ex.com>"))
+  assert.deepEqual(parseMailtoUnsubscribe("mailto:o'brien@example.com?subject=Unsubscribe"), { recipient: "o'brien@example.com", subject: "Unsubscribe", body: null })
 
   const requests: Array<{ readonly url: string; readonly method: string }> = []
   const unsub = new InboxUnsubscribeService(
