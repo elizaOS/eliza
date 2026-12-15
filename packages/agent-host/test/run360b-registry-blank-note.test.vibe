@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { messageNote, registerDeviceProposalFamily } from "../src/device-actions/proposal/registry.vibe"
+import { Effect } from "effect"
+
+it("No message note sends that renders as nothing", async () => {
+  const runtime = {} as never
+  await Effect.runPromise(registerDeviceProposalFamily(runtime, { name: "blank-notes", types: [], forms: [], now: () => ["   ", "\u200b"] } as never))
+  assert.strictEqual(messageNote(runtime, {} as never), undefined)
+})
