@@ -9,7 +9,7 @@ export type ChoiceOperation = keyof typeof choiceActions
 const mapsSelectionHandlePattern = /^maps_[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/u
 
 export function isMapsSelectionHandle(id: string | undefined): boolean {
-  return id !== undefined && mapsSelectionHandlePattern.test(id)
+  return id !== undefined && mapsSelectionHandlePattern.test(id.trim())
 }
 
 export interface PlaceChoice {
