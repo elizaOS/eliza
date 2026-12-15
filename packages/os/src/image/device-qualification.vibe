@@ -29,7 +29,10 @@ import {
 } from "./device-qualification-facts.vibe"
 
 const Named = Schema.String.check(Schema.isMinLength(1))
-const NonBlank = Named.check(Schema.makeFilter((name) => name.trim() !== ""))
+export function nonBlankName(name: string): boolean {
+  return name.replace(/[\u200b-\u200d\ufeff]/g, "").trim() !== ""
+}
+const NonBlank = Named.check(Schema.makeFilter(nonBlankName))
 const WholeMinimum = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const GiBMinimum = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER / 100 }))
 const RequirementName = Schema.String.check(Schema.makeFilter((id) => /^[a-z0-9][a-z0-9-]*$/.test(id)))
