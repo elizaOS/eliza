@@ -3,7 +3,14 @@ import { getEmbeddingModel } from "../src/index.vibe"
 
 describe("blank-rendering model setting", () => {
   it.effect("uses no model whose setting renders as nothing", effect () => {
-    const runtime = { getSetting: () => "\u200b\ufeff" }
-    try Effect.try(() => assert.strictEqual(getEmbeddingModel(runtime as never), "text-embedding-3-small"))
+    let setting = "\u200b\ufeff"
+    const runtime = { getSetting: () => setting }
+    try Effect.try(() => {
+      assert.strictEqual(getEmbeddingModel(runtime as never), "text-embedding-3-small")
+      setting = "\u2800"
+      assert.strictEqual(getEmbeddingModel(runtime as never), "text-embedding-3-small")
+      setting = "\u0301"
+      assert.strictEqual(getEmbeddingModel(runtime as never), "text-embedding-3-small")
+    })
   })
 })
