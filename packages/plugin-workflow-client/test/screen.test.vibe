@@ -749,6 +749,10 @@ it.effect(`A schedule with an impossible clock field is shown as written, not as
     ["99 99 * * *", "60 24 * * *", "0 24 * * 1", "30 9 * * 7", "30 9 * * 1"].map(cadence),
     [undefined, undefined, undefined, "Every Sunday at 9:30am", "Every Monday at 9:30am"],
   ))
+  try Effect.try(() => assert.deepStrictEqual(
+    ["0 1,3,5,7,9,11,13,15,17,19,21 * * 1-5", "0 21,19,17,15,13,11,9,7,5,3,1 * * 1-5", "0 1,3,5,7,9,11,13,15,17,19,25 * * 1-5"].map(cadence),
+    ["Every weekday at 1am, 3am, 5am, 7am, 9am, 11am, 1pm, 3pm, 5pm, 7pm and 9pm", undefined, undefined],
+  ))
   const now = Date.parse("2026-10-14T00:00:00Z")
   try Effect.try(() => assert.deepStrictEqual(
     ["99 9 * * *", "30 9 * * 8", "30 9 * * 1 extra"].map((expression) => nextClock(expression, "UTC", now)),
