@@ -23,8 +23,8 @@ export interface LimitCheck {
 
 export const minute = 60_000
 
-function windowKey(check: LimitCheck): string {
-  return `${check.rule.name}|${check.subject}`
+export function windowKey(check: LimitCheck): string {
+  return JSON.stringify([check.rule.name, check.subject])
 }
 
 effect function lockWindow(tx: Tx, key: string) {
