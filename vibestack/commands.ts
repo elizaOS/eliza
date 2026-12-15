@@ -59,17 +59,23 @@ interface PhaseEvent {
   elapsedMs: number;
 }
 
+/** A phase duration from two elapsed readings, or nothing when either reading is not a finite number. */
+export function phaseDurationMs(began: number, elapsed: number): number | undefined {
+  return Number.isFinite(began) && Number.isFinite(elapsed) ? Math.max(0, elapsed - began) : undefined;
+}
+
 export function startPhaseTimings(): () => string {
   const starts = new Map<string, number>();
   const durations = new Map<string, { startMs: number; durationMs: number }>();
   const handler = (message: unknown) => {
     const evt = message as PhaseEvent;
-    if (!evt || typeof evt.phase !== "string") return;
+    if (!evt || typeof evt.phase !== "string" || !Number.isFinite(evt.elapsedMs)) return;
     if (evt.event === "start") {
       starts.set(evt.phase, evt.elapsedMs);
     } else if (evt.event === "end") {
       const began = starts.get(evt.phase) ?? evt.elapsedMs;
-      durations.set(evt.phase, { startMs: began, durationMs: Math.max(0, evt.elapsedMs - began) });
+      const durationMs = phaseDurationMs(began, evt.elapsedMs);
+      if (durationMs !== undefined) durations.set(evt.phase, { startMs: began, durationMs });
     }
   };
   subscribe("vibestack:check:phase", handler);
