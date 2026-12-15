@@ -143,7 +143,11 @@ export effect function recordTaskWake(
 }
 
 export effect function readTaskStatus(port: ElizaTasksPlugin = ElizaTasks) {
-  return try nativeReply("ElizaTasks", "getStatus", TaskStatusResult, () => port.getStatus())
+  const status = try nativeReply("ElizaTasks", "getStatus", TaskStatusResult, () => port.getStatus())
+  if ((status.lastWakeKind === null) !== (status.lastWakeFiredAtMs === null)) {
+    throw new TaskScheduleRefused({ reason: "Platform reported a last wake kind without the time it fired." })
+  }
+  return status
 }
 
 export effect function receiveTaskScheduleEvent(input: unknown) {
