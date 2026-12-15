@@ -86,7 +86,7 @@ export function createWorkflowDispatchService(resolveService: () => WorkflowServ
     const outcome = await runPromise(Effect.result(effect {
       const current = try service.definitionOf(workflowId)
       const version = current.row.admission.version
-      const submissionId = idempotencyKey !== undefined && idempotencyKey.trim() !== ""
+      const submissionId = idempotencyKey !== undefined && idempotencyKey.replace(/[\s\u200b\ufeff\u2060]/gu, "") !== ""
         ? dispatchSubmissionId(idempotencyKey.trim())
         : `dispatch:${workflowId}:${try Clock.currentTimeMillis}:${try workflowUuid()}`.slice(0, 128)
       const input: Record<string, unknown> = {
