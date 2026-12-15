@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { getNumericSetting } from "../src/config.vibe"
+
+describe("getNumericSetting hex spelling", () => {
+  it.effect("reads no numeric setting spelled in hex", effect () => {
+    const runtime = { getSetting: () => "0x10" } as never
+    const decimal = { getSetting: () => " 16 " } as never
+    try Effect.try(() => {
+      assert.isUndefined(getNumericSetting(runtime, "OPENAI_RESEARCH_TIMEOUT", 3600000))
+      assert.strictEqual(getNumericSetting(decimal, "OPENAI_RESEARCH_TIMEOUT", 3600000), 16)
+    })
+  })
+})
