@@ -55,7 +55,7 @@ function listed(text: string): string[] {
 }
 
 export function allowedRecipients(setting: Setting): readonly string[] {
-  return listed(setting("WALLET_TRANSFER_RECIPIENTS"))
+  return [...new Set(listed(setting("WALLET_TRANSFER_RECIPIENTS")))]
 }
 
 function validCap(raw: string, fallback: string): string | undefined {
