@@ -1,6 +1,6 @@
 // spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
 import { assert, it } from "@effect/vitest"
-import { todoTargetRefId, todoTargetRefText, todoTargetRefValue } from "../src/index.vibe"
+import { todoTargetRefId, todoTargetRefText } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(todoTargetRefText("\u200b"), undefined)
@@ -20,9 +20,9 @@ it("blank-rendering text reads as unset", () => {
 })
 
 it("select no to-do by a blank-rendering reference spelling", () => {
-  assert.strictEqual(todoTargetRefValue("t-\u200b3"), "t-3")
-  assert.strictEqual(todoTargetRefValue("t\u200b-3"), "t-3")
-  assert.strictEqual(todoTargetRefValue("\u200b"), undefined)
   assert.strictEqual(todoTargetRefId("t-3"), "t-3")
   assert.strictEqual(todoTargetRefId("t-\u200b3"), undefined)
+  assert.strictEqual(todoTargetRefId("t\u200b-3"), undefined)
+  assert.strictEqual(todoTargetRefId("\u200bt-3"), undefined)
+  assert.strictEqual(todoTargetRefId("\u200b"), undefined)
 })

@@ -224,18 +224,13 @@ export function todoTargetRefId(value: string | undefined): string | undefined {
   return trimmed.replace(TODO_TARGET_REF_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
 }
 
-// A t-N reference is a parsed token, not visible text recorded as given:
-// blank-rendering characters name nothing wherever they sit, so they are
-// stripped throughout before the reference test, while an all-blank target
-// still reads as no reference and visible content targets match as before.
-export function todoTargetRefValue(raw: string): string | undefined {
-  const cleaned = todoTargetRefText(raw)
-  return cleaned === undefined ? undefined : cleaned.replace(TODO_TARGET_REF_BLANK_RENDERING, "").trim()
-}
-
+// A t-N reference selects a to-do for a mutating operation, so only the
+// exact visible spelling selects: a reference carrying blank-rendering
+// characters (or an all-blank target) is no reference and falls through to
+// content matching, which a blank spelling cannot win either.
 function parseTarget(target: string, state: Todos): { readonly content: string; readonly todoId: number } {
   const trimmed = target.trim()
-  const refMatch = /^t-(\d+)$/u.exec(todoTargetRefValue(target) ?? "")
+  const refMatch = todoTargetRefId(trimmed) === trimmed ? /^t-(\d+)$/u.exec(trimmed) : null
   if (refMatch) {
     const parsed = Number(refMatch[1])
     if (Number.isSafeInteger(parsed) && parsed > 0) return { content: `t-${parsed}`, todoId: parsed }
