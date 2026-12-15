@@ -5,6 +5,12 @@ describe("spendCaps padded cap", () => {
   it.effect("reads a spend cap however its padding spells it", effect () => {
     const setting = (key: string) => key.endsWith("_MAX_REQUEST_ATOMIC") ? " 100 " : ""
     const caps = spendCaps(setting, "EvmWallet")
-    try Effect.try(() => assert.strictEqual(caps?.globalRequest, "100"))
+    const blanked = spendCaps((key: string) => key.endsWith("_MAX_REQUEST_ATOMIC") ? "   " : "", "EvmWallet")
+    const service = spendCaps((key: string) => key.includes("_SERVICE_") && key.endsWith("_MAX_REQUEST_ATOMIC") ? " 50 " : "", "EvmWallet")
+    try Effect.try(() => {
+      assert.strictEqual(caps?.globalRequest, "100")
+      assert.strictEqual(blanked, undefined)
+      assert.strictEqual(service?.serviceRequest, "50")
+    })
   })
 })
