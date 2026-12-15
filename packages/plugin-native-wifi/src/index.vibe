@@ -13,6 +13,10 @@ export effect function openNativeWifiPanel(requestedNetworkId: string, device: W
 }
 
 export effect function joinNativeWifi(network: ConnectOptions, device: WiFiClient = wifiClient()) {
+  if (network.ssid.replace(/[\s\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0]+/gu, "") === "") {
+    const receipt: ApprovedJoinResult = { status: "notConnected" }
+    return { receipt, report: wifiJoinReport(network.ssid, false, { tag: "WifiDisconnected" }) }
+  }
   const capabilities = tryPromise(() => device.getCapabilities()) catch () => undefined
   if (capabilities !== undefined && !capabilities.approvedJoin && capabilities.internetPanel) {
     const panel = try tryPromise(() => device.openInternetPanel())

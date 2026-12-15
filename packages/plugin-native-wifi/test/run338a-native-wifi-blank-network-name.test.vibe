@@ -1,0 +1,20 @@
+import { assert, describe, it } from "@effect/vitest"
+import { joinNativeWifi } from "../src/index.vibe"
+
+describe("joinNativeWifi blank network name", () => {
+  it.effect("joins no network whose name renders as nothing", effect () => {
+    let calls = 0
+    const device = {
+      getCapabilities: async () => { calls += 1; return { sdk: 34, approvedJoin: true, internetPanel: true } },
+      addNetworkWithApproval: async () => { calls += 1; return { status: "connected" } },
+      openInternetPanel: async () => { calls += 1 },
+    }
+    const joined = try joinNativeWifi({ ssid: "   " }, device as never)
+    const zeroWidth = try joinNativeWifi({ ssid: "\u200b" }, device as never)
+    try Effect.try(() => {
+      assert.strictEqual(joined.report, "WifiNotJoined")
+      assert.strictEqual(zeroWidth.report, "WifiNotJoined")
+      assert.strictEqual(calls, 0)
+    })
+  })
+})
