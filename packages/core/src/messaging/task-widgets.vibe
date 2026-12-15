@@ -136,6 +136,8 @@ effect function admitTaskChoiceResponse(
   }
   const detached = try Effect.try({ try: (): unknown[] => structuredClone(values), catch: invalidResponse })
   const admitted: TaskChoiceWidget[] = []
+  const seenBlocks = new Set<string>()
+  const seenCallbacks = new Set<string>()
   for (const widget of detached) {
     try validateTaskChoiceWidget(widget)
     const valid = widget as TaskChoiceWidget
@@ -144,6 +146,9 @@ effect function admitTaskChoiceResponse(
         code: "TASK_CHOICES_MISMATCH",
       })
     }
+    if (seenBlocks.has(valid.block.id) || seenCallbacks.has(valid.callbackData)) throw invalidResponse()
+    seenBlocks.add(valid.block.id)
+    seenCallbacks.add(valid.callbackData)
     admitted.push(valid)
   }
   return admitted
