@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { stableStringify } from "../src/utils/deterministic.vibe"
+
+it("A map or set keeps its entries in stable json", () => {
+  assert.strictEqual(stableStringify(new Map([["b", 2], ["a", 1]])), stableStringify(new Map([["a", 1], ["b", 2]])))
+  assert.notStrictEqual(stableStringify(new Map([["a", 1]])), "{}")
+  assert.strictEqual(stableStringify(new Set([2, 1])), stableStringify(new Set([1, 2])))
+  assert.notStrictEqual(stableStringify(new Set([1])), stableStringify(new Set([2])))
+})
