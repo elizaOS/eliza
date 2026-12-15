@@ -493,7 +493,7 @@ async function probeOnce(
   defaultCommitSha: string | undefined,
 ): Promise<{ readonly ok: boolean; readonly status: number; readonly retryable: boolean; readonly error?: string }> {
   const method = check.method ?? "GET";
-  const effectiveTimeoutMs = Math.max(100, check.timeoutMs ?? timeoutMs);
+  const effectiveTimeoutMs = check.timeoutMs !== undefined && Number.isFinite(check.timeoutMs) ? Math.max(100, check.timeoutMs) : timeoutMs;
   try {
     const response = await fetchFn(url, {
       method,
@@ -531,10 +531,10 @@ export async function verifyDeploymentEndpoints(
 ): Promise<DeploymentReceipt> {
   const fetchFn = options.fetch ?? globalThis.fetch;
   const sleepFn = options.sleep ?? defaultSleep;
-  const maxAttempts = Math.max(1, options.maxAttempts ?? 6);
-  const initialDelayMs = Math.max(0, options.initialDelayMs ?? 500);
-  const maxDelayMs = Math.max(initialDelayMs, options.maxDelayMs ?? 8_000);
-  const timeoutMs = Math.max(100, options.timeoutMs ?? 10_000);
+  const maxAttempts = options.maxAttempts !== undefined && Number.isFinite(options.maxAttempts) ? Math.max(1, Math.floor(options.maxAttempts)) : 6;
+  const initialDelayMs = options.initialDelayMs !== undefined && Number.isFinite(options.initialDelayMs) ? Math.max(0, options.initialDelayMs) : 500;
+  const maxDelayMs = Math.max(initialDelayMs, options.maxDelayMs !== undefined && Number.isFinite(options.maxDelayMs) ? options.maxDelayMs : 8_000);
+  const timeoutMs = options.timeoutMs !== undefined && Number.isFinite(options.timeoutMs) ? Math.max(100, options.timeoutMs) : 10_000;
 
   const probes = await Promise.all(endpoints.map(async (check): Promise<EndpointProbeResult> => {
     const url = resolveProbeUrl(baseUrl, check.path);
