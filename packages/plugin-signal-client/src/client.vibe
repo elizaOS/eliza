@@ -296,7 +296,12 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
     updatePolicy: (next) => call(SignalPolicyWire, "PATCH", "/policy", next),
     effect front(chat) { try call(Schema.Struct({ chat: Schema.String }), "POST", "/front", { chat }) },
     proposals: () => call(SignalProposalsWire, "GET", "/proposals"),
-    approveProposal: (id, revision) => call(SignalDecisionWire, "POST", "/proposals/approve", { id, revision }),
+    effect approveProposal(id, revision) {
+      if (!Number.isSafeInteger(revision) || revision < 0) {
+        throw new SignalAccountInvalid({ path: "/proposals/approve" })
+      }
+      return try call(SignalDecisionWire, "POST", "/proposals/approve", { id, revision })
+    },
     declineProposal: (id) => call(SignalDecisionWire, "POST", "/proposals/decline", { id }),
     undoAutoSend: (id) => call(SignalDecisionWire, "POST", "/proposals/undo", { id }),
   }
