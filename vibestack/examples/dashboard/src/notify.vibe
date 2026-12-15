@@ -18,7 +18,7 @@ function line(n: Note): string {
 export function messages(notes: Note[], handles: Record<string, string>): Message[] {
   const byPerson = new Map<string, string[]>()
   for (const n of notes) {
-    if (!Object.hasOwn(handles, n.to)) continue
+    if (!handles[n.to]?.trim()) continue
     let list = byPerson.get(n.to)
     if (!list) {
       list = []
@@ -26,7 +26,7 @@ export function messages(notes: Note[], handles: Record<string, string>): Messag
     }
     list.push(line(n))
   }
-  return [...byPerson].map(([to, lines]) => ({ to, handle: handles[to]!, text: lines.join("\n") }))
+  return [...byPerson].map(([to, lines]) => ({ to, handle: handles[to]!.trim(), text: lines.join("\n") }))
 }
 
 export error Undelivered { handle: string; cause: unknown; retryAfterSeconds?: number }
