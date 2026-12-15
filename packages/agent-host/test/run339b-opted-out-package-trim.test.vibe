@@ -3,4 +3,5 @@ import { normalizedOptedOutPackages } from "../src/notifications/summary-routes.
 
 it("An opted-out package is stored under its checked name", () => {
   assert.deepStrictEqual(normalizedOptedOutPackages([" com.example.app ", "com.example.app"]), ["com.example.app"])
+  assert.deepStrictEqual(normalizedOptedOutPackages(["\u200b", " com.example.app\u200b ", "com.example.app", "  "]), ["com.example.app"])
 })
