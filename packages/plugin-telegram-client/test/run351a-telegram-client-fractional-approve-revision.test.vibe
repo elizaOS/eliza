@@ -12,9 +12,15 @@ describe("telegramAccountClient fractional approve revision", () => {
     }
     const client = telegramAccountClient(transport as never)
     const refused = client.approve(7, 1.5) catch (error) =>
-      error instanceof TelegramAccountRefused ? "refused" : "unexpected"
+      error instanceof TelegramAccountRefused ? error.code : "unexpected"
+    const badApproveId = client.approve(1.5, 1) catch (error) =>
+      error instanceof TelegramAccountRefused ? error.code : "unexpected"
+    const badDeclineId = client.decline(1.5) catch (error) =>
+      error instanceof TelegramAccountRefused ? error.code : "unexpected"
     try Effect.try(() => {
-      assert.strictEqual(refused, "refused")
+      assert.strictEqual(refused, "TELEGRAM_INVALID_REVISION")
+      assert.strictEqual(badApproveId, "TELEGRAM_INVALID_ID")
+      assert.strictEqual(badDeclineId, "TELEGRAM_INVALID_ID")
       assert.deepStrictEqual(calls, [])
     })
   })
