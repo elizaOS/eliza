@@ -3,7 +3,7 @@ module node {
   import { readFileSync } from "node:fs"
 
   export function launchPlugins(launch: string): string[] {
-    const document: { policy?: { plugins?: { load?: unknown; product?: unknown } } } = JSON.parse(readFileSync(launch, "utf8"))
+    const document: { policy?: { plugins?: { load?: unknown; product?: unknown } } } = JSON.parse(readFileSync(launch, "utf8").replace(/^\uFEFF/, ""))
     const plugins = document.policy?.plugins
     const load = Array.isArray(plugins?.load) ? plugins.load.filter((name): name is string => typeof name === "string") : []
     return typeof plugins?.product === "string" ? [...load, plugins.product] : load
