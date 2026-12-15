@@ -1,6 +1,6 @@
 // spec/localInference/models.md, "A slot is assigned only to an installed model whose role serves it, one slot per change"; spec/core/pseudonymSession.md, "Story: Keep substitutions reversible across repeated model calls"; spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/os/agentService/inference.md, "One pass runs at a time on its own context, nothing is freed under it, and a failed pass drops the context it used"
 import { assert, it } from "@effect/vitest"
-import { localPiiText } from "../src/pii.vibe"
+import { localPiiText, localPiiVerdicts } from "../src/pii.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(localPiiText("\u200b"), undefined)
@@ -21,4 +21,14 @@ it("blank-rendering text reads as unset", () => {
 
 it("scrub no PII span by blank-rendering text", () => {
   assert.strictEqual(localPiiText("Ana"), "Ana")
+})
+
+it("scrub-level verdicts skip a blank span beside a real name", () => {
+  const verdicts = localPiiVerdicts(
+    [{ value: "\u200b", start: 4, kind: "person" }, { value: "Ana", start: 0, kind: "person" }] as never,
+    { text: "Ana \u200b", candidateSpans: ["\u200b", "Ana"], rulesetVersion: "v1" } as never,
+  )
+  assert.strictEqual(verdicts.length, 1)
+  assert.strictEqual(verdicts[0]?.span, "Ana")
+  assert.strictEqual(verdicts[0]?.kind, "pii")
 })

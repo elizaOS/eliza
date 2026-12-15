@@ -495,17 +495,12 @@ export async function setLocalPiiEnabled(runtime: IAgentRuntime, enabled: boolea
   }
 }
 
-export effect function scrubPiiLocally(
-  models: LocalModelsApi,
-  params: PiiScrubParams,
-  options: LocalPiiOptions = {},
-): PiiScrubResult!(PiiScrubRefused | EngineUnavailable | EngineFailed)!InferenceEngine {
-  const { detector, result } = try scanPiiLocally(models, params.text, options)
+export function localPiiVerdicts(spans: readonly EntitySpan[], params: PiiScrubParams): PiiScrubVerdict[] {
   const verdicts: PiiScrubVerdict[] = []
   const emitted = new Set<string>()
   const piiRawRanges: TextRange[] = []
 
-  const sortedSpans = [...result.spans].sort((a, b) => b.value.length - a.value.length || a.start - b.start)
+  const sortedSpans = [...spans].sort((a, b) => b.value.length - a.value.length || a.start - b.start)
   for (const span of sortedSpans) {
     const trimmed = localPiiText(span.value) ?? ""
     if (trimmed.length === 0 || emitted.has(trimmed) || !params.text.includes(span.value)) continue
@@ -538,6 +533,17 @@ export effect function scrubPiiLocally(
       verdicts.push({ span: candidate, kind: "safe" })
     }
   }
+
+  return verdicts
+}
+
+export effect function scrubPiiLocally(
+  models: LocalModelsApi,
+  params: PiiScrubParams,
+  options: LocalPiiOptions = {},
+): PiiScrubResult!(PiiScrubRefused | EngineUnavailable | EngineFailed)!InferenceEngine {
+  const { detector, result } = try scanPiiLocally(models, params.text, options)
+  const verdicts = localPiiVerdicts(result.spans, params)
 
   return {
     modelId: detector.model.name,
