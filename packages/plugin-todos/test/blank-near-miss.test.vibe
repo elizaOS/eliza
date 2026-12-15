@@ -27,3 +27,13 @@ it("offer no near-miss to-do with blank-rendering content", () => {
   assert.strictEqual(todoNearMissId("t-3"), "t-3")
   assert.strictEqual(todoNearMissId("t-\u200b3"), undefined)
 })
+
+it("visible graphemes and s-ending text survive blank cleaning", () => {
+  assert.strictEqual(todoNearMissText("status"), "status")
+  assert.strictEqual(todoNearMissText("class"), "class")
+  assert.strictEqual(todoNearMissId("status"), "status")
+  assert.strictEqual(todoNearMissText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(todoNearMissText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoNearMissText("#\uFE0F\u20E3"), "#\uFE0F\u20E3")
+  assert.strictEqual(todoNearMissText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
