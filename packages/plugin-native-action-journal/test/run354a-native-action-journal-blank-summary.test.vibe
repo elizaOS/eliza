@@ -1,0 +1,28 @@
+import { assert, describe, it } from "@effect/vitest"
+import { ActionJournalRefused, finishJournalEntry, markJournalEntryApplying, nativeActionJournalMachine, reserveJournalEntry } from "../src/index.vibe"
+
+describe("finishJournalEntry blank-rendering summary", () => {
+  it.effect("finishes no journal entry under a summary that renders as nothing", effect () => {
+    let finishes = 0
+    const client = {
+      reserve: async () => ({ created: true }),
+      markApplying: async () => ({}),
+      finish: async () => { finishes += 1; return {} },
+    }
+    const reserved = {
+      ownerScope: "owner-1", proposalId: "prop-42", operationId: "op-42",
+      operationHash: "sha256:op42", recordDigest: "sha256:rec42",
+    }
+    provide nativeActionJournalMachine() {
+      try reserveJournalEntry(reserved, client as never)
+      try markJournalEntryApplying("attempt-1", client as never)
+      const refused = finishJournalEntry(
+        { reserved, terminal: "JournalSucceeded", summaryDigest: "\u200b" } as never, client as never,
+      ) catch (error) => error instanceof ActionJournalRefused ? "refused" : "unexpected"
+      try Effect.try(() => {
+        assert.strictEqual(refused, "refused")
+        assert.strictEqual(finishes, 0)
+      })
+    }
+  })
+})

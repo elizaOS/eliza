@@ -77,6 +77,9 @@ export effect function finishJournalEntry(
   client?: ActionJournalClient,
   result?: Readonly<Record<string, unknown>>,
 ) {
+  if (receipt.summaryDigest.replace(/[\s\u200b\ufeff\u2060]/gu, "") === "") {
+    throw new ActionJournalRefused({ reason: "Cannot finish under a summary that renders as nothing." })
+  }
   const journal = try Machine
   const next = journal.send({ type: "finish", receipt }) catch effect (error) => {
     throw new ActionJournalRefused({
