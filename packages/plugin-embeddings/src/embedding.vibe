@@ -201,7 +201,7 @@ export function embeddingAbortId(value: string | undefined): string | undefined 
   return trimmed.replace(EMBEDDING_ABORT_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
 }
 
-function abortFailure(callerSignal: AbortSignal | undefined): EmbeddingProviderFailed {
+export function abortFailure(callerSignal: AbortSignal | undefined): EmbeddingProviderFailed {
   const cause = callerSignal?.reason
   const detail = (cause instanceof Error ? embeddingAbortText(cause.message) : undefined)
     ?? "The embedding request was aborted."

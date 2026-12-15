@@ -1,6 +1,6 @@
 // spec/embeddings/index.md, "Story: Embed every input in the configured vector space"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
 import { assert, it } from "@effect/vitest"
-import { embeddingAbortId, embeddingAbortText } from "../src/embedding.vibe"
+import { abortFailure, embeddingAbortId, embeddingAbortText } from "../src/embedding.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(embeddingAbortText("\u200b"), undefined)
@@ -41,4 +41,10 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(embeddingAbortText("\u0628\u034F"), "\u0628\u034F")
   assert.strictEqual(embeddingAbortText("\u180B"), undefined)
   assert.strictEqual(embeddingAbortText("\u034F"), undefined)
+})
+
+it("abortFailure falls back on a blank-rendering abort message", () => {
+  assert.strictEqual(abortFailure(AbortSignal.abort(new Error("\u200b"))).reason, "The embedding request was aborted.")
+  assert.strictEqual(abortFailure(AbortSignal.abort(new Error("\u200bcancelled by caller"))).reason, "cancelled by caller")
+  assert.strictEqual(abortFailure(AbortSignal.abort(new Error("\u2764\uFE0F"))).reason, "\u2764\uFE0F")
 })
