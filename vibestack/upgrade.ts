@@ -223,11 +223,11 @@ function detectMode(root: string): VibestackMode {
   return hasExistingCode ? "typescript" : "vibelang";
 }
 
-function updatePostinstall(scripts: Record<string, string>): { changed: boolean; value: string } {
+export function updatePostinstall(scripts: Record<string, string>): { changed: boolean; value: string } {
   if (scripts["pnpm:devPreinstall"]?.includes("skill-links")) {
     return { changed: false, value: scripts.postinstall ?? "" };
   }
-  const current = scripts.postinstall ?? "";
+  const current = typeof scripts.postinstall === "string" ? scripts.postinstall.trim() : "";
   if (current === "vibestack link" || /(?:^| && )vibestack link(?:$| && )/.test(current)) {
     return { changed: false, value: current };
   }
