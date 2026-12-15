@@ -1,0 +1,17 @@
+// spec/inbox/handoff.md, "An agent's new email reaches only the requesting phone's composer"; spec/inbox/handoff.md, "INBOX_COMPOSE_EMAIL opens a new email draft on the phone without sending it"; spec/inbox/outgoing.md, "A send keeps the request identity of the owner turn that asked for it"
+import { assert, it } from "@effect/vitest"
+import { inboxComposeNames, inboxComposeText } from "../src/agent/compose.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(inboxComposeText("\u200b"), undefined)
+  assert.strictEqual(inboxComposeText("\u0301"), undefined)
+  assert.strictEqual(inboxComposeText("\uFFFF"), undefined)
+  assert.strictEqual(inboxComposeText("\uD800"), undefined)
+  assert.strictEqual(inboxComposeText("\uE000"), undefined)
+  assert.strictEqual(inboxComposeText("\u0378"), undefined)
+  assert.strictEqual(inboxComposeText("e\u0301"), "e\u0301")
+  assert.strictEqual(inboxComposeText("report\u200b"), "report")
+})
+it("no email draft is addressed to a blank-rendering recipient or contact", () => {
+  assert.deepStrictEqual(inboxComposeNames(["\u200b", " sam@example.com ", "\u2800", "\uFFFCsam"]), ["sam@example.com", "sam"])
+})

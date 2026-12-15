@@ -5,6 +5,36 @@ import { composeAnswer, inboxCompose } from "../../gen/inbox__handoff.effect.vib
 import { admitEmailDraft, canonicalUuid, emailDraftIn, inboxComposeActionName } from "@elizaos/plugin-inbox-client"
 import { agentGmailClient, observeReadableGrants } from "./cloud.vibe"
 
+
+const INBOX_COMPOSE_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+const INBOX_COMPOSE_BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, lone surrogates, private-use or
+// unassigned code points, noncharacters) name nothing here: a value made only
+// of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; blank edges are stripped and a
+// visible value is otherwise returned unmutated. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible. A lone mark
+// dangling after whitespace at the trailing edge is stripped with it.
+export function inboxComposeText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(INBOX_COMPOSE_BLANK_EDGE, "").replace(/\s[\p{M}\s]*$/u, "")
+  return cleaned.replace(INBOX_COMPOSE_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+// A recipient or contact is listed only under a visible name or address: a
+// blank-rendering entry names nobody the phone could draft to, so it is
+// dropped like an empty one and a visible entry is listed edge-stripped.
+export function inboxComposeNames(names: readonly string[]): string[] {
+  return names.flatMap((name) => {
+    const visible = inboxComposeText(name)
+    return visible === undefined ? [] : [visible]
+  })
+}
+
 const richerFields = ["accountId", "connectorAccountId", "from", "cc", "bcc", "attachments", "sendAt", "sendAtMs", "at"] as const
 const threadFields = ["thread", "threadId", "inReplyToId", "channelId", "worldId"] as const
 
@@ -13,13 +43,14 @@ function given(options: unknown): Readonly<Record<string, unknown>> {
   return typeof raw === "object" && raw !== null ? raw as Record<string, unknown> : {}
 }
 
-const named = (value: unknown) => Array.isArray(value) ? value.length > 0 : value !== undefined && value !== null && value !== "" && value !== false
+const named = (value: unknown) => Array.isArray(value) ? value.length > 0 : typeof value === "string" ? inboxComposeText(value) !== undefined : value !== undefined && value !== null && value !== false
 
 const decodeNames = Schema.decodeUnknownOption(Schema.Array(Schema.String))
 
 function namesOf(value: unknown): readonly string[] | undefined {
   if (value === undefined || value === null || value === "") return []
-  return Option.getOrUndefined(decodeNames(typeof value === "string" ? value.split(",") : value))
+  const decoded = Option.getOrUndefined(decodeNames(typeof value === "string" ? value.split(",") : value))
+  return decoded === undefined ? undefined : inboxComposeNames(decoded)
 }
 
 const draftWaits = "Gmail is not connected for reading on this phone, so no draft opened: the phone shows this email as a card that offers Inbox, where the owner connects Gmail first. Nothing was sent, and no provider draft was made."
@@ -32,7 +63,7 @@ export function emailDraftAnswer(message: Memory, options: unknown): ActionResul
   const people = namesOf(parameters.toContacts)
   const to = recipients?.filter((entry) => entry.includes("@"))
   const contacts = recipients === undefined || people === undefined ? undefined : [...recipients.filter((entry) => !entry.includes("@")), ...people]
-  const body = typeof parameters.body === "string" ? parameters.body : ""
+  const body = typeof parameters.body === "string" && inboxComposeText(parameters.body) !== undefined ? parameters.body : ""
   const answer = composeAnswer({
     ownerTurn: typeof message.id === "string" && canonicalUuid(message.id),
     composerAvailable: message.content.source === "device",
@@ -45,7 +76,7 @@ export function emailDraftAnswer(message: Memory, options: unknown): ActionResul
     case "ComposeInInbox": return { success: false, text: "Open Inbox to prepare this email with those details.", data: { handoff: "inbox" } }
     case "ComposeOnPhone": {
       const emailDraft = to === undefined || contacts === undefined ? undefined : admitEmailDraft({
-        requestMessageId: (message.id ?? "").toLowerCase(), to, contacts, subject: typeof parameters.subject === "string" ? parameters.subject : "", body,
+        requestMessageId: (message.id ?? "").toLowerCase(), to, contacts, subject: typeof parameters.subject === "string" ? inboxComposeText(parameters.subject) ?? "" : "", body,
       })
       if (emailDraft === undefined) return { success: false, text: "That is not an email this phone can open as a draft: give each recipient as a full email address or as a contact's name, and a one-line subject.", data: { handoff: "incomplete" } }
       const values = { mode: "local-compose", targetId: "inbox", emailDraft: { ...emailDraft, to: [...emailDraft.to], ...(emailDraft.contacts === undefined ? {} : { contacts: [...emailDraft.contacts] }) } }
