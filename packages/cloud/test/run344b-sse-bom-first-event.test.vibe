@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { feed, segmenter } from "../src/services/sse.ts"
+
+it("A streamed first event reads past its byte order mark", () => {
+  const bytes = [239, 187, 191, ...Array.from(new TextEncoder().encode("data: hello\n\n"))]
+  const fed = feed(segmenter(), bytes)
+  assert.deepStrictEqual(fed.events, [Array.from(new TextEncoder().encode("hello"))])
+})
