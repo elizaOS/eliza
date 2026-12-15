@@ -108,6 +108,9 @@ effect function runNativeAffordance<R>(
   device: PasswordsClient,
   invoke: () => Promise<R>,
 ) {
+  if (options.expectedRevision !== undefined && (!Number.isSafeInteger(options.expectedRevision) || options.expectedRevision < 0)) {
+    throw new VaultOperationRefused({ operation, reason: "authority" })
+  }
   const status = try tryPromise(() => device.status())
   const authority = vaultAuthorityFromStatus(status, { appOwner: options.appOwner, nativeAffordance: options.nativeAffordance })
   try requireVaultAuthority(authority, operation)
