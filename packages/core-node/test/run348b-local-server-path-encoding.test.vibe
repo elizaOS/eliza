@@ -8,4 +8,8 @@ it("No local server url lets its path break out of itself", () => {
   assert.strictEqual(url.search, "")
   const slashed = new URL(getLocalServerUrl("/api/media/a\\b\tc"))
   assert.strictEqual(slashed.pathname, "/api/media/a%5Cb%09c")
+  assert.throws(() => getLocalServerUrl("/api/media/../secret"), /break out of its path/)
+  assert.throws(() => getLocalServerUrl("/api/media/%2e%2e/secret"), /break out of its path/)
+  assert.throws(() => getLocalServerUrl("/api/media/./x"), /break out of its path/)
+  assert.strictEqual(new URL(getLocalServerUrl("/api/media/a..b")).pathname, "/api/media/a..b")
 })
