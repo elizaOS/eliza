@@ -346,7 +346,7 @@ export function validateBoardAnswerList(
   if (responseGeneration !== currentGeneration) return previous
   const valid: BoardAnswerItem[] = []
   for (const item of rawItems) {
-    if (item.taskId.trim().length === 0) continue
+    if (item.taskId.replace(/[\s\u200b\ufeff\u2060]/gu, "") === "") continue
     if (!Number.isSafeInteger(item.observedAt) || item.observedAt <= 0) continue
     if (cleanHttpsAddress(item.cleanUrl) === undefined) continue
     if (item.message.trim().length === 0 || item.message.length > 400) continue
