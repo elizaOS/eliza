@@ -4,6 +4,8 @@ import { appendInboxDraftChoiceMarker, appendInboxTriageChoiceMarkers, inboxChoi
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(inboxChoiceText("\u200b"), undefined)
+  assert.strictEqual(inboxChoiceText("\u11A7"), undefined)
+  assert.strictEqual(inboxChoiceText("\u11FF"), undefined)
   assert.strictEqual(inboxChoiceText("\u2800"), undefined)
   assert.strictEqual(inboxChoiceText("\uFFFC"), undefined)
   assert.strictEqual(inboxChoiceText("\u{16FE4}"), undefined)
