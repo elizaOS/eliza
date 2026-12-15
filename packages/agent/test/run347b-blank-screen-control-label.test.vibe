@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { chooseScreenControl } from "../src/device-actions/operation-schemas/screen.vibe"
+
+it("No screen control is chosen for a label that says nothing", () => {
+  const controls = [{ label: "Send", role: "button" }]
+  assert.deepStrictEqual(chooseScreenControl(controls, "   ", false), { kind: "none", nearest: [] })
+  assert.strictEqual(chooseScreenControl(controls, "Send", false).kind, "one")
+})
