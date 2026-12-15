@@ -32,8 +32,14 @@ import {
   substitutePseudonymsInValue,
 } from "../security/pii-pseudonymizer.vibe"
 import { PII_ENTITY_RECOGNIZER_SERVICE } from "../security/entity-recognizer.vibe"
+import { KNOWN_SECRET_REDACTOR_SERVICE } from "../security/known-secret-redactor.vibe"
 import { admitProcessing, type ProcessingPolicy } from "../security/processing-policy.vibe"
-import { type SecretSwapSession, substituteSecretsInValue, substituteSecretText } from "../security/secret-swap.vibe"
+import {
+  applyAsyncKnownSecretRedactorInValue,
+  type SecretSwapSession,
+  substituteSecretsInValue,
+  substituteSecretText,
+} from "../security/secret-swap.vibe"
 import { getModelAttemptLease, getStreamingContext, runInsideModelStreamChunkDelivery } from "../streaming-context.vibe"
 import { getTrajectoryContext } from "../trajectory-context.vibe"
 import {
@@ -1529,14 +1535,25 @@ effect function protectModelParams(
   let systemPrompt = attachEffectiveSystemPrompt(core, textModelKey, modelParams)
   if (prepared.substituteSecrets) {
     const trajectoryCtx = getTrajectoryContext()
+    if (!trajectoryCtx?.secretSwapSession && !core.host.initializationPending()) {
+      foreign(() => core.host._ensureServiceStarted(KNOWN_SECRET_REDACTOR_SERVICE)) catch () => undefined
+    }
     const session = trajectoryCtx?.secretSwapSession ?? core.host.createSecretSwapSession(trajectoryCtx?.roomId as string | undefined)
     stream.secret = session
     if (trajectoryCtx && !trajectoryCtx.secretSwapSession) {
       trajectoryCtx.secretSwapSession = session
     }
     modelParams = try substituteSecretsFor(session, modelParams, prepared.secretsInPromptOnly)
+    if (session.asyncKnownSecretRedactor) {
+      modelParams = try applyAsyncKnownSecretRedactorInValue(session, modelParams)
+      if (systemPrompt !== undefined) {
+        const currentSystemPrompt = systemPrompt
+        systemPrompt = try foreign(() => session.applyExternalKnownRedactorAsync(currentSystemPrompt))
+      }
+    }
     systemPrompt = systemPrompt === undefined ? undefined : try substituteSecretText(session, systemPrompt)
   }
+  const hasPreModelHooks = core.host.hooksForPhase("pre_model").length > 0
   let piiSubstitutedLeaves = new Set<string>()
   if (prepared.substitutePii) {
     const trajectoryCtx = getTrajectoryContext()
@@ -1548,7 +1565,7 @@ effect function protectModelParams(
     if (trajectoryCtx && !trajectoryCtx.piiSwapSession) {
       trajectoryCtx.piiSwapSession = session
     }
-    const leaves = try collectPiiPromptLeaves(modelParams, systemPrompt)
+    const leaves = try collectPiiPromptLeaves(modelParams, systemPrompt, { excludeAuthored: true })
     const routedSecrets = try learnPseudonymsFromLeaves(session, leaves, stream.secret)
     if (routedSecrets && stream.secret) {
       modelParams = try substituteSecretsFor(stream.secret, modelParams, prepared.secretsInPromptOnly)
@@ -1556,45 +1573,57 @@ effect function protectModelParams(
     }
     modelParams = try substitutePseudonymsInValue(session, modelParams)
     systemPrompt = systemPrompt === undefined ? undefined : session.substituteText(systemPrompt)
-    piiSubstitutedLeaves = new Set(try collectPiiPromptLeaves(modelParams, systemPrompt))
+    if (hasPreModelHooks) {
+      piiSubstitutedLeaves = new Set(try collectPiiPromptLeaves(modelParams, systemPrompt, { excludeAuthored: true }))
+    }
   }
-  const hookedParams = modelParams
-  try foreign(() =>
-    core.host.invokePipelineHooks(
-      "pre_model",
-      preModelPipelineHookContext({
-        requestedModelType: String(run.modelType),
-        resolvedModelKey: model.modelKey,
-        provider: model.provider,
-        roomId: getTrajectoryContext()?.roomId,
-        params: hookedParams,
-      }),
-      "Pre-model pipeline hook",
+  if (hasPreModelHooks) {
+    const hookedParams = modelParams
+    try foreign(() =>
+      core.host.invokePipelineHooks(
+        "pre_model",
+        preModelPipelineHookContext({
+          requestedModelType: String(run.modelType),
+          resolvedModelKey: model.modelKey,
+          provider: model.provider,
+          roomId: getTrajectoryContext()?.roomId,
+          params: hookedParams,
+        }),
+        "Pre-model pipeline hook",
+      )
     )
-  )
-  if (stream.secret) {
-    modelParams = try substituteSecretsFor(stream.secret, modelParams, prepared.secretsInPromptOnly)
-    const postHookSystemPrompt = resolveEffectiveSystemPrompt({ params: modelParams, fallback: systemPrompt })
-    systemPrompt = postHookSystemPrompt === undefined
-      ? undefined
-      : try substituteSecretText(stream.secret, postHookSystemPrompt)
-  }
-  if (stream.pii) {
-    const postHookLeaves = try collectPiiPromptLeaves(modelParams, systemPrompt)
-    const changedLeaves = postHookLeaves.filter((leaf) => !piiSubstitutedLeaves.has(leaf))
-    if (changedLeaves.length > 0) {
-      const routedSecrets = try learnPseudonymsFromLeaves(stream.pii, changedLeaves, stream.secret)
-      if (routedSecrets && stream.secret) {
-        modelParams = try substituteSecretsFor(stream.secret, modelParams, prepared.secretsInPromptOnly)
-        const recheckedSystemPrompt = resolveEffectiveSystemPrompt({ params: modelParams, fallback: systemPrompt })
-        systemPrompt = recheckedSystemPrompt === undefined
-          ? undefined
-          : try substituteSecretText(stream.secret, recheckedSystemPrompt)
+    if (stream.secret) {
+      modelParams = try substituteSecretsFor(stream.secret, modelParams, prepared.secretsInPromptOnly)
+      if (stream.secret.asyncKnownSecretRedactor) {
+        modelParams = try applyAsyncKnownSecretRedactorInValue(stream.secret, modelParams)
+      }
+      const postHookSystemPrompt = resolveEffectiveSystemPrompt({ params: modelParams, fallback: systemPrompt })
+      systemPrompt = postHookSystemPrompt === undefined
+        ? undefined
+        : try substituteSecretText(stream.secret, postHookSystemPrompt)
+      if (systemPrompt !== undefined && stream.secret.asyncKnownSecretRedactor) {
+        const secretSession = stream.secret
+        const currentSystemPrompt = systemPrompt
+        systemPrompt = try foreign(() => secretSession.applyExternalKnownRedactorAsync(currentSystemPrompt))
       }
     }
-    modelParams = try substitutePseudonymsInValue(stream.pii, modelParams)
-    const postHookSystemPrompt = resolveEffectiveSystemPrompt({ params: modelParams, fallback: systemPrompt })
-    systemPrompt = postHookSystemPrompt === undefined ? undefined : stream.pii.substituteText(postHookSystemPrompt)
+    if (stream.pii) {
+      const postHookLeaves = try collectPiiPromptLeaves(modelParams, systemPrompt, { excludeAuthored: true })
+      const changedLeaves = postHookLeaves.filter((leaf) => !piiSubstitutedLeaves.has(leaf))
+      if (changedLeaves.length > 0) {
+        const routedSecrets = try learnPseudonymsFromLeaves(stream.pii, changedLeaves, stream.secret)
+        if (routedSecrets && stream.secret) {
+          modelParams = try substituteSecretsFor(stream.secret, modelParams, prepared.secretsInPromptOnly)
+          const recheckedSystemPrompt = resolveEffectiveSystemPrompt({ params: modelParams, fallback: systemPrompt })
+          systemPrompt = recheckedSystemPrompt === undefined
+            ? undefined
+            : try substituteSecretText(stream.secret, recheckedSystemPrompt)
+        }
+      }
+      modelParams = try substitutePseudonymsInValue(stream.pii, modelParams)
+      const postHookSystemPrompt = resolveEffectiveSystemPrompt({ params: modelParams, fallback: systemPrompt })
+      systemPrompt = postHookSystemPrompt === undefined ? undefined : stream.pii.substituteText(postHookSystemPrompt)
+    }
   }
   const { tools: _tools, responseSchema: _responseSchema, ...conversation } = isPlainObject(modelParams) ? modelParams : {}
   const conversationText = stream.secret === null ? "" : try collectPiiPromptText(conversation, systemPrompt)

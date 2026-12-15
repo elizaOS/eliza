@@ -385,16 +385,18 @@ it.effect('Only a cloud launch whose broker opened is handed the mail broker, by
       ? [
           ["ELIZA_MANAGED_CALENDAR_READ_BROKER", url],
           ["ELIZA_MANAGED_CALENDAR_READ_BROKER_TOKEN", "bearer"],
+          ["ELIZA_MANAGED_DRIVE_READ_BROKER", url],
+          ["ELIZA_MANAGED_DRIVE_READ_BROKER_TOKEN", "bearer"],
           ["ELIZA_MANAGED_GMAIL_READ_BROKER", url],
           ["ELIZA_MANAGED_GMAIL_READ_BROKER_TOKEN", "bearer"],
         ]
       : []
     assert.deepStrictEqual(answer.broker, handed, `${entry.name} with a broker that is ${broker}`)
-    for (const name of ["ELIZA_MANAGED_CALENDAR_READ_BROKER", "ELIZA_MANAGED_GMAIL_READ_BROKER", "__owner-gmail", "b".repeat(64)]) {
+    for (const name of ["ELIZA_MANAGED_CALENDAR_READ_BROKER", "ELIZA_MANAGED_DRIVE_READ_BROKER", "ELIZA_MANAGED_GMAIL_READ_BROKER", "__owner-gmail", "b".repeat(64)]) {
       assert.notInclude(answer.document, name, `${entry.name}: the launch document names ${name}`)
     }
   }
-  assert.isTrue(cases.some(({ broker }, index) => broker === "open" && answers[index]?.kind === "admitted" && (answers[index]?.broker ?? []).length === 4))
+  assert.isTrue(cases.some(({ broker }, index) => broker === "open" && answers[index]?.kind === "admitted" && (answers[index]?.broker ?? []).length === 6))
 }, 180_000)
 
 effect function taskStoreAfterBoot(name: string, document: string, frame: string) {

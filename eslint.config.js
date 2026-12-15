@@ -593,7 +593,7 @@ if (import.meta.main) {
     }
   }
 
-  async function overlap([vibe, ...typed]) {
+  async function overlap([vibe, ...typed], typedWorkers) {
     const active = new Set()
     const held = []
     let stoppingGroups
@@ -661,8 +661,6 @@ if (import.meta.main) {
     }
     for (const signal of signals) process.on(signal, interrupt)
     try {
-      const memGb = process.availableMemory() / (1024 ** 3)
-      const typedWorkers = Math.max(1, Math.min(typed.length, availableParallelism() - 1, memGb >= 12 ? 3 : 2))
       const first = run(vibe, false)
       const rest = runPool(typed, typedWorkers)
       const firstResult = await first
@@ -684,8 +682,10 @@ if (import.meta.main) {
     }
   }
 
+  const workerBytes = 4 * 1024 ** 3
+  const workers = Math.min(4, availableParallelism(), Math.floor(process.availableMemory() / workerBytes))
   const parallel = extra.length === 0 && process.env.npm_lifecycle_event === "lint:js"
-    && process.platform !== "win32" && availableParallelism() > 1 && process.availableMemory() >= 6 * 1024 ** 3
+    && process.platform !== "win32" && workers > 1
 
-  process.exitCode = parallel ? await overlap(passes) : serial()
+  process.exitCode = parallel ? await overlap(passes, workers - 1) : serial()
 }
