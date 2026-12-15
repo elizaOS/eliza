@@ -6,6 +6,8 @@ import type { Kind as PreviewKind } from "../../gen/files__screen__preview.effec
 
 const collator = new Intl.Collator()
 
+const mimeEssence = (mimeType: string) => mimeType.split(";", 1)[0].trim().toLowerCase()
+
 export function nameContains(name: string, text: string): boolean {
   return name.toLocaleLowerCase().includes(text.toLocaleLowerCase())
 }
@@ -16,7 +18,7 @@ export function compareFileNames(first: string, second: string): number {
 
 export function itemKindOf(entry: { readonly directory: boolean; readonly mimeType: string }): Kind {
   if (entry.directory) return "Folder"
-  const { mimeType } = entry
+  const mimeType = mimeEssence(entry.mimeType)
   if (mimeType.startsWith("image/")) return "Image"
   if (mimeType.startsWith("video/")) return "Video"
   if (mimeType.startsWith("audio/")) return "Audio"
@@ -29,7 +31,8 @@ export function itemChildrenOf(entry: { readonly directory: boolean; readonly ch
   return entry.directory ? Math.max(0, Math.trunc(entry.children ?? 0)) : 0
 }
 
-export function previewKindOf(mimeType: string): PreviewKind {
+export function previewKindOf(rawMimeType: string): PreviewKind {
+  const mimeType = mimeEssence(rawMimeType)
   if (mimeType === "application/pdf") return "Pdf"
   if (mimeType.startsWith("image/")) return "Photo"
   if (mimeType.startsWith("audio/") || mimeType.startsWith("video/")) return "Media"
@@ -37,12 +40,14 @@ export function previewKindOf(mimeType: string): PreviewKind {
   return "Text"
 }
 
-export function previewsInFiles(mimeType: string): boolean {
+export function previewsInFiles(rawMimeType: string): boolean {
+  const mimeType = mimeEssence(rawMimeType)
   return mimeType === "application/pdf" || mimeType === "application/json" || mimeType === "application/xml"
     || ["text/", "image/", "audio/", "video/"].some((prefix) => mimeType.startsWith(prefix))
 }
 
 export function pictureFitsMessage(file: { readonly mimeType: string; readonly bytes?: number } | undefined): boolean {
   const size = file?.bytes
-  return (file?.mimeType === "image/png" || file?.mimeType === "image/jpeg") && size !== undefined && Number.isSafeInteger(size) && size > 0 && size <= MMS_MAX_TOTAL_BYTES
+  const mimeType = file === undefined ? "" : mimeEssence(file.mimeType)
+  return (mimeType === "image/png" || mimeType === "image/jpeg") && size !== undefined && Number.isSafeInteger(size) && size > 0 && size <= MMS_MAX_TOTAL_BYTES
 }
