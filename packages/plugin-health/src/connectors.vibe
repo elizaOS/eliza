@@ -261,11 +261,29 @@ function deduplicateObservations(items: readonly HealthObservation[]): HealthObs
   return unique
 }
 
+function canonicalScreenIdentity(raw: string | undefined): string {
+  const cleaned = (raw ?? "").trim().toLowerCase()
+  if (cleaned === "") return ""
+  const segments = cleaned.split(/[\\/]+/).filter((segment) => segment !== "")
+  const base = segments[segments.length - 1] ?? cleaned
+  for (const suffix of [".exe", ".scr", ".app"]) {
+    if (base.length > suffix.length && base.endsWith(suffix)) {
+      const stem = base.slice(0, -suffix.length)
+      return stem.includes(".") ? base : stem
+    }
+  }
+  return base
+}
+
+function canonicalScreenClassification(raw: string | undefined): string {
+  return (raw ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_")
+}
+
 function deduplicateScreenEvents(events: readonly RecordedScreenEvent[]): RecordedScreenEvent[] {
   const seen = new Set<string>()
   const unique: RecordedScreenEvent[] = []
   for (const event of events) {
-    const key = `${event.subjectId}|${event.sourceId}|${event.fromMs}|${event.untilMs}|${event.appId ?? ""}|${event.bundleId ?? ""}|${event.classification ?? ""}|${String(event.deviceLocked)}|${String(event.screenOn)}|${String(event.foreground)}`
+    const key = `${event.subjectId}|${event.sourceId}|${event.fromMs}|${event.untilMs}|${canonicalScreenIdentity(event.platform)}|${canonicalScreenIdentity(event.appId)}|${canonicalScreenIdentity(event.bundleId)}|${canonicalScreenIdentity(event.processName)}|${canonicalScreenClassification(event.classification)}|${String(event.deviceLocked)}|${String(event.screenOn)}|${String(event.foreground)}`
     if (!seen.has(key)) {
       seen.add(key)
       unique.push(event)
