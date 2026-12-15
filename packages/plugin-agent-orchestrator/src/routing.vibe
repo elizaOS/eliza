@@ -281,7 +281,13 @@ export function statusEmoji(status: OrchestratorTaskRecord["status"]): string {
 
 export function composeRoomDigest(tasks: readonly { readonly task: OrchestratorTaskRecord; readonly sessionCount: number }[]): string {
   if (tasks.length === 0) return "No active coding tasks."
+  const seen = new Set<string>()
   return tasks
+    .filter(({ task }) => {
+      if (seen.has(task.id)) return false
+      seen.add(task.id)
+      return true
+    })
     .map(({ task, sessionCount }) => `${statusEmoji(task.status)} ${buildCompactTaskDigest(task, sessionCount)}`)
     .join("\n")
 }

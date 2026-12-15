@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { composeRoomDigest } from "../src/routing.vibe"
+
+describe("composeRoomDigest duplicate task", () => {
+  it.effect("lists each task once in a room digest", effect () => {
+    const task = (id: string, title: string) => ({
+      task: { id, status: "done", priority: "high", title, acceptanceCriteria: [] },
+      sessionCount: 1,
+    })
+    const digest = composeRoomDigest([task("task-1", "Ferry"), task("task-1", "Ferry"), task("task-2", "Tea")] as never)
+    try Effect.try(() => assert.deepStrictEqual(digest.split("\n"), [
+      '[DONE] [task-1] done (high) "Ferry" sessions=1 criteria=0',
+      '[DONE] [task-2] done (high) "Tea" sessions=1 criteria=0',
+    ]))
+  })
+})
