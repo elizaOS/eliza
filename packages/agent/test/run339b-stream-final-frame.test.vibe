@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { readReplyStream } from "../src/client/stream-reader.vibe"
+
+it("A final frame without its blank line still settles the reply", async () => {
+  async function* bytes() {
+    yield new TextEncoder().encode('data: {"type":"error","code":"boom","message":"no"}\n')
+  }
+  const outcome = await readReplyStream(bytes())
+  assert.strictEqual(outcome.kind, "Failed")
+})
