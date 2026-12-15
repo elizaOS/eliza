@@ -7,6 +7,8 @@ describe("reminderWriteRequest padded idempotency key", () => {
     try Effect.try(() => {
       assert.strictEqual(request.headers["idempotency-key"], "idem-1")
       assert.strictEqual(request.url, "/api/reminders/items/rem-1/complete")
+      const blank = reminderWriteRequest({ kind: "completeItem", id: "rem-1" }, "   ")
+      assert.strictEqual(blank.headers["idempotency-key"], undefined)
     })
   })
 })
