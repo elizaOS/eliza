@@ -83,13 +83,16 @@ const THREE_LABEL_SUFFIXES = new Set(["s3.amazonaws.com"]);
 
 function normalizeTokenUsage(rawUsage) {
   if (!rawUsage || typeof rawUsage !== "object") return null;
+  const promptTokens = rawUsage.prompt_tokens ?? rawUsage.promptTokens ?? 0;
+  const completionTokens =
+    rawUsage.completion_tokens ?? rawUsage.completionTokens ?? 0;
   return {
-    promptTokens: rawUsage.prompt_tokens ?? rawUsage.promptTokens ?? 0,
-    completionTokens: rawUsage.completion_tokens ?? rawUsage.completionTokens ?? 0,
+    promptTokens,
+    completionTokens,
     totalTokens:
       rawUsage.total_tokens ??
       rawUsage.totalTokens ??
-      (rawUsage.prompt_tokens ?? 0) + (rawUsage.completion_tokens ?? 0),
+      promptTokens + completionTokens,
   };
 }
 
