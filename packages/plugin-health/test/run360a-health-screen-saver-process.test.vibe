@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { classifyScreenSignal } from "../src/signals.vibe"
+
+describe("classifyScreenSignal screen_saver process", () => {
+  it.effect("classifies a screen_saver process as screen blank", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(classifyScreenSignal({ processName: "screen_saver" }), "ScreenBlank")
+      assert.strictEqual(classifyScreenSignal({ processName: "notes" }), "UnconfirmedUse")
+    })
+  })
+})
