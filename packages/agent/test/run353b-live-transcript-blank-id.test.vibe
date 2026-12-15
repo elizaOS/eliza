@@ -1,3 +1,4 @@
+// spec/agent/voice/session.md, "A session owns one microphone capture, and a half-duplex session reopens it only after the turn"
 import { assert, it } from "@effect/vitest"
 import { parseVoiceTranscriptEnvelope } from "../src/voice/live-session.vibe"
 

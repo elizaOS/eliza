@@ -44,7 +44,7 @@ const decodeEnvelope = Schema.decodeUnknownOption(Schema.Struct({
 
 export function parseVoiceTranscriptEnvelope(envelope: unknown, sessionId: string): LiveTranscriptEvent | undefined {
   const decoded = Option.getOrUndefined(decodeEnvelope(envelope))
-  if (decoded === undefined || sessionId.trim() === "" || decoded.event.payload.sessionId !== sessionId) return undefined
+  if (decoded === undefined || decoded.event.payload.sessionId !== sessionId) return undefined
   const payload = decoded.event.payload
   switch (payload.phase) {
     case "speech-start": return { kind: "speechStart", turnId: payload.turnId }
