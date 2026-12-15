@@ -32,3 +32,14 @@ it("load no to-do with blank-rendering content from the database cache", () => {
   assert.strictEqual(todoLoadId("t-3"), "t-3")
   assert.strictEqual(todoLoadId("t-\u200b3"), undefined)
 })
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(todoLoadText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(todoLoadText("hello \u{E0100}"), "hello")
+  assert.strictEqual(todoLoadText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(todoLoadText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(todoLoadText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(todoLoadText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(todoLoadText("\u180B"), undefined)
+  assert.strictEqual(todoLoadText("\u034F"), undefined)
+})
