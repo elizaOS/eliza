@@ -1,0 +1,47 @@
+// spec/embeddings/index.md, "An endpoint attempt uses the configured representation and count"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
+import { assert, it } from "@effect/vitest"
+import { embeddingResolvedConfigId, embeddingResolvedConfigText, embeddingResolvedConfigValue } from "../src/config.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(embeddingResolvedConfigText("\u200b"), undefined)
+  assert.strictEqual(embeddingResolvedConfigText("\u2800"), undefined)
+  assert.strictEqual(embeddingResolvedConfigText("\uFFFC"), undefined)
+  assert.strictEqual(embeddingResolvedConfigText("\u{16FE4}"), undefined)
+  assert.strictEqual(embeddingResolvedConfigText("\u11A7"), undefined)
+  assert.strictEqual(embeddingResolvedConfigText("\u11FF"), undefined)
+  assert.strictEqual(embeddingResolvedConfigText("\u0301"), undefined)
+  assert.strictEqual(embeddingResolvedConfigText("\uFFFF"), undefined)
+  assert.strictEqual(embeddingResolvedConfigText("\uD800"), undefined)
+  assert.strictEqual(embeddingResolvedConfigText("\uE000"), undefined)
+  assert.strictEqual(embeddingResolvedConfigText("\u0378"), undefined)
+  assert.strictEqual(embeddingResolvedConfigText("e\u0301"), "e\u0301")
+  assert.strictEqual(embeddingResolvedConfigText("report\u200b"), "report")
+  assert.strictEqual(embeddingResolvedConfigText("Ana \u0301"), "Ana")
+  assert.strictEqual(embeddingResolvedConfigText("status"), "status")
+  assert.strictEqual(embeddingResolvedConfigText("class"), "class")
+  assert.strictEqual(embeddingResolvedConfigText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(embeddingResolvedConfigText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(embeddingResolvedConfigText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("log no blank-rendering model or endpoint in the resolved embedding config", () => {
+  assert.strictEqual(embeddingResolvedConfigText("text-embedding-3-small"), "text-embedding-3-small")
+  assert.strictEqual(embeddingResolvedConfigText("\u200b"), undefined)
+  assert.strictEqual(embeddingResolvedConfigId("EMBEDDING_MODEL"), "EMBEDDING_MODEL")
+  assert.strictEqual(embeddingResolvedConfigValue("\u200b", "(unset)"), "(unset)")
+  assert.strictEqual(embeddingResolvedConfigValue("\u200bhttps://api.example.com/v1", "(unset)"), "https://api.example.com/v1")
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(embeddingResolvedConfigText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(embeddingResolvedConfigText("hello \u{E0100}"), "hello")
+  assert.strictEqual(embeddingResolvedConfigText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(embeddingResolvedConfigText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(embeddingResolvedConfigText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(embeddingResolvedConfigText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(embeddingResolvedConfigText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(embeddingResolvedConfigText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(embeddingResolvedConfigText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(embeddingResolvedConfigText("\u180B"), undefined)
+  assert.strictEqual(embeddingResolvedConfigText("\u034F"), undefined)
+})
