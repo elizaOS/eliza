@@ -79,7 +79,7 @@ export function normalizeWorkspacePath(input: string, folderCall = false): strin
   const segments = unified.split("/").filter((segment) => segment !== "" && segment !== ".")
   const admitted = pathAdmitted({
     absolute: unified.startsWith("/") || /^[a-zA-Z]:/.test(segments[0] ?? ""),
-    parentSegment: segments.includes(".."),
+    parentSegment: segments.some((segment) => segment.replace(/ +$/u, "") === ".."),
     nul: input.includes("\0"),
     namesRoot: segments.length === 0,
   }, folderCall)
