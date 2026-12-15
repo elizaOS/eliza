@@ -1,0 +1,27 @@
+// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
+import { assert, it } from "@effect/vitest"
+import { todoStatusClearKeyId, todoStatusClearKeyText } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(todoStatusClearKeyText("\u200b"), undefined)
+  assert.strictEqual(todoStatusClearKeyText("\u2800"), undefined)
+  assert.strictEqual(todoStatusClearKeyText("\uFFFC"), undefined)
+  assert.strictEqual(todoStatusClearKeyText("\u{16FE4}"), undefined)
+  assert.strictEqual(todoStatusClearKeyText("\u11A7"), undefined)
+  assert.strictEqual(todoStatusClearKeyText("\u11FF"), undefined)
+  assert.strictEqual(todoStatusClearKeyText("\u0301"), undefined)
+  assert.strictEqual(todoStatusClearKeyText("\uFFFF"), undefined)
+  assert.strictEqual(todoStatusClearKeyText("\uD800"), undefined)
+  assert.strictEqual(todoStatusClearKeyText("\uE000"), undefined)
+  assert.strictEqual(todoStatusClearKeyText("\u0378"), undefined)
+  assert.strictEqual(todoStatusClearKeyText("e\u0301"), "e\u0301")
+  assert.strictEqual(todoStatusClearKeyText("report\u200b"), "report")
+  assert.strictEqual(todoStatusClearKeyText("Ana \u0301"), "Ana")
+})
+
+it("change or clear no to-dos under a blank-rendering key", () => {
+  assert.strictEqual(todoStatusClearKeyId("key-1"), "key-1")
+  assert.strictEqual(todoStatusClearKeyId("\u200b"), undefined)
+  assert.strictEqual(todoStatusClearKeyId("key\u200b-1"), undefined)
+  assert.strictEqual(todoStatusClearKeyId("key-1 \u0301"), undefined)
+})
