@@ -25,7 +25,8 @@ describe("spendRoom blank-rendering asset", () => {
     provide Layer.succeed(HttpClient.HttpClient, fakeHttp) {
       const client = createWalletClient({ baseUrl: "https://agent.local" })
       try client.spendRoom({ family: "evm", asset: "\u200b", service: " inference " })
-      try Effect.try(() => assert.deepStrictEqual(seen, ["https://agent.local/api/wallet/spend-room?family=evm&service=inference"]))
+      try client.spendRoom({ family: "evm", asset: "\u200bETH\u200b" })
+      try Effect.try(() => assert.deepStrictEqual(seen, ["https://agent.local/api/wallet/spend-room?family=evm&service=inference", "https://agent.local/api/wallet/spend-room?family=evm&asset=ETH"]))
     }
   })
 })
