@@ -1,0 +1,6 @@
+import { assert, it } from "@effect/vitest"
+import { normalizedOptedOutPackages } from "../src/notifications/summary-routes.vibe"
+
+it("An opted-out package is stored under its checked name", () => {
+  assert.deepStrictEqual(normalizedOptedOutPackages([" com.example.app ", "com.example.app"]), ["com.example.app"])
+})
