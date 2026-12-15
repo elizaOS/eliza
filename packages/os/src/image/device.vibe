@@ -380,7 +380,7 @@ export function leaseStateDirectory(explicit?: string): string {
 }
 
 function deviceLeaseKey(value: string): string {
-  return value.replace(/[^A-Za-z0-9_.-]+/g, "_").slice(0, 180)
+  return value.replace(/[^A-Za-z0-9_.-]+/g, "_").slice(0, 180) || "~device"
 }
 
 export function deviceLeasePath(deviceKey: string, stateDir: string = leaseStateDirectory()): string {
