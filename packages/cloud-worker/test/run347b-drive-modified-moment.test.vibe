@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { buildDriveQuery } from "../src/services/google/drive-validation.vibe"
+
+it.effect("No drive modified bound reads that is not a moment", () => effect {
+  const bad = try Effect.exit(buildDriveQuery({ modifiedAfter: "2026-02-30T99:99:99+99:99" }))
+  assert.strictEqual(bad._tag, "Failure")
+  const good = try Effect.exit(buildDriveQuery({ modifiedAfter: "2026-02-28T23:59:59Z" }))
+  assert.strictEqual(good._tag, "Success")
+})
