@@ -1,0 +1,20 @@
+import { assert, describe, it } from "@effect/vitest"
+import { getStatus } from "../src/index.vibe"
+
+describe("getStatus inactive while in force", () => {
+  it.effect("reports no blocking window as inactive while it is in force", effect () => {
+    const port = {
+      getStatus: async () => ({
+        status: "inactive", available: true, active: true, hostsFilePath: null, endsAt: null,
+        websites: ["example.com"], requestedWebsites: ["example.com"], blockedWebsites: ["example.com"],
+        allowedWebsites: [], matchMode: "exact", canUnblockEarly: true, requiresElevation: false,
+        engine: "vpn-dns", platform: "android", supportsElevationPrompt: false, elevationPromptMethod: null,
+      }),
+    }
+    const status = try getStatus(port as never)
+    try Effect.try(() => {
+      assert.strictEqual(status.active, true)
+      assert.strictEqual(status.status, "active")
+    })
+  })
+})
