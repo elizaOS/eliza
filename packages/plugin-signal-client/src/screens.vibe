@@ -252,7 +252,11 @@ export effect function signalConversationScreen(client: SignalAccountClient): Si
           if (page !== undefined) fileReceipt("signal__conversation", eff.tag, moved)
           const taken = machine.send(answer, From.service) catch () => undefined
           if (taken === undefined || page === undefined) break
-          try Ref.update(rows, (shown) => eff.cursor === "" ? page.messages : [...shown, ...page.messages])
+          try Ref.update(rows, (shown) => {
+            const kept = eff.cursor === "" ? [] : shown
+            const seen = new Set(kept.map((message) => message.id))
+            return [...kept, ...page.messages.filter((message) => !seen.has(message.id) && seen.add(message.id) !== undefined)]
+          })
           if (eff.cursor === "" && taken.state.front) try reportFront(eff.chat)
           try carry(taken)
           break
@@ -269,7 +273,7 @@ export effect function signalConversationScreen(client: SignalAccountClient): Si
           if (answer.outcome === "delivered") {
             if (answer.message !== undefined) {
               const msg = answer.message
-              try Ref.update(rows, (shown) => eff.tag === "SendMessage" ? [msg, ...shown] : shown.map((row) => row.id === msg.id ? msg : row))
+              try Ref.update(rows, (shown) => eff.tag === "SendMessage" && !shown.some((row) => row.id === msg.id) ? [msg, ...shown] : shown.map((row) => row.id === msg.id ? msg : row))
             } else if (eff.tag === "DeleteLocal") {
               try Ref.update(rows, (shown) => shown.filter((row) => row.id !== eff.msg))
             } else if (eff.tag === "DeleteEveryone") {
