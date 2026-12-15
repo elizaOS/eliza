@@ -23,7 +23,7 @@ const PolicyPatchSchema = Schema.Struct({
 
 const SummarizeBodySchema = Schema.Struct({
   id: NonblankString,
-  packageName: Schema.String,
+  packageName: NonblankString,
   appName: Schema.optionalKey(Schema.String),
   sender: Schema.optionalKey(Schema.String),
   title: Schema.optionalKey(Schema.String),
