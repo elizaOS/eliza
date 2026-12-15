@@ -1,0 +1,25 @@
+import { assert, describe, it } from "@effect/vitest"
+import { HttpClient, HttpClientResponse } from "effect/http"
+import { slackAgent } from "../src/client.vibe"
+
+module node {
+  /** @throws {never} */
+  export function jsonResponse(body: object, status: number): Response {
+    return Response.json(body, { status })
+  }
+}
+import { jsonResponse } from node
+
+describe("slackAgent blank search query", () => {
+  it.effect("asks Slack for no search by a query that renders as nothing", effect () => {
+    const seen: string[] = []
+    const fakeHttp = HttpClient.make((req, url) => effect {
+      seen.push(`${url.pathname}${url.search}`)
+      return HttpClientResponse.fromWeb(req, jsonResponse({ matches: [], total: 0 }, 200))
+    })
+    const client = slackAgent({ base: "http://agent.local" }, Layer.succeed(HttpClient.HttpClient, fakeHttp))
+    try client.search("T1", "   ", 2)
+    try client.search("T1", "\u200b", 2)
+    try Effect.try(() => assert.deepStrictEqual(seen, ["/api/slack/accounts/T1/search?page=2", "/api/slack/accounts/T1/search?page=2"]))
+  })
+})
