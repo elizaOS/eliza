@@ -60,6 +60,7 @@ module node {
       readonly timeoutMs?: number
     },
   ): Promise<FetchResult> {
+    if (!Number.isFinite(options.maxBytes) || options.maxBytes < 0) throw new Error(`maxBytes must be a finite, non-negative number, got ${options.maxBytes}`)
     const timeoutMs = options.timeoutMs ?? 15_000
     let currentUrl = initialUrl
     for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects += 1) {
@@ -99,6 +100,7 @@ module node {
   }
 }
 import { fetchConstrained } from node
+export { fetchConstrained }
 
 export interface VerifyApkChannelOptions {
   readonly manifestUrl: string
