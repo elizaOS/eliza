@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { creditAmountMicros } from "../src/operator/accounts.vibe"
+
+it("No credits add at an amount a number cannot hold exactly", () => {
+  assert.isTrue(Number.isNaN(creditAmountMicros("9999999999999999")))
+  assert.strictEqual(creditAmountMicros("1500000"), 1500000)
+  assert.isTrue(Number.isNaN(creditAmountMicros("1.5")))
+})
