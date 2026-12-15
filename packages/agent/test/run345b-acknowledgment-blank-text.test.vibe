@@ -6,5 +6,8 @@ it("No acknowledgment that says nothing is shown", () => {
   assert.strictEqual(decode({ type: "acknowledgment", text: "   " })._tag, "None")
   assert.strictEqual(decode({ type: "acknowledgment", text: "\u200b" })._tag, "None")
   assert.strictEqual(decode({ type: "acknowledgment", text: "\u2060\u00ad" })._tag, "None")
+  assert.strictEqual(decode({ type: "acknowledgment", text: "\u2800" })._tag, "None")
+  assert.strictEqual(decode({ type: "acknowledgment", text: "\u3164" })._tag, "None")
+  assert.strictEqual(decode({ type: "acknowledgment", text: "\uffa0" })._tag, "None")
   assert.strictEqual(decode({ type: "acknowledgment", text: "On it" })._tag, "Some")
 })
