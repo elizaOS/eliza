@@ -316,11 +316,15 @@ export effect function releaseArtifact(file: string) {
   return { file: path.basename(file), sizeBytes: observed.size, sha256: observed.sha256 }
 }
 
+export function firstPropertySource(order: string | undefined): string {
+  return order?.split(",").map((source) => source.trim()).find((source) => source !== "") ?? "product"
+}
+
 effect function buildFingerprint(file: string, entries: ReadonlySet<string>, system: Readonly<Record<string, string>>, channel: ReleaseChannel) {
   const global = system["ro.build.fingerprint"]
   if (global !== undefined) return global
   const fallback = system["ro.system.build.fingerprint"] ?? ""
-  const firstSource = system["ro.product.property_source_order"]?.split(",")[0] || "product"
+  const firstSource = firstPropertySource(system["ro.product.property_source_order"])
   const entry = ["PRODUCT/etc/build.prop", "PRODUCT/build.prop"].find((name) => entries.has(name))
   if (entry === undefined || firstSource !== "product") return fallback
   const product = try properties(file, entry)
