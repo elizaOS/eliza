@@ -62,6 +62,33 @@ export {
 
 export type GoalsPlugin = Plugin & { readonly routes: readonly GoalRoute[] }
 
+const GOAL_ACTION_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+const GOAL_ACTION_BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, lone surrogates, private-use or
+// unassigned code points, noncharacters) name nothing here: a value made only
+// of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; blank edges are stripped and a
+// visible value is otherwise returned unmutated. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible. A lone mark
+// dangling after whitespace at the trailing edge is stripped with it.
+export function goalActionText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(GOAL_ACTION_BLANK_EDGE, "").replace(/\s[\p{M}\s]*$/u, "")
+  return cleaned.replace(GOAL_ACTION_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+export function goalActionId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (goalActionText(trimmed) !== trimmed) return undefined
+  return trimmed.replace(GOAL_ACTION_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 const ownerIdOf = (runtime: IAgentRuntime): string | undefined => validateUuid(resolveCanonicalOwnerId(runtime)) ?? undefined
 
 const isOwnerMessage = (runtime: IAgentRuntime, message: Memory): string | undefined => {
@@ -114,7 +141,7 @@ export const goalViewsAction: Action = defineAction(goalViewsActionInstance, {
       const ownerId = isOwnerMessage(runtime, message)
       if (ownerId === undefined) return ownerRefused
       const goalId = input.goalId.trim()
-      if (goalId === "") return { refused: "Provide a goal identifier to view its check-in history." }
+      if (goalActionId(goalId) !== goalId) return { refused: "Provide a goal identifier to view its check-in history." }
       const directory = await runtimeGoalDirectoryFor(runtime)
       const entries = await runPromise(Effect.orElseSucceed(effect {
         provide GoalDirectory = directory {
@@ -133,10 +160,11 @@ export const goalViewsAction: Action = defineAction(goalViewsActionInstance, {
       const row: GoalViewRow = {
         ownerId,
         goalId: input.goalId.trim(),
-        title: input.title.trim(),
+        title: goalActionText(input.title) ?? "",
         goalStatus: input.status.tag === "SomeGoalStatus" ? input.status.given : "GoalActive",
         goalReview: input.review.tag === "SomeGoalReview" ? input.review.given : "ReviewIdle",
       }
+      if (goalActionId(row.goalId) !== row.goalId || goalActionText(row.title) === undefined) return { refused: "Goal import requires a visible goal identifier and title." }
       const directory = await runtimeGoalDirectoryFor(runtime)
       const imported = await runPromise(Effect.orElseSucceed(effect {
         provide GoalDirectory = directory {
