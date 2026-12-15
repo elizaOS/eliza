@@ -24,7 +24,7 @@ const Entry = Schema.Struct({
   clientId: Nonempty, environment: Schema.Literals(["production", "staging"]),
   displayName: Nonempty, androidPackage: PackageName, certFingerprints: Schema.Array(Fingerprint),
   signInReturn: Schema.String, billingReturn: Schema.String, connectReturn: Schema.optionalKey(Schema.String),
-  credentialTtlMs: Schema.optionalKey(Schema.Int), nativeGoogle: Schema.optionalKey(Schema.Boolean), enabled: Schema.Boolean,
+  credentialTtlMs: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(31536000000))), nativeGoogle: Schema.optionalKey(Schema.Boolean), enabled: Schema.Boolean,
   passwordBackupApproval: Schema.optionalKey(Schema.Literals(["browser", "native-google"])),
   androidGoogleAuthorizedParties: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isPattern(googleServerClientId))))
 })
