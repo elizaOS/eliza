@@ -74,10 +74,11 @@ module node {
     }
   }
 
-  function valueClass(value: string, secrets: WorkerSecrets): ProcessValue {
-    if (value.includes(Redacted.value(secrets.token))) return "LaunchToken"
-    if (secrets.credential !== undefined && value.includes(Redacted.value(secrets.credential))) return "DeviceCredential"
-    if (secrets.storageKey !== undefined && value.includes(Redacted.value(secrets.storageKey))) return "SealingKey"
+  export function valueClass(value: string, secrets: WorkerSecrets): ProcessValue {
+    const holds = (secret: string) => secret !== "" && value.includes(secret)
+    if (holds(Redacted.value(secrets.token))) return "LaunchToken"
+    if (secrets.credential !== undefined && holds(Redacted.value(secrets.credential))) return "DeviceCredential"
+    if (secrets.storageKey !== undefined && holds(Redacted.value(secrets.storageKey))) return "SealingKey"
     return "PlainSetting"
   }
 
@@ -136,4 +137,4 @@ module node {
   }
 }
 
-export { measureWorker, workerHost, workflowWorkerService, type PinnedWorker, type WorkflowWorkerLaunch, type WorkerMeasure, type WorkerSecrets, type WorkerSpawnOptions, type WorkflowWorkerHost } from node
+export { measureWorker, valueClass, workerHost, workflowWorkerService, type PinnedWorker, type WorkflowWorkerLaunch, type WorkerMeasure, type WorkerSecrets, type WorkerSpawnOptions, type WorkflowWorkerHost } from node
