@@ -1,0 +1,27 @@
+// spec/goals/index.md, "Story: Review my goals and check-in history"; spec/goals/index.md, "Only the owner's goals are returned in the selected status group"; spec/goals/index.md, "A goal's history is scoped to the exact owner and goal identifier"
+import { assert, it } from "@effect/vitest"
+import { goalCheckinReadId, goalCheckinReadText } from "../src/store.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(goalCheckinReadText("\u200b"), undefined)
+  assert.strictEqual(goalCheckinReadText("\u2800"), undefined)
+  assert.strictEqual(goalCheckinReadText("\uFFFC"), undefined)
+  assert.strictEqual(goalCheckinReadText("\u{16FE4}"), undefined)
+  assert.strictEqual(goalCheckinReadText("\u11A7"), undefined)
+  assert.strictEqual(goalCheckinReadText("\u11FF"), undefined)
+  assert.strictEqual(goalCheckinReadText("\u0301"), undefined)
+  assert.strictEqual(goalCheckinReadText("\uFFFF"), undefined)
+  assert.strictEqual(goalCheckinReadText("\uD800"), undefined)
+  assert.strictEqual(goalCheckinReadText("\uE000"), undefined)
+  assert.strictEqual(goalCheckinReadText("\u0378"), undefined)
+  assert.strictEqual(goalCheckinReadText("e\u0301"), "e\u0301")
+  assert.strictEqual(goalCheckinReadText("report\u200b"), "report")
+  assert.strictEqual(goalCheckinReadText("Ana \u0301"), "Ana")
+})
+
+it("read no goal check-ins for a blank-rendering goal id", () => {
+  assert.strictEqual(goalCheckinReadId("goal-1"), "goal-1")
+  assert.strictEqual(goalCheckinReadId("\u200b"), undefined)
+  assert.strictEqual(goalCheckinReadId("goal\u200b-1"), undefined)
+  assert.strictEqual(goalCheckinReadId("goal-1 \u0301"), undefined)
+})
