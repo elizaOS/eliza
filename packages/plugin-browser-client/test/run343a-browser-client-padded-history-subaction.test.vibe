@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseNativeHistoryCommand } from "../src/native-command.vibe"
+
+describe("parseNativeHistoryCommand padded subaction", () => {
+  it.effect("runs the history move its padded subaction names", effect () => {
+    try Effect.try(() => {
+      assert.deepStrictEqual(parseNativeHistoryCommand({ subaction: " back " }), {
+        ok: true, command: { subaction: "back" },
+      })
+      assert.strictEqual(parseNativeHistoryCommand({ subaction: " sideways " }).ok, false)
+    })
+  })
+})
