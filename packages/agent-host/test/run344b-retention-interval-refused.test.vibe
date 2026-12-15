@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { logSweeps } from "../src/storage/retention.vibe"
+
+it("A log retention sweep with no interval is refused", async () => {
+  await assert.rejects(Effect.runPromise(logSweeps({ days: 7, maxRowsPerRoom: 100, intervalMinutes: 0 })))
+  const sweeps = await Effect.runPromise(logSweeps({ days: 7, maxRowsPerRoom: 100, intervalMinutes: 60 }))
+  assert.strictEqual(sweeps.kind, "every")
+})
