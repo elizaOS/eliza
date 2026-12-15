@@ -7,6 +7,12 @@ describe("parseNativeHistoryCommand padded subaction", () => {
       assert.deepStrictEqual(parseNativeHistoryCommand({ subaction: " back " }), {
         ok: true, command: { subaction: "back" },
       })
+      assert.deepStrictEqual(parseNativeHistoryCommand({ subaction: "Back" }), {
+        ok: true, command: { subaction: "back" },
+      })
+      assert.deepStrictEqual(parseNativeHistoryCommand({ subaction: " RELOAD " }), {
+        ok: true, command: { subaction: "reload" },
+      })
       assert.strictEqual(parseNativeHistoryCommand({ subaction: " sideways " }).ok, false)
     })
   })
