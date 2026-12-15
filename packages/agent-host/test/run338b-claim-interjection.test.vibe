@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { claimsWork, sendClaimOf } from "../src/conversation/claims.vibe"
+
+it("A no-problem opener does not hide a claim", () => {
+  assert.strictEqual(claimsWork("No problem, I opened it."), true)
+  assert.strictEqual(sendClaimOf("No worries, sent it."), "ClaimsSent")
+  assert.strictEqual(claimsWork("I have not opened it."), false)
+})
