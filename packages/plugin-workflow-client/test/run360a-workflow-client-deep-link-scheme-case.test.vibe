@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseWorkflowRunDeepLink } from "../src/client/notices.vibe"
+
+describe("workflow run deep link scheme case", () => {
+  it.effect("reads the run deep link its scheme case names", effect () => {
+    try Effect.try(() => {
+      assert.deepStrictEqual(
+        parseWorkflowRunDeepLink("ELIZA://workflows/runs/run-1?workflowId=flow-1&versionId=v1"),
+        { runId: "run-1", workflowId: "flow-1", versionId: "v1" },
+      )
+      assert.isUndefined(parseWorkflowRunDeepLink("other://workflows/runs/run-1?workflowId=flow-1&versionId=v1"))
+    })
+  })
+})
