@@ -83,16 +83,26 @@ const THREE_LABEL_SUFFIXES = new Set(["s3.amazonaws.com"]);
 
 function normalizeTokenUsage(rawUsage) {
   if (!rawUsage || typeof rawUsage !== "object") return null;
-  const promptTokens = rawUsage.prompt_tokens ?? rawUsage.promptTokens ?? 0;
-  const completionTokens =
-    rawUsage.completion_tokens ?? rawUsage.completionTokens ?? 0;
+  // Providers may send counts as JSON strings; coerce so the derived
+  // total is addition, not string concatenation ("180" + 24).
+  const toCount = (value) => {
+    const count = Number(value);
+    return Number.isFinite(count) ? count : 0;
+  };
+  const promptTokens = toCount(
+    rawUsage.prompt_tokens ?? rawUsage.promptTokens ?? 0,
+  );
+  const completionTokens = toCount(
+    rawUsage.completion_tokens ?? rawUsage.completionTokens ?? 0,
+  );
+  const rawTotal = rawUsage.total_tokens ?? rawUsage.totalTokens;
   return {
     promptTokens,
     completionTokens,
     totalTokens:
-      rawUsage.total_tokens ??
-      rawUsage.totalTokens ??
-      promptTokens + completionTokens,
+      rawTotal == null || !Number.isFinite(Number(rawTotal))
+        ? promptTokens + completionTokens
+        : Number(rawTotal),
   };
 }
 
