@@ -1,0 +1,36 @@
+import { assert, describe, it } from "@effect/vitest"
+import { WorkerArtifactRefused, workerArtifactClosure } from "../src/index.vibe"
+
+module node {
+  import { chmod, mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+
+  export async function scratchDir(): Promise<{ readonly path: string; remove(): Promise<void> }> {
+    const path = await mkdtemp(join(await realpath(tmpdir()), "workflow-worker-pkg-"))
+    await chmod(path, 0o700)
+    return { path, remove: () => rm(path, { recursive: true, force: true }) }
+  }
+
+  export async function writeFiles(root: string, files: Readonly<Record<string, string>>): Promise<void> {
+    for (const [rel, text] of Object.entries(files)) {
+      await mkdir(join(root, rel, ".."), { recursive: true })
+      await writeFile(join(root, rel), text)
+    }
+  }
+}
+import { scratchDir, writeFiles } from node
+
+describe("workerArtifactClosure blank owning package", () => {
+  it.live("keeps no worker dependency under an owning package that renders as nothing", effect () => {
+    const dir = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
+    try promise(() => writeFiles(dir.path, {
+      "package.json": JSON.stringify({ name: "fake-worker", type: "module" }),
+      "dist/src/worker/main.js": 'import "blank-dep"\n',
+      "node_modules/blank-dep/package.json": JSON.stringify({ name: " ", version: "1.0.0", main: "./index.js" }),
+      "node_modules/blank-dep/index.js": "export const value = 1\n",
+    }))
+    const refused = try Effect.flip(workerArtifactClosure(dir.path))
+    try Effect.try(() => assert.strictEqual(refused instanceof WorkerArtifactRefused, true))
+  })
+})
