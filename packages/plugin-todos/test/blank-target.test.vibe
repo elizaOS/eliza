@@ -42,3 +42,9 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(todoTargetText("\u180B"), undefined)
   assert.strictEqual(todoTargetText("\u034F"), undefined)
 })
+
+it("loose matching keeps stored spellings distinct", () => {
+  const row = (todoId: number, content: string) => ({ todoId, content, todoStatus: "TodoPending" })
+  assert.deepStrictEqual(parseTarget("buy milk", { todos: [row(1, "\u200bBuy milk")] } as never), { content: "\u200bBuy milk", todoId: 0 })
+  assert.deepStrictEqual(parseTarget("buy milk", { todos: [row(1, "Buy milk"), row(2, "\u200bBuy milk")] } as never), { content: "buy milk", todoId: 0 })
+})
