@@ -7,6 +7,8 @@ describe("detectStalledSessions threshold bound", () => {
     try Effect.try(() => {
       assert.deepStrictEqual(detectStalledSessions(sessions, 10_000, -1), [])
       assert.strictEqual(detectStalledSessions(sessions, 10_000 + 180_000, -1).length, 1)
+      assert.strictEqual(detectStalledSessions(sessions, 10_000, 0).length, 1)
+      assert.deepStrictEqual(detectStalledSessions(sessions, 10_000, Number.NaN), [])
     })
   })
 })

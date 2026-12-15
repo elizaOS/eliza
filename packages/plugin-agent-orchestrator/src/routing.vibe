@@ -304,7 +304,7 @@ export function detectStalledSessions(
   nowMs: number,
   stallThresholdMs = 180_000,
 ): readonly SessionInfo[] {
-  const threshold = Number.isFinite(stallThresholdMs) && stallThresholdMs > 0 ? stallThresholdMs : 180_000
+  const threshold = Number.isFinite(stallThresholdMs) && stallThresholdMs >= 0 ? stallThresholdMs : 180_000
   return sessions.filter((s) =>
     (s.status === "running" || s.status === "busy" || s.status === "tool_running")
     && nowMs - s.lastActivityAt >= threshold,
