@@ -1,0 +1,6 @@
+import { assert, it } from "@effect/vitest"
+import { queryOf } from "../src/client/answer.vibe"
+
+it("No query entry is sent under a blank name", () => {
+  assert.deepStrictEqual(queryOf({ "": "x", "  ": "y", " q ": "z", page: 2, skip: undefined }), { q: "z", page: "2" })
+})
