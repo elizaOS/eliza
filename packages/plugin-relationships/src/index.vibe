@@ -162,7 +162,13 @@ export effect function addGraphEntity(space: string, entityId: string, entityNam
 
 export effect function addGraphRelationship(edge: GraphEdge) {
   const store = try GraphStore
-  return try store.mutate({ type: "addRelationship", edge })
+  const scoped = {
+    edgeSpace: edge.edgeSpace,
+    fromId: edge.fromId.trim(),
+    toId: edge.toId.trim(),
+    relation: edge.relation.trim(),
+  }
+  return try store.mutate({ type: "addRelationship", edge: scoped })
 }
 
 export effect function recordGraphIdentity(claim: GraphIdentity) {
