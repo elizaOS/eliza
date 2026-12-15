@@ -1,0 +1,28 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"; spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
+import { assert, it } from "@effect/vitest"
+import { mcpToolActionId, mcpToolActionText } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpToolActionText("\u200b"), undefined)
+  assert.strictEqual(mcpToolActionText("\u2800"), undefined)
+  assert.strictEqual(mcpToolActionText("\uFFFC"), undefined)
+  assert.strictEqual(mcpToolActionText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpToolActionText("\u11A7"), undefined)
+  assert.strictEqual(mcpToolActionText("\u11FF"), undefined)
+  assert.strictEqual(mcpToolActionText("\u0301"), undefined)
+  assert.strictEqual(mcpToolActionText("\uFFFF"), undefined)
+  assert.strictEqual(mcpToolActionText("\uD800"), undefined)
+  assert.strictEqual(mcpToolActionText("\uE000"), undefined)
+  assert.strictEqual(mcpToolActionText("\u0378"), undefined)
+  assert.strictEqual(mcpToolActionText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpToolActionText("report\u200b"), "report")
+  assert.strictEqual(mcpToolActionText("Ana \u0301"), "Ana")
+})
+
+it("offer no MCP tool action by a blank-rendering name or description", () => {
+  assert.strictEqual(mcpToolActionId("search"), "search")
+  assert.strictEqual(mcpToolActionId("\u200b"), undefined)
+  assert.strictEqual(mcpToolActionId("sea\u200brch"), undefined)
+  assert.strictEqual(mcpToolActionText("Search docs"), "Search docs")
+  assert.strictEqual(mcpToolActionText("\u200b"), undefined)
+})
