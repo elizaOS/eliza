@@ -240,7 +240,9 @@ export effect function driveReadFile(
   fileId: string,
   endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
 ) {
-  const url = `${endpoints.driveBaseUrl}/drive/v3/files/${encodeURIComponent(fileId)}`
+  const file = fileId.trim()
+  if (file === "") throw new GoogleWorkspaceFailure({ source: "drive", status: 400 })
+  const url = `${endpoints.driveBaseUrl}/drive/v3/files/${encodeURIComponent(file)}`
   return try authorizedWorkspaceRequest(principal, ["DriveRead"], "drive", (token) =>
     googleAuthorized(HttpClientRequest.get(url, { urlParams: { alt: "media" } }), token),
     true,
