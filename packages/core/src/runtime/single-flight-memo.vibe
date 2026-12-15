@@ -20,7 +20,7 @@ export class SingleFlightMemo<V, Meta = undefined> {
 
   peek(key: string): { meta: Meta; promise: Promise<V> } | null {
     const entry = this.entries.get(key)
-    if (!entry || monotonicNow() - entry.at >= this.ttlMs) return null
+    if (!entry || !(monotonicNow() - entry.at < this.ttlMs)) return null
     return entry
   }
 
