@@ -44,8 +44,8 @@ function realIsoTimestamp(value: string): boolean {
   const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
   const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]
   if (days === undefined || day < 1 || day > days) return false
-  if (hour > 23 || minute > 59 || second > 60) return false
-  return match[7] === undefined || (Number(match[8]) <= 14 && Number(match[9]) <= 59)
+  if (hour > 23 || minute > 59 || second > 59) return false
+  return match[7] === undefined || Number(match[8]) * 60 + Number(match[9]) <= 14 * 60
 }
 const colorHexPattern = /^#[0-9a-fA-F]{6}$/
 const rangeHeaderPattern = /^bytes=(\d+)-(\d+)$/
