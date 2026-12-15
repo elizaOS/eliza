@@ -33,9 +33,13 @@ export function restoreEarlier(messages: readonly Memory[], cursor: string, visi
   const totalBytes = referenceBytes < 0 ? referenceBytes : existingArrayBytes + restoredBytes + separators
   const status = restorationDecision(cursor, [...visible], [...requested], page, totalBytes, maxBytes)
   if (status !== "PageAccepted") return { status, records: [], hasEarlier: false }
-  const byId = new Map(messages.map((message) => [message.id ?? "", message]))
+  const byId = new Map<string, Memory[]>()
+  for (const message of [...messages].sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0))) {
+    const identity = message.id ?? ""
+    byId.set(identity, [...(byId.get(identity) ?? []), message])
+  }
   const records = page.rows.flatMap((row) => {
-    const message = byId.get(row.identity)
+    const message = byId.get(row.identity)?.shift()
     return message === undefined ? [] : [message]
   })
   return { status, records, hasEarlier: page.hasEarlier }
