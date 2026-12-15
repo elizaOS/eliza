@@ -41,7 +41,7 @@ effect function parseFlagsInner(value: unknown, depth: number, ctx: WalkContext,
     for (let index = 0; index <= trimmed.length; index += 1) {
       const ch = trimmed[index]
       if (index < trimmed.length && ch !== "|" && ch !== ",") continue
-      const flag = trimmed.slice(segmentStart, index).replace(/^["'`]+|["'`]+$/g, "").trim()
+      const flag = trimmed.slice(segmentStart, index).replace(/^[\s"'`\[\]]+|[\s"'`\[\]]+$/g, "").trim()
       segmentStart = index + 1
       if (flag.length === 0) continue
       if (flags.length >= remainingOutputs) {
