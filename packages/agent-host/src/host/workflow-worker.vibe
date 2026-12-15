@@ -75,7 +75,7 @@ module node {
   }
 
   export function valueClass(value: string, secrets: WorkerSecrets): ProcessValue {
-    const holds = (secret: string) => secret !== "" && value.includes(secret)
+    const holds = (secret: string) => secret.trim() !== "" && value.includes(secret)
     if (holds(Redacted.value(secrets.token))) return "LaunchToken"
     if (secrets.credential !== undefined && holds(Redacted.value(secrets.credential))) return "DeviceCredential"
     if (secrets.storageKey !== undefined && holds(Redacted.value(secrets.storageKey))) return "SealingKey"
