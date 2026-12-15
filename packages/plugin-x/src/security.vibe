@@ -426,7 +426,7 @@ export function sanitizeTopic(topic: string): string {
     .replace(/[\r\n\t]+/gu, " ")
     .replace(/["`\\]/gu, "")
     .trim()
-  return cleaned.slice(0, 64)
+  return cleaned.slice(0, 64).replace(/[\ud800-\udbff]$/u, "")
 }
 
 module node {
