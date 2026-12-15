@@ -314,7 +314,7 @@ export effect function chromiumBuildPlan(options: { readonly source: string; rea
   const jobs = options.jobs ?? 8
   const target = options.target ?? "chrome_public_apk"
   const relative = path.relative(options.source, options.build)
-  if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) throw new ChromiumInputInvalid({ reason: "build must be a new directory inside the Chromium checkout" })
+  if (relative === "" || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) throw new ChromiumInputInvalid({ reason: "build must be a new directory inside the Chromium checkout" })
   if (!Number.isSafeInteger(jobs) || jobs < 1 || jobs > 256) throw new ChromiumInputInvalid({ reason: "jobs must be an integer between 1 and 256" })
   if (!isTarget(target)) throw new ChromiumInputInvalid({ reason: `target must be one of ${Object.keys(TARGETS).join(", ")}` })
   const reviewed = TARGETS[target]
