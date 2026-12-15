@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { normalizeTodoText } from "../src/index.vibe"
+
+describe("normalizeTodoText zero-width characters", () => {
+  it.effect("matches no to-do text by characters that render as nothing", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(normalizeTodoText("\u200b"), "")
+      assert.strictEqual(normalizeTodoText("buy\u200bmilk"), normalizeTodoText("buymilk"))
+      assert.strictEqual(normalizeTodoText("Buy milk."), "buy milk")
+    })
+  })
+})
