@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { spokenForm } from "../src/screen/speech-text.vibe"
+
+describe("spokenForm three-digit range", () => {
+  it.effect("says a three-digit range in words", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(spokenForm("Pages 100-200."), "Pages 100 to 200.")
+      assert.strictEqual(spokenForm("In 2026-2027."), "In 2026-2027.")
+    })
+  })
+})

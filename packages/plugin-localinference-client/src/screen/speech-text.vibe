@@ -135,7 +135,7 @@ module pure {
       .replace(clockRange, (_, from?: string, to?: string, fromBare?: string, toBare?: string) => `${clockSaid(from ?? fromBare ?? "")} to ${clockSaid(to ?? toBare ?? "")}`)
       .replace(clockWithMeridiem, clockSaid)
       .replace(bareClockTime, clockSaid)
-      .replace(/(?<![\p{L}\d:./-])(\d{1,2})[ \t]*[-–][ \t]*(\d{1,2})(?![\p{L}\d:/-]|\.\d)/gu, "$1 to $2")
+      .replace(/(?<![\p{L}\d:./-])(\d{1,3})[ \t]*[-–][ \t]*(\d{1,3})(?![\p{L}\d:/-]|\.\d)/gu, "$1 to $2")
       .replace(/(?<=\d)[ \t]?%(?![\p{L}\d])/gu, " percent")
       .replace(/(?<=\p{L}):(?=[ \t]+\S)/gu, ",")
       .replace(/\s+/g, " ")
