@@ -6,7 +6,8 @@ export * from "@antithesishq/bombadil/browser/defaults";
 const booting = extract(({ document }) => document.getElementById("root")?.childElementCount === 0);
 const filterReady = extract(({ document }) => {
   const filter = document.querySelector<HTMLInputElement>('main input[aria-label="Filter"]');
-  return filter !== null && !filter.disabled && !filter.readOnly && filter.getClientRects().length > 0;
+  return filter !== null && filter.matches(":enabled") && !filter.readOnly
+    && filter.checkVisibility({ opacityProperty: true, visibilityProperty: true });
 });
 
 export const waitForFirstRender = actions(() => booting.current ? ["Wait"] : []);
