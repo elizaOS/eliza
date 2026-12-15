@@ -13,8 +13,11 @@ describe("signalAccountClient blank search query", () => {
     const client = signalAccountClient(transport as never)
     const refused = client.search("\u200b") catch (error) =>
       error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    const refusedSeparator = client.search("\u2063") catch (error) =>
+      error instanceof SignalAccountInvalid ? "refused" : "unexpected"
     try Effect.try(() => {
       assert.strictEqual(refused, "refused")
+      assert.strictEqual(refusedSeparator, "refused")
       assert.deepStrictEqual(calls, [])
     })
   })
