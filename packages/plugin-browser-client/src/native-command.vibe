@@ -54,7 +54,8 @@ function selectionOf(value: unknown): NativeHistorySelection | undefined {
 export function parseNativeHistoryCommand(value: unknown, selection?: unknown): NativeHistoryParse {
   const command = record(value)
   if (command === undefined) return { ok: false, message: "Browser command is required" }
-  const subaction = field(command, "subaction")
+  const rawSubaction = field(command, "subaction")
+  const subaction = typeof rawSubaction === "string" ? rawSubaction.trim().toLowerCase() : rawSubaction
   if (Object.keys(command).some((key) => key !== "subaction") || !isNativeHistorySubaction(subaction)) {
     return { ok: false, message: "This mounted browser supports back, forward and reload without server tab IDs" }
   }
