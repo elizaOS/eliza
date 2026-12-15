@@ -136,6 +136,11 @@ module pure {
       .replace(clockWithMeridiem, clockSaid)
       .replace(bareClockTime, clockSaid)
       .replace(/(?<![\p{L}\d:./-])(\d{1,2})[ \t]*[-–][ \t]*(\d{1,2})(?![\p{L}\d:/-]|\.\d)/gu, "$1 to $2")
+      .replace(/(?<![\p{L}\d])(\d{1,2})(st|nd|rd|th)(?![\p{L}\d])/gu, (whole: string, digits: string, suffix: string) => {
+        const day = Number(digits)
+        const right = day % 10 === 1 && day !== 11 ? "st" : day % 10 === 2 && day !== 12 ? "nd" : day % 10 === 3 && day !== 13 ? "rd" : "th"
+        return day >= 1 && day <= 31 && suffix === right ? ordinals[day] ?? whole : whole
+      })
       .replace(/(?<=\d)[ \t]?%(?![\p{L}\d])/gu, " percent")
       .replace(/(?<=\p{L}):(?=[ \t]+\S)/gu, ",")
       .replace(/\s+/g, " ")
