@@ -33,6 +33,8 @@ describe("vision OCR blank-rendering word", () => {
           "5\t1\t1\t1\t1\t2\t100\t20\t40\t16\t95\t\u200b",
           "5\t1\t1\t1\t1\t3\t160\t20\t40\t16\t95\t\u2800",
           "5\t1\t1\t1\t1\t4\t220\t20\t40\t16\t95\t\u034f",
+          "5\t1\t1\t1\t1\t5\t280\t20\t40\t16\t95\t\u180b",
+          "5\t1\t1\t1\t1\t6\t340\t20\t40\t16\t95\t\u180f",
         ].join("\n"),
       }),
     })
