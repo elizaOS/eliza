@@ -76,13 +76,21 @@ export function todoRenderText(value: string | undefined): string | undefined {
   while (cleaned !== previous) {
     previous = cleaned
     cleaned = cleaned
-      .replace(new RegExp(`(?:\s|${TODO_RENDER_BLANK_RENDERING.source})[\p{M}\s]*$`, "u"), "")
+      .replace(new RegExp(`(?:\\s|${TODO_RENDER_BLANK_RENDERING.source})[\\p{M}\\s]*$`, "u"), "")
       .replace(TODO_RENDER_BLANK_EDGE, "")
   }
   // A variation selector after a visible base is part of the grapheme
   // ("❤️"), not blank edge filler; a lone selector still reads as unset.
-  const selector = new RegExp(`([\uFE0E\uFE0F])(?:\s|${TODO_RENDER_BLANK_RENDERING.source})*$`, "u").exec(trimmed)
+  const selector = new RegExp(`([\\uFE00-\\uFE0F\\u{E0100}-\\u{E01EF}])(?:\\s|${TODO_RENDER_BLANK_RENDERING.source})*$`, "u").exec(trimmed)
   if (selector !== null && cleaned !== "" && !cleaned.endsWith(selector[1])) cleaned += selector[1]
+  // Keycap sequences ("1️⃣") and tag-sequence flags (black flag plus tag
+  // characters) are visible graphemes too: their extenders are blank-class
+  // or marks, so restore them after the trailing strip like the selector.
+  const grapheme = new RegExp(`([#*0-9]\\uFE0F?\\u20E3|\\u{1F3F4}[\\u{E0020}-\\u{E007F}]+)(?:\\s|${TODO_RENDER_BLANK_RENDERING.source})*$`, "u").exec(trimmed)
+  if (grapheme !== null && cleaned !== "" && !cleaned.endsWith(grapheme[1])) {
+    const base = grapheme[1].startsWith("\u{1F3F4}") ? "\u{1F3F4}" : grapheme[1][0]
+    if (cleaned.endsWith(base)) cleaned += grapheme[1].slice(base.length)
+  }
   return cleaned.replace(TODO_RENDER_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
 }
 

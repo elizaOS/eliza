@@ -30,3 +30,13 @@ it("render no to-do with blank-rendering content", () => {
   assert.strictEqual(todoRenderText("✈️"), "✈️")
   assert.strictEqual(todoRenderText("\uFE0F"), undefined)
 })
+
+it("visible graphemes and s-ending text survive blank cleaning", () => {
+  assert.strictEqual(todoRenderText("status"), "status")
+  assert.strictEqual(todoRenderText("class"), "class")
+  assert.strictEqual(todoRenderId("status"), "status")
+  assert.strictEqual(todoRenderText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(todoRenderText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoRenderText("#\uFE0F\u20E3"), "#\uFE0F\u20E3")
+  assert.strictEqual(todoRenderText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
