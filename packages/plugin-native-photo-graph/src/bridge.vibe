@@ -86,7 +86,7 @@ export function filterUnindexedAssetIds(
   const pending: string[] = []
   for (const rawId of candidateIds) {
     const id = rawId.trim()
-    if (needsAssetOCR(id, seen)) {
+    if (id.replace(/[\u200B-\u200D\uFEFF]/g, "").trim() !== "" && needsAssetOCR(id, seen)) {
       seen.push(id)
       pending.push(id)
     }
