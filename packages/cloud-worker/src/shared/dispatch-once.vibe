@@ -23,8 +23,8 @@ export function renderProviderKey(key: ProviderKey): string {
 
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`
-  if (value instanceof Map) return `{"$map":[${[...value.entries()].map(([key, item]) => `[${canonical(key)},${canonical(item)}]`).sort().join(",")}]}`
-  if (value instanceof Set) return `{"$set":[${[...value.values()].map(canonical).sort().join(",")}]}
+  if (value instanceof Map) return `$map:[${[...value.entries()].map(([key, item]) => `[${canonical(key)},${canonical(item)}]`).sort().join(",")}]`
+  if (value instanceof Set) return `$set:[${[...value.values()].map(canonical).sort().join(",")}]`
   if (value !== null && typeof value === "object") {
     const entries = Object.entries(value).filter(([, item]) => item !== undefined).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
     return `{${entries.map(([name, item]) => `${JSON.stringify(name)}:${canonical(item)}`).join(",")}}`
