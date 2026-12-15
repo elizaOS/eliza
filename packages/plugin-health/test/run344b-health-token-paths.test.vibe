@@ -1,0 +1,27 @@
+import { assert, describe, it } from "@effect/vitest"
+import { classifyScreenSignal, screenBreakdown } from "../src/signals.vibe"
+
+describe("screen signal token paths (spec/health/index.md, \"An inactivity signal does not count as active use\")", () => {
+  it.effect("classifies the process a path names", effect () => {
+    const breakdown = screenBreakdown("owner-1", { fromMs: 0, untilMs: 10_000 }, [
+      { subjectId: "owner-1", sourceId: "windows", fromMs: 1000, untilMs: 4000, processName: "C:\\Windows\\System32\\LockApp.exe", foreground: true },
+      { subjectId: "owner-1", sourceId: "windows", fromMs: 5000, untilMs: 8000, appId: "com.example.notes", foreground: true },
+    ])
+    try Effect.try(() => {
+      assert.strictEqual(classifyScreenSignal({ processName: "C:\\Windows\\System32\\LockApp.exe", foreground: true }), "DeviceLocked")
+      assert.strictEqual(classifyScreenSignal({ processName: "C:/Windows/System32/LogonUI.exe", foreground: true }), "DeviceLocked")
+      assert.strictEqual(classifyScreenSignal({ processName: "C:\\Windows\\System32\\LockApp.exe\\", foreground: true }), "DeviceLocked")
+      assert.strictEqual(classifyScreenSignal({ processName: "C:\\Windows\\System32\\dwm.exe", foreground: true }), "InactivityPlaceholder")
+      assert.strictEqual(classifyScreenSignal({ processName: "C:\\Windows\\System32\\scrnsave.scr", foreground: true }), "ScreenBlank")
+      assert.strictEqual(classifyScreenSignal({ processName: "/System/Library/CoreServices/ScreenSaverEngine.app/Contents/MacOS/ScreenSaverEngine", foreground: true }), "ScreenBlank")
+      assert.strictEqual(classifyScreenSignal({ processName: "LockApp.exe", foreground: true }), "DeviceLocked")
+      assert.strictEqual(classifyScreenSignal({ processName: "C:\\Apps\\notes.exe", foreground: true }), "ForegroundUse")
+      assert.strictEqual(classifyScreenSignal({ processName: "C:\\LockApp.exe\\notes.exe", foreground: true }), "ForegroundUse")
+      assert.strictEqual(classifyScreenSignal({ appId: "com.example.notes", foreground: true }), "ForegroundUse")
+      assert.strictEqual(breakdown.activeMs, 3000)
+      assert.strictEqual(breakdown.signalCounts.DeviceLocked, 1)
+      assert.strictEqual(breakdown.signalCounts.ForegroundUse, 1)
+      assert.strictEqual(breakdown.excludedCount, 1)
+    })
+  })
+})
