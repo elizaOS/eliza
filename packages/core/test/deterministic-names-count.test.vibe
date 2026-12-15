@@ -1,0 +1,14 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { getDeterministicNames } from "../src/utils/deterministic.vibe"
+
+describe("getDeterministicNames count", () => {
+  it("returns no names for a non-finite count instead of throwing", () => {
+    assert.deepStrictEqual(getDeterministicNames(Number.POSITIVE_INFINITY, "seed"), [])
+    assert.deepStrictEqual(getDeterministicNames(Number.NaN, "seed"), [])
+  })
+
+  it("floors a fractional count to whole names", () => {
+    assert.strictEqual(getDeterministicNames(2.9, "seed").length, 2)
+  })
+})
