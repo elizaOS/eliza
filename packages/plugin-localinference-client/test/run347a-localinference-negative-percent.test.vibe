@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { spokenForm } from "../src/screen/speech-text.vibe"
+
+describe("spokenForm negative percent", () => {
+  it.effect("says a negative percentage in words", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(spokenForm("It fell -5% today."), "It fell minus 5 percent today.")
+      assert.strictEqual(spokenForm("It rose 5% today."), "It rose 5 percent today.")
+      assert.strictEqual(spokenForm("It fell -.5% today."), "It fell minus .5 percent today.")
+      assert.strictEqual(spokenForm("It fell -5.5% today."), "It fell minus 5.5 percent today.")
+      assert.strictEqual(spokenForm("It fell \u22125% today."), "It fell minus 5 percent today.")
+    })
+  })
+})
