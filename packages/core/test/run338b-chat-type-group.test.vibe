@@ -9,6 +9,8 @@ it("A group chat type is a group under its other names", () => {
   assert.strictEqual(normalizeChatType("server"), "group")
   assert.strictEqual(normalizeChatType("community"), "group")
   assert.strictEqual(normalizeChatType("supergroup"), "group")
+  assert.strictEqual(normalizeChatType("super-group"), "group")
+  assert.strictEqual(normalizeChatType("groupchat"), "group")
   assert.strictEqual(normalizeChatType("room"), "group")
   assert.strictEqual(normalizeChatType("dm"), "direct")
   assert.strictEqual(normalizeChatType("private"), "direct")

@@ -11,7 +11,7 @@ export function normalizeChatType(raw?: string): NormalizedChatType {
   if (lower === "direct" || lower === "dm" || lower === "private") {
     return "direct"
   }
-  if (lower === "group" || lower === "supergroup" || lower === "room" || lower === "group_dm" || lower === "group_chat" || lower === "guild" || lower === "server" || lower === "community") {
+  if (lower === "group" || lower === "supergroup" || lower === "super_group" || lower === "groupchat" || lower === "room" || lower === "group_dm" || lower === "group_chat" || lower === "guild" || lower === "server" || lower === "community") {
     return "group"
   }
   if (lower === "channel" || lower === "feed" || lower === "broadcast") {
