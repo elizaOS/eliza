@@ -1,0 +1,24 @@
+import { assert, describe, it } from "@effect/vitest"
+import { DeviceSettingRefused, applyVolume } from "../src/index.vibe"
+
+describe("applyVolume duplicate stream", () => {
+  it.effect("sets no volume by a stream the device lists twice", effect () => {
+    let setCalls = 0
+    const device = {
+      getDeviceSettings: async () => ({
+        brightness: 0.5, brightnessMode: "manual", canWriteSettings: true,
+        volumes: [
+          { stream: "music", current: 7, max: 15 },
+          { stream: "music", current: 3, max: 7 },
+        ],
+      }),
+      setVolume: async () => { setCalls += 1; return { stream: "music", current: 10, max: 15 } },
+    }
+    const refused = applyVolume("music", 10, device as never) catch (error) =>
+      error instanceof DeviceSettingRefused ? "refused" : "unexpected"
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.strictEqual(setCalls, 0)
+    })
+  })
+})
