@@ -146,7 +146,7 @@ export function workflowRunDeepLink(route: Pick<WorkflowNoticeRoute, "workflowId
 }
 
 export function parseWorkflowRunDeepLink(link: string): Pick<WorkflowNoticeRoute, "workflowId" | "runId" | "versionId"> | undefined {
-  const found = /^eliza:\/\/workflows\/runs\/([A-Za-z0-9_-]{1,128})\?workflowId=([A-Za-z0-9_-]{1,128})&versionId=([A-Za-z0-9_-]{1,128})$/.exec(link)
+  const found = /^eliza:\/\/workflows\/runs\/([A-Za-z0-9_-]{1,128})\?workflowId=([A-Za-z0-9_-]{1,128})&versionId=([A-Za-z0-9_-]{1,128})$/.exec(link.trim())
   return found === null ? undefined : { runId: found[1], workflowId: found[2], versionId: found[3] }
 }
 
