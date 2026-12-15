@@ -200,7 +200,7 @@ schema AudioFormat { url: string; protocol: "https"; vcodec: "none"; acodec: str
 export type VideoInfo = typeof videoMetadata.Type & { readonly uploaded: string | undefined }
 
 function captionUrl(offered: readonly { readonly url: string; readonly ext?: string }[], type?: string): string {
-  return offered.find((entry) => entry.url !== "" && entry.ext === type)?.url ?? ""
+  return offered.find((entry) => entry.url.trim() !== "" && entry.ext === type)?.url.trim() ?? ""
 }
 
 function manualCaptionTrack(language: string, offered: readonly { readonly url: string; readonly ext?: string }[]): ManualCaptionTrack {
