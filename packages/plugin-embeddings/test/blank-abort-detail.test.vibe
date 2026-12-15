@@ -1,0 +1,33 @@
+// spec/embeddings/index.md, "Story: Embed every input in the configured vector space"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
+import { assert, it } from "@effect/vitest"
+import { embeddingAbortId, embeddingAbortText } from "../src/embedding.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(embeddingAbortText("\u200b"), undefined)
+  assert.strictEqual(embeddingAbortText("\u2800"), undefined)
+  assert.strictEqual(embeddingAbortText("\uFFFC"), undefined)
+  assert.strictEqual(embeddingAbortText("\u{16FE4}"), undefined)
+  assert.strictEqual(embeddingAbortText("\u11A7"), undefined)
+  assert.strictEqual(embeddingAbortText("\u11FF"), undefined)
+  assert.strictEqual(embeddingAbortText("\u0301"), undefined)
+  assert.strictEqual(embeddingAbortText("\uFFFF"), undefined)
+  assert.strictEqual(embeddingAbortText("\uD800"), undefined)
+  assert.strictEqual(embeddingAbortText("\uE000"), undefined)
+  assert.strictEqual(embeddingAbortText("\u0378"), undefined)
+  assert.strictEqual(embeddingAbortText("e\u0301"), "e\u0301")
+  assert.strictEqual(embeddingAbortText("report\u200b"), "report")
+  assert.strictEqual(embeddingAbortText("Ana \u0301"), "Ana")
+  assert.strictEqual(embeddingAbortText("status"), "status")
+  assert.strictEqual(embeddingAbortText("class"), "class")
+  assert.strictEqual(embeddingAbortText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(embeddingAbortText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(embeddingAbortText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("report no blank-rendering abort detail for an embedding request", () => {
+  assert.strictEqual(embeddingAbortText("cancelled by caller"), "cancelled by caller")
+  assert.strictEqual(embeddingAbortText("\u200bcancelled by caller"), "cancelled by caller")
+  assert.strictEqual(embeddingAbortText("\u200b"), undefined)
+  assert.strictEqual(embeddingAbortId("ABORT_ERR"), "ABORT_ERR")
+  assert.strictEqual(embeddingAbortId("ABORT\u200b_ERR"), undefined)
+})
