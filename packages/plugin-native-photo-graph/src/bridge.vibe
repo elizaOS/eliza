@@ -230,7 +230,7 @@ export effect function armManagedPhotoGraphGeofences(port: PhotoGraphPlugin = Ph
 
 export effect function askPhotoGraph(question: string, port: PhotoGraphPlugin = PhotoGraph) {
   const trimmed = question.trim()
-  if (trimmed.replace(/[\u200B-\u200D\uFEFF]/g, "").trim() === "") {
+  if (trimmed.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/gu, "").trim() === "") {
     throw new PhotoGraphRefused({ reason: "Provide a non-empty question for the Photo Graph." })
   }
   return try nativeReply("ElizaPhotoGraph", "askMemory", PhotoGraphAskReplySchema, () => port.askMemory({
