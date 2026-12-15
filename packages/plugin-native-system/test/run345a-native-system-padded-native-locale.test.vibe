@@ -8,6 +8,10 @@ describe("readNativeLocale native padding", () => {
     try Effect.try(() => {
       assert.strictEqual(result.locale, "fr-FR")
       assert.strictEqual(result.source, "native")
+      const blankDevice = { getLocaleInfo: async () => ({ locale: "   ", hour24: true }) }
+      const blank = try readNativeLocale(blankDevice as never)
+      assert.strictEqual(blank.source, "web-fallback")
+      assert.notStrictEqual(blank.locale.trim(), "")
     })
   })
 })
