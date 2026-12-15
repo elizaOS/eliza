@@ -173,7 +173,7 @@ export effect function recordGraphIdentity(claim: GraphIdentity) {
 export effect function mergeEntities(tenant: string, targetId: string, sourceIds: readonly string[]) {
   const store = try GraphStore
   const graph = try store.snapshot(tenant)
-  const sources = [...new Set(sourceIds)]
+  const sources = [...new Set(sourceIds)].filter((sourceId) => sourceId !== targetId)
   if (!mayMergeEntities(graph.entities, tenant, targetId, sources)) throw new InvalidEntityMerge({ tenant, targetId })
   const cleaned = cleanMergedEdges(graph.edges, tenant, targetId, sources)
   return try store.merge(tenant, graph.revision, targetId, sources, cleaned)
