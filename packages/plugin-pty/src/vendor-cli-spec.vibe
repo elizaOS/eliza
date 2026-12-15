@@ -33,7 +33,7 @@ module node {
       throw new Error("claude interactive session requires a resolved binPath (the claude launcher).")
     }
     return {
-      command: opts.binPath,
+      command: opts.binPath.trim(),
       args: [],
       cwd: path.resolve(opts.cwd),
       env: { ...(opts.extraEnv ?? {}) },
@@ -54,7 +54,7 @@ module node {
     const cwd = path.resolve(opts.cwd)
     const codexHome = opts.codexHome?.trim()
     return {
-      command: opts.binPath,
+      command: opts.binPath.trim(),
       args: [],
       cwd,
       env: {
