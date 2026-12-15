@@ -262,7 +262,7 @@ export function approvalNoticeTexts(route: WorkflowNoticeRoute, proposalId: stri
 
 /** @throws {never} */
 export function validProposalId(proposalId: string): boolean {
-  return proposalId.trim().length > 0 && proposalId.length <= 256;
+  return proposalId.trim().length > 0 && proposalId === proposalId.trim() && proposalId.length <= 256;
 }
 
 /** @throws {never} */
