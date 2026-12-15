@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { extractSessionContext } from "../src/runtime/session-provider.vibe"
+
+it("A blank session id falls through to the session it names", () => {
+  const context = extractSessionContext({ metadata: { sessionId: "   ", session: { sessionId: "s1" } } } as never)
+  assert.strictEqual(context?.sessionId, "s1")
+  assert.strictEqual(extractSessionContext({ metadata: { sessionId: " " } } as never), null)
+})

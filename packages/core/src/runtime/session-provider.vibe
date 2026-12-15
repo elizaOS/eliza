@@ -13,14 +13,14 @@ interface SessionContext {
 }
 
 export function extractSessionContext(memory: Memory): SessionContext | null {
-  const directSessionId = memory.sessionId || undefined
-  const directSessionKey = memory.sessionKey || undefined
+  const directSessionId = memory.sessionId?.trim() || undefined
+  const directSessionKey = memory.sessionKey?.trim() || undefined
 
   const metadata = memory.metadata as
     | (MemoryMetadata & Record<string, unknown>)
     | undefined
-  const metaSessionId = metadata?.sessionId as string | undefined
-  const metaSessionKey = metadata?.sessionKey as string | undefined
+  const metaSessionId = typeof metadata?.sessionId === "string" && metadata.sessionId.trim() ? metadata.sessionId.trim() : undefined
+  const metaSessionKey = typeof metadata?.sessionKey === "string" && metadata.sessionKey.trim() ? metadata.sessionKey.trim() : undefined
   const metaSession = metadata?.session as SessionEntry | undefined
 
   const sessionId = directSessionId ?? metaSessionId ?? metaSession?.sessionId
