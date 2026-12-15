@@ -1,0 +1,13 @@
+// spec/scheduling/index.md, "Every trigger kind evaluates due state and next fire time deterministically"
+import { assert, it } from "@effect/vitest"
+import { SchedulingService } from "../src/index.vibe"
+
+it("an escalation delay is answered only for a whole follow-up count", () => {
+  const service = new SchedulingService()
+  service.registerEscalationLadder({ id: "urgent", delaysMs: [60_000, 300_000], maxSteps: 2 })
+  assert.strictEqual(service.resolveEscalationDelayMs("urgent", 0), 60_000)
+  assert.strictEqual(service.resolveEscalationDelayMs("urgent", 1), 300_000)
+  assert.strictEqual(service.resolveEscalationDelayMs("urgent", 2), null)
+  assert.strictEqual(service.resolveEscalationDelayMs("urgent", 0.5), null)
+  assert.strictEqual(service.resolveEscalationDelayMs("urgent", Number.NaN), null)
+})
