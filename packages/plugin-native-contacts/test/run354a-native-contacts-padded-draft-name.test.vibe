@@ -12,9 +12,15 @@ describe("createNativeContact padded display name", () => {
     try createNativeContact(device as never, draft as never)
     const blank = createNativeContact(device as never, { ...draft, displayName: "   " } as never)
       catch (error) => error instanceof NativeContactsUnavailable ? "refused" : "other"
+    const zeroWidth = createNativeContact(device as never, { ...draft, displayName: "\u200b" } as never)
+      catch (error) => error instanceof NativeContactsUnavailable ? "refused" : "other"
+    const braille = createNativeContact(device as never, { ...draft, displayName: "\u2800" } as never)
+      catch (error) => error instanceof NativeContactsUnavailable ? "refused" : "other"
     try Effect.try(() => {
       assert.deepStrictEqual(saved, ["Grace Hopper"])
       assert.strictEqual(blank, "refused")
+      assert.strictEqual(zeroWidth, "refused")
+      assert.strictEqual(braille, "refused")
     })
   })
 })
