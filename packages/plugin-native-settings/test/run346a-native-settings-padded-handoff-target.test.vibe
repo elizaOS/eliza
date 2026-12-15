@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { openProtectedSettings } from "../src/index.vibe"
+
+describe("openProtectedSettings padded target", () => {
+  it.effect("opens the protected settings page its padding names", effect () => {
+    const opened: string[] = []
+    const device = {
+      openSoundSettings: async () => { opened.push("sound"); return { outcome: "Opened" } },
+      openSettingsPage: async (input: { page: string }) => { opened.push(`page:${input.page}`); return { outcome: "Opened" } },
+      openSettings: async () => ({ outcome: "Opened" }),
+    }
+    const result = try openProtectedSettings(" sound " as never, device as never)
+    try Effect.try(() => {
+      assert.deepStrictEqual(opened, ["sound"])
+      assert.strictEqual(result.outcome, "SettingsOpened")
+    })
+  })
+})
