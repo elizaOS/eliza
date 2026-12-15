@@ -6,10 +6,10 @@ export function describeUserReference(
   fallback: string,
 ): string {
   const safeRef = typeof reference === "string" ? reference : ""
-  const safeFallback = typeof fallback === "string" ? fallback : "target"
+  const safeFallback = typeof fallback === "string" && fallback.replace(/[\s\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\ufffc\u{e0100}-\u{e01ef}]/gu, "") !== "" ? fallback : "target"
   const trimmed = toWellFormedUnicode(safeRef.trim())
   const nameShaped = trimmed.length > 0 && trimmed.length <= 64 && !/[\r\n]/.test(trimmed)
-  const visible = /[^\s\u2800]/u.test(trimmed)
+  const visible = trimmed.replace(/[\s\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\ufffc\u{e0100}-\u{e01ef}]/gu, "") !== ""
   return nameShaped && visible ? `"${trimmed}"` : safeFallback
 }
 

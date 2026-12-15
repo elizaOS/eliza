@@ -3,5 +3,7 @@ import { describeUserReference } from "../src/utils/reference-echo.vibe"
 
 it("No user reference that renders as nothing is quoted", () => {
   assert.strictEqual(describeUserReference("\u2800\u2800", "target"), "target")
+  assert.strictEqual(describeUserReference("\u200b\u2060", "target"), "target")
+  assert.strictEqual(describeUserReference("\u2800", "\u200b"), "target")
   assert.strictEqual(describeUserReference("Room 1", "target"), '"Room 1"')
 })
