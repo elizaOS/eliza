@@ -101,7 +101,7 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
 }
 
 function normalizeHost(host: string): string {
-  return host.trim().toLowerCase().replace(/\.+$/, "")
+  return host.trim().toLowerCase().replace(/\.$/, "")
 }
 
 function normalizeSha256(value: string): string {
