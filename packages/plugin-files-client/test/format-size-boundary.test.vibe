@@ -1,0 +1,10 @@
+// spec/files/requests.md, "Downloads is the Download folder with its folders, and a missing one is empty"
+import { assert, it } from "@effect/vitest"
+import { formatSize } from "../src/storage/model.vibe"
+
+it("a size just under a unit boundary is shown in the next unit", () => {
+  assert.strictEqual(formatSize(1024 * 1024 - 1), "1 MB")
+  assert.strictEqual(formatSize(1024 * 1024 * 1024 - 1), "1 GB")
+  assert.strictEqual(formatSize(1023), "1023 B")
+  assert.strictEqual(formatSize(1536), "1.5 KB")
+})
