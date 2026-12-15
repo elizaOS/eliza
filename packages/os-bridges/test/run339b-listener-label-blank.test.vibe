@@ -4,4 +4,6 @@ import { parseListenerStatus } from "../src/bridges/sense.vibe"
 it("A blank listener label falls back to its name", () => {
   const status = parseListenerStatus({ available: true, state: "OFF", label: "   " })
   assert.strictEqual(status.available && status.label, "Listening off")
+  const zeroWidth = parseListenerStatus({ available: true, state: "OFF", label: "\u200b" })
+  assert.strictEqual(zeroWidth.available && zeroWidth.label, "Listening off")
 })
