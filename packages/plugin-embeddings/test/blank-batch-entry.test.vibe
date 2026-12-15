@@ -29,3 +29,13 @@ it("embed no blank-rendering batch entry", () => {
   assert.strictEqual(embeddingBatchText("hello\u200b \u0301"), "hello")
   assert.strictEqual(embeddingBatchText("e\u0301"), "e\u0301")
 })
+
+it("visible graphemes and s-ending text survive blank cleaning", () => {
+  assert.strictEqual(embeddingBatchText("status"), "status")
+  assert.strictEqual(embeddingBatchText("class"), "class")
+  assert.strictEqual(embeddingBatchId("status"), "status")
+  assert.strictEqual(embeddingBatchText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(embeddingBatchText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(embeddingBatchText("#\uFE0F\u20E3"), "#\uFE0F\u20E3")
+  assert.strictEqual(embeddingBatchText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
