@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { isEventStream } from "../src/providers/llm.vibe"
+
+it("A streamed answer reads however its content type is padded", () => {
+  assert.isTrue(isEventStream(" text/event-stream; charset=utf-8"))
+  assert.isTrue(isEventStream("Text/Event-Stream"))
+  assert.isFalse(isEventStream("text/event-streamx"))
+  assert.isFalse(isEventStream("application/json"))
+})
