@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseWebVtt } from "../src/zoom-import.vibe"
+
+describe("parseWebVtt blank-rendering voice label", () => {
+  it.effect("names no imported cue speaker by a voice label that renders as nothing", effect () => {
+    const cues = parseWebVtt("WEBVTT\n\n00:00.000 --> 00:02.000\n<v \u200b>Hello there</v>\n\n00:03.000 --> 00:05.000\n<v Ada>Hi again</v>")
+    try Effect.try(() => {
+      assert.strictEqual(cues[0]?.speakerLabel, undefined)
+      assert.strictEqual(cues[0]?.text, "Hello there")
+      assert.strictEqual(cues[1]?.speakerLabel, "Ada")
+    })
+  })
+})
