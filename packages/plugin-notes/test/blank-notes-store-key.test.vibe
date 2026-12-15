@@ -22,5 +22,7 @@ it("blank-rendering text reads as unset", () => {
 it("store no notes document under a blank-rendering cache key", () => {
   assert.strictEqual(notesStoreKey("notes-document"), "notes-document")
   assert.strictEqual(notesStoreKey("\u200b"), "notes-document")
-  assert.strictEqual(notesStoreKey("notes\u200b-document"), "notes-document")
+  assert.notStrictEqual(notesStoreKey("notes\u200b-document"), "notes-document")
+  assert.strictEqual(notesStoreKey("notes\u200b-document"), notesStoreKey("notes\u200b-document"))
+  assert.notStrictEqual(notesStoreKey("notes\u200b-document"), notesStoreKey("team\u200b-notes"))
 })

@@ -165,7 +165,12 @@ export function notesStoreId(value: string | undefined): string | undefined {
 }
 
 export function notesStoreKey(key: string | undefined): string {
-  return notesStoreId(key) ?? "notes-document"
+  const clean = notesStoreId(key)
+  if (clean !== undefined) return clean
+  if (key === undefined || notesStoreText(key) === undefined) return "notes-document"
+  // A contaminated key must not silently alias the default document: derive a
+  // deterministic distinct key from its code points instead.
+  return `notes-document-blank-${[...key.trim()].map((character) => character.codePointAt(0)?.toString(16) ?? "0").join("-")}`
 }
 
 export function cacheStorage(cache: { getCache<T>(key: string): Promise<T | undefined>; setCache<T>(key: string, value: T): Promise<boolean> }, key = "notes-document"): NotesStorage {
