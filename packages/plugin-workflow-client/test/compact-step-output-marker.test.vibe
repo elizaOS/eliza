@@ -1,0 +1,13 @@
+// spec/workflow/budget.md, "Step context compaction bounds every prompt input to the configured window"
+import { assert, it } from "@effect/vitest"
+import { compactStepOutput } from "../src/contract/optimization.vibe"
+
+it("the compaction marker counts every omitted character, including the marker's own room", () => {
+  const longText = "START:" + "a".repeat(2000) + ":END"
+  const compacted = compactStepOutput(longText, 180)
+  assert.strictEqual(longText.length, 2010)
+  assert.strictEqual(compacted.retainedChars, 180)
+  assert.include(compacted.text, "\n...[compacted 1868 chars of 2010]...\n")
+  assert.isTrue(compacted.text.startsWith("START:"))
+  assert.isTrue(compacted.text.endsWith(":END"))
+})
