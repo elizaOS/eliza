@@ -1659,7 +1659,7 @@
         "b974ebd9fc76"
       ],
       "Story: Ask the agent to do something and hear what happened / Every call of a turn is one the model chose, and a call this message serves in another place is refused before it runs and is no step of the turn": [
-        "2aa247c9d13f",
+        "32f3d9878e13",
         "cf1322b27eb0"
       ],
       "Story: Ask the agent to do something and hear what happened / The model reads what was said in the conversation, in a window taken once for the whole turn": [
@@ -1671,7 +1671,7 @@
         "af4e7472c483"
       ],
       "Story: Ask the agent to do something and hear what happened / An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended": [
-        "17cbb2620115",
+        "88f84dd84325",
         "7e3c56f98911",
         "bad42a29b7ca"
       ],
@@ -1812,7 +1812,7 @@
         "6bed7e7c6ef8"
       ],
       "Story: Hear only what my phone read or did / A question about the phone's texts or calls answered without reading them in this turn is asked to read them, and a sentence that they were not read is the last resort": [
-        "e97687eaf9c9",
+        "a0778a5c7a6d",
         "a64960219c8c"
       ],
       "Story: Hear only what my phone read or did / A request to press one control the screen lists, answered with no press of it, is asked for that press, and a sentence that it was not pressed is the last resort": [
@@ -1972,8 +1972,13 @@
         "d784a1d9b35e"
       ],
       "Story: Offer the agent only what my device advertised / A workflow step negotiates what its device declared at registration": [
-        "d0c779d606d5",
+        "b7babc976144",
         "84a2bbde80af",
+        "a6d4d3f74075"
+      ],
+      "Story: Offer the agent only what my device advertised / Only confirmed missing controls offered now can be added while idle": [
+        "3e4f7506b71d",
+        "c4fe8ed2b2d8",
         "a6d4d3f74075"
       ],
       "Story: Offer the agent only what my device advertised / An operation runs only on a request that negotiated what it needs": [
@@ -2152,8 +2157,8 @@
         "6aa84ab0fdc3"
       ],
       "Story: Enroll my device and revoke it / The device context is served only for a live enrollment": [
-        "377076f4b181",
-        "759bfd943d36",
+        "053e8f0568de",
+        "d827bcb8be60",
         "828ce0db9bfe"
       ],
       "## Story: Approve a device request once and learn exactly what happened": [
@@ -2521,11 +2526,11 @@
         "2b35dc531eb1"
       ],
       "Story: Propose only operations the device can check / A screen press or fill acts on the one control its label names, at once only when that control is not consequential or answers the question in front as the owner's words chose, and never on a review card": [
-        "8b06cf925eec",
+        "27b246ee76bd",
         "221df7a41775"
       ],
       "Story: Propose only operations the device can check / A system control changes one volume, the appearance or the text size as the owner asked, and reports only what the phone read back": [
-        "dc63a1d24ad5",
+        "14ca189e4c68",
         "b8db4db8fabd",
         "d4c42f15d223"
       ],
@@ -2653,7 +2658,7 @@
         "5cee8547a144"
       ],
       "Story: Call or text the person I named, as I named them / A proposed contact name is one the owner wrote as whole words, outside the text to send": [
-        "5729e4b6063a",
+        "89a26901a001",
         "e51c630fbf84",
         "2c3aa267684c"
       ],
@@ -2702,18 +2707,18 @@
         "73c130cbe0d8"
       ],
       "Story: Draft my text to the person I addressed, and read the sender only as I asked / A latest-sender read names the whole address only when the owner asked for the whole number, on a phone that names it": [
-        "8edd38a8a25f",
+        "bc1e32614108",
         "b1471f3d5647"
       ],
       "Story: Draft my text to the person I addressed, and read the sender only as I asked / A keypad, a Messages draft or a who-texted-me read runs without its card only as the owner asked": [
-        "ddb1009451c4",
+        "8265ee6864e2",
         "bbd91a4a8f06"
       ],
       "## Story: Tell me about the texts on my phone": [
         "c7723e0ad8e8"
       ],
       "Story: Tell me about the texts on my phone / A read of the owner's recent texts covers only the window, the person and the unread texts the owner asked about": [
-        "cb49863dc1f1",
+        "16e0d2223e42",
         "e94b715d19b8",
         "fc7099ba1a32"
       ],
@@ -3715,7 +3720,7 @@
         "68642be36a3d"
       ],
       "Story: Switch to the view the agent named / The agent prepares a navigation only for the renderer bound to its turn and one view its name resolves to": [
-        "8931a0160643",
+        "c6ed5d38405b",
         "c8a6dd2dc4b9",
         "378578951055"
       ],
@@ -14610,6 +14615,15 @@
         "aba13cb62623",
         "eb3f5dcb9e07",
         "caffe35bcb4e"
+      ],
+      "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval / The agent reads managed Drive through the device's broker when the host names one, and otherwise through its cloud link": [
+        "a2f9d1aed677",
+        "6227a3aa2033"
+      ],
+      "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval / The drive broker's bearer leaves only to its shape check and the authorization header of a broker read": [
+        "d36d21272de0",
+        "48b36affffc3",
+        "28827681e449"
       ]
     },
     "spec/elizaCloud/index.md": {
@@ -19063,7 +19077,7 @@
         "b1a59cd28f7a"
       ],
       "Story: Search near me with where my phone is now / A position reported with the message serves a nearby search only while it is recent": [
-        "58e3e73df986",
+        "c8920584fad4",
         "f55e53549302"
       ],
       "Story: Search near me with where my phone is now / A kind of place near a named place is searched around that place, never around the phone": [
@@ -19205,7 +19219,7 @@
         "467fd2cc1ad1"
       ],
       "Story: Share a place only once I agree, and hear where Maps works / Asked where Maps works, the reply states only what Cloud Maps reports": [
-        "e0712dc24c1c",
+        "187b85afbe4b",
         "fd257603bccd"
       ],
       "## Story: Hear Maps answer in its own words": [
@@ -20970,7 +20984,7 @@
         "04d2061a3049"
       ],
       "Story: Organize my notes only where I can see it / A proposed folder is one the device sent, or a new name the owner said": [
-        "6728e4bb6237",
+        "3bdb51dc0713",
         "f5cb97d5740c"
       ]
     },
@@ -21039,7 +21053,7 @@
         "fd8d292a9609"
       ],
       "Story: Keep my notes as one collection the agent edits only as I asked / The agent reads and changes Notes only for the owner, and changes the note the model picked": [
-        "4a2713be4a57",
+        "bdb3e9bf13c0",
         "3a2b1fd95e06"
       ],
       "Story: Keep my notes as one collection the agent edits only as I asked / A read by a title no saved note has reads nothing and offers the one note whose title holds it": [
@@ -21475,7 +21489,7 @@
         "82cd251f72e9"
       ],
       "Story: Start my agent with my character, policy and model / Only a cloud launch is handed the mail broker, by its address and a bearer for that launch, never a credential": [
-        "5eaed9434153",
+        "21f587465d21",
         "43ce5ba85312",
         "82cd251f72e9"
       ],
@@ -21523,7 +21537,7 @@
       ],
       "Story: Embed, speak and transcribe on my phone through my app alone / Only the app's own process is served, for an operation the host offers, within its frame limit and its model storage": [
         "2db8f2cdb512",
-        "b596f0ee0795"
+        "9502c54aff60"
       ],
       "Story: Embed, speak and transcribe on my phone through my app alone / One pass runs at a time on its own context, nothing is freed under it, and a failed pass drops the context it used": [
         "f1c513a63112",
@@ -25330,8 +25344,8 @@
         "9d58a046bbbf"
       ],
       "Story: Let my agent read my mail without holding a mail credential / The broker forwards only the owner's Gmail and Calendar reads, with the lease, while the launch's owner holds it": [
-        "2cb81e3e3b8c",
-        "09d5f5082105",
+        "137f85b1a5bf",
+        "1f4f52c18392",
         "f6c70ea7336b"
       ],
       "Story: Let my agent read my mail without holding a mail credential / The agent gets the cloud's status and body, or a refusal naming why nothing was read, and never the credential that read it": [
@@ -26858,7 +26872,7 @@
         "cdac4fb25ddb"
       ],
       "Story: Connect my Slack account in each of my workspaces / The Slack actions read a connected workspace for the owner": [
-        "d279a1220170",
+        "07163d21539d",
         "784beb3b06bc",
         "caffe35bcb4e"
       ],

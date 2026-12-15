@@ -11,6 +11,8 @@ import type { Memory, UUID } from "@elizaos/core"
 
 module node {
   import { Effect, Result } from "effect"
+  import { directRequests } from "../src/device-actions/proposal/family.vibe"
+  import { configurePlannerProfile } from "../src/conversation/planner-profile.vibe"
   import { validateSchema, type ActionParameterSchema, type AgentRuntime, type JsonSchema } from "@elizaos/core"
   import { negotiation, validate } from "@elizaos/agent"
   import { registerDeviceProposalFamily, type DeviceProposalFamily, type Grounding, type ProposalForm } from "../src/device-actions/proposal/registry.vibe"
@@ -23,9 +25,25 @@ module node {
   import { deviceClient, type DeviceClient } from "./support/device.ts"
 
   export const proposeTool = "PROPOSE_DEVICE_ACTION"
+  const screenCapability = "screen.control.v1"
+  const filesCapability = "files.browser.v1"
   const negotiated = "notes.local-record.v1"
   const dueAt = "2026-11-23T09:00:00.000Z"
   const direct = { voiceUi: { viewDelivery: "completed-action", uiClientId: "renderer-1", agentActionMode: "direct-request-v1" } }
+  const filesFamily: DeviceProposalFamily = {
+    name: "files", types: ["files_open"], guidance: () => [],
+    forms: [{
+      types: ["files_open"], offered: (device) => device.capabilities.includes(filesCapability),
+      schema: { type: "object", required: ["type", "shown"], additionalProperties: false,
+        properties: { type: { type: "string", enum: ["files_open"] }, shown: { type: "integer", minimum: 1 } } },
+    }],
+    ground: (proposed, turn) => Effect.succeed<Grounding>({
+      kind: "Grounded", operation: proposed.operation, grounding: directRequests(turn, "files") ? "GroundedAsAsked" : "GroundedForReview",
+    }),
+    proposedText: () => undefined,
+    settledText: () => undefined,
+  }
+
   const reminderForm = {
     type: "object", additionalProperties: false, required: ["type", "title", "dueAt"],
     properties: { type: { type: "string", enum: ["create_reminder"] }, title: { type: "string" }, dueAt: { type: "string" } },
@@ -73,6 +91,78 @@ module node {
 
   async function proposals(client: DeviceClient): Promise<readonly Proposal[]> {
     return ((await client.call("GET", "/api/client-devices/proposals")).json as { proposals: readonly Proposal[] }).proposals
+  }
+
+  /** @throws {never} */
+  export async function openShownFile(runtime: AgentRuntime, socket: string, token: string, cloud: CloudFake) {
+    await registered(runtime, filesFamily)
+    configurePlannerProfile(runtime, { coreTools: [proposeTool], directDeviceOps: ["screen_press"] })
+    const capabilities = [screenCapability, filesCapability]
+    const client = deviceClient(socket, token, runtime.agentId, capabilities.join(","))
+    await client.call("POST", "/api/client-devices/register", { capabilities, workflowProtocol: 1 })
+    const { conversation } = (await client.host("POST", "/api/conversations", {})).json as { conversation: { id: string } }
+    const path = `/api/conversations/${conversation.id}/messages`
+    const button = (label: string) => ({ role: "button", label })
+    const controls = [{ role: "toggle", label: "Documents · 2" }, button("Clear the filter"), button("outline.txt"), button("report.pdf")]
+    const screen = { view: "files", revision: 3, controls, text: "", truncated: false }
+    const listing = { ...direct, observation: { view: "files", revision: 3, sensitive: false }, screen }
+    const press = (label: string) => toolCalls("", { name: proposeTool, arguments: { operation: { type: "screen_press", label } } })
+    const run = toolCalls("", { name: "run_action", arguments: { action: "files_open", args: { shown: 2 } } })
+    const start = completions(cloud).length
+    cloud.replaceScript(press("report.pdf"), run, text("[answer] Opening the second file."))
+    const reply = (await client.call("POST", path, { text: "Could you open the second one?", metadata: listing })).json as Turn
+    const calls = completions(cloud).slice(start)
+    const offered = (await proposals(client)).map(({ payload }) => [payload.operation, payload.requestMessageId === reply.userMessageId])
+    const hinted = (call: Completion) => {
+      const words = call.messages?.filter(({ role }) => role === "user").at(-1)?.content
+      return typeof words === "string" && words.includes('action="files_open"')
+    }
+    const guidance = async (words: string, metadata: object, header?: string) => {
+      cloud.replaceScript(text("[answer] Which item?"))
+      const before = completions(cloud).length
+      const sent = await client.call("POST", path, { text: words, metadata }, header)
+      return sent.status === 200 && completions(cloud).length === before + 1 ? hinted(lastCompletion(cloud)) : "no reply"
+    }
+    const first = await guidance("Open the first one", listing)
+    const native = { ...listing, screen: { ...screen, layer: "files-filter", controls: [button("Clear filter"), button("Close filter")] } }
+    const nativeGuidance = [
+      await guidance("Open the second one", native),
+      await guidance("Open the second one", native, filesCapability),
+      await guidance("Open file 1", { ...native, screen: { ...native.screen, layer: "files-library" } }),
+      await guidance("Which filter is active?", native),
+      await guidance("Open the first one", { ...native, screen: { ...native.screen, layer: "files-preview" } }),
+      await guidance("Open the first one", native, screenCapability),
+      await guidance("Open the first one", { observation: native.observation, screen: native.screen }),
+    ]
+    const quiet = [
+      await guidance("Open result 2", { observation: listing.observation, screen }),
+      await guidance("Open result 2", { ...listing, screen: { ...screen, layer: "Confirm" } }),
+      await guidance("Open result 2", { ...listing, screen: { ...screen, controls: [...controls.slice(0, 3), { ...button("report.pdf"), disabled: true }] } }),
+      await guidance("Open result 3", listing),
+      await guidance("Open result 2", listing, screenCapability),
+      await guidance("Open result 2", { ...listing, screen: { ...screen, truncated: true } }),
+      await guidance("Open result 2", { ...listing, screen: { ...screen, controls: controls.slice(0, 3) } }),
+      await guidance("Open result 2", { ...listing, observation: { ...listing.observation, revision: 4 } }),
+      await guidance("Open result 2", { ...listing, observation: { ...listing.observation, sensitive: true } }),
+      await guidance("Open result 2", { ...listing, observation: { ...listing.observation, view: "photos" }, screen: { ...screen, view: "photos" } }),
+      await guidance("Open the second one and share it", listing),
+    ]
+    cloud.replaceScript(text("[answer] Which file?"))
+    const unbound = await client.host("POST", path, { text: "Open the first one", metadata: listing })
+    const unboundQuiet = unbound.status === 200 && !hinted(lastCompletion(cloud))
+    cloud.replaceScript(press("Clear filter"), text("[answer] Clearing the filter."))
+    const tappedFilter = (await client.call("POST", path, { text: "Tap Clear filter", metadata: native })).json as Turn
+    const explicitNative = (await proposals(client)).filter(({ payload }) => payload.requestMessageId === tappedFilter.userMessageId).map(({ payload }) => payload.operation)
+    const beforeReview = new Set((await proposals(client)).map(({ id }) => id))
+    cloud.replaceScript(press("report.pdf"), text("[answer] Review the request."))
+    await client.call("POST", path, { text: "Open the second one", metadata: { observation: listing.observation, screen } })
+    const review = (await proposals(client)).filter(({ id }) => !beforeReview.has(id)).map(({ payload }) => [payload.operation, payload.requestMessageId === undefined])
+    cloud.replaceScript(press("outline.txt"), text("[answer] Pressing it."))
+    const tapped = (await client.call("POST", path, { text: "Tap outline.txt", metadata: listing })).json as Turn
+    return {
+      first, nativeGuidance, explicitNative, unboundQuiet, hinted: hinted(calls[0]), coached: JSON.stringify(calls[1].messages).includes("FILES_OPEN_BY_POSITION"),
+      offered, quiet, review, pressed: (await proposals(client)).filter(({ payload }) => payload.requestMessageId === tapped.userMessageId).map(({ payload }) => payload.operation),
+    }
   }
 
   async function review(client: DeviceClient, proposal: Proposal, receipt: unknown) {
@@ -364,7 +454,17 @@ module node {
   }
 }
 
-import { fullPhoneTool, enrolledFullPhone, firstTurn, proposeFromChat, proposeTool, sentModelCalls, sharedRules } from node
+import { fullPhoneTool, enrolledFullPhone, firstTurn, openShownFile, proposeFromChat, proposeTool, sentModelCalls, sharedRules } from node
+
+it.live(`Open a current Files result by position after an attempted label press (spec/agent/deviceActions/operations.md, "A screen press or fill acts on the one control its label names, at once only when that control is not consequential or answers the question in front as the owner's words chose, and never on a review card")`, effect () => {
+  const observed = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", proposeTool] }, "open a file by position", openShownFile)
+  try Effect.try(() => assert.deepStrictEqual(observed, {
+    first: true, nativeGuidance: [true, true, true, false, false, false, false], unboundQuiet: true, hinted: true, coached: true, offered: [[{ type: "files_open", shown: 2 }, true]],
+    explicitNative: [{ type: "screen_press", label: "Clear filter" }],
+    quiet: Array<boolean>(11).fill(false), review: [[{ type: "screen_press", label: "report.pdf" }, true]],
+    pressed: [{ type: "screen_press", label: "outline.txt" }],
+  }))
+}, 120_000)
 
 it.live(`An owner's chat request becomes one reviewed device proposal in its own words, a refusal offers nothing, and later turns learn what applied and what never ran (spec/agent/conversation/planning.md, "Grounded prose follows ordinary tool output and precedes a pending interaction when another step reports"; spec/agent/conversation/planning.md, "A reply that leaves a failure unreported is written again once, and the delivered reply still reports open failures and attachment omissions"; spec/agent/deviceActions/index.md, "Story: Propose what I asked for on my phone, in my own words"; spec/agent/deviceActions/index.md, "A proposal is offered only on an owner turn of the enrolled device, as its family grounded it, and re-admitted under the turn's negotiation"; spec/agent/deviceActions/index.md, "Each wire type belongs to at most one proposal family, and a family offers forms only of its own types"; spec/agent/deviceActions/index.md, "A proposal carries the owner's message only for a live turn that asked for it directly, so otherwise the phone shows its card"; spec/agent/deviceActions/index.md, "A proposal's identity is its request message and its operation, so a repeat returns the same request"; spec/agent/deviceActions/index.md, "A grounding refusal offers nothing and is a refusal before dispatch"; spec/agent/deviceActions/index.md, "A later turn of the same conversation learns at most six outcomes of its own requests: what changed, and what ended without running"; spec/agent/deviceActions/index.md, "An unclaimed offer retires at its deadline or at the end of its turn"; spec/agent/deviceActions/index.md, "Only a confirmed review settles an uncertain request"; spec/agent/conversation/planning.md, "An action may narrow its tool to the turn, never beyond its registered form"; spec/agent/conversation/planning.md, "Every call of a turn is one the model chose, and a call this message serves in another place is refused before it runs and is no step of the turn"; spec/agent/conversation/planning.md, "A failure or proposal the turn made stays reported unless a later success of the same operation supersedes it"; spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history")`, effect () => {
   const observed = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", proposeTool] }, "propose from chat", proposeFromChat)

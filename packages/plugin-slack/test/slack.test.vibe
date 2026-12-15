@@ -956,6 +956,136 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
     })
   }))
 
+  for (const present of [false, true]) {
+    it.live(`keeps a Slackbot-only read with its verified peer (DM present: ${present}) (spec/slack/accounts.md, "The Slack actions read a connected workspace for the owner")`, () => scoped(effect {
+      const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
+      const host = try promise(() => hostFor(slack))
+      const { plugin } = try slackModuleWith({ api: slack.api, authorize: slack.authorize, every: "1 hour" })(host.context)
+      try promise(() => Promise.resolve(plugin.init?.({}, host.runtime)))
+      const served = try acquireRelease(promise(() => serve(plugin.routes ?? [])), (started) => sync(() => started.close()))
+      const agent = slackAgent({ base: served.base }, FetchHttpClient.layer)
+      try promise(async () => {
+        slack.addUser({ id: "ULOOKALIKE", name: "slackbot", real_name: "Slackbot" })
+        slack.addUser({ id: "USUMMARY", name: "summarize", real_name: "Summarize" })
+        slack.addChannel({ id: "DPRETEND", name: "DPRETEND", kind: "im", members: [slack.owner, "ULOOKALIKE"], peer: "ULOOKALIKE" })
+        slack.addChannel({ id: "CNAME", name: "slackbot", kind: "channel", members: [slack.owner] })
+        if (present) slack.addChannel({
+          id: "DBOT", name: "DBOT", kind: "im", members: [slack.owner, "USLACKBOT"], peer: "USLACKBOT",
+          messages: [
+            { ts: "1700000100.000000", user: "USLACKBOT", text: "verified message" },
+            { ts: "1700000200.000000", user: slack.owner, text: "outgoing message" },
+            { ts: "1700000300.000000", bot_id: "USLACKBOT", username: "Slackbot", text: "bot alias only" },
+            { ts: "1700000400.000000", user: "ULOOKALIKE", bot_id: "USLACKBOT", thread_ts: "1700000100.000000", text: "false reply" },
+            { ts: "1700000500.000000", bot_id: "USLACKBOT", thread_ts: "1700000100.000000", text: "bot alias only" },
+          ],
+        })
+        const mailbox = slack.holdNextReplyOf("slack/events/read")
+        try {
+          const started = await runAgent(agent.startSignIn())
+          const asked = new URL(started.authorizeUrl)
+          await runAgent(agent.finishSignIn(slack.consent(asked.searchParams.get("code_challenge") ?? "", asked.searchParams.get("redirect_uri") ?? ""), started.state))
+          await mailbox.started
+          const request = "Summarize the latest message from Slackbot in one sentence without quoting it"
+          const read = "SLACK_READ_MESSAGES"
+          const search = "SLACK_SEARCH_MESSAGES"
+          const ask = (name: string, params: Record<string, unknown>, text = request) => {
+            const action = plugin.actions?.find(candidate => candidate.name === name)
+            assert.ok(action, "Missing Slack action")
+            return action.handler(host.runtime, { ...ownerTurn, content: { ...ownerTurn.content, text } }, undefined, { parameters: { ...params, limit: 10 } })
+          }
+          const bodyReads = () => slack.calls.filter(method => ["conversations.history", "conversations.replies", "search.messages"].includes(method)).length
+          const before = bodyReads()
+          if (!present) {
+            const absent = await ask(read, { person: "Slackbot" })
+            assert.deepEqual([absent?.success, absent?.data?.refusal], [false, "no-direct"])
+          }
+          const only = "Read Slackbot and summarize"
+          assert.equal((await ask("SLACK_LIST_CONVERSATIONS", { section: "all" }, only))?.success, present)
+          assert.equal((await ask(search, { query: "to:me" }, only))?.data?.refusal, "slackbot-scope")
+          for (const prompt of [only, "Read Slackbot and Summarize", "Read my messages from Slackbot and translate.", "Read Slackbot and Bo", "Read Slackbot and Slackbot", "Read Slackbot and do not check anything in #general"]) {
+            assert.equal((await ask(read, { channel: "DBOB" }, prompt))?.success, false)
+          }
+          const listed = await ask("SLACK_LIST_CONVERSATIONS", { section: "direct" })
+          assert.equal(listed?.success, present)
+          if (present) {
+            const rows = decoded(Schema.Array(Schema.Struct({ id: Schema.String, peer: Schema.String })), listed?.data?.conversations)
+            assert.deepEqual(rows.map(row => [row.id, row.peer]), [["DBOT", "USLACKBOT"]])
+          }
+          for (const params of [
+            { channel: "CGENERAL" }, { channel: "DBOB" }, { channel: "DPRETEND" }, { channel: "#slackbot" },
+            { person: "Bob" }, { person: "USLACK" }, { person: "Slackbot", channel: "CGENERAL" },
+            { channel: "DBOT", person: "Bob" }, { channel: "CGENERAL", thread: "1700000200.000000" },
+          ]) assert.equal((await ask(read, params))?.success, false)
+          for (const query of ["to:me", "Slackbot", "from:me", "from:@slackbot123", "-from:@slackbot",
+            '"from:@slackbot"', "from:@slackbot OR in:#general", "from:@slackbot from:@bob"]) {
+            assert.equal((await ask(search, { query }, "What did @Slackbot say?"))?.data?.refusal, "slackbot-scope")
+          }
+          for (const prompt of ["Read messages from USLACKBOT", "Tell me about Slackbot’s latest message", "Read Slackbot and do not quote it"]) {
+            assert.equal((await ask(read, { channel: "DBOB" }, prompt))?.success, false)
+          }
+          assert.equal(bodyReads(), before)
+          if (present) {
+            for (const params of [{ person: "Slackbot" }, { person: "@slackbot" }, { person: "USLACKBOT" }, { channel: "DBOT" },
+              { channel: "DBOT", thread: "1700000100.000000" }]) {
+              const answer = await ask(read, params, "Read my most recent Slackbot message")
+              assert.deepEqual([answer?.success, answer?.data?.channel], [true, "DBOT"])
+              assert.include(answer?.text ?? "", "verified message")
+              assert.notInclude(JSON.stringify(answer), "outgoing message")
+              assert.notInclude(JSON.stringify(answer), "bot alias only")
+              assert.notInclude(JSON.stringify(answer), "false reply")
+            }
+          }
+          slack.postRaw("CGENERAL", { user: "USLACKBOT", text: "from:@slackbot verified search" })
+          const beforePrivate = bodyReads()
+          for (const prompt of [
+            "Read my latest Slackbot DM", "Summarize direct messages from <@USLACKBOT>", "Check my private chat with @Slackbot",
+            "Read Slackbot’s latest DM", "Read Slackbot messages in my DMs",
+          ]) {
+            const scoped = await ask(search, { query: "from:@slackbot" }, prompt)
+            assert.equal(scoped?.data?.refusal, present ? "slackbot-direct" : "no-direct")
+            assert.notInclude(JSON.stringify(scoped), "verified search")
+          }
+          assert.equal(bodyReads(), beforePrivate)
+          const direct = await ask(read, { person: "Slackbot" }, "Read my latest Slackbot DM")
+          assert.equal(direct?.success, present)
+          if (present) assert.include(direct?.text ?? "", "verified message")
+          assert.notInclude(JSON.stringify(direct), "verified search")
+          const matches = await ask(search, { query: "from:@slackbot" })
+          assert.include(matches?.text ?? "", "verified search")
+          const indexed = await ask(search, { query: "from:@slackbot" }, "Search the workspace for Slackbot messages about DMs")
+          assert.include(indexed?.text ?? "", "verified search")
+          slack.postRaw("CGENERAL", { user: "ULOOKALIKE", username: "Slackbot", text: "from:@slackbot unrelated content" })
+          const rejected = await ask(search, { query: "from:@slackbot" })
+          assert.equal(rejected?.data?.refusal, "slackbot-scope")
+          assert.notInclude(JSON.stringify(rejected), "unrelated content")
+          assert.equal((await ask(read, { channel: "DBOB" }, "Read Slackbot and Bob"))?.success, true)
+          assert.equal((await ask(read, { channel: "DBOB" }, "Read @bob and Slackbot"))?.success, true)
+          assert.equal((await ask(read, { channel: "CGENERAL" }, "Read messages from Slackbot in #general"))?.success, true)
+          assert.equal((await ask(read, { channel: "CNAME" }, "Read #slackbot"))?.success, true)
+          assert.equal((await ask(read, { channel: "CGENERAL" }, "Check #general for mentions of Slackbot"))?.success, true)
+          assert.equal((await ask(search, { query: "launch" }, "Summarize my workspace updates"))?.success, true)
+          if (present) {
+            const held = slack.holdNextReplyOf("conversations.history", "DBOT")
+            const beforeChange = ask(read, { person: "Slackbot" })
+            await held.started
+            try {
+              const reconnect = await runAgent(agent.startSignIn())
+              const url = new URL(reconnect.authorizeUrl)
+              await runAgent(agent.finishSignIn(slack.consent(url.searchParams.get("code_challenge") ?? "", url.searchParams.get("redirect_uri") ?? ""), reconnect.state))
+            } finally {
+              held.finish()
+            }
+            const lost = await beforeChange
+            assert.equal(lost?.success, false)
+            assert.notInclude(JSON.stringify(lost), "verified message")
+          }
+        } finally {
+          mailbox.finish()
+        }
+      })
+    }))
+  }
+
   it.live("reads a direct message past the 1000 most recently active conversations (spec/slack/accounts.md, \"The Slack actions read a connected workspace for the owner\")", () => scoped(effect {
     const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
     const host = try promise(() => hostFor(slack))

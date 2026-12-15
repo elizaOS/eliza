@@ -205,6 +205,7 @@ export {
   detectPii,
   ibanValid,
   ipv4Valid,
+  ipv6Valid,
   luhnValid,
   PII_DETECTOR_BY_KIND,
   PII_DETECTORS,
@@ -234,6 +235,7 @@ export {
 } from "./security/pii-pseudonym-map-store.vibe"
 export {
   collectPiiPromptLeavesOrThrow as collectPiiPromptLeaves,
+  type CollectPiiLeavesOptions,
   collectPiiPromptTextOrThrow as collectPiiPromptText,
   DEFAULT_PSEUDONYM_BLOCKLIST,
   isPiiPseudonymUnbounded,

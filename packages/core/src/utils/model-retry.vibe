@@ -3,12 +3,15 @@ import { readHttpStatus } from "./model-errors.vibe"
 
 const providerStartOf = new WeakMap<object, () => void>()
 
-export function modelAttemptCapture() {
+export function modelAttemptCapture(onStart?: () => void) {
   let count = 0
   return {
     bind<T extends object>(params: T): T {
       const request = { ...params }
-      providerStartOf.set(request, () => { count += 1 })
+      providerStartOf.set(request, () => {
+        count += 1
+        onStart?.()
+      })
       return request
     },
     spent: () => count > 1,

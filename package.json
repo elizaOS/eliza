@@ -85,7 +85,7 @@
     "calendar": ["packages/plugin-calendar-client"],
     "clock": ["packages/plugin-clock-client"],
     "cloud": ["packages/cloud-worker"],
-    "core": ["packages/core-node"],
+    "core": ["packages/core-node", "packages/plugin-decision-models"],
     "drive": ["packages/plugin-drive-client"],
     "files": ["packages/plugin-files-client"],
     "inbox": ["packages/plugin-inbox-client"],

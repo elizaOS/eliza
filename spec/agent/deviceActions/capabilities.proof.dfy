@@ -102,6 +102,13 @@ lemma lawTheVocabularyListsEveryCapability_ensures(c: Capability)
   }
 }
 
+lemma lawAControlUpgradeNeedsConfirmationAndIdle_ensures(confirmed: bool, idle: bool)
+  ensures (lawAControlUpgradeNeedsConfirmationAndIdle(confirmed, idle) == true)
+{
+  reveal Std.Collections.Seq.Filter();
+  assert distinctNames([capabilityName(Capability.SystemControlsV1)]);
+}
+
 lemma lawTheOlderFormsRunUnderTheOlderCapability_ensures(n: Negotiation)
   ensures (lawTheOlderFormsRunUnderTheOlderCapability(n) == true)
 {
