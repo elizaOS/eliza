@@ -1,0 +1,26 @@
+// spec/notes/records.md, "The earlier document is imported once, exactly, and never over the collection"; spec/notes/trash.md, "An erase that may or may not have committed never reports success"; spec/notes/trash.md, "Canonical Trash restores the exact deleted ID against the current revision"; spec/notes/records.md, "Every commit advances the revision once, and a replacement needs the revision it was read at"; spec/notes/trash.md, "A pending cleanup reserves the note and recording until its exact receipt is acknowledged"
+import { assert, it } from "@effect/vitest"
+import { notesStoreKey, notesStoreText } from "../src/store.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(notesStoreText("\u200b"), undefined)
+  assert.strictEqual(notesStoreText("\u2800"), undefined)
+  assert.strictEqual(notesStoreText("\uFFFC"), undefined)
+  assert.strictEqual(notesStoreText("\u{16FE4}"), undefined)
+  assert.strictEqual(notesStoreText("\u11A7"), undefined)
+  assert.strictEqual(notesStoreText("\u11FF"), undefined)
+  assert.strictEqual(notesStoreText("\u0301"), undefined)
+  assert.strictEqual(notesStoreText("\uFFFF"), undefined)
+  assert.strictEqual(notesStoreText("\uD800"), undefined)
+  assert.strictEqual(notesStoreText("\uE000"), undefined)
+  assert.strictEqual(notesStoreText("\u0378"), undefined)
+  assert.strictEqual(notesStoreText("e\u0301"), "e\u0301")
+  assert.strictEqual(notesStoreText("report\u200b"), "report")
+  assert.strictEqual(notesStoreText("Ana \u0301"), "Ana")
+})
+
+it("store no notes document under a blank-rendering cache key", () => {
+  assert.strictEqual(notesStoreKey("notes-document"), "notes-document")
+  assert.strictEqual(notesStoreKey("\u200b"), "notes-document")
+  assert.strictEqual(notesStoreKey("notes\u200b-document"), "notes-document")
+})
