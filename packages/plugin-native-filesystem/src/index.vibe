@@ -151,7 +151,7 @@ export effect function makeDeviceDirectory(
   input: DeviceRootRequest & { readonly parent: string; readonly name: string },
   device: ElizaFilesPlugin = filesClient(),
 ): { readonly outcome: FileEffect; readonly path: string | undefined }!! {
-  const withinRoot = isPathWithinRoot(input.rootPath, input.parent) && isSafeChildName(input.name)
+  const withinRoot = isPathWithinRoot(input.rootPath, input.parent) && isSafeChildName(input.name.trim())
   const { fence, allowed } = try checkDeviceFence(device, input, withinRoot, "DeviceMakeDirectory")
   if (!allowed) {
     return { outcome: deviceFileOutcome(fence, "DeviceMakeDirectory", "FileDenied"), path: undefined }

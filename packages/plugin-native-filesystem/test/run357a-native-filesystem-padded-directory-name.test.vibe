@@ -12,9 +12,13 @@ describe("makeDeviceDirectory padded name", () => {
       },
     }
     const made = try makeDeviceDirectory({ rootPath: "/Documents", parent: "/Documents", name: " Notes " }, device as never)
+    const dotDot = try makeDeviceDirectory({ rootPath: "/Documents", parent: "/Documents", name: " .. " }, device as never)
+    const blank = try makeDeviceDirectory({ rootPath: "/Documents", parent: "/Documents", name: "   " }, device as never)
     try Effect.try(() => {
       assert.deepStrictEqual(sent, ["Notes"])
       assert.strictEqual(made.path, "/Documents/Notes")
+      assert.strictEqual(dotDot.path, undefined)
+      assert.strictEqual(blank.path, undefined)
     })
   })
 })
