@@ -32,3 +32,14 @@ it("seed no to-do with blank-rendering content", () => {
   assert.strictEqual(todoSeedId("t-3"), "t-3")
   assert.strictEqual(todoSeedId("t-\u200b3"), undefined)
 })
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(todoSeedText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(todoSeedText("hello \u{E0100}"), "hello")
+  assert.strictEqual(todoSeedText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(todoSeedText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(todoSeedText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(todoSeedText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(todoSeedText("\u180B"), undefined)
+  assert.strictEqual(todoSeedText("\u034F"), undefined)
+})
