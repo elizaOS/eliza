@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { SwabbleLeaseRefused, setWakeAudioDevice } from "../src/index.vibe"
+
+describe("setWakeAudioDevice blank-rendering device", () => {
+  it.effect("switches the wake listener to no audio device that renders as nothing", effect () => {
+    const lease = { leaseId: "listener-1", enabled: true, microphoneGranted: true, ownerEnabled: true }
+    let sets = 0
+    const port = { setAudioDevice: async () => { sets += 1 } }
+    const refused = setWakeAudioDevice(lease, "\u200b", "listener-2", port as never) catch (error) =>
+      error instanceof SwabbleLeaseRefused ? "refused" : "unexpected"
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.strictEqual(sets, 0)
+    })
+  })
+})
