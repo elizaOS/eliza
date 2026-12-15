@@ -17,6 +17,12 @@ describe("agentSaves remove padded id", () => {
       coordinates: { latitude: 37.7955, longitude: -122.3937 }, categories: [],
     } as never, "Ferry Building")
     const removed = try saves.remove("owner-1", ` ${saved.savedPlace.id} `)
-    try Effect.try(() => assert.strictEqual(removed?.removed.id, saved.savedPlace.id))
+    const again = try saves.remove("owner-1", ` ${saved.savedPlace.id} `)
+    try Effect.try(() => {
+      assert.strictEqual(removed?.removed.id, saved.savedPlace.id)
+      assert.strictEqual(removed?.receipt.resource.id, saved.savedPlace.id)
+      assert.strictEqual(again, undefined)
+      assert.notInclude(stored?.text ?? "", saved.savedPlace.id)
+    })
   })
 })

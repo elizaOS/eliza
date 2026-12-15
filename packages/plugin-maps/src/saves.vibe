@@ -231,13 +231,13 @@ export function agentSaves(store: AgentSavedPlaceStore) {
     const wanted = id.trim()
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       const { revision, saves } = try load(ownerEntityId)
-      const removed = saves.savedPlaces.find((saved) => saved.id === wanted)
+      const removed = saves.savedPlaces.find((saved) => saved.id.trim() === wanted)
       if (removed === undefined) return undefined
       const now = try Clock.currentTimeMillis
       const latest = saves.changes.at(-1)?.committedAt
       const committedAt = isoTime(Math.max(now, latest === undefined ? 0 : Date.parse(latest) + 1))
       const commit = mutationId()
-      const next: Saves = { ...saves, savedPlaces: saves.savedPlaces.filter((saved) => saved.id !== wanted) }
+      const next: Saves = { ...saves, savedPlaces: saves.savedPlaces.filter((saved) => saved.id.trim() !== wanted) }
       if (!(try store.write(ownerEntityId, revision, JSON.stringify(next)))) continue
       return { removed, receipt: savedPlaceReceipt("remove", commit, wanted, null, committedAt) }
     }
