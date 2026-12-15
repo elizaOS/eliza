@@ -31,7 +31,7 @@ function tagRegexes(tagAlternation: string): TagPatterns {
   let cached = tagRegexCache.get(tagAlternation)
   if (!cached) {
     const open = `<\\s*(${tagAlternation})(?=[\\s/>])`
-    const close = `<\\s*\\/\\s*(${tagAlternation})(?=[\\s>])`
+    const close = `<\\s*\\/\\s*(${tagAlternation})(?=[\\s/>])`
     cached = {
       open: new RegExp(open, "gi"),
       close: new RegExp(close, "gi"),
@@ -147,10 +147,11 @@ function findNextCloseTagNamed(
     if (match[1] === undefined) continue
     const headEnd = match.index + match[0].length
     const afterWs = skipWhitespace(text, headEnd)
-    if (text[afterWs] === ">") {
+    const closeEnd = text[afterWs] === ">" ? afterWs + 1 : text[afterWs] === "/" && text[afterWs + 1] === ">" ? afterWs + 2 : -1
+    if (closeEnd > 0) {
       return {
         start: match.index,
-        end: afterWs + 1,
+        end: closeEnd,
         closing: true,
         name: (match[1] ?? "").toLowerCase(),
       }
