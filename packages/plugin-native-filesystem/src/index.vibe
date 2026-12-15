@@ -151,12 +151,12 @@ export effect function makeDeviceDirectory(
   input: DeviceRootRequest & { readonly parent: string; readonly name: string },
   device: ElizaFilesPlugin = filesClient(),
 ): { readonly outcome: FileEffect; readonly path: string | undefined }!! {
-  const withinRoot = isPathWithinRoot(input.rootPath, input.parent) && isSafeChildName(input.name)
+  const withinRoot = isPathWithinRoot(input.rootPath, input.parent) && isSafeChildName(input.name.replace(/[\u200B-\u200D\uFEFF]/g, ""))
   const { fence, allowed } = try checkDeviceFence(device, input, withinRoot, "DeviceMakeDirectory")
   if (!allowed) {
     return { outcome: deviceFileOutcome(fence, "DeviceMakeDirectory", "FileDenied"), path: undefined }
   }
-  const reply = tryPromise(() => device.storageCreateFolder({ parent: input.parent, name: input.name, ...(input.volume === undefined ? {} : { volume: input.volume }) })) catch () => undefined
+  const reply = tryPromise(() => device.storageCreateFolder({ parent: input.parent, name: input.name.replace(/[\u200B-\u200D\uFEFF]/g, ""), ...(input.volume === undefined ? {} : { volume: input.volume }) })) catch () => undefined
   const observed: FileEffect = reply === undefined ? "FileUnavailable" : filesStatusToEffect(reply.status)
   const outcome = deviceFileOutcome(fence, "DeviceMakeDirectory", observed)
   return {
