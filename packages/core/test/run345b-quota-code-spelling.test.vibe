@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { isPermanentQuotaError } from "../src/utils/model-retry.vibe"
+
+it("A permanent quota code reads however it is spelled", () => {
+  assert.strictEqual(isPermanentQuotaError({ code: "Insufficient-Quota" }), true)
+  assert.strictEqual(isPermanentQuotaError({ error: { type: " credit-balance-exhausted " } }), true)
+  assert.strictEqual(isPermanentQuotaError({ code: "rate_limited" }), false)
+})

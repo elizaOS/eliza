@@ -129,7 +129,7 @@ const PERMANENT_QUOTA_CODES = new Set([
 ])
 
 function isQuotaCode(value: unknown): boolean {
-  return typeof value === "string" && PERMANENT_QUOTA_CODES.has(value)
+  return typeof value === "string" && PERMANENT_QUOTA_CODES.has(value.trim().toLowerCase().replace(/-/g, "_"))
 }
 
 function carriesQuotaCode(value: unknown): boolean {
