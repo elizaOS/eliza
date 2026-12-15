@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { normalizeCaptionText } from "../src/index.vibe"
+
+describe("normalizeCaptionText numeric reference", () => {
+  it.effect("reads the caption character its numeric reference names", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(normalizeCaptionText("it&#8217;s ready"), "it’s ready")
+      assert.strictEqual(normalizeCaptionText("fish &amp;#8217; chips"), "fish &#8217; chips")
+      assert.strictEqual(normalizeCaptionText("bad &#xD800; ref"), "bad &#xD800; ref")
+    })
+  })
+})
