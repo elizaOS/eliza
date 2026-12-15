@@ -20,8 +20,11 @@ describe("observeTalkAudio sample rate", () => {
       const frame = { pcm16: "AAAA", channels: 1, samples: 320, rms: 0.25, timestamp: 1000, frameIndex: 0 }
       handler?.({ ...frame, sampleRate: 96000 })
       handler?.({ ...frame, sampleRate: 4000 })
+      handler?.({ ...frame, sampleRate: Number.NaN })
+      handler?.({ ...frame, sampleRate: 8000 })
+      handler?.({ ...frame, sampleRate: 48000 })
       handler?.({ ...frame, sampleRate: 16000 })
     })
-    try Effect.try(() => assert.deepStrictEqual(seen, [16000]))
+    try Effect.try(() => assert.deepStrictEqual(seen, [8000, 48000, 16000]))
   })
 })
