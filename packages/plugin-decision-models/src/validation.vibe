@@ -384,7 +384,8 @@ export effect function parseSystemOneResult(
       retryable: false,
     })
   }
-  const model = (typeof raw.model === "string" ? decisionModelText(raw.model) : undefined) ?? fallbackModel
+  const namedModel = typeof raw.model === "string" ? decisionModelText(raw.model) : undefined
+  const model = namedModel !== undefined && namedModel.replace(DECISION_MODEL_BLANK_RENDERING, "") === namedModel ? namedModel : fallbackModel
   const rawUsage = isPlainRecord(raw.usage) ? raw.usage : {}
   const inputTokens = typeof rawUsage.input_tokens === "number" && Number.isFinite(rawUsage.input_tokens)
     ? Math.max(0, Math.trunc(rawUsage.input_tokens))

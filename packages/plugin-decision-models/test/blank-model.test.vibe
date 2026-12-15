@@ -24,4 +24,6 @@ it.effect("attribute no decision to a blank-rendering model name", effect () => 
   assert.strictEqual(blank.model, "fallback-model")
   const named = try parseSystemOneResult({ answers: {}, model: "model-1" }, {}, "provider", "fallback-model", 1)
   assert.strictEqual(named.model, "model-1")
+  const contaminated = try parseSystemOneResult({ answers: {}, model: "model\u200b-1" }, {}, "provider", "fallback-model", 1)
+  assert.strictEqual(contaminated.model, "fallback-model")
 })
