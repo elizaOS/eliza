@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { wifiClient } from "../src/bridges/wifi.vibe"
+
+it("No wifi network lists past a limit of none", async () => {
+  const network = { ssid: "Home", bssid: "aa:bb", rssi: -40, frequency: 2412, capabilities: "", secured: true, security: "wpa2" }
+  const plugin = { listAvailableNetworks: async () => ({ networks: [network] }) } as never
+  const client = wifiClient(plugin)
+  assert.deepStrictEqual((await client.listAvailableNetworks({ limit: 0 })).networks, [])
+  assert.strictEqual((await client.listAvailableNetworks({ limit: 1 })).networks.length, 1)
+})
