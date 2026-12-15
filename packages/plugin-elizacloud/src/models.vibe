@@ -139,6 +139,20 @@ function buildChatMessages(params: GenerateTextParams): CloudChatMessage[] {
   return messages
 }
 
+function cloudResponseFormat(params: GenerateTextParams): ChatRequest["response_format"] {
+  if (params.responseSchema !== undefined) {
+    const raw = params.responseSchema as Record<string, unknown>
+    const wrapped = "schema" in raw && typeof raw.schema === "object" && raw.schema !== null && !Array.isArray(raw.schema)
+    const schema = wrapped ? raw.schema as Record<string, unknown> : raw
+    const suppliedName = wrapped && typeof raw.name === "string" ? raw.name : ""
+    const name = /^[A-Za-z0-9_-]{1,64}$/u.test(suppliedName) ? suppliedName : "response"
+    const description = wrapped && typeof raw.description === "string" && raw.description !== "" ? raw.description : undefined
+    return { type: "json_schema", json_schema: { name, ...(description === undefined ? {} : { description }), schema } }
+  }
+  const format = typeof params.responseFormat === "string" ? params.responseFormat : params.responseFormat?.type
+  return format === "json_object" || format === "text" ? { type: format } : undefined
+}
+
 effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, params: GenerateTextParams): string!CloudModelFailed {
   const access = try requireCloudAccess(runtime)
   const [firstMessage, ...restMessages] = buildChatMessages(params)
@@ -147,7 +161,7 @@ effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, param
   }
   const client = createElizaCloudClient(access.origin, access.key, access.fetchFn)
   const [firstStop, ...restStop] = params.stopSequences ?? []
-  const format = typeof params.responseFormat === "string" ? params.responseFormat : params.responseFormat?.type
+  const responseFormat = cloudResponseFormat(params)
   const request: ChatRequest = {
     model: params.model !== undefined && params.model.trim() !== "" ? params.model.trim() : modelId,
     messages: [firstMessage, ...restMessages],
@@ -155,7 +169,7 @@ effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, param
     ...(params.temperature === undefined ? {} : { temperature: params.temperature }),
     ...(params.topP === undefined ? {} : { top_p: params.topP }),
     ...(firstStop === undefined ? {} : { stop: [firstStop, ...restStop] }),
-    ...(format === "json_object" || format === "text" ? { response_format: { type: format } } : {}),
+    ...(responseFormat === undefined ? {} : { response_format: responseFormat }),
   }
   const stream = try tryPromise({
     try: () => client.chatCompletionStream(request, { signal: params.signal }),
