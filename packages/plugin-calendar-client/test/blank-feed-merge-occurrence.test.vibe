@@ -1,0 +1,27 @@
+// spec/calendar/aggregateMerge.md, "Story: See one occurrence with its precise source evidence"; spec/calendar/aggregateMerge.md, "Exact link revisions or portable occurrence identity determine which copies can share a row"; spec/calendar/aggregateMerge.md, "Current mapped local row or ordered provider metadata selects the visible copy"; spec/calendar/managedFeed.md, "A successful provider feed only offers pull for an exact clean mapping"
+import { assert, it } from "@effect/vitest"
+import { feedMergeText, portableOccurrence } from "../src/feed/merge.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(feedMergeText("\u200b"), undefined)
+  assert.strictEqual(feedMergeText("\u2800"), undefined)
+  assert.strictEqual(feedMergeText("\uFFFC"), undefined)
+  assert.strictEqual(feedMergeText("\u{16FE4}"), undefined)
+  assert.strictEqual(feedMergeText("\u0301"), undefined)
+  assert.strictEqual(feedMergeText("\uFFFF"), undefined)
+  assert.strictEqual(feedMergeText("\uD800"), undefined)
+  assert.strictEqual(feedMergeText("\uE000"), undefined)
+  assert.strictEqual(feedMergeText("\u0378"), undefined)
+  assert.strictEqual(feedMergeText("e\u0301"), "e\u0301")
+  assert.strictEqual(feedMergeText("report\u200b"), "report")
+  assert.strictEqual(feedMergeText("Ana \u0301"), "Ana")
+})
+
+it("no portable occurrence is identified by a blank-rendering uid or occurrence key", () => {
+  const event = (metadata: object) => ({ metadata, startAt: "2026-12-15T01:00:00Z", isAllDay: false, timezone: "UTC" }) as never
+  const blank = portableOccurrence(event({ iCalUID: "\u200b", originalStartTime: "\u2800" }))
+  assert.strictEqual(blank.uid, "")
+  assert.strictEqual(blank.occurrenceKey, "2026-12-15T01:00:00.000Z")
+  const visible = portableOccurrence(event({ iCalUID: " uid-1\u200b ", icsUid: "uid-2" }))
+  assert.strictEqual(visible.uid, "uid-1")
+})
