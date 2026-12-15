@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { adoptEarlierClock } from "../src/adopt.vibe"
+
+describe("adoptEarlierClock zero-width phase and status", () => {
+  it.effect("adopts an alarm and timer in the phase and state their zero-width characters hide", effect () => {
+    const kept = try adoptEarlierClock(JSON.stringify({
+      alarms: [{ hour: 7, minute: 30, enabled: true, phase: "ring\u200bing" }],
+      timers: [{ durationMs: 60000, remainingMs: 30000, status: "run\u200bning", startedAtMs: 1700000000000, endAtMs: 1700000030000 }],
+    }), { now: 1700000000000, zone: "UTC" })
+    try Effect.try(() => {
+      assert.strictEqual(kept.alarms.items[0]?.phase, "Ringing")
+      assert.strictEqual(kept.timers.items[0]?.status, "Running")
+    })
+  })
+})
