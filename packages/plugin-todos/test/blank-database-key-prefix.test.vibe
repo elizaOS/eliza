@@ -24,4 +24,6 @@ it("store no to-dos under a blank-rendering database key prefix", () => {
   assert.strictEqual(todoDatabasePrefixId("\u200b"), undefined)
   assert.strictEqual(todoDatabasePrefixId("todos\u200b:"), undefined)
   assert.strictEqual(todoDatabasePrefixId("todos: \u0301"), undefined)
+  assert.strictEqual(todoDatabasePrefixText("\u200b"), undefined)
+  assert.strictEqual(todoDatabasePrefixText("todos\u200b:"), "todos\u200b:")
 })

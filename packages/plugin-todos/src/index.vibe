@@ -139,6 +139,12 @@ export function makeMemoryTodoStoreLayer(seed: Readonly<Record<string, Todos>> =
 export type TodoCacheAdapter = Pick<IDatabaseAdapter, "getCaches" | "setCaches">
 
 export function makeDatabaseTodoStore(adapter: TodoCacheAdapter, keyPrefix = "eliza:todos:"): TodoStore.Shape {
+  // A blank-only prefix reads as unset and uses the default namespace; a
+  // visible but blank-contaminated prefix names a distinct store, so it
+  // refuses instead of silently collapsing onto the shared namespace.
+  if (todoDatabasePrefixId(keyPrefix) === undefined && todoDatabasePrefixText(keyPrefix) !== undefined) {
+    throw new TodoStoreUnavailable({ reason: "Todo database key prefix is blank-contaminated" })
+  }
   const prefix = todoDatabasePrefixId(keyPrefix) ?? "eliza:todos:"
   const load = effect (ownerId: string): Todos!TodoStoreUnavailable => {
     const key = `${prefix}${ownerId}`
