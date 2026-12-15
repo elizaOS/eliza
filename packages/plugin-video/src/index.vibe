@@ -48,7 +48,7 @@ module node {
   export function parseLocalVideoPath(raw: string): string | undefined {
     const trimmed = raw.trim()
     if (trimmed === "") return undefined
-    if (trimmed.startsWith("file://")) {
+    if (/^file:\/\//i.test(trimmed)) {
       try {
         return fileURLToPath(trimmed)
       } catch {
@@ -174,6 +174,7 @@ import {
   removePath,
   writeAndPromoteArtifact,
 } from node
+export { parseLocalVideoPath }
 
 export error VideoFailure { reason: string; cause?: unknown }
 
