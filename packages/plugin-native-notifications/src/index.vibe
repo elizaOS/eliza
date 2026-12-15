@@ -36,7 +36,7 @@ function noticeFenceFromStatus(status: MirrorStatus, context: MirrorDisplayConte
 
 function defaultRowAccess(row: NoticeRow): NoticeRowAccess {
   return {
-    liveHandle: row.id.replace(/[\s\u200b\ufeff\u2060]/gu, "") !== "" && row.revision.replace(/[\s\u200b\ufeff\u2060]/gu, "") !== "",
+    liveHandle: row.id.replace(/[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc]/gu, "") !== "" && row.revision.replace(/[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc]/gu, "") !== "",
     sameUser: true,
     signerMatches: true,
     ownPostingUid: true,

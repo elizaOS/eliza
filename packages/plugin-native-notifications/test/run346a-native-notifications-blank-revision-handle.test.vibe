@@ -11,8 +11,11 @@ describe("listMirroredNotifications blank revision handle", () => {
       list: async () => ({
         scope: "owner",
         items: [{
-          id: "notice-1", revision: "  ", source: "external", appLabel: "ChatApp",
+          id: "notice-1", revision: "\u200d", source: "external", appLabel: "ChatApp",
           title: "Message 1", text: "Private text 1", at: 1700000000001, clearable: true, canOpen: true,
+        }, {
+          id: "\u00ad", revision: "rev-2", source: "external", appLabel: "ChatApp",
+          title: "Message 2", text: "Private text 2", at: 1700000000002, clearable: true, canOpen: true,
         }],
       }),
     }
@@ -20,6 +23,8 @@ describe("listMirroredNotifications blank revision handle", () => {
     try Effect.try(() => {
       assert.strictEqual(listed.items[0]?.title, "")
       assert.strictEqual(listed.items[0]?.text, "")
+      assert.strictEqual(listed.items[1]?.title, "")
+      assert.strictEqual(listed.items[1]?.text, "")
     })
   })
 })
