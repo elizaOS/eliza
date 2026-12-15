@@ -125,7 +125,7 @@ function parseServerConfig(raw: unknown): McpServerConfig | undefined {
     // Args pass exactly or not at all: a blank-only or edge-contaminated
     // arg drops here instead of being stripped into a different spelling.
     const args = Array.isArray(raw.args) && raw.args.every((item): item is string => typeof item === "string")
-      ? raw.args.filter((item) => mcpParseArgsValue(item))
+      ? (raw.args.every((item) => mcpParseArgsValue(item)) ? raw.args : [])
       : []
     const env: Record<string, string> = {}
     if (isSchemaNode(raw.env)) {

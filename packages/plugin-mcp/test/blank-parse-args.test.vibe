@@ -1,6 +1,6 @@
 // spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
 import { assert, it } from "@effect/vitest"
-import { mcpParseArgsId, mcpParseArgsText, mcpParseArgsValue } from "../src/service.vibe"
+import { mcpParseArgsId, mcpParseArgsText, mcpParseArgsValue, parseMcpServersSetting } from "../src/service.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(mcpParseArgsText("\u200b"), undefined)
@@ -49,4 +49,11 @@ it("interior blank-rendering args do not parse", () => {
   assert.strictEqual(mcpParseArgsValue(""), true)
   assert.strictEqual(mcpParseArgsValue("e\u0301"), true)
   assert.strictEqual(mcpParseArgsValue("1\uFE0F\u20E3"), true)
+})
+
+it("a blank-rendering argument refuses the whole argument list", () => {
+  const parsed = parseMcpServersSetting({ srv: { transport: "StdioTransport", command: "node", args: ["--port", "8080\u200b", "--host", "x"] } })
+  assert.deepStrictEqual((parsed.srv as { args: string[] }).args, [])
+  const clean = parseMcpServersSetting({ srv: { transport: "StdioTransport", command: "node", args: ["--port", "8080"] } })
+  assert.deepStrictEqual((clean.srv as { args: string[] }).args, ["--port", "8080"])
 })
