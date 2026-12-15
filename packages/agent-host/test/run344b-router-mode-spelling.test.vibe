@@ -5,4 +5,6 @@ it("A notification router mode reads however it is spelled", () => {
   assert.strictEqual(routerModeOf("local_only" as never), "RouterLocalOnly")
   assert.strictEqual(routerModeOf(" Cloud-Only " as never), "RouterCloudOnly")
   assert.strictEqual(routerModeOf(undefined), "RouterAuto")
+  assert.strictEqual(routerModeOf("constructor" as never), "RouterAuto")
+  assert.strictEqual(routerModeOf("toString" as never), "RouterAuto")
 })

@@ -199,7 +199,7 @@ import { parseJsonRecord } from node
 
 export function routerModeOf(name: RouterModeName | undefined): RouterMode {
   const spelled = typeof name === "string" ? name.trim().toLowerCase().replace(/_/g, "-") : name
-  return (spelled !== undefined && routerModesByName[spelled as RouterModeName]) || "RouterAuto"
+  return spelled !== undefined && Object.hasOwn(routerModesByName, spelled) ? routerModesByName[spelled as RouterModeName] : "RouterAuto"
 }
 
 export function isValidPackageName(packageName: string): boolean {
