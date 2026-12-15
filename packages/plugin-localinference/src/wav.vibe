@@ -23,9 +23,14 @@ module pure {
       if (ascii(bytes, at, "fmt ") && size >= 16) {
         format = { encoding: view.getUint16(body, true), channels: view.getUint16(body + 2, true), sampleRate: view.getUint32(body + 4, true), bits: view.getUint16(body + 14, true) }
       } else if (ascii(bytes, at, "data")) {
-        if (format === undefined || format.encoding !== 1 || format.channels !== 1 || format.bits !== 16 || format.sampleRate === 0) return undefined
-        const samples = new Float32Array(Math.floor(size / 2))
-        for (let index = 0; index < samples.length; index++) samples[index] = view.getInt16(body + index * 2, true) / 32768
+        if (format === undefined || format.encoding !== 1 || format.channels === 0 || format.bits !== 16 || format.sampleRate === 0) return undefined
+        const frameBytes = format.channels * 2
+        const samples = new Float32Array(Math.floor(size / frameBytes))
+        for (let index = 0; index < samples.length; index++) {
+          let total = 0
+          for (let channel = 0; channel < format.channels; channel++) total += view.getInt16(body + index * frameBytes + channel * 2, true)
+          samples[index] = total / format.channels / 32768
+        }
         return { sampleRate: format.sampleRate, samples }
       }
       at = body + size + (size % 2)

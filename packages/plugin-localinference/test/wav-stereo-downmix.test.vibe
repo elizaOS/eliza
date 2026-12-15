@@ -1,0 +1,40 @@
+// spec/localInference/speechRoute.md, "Story: Hear a reply on the admitted speech route"
+import { assert, describe, it } from "@effect/vitest"
+import { decodeWav, encodeWav } from "../src/wav.vibe"
+
+function wavOf(channels: number, values: readonly number[]): Uint8Array {
+  const bytes = new Uint8Array(44 + values.length * 2)
+  const view = new DataView(bytes.buffer)
+  const text = (at: number, value: string) => { for (let index = 0; index < value.length; index++) bytes[at + index] = value.charCodeAt(index) }
+  text(0, "RIFF")
+  view.setUint32(4, bytes.byteLength - 8, true)
+  text(8, "WAVE")
+  text(12, "fmt ")
+  view.setUint32(16, 16, true)
+  view.setUint16(20, 1, true)
+  view.setUint16(22, channels, true)
+  view.setUint32(24, 16000, true)
+  view.setUint32(28, 16000 * channels * 2, true)
+  view.setUint16(32, channels * 2, true)
+  view.setUint16(34, 16, true)
+  text(36, "data")
+  view.setUint32(40, values.length * 2, true)
+  values.forEach((value, index) => view.setInt16(44 + index * 2, value, true))
+  return bytes
+}
+
+describe("wav channel downmix (spec/localInference/speechRoute.md, \"Story: Hear a reply on the admitted speech route\")", () => {
+  it.effect("hears a stereo WAV as the average of its channels instead of refusing it", () => effect {
+    const stereo = decodeWav(wavOf(2, [16384, -16384, 32767, 32767, -32768, 0]))
+    assert.strictEqual(stereo?.sampleRate, 16000)
+    assert.deepStrictEqual(Array.from(stereo?.samples ?? []), [0, 32767 / 32768, -0.5])
+  })
+
+  it.effect("drops a trailing incomplete frame and keeps mono decoding unchanged", () => effect {
+    const trailing = decodeWav(wavOf(2, [16384, 16384, 32767]))
+    assert.deepStrictEqual(Array.from(trailing?.samples ?? []), [0.5])
+    const mono = decodeWav(encodeWav({ sampleRate: 16000, samples: new Float32Array([0, -1]) }))
+    assert.strictEqual(mono?.sampleRate, 16000)
+    assert.deepStrictEqual(Array.from(mono?.samples ?? []), [0, -32767 / 32768])
+  })
+})
