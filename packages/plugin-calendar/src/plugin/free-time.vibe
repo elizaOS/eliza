@@ -53,7 +53,7 @@ function occupied(event: CalendarEvent, timeZone: string): TimeWindow | undefine
 }
 
 function ownerDeclined(event: CalendarEvent): boolean {
-  return event.attendees.some((attendee) => attendee.self && attendee.responseStatus?.trim().toLowerCase() === "declined")
+  return event.attendees.some((attendee) => attendee.self && attendee.responseStatus?.replace(/[\u200B-\u200D\uFEFF]/g, "").trim().toLowerCase() === "declined")
 }
 
 function markedFree(event: CalendarEvent): boolean {
