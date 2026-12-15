@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { AGENT_BACKUP_CANONICAL_JSON, canonicalJsonString } from "../src/canonical-json.vibe"
+
+it("A date writes in canonical json as the instant it names", () => {
+  assert.strictEqual(canonicalJsonString(new Date("2026-12-15T00:00:00.000Z"), AGENT_BACKUP_CANONICAL_JSON), '"2026-12-15T00:00:00.000Z"')
+  assert.strictEqual(canonicalJsonString(new Date(Number.NaN), AGENT_BACKUP_CANONICAL_JSON), "null")
+  assert.strictEqual(canonicalJsonString({}, AGENT_BACKUP_CANONICAL_JSON), "{}")
+})
