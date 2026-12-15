@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { isJsonContentType } from "../src/server.vibe"
+
+it("A JSON post answers however its content type is spaced", () => {
+  assert.isTrue(isJsonContentType("application/json ; charset=utf-8"))
+  assert.isTrue(isJsonContentType("application/json;charset=utf-8"))
+  assert.isFalse(isJsonContentType("application/jsonx"))
+})
