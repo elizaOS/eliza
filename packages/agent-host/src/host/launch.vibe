@@ -65,7 +65,7 @@ export function launchModel(launch: LaunchDocument): LaunchModel {
   const { character, policy, account, retention } = launch
   return {
     schema: launch.schema,
-    character: { name: character.name, nameUnits: character.name.length, systemBlank: !/\S/.test(character.system.replace(/[\u200b-\u200d\ufeff]/g, "")) },
+    character: { name: character.name, nameUnits: character.name.length, systemBlank: !/\S/.test(character.system.replace(/\p{Cf}/gu, "")) },
     policy: {
       actionsAllowed: [...policy.actions.allowed], pluginsLoad: [...policy.plugins.load],
       productPlugin: policy.plugins.product === undefined ? { tag: "NoProductPlugin" } : { tag: "NamedProductPlugin", name: policy.plugins.product },
