@@ -1,0 +1,28 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport"
+import { assert, it } from "@effect/vitest"
+import { mcpEnvValueId, mcpEnvValueText } from "../src/policy.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpEnvValueText("\u200b"), undefined)
+  assert.strictEqual(mcpEnvValueText("\u2800"), undefined)
+  assert.strictEqual(mcpEnvValueText("\uFFFC"), undefined)
+  assert.strictEqual(mcpEnvValueText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpEnvValueText("\u11A7"), undefined)
+  assert.strictEqual(mcpEnvValueText("\u11FF"), undefined)
+  assert.strictEqual(mcpEnvValueText("\u0301"), undefined)
+  assert.strictEqual(mcpEnvValueText("\uFFFF"), undefined)
+  assert.strictEqual(mcpEnvValueText("\uD800"), undefined)
+  assert.strictEqual(mcpEnvValueText("\uE000"), undefined)
+  assert.strictEqual(mcpEnvValueText("\u0378"), undefined)
+  assert.strictEqual(mcpEnvValueText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpEnvValueText("report\u200b"), "report")
+  assert.strictEqual(mcpEnvValueText("Ana \u0301"), "Ana")
+})
+
+it("pass no blank-rendering environment value to an MCP server", () => {
+  assert.strictEqual(mcpEnvValueText("token-1"), "token-1")
+  assert.strictEqual(mcpEnvValueText("\u200b"), undefined)
+  assert.strictEqual(mcpEnvValueText("tok\u200ben"), "tok\u200ben")
+  assert.strictEqual(mcpEnvValueId("value-1"), "value-1")
+  assert.strictEqual(mcpEnvValueId("value\u200b-1"), undefined)
+})
