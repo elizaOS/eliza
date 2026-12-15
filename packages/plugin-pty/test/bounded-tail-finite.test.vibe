@@ -1,0 +1,23 @@
+import { assert, describe, it } from "@effect/vitest"
+import { boundedTailMaxChars, boundedTailMaxLines, formatBoundedTail } from "../src/session-store.vibe"
+
+describe("bounded tail limits", () => {
+  it("falls back on non-finite char and line caps", () => {
+    assert.strictEqual(boundedTailMaxChars(100), 100)
+    assert.strictEqual(boundedTailMaxChars(100.9), 100)
+    assert.strictEqual(boundedTailMaxChars(0), 0)
+    assert.strictEqual(boundedTailMaxChars(Number.NaN), 16_000)
+    assert.strictEqual(boundedTailMaxChars(Number.POSITIVE_INFINITY), 16_000)
+    assert.strictEqual(boundedTailMaxLines(10), 10)
+    assert.strictEqual(boundedTailMaxLines(0), 0)
+    assert.strictEqual(boundedTailMaxLines(Number.NaN), 250)
+    assert.strictEqual(boundedTailMaxLines(Number.POSITIVE_INFINITY), 250)
+  })
+
+  it("still bounds lines when maxLines is NaN", () => {
+    const text = Array.from({ length: 300 }, (_, i) => `line${i}`).join("\n")
+    const result = formatBoundedTail(text, 16_000, Number.NaN)
+    assert.strictEqual(result.truncated, true)
+    assert.ok(!result.text.includes("line0\n"))
+  })
+})

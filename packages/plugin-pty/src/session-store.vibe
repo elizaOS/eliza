@@ -31,17 +31,26 @@ export function scheduleEffectTimer(delayMs: number, run: () => void): PtyTimerH
   }
 }
 
+export function boundedTailMaxChars(maxChars: number): number {
+  return Number.isFinite(maxChars) ? Math.max(0, Math.floor(maxChars)) : 16_000
+}
+
+export function boundedTailMaxLines(maxLines: number): number {
+  return Number.isFinite(maxLines) ? Math.floor(maxLines) : 250
+}
+
 export function formatBoundedTail(
   text: string,
   maxChars = 16_000,
   maxLines = 250,
 ): { readonly text: string; readonly truncated: boolean; readonly omittedChars: number } {
-  const allowedChars = boundedOutputSlice(text.length, maxChars)
+  const allowedChars = boundedOutputSlice(text.length, boundedTailMaxChars(maxChars))
   let sliced = allowedChars < text.length ? text.slice(text.length - allowedChars) : text
   if (sliced.length > 0 && sliced.charCodeAt(0) >= 0xdc00 && sliced.charCodeAt(0) <= 0xdfff) sliced = sliced.slice(1)
   const lines = sliced.split("\n")
-  if (maxLines > 0 && lines.length > maxLines) {
-    sliced = lines.slice(lines.length - maxLines).join("\n")
+  const lineLimit = boundedTailMaxLines(maxLines)
+  if (lineLimit > 0 && lines.length > lineLimit) {
+    sliced = lines.slice(lines.length - lineLimit).join("\n")
   }
   const omittedChars = text.length - sliced.length
   if (omittedChars <= 0) {
