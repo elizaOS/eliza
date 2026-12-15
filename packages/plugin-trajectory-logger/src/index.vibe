@@ -305,13 +305,14 @@ export class TrajectoryLoggerService extends Service {
   }
 
   logLlmCall(params: TrajectoryRuntimeLlmCallParams): void {
-    const trajectoryId = this.stepToTrajectory.get(params.stepId) ?? params.runId
+    const stepId = params.stepId.replace(/[\u200b\ufeff\u2060]/gu, "")
+    const trajectoryId = this.stepToTrajectory.get(stepId) ?? params.runId
     const target = this.recordActiveTrace(
       trajectoryId,
       { tag: "ModelCall", label: normalizedLlmLabel(params) },
       (last) => ({
         ...last,
-        stepId: params.stepId,
+        stepId,
         details: {
           model: params.model,
           provider: params.provider,
@@ -323,12 +324,12 @@ export class TrajectoryLoggerService extends Service {
       }),
     )
     if (!target || !trajectoryId) return
-    const step = target.steps.find((s) => s.stepId === params.stepId)
+    const step = target.steps.find((s) => s.stepId === stepId)
     if (step) {
       step.llmCalls = [
         ...(step.llmCalls ?? []),
         {
-          stepId: params.stepId,
+          stepId,
           trajectoryId,
           model: params.model,
           provider: params.provider,
