@@ -44,7 +44,7 @@ export interface WalletClient {
 const decodeRefusal = Schema.decodeUnknownOption(WalletRefusal)
 
 function endpointUrl(baseUrl: string, path: string): string {
-  const trimmed = baseUrl.endsWith("/") ? baseUrl.slice(0, -1) : baseUrl
+  const trimmed = baseUrl.replace(/([^:])\/+$/u, "$1")
   return `${trimmed}${path}`
 }
 
