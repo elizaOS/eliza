@@ -14,6 +14,20 @@ import { isMemoryScope, parseShareGrantList } from "./memory-scope.vibe"
 
 export type ArtifactDisclosure = "full" | "redacted" | "none"
 
+const INVISIBLE_TEXT_RE =
+  /[\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180e\u2800\u3164\ufe00-\ufe0f\uffa0\u{e0100}-\u{e01ef}]/gu
+
+function hasVisibleText(value: unknown): value is string {
+  return (
+    typeof value === "string"
+    && value.replace(INVISIBLE_TEXT_RE, "").trim().length > 0
+  )
+}
+
+function isRecordObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
 export interface ParsedArtifactShareMetadata {
   grants: ArtifactShareGrant[]
 
@@ -23,13 +37,11 @@ export interface ParsedArtifactShareMetadata {
 export function parseArtifactShareMetadata(
   metadata: unknown,
 ): ParsedArtifactShareMetadata {
-  if (!metadata || typeof metadata !== "object") return { grants: [] }
-  const share = (metadata as { share?: unknown }).share
-  if (!share || typeof share !== "object") return { grants: [] }
-  const grants = parseShareGrantList((share as { grants?: unknown }).grants)
-  const roomSnapshot = parseArtifactShareRoomSnapshot(
-    (share as { roomSnapshot?: unknown }).roomSnapshot,
-  )
+  if (!isRecordObject(metadata)) return { grants: [] }
+  const share = metadata.share
+  if (!isRecordObject(share)) return { grants: [] }
+  const grants = parseShareGrantList(share.grants)
+  const roomSnapshot = parseArtifactShareRoomSnapshot(share.roomSnapshot)
   return {
     grants,
     ...(roomSnapshot ? { roomSnapshot } : {}),
@@ -45,20 +57,25 @@ export function parseArtifactShareGrants(
 function parseArtifactShareRoomSnapshot(
   value: unknown,
 ): ArtifactRoomSnapshot | undefined {
-  if (!value || typeof value !== "object") return undefined
-  const snapshot = value as Record<string, unknown>
-  const roomId = validateUuid(snapshot.roomId)
+  if (!isRecordObject(value)) return undefined
+  const roomId = validateUuid(value.roomId)
   if (!roomId) return undefined
-  const atMs = snapshot.atMs
-  if (typeof atMs !== "number") return undefined
-  const entityIds = snapshot.entityIds
-  if (!Array.isArray(entityIds)) return undefined
-  if (!entityIds.every((entityId) => validateUuid(entityId) !== null)) {
+  const atMs = value.atMs
+  if (typeof atMs !== "number" || !Number.isFinite(atMs) || atMs < 0) {
     return undefined
+  }
+  const entityIds = value.entityIds
+  if (!Array.isArray(entityIds)) return undefined
+  const validated: UUID[] = []
+  for (let index = 0; index < entityIds.length; index++) {
+    if (!(index in entityIds)) return undefined
+    const id = validateUuid(entityIds[index])
+    if (!id) return undefined
+    validated.push(id)
   }
   return {
     roomId,
-    entityIds: entityIds as UUID[],
+    entityIds: validated,
     atMs,
   }
 }
@@ -76,12 +93,11 @@ export interface ArtifactDisclosureRecord {
 export function artifactDisclosureRecordFromMemory(
   memory: Pick<Memory, "entityId" | "metadata">,
 ): ArtifactDisclosureRecord {
-  const metadata = memory.metadata && typeof memory.metadata === "object"
-    ? (memory.metadata as Record<string, unknown>)
-    : undefined
+  const metadata = isRecordObject(memory.metadata) ? memory.metadata : undefined
   const scopedEntityId = validateUuid(metadata?.scopedToEntityId)
     ?? validateUuid(metadata?.addedBy)
-    ?? memory.entityId
+    ?? validateUuid(memory.entityId)
+    ?? undefined
   const scope = metadata?.scope
   return {
     scope: isMemoryScope(scope) ? scope : "owner-private",
@@ -95,20 +111,45 @@ export function resolveArtifactDisclosure(
   ctx: AccessContext | undefined,
   agentId: UUID,
 ): ArtifactDisclosure {
+  if (!isRecordObject(record)) return "none"
   if (!ctx) return "full"
-  if (ctx.requesterEntityId === agentId) return "full"
+  if (!isRecordObject(ctx)) return "none"
+  if (!hasVisibleText(ctx.requesterEntityId)) return "none"
+  if (hasVisibleText(agentId) && ctx.requesterEntityId === agentId) {
+    return "full"
+  }
   const actor = actorFromAccessContext(ctx, agentId)
 
   if (actor.role === "OWNER" || actor.role === "ADMIN") return "full"
-  const grants = record.grants ?? record.share?.grants
+  const grants = record.grants !== undefined
+    ? record.grants
+    : isRecordObject(record.share)
+    ? record.share.grants
+    : undefined
+  if (grants !== undefined && !Array.isArray(grants)) return "none"
   let hasFullGrant = false
-  for (const grant of grants ?? []) {
-    if (grant.entityId !== ctx.requesterEntityId) continue
-    if (grant.mode !== "full") return "redacted"
-    hasFullGrant = true
+  let hasRedactedGrant = false
+  if (grants !== undefined) {
+    for (let index = 0; index < grants.length; index++) {
+      if (!(index in grants)) return "none"
+      const grant = grants[index]
+      if (!isRecordObject(grant)) return "none"
+      if (grant.entityId !== ctx.requesterEntityId) continue
+      if (grant.mode === "full") {
+        hasFullGrant = true
+        continue
+      }
+      if (grant.mode === "redacted") {
+        hasRedactedGrant = true
+        continue
+      }
+      return "none"
+    }
   }
+  if (hasRedactedGrant) return "redacted"
   if (hasFullGrant) return "full"
 
+  if (!isMemoryScope(record.scope)) return "none"
   if (
     actor.role === "UNRESOLVED"
     && record.scope !== "global"
@@ -138,13 +179,16 @@ export function selectDisclosedArtifactUrl(
   disclosure: ArtifactDisclosure,
   urls: ArtifactVariantUrls,
 ): DisclosedArtifactUrl | null {
-  if (disclosure === "none") return null
+  if (!isRecordObject(urls)) return null
   if (disclosure === "redacted") {
-    return typeof urls.redactedUrl === "string" && urls.redactedUrl.length > 0
+    return hasVisibleText(urls.redactedUrl)
       ? { disclosure, url: urls.redactedUrl, redacted: true }
       : null
   }
-  return typeof urls.fullUrl === "string" && urls.fullUrl.length > 0
-    ? { disclosure, url: urls.fullUrl, redacted: false }
-    : null
+  if (disclosure === "full") {
+    return hasVisibleText(urls.fullUrl)
+      ? { disclosure, url: urls.fullUrl, redacted: false }
+      : null
+  }
+  return null
 }
