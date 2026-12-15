@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { sameJson } from "../src/index.vibe"
+
+describe("sameJson non-finite numbers", () => {
+  it.effect("calls no unreadable number the same note as null", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(sameJson({ count: Number.NaN }, { count: null }), false)
+      assert.strictEqual(sameJson({ count: Number.NaN }, { count: Number.NaN }), true)
+      assert.strictEqual(sameJson([undefined], [null]), false)
+    })
+  })
+})

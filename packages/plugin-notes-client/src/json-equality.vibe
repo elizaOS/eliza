@@ -7,6 +7,8 @@ module edge {
       return "{" + Object.keys(record).filter((key) => record[key] !== undefined).sort()
         .map((key) => JSON.stringify(key) + ":" + canonical(record[key])).join(",") + "}"
     }
+    if (typeof value === "number" && !Number.isFinite(value)) return `#${String(value)}`
+    if (value === undefined) return "#undefined"
     return JSON.stringify(value) ?? "null"
   }
   /** @throws {never} */
