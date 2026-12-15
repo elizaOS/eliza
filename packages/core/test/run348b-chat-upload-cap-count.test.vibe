@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { maxRawBytesForBase64 } from "../src/chat-upload-limits.vibe"
+
+it("No chat upload cap reads below nothing", () => {
+  assert.strictEqual(maxRawBytesForBase64(-8), 0)
+  assert.strictEqual(maxRawBytesForBase64(Number.NaN), 0)
+  assert.strictEqual(maxRawBytesForBase64(8), 6)
+})
