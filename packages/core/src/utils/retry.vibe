@@ -92,18 +92,22 @@ export function resolveRetryConfig(
   defaults: Required<RetryConfig>,
   overrides?: RetryConfig,
 ): Required<RetryConfig> {
+  const finiteOr = (value: number, fallback: number): number =>
+    Number.isFinite(value) ? value : fallback
   const attempts = Math.max(
     1,
-    Math.round(clampNumber(overrides?.attempts, defaults.attempts, 1)),
+    Math.round(clampNumber(overrides?.attempts, finiteOr(defaults.attempts, 1), 1)),
   )
   const minDelayMs = Math.max(
     0,
-    Math.round(clampNumber(overrides?.minDelayMs, defaults.minDelayMs, 0)),
+    Math.round(clampNumber(overrides?.minDelayMs, finiteOr(defaults.minDelayMs, 0), 0)),
   )
   const maxDelayMs = Math.max(
     minDelayMs,
-    Math.round(clampNumber(overrides?.maxDelayMs, defaults.maxDelayMs, 0)),
+    Math.round(
+      clampNumber(overrides?.maxDelayMs, finiteOr(defaults.maxDelayMs, minDelayMs), 0),
+    ),
   )
-  const jitter = clampNumber(overrides?.jitter, defaults.jitter, 0, 1)
+  const jitter = clampNumber(overrides?.jitter, finiteOr(defaults.jitter, 0), 0, 1)
   return { attempts, minDelayMs, maxDelayMs, jitter }
 }
