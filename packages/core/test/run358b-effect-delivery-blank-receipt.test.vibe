@@ -6,4 +6,6 @@ it("No application is proved by a receipt id that names nothing", () => {
   assert.isFalse(effectDeliveryBindingProvesApplication(blank))
   const named = bindEffectDelivery({ text: "done", effectReceiptIds: ["r1"] } as never, "done", ["r1"], true)
   assert.isTrue(effectDeliveryBindingProvesApplication(named))
+  const malformed = bindEffectDelivery({ text: "done", effectReceiptIds: [42] } as never, "done", [42] as never, true)
+  assert.isFalse(effectDeliveryBindingProvesApplication(malformed))
 })
