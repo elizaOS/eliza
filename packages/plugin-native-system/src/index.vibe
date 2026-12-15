@@ -46,11 +46,11 @@ export effect function readNativeLocale(
     return try webLocaleFallback(options)
   }
   const native = tryPromise(() => device.getLocaleInfo()) catch () => undefined
-  if (native === undefined) {
+  if (native === undefined || native.locale.trim() === "") {
     return try webLocaleFallback(options)
   }
   return {
-    locale: native.locale,
+    locale: native.locale.trim(),
     hour24: native.hour24,
     source: "native",
     nativeAvailable: true,
