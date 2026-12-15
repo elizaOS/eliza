@@ -52,9 +52,36 @@ function toViewRows(ownerId: string, state: Todos): TodoViewRow[] {
   return state.todos.map((value) => ({ listOwner: ownerId, value }))
 }
 
+const TODO_RENDER_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+const TODO_RENDER_BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, lone surrogates, private-use or
+// unassigned code points, noncharacters) name nothing here: a value made only
+// of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; blank edges are stripped and a
+// visible value is otherwise returned unmutated. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible. A lone mark
+// dangling after whitespace at the trailing edge is stripped with it.
+export function todoRenderText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(TODO_RENDER_BLANK_EDGE, "").replace(/\s[\p{M}\s]*$/u, "")
+  return cleaned.replace(TODO_RENDER_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+export function todoRenderId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (todoRenderText(trimmed) !== trimmed) return undefined
+  return trimmed.replace(TODO_RENDER_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 export function renderTodos(todos: readonly Todo[], includeClosed: boolean): string {
-  const shown = todos.filter((todo) => includeClosed || todo.todoStatus === "TodoPending" || todo.todoStatus === "TodoInProgress")
-  return shown.length === 0 ? "" : ["# Current todos", ...shown.map((todo) => `- ${statusMarks[todo.todoStatus]} ${todo.content} (t-${todo.todoId})`)].join("\n")
+  const shown = todos.filter((todo) => (includeClosed || todo.todoStatus === "TodoPending" || todo.todoStatus === "TodoInProgress") && todoRenderText(todo.content) !== undefined)
+  return shown.length === 0 ? "" : ["# Current todos", ...shown.map((todo) => `- ${statusMarks[todo.todoStatus]} ${todoRenderText(todo.content) ?? todo.content} (t-${todo.todoId})`)].join("\n")
 }
 
 const loosePunctuation = /(?<![\p{L}\p{N}])#|#(?=[\p{L}\p{N}])|(?!#)\p{P}/gu
@@ -431,7 +458,7 @@ export const todosAction = defineAction(todoActionInstance, {
         return {
           filed: [] as const,
           text: renderTodos(todos, true) || "Your to-do list is empty.",
-          data: { count: todos.length },
+          data: { count: todos.filter((todo) => todoRenderText(todo.content) !== undefined).length },
         }
       }),
     Clear: (input, tools) =>
@@ -466,7 +493,7 @@ export const currentTodosProvider = defineProvider(currentTodosProviderInstance,
     const ownerId = ownerOf(runtime)
     const rows = await service.list(ownerId, { tag: "EveryTodo" })
     const todos = rows.map((r) => r.value)
-    return { text: renderTodos(todos, false), data: { count: todos.length } }
+    return { text: renderTodos(todos, false), data: { count: todos.filter((todo) => (todo.todoStatus === "TodoPending" || todo.todoStatus === "TodoInProgress") && todoRenderText(todo.content) !== undefined).length } }
   },
 })
 
