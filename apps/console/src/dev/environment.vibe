@@ -82,7 +82,7 @@ module node {
   export function hostName(host: string | undefined): string {
     if (host === undefined) return ""
     const name = host.startsWith("[") ? host.slice(0, host.indexOf("]") + 1) : host.split(":")[0]
-    return name.endsWith(".") ? name.slice(0, -1) : name
+    return (name.endsWith(".") ? name.slice(0, -1) : name).toLowerCase()
   }
 
   function cookieOf(request: IncomingMessage): string {
