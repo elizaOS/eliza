@@ -15,5 +15,6 @@ function paragraphText(node: unknown): string | undefined {
 
 test("an empty state with a blank title still says something", () => {
   expect(paragraphText(EmptyState({ title: "   " }))).toBe("Nothing to show yet");
+  expect(paragraphText(EmptyState({ title: "\u200b" }))).toBe("Nothing to show yet");
   expect(paragraphText(EmptyState({ title: "No chats yet" }))).toBe("No chats yet");
 });
