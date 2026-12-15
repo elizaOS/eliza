@@ -47,7 +47,8 @@ const listedTokens: Record<string, readonly string[]> = {
 export const familyNames: Record<WalletFamily, WalletFamilyName> = { EvmWallet: "evm", SolanaWallet: "solana" }
 
 export function familyOf(name: string): WalletFamily | undefined {
-  return name === "evm" ? "EvmWallet" : name === "solana" ? "SolanaWallet" : undefined
+  const folded = name.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/gu, "").trim().toLowerCase()
+  return folded === "evm" ? "EvmWallet" : folded === "solana" ? "SolanaWallet" : undefined
 }
 
 function listed(text: string): string[] {
