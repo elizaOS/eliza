@@ -1,0 +1,41 @@
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import type { UUID } from "@elizaos/core"
+import { openSqliteAdapter } from "../src/index.vibe"
+
+const AGENT = "00000000-0000-0000-0000-000000000001" as UUID
+
+it.effect("returns no cached embeddings by a match count below zero", effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const fs = try FileSystem.FileSystem
+      const path = try Path.Path
+      const folder = try fs.makeTempDirectoryScoped()
+      const adapter = try openSqliteAdapter({ path: path.join(folder, "cached.sqlite"), agentId: AGENT })
+      try tryPromise(async () => {
+        const memory = (id: string) => ({
+          memory: {
+            id, agentId: AGENT,
+            entityId: "00000000-0000-0000-0000-000000000030",
+            roomId: "00000000-0000-0000-0000-000000000040",
+            content: { text: "ada" }, embedding: [1, 0], createdAt: 1000,
+          },
+          tableName: "memories",
+        })
+        await adapter.createMemories([
+          memory("00000000-0000-0000-0000-000000000050"),
+          memory("00000000-0000-0000-0000-000000000051"),
+        ] as never)
+        const asked = {
+          query_table_name: "memories", query_field_name: "content",
+          query_field_sub_name: "text", query_input: "ada", query_threshold: 0,
+        }
+        assert.deepStrictEqual(await adapter.getCachedEmbeddings({ ...asked, query_match_count: -1 } as never), [])
+        assert.strictEqual((await adapter.getCachedEmbeddings({ ...asked, query_match_count: 1 } as never)).length, 1)
+        assert.strictEqual((await adapter.getCachedEmbeddings({ ...asked, query_match_count: Number.POSITIVE_INFINITY } as never)).length, 2)
+        assert.deepStrictEqual(await adapter.getCachedEmbeddings({ ...asked, query_match_count: Number.NaN } as never), [])
+        assert.strictEqual((await adapter.getCachedEmbeddings({ ...asked, query_match_count: 1.9 } as never)).length, 1)
+      })
+    })
+  }
+})
