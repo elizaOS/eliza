@@ -23,4 +23,5 @@ it("call no blank-rendering post a duplicate", () => {
   assert.strictEqual(isDuplicateTweetText("\u200b", ["\u200b", "hello world"]), false)
   assert.strictEqual(isDuplicateTweetText("hello world", ["\u11A7", "hello world"]), true)
   assert.strictEqual(isDuplicateTweetText("hello world", ["\u200b"]), false)
+  assert.strictEqual(isDuplicateTweetText("hello\u200bworld", ["helloworld"]), true)
 })

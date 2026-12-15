@@ -246,15 +246,16 @@ export function xDuplicateText(value: string | undefined): string | undefined {
 export function isDuplicateTweetText(candidate: string, recentPosts: readonly string[]): boolean {
   const visible = xDuplicateText(candidate)
   if (visible === undefined) return false
-  const trimmed = visible
+  const trimmed = visible.replace(X_DUPLICATE_BLANK_RENDERING, "")
   const candidateWords = normalizeTweetWords(trimmed)
   const candidateSet = new Set(candidateWords)
 
   for (const earlier of recentPosts) {
     const earlierTrimmed = xDuplicateText(earlier)
     if (earlierTrimmed === undefined) continue
-    if (trimmed === earlierTrimmed) return true
-    const earlierWords = normalizeTweetWords(earlierTrimmed)
+    const earlierVisible = earlierTrimmed.replace(X_DUPLICATE_BLANK_RENDERING, "")
+    if (trimmed === earlierVisible) return true
+    const earlierWords = normalizeTweetWords(earlierVisible)
     if (candidateWords.length === 0 || earlierWords.length === 0) continue
     if (
       containsWordSubsequence(candidateWords, earlierWords) ||
