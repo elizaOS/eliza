@@ -1,0 +1,21 @@
+import { assert, it } from "@effect/vitest"
+import { verifyEntitlement } from "../src/client/entitlement.vibe"
+
+const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url")
+
+it("An entitlement written for a later version is refused", async () => {
+  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])
+  const jwk = await crypto.subtle.exportKey("jwk", pair.publicKey)
+  const now = Math.floor(Date.now() / 1000)
+  const token = async (ver: number) => {
+    const head = encode({ alg: "ES256", typ: "eliza-entitlement+jwt", kid: "main" })
+    const body = encode({ iss: "issuer", aud: "audience", sub: "user", org: "org", jti: "token", iat: now, exp: now + 600, ver, plan: { id: "pro", name: "Pro", status: "active" }, plan_ends_at: null, services: ["inference"], plan_allowance: null })
+    const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, pair.privateKey, new TextEncoder().encode(`${head}.${body}`))
+    return `${head}.${body}.${Buffer.from(signature).toString("base64url")}`
+  }
+  const expected = { keys: [{ kid: "main", kty: "EC", crv: "P-256", x: jwk.x ?? "", y: jwk.y ?? "" }], issuer: "issuer", audience: "audience", userId: "user", organizationId: "org", now: Date.now() }
+  assert.strictEqual((await verifyEntitlement(await token(3), expected as never)).ver, 3)
+  let refused = false
+  try { await verifyEntitlement(await token(4), expected as never) } catch { refused = true }
+  assert.strictEqual(refused, true)
+})

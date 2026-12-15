@@ -131,7 +131,7 @@ export async function verifyEntitlement(token: string, expected: EntitlementExpe
   const read = readClaims(jsonOf(body))
   if (read._tag === "None") throw invalid("BadClaims")
   const claims = read.value
-  if (claims.ver < entitlementVersion) throw invalid("WrongVersion")
+  if (claims.ver !== entitlementVersion) throw invalid("WrongVersion")
   if (claims.iss !== expected.issuer) throw invalid("WrongIssuer")
   if (claims.aud !== expected.audience) throw invalid("WrongAudience")
   if (claims.sub !== expected.userId) throw invalid("WrongSubject")
