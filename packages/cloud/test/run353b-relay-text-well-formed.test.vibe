@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { encodeClientFrame, encodeWireFrame } from "../src/client/relay-codec.vibe"
+
+it("No relay frame sends text that is not well-formed", () => {
+  assert.strictEqual(encodeClientFrame({ kind: "tts", id: "1", text: "\uD800", flush: false }), undefined)
+  assert.strictEqual(encodeWireFrame({ kind: "stt", event: "final" as never, transcript: "\uD800" }), undefined)
+  assert.ok(encodeClientFrame({ kind: "tts", id: "1", text: "hello", flush: false }))
+})
