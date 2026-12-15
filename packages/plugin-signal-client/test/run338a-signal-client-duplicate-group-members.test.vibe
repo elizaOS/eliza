@@ -18,9 +18,11 @@ describe("signal group duplicate members", () => {
     const client = signalAccountClient(transport)
     try client.createGroup({ title: "Crew", members: ["aci:alice", " aci:alice ", "aci:bob", " "] })
     try client.addGroupMembers("group-1", ["aci:carol", "aci:carol"])
+    try client.updateGroup("group-1", { title: "Crew 2", adminOnly: true })
     try Effect.try(() => assert.deepStrictEqual(bodies, [
       { title: "Crew", members: ["aci:alice", "aci:bob"] },
       { members: ["aci:carol"] },
+      { title: "Crew 2", adminOnly: true },
     ]))
   })
 })

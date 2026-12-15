@@ -286,6 +286,7 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
     uploadAttachment: (input) => call(SignalAttachmentDataWire, "POST", "/attachments", input),
     getAttachment: (id) => call(SignalAttachmentDataWire, "GET", `/attachments/${encoded(id)}`),
     createGroup: (input) => call(SignalChatWire, "POST", "/groups", { ...input, members: uniqueMembers(input.members) }),
+    // SignalUpdateGroupInput carries no member list (title/description/adminOnly/promoteAdmin/demoteAdmin only), so no member can reach the transport here; createGroup/addGroupMembers are the member paths and both go through uniqueMembers.
     updateGroup: (id, input) => call(SignalChatWire, "PATCH", `/groups/${encoded(id)}`, input),
     addGroupMembers: (id, members) => call(SignalChatWire, "POST", `/groups/${encoded(id)}/members`, { members: uniqueMembers(members) }),
     removeGroupMember: (id, aci) => call(SignalChatWire, "DELETE", `/groups/${encoded(id)}/members/${encoded(aci)}`),
