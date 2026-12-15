@@ -221,7 +221,7 @@ export function deletionNoticeOf(entry: DeferredDeletionEntry): DeletionNoticeVi
   const kind = recordKindOf(entry.kind)
   return {
     key: `${kind}:${entry.id}`,
-    title: entry.title ?? `Selected ${NOUNS[kind]}`,
+    title: entry.title?.trim() ? entry.title : `Selected ${NOUNS[kind]}`,
     notice,
     message: messageOf(notice),
     canUndo: offersUndo(notice),
