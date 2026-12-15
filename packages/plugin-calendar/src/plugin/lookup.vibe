@@ -5,8 +5,8 @@ import type { CalendarEvent } from "@elizaos/plugin-calendar-client"
 const unasked = new Set(["a", "an", "the", "my", "our", "your", "his", "her", "their", "with", "and", "at", "in", "on", "of", "for", "to", "from", "about", "me", "i", "is", "are",
   "was", "what", "what's", "whats", "when", "where", "which", "any", "event", "events", "calendar"])
 const denseScript = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
-const folded = (text: string) => text.normalize("NFKC").toLowerCase().trim()
-const latinFolded = (text: string) => text.normalize("NFKC").normalize("NFD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFKC").toLowerCase().trim()
+const folded = (text: string) => text.replace(/[\u200B-\u200D\uFEFF]/g, "").normalize("NFKC").toLowerCase().trim()
+const latinFolded = (text: string) => text.replace(/[\u200B-\u200D\uFEFF]/g, "").normalize("NFKC").normalize("NFD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFKC").toLowerCase().trim()
 const words = (text: string, norm: (s: string) => string) => norm(text).split(/[^\p{L}\p{N}'’]+/u).map((word) => word.replace(/^['’]+|['’]+$/gu, "")).filter((word) => word !== "")
 
 function forms(word: string): readonly string[] {

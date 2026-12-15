@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { lookupMatches } from "../src/plugin/lookup.vibe"
+
+describe("lookupMatches zero-width query", () => {
+  it.effect("finds the event its zero-width lookup query names", effect () => {
+    const events = [
+      { title: "Standup", description: "", location: "", attendees: [] },
+      { title: "Dentist", description: "", location: "", attendees: [] },
+    ]
+    try Effect.try(() => {
+      assert.deepStrictEqual(lookupMatches(events as never, "stand\u200bup").map((event) => event.title), ["Standup"])
+    })
+  })
+})
