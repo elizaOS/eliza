@@ -1,0 +1,16 @@
+// spec/inbox/unsubscribe.md, "Story: Unsubscribe safely without SSRF or unauthorized actions"
+import { assert, it } from "@effect/vitest"
+import { extractAsciiEmailAddress, isSafeHeaderEmailAddress } from "../src/inbox/email-address.vibe"
+import { parseMailtoUnsubscribe } from "../src/inbox/unsubscribe.vibe"
+
+it("reads an email address whose local part holds RFC 5322 atext characters whole", () => {
+  assert.equal(extractAsciiEmailAddress("O'Brien <o'brien@example.com>"), "o'brien@example.com")
+  assert.equal(extractAsciiEmailAddress("first=last@example.com"), "first=last@example.com")
+  assert.equal(extractAsciiEmailAddress("user!name@example.com"), "user!name@example.com")
+  assert.isTrue(isSafeHeaderEmailAddress("o'brien@example.com"))
+  assert.deepEqual(parseMailtoUnsubscribe("mailto:o'brien@example.com?subject=Unsubscribe"), {
+    recipient: "o'brien@example.com",
+    subject: "Unsubscribe",
+    body: null,
+  })
+})
