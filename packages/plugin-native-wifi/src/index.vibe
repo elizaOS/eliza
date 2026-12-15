@@ -14,12 +14,12 @@ export effect function openNativeWifiPanel(requestedNetworkId: string, device: W
 
 export effect function joinNativeWifi(network: ConnectOptions, device: WiFiClient = wifiClient()) {
   const capabilities = tryPromise(() => device.getCapabilities()) catch () => undefined
-  if (capabilities !== undefined && !capabilities.approvedJoin && capabilities.internetPanel) {
+  if (capabilities !== undefined && capabilities.approvedJoin === false && capabilities.internetPanel === true) {
     const panel = try tryPromise(() => device.openInternetPanel())
     const receipt: ApprovedJoinResult = { status: "savedNetwork" }
     return { receipt, report: wifiJoinReport(network.ssid, panel === "Opened", { tag: "WifiNoAnswer" }) }
   }
-  if (capabilities !== undefined && !capabilities.approvedJoin && !capabilities.internetPanel) {
+  if (capabilities !== undefined && capabilities.approvedJoin === false && capabilities.internetPanel === false) {
     const receipt: ApprovedJoinResult = { status: "notConnected" }
     return { receipt, report: wifiJoinReport(network.ssid, false, { tag: "WifiDisconnected" }) }
   }

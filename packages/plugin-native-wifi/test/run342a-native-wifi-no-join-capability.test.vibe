@@ -10,9 +10,16 @@ describe("joinNativeWifi no join capability", () => {
       openInternetPanel: async () => "Refused",
     }
     const joined = try joinNativeWifi({ ssid: "HomeWifi" }, device as never)
+    const partial = {
+      getCapabilities: async () => ({ sdk: 28 }),
+      addNetworkWithApproval: async () => { joins += 1; return { status: "connected" } },
+      openInternetPanel: async () => "Refused",
+      getConnectivity: async () => ({ ssid: "HomeWifi", validated: true, captivePortal: false }),
+    }
+    try joinNativeWifi({ ssid: "HomeWifi" }, partial as never)
     try Effect.try(() => {
       assert.strictEqual(joined.report, "WifiNotJoined")
-      assert.strictEqual(joins, 0)
+      assert.strictEqual(joins, 1)
     })
   })
 })
