@@ -1,0 +1,28 @@
+// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
+import { assert, it } from "@effect/vitest"
+import { todoStatusFilterId, todoStatusFilterText, todoStatusFilterValue } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(todoStatusFilterText("\u200b"), undefined)
+  assert.strictEqual(todoStatusFilterText("\u2800"), undefined)
+  assert.strictEqual(todoStatusFilterText("\uFFFC"), undefined)
+  assert.strictEqual(todoStatusFilterText("\u{16FE4}"), undefined)
+  assert.strictEqual(todoStatusFilterText("\u11A7"), undefined)
+  assert.strictEqual(todoStatusFilterText("\u11FF"), undefined)
+  assert.strictEqual(todoStatusFilterText("\u0301"), undefined)
+  assert.strictEqual(todoStatusFilterText("\uFFFF"), undefined)
+  assert.strictEqual(todoStatusFilterText("\uD800"), undefined)
+  assert.strictEqual(todoStatusFilterText("\uE000"), undefined)
+  assert.strictEqual(todoStatusFilterText("\u0378"), undefined)
+  assert.strictEqual(todoStatusFilterText("e\u0301"), "e\u0301")
+  assert.strictEqual(todoStatusFilterText("report\u200b"), "report")
+  assert.strictEqual(todoStatusFilterText("Ana \u0301"), "Ana")
+})
+
+it("widen no to-do status filter by blank-rendering characters", () => {
+  assert.strictEqual(todoStatusFilterValue("pend\u200bing"), "pending")
+  assert.strictEqual(todoStatusFilterValue("\u200b"), undefined)
+  assert.strictEqual(todoStatusFilterValue("completed"), "completed")
+  assert.strictEqual(todoStatusFilterId("pending"), "pending")
+  assert.strictEqual(todoStatusFilterId("pend\u200bing"), undefined)
+})
