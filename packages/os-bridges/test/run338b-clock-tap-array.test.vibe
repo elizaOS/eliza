@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { clockAlertsClient, type ClockAlertsPlugin } from "../src/bridges/clock-alerts.vibe"
+
+it("An array reply is not a pending tap", async () => {
+  const plugin = { pendingTap: async () => [] } as unknown as ClockAlertsPlugin
+  await assert.rejects(clockAlertsClient(plugin).pendingTap())
+  const none = { pendingTap: async () => ({}) } as unknown as ClockAlertsPlugin
+  assert.strictEqual(await clockAlertsClient(none).pendingTap(), null)
+})
