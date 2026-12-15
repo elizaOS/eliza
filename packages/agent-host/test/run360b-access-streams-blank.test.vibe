@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { streamNames } from "../src/access/http.vibe"
+
+it("Event streams read past a blank entry", () => {
+  assert.deepStrictEqual(streamNames("turns, events,"), ["turns", "events"])
+  assert.deepStrictEqual(streamNames("   "), [])
+  assert.deepStrictEqual(streamNames(null), [])
+})

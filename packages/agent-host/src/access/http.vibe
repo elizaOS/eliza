@@ -56,6 +56,10 @@ module node {
     }
   }
 
+  export function streamNames(listed: string | null): string[] {
+    return listed?.split(",").map((stream) => stream.trim()).filter((stream) => stream !== "") ?? []
+  }
+
   function subscription(query: string, authorization: string | undefined): Parsed {
     const params = new URLSearchParams(query)
     const keys = [...params.keys()]
@@ -64,7 +68,7 @@ module node {
       id: "events", method: "events_subscribe",
       payload: {
         ...Object.fromEntries(params),
-        streams: params.get("streams")?.split(",") ?? [],
+        streams: streamNames(params.get("streams")),
         ...(authorization === undefined ? {} : { headers: { authorization } }),
       },
     })))
@@ -134,4 +138,4 @@ module node {
     return { port: address.port, close }
   }
 }
-export { listenOnHttp } from node
+export { listenOnHttp, streamNames } from node
