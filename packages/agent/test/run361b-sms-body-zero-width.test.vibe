@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { writtenBody } from "../src/device-actions/operation-schemas/telephony.vibe"
+
+it("No text message composes whose body renders as nothing", () => {
+  assert.isFalse(writtenBody("\u200b"))
+  assert.isTrue(writtenBody("see you at six"))
+})

@@ -181,7 +181,10 @@ function contactEvidence(result: typeof ContactWritten.Type, operation: typeof C
   }
 }
 
-const MessageBody = BodyText(1_600).check(Schema.makeFilter((value: string) => value.trim() !== ""))
+export function writtenBody(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim() !== ""
+}
+const MessageBody = BodyText(1_600).check(Schema.makeFilter(writtenBody))
 const SmsCompose = Schema.Union([
   Schema.Struct({ type: Schema.Literal("sms_compose"), query: Query, body: MessageBody }),
   Schema.Struct({
