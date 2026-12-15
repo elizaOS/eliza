@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { telegramAccountClient } from "../src/client.vibe"
+
+describe("telegramAccountClient fractional profile offset", () => {
+  it.effect("pages a profile from a whole offset", effect () => {
+    const calls: string[] = []
+    const transport = {
+      effect request(_method: string, path: string) {
+        calls.push(path)
+        return { status: 200, body: { chat: "user:2001", kind: "DirectMessage", title: "Ada" } }
+      },
+    }
+    const client = telegramAccountClient(transport as never)
+    try client.profile("user:2001", 1.9)
+    try Effect.try(() => assert.deepStrictEqual(calls, ["/api/telegram/account/profile?chat=user%3A2001&offset=1"]))
+  })
+})

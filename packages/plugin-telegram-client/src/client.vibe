@@ -161,7 +161,7 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
     requestWebApp: (input) => call(WebAppWire, "POST", "/web-app", input),
     markRead: (chat, upTo) => call(ReadWire, "POST", "/read", { chat, upTo }),
     mute: (chat, muted) => call(MuteWire, "POST", "/mute", { chat, muted }),
-    profile: (chat, offset, limit) => call(PeerProfileWire, "GET", `/profile${query({ chat, offset, limit })}`),
+    profile: (chat, offset, limit) => call(PeerProfileWire, "GET", `/profile${query({ chat, offset: offset === undefined ? undefined : Math.max(0, Math.floor(offset)), limit })}`),
     updateMeProfile: (input) => call(MeProfileWire, "POST", "/me/profile", input),
     resolve: (name) => call(PersonWire, "GET", `/resolve${query({ name })}`),
     contacts: () => call(Schema.Array(PersonWire), "GET", "/contacts"),
