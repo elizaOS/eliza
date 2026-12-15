@@ -648,6 +648,32 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
         try Effect.try(() => assert.strictEqual(escapedVoice[0]?.text, "Hello"))
         try Effect.try(() => assert.strictEqual(escapedVoice[1]?.speakerLabel, "Alice"))
         try Effect.try(() => assert.strictEqual(escapedVoice[1]?.text, "Hello again."))
+        const nonCueBlocks = parseWebVtt(
+          [
+            "WEBVTT",
+            "",
+            "NOTE exported by recorder",
+            "00:00:01.000 --> 00:00:02.000",
+            "This comment is not speech",
+            "",
+            "STYLE",
+            "::cue { color: lime }",
+            "00:00:03.000 --> 00:00:04.000",
+            "Styled text is not speech",
+            "",
+            "REGION",
+            "id:fred",
+            "00:00:05.000 --> 00:00:06.000",
+            "Region text is not speech",
+            "",
+            "1",
+            "00:00:07.000 --> 00:00:09.000",
+            "Alice: Real speech",
+          ].join("\n"),
+        )
+        try Effect.try(() => assert.strictEqual(nonCueBlocks.length, 1))
+        try Effect.try(() => assert.strictEqual(nonCueBlocks[0]?.speakerLabel, "Alice"))
+        try Effect.try(() => assert.strictEqual(nonCueBlocks[0]?.text, "Real speech"))
         const botArtifact = try Effect.try(() =>
           buildZoomBotMeetingArtifact({
             artifactId: "zoom-bot:1",

@@ -587,7 +587,7 @@ export function parseWebVtt(value: string): VttCue[] {
     .replace(/^\uFEFF/, "")
     .split(/\r?\n\r?\n+/)
     .map((block) => block.trim())
-    .filter((block) => block && !block.startsWith("WEBVTT"))
+    .filter((block) => block && !block.startsWith("WEBVTT") && !/^(?:NOTE|STYLE|REGION)(?=$|[ \t\r\n])/.test(block))
   const cues: VttCue[] = []
   for (const block of blocks) {
     const lines = block.split(/\r?\n/)
