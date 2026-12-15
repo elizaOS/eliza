@@ -4,8 +4,18 @@ import { adoptEarlierClock } from "../src/adopt.vibe"
 describe("adoptEarlierClock zero-width sound", () => {
   it.effect("adopts the alarm sound its zero-width characters hide", effect () => {
     const kept = try adoptEarlierClock(JSON.stringify({
-      alarms: [{ hour: 7, minute: 0, label: "Gym", sound: "Chi\u200bme" }],
+      alarms: [
+        { hour: 7, minute: 0, label: "Gym", sound: "Chi\u200bme" },
+        { hour: 8, minute: 0, label: "Run", sound: "Chi\ufeffme" },
+        { hour: 9, minute: 0, label: "Swim", sound: "Chi\u200dme" },
+        { hour: 10, minute: 0, label: "Read", sound: "Nope" },
+      ],
     }), { now: 1700000000000, zone: "UTC" })
-    try Effect.try(() => assert.strictEqual(kept.alarms.items[0]?.sound, "Chime"))
+    try Effect.try(() => {
+      assert.strictEqual(kept.alarms.items[0]?.sound, "Chime")
+      assert.strictEqual(kept.alarms.items[1]?.sound, "Chime")
+      assert.strictEqual(kept.alarms.items[2]?.sound, "Chime")
+      assert.strictEqual(kept.alarms.items[3]?.sound, "Radar")
+    })
   })
 })
