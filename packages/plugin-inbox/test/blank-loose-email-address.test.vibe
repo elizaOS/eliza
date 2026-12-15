@@ -23,4 +23,6 @@ it("extract no loose email address by blank-rendering text", () => {
   assert.strictEqual(extractLooseEmailAddress("ana@example.com"), "ana@example.com")
   assert.strictEqual(extractLooseEmailAddress("\u200b@example.com"), null)
   assert.strictEqual(extractLooseEmailAddress("ana\u11A7@example.com"), null)
+  assert.strictEqual(extractLooseEmailAddress("\u0301@example.com"), null)
+  assert.strictEqual(extractLooseEmailAddress("e\u0301@example.com"), "e\u0301@example.com")
 })

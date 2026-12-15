@@ -103,7 +103,7 @@ function extractLooseToken(value: string): string | null {
     value,
     isLooseAddressCharacter,
     isLooseAddressCharacter,
-    (local, domain) => local.length > 0 && domain.includes(".") && !domain.startsWith(".") && !domain.endsWith("."),
+    (local, domain) => inboxEmailText(local) !== undefined && inboxEmailText(domain) !== undefined && local.length > 0 && domain.includes(".") && !domain.startsWith(".") && !domain.endsWith("."),
   )
 }
 
