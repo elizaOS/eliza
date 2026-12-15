@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { imageAdmitted } from "../src/documents/images.vibe"
+
+describe("imageAdmitted type parameters", () => {
+  it.effect("admits the scan image its type parameters name", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(imageAdmitted({ type: "image/png; charset=binary", size: 10 }), true)
+      assert.strictEqual(imageAdmitted({ type: "image/gif; charset=binary", size: 10 }), false)
+    })
+  })
+})
