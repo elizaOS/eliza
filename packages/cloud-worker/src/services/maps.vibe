@@ -108,8 +108,8 @@ function providerRefusal(code: ProviderRefusal | LostReplyRefusal, now: number):
   return code === "ProviderUnavailable" ? refused("ProviderUnavailable", "NoReason", now + providerPause) : refused(code)
 }
 
-function serverTiming(phases: ReadonlyArray<Phase>): Readonly<Record<string, string>> {
-  return phases.length === 0 ? {} : { "server-timing": phases.map((phase) => `${phase.name};dur=${Math.max(0, phase.ms)}`).join(", ") }
+export function serverTiming(phases: ReadonlyArray<Phase>): Readonly<Record<string, string>> {
+  return phases.length === 0 ? {} : { "server-timing": phases.map((phase) => `${phase.name.replace(/[^A-Za-z0-9_-]+/g, "_")};dur=${Number.isFinite(phase.ms) ? Math.max(0, phase.ms) : 0}`).join(", ") }
 }
 
 function cacheControlOf({ maxAge, staleWhileRevalidate, mustRevalidate }: TileCaching): string {
