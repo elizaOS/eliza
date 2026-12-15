@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { hasCustomBaseURL } from "../src/config.vibe"
+
+describe("hasCustomBaseURL dotted first-party host", () => {
+  it.effect("reads a first-party endpoint its dotted host names", effect () => {
+    try Effect.try(() => {
+      assert.isFalse(hasCustomBaseURL("https://api.openai.com./v1"))
+      assert.isFalse(hasCustomBaseURL("https://api.cerebras.ai./v1"))
+      assert.isTrue(hasCustomBaseURL("https://example.test/v1"))
+    })
+  })
+})
