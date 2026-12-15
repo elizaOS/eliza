@@ -23,7 +23,21 @@ module node {
   export function scrubbed(value: unknown, text: string): unknown {
     if (typeof value === "string") return value.replaceAll(text, privateNotice)
     if (Array.isArray(value)) return value.map((item) => scrubbed(item, text))
-    if (value !== null && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key.replaceAll(text, privateNotice), scrubbed(item, text)]))
+    if (value !== null && typeof value === "object") {
+      const seen = new Set<string>()
+      const entries: Array<[string, unknown]> = []
+      for (const [key, item] of Object.entries(value)) {
+        let scrubbedKey = key.replaceAll(text, privateNotice)
+        if (seen.has(scrubbedKey)) {
+          let suffix = 2
+          while (seen.has(`${scrubbedKey} (${suffix})`)) suffix += 1
+          scrubbedKey = `${scrubbedKey} (${suffix})`
+        }
+        seen.add(scrubbedKey)
+        entries.push([scrubbedKey, scrubbed(item, text)])
+      }
+      return Object.fromEntries(entries)
+    }
     return value
   }
 
