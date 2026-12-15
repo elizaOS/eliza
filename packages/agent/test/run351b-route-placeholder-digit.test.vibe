@@ -6,4 +6,6 @@ it("A route placeholder may carry a digit in its name", () => {
   assert.notStrictEqual(admitted.tag, "RouteRefused")
   const refused = admitRoute([{ method: "GET", path: "/items/{2item}" }], { method: "GET", target: "/items/abc", streamed: false, body: undefined })
   assert.strictEqual(refused.tag, "RouteRefused")
+  const unsafeTarget = admitRoute([{ method: "GET", path: "/items/{item2}" }], { method: "GET", target: "/items/a b", streamed: false, body: undefined })
+  assert.strictEqual(unsafeTarget.tag, "RouteRefused")
 })
