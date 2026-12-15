@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { sanitizeSpeechText } from "../src/spoken-text.vibe"
+
+it("No spoken address strips under a port that is not a port", () => {
+  assert.ok(sanitizeSpeechText("see www.example.com:99999 now").includes("www.example.com"))
+  assert.ok(!sanitizeSpeechText("see www.example.com:8443 now").includes("www.example.com"))
+})
