@@ -46,6 +46,9 @@ export class UnionFind<T> {
   }
 
   connected(left: T, right: T): boolean {
+    if (left === right || (left !== left && right !== right)) {
+      return true
+    }
     if (!this.has(left) || !this.has(right)) {
       return false
     }

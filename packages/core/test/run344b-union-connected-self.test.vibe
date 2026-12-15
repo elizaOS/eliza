@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { UnionFind } from "../src/utils/union-find.vibe"
+
+it("A value is connected to itself in a union find", () => {
+  const groups = new UnionFind<string>()
+  assert.strictEqual(groups.connected("a", "a"), true)
+  assert.strictEqual(groups.connected("a", "b"), false)
+  groups.union("a", "b")
+  assert.strictEqual(groups.connected("a", "b"), true)
+})
