@@ -252,7 +252,7 @@ function catalogs(workspace: string): Map<string, Map<string, string>> {
     const indent = line.length - line.trimStart().length;
     const entry = /^\s*["']?([^"'\s:]+(?:\/[^"'\s:]+)?)["']?\s*:\s*["']?([^"'\s]*)["']?\s*$/.exec(line);
     if (indent === 0) {
-      block = line.startsWith("catalog:") ? "catalog" : line.startsWith("catalogs:") ? "catalogs" : undefined;
+      block = /^["']?catalog["']?\s*:/.test(line) ? "catalog" : /^["']?catalogs["']?\s*:/.test(line) ? "catalogs" : undefined;
       current = block === "catalog" ? found.set("", found.get("") ?? new Map()).get("") : undefined;
       continue;
     }
