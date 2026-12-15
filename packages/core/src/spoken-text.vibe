@@ -65,6 +65,8 @@ function splitTrailingUrlPunctuation(raw: string): {
 }
 
 function isStrippableUrl(url: string): boolean {
+  const port = /^(?:[a-z]+:\/\/|www\.)(?:[^/?#@]*@)?(?:\[[^\]]*\]|[^/?#:]*):(\d+)(?:[/?#]|$)/i.exec(url)?.[1]
+  if (port !== undefined && (Number(port) === 0 || Number(port) > 65535)) return false
   return (
     VALID_SCHEME_URL_PATTERN.test(url)
     || VALID_MAILTO_URL_PATTERN.test(url)
