@@ -150,7 +150,7 @@ export effect function selectApps(port: AppBlockerPlugin = AppBlocker) {
     throw new AppBlockSelectionRefused()
   }
   const result = try nativeReply("ElizaAppBlocker", "selectApps", SelectAppsReply, () => port.selectApps())
-  if (result.cancelled) return result
+  if (result.cancelled) return { apps: [], cancelled: true }
   const installedIds = engine === "UsageOverlay"
     ? [...new Set(result.apps.map((app) => app.packageName.trim()).filter((id) => id !== ""))]
     : []
