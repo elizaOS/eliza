@@ -1,0 +1,22 @@
+import { assert, describe, it } from "@effect/vitest"
+import { mediaDownloads } from "../src/documents/archive.vibe"
+
+describe("mediaDownloads upper-case media type", () => {
+  it.effect("downloads the media its upper-case type names", effect () => {
+    const delivered: string[] = []
+    const selection = [{ source: "photo-1", name: "photo.png", mimeType: "Image/PNG", bytes: new Uint8Array([1, 2, 3]) }]
+    const ports = {
+      effect read() { return selection },
+      effect reread() { return true },
+      ownerCurrent: () => true,
+      visible: () => true,
+      deliver: (_file: Blob, name: string) => { delivered.push(name) },
+    }
+    const downloads = try mediaDownloads(ports as never)
+    const outcome = try downloads.download(["photo-1"])
+    try Effect.try(() => {
+      assert.strictEqual(outcome.kind, "requested")
+      assert.deepStrictEqual(delivered, ["photo.png"])
+    })
+  })
+})
