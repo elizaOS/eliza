@@ -67,11 +67,13 @@ export function buildDriveQuery(filter: DriveListFilter): string {
   if (filter.fullTextContains !== undefined && filter.fullTextContains.trim() !== "") {
     clauses.push(`fullText contains '${escapeDriveQueryLiteral(filter.fullTextContains.trim())}'`)
   }
-  if (filter.modifiedAfter !== undefined && filter.modifiedAfter.trim() !== "") {
-    clauses.push(`modifiedTime > '${escapeDriveQueryLiteral(filter.modifiedAfter.trim())}'`)
+  const modifiedAfter = filter.modifiedAfter?.replace(/[\u200b\ufeff\u2060]/gu, "").trim()
+  if (modifiedAfter) {
+    clauses.push(`modifiedTime > '${escapeDriveQueryLiteral(modifiedAfter)}'`)
   }
-  if (filter.modifiedBefore !== undefined && filter.modifiedBefore.trim() !== "") {
-    clauses.push(`modifiedTime < '${escapeDriveQueryLiteral(filter.modifiedBefore.trim())}'`)
+  const modifiedBefore = filter.modifiedBefore?.replace(/[\u200b\ufeff\u2060]/gu, "").trim()
+  if (modifiedBefore) {
+    clauses.push(`modifiedTime < '${escapeDriveQueryLiteral(modifiedBefore)}'`)
   }
   if (filter.ownerEmail !== undefined && filter.ownerEmail.trim() !== "") {
     clauses.push(`'${escapeDriveQueryLiteral(filter.ownerEmail.trim())}' in owners`)
