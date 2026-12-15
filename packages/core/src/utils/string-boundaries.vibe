@@ -34,7 +34,7 @@ export function trimEndCharacters(value: string, characters: string): string {
 
 export function trimEndWhitespace(value: string): string {
   let end = value.length
-  while (end > 0 && /\s/u.test(value[end - 1])) end -= 1
+  while (end > 0 && /[\s\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\ufffc]/u.test(value[end - 1])) end -= 1
   return end === value.length ? value : value.slice(0, end)
 }
 
