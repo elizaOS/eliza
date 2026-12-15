@@ -7,7 +7,7 @@ module edge {
   declare const WebSocketPair: new () => { 0: CloudSocket; 1: CloudSocket }
 
   export async function dialSocket(url: string, headers: Readonly<Record<string, string>>, signal: AbortSignal): Promise<WebSocket> {
-    const upgraded: Upgraded = await fetch(url.replace(/^ws(s?):/, "http$1:"), { headers: { ...headers, Upgrade: "websocket" }, redirect: "manual", signal })
+    const upgraded: Upgraded = await fetch(url.replace(/^wss:/i, "https:").replace(/^ws:/i, "http:"), { headers: { ...headers, Upgrade: "websocket" }, redirect: "manual", signal })
     const socket = upgraded.webSocket
     if (upgraded.status !== 101 || !socket) throw new Error(`the socket upgrade answered ${upgraded.status}`)
     socket.accept()
