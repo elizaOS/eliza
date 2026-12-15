@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { isSyntheticConversationArtifactText } from "../src/utils/synthetic-conversation-artifact.vibe"
+
+it("A synthetic summary is read however it is spaced", () => {
+  assert.isTrue(isSyntheticConversationArtifactText("conversation  summary of earlier turns"))
+  assert.isTrue(isSyntheticConversationArtifactText("conversation\tsummary of earlier turns"))
+  assert.isFalse(isSyntheticConversationArtifactText("a summary of the conversation"))
+})

@@ -8,7 +8,7 @@ export function isSyntheticConversationArtifactText(text: string): boolean {
   const trimmed = text.trim()
   return (
     SYNTHETIC_MARKER_RE.test(trimmed)
-    || /\b(?:conversation summary|compacted prior planner|compactor|summary mode)\b/i.test(trimmed)
+    || /\b(?:conversation\s+summary|compacted\s+prior\s+planner|compactor|summary\s+mode)\b/i.test(trimmed)
   )
 }
 
