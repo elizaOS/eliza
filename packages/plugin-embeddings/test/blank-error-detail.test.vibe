@@ -31,3 +31,14 @@ it("report no blank-rendering endpoint error detail for an embedding request", (
   assert.strictEqual(embeddingErrorId("ECONNREFUSED"), "ECONNREFUSED")
   assert.strictEqual(embeddingErrorId("ECONN\u200bREFUSED"), undefined)
 })
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(embeddingErrorText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(embeddingErrorText("hello \u{E0100}"), "hello")
+  assert.strictEqual(embeddingErrorText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(embeddingErrorText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(embeddingErrorText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(embeddingErrorText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(embeddingErrorText("\u180B"), undefined)
+  assert.strictEqual(embeddingErrorText("\u034F"), undefined)
+})
