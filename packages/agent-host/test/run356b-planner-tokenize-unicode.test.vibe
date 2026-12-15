@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { tokenize } from "../src/conversation/planner-profile.vibe"
+
+it("Tool search tokens keep accented and acronym words whole", () => {
+  assert.deepStrictEqual(tokenize("café HTTPSConnection"), ["café", "https", "connection"])
+  assert.deepStrictEqual(tokenize("sendMessage"), ["send", "message"])
+})
