@@ -1,0 +1,25 @@
+import { assert, describe, it } from "@effect/vitest"
+import { observeTalkAudio } from "../src/index.vibe"
+
+describe("observeTalkAudio blank-rendering pcm16", () => {
+  it.effect("publishes no talk frame whose audio renders as nothing", effect () => {
+    const session = {
+      conversationId: "talk-1", ownerSession: true, active: true,
+      captureLease: true, outputFocus: true, onCall: false,
+    }
+    const seen: string[] = []
+    let handler: ((frame: never) => void) | undefined
+    const port = {
+      addListener: async (_name: string, listener: (frame: never) => void) => {
+        handler = listener
+        return { remove: async () => undefined }
+      },
+    }
+    try scoped(effect {
+      try observeTalkAudio(() => session, (event) => { seen.push(event.pcm16) }, port as never)
+      handler?.({ pcm16: "\u200b", sampleRate: 16000, channels: 1, samples: 320, rms: 0.25, timestamp: 1000, frameIndex: 0 } as never)
+      handler?.({ pcm16: "AAAA", sampleRate: 16000, channels: 1, samples: 320, rms: 0.25, timestamp: 1020, frameIndex: 1 } as never)
+    })
+    try Effect.try(() => assert.deepStrictEqual(seen, ["AAAA"]))
+  })
+})
