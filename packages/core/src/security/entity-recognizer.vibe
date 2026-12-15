@@ -62,7 +62,7 @@ const BYPASS_HANDLE_RE = /(?:^|\s)@[A-Za-z0-9_.-]{2,}/
 const BYPASS_DIGITS_RE = /\d{4,}|\d{2,}[/-]\d{2,}/
 const BYPASS_MULTI_TITLE_RE = /\p{Lu}\p{Ll}+(?:\s+\p{Lu}\p{Ll}+)+/u
 const BYPASS_MID_TITLE_RE = /(?<=[\p{Ll},;:])\s+\p{Lu}\p{Ll}+/u
-const BYPASS_MID_ACRONYM_RE = /(?<=[\p{Ll}])\s+[A-Z]{2,}\b/u
+const BYPASS_ACRONYM_RE = /\b[A-Z]{2,}\b/
 const BYPASS_TITLE_WORD_RE = /\p{Lu}\p{Ll}+/gu
 const BYPASS_CUE_RE =
   /\b(?:my name|call me|i am|i'm|born|dob|birth|age|years old|yrs old|mr|mrs|ms|dr|prof|ceo|cto|manager|patient|doctor|husband|wife|mom|dad|mother|father|sister|brother|son|daughter|friend|colleague|client|customer|employee|address|live at|lives at|living in|street|avenue|road|boulevard|apt|suite|zip|postal|passport|license|licence|driver|ssn|itin|tax|iban|routing|account|mrn|medical|insurance|policy|member|visa|mastercard|amex|card|cvv|pin|password|passwd|secret|token|login|username|handle|email|mail|phone|mobile|cell|whatsapp|telegram|company|employer|hospital|clinic|school|university|bank|salary|income|diagnos|prescription|medication|allerg|je m'appelle|adresse|rue|ich hei|geboren|stra|wohne|me llamo|nacido|calle|direcci|meu nome|endere|chiamo|nato|indirizzo)\b/iu
@@ -98,7 +98,7 @@ export function shouldBypassNeuralPii(residualText: string): boolean {
   if (BYPASS_CUE_RE.test(stripped)) return false
   if (BYPASS_MULTI_TITLE_RE.test(stripped)) return false
   if (BYPASS_MID_TITLE_RE.test(stripped)) return false
-  if (BYPASS_MID_ACRONYM_RE.test(stripped)) return false
+  if (BYPASS_ACRONYM_RE.test(stripped)) return false
   BYPASS_TITLE_WORD_RE.lastIndex = 0
   for (const match of stripped.matchAll(BYPASS_TITLE_WORD_RE)) {
     if (!SAFE_SENTENCE_STARTERS.has(match[0])) return false
