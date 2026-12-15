@@ -21,7 +21,7 @@ it("blank-rendering text reads as unset", () => {
 
 it("list or call no MCP tools for a blank-rendering server id", () => {
   assert.strictEqual(mcpListServerId("server-1"), "server-1")
-  assert.strictEqual(mcpListServerId("\\u200b"), undefined)
-  assert.strictEqual(mcpListServerId("server\\u200b-1"), undefined)
-  assert.strictEqual(mcpListServerId("server-1 \\u0301"), undefined)
+  assert.strictEqual(mcpListServerId("\u200b"), undefined)
+  assert.strictEqual(mcpListServerId("server\u200b-1"), undefined)
+  assert.strictEqual(mcpListServerId("server-1 \u0301"), undefined)
 })
