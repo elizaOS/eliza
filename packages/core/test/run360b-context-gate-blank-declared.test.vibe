@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { resolveProviderContextGate } from "../src/runtime/context-gates.vibe"
+
+it("A provider gates by no context that renders as nothing", () => {
+  const gate = resolveProviderContextGate({ name: "run360b-unknown-provider", contexts: ["   "] as never })
+  assert.isFalse((gate.contexts ?? []).includes("   " as never))
+  assert.deepStrictEqual(resolveProviderContextGate({ name: "run360b-unknown-provider", contexts: ["wallet"] as never }).contexts, ["wallet"])
+  assert.isFalse((resolveProviderContextGate({ name: "run360b-unknown-provider", contexts: ["\u200b"] as never }).contexts ?? []).includes("\u200b" as never))
+  assert.isFalse((resolveProviderContextGate({ name: "run360b-unknown-provider", contextGate: { contexts: ["   "] } as never }).contexts ?? []).includes("   " as never))
+})
