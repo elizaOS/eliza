@@ -36,3 +36,14 @@ it("visible graphemes and s-ending text survive blank cleaning", () => {
   assert.strictEqual(graphSnapshotText("#\uFE0F\u20E3"), "#\uFE0F\u20E3")
   assert.strictEqual(graphSnapshotText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
 })
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(graphSnapshotText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(graphSnapshotText("hello \u{E0100}"), "hello")
+  assert.strictEqual(graphSnapshotText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(graphSnapshotText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(graphSnapshotText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(graphSnapshotText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(graphSnapshotText("\u180B"), undefined)
+  assert.strictEqual(graphSnapshotText("\u034F"), undefined)
+})
