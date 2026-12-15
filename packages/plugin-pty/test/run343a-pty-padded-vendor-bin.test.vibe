@@ -12,6 +12,21 @@ describe("vendor CLI spec padded bin path", () => {
         buildCodexCliSpec({ cwd: "/tmp", binPath: " /usr/local/bin/codex " }).command,
         "/usr/local/bin/codex",
       )
+      assert.strictEqual(
+        buildClaudeCliSpec({ cwd: " /tmp/work ", binPath: "/usr/local/bin/claude" }).cwd,
+        "/tmp/work",
+      )
+      assert.strictEqual(
+        buildCodexCliSpec({ cwd: " /tmp/work ", binPath: "/usr/local/bin/codex" }).cwd,
+        "/tmp/work",
+      )
+      let refused = false
+      try {
+        buildClaudeCliSpec({ cwd: "/tmp", binPath: " " })
+      } catch {
+        refused = true
+      }
+      assert.strictEqual(refused, true)
     })
   })
 })
