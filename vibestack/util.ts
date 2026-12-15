@@ -590,6 +590,22 @@ export const areaDirs = (root: string, spec: string): string[] => {
   const dir = owner(root, spec);
   return dir ? [dir, ...companions(root, spec)] : [];
 };
+/** A TOML line up to its comment: a `#` inside a quoted string is part of the string, not a comment. */
+function stripTomlComment(line: string): string {
+  let quote: string | undefined;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!;
+    if (quote === '"') {
+      if (ch === "\\") i++;
+      else if (ch === '"') quote = undefined;
+    } else if (quote === "'") {
+      if (ch === "'") quote = undefined;
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "#") return line.slice(0, i);
+  }
+  return line;
+}
+
 /** Parse a TOML string array value (e.g. `members = [...]`) under a matching `[section]`. */
 export function parseTomlStringArray(content: string, sectionHeaderRe: RegExp, keyName: string): string[] {
   const lines = content.split(/\r?\n/);
@@ -599,7 +615,7 @@ export function parseTomlStringArray(content: string, sectionHeaderRe: RegExp, k
   const results: string[] = [];
 
   for (const rawLine of lines) {
-    const line = rawLine.replace(/#.*$/, "").trim();
+    const line = stripTomlComment(rawLine).trim();
     if (!line) continue;
     if (line.startsWith("[")) {
       if (collecting) break;
