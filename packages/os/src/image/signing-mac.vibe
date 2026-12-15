@@ -5,6 +5,10 @@ module node {
 
   import type { MacDirective } from "../../gen/os__image__signing.effect.vibe"
 
+  export function macName(value: string): boolean {
+    return /^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*$/.test(value)
+  }
+
   function invalid(): never {
     throw new Error("Unsupported or ambiguous SELinux mac_permissions policy")
   }
@@ -46,10 +50,10 @@ module node {
         current.selectors.push(certificate(value("signature")))
       } else if (current && name === "package" && parent === "signer") {
         scope = value("name")
-        if (!/^[.\w]+$/.test(scope) || current.assignments.some((grant) => grant.scope === scope)) invalid()
+        if (!macName(scope) || current.assignments.some((grant) => grant.scope === scope)) invalid()
       } else if (current && name === "seinfo" && (parent === "package" || parent === "signer")) {
         const seinfo = value("value")
-        if (!/^[.\w]+$/.test(seinfo) || current.assignments.some((grant) => grant.scope === scope)) invalid()
+        if (!macName(seinfo) || current.assignments.some((grant) => grant.scope === scope)) invalid()
         current.assignments.push({ scope, seinfo })
       } else invalid()
       path.push(name)
@@ -79,4 +83,4 @@ module node {
     }).sort((a, b) => Number(a.assignments[0]?.scope === "") - Number(b.assignments[0]?.scope === ""))
   }
 }
-export { macDirectives, canonicalDirectives } from node
+export { macDirectives, canonicalDirectives, macName } from node

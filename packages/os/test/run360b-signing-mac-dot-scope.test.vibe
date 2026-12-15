@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { macDirectives, macName } from "../src/image/signing-mac.vibe"
+
+it("No mac_permissions scope trusts that is only dots", () => {
+  assert.isFalse(macName("."))
+  assert.isFalse(macName("com..example"))
+  assert.isTrue(macName("com.example"))
+  assert.throws(() => macDirectives('<policy><signer><package name="."><seinfo value="platform"/></package></signer></policy>'))
+})
