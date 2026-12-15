@@ -420,7 +420,7 @@ function formatYamlScalar(value: string): string {
 }
 
 /** The key a top-level line of pnpm-workspace.yaml opens a block of indented lines with, a comment after it allowed; none for a key written with its value. */
-const yamlBlockKey = (line: string) => /^([A-Za-z0-9_-]+):\s*(?:#.*)?$/.exec(line)?.[1];
+export const yamlBlockKey = (line: string) => /^(["']?)([A-Za-z0-9_-]+)\1:\s*(?:#.*)?$/.exec(line)?.[2];
 
 function replaceYamlPin(content: string, section: "catalog" | "overrides", pkg: string, nextValue: string | undefined): { text: string; changed: boolean; found: boolean } {
   const eol = content.includes("\r\n") ? "\r\n" : "\n";
@@ -480,7 +480,7 @@ function addYamlPin(content: string, section: "overrides", pkg: string, value: s
   const lines = content.split(/\r?\n/);
   const start = lines.findIndex((line) => yamlBlockKey(line) === section);
   const entry = (indent: string) => `${indent}${formatYamlScalar(pkg)}: ${formatYamlScalar(value)}`;
-  if (start < 0 && lines.some((line) => line.startsWith(`${section}:`))) return undefined;
+  if (start < 0 && lines.some((line) => new RegExp(`^["']?${section}["']?:`).test(line))) return undefined;
   if (start < 0) return `${content.trimEnd()}${eol}${eol}${section}:${eol}${entry("  ")}${eol}`;
   let end = start + 1;
   while (end < lines.length && lines[end].startsWith(" ")) end++;
