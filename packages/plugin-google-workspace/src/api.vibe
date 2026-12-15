@@ -208,6 +208,13 @@ export effect function calendarUpdateEvent(
   patch: { readonly summary?: string; readonly description?: string; readonly startIso?: string; readonly endIso?: string },
   endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
 ) {
+  if (patch.startIso !== undefined && patch.endIso !== undefined) {
+    const start = Date.parse(patch.startIso)
+    const end = Date.parse(patch.endIso)
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+      throw new GoogleWorkspaceFailure({ source: "calendar", status: 400 })
+    }
+  }
   const url = `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`
   const payload = {
     ...(patch.summary === undefined ? {} : { summary: patch.summary }),
