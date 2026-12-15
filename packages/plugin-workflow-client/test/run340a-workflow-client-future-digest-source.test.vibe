@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { digestSourceState } from "../src/index.vibe"
+
+describe("digestSourceState future observation", () => {
+  it.effect("calls no digest source current before it was observed", effect () => {
+    const now = Date.parse("2026-12-15T00:00:00Z")
+    const state = digestSourceState({
+      revoked: false,
+      observedAt: "2026-12-16T00:00:00Z",
+      expiresAt: "2026-12-17T00:00:00Z",
+    }, now)
+    try Effect.try(() => assert.strictEqual(state, "expired"))
+  })
+})
