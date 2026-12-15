@@ -9,6 +9,14 @@ describe("parseWebVtt duplicate cue", () => {
       "cue-1", "00:00:01.000 --> 00:00:02.000", "Dana: Hello", "",
       "cue-2", "00:00:03.000 --> 00:00:04.000", "Dana: Again", "",
     ].join("\n"))
-    try Effect.try(() => assert.deepStrictEqual(cues.map((cue) => cue.id), ["cue-1", "cue-2"]))
+    const unnamedFirst = parseWebVtt([
+      "WEBVTT", "",
+      "00:00:01.000 --> 00:00:02.000", "Dana: Hello", "",
+      "cue-1", "00:00:03.000 --> 00:00:04.000", "Dana: Again", "",
+    ].join("\n"))
+    try Effect.try(() => {
+      assert.deepStrictEqual(cues.map((cue) => cue.id), ["cue-1", "cue-2"])
+      assert.deepStrictEqual(unnamedFirst.map((cue) => cue.id), ["cue-2", "cue-1"])
+    })
   })
 })

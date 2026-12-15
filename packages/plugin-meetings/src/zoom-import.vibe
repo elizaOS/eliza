@@ -588,6 +588,13 @@ export function parseWebVtt(value: string): VttCue[] {
     .split(/\r?\n\r?\n+/)
     .map((block) => block.trim())
     .filter((block) => block && !block.startsWith("WEBVTT"))
+  const listedIds = new Set<string>()
+  for (const block of blocks) {
+    const lines = block.split(/\r?\n/)
+    const timingAt = lines.findIndex((line) => line.includes("-->"))
+    const listed = timingAt > 0 ? lines[timingAt - 1]?.trim() : undefined
+    if (listed) listedIds.add(listed)
+  }
   const cues: VttCue[] = []
   for (const block of blocks) {
     const lines = block.split(/\r?\n/)
@@ -606,8 +613,11 @@ export function parseWebVtt(value: string): VttCue[] {
     if (!rawText) continue
     const speaker = /^([^:]{1,120}):\s+(.+)$/.exec(rawText)
     const voiceText = voiceLabel && rawText.startsWith(`${voiceLabel}: `) ? rawText.slice(voiceLabel.length + 2).trim() : rawText
-    const cueId = lines[timingIndex - 1]?.trim() || `cue-${cues.length + 1}`
-    if (cues.some((cue) => cue.id === cueId)) continue
+    const listedId = lines[timingIndex - 1]?.trim()
+    if (listedId && cues.some((cue) => cue.id === listedId)) continue
+    let fallback = cues.length + 1
+    while (!listedId && (listedIds.has(`cue-${fallback}`) || cues.some((cue) => cue.id === `cue-${fallback}`))) fallback += 1
+    const cueId = listedId || `cue-${fallback}`
     cues.push({
       id: cueId,
       startMs,
