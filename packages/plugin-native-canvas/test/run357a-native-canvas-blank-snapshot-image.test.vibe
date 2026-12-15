@@ -8,9 +8,17 @@ describe("snapshotCanvas blank-rendering image", () => {
     const good = { snapshot: async () => ({ base64: "AAAA", width: 800, height: 600, format: "png" }) }
     const refused = snapshotCanvas({ frame, canvasId: "drawing" }, bad as never)
       catch (error) => error instanceof CanvasOperationRefused ? error.operation : "other"
+    const invalid = { snapshot: async () => ({ base64: "!!!!", width: 800, height: 600, format: "png" }) }
+    const invalidRefused = snapshotCanvas({ frame, canvasId: "drawing" }, invalid as never)
+      catch (error) => error instanceof CanvasOperationRefused ? error.operation : "other"
+    const paddingOnly = { snapshot: async () => ({ base64: "====", width: 800, height: 600, format: "png" }) }
+    const paddingRefused = snapshotCanvas({ frame, canvasId: "drawing" }, paddingOnly as never)
+      catch (error) => error instanceof CanvasOperationRefused ? error.operation : "other"
     const kept = try snapshotCanvas({ frame, canvasId: "drawing" }, good as never)
     try Effect.try(() => {
       assert.strictEqual(refused, "ReadCanvasPixels")
+      assert.strictEqual(invalidRefused, "ReadCanvasPixels")
+      assert.strictEqual(paddingRefused, "ReadCanvasPixels")
       assert.strictEqual(kept.base64, "AAAA")
     })
   })

@@ -109,7 +109,8 @@ export effect function snapshotCanvas(input: { frame: CanvasFrame; canvasId: str
     throw new CanvasOperationRefused({ canvasId, operation: "ReadCanvasPixels" })
   }
   const reply = try nativeReply("ElizaCanvas", "snapshot", SnapshotReply, () => port.snapshot(options))
-  if (reply.base64.replace(/[\u200B-\u200D\uFEFF]/g, "").trim() === "") {
+  const image = reply.base64.replace(/\s+/g, "")
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(image) || image.length % 4 === 1) {
     throw new CanvasOperationRefused({ canvasId, operation: "ReadCanvasPixels" })
   }
   return reply
