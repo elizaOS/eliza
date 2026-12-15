@@ -47,11 +47,12 @@ function collectorLine(observation: ActivityObservation): CollectorLine {
   if (!Number.isFinite(observation.ts)) return { tag: "MalformedLine" }
   const rounded = Math.floor(observation.ts)
   if (observation.event === "hid_idle") {
-    if (!Number.isFinite(observation.idleSeconds)) return { tag: "MalformedLine" }
+    const idleMs = Math.round(observation.idleSeconds * 1000)
+    if (!Number.isFinite(observation.idleSeconds) || !Number.isFinite(idleMs)) return { tag: "MalformedLine" }
     return {
       tag: "IdleSample",
       sampledAtMs: rounded,
-      idleMs: Math.round(observation.idleSeconds * 1000),
+      idleMs,
     }
   }
   if (observation.event === "activate") return {
