@@ -22,6 +22,7 @@ function cleanSegments(raw: string): readonly string[] | undefined {
 }
 
 function isPathWithinRoot(rootPath: string, targetPath: string): boolean {
+  if (rootPath.startsWith("/") !== targetPath.startsWith("/")) return false
   const root = cleanSegments(rootPath)
   const target = cleanSegments(targetPath)
   if (root === undefined || root.length === 0 || target === undefined || target.length < root.length) return false
