@@ -136,6 +136,7 @@ module pure {
       .replace(clockWithMeridiem, clockSaid)
       .replace(bareClockTime, clockSaid)
       .replace(/(?<![\p{L}\d:./-])(\d{1,2})[ \t]*[-–][ \t]*(\d{1,2})(?![\p{L}\d:/-]|\.\d)/gu, "$1 to $2")
+      .replace(/(?<=\p{L})[ \t]*\|[ \t]*(?=\p{L})/gu, " or ")
       .replace(/(?<=\d)[ \t]?%(?![\p{L}\d])/gu, " percent")
       .replace(/(?<=\p{L}):(?=[ \t]+\S)/gu, ",")
       .replace(/\s+/g, " ")
