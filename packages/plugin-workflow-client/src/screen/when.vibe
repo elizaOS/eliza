@@ -22,6 +22,23 @@ module words {
       if (minutes <= 0 || 60 % minutes !== 0) return undefined
       return minutes === 1 ? "Every minute" : `Every ${String(minutes)} minutes`
     }
+    const minuteList12 = /^(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+)$/.exec(minute)
+    if (minuteList12 && /^\d+$/.test(hour) && Number(hour) <= 23 && date === "*" && weekday === "1-5") {
+      const first = Number(minuteList12[1])
+      const second = Number(minuteList12[2])
+      const third = Number(minuteList12[3])
+      const fourth = Number(minuteList12[4])
+      const fifth = Number(minuteList12[5])
+      const sixth = Number(minuteList12[6])
+      const seventh = Number(minuteList12[7])
+      const eighth = Number(minuteList12[8])
+      const ninth = Number(minuteList12[9])
+      const tenth = Number(minuteList12[10])
+      const eleventh = Number(minuteList12[11])
+      const twelfth = Number(minuteList12[12])
+      if (first > 59 || second > 59 || third > 59 || fourth > 59 || fifth > 59 || sixth > 59 || seventh > 59 || eighth > 59 || ninth > 59 || tenth > 59 || eleventh > 59 || twelfth > 59 || first >= second || second >= third || third >= fourth || fourth >= fifth || fifth >= sixth || sixth >= seventh || seventh >= eighth || eighth >= ninth || ninth >= tenth || tenth >= eleventh || eleventh >= twelfth) return undefined
+      return `Every weekday at ${clockWords(Number(hour), first)}, ${clockWords(Number(hour), second)}, ${clockWords(Number(hour), third)}, ${clockWords(Number(hour), fourth)}, ${clockWords(Number(hour), fifth)}, ${clockWords(Number(hour), sixth)}, ${clockWords(Number(hour), seventh)}, ${clockWords(Number(hour), eighth)}, ${clockWords(Number(hour), ninth)}, ${clockWords(Number(hour), tenth)}, ${clockWords(Number(hour), eleventh)} and ${clockWords(Number(hour), twelfth)}`
+    }
     if (minute === "0" && hour === "*" && date === "*" && weekday === "*") return "Every hour"
     if (!/^\d+$/.test(minute) || !/^\d+$/.test(hour) || date !== "*" || Number(minute) > 59 || Number(hour) > 23) return undefined
     const time = clockWords(Number(hour), Number(minute))
