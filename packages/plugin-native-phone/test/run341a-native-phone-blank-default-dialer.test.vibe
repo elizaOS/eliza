@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { phoneAuthorityFromStatus } from "../src/index.vibe"
+
+describe("phoneAuthorityFromStatus blank default dialer", () => {
+  it.effect("reads no dialer from a default dialer that renders as nothing", effect () => {
+    const status = {
+      voiceCapable: true,
+      roles: { dialer: { available: false, held: false, eligible: false } },
+      defaultDialer: "   ",
+      permissions: { phoneState: "granted", callLog: "granted" },
+    }
+    const named = { ...status, defaultDialer: "com.android.dialer" }
+    try Effect.try(() => {
+      assert.strictEqual(phoneAuthorityFromStatus(status as never).dialerAvailable, false)
+      assert.strictEqual(phoneAuthorityFromStatus(named as never).dialerAvailable, true)
+    })
+  })
+})
