@@ -29,7 +29,8 @@ export function normalizeSubaction(value: unknown): string | undefined {
   const normalized = value
     .trim()
     .toLowerCase()
-    .replace(/[\s-]+/g, "_")
+    .replace(/[\s_-]+/g, "_")
+    .replace(/^_+|_+$/g, "")
   return normalized.length > 0 ? normalized : undefined
 }
 
