@@ -8,8 +8,10 @@ const bytes = (policy: object) => ({ host: new TextEncoder().encode(JSON.stringi
 it.effect("No agent policy allows and refuses one action however it is cased", () => effect {
   const refused = try Effect.flip(admitAgentBytes(bytes({ schema: 1, actions: { allowed: ["REPLY"], refused: { reply: true } }, plugins: { load: ["inbox"] } })))
   const admitted = try admitAgentBytes(bytes({ schema: 1, actions: { allowed: ["REPLY"], refused: { DELETE: true } }, plugins: { load: ["inbox"] } }))
+  const kelvin = try Effect.flip(admitAgentBytes(bytes({ schema: 1, actions: { allowed: ["\u212aICK"], refused: { kick: true } }, plugins: { load: ["inbox"] } })))
   try Effect.try(() => {
     assert.ok(refused)
+    assert.ok(kelvin)
     assert.strictEqual(admitted.service, "app.example.AgentService")
   })
 })
