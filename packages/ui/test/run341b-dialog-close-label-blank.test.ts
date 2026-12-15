@@ -15,5 +15,6 @@ function closeLabelOf(node: unknown): unknown {
 
 test("a blank close label still names the button", () => {
   expect(closeLabelOf(DialogContent({ closeLabel: " ", children: null }))).toBe("Close");
+  expect(closeLabelOf(DialogContent({ closeLabel: "\u200b", children: null }))).toBe("Close");
   expect(closeLabelOf(DialogContent({ closeLabel: "Dismiss", children: null }))).toBe("Dismiss");
 });
