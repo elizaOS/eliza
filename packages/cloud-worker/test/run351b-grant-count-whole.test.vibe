@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { commands } from "../src/operator/grants.vibe"
+
+it.effect("No grant codes mint by a count that is not whole", () => effect {
+  const flags = { values: (name: string) => name === "count" ? ["2.5"] : [], has: () => false, required: (name: string) => name }
+  const refused = try Effect.flip(commands[0].run({} as never, flags as never, 0, undefined as never, undefined))
+  try Effect.try(() => assert.include(String((refused as { problem?: string }).problem), "--count"))
+})
