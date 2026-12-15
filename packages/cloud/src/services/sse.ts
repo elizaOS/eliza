@@ -26,7 +26,7 @@ export function segmenter(): Segmenter {
 /** @throws {never} */
 export function chunkFrame(json: string): string {
   //@ ensures \result.startsWith("data: ") && \result.endsWith("\n\n")
-  return "data: " + json + "\n\n"
+  return json.split(/\r\n|\r|\n/).map((line) => "data: " + line).join("\n") + "\n\n"
 }
 
 //@ pure
