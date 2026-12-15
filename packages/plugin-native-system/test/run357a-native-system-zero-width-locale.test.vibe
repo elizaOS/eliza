@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { readNativeLocale } from "../src/index.vibe"
+
+describe("readNativeLocale zero-width locale", () => {
+  it.effect("reads the locale its zero-width characters hide", effect () => {
+    const device = { getLocaleInfo: async () => ({ locale: "en\u200b-US", hour24: true }) }
+    const native = try readNativeLocale(device as never)
+    const fallback = try readNativeLocale(device as never, { registered: false, fallbackLocale: "fr\u200b-FR" })
+    try Effect.try(() => {
+      assert.strictEqual(native.locale, "en-US")
+      assert.strictEqual(fallback.locale, "fr-FR")
+    })
+  })
+})
