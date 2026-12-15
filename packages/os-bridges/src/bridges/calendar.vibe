@@ -192,7 +192,7 @@ interface RowFacts {
 }
 
 export function calendarFieldsProblem(fields: AndroidCalendarEditorFields): CalendarFieldsProblem | null {
-  if (fields.title.trim() === "") return "empty-title"
+  if (fields.title.replace(/[\u200b-\u200d\ufeff]/g, "").trim() === "") return "empty-title"
   if (fields.title.length > CALENDAR_TITLE_MAX) return "title-too-long"
   if ((fields.body ?? "").length > CALENDAR_BODY_MAX) return "body-too-long"
   if ((fields.location ?? "").length > CALENDAR_LOCATION_MAX) return "location-too-long"
