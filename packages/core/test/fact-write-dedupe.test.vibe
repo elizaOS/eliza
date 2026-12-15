@@ -77,3 +77,15 @@ it('A merge reports no upgrade when the incoming source revisions repeat the sto
     { src1: "r2" },
   )
 })
+
+it('A merge keeps incoming source revisions that arrive without an evidence id list (spec/core/factWrites.md, "Story: Merge every contribution once into its canonical fact")', () => {
+  const stored = factWithRevisions(["evidence-a"], { src1: "r1" })
+  assert.deepStrictEqual(
+    mergedRevisions(stored, factWithRevisions(undefined, { src1: "r1", src2: "r2" })),
+    { src1: "r1", src2: "r2" },
+  )
+  assert.strictEqual(
+    mergeStrongerFactMetadata(stored, factWithRevisions(undefined, { src1: "r1" })),
+    null,
+  )
+})
