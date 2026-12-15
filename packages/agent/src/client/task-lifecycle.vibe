@@ -12,8 +12,8 @@ const TaskId = Schema.String.check(Schema.isPattern(TASK_ID_PATTERN))
 export schema TaskView {
   readonly schemaVersion: 1
   readonly id: TaskId
-  readonly revision: Schema.Int
-  readonly epoch: Schema.Int
+  readonly revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+  readonly epoch: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
   readonly status: "active" | "paused" | "waiting" | "blocked" | "completed" | "cancelled"
   readonly hasUnknownOutcome: boolean
 }
