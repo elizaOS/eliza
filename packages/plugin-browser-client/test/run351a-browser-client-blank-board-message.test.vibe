@@ -6,6 +6,7 @@ describe("validateBoardAnswerList blank-rendering message", () => {
     const items = [
       { taskId: "task-1", cleanUrl: "https://example.test/ferry", observedAt: 1000, message: "\u200b" },
       { taskId: "task-2", cleanUrl: "https://example.test/ferry", observedAt: 1000, message: "Ferry at nine" },
+      { taskId: "task-3", cleanUrl: "https://example.test/ferry", observedAt: 1000, message: "\u2063\u2064\u00ad" },
     ]
     try Effect.try(() => {
       assert.deepStrictEqual(validateBoardAnswerList(items, 1, 1, []).map((item) => item.taskId), ["task-2"])
