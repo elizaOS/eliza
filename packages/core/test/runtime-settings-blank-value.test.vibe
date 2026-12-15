@@ -1,0 +1,32 @@
+// spec/core/runtime.md, "Story: Initialize an explicit host composition"
+import { assert, describe, it } from "@effect/vitest"
+import { flattenRuntimeSettings } from "../src/runtime-settings.vibe"
+
+describe("flattenRuntimeSettings", () => {
+  it("keeps the environment value when a character setting is blank", () => {
+    const flat = flattenRuntimeSettings(
+      { settings: { MODEL: "   " } } as never,
+      { MODEL: "env-model" },
+    )
+    assert.strictEqual(flat.MODEL, "env-model")
+  })
+
+  it("keeps the environment secret when a character secret is blank", () => {
+    const flat = flattenRuntimeSettings(
+      { settings: { secrets: { API_KEY: "" } }, secrets: { API_KEY: " " } } as never,
+      { API_KEY: "env-key" },
+    )
+    assert.strictEqual(flat.API_KEY, "env-key")
+  })
+
+  it("still lets a non-blank character value win and keeps false and zero", () => {
+    const flat = flattenRuntimeSettings(
+      { settings: { MODEL: "chosen", FLAG: false, COUNT: 0 } } as never,
+      { MODEL: "env-model", FLAG: "true", COUNT: "9" },
+    )
+    assert.deepStrictEqual(
+      { MODEL: flat.MODEL, FLAG: flat.FLAG, COUNT: flat.COUNT },
+      { MODEL: "chosen", FLAG: "false", COUNT: "0" },
+    )
+  })
+})
