@@ -25,4 +25,8 @@ it("render no to-do with blank-rendering content", () => {
   assert.strictEqual(todoRenderText("\u200b"), undefined)
   assert.strictEqual(todoRenderId("t-3"), "t-3")
   assert.strictEqual(todoRenderId("t-\u200b3"), undefined)
+  assert.strictEqual(todoRenderText("❤️"), "❤️")
+  assert.strictEqual(todoRenderText("☀️"), "☀️")
+  assert.strictEqual(todoRenderText("✈️"), "✈️")
+  assert.strictEqual(todoRenderText("\uFE0F"), undefined)
 })
