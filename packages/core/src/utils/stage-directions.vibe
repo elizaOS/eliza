@@ -140,7 +140,7 @@ const STAGE_DIRECTION_MODIFIERS = new Set([
 ])
 
 function collapseInlineWhitespace(input: string): string {
-  return input.replace(/[ \t]+/g, " ").trim()
+  return input.replace(/\s+/g, " ").trim()
 }
 
 export function looksLikeStageDirection(input: string): boolean {

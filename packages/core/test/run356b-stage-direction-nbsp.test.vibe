@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { looksLikeStageDirection } from "../src/utils/stage-directions.vibe"
+
+it("A stage direction spaced with a no-break space is read", () => {
+  assert.isTrue(looksLikeStageDirection("smiles\u00a0warmly"))
+  assert.isTrue(looksLikeStageDirection("smiles warmly"))
+  assert.isFalse(looksLikeStageDirection("hello there"))
+})
