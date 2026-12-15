@@ -18,4 +18,6 @@ it("no place or route is prepared by a blank-rendering name or place id", () => 
   assert.strictEqual(mapsPlaceId(" place-1 "), "place-1")
   assert.strictEqual(addressArea("\u200b, \u2800"), undefined)
   assert.strictEqual(addressArea("12 Main Street, Springfield"), "Springfield")
+  assert.strictEqual(mapsPlaceText("Springfield\u200b"), "Springfield")
+  assert.strictEqual(mapsPlaceId("\u2800"), undefined)
 })

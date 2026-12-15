@@ -55,7 +55,7 @@ type PreparedPlaces = { readonly kind: "ready"; readonly params: Params } | { re
 const MAPS_PLACE_BLANK_RENDERING =
   /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
 const MAPS_PLACE_BLANK_EDGE =
-  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
 
 // Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
 // blank fillers, control or format controls, lone surrogates, private-use or
@@ -591,9 +591,11 @@ effect function selectPlace(service: MapsService, navigation: MapsDeviceNavigati
 
 effect function savePlace(service: MapsService, saves: AgentSavedPlaceStore | undefined, message: Memory, params: Params, ask: Ask): ActionResult!Refusal {
   if (saves === undefined) return reply(false, "Saving places with your assistant is not available here.", { code: "storage" })
+  const idempotencyKey = idText(params.idempotencyKey)
+  if (params.idempotencyKey !== undefined && idempotencyKey === undefined) return reply(false, "That save's idempotency key names nothing, so the place was not saved.", { code: "MAPS_IDEMPOTENCY_KEY_INVALID" })
   const found = try resolvePlace(service, text(params.query), text(params.placeId), "place", ask, "placeId")
   if (found.kind === "reply") return found.result
-  const saved = try agentSaves(saves).save(message.entityId, agentPlace(found.place), text(params.label), idText(params.idempotencyKey))
+  const saved = try agentSaves(saves).save(message.entityId, agentPlace(found.place), text(params.label), idempotencyKey))
   const data = { savedPlace: saved.savedPlace, replayed: saved.replayed, commitId: saved.commitId, committedAt: saved.committedAt, currentlyApplied: saved.currentlyApplied, current: saved.current }
   if (saved.replayed && !saved.currentlyApplied) {
     return { success: false, text: `${saved.savedPlace.label} was saved previously, but a later change superseded it; the current saved label is ${saved.current?.label ?? "no longer available"}.`, data: { ...data, code: "MAPS_IDEMPOTENCY_SUPERSEDED" } }
@@ -614,8 +616,9 @@ effect function listSaved(saves: AgentSavedPlaceStore | undefined, message: Memo
 effect function removeSaved<R>(saves: AgentSavedPlaceStore | undefined, message: Memory, input: MapsSavedRemoveInput, filing: R) {
   if (saves === undefined) return { refused: "Saving places with your assistant is not available here.", data: { code: "storage" } }
   const kept = agentSaves(saves)
-  const listed = try kept.list(message.entityId)
   const savedId = input.savedPlaceId.tag === "SomeText" ? idText(input.savedPlaceId.given) : undefined
+  if (input.savedPlaceId.tag === "SomeText" && savedId === undefined) return { refused: "That saved place id names nothing, so no saved place was removed.", data: { code: "MAPS_SAVED_PLACE_ID_INVALID" } }
+  const listed = try kept.list(message.entityId)
   const words = placeKey(input.query.tag === "SomeText" ? input.query.given : "")
   const holding = savedId !== undefined ? listed.filter((saved) => saved.id === savedId)
     : words === "" ? [] : listed.filter((saved) => holds(placeKey(saved.label), words) || holds(placeKey(saved.place.name), words))
