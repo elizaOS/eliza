@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { LOCATION_TIMEOUT_MS, locationAsk } from "../src/bridges/location.vibe"
+
+it("No location ask carries a negative age or timeout", () => {
+  assert.strictEqual(locationAsk({ maxAge: -5 }).maxAgeMs, 0)
+  assert.strictEqual(locationAsk({ timeout: Number.NaN }).timeoutMs, LOCATION_TIMEOUT_MS)
+  assert.strictEqual(locationAsk({ maxAge: 1000, timeout: 2000 }).timeoutMs, 2000)
+})

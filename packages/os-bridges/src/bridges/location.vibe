@@ -42,7 +42,13 @@ export function accessOf(grant: LocationPermissionStatus): LocationAccess {
 
 export function locationAsk(options: LocationOptions | undefined): LocationAsk {
   const accuracy = options?.accuracy ?? "high"
-  return { maxAgeMs: options?.maxAge ?? 0, timeoutMs: options?.timeout ?? LOCATION_TIMEOUT_MS, wantsPrecise: accuracy === "best" || accuracy === "high" }
+  const maxAge = options?.maxAge
+  const timeout = options?.timeout
+  return {
+    maxAgeMs: maxAge !== undefined && Number.isFinite(maxAge) ? Math.max(0, maxAge) : 0,
+    timeoutMs: timeout !== undefined && Number.isFinite(timeout) ? Math.max(0, timeout) : LOCATION_TIMEOUT_MS,
+    wantsPrecise: accuracy === "best" || accuracy === "high",
+  }
 }
 
 function refused(read: LocationRead): LocationReading {
