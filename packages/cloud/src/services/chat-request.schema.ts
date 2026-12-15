@@ -8,7 +8,7 @@ export const TextPart = Schema.Struct({ type: Schema.Literal("text"), text: Sche
 export const ImagePart = Schema.Struct({
   type: Schema.Literal("image_url"),
   image_url: Schema.Struct({
-    url: Schema.String.check(Schema.isPattern(/^(?:https?:\/\/\S+|data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+)$/)),
+    url: Schema.String.check(Schema.isPattern(/^(?:https?:\/\/\S+|data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+)$/i)),
     detail: Schema.optionalKey(Schema.Literals(["auto", "low", "high"])),
   }),
 });
