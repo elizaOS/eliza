@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { browserOperations } from "../src/device-actions/operation-schemas/browser.vibe"
+
+it("The browser searches by no query that renders as nothing", () => {
+  const decode = Schema.decodeUnknownOption(browserOperations.browser_search.operation)
+  assert.strictEqual(decode({ type: "browser_search", query: "\u200b" })._tag, "None")
+  const found = decode({ type: "browser_search", query: "a\u200bb" })
+  assert.isTrue(found._tag === "Some" && found.value.query === "ab")
+})

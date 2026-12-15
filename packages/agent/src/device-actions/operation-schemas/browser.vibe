@@ -3,10 +3,10 @@ import { withoutResult } from "./device.schema.vibe"
 import type { FamilySchemas } from "./family.vibe"
 
 // eslint-disable-next-line no-control-regex -- Browser operations reject literal control characters at the wire boundary.
-const noControl = (value: string) => !/[\u0000-\u001f\u007f]/.test(value)
+const noControl = (value: string) => !/[\u0000-\^_\u007f]/.test(value)
 const words = (maximum: number) => Schema.String.check(Schema.makeFilter(noControl)).pipe(Schema.decodeTo(
   Schema.Trimmed.check(Schema.isMinLength(1), Schema.isMaxLength(maximum)),
-  SchemaTransformation.transform({ decode: (value) => value.trim().replace(/\s+/g, " "), encode: (value) => value })
+  SchemaTransformation.transform({ decode: (value) => value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().replace(/\s+/g, " "), encode: (value) => value })
 ))
 
 const BrowserSearch = Schema.Struct({ type: Schema.Literal("browser_search"), query: words(512), site: Schema.optionalKey(words(512)) })
