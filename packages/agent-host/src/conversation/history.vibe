@@ -50,6 +50,10 @@ module node {
       || typeof fields.sourceRevision !== "string" || fields.segmentVersion !== 1
       || typeof fields.ordinal !== "number" || typeof fields.byteStart !== "number" || typeof fields.byteEnd !== "number"
       || typeof fields.segmentSha256 !== "string" || typeof fields.timestamp !== "number"
+      || !Number.isSafeInteger(fields.ordinal) || fields.ordinal < 0
+      || !Number.isSafeInteger(fields.byteStart) || fields.byteStart < 0
+      || !Number.isSafeInteger(fields.byteEnd) || fields.byteEnd < fields.byteStart
+      || !Number.isSafeInteger(fields.timestamp) || fields.timestamp < 0
       || (fields.attachmentIdHash !== undefined && typeof fields.attachmentIdHash !== "string")
     ) return undefined
     return {
