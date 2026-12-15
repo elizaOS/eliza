@@ -43,7 +43,7 @@ export interface GoogleApiEndpoints {
   readonly peopleBaseUrl: string
 }
 
-export const DEFAULT_GOOGLE_API_ENDPOINTS: GoogleApiEndpoints = {
+export const DEFAULT_GOOGLE_API_ENDPOINTS: GoogleApiEndpoints = Object.freeze({
   oauthAuthorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth",
   oauthTokenUrl: "https://oauth2.googleapis.com/token",
   oauthRevokeUrl: "https://oauth2.googleapis.com/revoke",
@@ -53,7 +53,7 @@ export const DEFAULT_GOOGLE_API_ENDPOINTS: GoogleApiEndpoints = {
   driveUploadBaseUrl: "https://www.googleapis.com",
   meetBaseUrl: "https://meet.googleapis.com",
   peopleBaseUrl: "https://people.googleapis.com",
-}
+})
 
 const SCOPE_TO_URI: Readonly<Record<GoogleScope, string>> = {
   GmailRead: "https://www.googleapis.com/auth/gmail.readonly",
@@ -164,7 +164,7 @@ export class GoogleWorkspaceService extends Service {
   override capabilityDescription = "Google Workspace OAuth2 lifecycle, sealed credentials, and API endpoints."
 
   private readonly entries = new Map<string, StoredAccountEntry>()
-  private endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS
+  private endpoints: GoogleApiEndpoints = { ...DEFAULT_GOOGLE_API_ENDPOINTS }
   private readonly fallbackSealKey: Redacted.Redacted<SecretGoogleToken> = makeFallbackSealKey()
 
   static override start(runtime: IAgentRuntime): Promise<Service> {
@@ -174,7 +174,7 @@ export class GoogleWorkspaceService extends Service {
   }
 
   getEndpoints(): GoogleApiEndpoints {
-    return this.endpoints
+    return { ...this.endpoints }
   }
 
   setEndpoints(overrides: Partial<GoogleApiEndpoints>): void {
