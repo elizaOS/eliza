@@ -1,0 +1,27 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "An invocation can be sent once only after its original schema accepts the arguments"
+import { assert, it } from "@effect/vitest"
+import { mcpToolNameId, mcpToolNameText } from "../src/client.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpToolNameText("\u200b"), undefined)
+  assert.strictEqual(mcpToolNameText("\u2800"), undefined)
+  assert.strictEqual(mcpToolNameText("\uFFFC"), undefined)
+  assert.strictEqual(mcpToolNameText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpToolNameText("\u11A7"), undefined)
+  assert.strictEqual(mcpToolNameText("\u11FF"), undefined)
+  assert.strictEqual(mcpToolNameText("\u0301"), undefined)
+  assert.strictEqual(mcpToolNameText("\uFFFF"), undefined)
+  assert.strictEqual(mcpToolNameText("\uD800"), undefined)
+  assert.strictEqual(mcpToolNameText("\uE000"), undefined)
+  assert.strictEqual(mcpToolNameText("\u0378"), undefined)
+  assert.strictEqual(mcpToolNameText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpToolNameText("report\u200b"), "report")
+  assert.strictEqual(mcpToolNameText("Ana \u0301"), "Ana")
+})
+
+it("call no MCP tool by a blank-rendering name", () => {
+  assert.strictEqual(mcpToolNameId("search"), "search")
+  assert.strictEqual(mcpToolNameId("\u200b"), undefined)
+  assert.strictEqual(mcpToolNameId("sea\u200brch"), undefined)
+  assert.strictEqual(mcpToolNameId("search \u0301"), undefined)
+})
