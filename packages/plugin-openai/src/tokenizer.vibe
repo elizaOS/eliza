@@ -84,8 +84,10 @@ function isModernO200kModel(modelName: string): boolean {
 }
 
 export function resolveTokenizerEncodingName(modelName: string): SupportedTiktokenEncoding {
+  const normalized = modelName.trim().toLowerCase()
+  const bare = normalized.slice(normalized.lastIndexOf("/") + 1).trim()
   const fallback = openAiFallbackEncoding(isModernO200kModel(modelName))
-  const resolved = openAiTokenizerKey(lookupModelEncoding(modelName), fallback)
+  const resolved = openAiTokenizerKey(lookupModelEncoding(bare), fallback)
   return VALID_ENCODINGS.has(resolved) ? (resolved as SupportedTiktokenEncoding) : "cl100k_base"
 }
 
