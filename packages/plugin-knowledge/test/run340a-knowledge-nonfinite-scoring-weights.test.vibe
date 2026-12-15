@@ -1,0 +1,10 @@
+import { assert, describe, it } from "@effect/vitest"
+import { scoreChunksBm25AndCosine } from "../src/index.vibe"
+
+describe("scoreChunksBm25AndCosine non-finite weights", () => {
+  it.effect("scores no chunk by a weight that cannot be read", effect () => {
+    const chunks = [{ chunkId: "a#0", docId: "a", index: 0, text: "Rust memory safety", tokens: ["rust", "memory", "safety"] }]
+    const scored = scoreChunksBm25AndCosine("memory", chunks, { lexicalWeight: Number.NaN, k1: Number.POSITIVE_INFINITY, b: Number.NaN })
+    try Effect.try(() => assert.strictEqual(scored.length, 1))
+  })
+})
