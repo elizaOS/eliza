@@ -122,7 +122,7 @@ export effect function applyAppBlock(options: Parameters<AppBlockerPlugin["block
   const pickedTokens = [...new Set(options.appTokens ?? [])].filter((value) => value.trim() !== "")
   const nowMs = try Clock.currentTimeMillis
   const delta = (options.durationMinutes ?? 0) * 60000
-  if (options.durationMinutes != null && (!Number.isSafeInteger(delta) || delta <= 0 || !Number.isSafeInteger(nowMs + delta))) {
+  if (options.durationMinutes != null && (!Number.isSafeInteger(options.durationMinutes) || !Number.isSafeInteger(delta) || delta <= 0 || !Number.isSafeInteger(nowMs + delta))) {
     throw new AppBlockSelectionRefused()
   }
   const interval: AppBlockInterval = options.durationMinutes == null ? { tag: "IndefiniteAppBlock" } : { tag: "TimedAppBlock", deadline: nowMs + delta }
