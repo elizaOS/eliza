@@ -50,6 +50,10 @@ function timeOf(value: unknown): Millis {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 0
 }
 
+function wireSpelling(value: string): string {
+  return value.trim().replace(/(?<=[a-z0-9])(?=[A-Z])/g, "_").replace(/[-\s]+/g, "_").toLowerCase()
+}
+
 function refusalOf(text: string): RefusalRead | undefined {
   let body: unknown
   try {
@@ -58,9 +62,9 @@ function refusalOf(text: string): RefusalRead | undefined {
     return undefined
   }
   if (typeof body !== "object" || body === null || !("error" in body) || typeof body.error !== "string") return undefined
-  const code = codeOfWire.get(body.error)
+  const code = codeOfWire.get(wireSpelling(body.error))
   if (code === undefined) return undefined
-  const reason = "reason" in body && typeof body.reason === "string" ? reasonOfWire.get(body.reason) ?? "NoReason" : "NoReason"
+  const reason = "reason" in body && typeof body.reason === "string" ? reasonOfWire.get(wireSpelling(body.reason)) ?? "NoReason" : "NoReason"
   return {
     code,
     reason,
