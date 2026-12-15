@@ -7,7 +7,7 @@ export type ForegroundReviewOperation = Extract<DeviceOperation, { readonly type
 const reviewTypes: ReadonlySet<string> = new Set(foregroundReviewTypes)
 
 export function isForegroundReviewType(type: unknown): boolean {
-  return typeof type === "string" && reviewTypes.has(type)
+  return typeof type === "string" && reviewTypes.has(type.trim().toLowerCase())
 }
 
 export function readForegroundReviewOperation(value: unknown): ForegroundReviewOperation | undefined {
