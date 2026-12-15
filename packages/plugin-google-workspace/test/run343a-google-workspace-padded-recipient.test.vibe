@@ -9,6 +9,14 @@ describe("confirmedMailRecipient padded recipient", () => {
         { tag: "ChosenAddress", email: "ada@example.com" },
       )
       assert.deepStrictEqual(
+        confirmedMailRecipient("ConfirmedContact", "\u200bada@example.com", ["ada@example.com"]),
+        { tag: "ChosenAddress", email: "ada@example.com" },
+      )
+      assert.deepStrictEqual(
+        confirmedMailRecipient("ConfirmedContact", "ada@example.com", ["\u200bada@example.com"]),
+        { tag: "ChosenAddress", email: "ada@example.com" },
+      )
+      assert.deepStrictEqual(
         confirmedMailRecipient("ConfirmedContact", "ada@example.com", ["spoof@evil.test"]),
         { tag: "AddressConflict" },
       )

@@ -103,7 +103,8 @@ export function confirmedMailRecipient(
   contactAddress: string,
   exactAddresses: readonly string[],
 ): AddressDecision {
-  return selectRecipient(claim, contactAddress.trim(), [...new Set(exactAddresses.map((address) => address.trim()))])
+  const clean = (address: string): string => address.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/gu, "").trim()
+  return selectRecipient(claim, clean(contactAddress), [...new Set(exactAddresses.map(clean))])
 }
 
 export effect function queryWorkspace(
