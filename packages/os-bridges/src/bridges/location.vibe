@@ -42,7 +42,8 @@ export function accessOf(grant: LocationPermissionStatus): LocationAccess {
 
 export function locationAsk(options: LocationOptions | undefined): LocationAsk {
   const accuracy = options?.accuracy ?? "high"
-  return { maxAgeMs: options?.maxAge ?? 0, timeoutMs: options?.timeout ?? LOCATION_TIMEOUT_MS, wantsPrecise: accuracy === "best" || accuracy === "high" }
+  const usable = (value: number | undefined, fallback: number) => value !== undefined && Number.isFinite(value) && value >= 0 ? value : fallback
+  return { maxAgeMs: usable(options?.maxAge, 0), timeoutMs: usable(options?.timeout, LOCATION_TIMEOUT_MS), wantsPrecise: accuracy === "best" || accuracy === "high" }
 }
 
 function refused(read: LocationRead): LocationReading {
