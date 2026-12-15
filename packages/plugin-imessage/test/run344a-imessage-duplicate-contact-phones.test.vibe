@@ -12,6 +12,7 @@ describe("listAllContacts duplicate phones", () => {
           phones: [
             { label: "mobile", value: "+15551234567" },
             { label: "mobile", value: "+15551234567" },
+            { label: "home", value: "+1 555-123-4567" },
           ],
           emails: [{ label: "home", value: "alice@example.com" }],
         }],
