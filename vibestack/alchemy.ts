@@ -450,7 +450,7 @@ function validateProbeResponse(
       return `response body did not contain "${needle}"`;
     }
   }
-  const expectedSha = check.expectedCommitSha ?? (check.expectJson ? defaultCommitSha : undefined);
+  const expectedSha = (check.expectedCommitSha ?? (check.expectJson ? defaultCommitSha : undefined))?.trim().toLowerCase() || undefined;
   let parsedJson: unknown;
   const needsJson = check.expectJson !== undefined || (expectedSha !== undefined && headers.get("content-type")?.includes("application/json"));
   if (needsJson) {
@@ -467,7 +467,7 @@ function validateProbeResponse(
     }
   }
   if (expectedSha) {
-    const actualSha = extractCommitSha(headers, parsedJson);
+    const actualSha = extractCommitSha(headers, parsedJson)?.toLowerCase();
     const shaMatches = Boolean(
       actualSha
       && (actualSha.startsWith(expectedSha) || (actualSha.length >= 7 && expectedSha.startsWith(actualSha))),
