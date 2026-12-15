@@ -644,6 +644,8 @@ describe("PtyService idle-timeout configuration and routes", () => {
     expect((await routeByName("pty-buffered-output")(makeCtx(withTok.runtime, undefined, { id: "missing" }, tokHdr))).status).toBe(404)
     expect((await routeByName("pty-list-sessions")(makeCtx(withTok.runtime, undefined, undefined, { inProcess: false }))).status).toBe(401)
     expect((await routeByName("pty-list-sessions")(makeCtx(withTok.runtime, undefined, undefined, tokHdr))).status).toBe(200)
+    expect((await routeByName("pty-list-sessions")(makeCtx(withTok.runtime, undefined, undefined, { headers: { "X-Eliza-Terminal-Token": "pty-secret" }, inProcess: false }))).status).toBe(200)
+    expect((await routeByName("pty-list-sessions")(makeCtx(withTok.runtime, undefined, undefined, { headers: { "X-Pty-Terminal-Token": "pty-secret" }, inProcess: false }))).status).toBe(200)
     expect((await routeByName("pty-stop-session")(makeCtx(withTok.runtime, undefined, { id: sid }, tokHdr))).status).toBe(200)
     expect(withTok.svc?.hasSession(sid)).toBe(false)
     expect((await routeByName("pty-stop-session")(makeCtx(withTok.runtime, undefined, { id: sid }, tokHdr))).status).toBe(404)
