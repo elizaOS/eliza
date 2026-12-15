@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { toMultilineTextOrThrow } from "../src/utils/text-normalize.vibe"
+
+it("Set and map values survive flattening", () => {
+  assert.strictEqual(
+    toMultilineTextOrThrow({ tags: new Set(["alpha", "beta"]), labels: new Map([["mode", "fast"]]) }),
+    "tags: alpha, beta\nlabels: mode: fast",
+  )
+})
