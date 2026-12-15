@@ -20,7 +20,8 @@ module node {
   const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex")
   const Commit = Schema.String.check(Schema.isPattern(/^[a-f0-9]{40}$/))
   const Digest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
-  const ExplicitPath = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_@.+-]+(?:\/[A-Za-z0-9_@.+-]+)*$/))
+  const ExplicitPath = Schema.String.check(Schema.isPattern(/^(?!\.{1,2}(?:\/|$))[A-Za-z0-9_@.+-]+(?:\/(?!\.{1,2}(?:\/|$))[A-Za-z0-9_@.+-]+)*$/))
+  export const explicitSourcePath = ExplicitPath
   const NonBlank = Schema.Trimmed.check(Schema.isMinLength(1))
   const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER))
   const WireFile = Schema.Union([
@@ -541,7 +542,8 @@ module node {
     return { lock: selected.lock, facts, patches, reference: selected.ref, projectCount: facts.projects.length, releaseQualified: false }
   }
 }
-import { observeSource, readPatch, sealedPatchReference, sealedSourceOptions, selectedLock, selectProfile, type LoadProfileOptions, type PatchReference, type VerifySourceOptions } from node
+import { explicitSourcePath, observeSource, readPatch, sealedPatchReference, sealedSourceOptions, selectedLock, selectProfile, type LoadProfileOptions, type PatchReference, type VerifySourceOptions } from node
+export { explicitSourcePath }
 export type { LoadProfileOptions, PatchReference, SourceProfileRef, VerifySourceOptions } from node
 
 error SourceLockReadFailed { cause: unknown }
