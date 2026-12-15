@@ -90,8 +90,12 @@ export function pageSourceExcerpt(source: string): PageSource | undefined {
     .replace(/\n{3,}/g, "\n\n")
     .trim()
   if (text === "") return undefined
-  const cut = text.slice(0, MAX_READING_EXCERPT)
-  const whole = /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut
+  let whole = ""
+  for (const part of new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text)) {
+    if (part.index + part.segment.length > MAX_READING_EXCERPT) break
+    whole += part.segment
+    if (whole.length >= MAX_READING_EXCERPT) break
+  }
   return { text: whole, truncated: text.length > MAX_READING_EXCERPT }
 }
 
