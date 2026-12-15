@@ -14,5 +14,7 @@ it.effect("returns no entities past a limit that cannot hold", effect () => {
     ])
     assert.deepStrictEqual(await adapter.searchEntitiesByName({ query: "ali", agentId: AGENT, limit: -1 }), [])
     assert.strictEqual((await adapter.searchEntitiesByName({ query: "ali", agentId: AGENT, limit: 2 })).length, 2)
+    assert.deepStrictEqual(await adapter.queryEntities({ agentId: AGENT, limit: -1 }), [])
+    assert.strictEqual((await adapter.queryEntities({ agentId: AGENT, limit: 2 })).length, 2)
   }), orDie(tryPromise(() => adapter.close())))
 })
