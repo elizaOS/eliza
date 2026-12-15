@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { decodeRegistration } from "../src/native-clients/registry.vibe"
+
+const fingerprint = Array.from({ length: 32 }, () => "AA").join(":")
+const other = Array.from({ length: 32 }, () => "BB").join(":")
+const registration = (certFingerprints: string[]) => ({ clientId: "com.example.app", environment: "production", displayName: "Example", androidPackage: "com.example.app", certFingerprints, signInReturn: "https://example.com/sign-in", billingReturn: "https://example.com/billing", credentialTtlMs: 1000, nativeGoogle: false, enabled: true })
+
+it.effect("No native client registers by one fingerprint twice", () => effect {
+  const refused = try Effect.flip(decodeRegistration(registration([fingerprint, fingerprint])))
+  const admitted = try decodeRegistration(registration([fingerprint, other]))
+  try Effect.try(() => {
+    assert.ok(refused)
+    assert.strictEqual(admitted.certFingerprints.length, 2)
+  })
+})
