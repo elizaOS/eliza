@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { isAgentPlugin } from "../src/plugins/product.vibe"
+
+it("No product plugin admits under a name that renders as nothing", () => {
+  assert.isFalse(isAgentPlugin({ name: "\u200b", description: "Shop" }))
+  assert.isFalse(isAgentPlugin({ name: "\u2060", description: "Shop" }))
+  assert.isFalse(isAgentPlugin({ name: "\u00ad", description: "Shop" }))
+  assert.isFalse(isAgentPlugin({ name: "shop", description: " Shop " }))
+  assert.isFalse(isAgentPlugin({ name: "shop", description: "Shop", routes: [{ method: "GET", path: "  " }] }))
+  assert.isTrue(isAgentPlugin({ name: "shop", description: "Shop", routes: [{ method: "GET", path: "/shop" }] }))
+})
