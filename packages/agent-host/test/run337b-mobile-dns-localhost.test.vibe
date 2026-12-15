@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { nameOf } from "../src/host/mobile-dns.vibe"
+
+it("Localhost is loopback however it is written", () => {
+  assert.strictEqual(nameOf("LOCALHOST"), "LoopbackName")
+  assert.strictEqual(nameOf("localhost."), "LoopbackName")
+  assert.strictEqual(nameOf("example.com"), "ExternalName")
+})
