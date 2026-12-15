@@ -31,3 +31,14 @@ it("report no blank-rendering abort detail for an embedding request", () => {
   assert.strictEqual(embeddingAbortId("ABORT_ERR"), "ABORT_ERR")
   assert.strictEqual(embeddingAbortId("ABORT\u200b_ERR"), undefined)
 })
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(embeddingAbortText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(embeddingAbortText("hello \u{E0100}"), "hello")
+  assert.strictEqual(embeddingAbortText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(embeddingAbortText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(embeddingAbortText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(embeddingAbortText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(embeddingAbortText("\u180B"), undefined)
+  assert.strictEqual(embeddingAbortText("\u034F"), undefined)
+})
