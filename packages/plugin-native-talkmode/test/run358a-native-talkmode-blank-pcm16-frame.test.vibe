@@ -19,6 +19,8 @@ describe("observeTalkAudio blank-rendering pcm16", () => {
       try observeTalkAudio(() => session, (event) => { seen.push(event.pcm16) }, port as never)
       handler?.({ pcm16: "\u200b", sampleRate: 16000, channels: 1, samples: 320, rms: 0.25, timestamp: 1000, frameIndex: 0 } as never)
       handler?.({ pcm16: " \t\u00a0\u2060", sampleRate: 16000, channels: 1, samples: 320, rms: 0.25, timestamp: 1010, frameIndex: 1 } as never)
+      handler?.({ pcm16: "\u200e", sampleRate: 16000, channels: 1, samples: 320, rms: 0.25, timestamp: 1015, frameIndex: 2 } as never)
+      handler?.({ pcm16: "\u034f", sampleRate: 16000, channels: 1, samples: 320, rms: 0.25, timestamp: 1016, frameIndex: 3 } as never)
       handler?.({ pcm16: "AAAA", sampleRate: 16000, channels: 1, samples: 320, rms: 0.25, timestamp: 1020, frameIndex: 2 } as never)
     })
     try Effect.try(() => assert.deepStrictEqual(seen, ["AAAA"]))
@@ -40,6 +42,8 @@ describe("observeTalkAudio blank-rendering pcm16", () => {
     try scoped(effect {
       try observeTalkPlaybackFrames(() => session, (event) => { seen.push(event.pcm16) }, port as never)
       handler?.({ pcm16: " \u2060", sampleRate: 16000, channels: 1, samples: 320, timestamp: 1000, frameIndex: 0 } as never)
+      handler?.({ pcm16: "\u200e", sampleRate: 16000, channels: 1, samples: 320, timestamp: 1005, frameIndex: 1 } as never)
+      handler?.({ pcm16: "\u034f", sampleRate: 16000, channels: 1, samples: 320, timestamp: 1006, frameIndex: 2 } as never)
       handler?.({ pcm16: "AAAA", sampleRate: 16000, channels: 1, samples: 320, timestamp: 1020, frameIndex: 1 } as never)
     })
     try Effect.try(() => assert.deepStrictEqual(seen, ["AAAA"]))
