@@ -11,6 +11,16 @@ describe("readReviewedMedia blank fence scope", () => {
     const fence = { itemId: "photo42", userScope: "\u200b", volumeId: "primary", providerRevision: 3, accessEpoch: 7 }
     const refused = readReviewedMedia({ id: "photo42" as never, reviewed: fence, observed: { ...fence } }, device as never) catch (error) =>
       error instanceof MediaSelectionRefused ? "refused" : "unexpected"
+    for (const blank of ["\u200d", "\u200c", "\u034f", "\ufe0f"]) {
+      const scoped = { ...fence, userScope: blank }
+      const also = readReviewedMedia({ id: "photo42" as never, reviewed: scoped, observed: { ...scoped } }, device as never) catch (error) =>
+        error instanceof MediaSelectionRefused ? "refused" : "unexpected"
+      try Effect.try(() => assert.strictEqual(also, "refused"))
+    }
+    const volumed = { ...fence, userScope: "owner-1", volumeId: "\u200d" }
+    const volumeRefused = readReviewedMedia({ id: "photo42" as never, reviewed: volumed, observed: { ...volumed } }, device as never) catch (error) =>
+      error instanceof MediaSelectionRefused ? "refused" : "unexpected"
+    try Effect.try(() => assert.strictEqual(volumeRefused, "refused"))
     try Effect.try(() => {
       assert.strictEqual(refused, "refused")
       assert.strictEqual(reads, 0)
