@@ -5,9 +5,14 @@ describe("upsertGoal padded id", () => {
   it.effect("stores a goal under the identifier its padding names", effect () => {
     const directory = try inMemoryGoalDirectory()
     const row = { ownerId: "owner-1", goalId: "goal-piano", title: "Piano", goalStatus: "GoalActive", goalReview: "ReviewIdle" } as never
-    try directory.upsertGoal({ ...row, goalId: " goal-piano " })
+    try directory.upsertGoal({ ...row, ownerId: " owner-1 ", goalId: " goal-piano ", title: " Piano " })
     try directory.upsertGoal(row)
-    const rows = try directory.listForOwner("owner-1")
-    try Effect.try(() => assert.deepStrictEqual(rows.map((goal) => goal.goalId), ["goal-piano"]))
+    const rows = try directory.listForOwner(" owner-1 ")
+    const blank = try Effect.exit(directory.upsertGoal({ ...row, goalId: "   " }))
+    try Effect.try(() => {
+      assert.deepStrictEqual(rows.map((goal) => goal.goalId), ["goal-piano"])
+      assert.strictEqual(rows[0]?.title, "Piano")
+      assert.strictEqual(blank._tag, "Failure")
+    })
   })
 })

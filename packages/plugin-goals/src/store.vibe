@@ -95,11 +95,14 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
   }
 
   return {
-    listForOwner: (ownerId) => effect {
+    listForOwner: (rawOwnerId) => effect {
+      const ownerId = rawOwnerId.trim()
       if (ownerId === "") return []
       return try readRows(ownerId)
     },
-    checkinsForOwner: (ownerId, goalId) => effect {
+    checkinsForOwner: (rawOwnerId, rawGoalId) => effect {
+      const ownerId = rawOwnerId.trim()
+      const goalId = rawGoalId.trim()
       if (ownerId === "" || goalId === "") return []
       return try readEntries(ownerId, goalId)
     },
@@ -112,6 +115,9 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
       return true
     }),
     upsertGoal: (input) => serialize(effect {
+      if (typeof input.ownerId !== "string" || typeof input.goalId !== "string" || typeof input.title !== "string") {
+        throw new GoalDirectoryFailed({ reason: "Goal row requires ownerId and goalId." })
+      }
       const row = { ...input, ownerId: input.ownerId.trim(), goalId: input.goalId.trim(), title: input.title.trim() }
       if (row.ownerId === "" || row.goalId === "") throw new GoalDirectoryFailed({ reason: "Goal row requires ownerId and goalId." })
       const existing = try readRows(row.ownerId)
