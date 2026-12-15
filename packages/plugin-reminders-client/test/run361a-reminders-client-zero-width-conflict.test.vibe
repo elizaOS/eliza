@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { refusalReason } from "../src/client.vibe"
+
+describe("refusalReason zero-width conflict code", () => {
+  it.effect("reads the conflict reason its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(refusalReason(409, "scheduled\u200b_task_kept"), "taskKept")
+      assert.strictEqual(refusalReason(409, "reminder_id_exists"), "exists")
+      assert.strictEqual(refusalReason(409, "something_else"), "stale")
+    })
+  })
+})
