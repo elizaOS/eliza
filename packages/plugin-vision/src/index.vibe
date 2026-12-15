@@ -247,7 +247,7 @@ function readSetting(runtime: IAgentRuntime, key: string): string {
 }
 
 function visionMode(runtime: IAgentRuntime): VisionMode {
-  const mode = readSetting(runtime, "VISION_MODE")
+  const mode = readSetting(runtime, "VISION_MODE").toLowerCase()
   if (mode === "camera") return "CameraOnly"
   if (mode === "screen") return "ScreenOnly"
   if (mode === "both") return "CameraAndScreen"
