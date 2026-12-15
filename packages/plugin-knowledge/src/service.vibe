@@ -157,7 +157,7 @@ function runtimeHost(runtime: IAgentRuntime | undefined): KnowledgeServiceHost {
 
 function normalizeAudience(scope: DocumentScope, audience: readonly string[] | undefined): string[] {
   if (scope !== "SharedDocument") return []
-  return [...new Set((audience ?? []).map((member) => member.replace(/[\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\ufe00-\ufe0f\uffa0\ufffc\u{e0100}-\u{e01ef}]/gu, "").trim()).filter((member) => member !== ""))]
+  return [...new Set((audience ?? []).map((member) => member.replace(/[\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\ufffc\u{e0100}-\u{e01ef}]/gu, "").trim()).filter((member) => member !== ""))]
 }
 
 export class KnowledgeService extends Service {
