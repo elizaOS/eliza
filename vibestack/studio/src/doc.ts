@@ -176,6 +176,7 @@ export function manifestOf(root: string, baseline: Record<string, string>, curre
 
 /** The sync request for an agent, at most `limit` characters; the whole manifest is in `.studio/manifest.json`. @throws {never} */
 export function promptFor(m: Manifest | undefined, { check }: { check: string }, limit = Infinity): string {
+  const cap = Number.isNaN(limit) ? 0 : Math.max(0, Math.floor(limit));
   const head = [
     "Sync the specs, as AGENTS.md says: story to rules, rule to Quint, changed Quint to prose, counterexample to rule.",
     m ? "I published these changes from Vibestack Studio; the full manifest, with what each asks of you, is in .studio/manifest.json." : "",
@@ -189,11 +190,13 @@ export function promptFor(m: Manifest | undefined, { check }: { check: string },
     ...(m.citations.length ? [`Citations to update: ${m.citations.join("; ")}`] : []),
   ];
   let text = `${head}\n\n${lines.join("\n")}`;
-  if (text.length <= limit) return text;
+  if (text.length <= cap) return text;
   const more = (n: number) => `\n… and ${n} more in .studio/manifest.json`;
   for (let n = lines.length - 1; n >= 0; n--) {
     text = `${head}\n\n${lines.slice(0, n).join("\n")}${more(lines.length - n)}`;
-    if (text.length <= limit) return text;
+    if (text.length <= cap) return text;
   }
-  return head.slice(0, limit);
+  const cut = head.slice(0, cap);
+  const last = cut.charCodeAt(cut.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
 }
