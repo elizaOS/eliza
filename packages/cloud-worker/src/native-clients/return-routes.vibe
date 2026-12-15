@@ -72,7 +72,7 @@ effect function pageResponse(answer: PageAnswer) {
 }
 
 export function forwardedOrigin(context: RouteContext): string {
-  const host = ((context.request.headers["x-forwarded-host"] ?? context.request.headers.host ?? "").split(",")[0]?.trim() ?? "").toLowerCase().replace(/:443$/, "")
+  const host = ((context.request.headers["x-forwarded-host"] ?? context.request.headers.host ?? "").split(",")[0]?.trim() ?? "").toLowerCase().replace(/:443$/, "").replace(/\.$/, "")
   return `https://${host}`
 }
 
