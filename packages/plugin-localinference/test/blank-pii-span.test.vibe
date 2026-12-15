@@ -1,0 +1,24 @@
+// spec/localInference/models.md, "A slot is assigned only to an installed model whose role serves it, one slot per change"; spec/core/pseudonymSession.md, "Story: Keep substitutions reversible across repeated model calls"; spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/os/agentService/inference.md, "One pass runs at a time on its own context, nothing is freed under it, and a failed pass drops the context it used"
+import { assert, it } from "@effect/vitest"
+import { localPiiText } from "../src/pii.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(localPiiText("\u200b"), undefined)
+  assert.strictEqual(localPiiText("\u2800"), undefined)
+  assert.strictEqual(localPiiText("\uFFFC"), undefined)
+  assert.strictEqual(localPiiText("\u{16FE4}"), undefined)
+  assert.strictEqual(localPiiText("\u11A7"), undefined)
+  assert.strictEqual(localPiiText("\u11FF"), undefined)
+  assert.strictEqual(localPiiText("\u0301"), undefined)
+  assert.strictEqual(localPiiText("\uFFFF"), undefined)
+  assert.strictEqual(localPiiText("\uD800"), undefined)
+  assert.strictEqual(localPiiText("\uE000"), undefined)
+  assert.strictEqual(localPiiText("\u0378"), undefined)
+  assert.strictEqual(localPiiText("e\u0301"), "e\u0301")
+  assert.strictEqual(localPiiText("report\u200b"), "report")
+  assert.strictEqual(localPiiText("Ana \u0301"), "Ana")
+})
+
+it("scrub no PII span by blank-rendering text", () => {
+  assert.strictEqual(localPiiText("Ana"), "Ana")
+})
