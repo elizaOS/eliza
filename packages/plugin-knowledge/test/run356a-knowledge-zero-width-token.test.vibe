@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { tokenizeText } from "../src/retrieval.vibe"
+
+describe("tokenizeText zero-width characters", () => {
+  it.effect("tokenizes a word its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.deepStrictEqual(tokenizeText("fer\u200bry crossing"), ["ferry", "crossing"])
+      assert.deepStrictEqual(tokenizeText("Café résumé"), ["café", "résumé"])
+    })
+  })
+})
