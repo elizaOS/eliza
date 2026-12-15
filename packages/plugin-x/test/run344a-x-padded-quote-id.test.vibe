@@ -3,6 +3,10 @@ import { quoteTweetText } from "../src/index.vibe"
 
 describe("quoteTweetText padded id", () => {
   it.effect("quotes the post its padded identifier names", effect () => {
-    try Effect.try(() => assert.strictEqual(quoteTweetText("hi", " 123 "), "hi https://twitter.com/i/status/123"))
+    try Effect.try(() => {
+      assert.strictEqual(quoteTweetText("hi", " 123 "), "hi https://twitter.com/i/status/123")
+      assert.strictEqual(quoteTweetText("hi", "123?ref=x"), "hi")
+      assert.strictEqual(quoteTweetText("hi", "12 3"), "hi")
+    })
   })
 })
