@@ -9,12 +9,16 @@ describe("readReviewedMedia edge", () => {
       readPermitted: async () => { reads += 1; return {} },
     }
     const fence = { itemId: "photo42", userScope: "owner", volumeId: "primary", providerRevision: 3, accessEpoch: 7 }
-    const refused = readReviewedMedia(
-      { id: "photo42", reviewed: fence, observed: { ...fence }, edge: -4 } as never,
-      device as never,
-    ) catch (error) => error instanceof MediaSelectionRefused ? "refused" : "unexpected"
+    const results: string[] = []
+    for (const edge of [-4, 0, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const refused = readReviewedMedia(
+        { id: "photo42", reviewed: fence, observed: { ...fence }, edge } as never,
+        device as never,
+      ) catch (error) => error instanceof MediaSelectionRefused ? "refused" : "unexpected"
+      results.push(refused)
+    }
     try Effect.try(() => {
-      assert.strictEqual(refused, "refused")
+      assert.deepStrictEqual(results, ["refused", "refused", "refused", "refused", "refused", "refused"])
       assert.strictEqual(reads, 0)
     })
   })
