@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { shouldIgnoreUnhandledRejection } from "../src/error-classification.vibe"
+
+it("A provider rejection with a string 402 is ignored", () => {
+  assert.isTrue(shouldIgnoreUnhandledRejection(Object.assign(new Error("AI_APICallError"), { statusCode: "402" })))
+  assert.isFalse(shouldIgnoreUnhandledRejection(Object.assign(new Error("AI_APICallError"), { statusCode: "403" })))
+})

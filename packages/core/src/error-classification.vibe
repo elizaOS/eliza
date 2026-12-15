@@ -31,7 +31,7 @@ export function shouldIgnoreUnhandledRejection(reason: unknown): boolean {
       if (hasInsufficientCreditsSignal(formatted)) return true
 
       const statusCode = readDiagnosticProperty(current, "statusCode")
-      if (statusCode === 402) return true
+      if (statusCode === 402 || statusCode === "402") return true
 
       const responseBody = readDiagnosticProperty(current, "responseBody")
       if (
