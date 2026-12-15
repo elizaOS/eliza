@@ -1,0 +1,28 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
+import { assert, it } from "@effect/vitest"
+import { mcpDiscoveredToolId, mcpDiscoveredToolText } from "../src/service.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpDiscoveredToolText("\u200b"), undefined)
+  assert.strictEqual(mcpDiscoveredToolText("\u2800"), undefined)
+  assert.strictEqual(mcpDiscoveredToolText("\uFFFC"), undefined)
+  assert.strictEqual(mcpDiscoveredToolText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpDiscoveredToolText("\u11A7"), undefined)
+  assert.strictEqual(mcpDiscoveredToolText("\u11FF"), undefined)
+  assert.strictEqual(mcpDiscoveredToolText("\u0301"), undefined)
+  assert.strictEqual(mcpDiscoveredToolText("\uFFFF"), undefined)
+  assert.strictEqual(mcpDiscoveredToolText("\uD800"), undefined)
+  assert.strictEqual(mcpDiscoveredToolText("\uE000"), undefined)
+  assert.strictEqual(mcpDiscoveredToolText("\u0378"), undefined)
+  assert.strictEqual(mcpDiscoveredToolText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpDiscoveredToolText("report\u200b"), "report")
+  assert.strictEqual(mcpDiscoveredToolText("Ana \u0301"), "Ana")
+})
+
+it("store no discovered MCP tool by a blank-rendering name or description", () => {
+  assert.strictEqual(mcpDiscoveredToolId("search"), "search")
+  assert.strictEqual(mcpDiscoveredToolId("\u200b"), undefined)
+  assert.strictEqual(mcpDiscoveredToolId("sea\u200brch"), undefined)
+  assert.strictEqual(mcpDiscoveredToolText("\u200bSearch docs"), "Search docs")
+  assert.strictEqual(mcpDiscoveredToolText("\u200b"), undefined)
+})
