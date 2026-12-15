@@ -78,17 +78,29 @@ export effect function finishJournalEntry(
   result?: Readonly<Record<string, unknown>>,
 ) {
   const journal = try Machine
-  const next = journal.send({ type: "finish", receipt }) catch effect (error) => {
+  const finished: Receipt = {
+    reserved: {
+      ownerScope: receipt.reserved.ownerScope.trim(),
+      proposalId: receipt.reserved.proposalId.trim(),
+      operationId: receipt.reserved.operationId.trim(),
+      operationHash: receipt.reserved.operationHash.trim(),
+      recordDigest: receipt.reserved.recordDigest.trim(),
+    },
+    terminal: receipt.terminal,
+    summaryDigest: receipt.summaryDigest.trim(),
+    resultDigest: receipt.resultDigest.trim(),
+  }
+  const next = journal.send({ type: "finish", receipt: finished }) catch effect (error) => {
     throw new ActionJournalRefused({
-      reason: `Cannot finish proposal "${receipt.reserved.proposalId}" as ${receipt.terminal} from phase ${error.state.tag}.`,
+      reason: `Cannot finish proposal "${finished.reserved.proposalId}" as ${finished.terminal} from phase ${error.state.tag}.`,
     })
   }
   if (client !== undefined) {
     try tryPromise(() => client.finish({
-      scope: receipt.reserved.ownerScope,
-      proposalId: receipt.reserved.proposalId,
-      status: terminalToBridgeStatus[receipt.terminal],
-      summary: receipt.summaryDigest,
+      scope: finished.reserved.ownerScope,
+      proposalId: finished.reserved.proposalId,
+      status: terminalToBridgeStatus[finished.terminal],
+      summary: finished.summaryDigest,
       ...(result === undefined ? {} : { result }),
     }))
   }
