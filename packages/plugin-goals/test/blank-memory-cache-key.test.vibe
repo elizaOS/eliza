@@ -24,4 +24,7 @@ it("store no goal cache entry under a blank-rendering key", () => {
   assert.strictEqual(goalMemoryCacheId("\u200b"), undefined)
   assert.strictEqual(goalMemoryCacheId("goals\u200b:rows"), undefined)
   assert.strictEqual(goalMemoryCacheId("goals:rows \u0301"), undefined)
+  assert.strictEqual(goalMemoryCacheId("goals:directory:\u0301:rows"), undefined)
+  assert.strictEqual(goalMemoryCacheId("goals:directory:owner-1:entries:\u0301"), undefined)
+  assert.strictEqual(goalMemoryCacheId("goals:e\u0301:rows"), "goals:e\u0301:rows")
 })

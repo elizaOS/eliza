@@ -58,7 +58,11 @@ export function goalMemoryCacheId(value: string | undefined): string | undefined
   const trimmed = value.trim()
   if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
   if (goalMemoryCacheText(trimmed) !== trimmed) return undefined
-  return trimmed.replace(GOAL_MEMORY_CACHE_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+  if (trimmed.replace(GOAL_MEMORY_CACHE_BLANK_RENDERING, "") !== trimmed) return undefined
+  // A segment made only of a lone combining mark names no owner or goal, so
+  // it refuses like the blank and after-whitespace forms; base-plus-mark
+  // segments stay visible.
+  return trimmed.split(":").some((segment) => segment !== "" && goalMemoryCacheText(segment) === undefined) ? undefined : trimmed
 }
 
 const decodeRows = Schema.decodeUnknownOption(Schema.Array(Schemas.GoalViewRow))
