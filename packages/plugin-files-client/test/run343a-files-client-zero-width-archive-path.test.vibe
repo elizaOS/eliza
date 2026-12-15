@@ -6,9 +6,15 @@ describe("fileArchive zero-width path segment", () => {
     const bytes = new Uint8Array([1, 2, 3])
     const refused = fileArchive([{ path: "\u200b/notes.txt", bytes }]) catch (error) =>
       error instanceof ArchiveRefused ? "refused" : "unexpected"
+    const refusedJoiner = fileArchive([{ path: "\u200c/notes.txt", bytes }]) catch (error) =>
+      error instanceof ArchiveRefused ? "refused" : "unexpected"
+    const refusedHyphen = fileArchive([{ path: "\u00ad/notes.txt", bytes }]) catch (error) =>
+      error instanceof ArchiveRefused ? "refused" : "unexpected"
     const kept = try fileArchive([{ path: "notes/notes.txt", bytes }])
     try Effect.try(() => {
       assert.strictEqual(refused, "refused")
+      assert.strictEqual(refusedJoiner, "refused")
+      assert.strictEqual(refusedHyphen, "refused")
       assert.strictEqual(kept.type, "application/zip")
     })
   })
