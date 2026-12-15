@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseHyprlandMonitors } from "../src/platform.vibe"
+
+describe("parseHyprlandMonitors primary display", () => {
+  it.effect("reads one primary display however many monitors claim it", effect () => {
+    const displays = parseHyprlandMonitors(JSON.stringify([
+      { id: 0, name: "DP-1", width: 1920, height: 1080, x: 0, y: 0, scale: 1, focused: false },
+      { id: 1, name: "DP-2", width: 1920, height: 1080, x: 1920, y: 0, scale: 1, focused: true },
+    ]))
+    try Effect.try(() => {
+      assert.deepStrictEqual(displays.map((display) => display.primary), [false, true])
+    })
+  })
+})
