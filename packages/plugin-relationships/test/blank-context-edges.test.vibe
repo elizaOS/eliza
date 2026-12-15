@@ -1,0 +1,44 @@
+// spec/relationships/index.md, "Story: Resolve people and manage the graph inside my agent"; spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"; spec/relationships/index.md, "The two endpoints of a relationship must belong to the requested tenant"; spec/relationships/index.md, "Merging duplicates retargets the edges of that tenant and preserves other tenants"; spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges"; spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them"
+import { assert, it } from "@effect/vitest"
+import { graphContextId, graphContextText } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(graphContextText("\u200b"), undefined)
+  assert.strictEqual(graphContextText("\u2800"), undefined)
+  assert.strictEqual(graphContextText("\uFFFC"), undefined)
+  assert.strictEqual(graphContextText("\u{16FE4}"), undefined)
+  assert.strictEqual(graphContextText("\u11A7"), undefined)
+  assert.strictEqual(graphContextText("\u11FF"), undefined)
+  assert.strictEqual(graphContextText("\u0301"), undefined)
+  assert.strictEqual(graphContextText("\uFFFF"), undefined)
+  assert.strictEqual(graphContextText("\uD800"), undefined)
+  assert.strictEqual(graphContextText("\uE000"), undefined)
+  assert.strictEqual(graphContextText("\u0378"), undefined)
+  assert.strictEqual(graphContextText("e\u0301"), "e\u0301")
+  assert.strictEqual(graphContextText("report\u200b"), "report")
+  assert.strictEqual(graphContextText("Ana \u0301"), "Ana")
+  assert.strictEqual(graphContextText("status"), "status")
+  assert.strictEqual(graphContextText("class"), "class")
+  assert.strictEqual(graphContextText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(graphContextText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(graphContextText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("summarize no relationship with a blank-rendering relation or endpoint in context", () => {
+  assert.strictEqual(graphContextText("knows"), "knows")
+  assert.strictEqual(graphContextText("\u200bknows"), "knows")
+  assert.strictEqual(graphContextText("\u200b"), undefined)
+  assert.strictEqual(graphContextId("entity-1"), "entity-1")
+  assert.strictEqual(graphContextId("entity\u200b-1"), undefined)
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(graphContextText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(graphContextText("hello \u{E0100}"), "hello")
+  assert.strictEqual(graphContextText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(graphContextText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(graphContextText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(graphContextText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(graphContextText("\u180B"), undefined)
+  assert.strictEqual(graphContextText("\u034F"), undefined)
+})
