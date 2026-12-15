@@ -163,9 +163,10 @@ export effect function searchSafariMemory(query: string, limit = 30, port: Safar
 }
 
 export effect function analyzeActiveSafariTab(question?: string, port: SafariExtensionPlugin = SafariExtension) {
-  const trimmed = question?.replace(/[\u200B-\u200D\uFEFF]/g, "").trim()
+  const trimmed = question?.trim()
+  const visible = trimmed?.replace(/[\u200B-\u200D\uFEFF]/g, "").trim()
   return try nativeReply("ElizaSafariExtension", "analyzeActiveTab", SafariAnalyzeReplySchema, () => port.analyzeActiveTab(
-    trimmed !== undefined && trimmed !== "" ? { question: trimmed } : undefined,
+    trimmed !== undefined && visible !== undefined && visible !== "" ? { question: trimmed } : undefined,
   ))
 }
 

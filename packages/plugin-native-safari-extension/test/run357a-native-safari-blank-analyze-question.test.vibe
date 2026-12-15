@@ -12,6 +12,7 @@ describe("analyzeActiveSafariTab blank-rendering question", () => {
     }
     try analyzeActiveSafariTab("\u200b", port as never)
     try analyzeActiveSafariTab(" what is this? ", port as never)
-    try Effect.try(() => assert.deepStrictEqual(asked, [undefined, { question: "what is this?" }]))
+    try analyzeActiveSafariTab("a\u200cb", port as never)
+    try Effect.try(() => assert.deepStrictEqual(asked, [undefined, { question: "what is this?" }, { question: "a\u200cb" }]))
   })
 })
