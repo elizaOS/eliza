@@ -1,0 +1,9 @@
+// spec/inbox/triage.md, "Classifier output is accepted only with closed reasoning and structured JSON, and degraded platforms never claim a clean empty inbox"
+import { assert, it } from "@effect/vitest"
+import { parseFlags } from "../src/inbox/priority-flags.vibe"
+
+it('priority flags read whole from a JSON array string (spec/inbox/triage.md, "Classifier output is accepted only with closed reasoning and structured JSON, and degraded platforms never claim a clean empty inbox")', () => {
+  assert.deepStrictEqual(parseFlags('["urgent", "vip"]'), ["urgent", "vip"])
+  assert.deepStrictEqual(parseFlags("urgent, vip"), ["urgent", "vip"])
+  assert.deepStrictEqual(parseFlags(["urgent"]), ["urgent"])
+})
