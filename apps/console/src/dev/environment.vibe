@@ -127,8 +127,18 @@ module node {
     let restarting = false
     let closing = false
 
+    function stopAgent(running: ChildProcess) {
+      if (running.killed || running.exitCode !== null || running.signalCode !== null) return
+      running.kill("SIGTERM")
+      const forceExit = Effect.runFork(Effect.delay(Effect.sync(() => running.kill("SIGKILL")), Duration.millis(5000)))
+      running.once("exit", () => Effect.runFork(Fiber.interrupt(forceExit)))
+    }
+
     const toChild = (message: ToAgent, recipient = child) => {
-      if (!closing && !restarting && recipient === child && recipient?.connected === true) recipient.send(message)
+      if (closing || restarting || recipient !== child || recipient?.connected !== true || recipient.killed) return
+      recipient.send(message, (error) => {
+        if (error && recipient === child) stopAgent(recipient)
+      })
     }
 
     function apply(event: ConsoleEvent): Console {
@@ -152,10 +162,10 @@ module node {
       })
       child = spawned
       spawned.stdin?.end(`${JSON.stringify({ version: 1, token: minted, epoch })}\n`)
-      spawned.send({ kind: "start", plugins: modules } satisfies ToAgent)
+      toChild({ kind: "start", plugins: modules }, spawned)
       spawned.on("message", (raw: unknown) => {
         const message = fromAgent(raw)
-        if (closing || restarting || spawned !== child || message === undefined) return
+        if (closing || restarting || spawned !== child || spawned.killed || message === undefined) return
         switch (message.kind) {
           case "invoke":
             return void server?.environments.agent.hot.handleInvoke(message.payload as HotPayload).then((answer) => toChild({ kind: "invoked", id: message.id, answer }, spawned))
@@ -190,10 +200,11 @@ module node {
     }
 
     function restart(cause: RestartCause) {
+      if (closing || restarting) return
       apply({ type: "restartAgent", cause })
       if (child === undefined) return spawnAgent()
       restarting = true
-      child.kill("SIGTERM")
+      stopAgent(child)
     }
 
     function settled(key: string, files: readonly string[], run: (files: readonly string[]) => void) {
@@ -279,19 +290,21 @@ module node {
       },
       async closeServer() {
         closing = true
+        const timers = [...pending.values()].map(({ fiber }) => fiber)
+        if (respawn !== undefined) timers.push(respawn)
+        pending.clear()
+        await Promise.all(timers.map((fiber) => Effect.runPromise(Fiber.interrupt(fiber))))
         const running = child
         if (running !== undefined && running.exitCode === null && running.signalCode === null) {
           const exited = new Promise((done) => running.once("exit", done))
-          running.kill("SIGTERM")
-          const forceExit = Effect.runFork(Effect.delay(Effect.sync(() => running.kill("SIGKILL")), Duration.millis(5000)))
+          stopAgent(running)
           await exited
-          Effect.runFork(Fiber.interrupt(forceExit))
         }
         await consoleState.dispose()
         rmSync(directory, { recursive: true, force: true })
       },
       hotUpdate(update) {
-        if (this.environment.name !== "agent") return
+        if (closing || this.environment.name !== "agent") return
         const files = [...reached(update.modules)].flatMap((module) => module.file === null ? [] : [module.file])
         const owners = new Set(files.flatMap((file) => packageOf(file) ?? []))
         const effect = changeEffect(owners.has(hostPackage), [...owners], plugins)

@@ -287,13 +287,14 @@ it(`Fresh and returning console tabs show all five failed boots and the stopped 
   }
 }, 180_000);
 
-it("Closing the console stops replies and removes the agent directory even when its agent ignores SIGTERM (spec/console/index.md, \"Story: See each saved change reach my running agent\"; spec/console/index.md, \"Restarting leads to Serving or Down\")", async () => {
+it("Closing the console and restarting an agent stop replies even if it ignores SIGTERM (spec/console/index.md, \"Story: See each saved change reach my running agent\"; spec/console/index.md, \"Restarting leads to Serving or Down\")", async () => {
   const scratch = scratchConsole();
+  const restarting = join(scratch, "restarting");
   const ready = join(scratch, "runner-ready");
   const marker = join(scratch, "marker.txt");
   const lateReply = join(scratch, "late-reply");
   writeFileSync(join(scratch, "src/dev/runner.vibe"), 'import "./shutdown-fixture.ts"\n');
-  writeFileSync(join(scratch, "src/dev/shutdown-fixture.ts"), `import { writeFileSync } from "node:fs"
+  writeFileSync(join(scratch, "src/dev/shutdown-fixture.ts"), `import { existsSync, writeFileSync } from "node:fs"
 import { Duration, Effect } from "effect"
 process.on("SIGTERM", () => {
   process.send?.({ kind: "invoke", id: "closing", payload: { type: "custom", event: "vite:invoke", data: { name: "getBuiltins", data: [] } } })
@@ -306,7 +307,11 @@ process.on("message", (message: { kind: string }) => {
   if (message.kind === "invoked") writeFileSync(${JSON.stringify(lateReply)}, "")
 })
 process.stdin.resume()
-writeFileSync(${JSON.stringify(ready)}, "")
+if (existsSync(${JSON.stringify(restarting)})) writeFileSync(${JSON.stringify(ready)}, "")
+else {
+  writeFileSync(${JSON.stringify(restarting)}, "")
+  process.send?.({ kind: "restart", cause: "AdapterChanged" })
+}
 `);
   const port = await freePort();
   const { server, directory } = await serveConsole({ root: pathToFileURL(`${scratch}/`), launch: pathToFileURL(join(scratch, "launch.json")), port });
