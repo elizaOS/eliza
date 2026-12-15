@@ -1,0 +1,25 @@
+// spec/drive/index.md, "Story: Connect and read Google Drive incrementally without leaking across accounts"; spec/cloud/services/google/drive.md, "Story: List, search, read, stream and export Drive files safely within bounds"
+import { assert, it } from "@effect/vitest"
+import { DRIVE_MIME_TYPES, managedDriveClient, type ManagedDriveTransport } from "../src/index.vibe"
+
+it.effect("an empty wire size stays unknown instead of reading as zero bytes", effect () => {
+  const transport: ManagedDriveTransport = {
+    effect request() {
+      return {
+        files: [
+          { id: "file_empty", name: "Empty size", mimeType: DRIVE_MIME_TYPES.doc, size: "" },
+          { id: "file_blank", name: "Blank size", mimeType: DRIVE_MIME_TYPES.doc, size: " " },
+          { id: "file_zero", name: "Zero size", mimeType: DRIVE_MIME_TYPES.doc, size: "0" },
+          { id: "file_sized", name: "Sized", mimeType: DRIVE_MIME_TYPES.doc, size: "42" },
+        ],
+        nextPageToken: null,
+        incompleteSearch: false,
+      }
+    },
+  }
+  const listed = try managedDriveClient(transport).listFiles({ pageSize: 10 })
+  assert.strictEqual(listed.files[0]?.size, null)
+  assert.strictEqual(listed.files[1]?.size, null)
+  assert.strictEqual(listed.files[2]?.size, 0)
+  assert.strictEqual(listed.files[3]?.size, 42)
+})
