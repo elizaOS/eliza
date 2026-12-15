@@ -230,13 +230,35 @@ effect function bodyPart<E, R>(api: GoogleReadApi<E, R>, messageId: string, part
   return try decodeMailText(data ?? "", charset, maxBytes)
 }
 
+const C1_NUMERIC_REFERENCE_CHARS: Readonly<Record<number, string>> = {
+  0x80: "\u20ac", 0x82: "\u201a", 0x83: "\u0192", 0x84: "\u201e",
+  0x85: "\u2026", 0x86: "\u2020", 0x87: "\u2021", 0x88: "\u02c6",
+  0x89: "\u2030", 0x8a: "\u0160", 0x8b: "\u2039", 0x8c: "\u0152",
+  0x8e: "\u017d", 0x91: "\u2018", 0x92: "\u2019", 0x93: "\u201c",
+  0x94: "\u201d", 0x95: "\u2022", 0x96: "\u2013", 0x97: "\u2014",
+  0x98: "\u02dc", 0x99: "\u2122", 0x9a: "\u0161", 0x9b: "\u203a",
+  0x9c: "\u0153", 0x9e: "\u017e", 0x9f: "\u0178",
+}
+
+const NAMED_REFERENCE_CHARS: Readonly<Record<string, string>> = {
+  nbsp: " ", lt: "<", gt: ">", quot: "\"", apos: "'", amp: "&",
+}
+
+function decodeHtmlReferences(text: string): string {
+  return text.replace(/&(?:#([0-9]{1,7})|#x([0-9a-f]{1,6})|(nbsp|lt|gt|quot|apos|amp));/gi, (_reference, decimal: string | undefined, hex: string | undefined, named: string | undefined) => {
+    if (named !== undefined) return NAMED_REFERENCE_CHARS[named.toLowerCase()] ?? "&"
+    const code = decimal !== undefined ? Number.parseInt(decimal, 10) : Number.parseInt(hex ?? "", 16)
+    if (code >= 0x80 && code <= 0x9f) return C1_NUMERIC_REFERENCE_CHARS[code] ?? "\ufffd"
+    return code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff) ? String.fromCodePoint(code) : "\ufffd"
+  })
+}
+
 export function htmlText(html: string): string {
-  return html
+  return decodeHtmlReferences(html
     .replace(/<(script|style|head)\b[\s\S]*?<\/\1\s*>/gi, " ")
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/(?:p|div|section|article|li|tr|table|h[1-6])>/gi, "\n")
-    .replace(/<[^<>]*>/g, " ")
-    .replace(/&nbsp;/gi, " ").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&quot;/gi, "\"").replace(/&#39;|&apos;/gi, "'").replace(/&amp;/gi, "&")
+    .replace(/<[^<>]*>/g, " "))
     .replace(/\r/g, "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").replace(/[ \t]{2,}/g, " ")
     .trim()
 }
