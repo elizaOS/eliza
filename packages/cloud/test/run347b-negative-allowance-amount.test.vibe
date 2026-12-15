@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { snapshotFromResponse } from "../src/client/views.vibe"
+
+const snapshot = (granted: number) => ({
+  schemaVersion: 3, observedAt: 0, account: { status: "active" },
+  balance: { usdMicros: -100, revision: 0 },
+  plan: { key: "free", source: "free", effectiveUntil: null },
+  subscription: null, grant: null,
+  allowance: { state: "open", granted, adjustment: -5, available: 0, reserved: 0, settled: 0, expired: 0, clawedBack: 0, periodStart: 0, resetsAt: 1 },
+  funding: { inference: "allowanceThenCredits", speech: "allowanceThenCredits", maps: "allowanceThenCredits" },
+})
+
+it.effect("No allowance amount reads below nothing", () => effect {
+  const bad = try Effect.exit(snapshotFromResponse(snapshot(-1)))
+  assert.strictEqual(bad._tag, "Failure")
+  const good = try Effect.exit(snapshotFromResponse(snapshot(0)))
+  assert.strictEqual(good._tag, "Success")
+})
