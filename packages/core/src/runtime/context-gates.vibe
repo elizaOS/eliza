@@ -92,7 +92,7 @@ export function resolveProviderContextGate(
     }
   }
 
-  const declared = (provider.contexts ?? []).filter((context) => Boolean(context))
+  const declared = (provider.contexts ?? []).filter((context) => context.trim() !== "")
   return {
     contexts: declared.length > 0
       ? declared
