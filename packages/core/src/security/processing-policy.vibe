@@ -129,10 +129,13 @@ export function isProcessingPolicyDenial(error: unknown): boolean {
 const processingPolicyKey: unique symbol = Symbol("eliza.processing-policy")
 
 const INVISIBLE_CHAR_RE =
-  /[\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180e\u2800\u3164\ufe00-\ufe0f\uffa0\u{e0100}-\u{e01ef}]+/gu
+  /[\p{Cc}\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180e\u2800\u3164\ufe00-\ufe0f\uffa0\u{e0100}-\u{e01ef}]+/gu
+
+const LEADING_COMBINING_MARK_RE = /^\p{M}/u
 
 function hasVisibleText(value: string): boolean {
-  return value.replace(INVISIBLE_CHAR_RE, "").trim().length > 0
+  const visible = value.replace(INVISIBLE_CHAR_RE, "").trim()
+  return visible.length > 0 && !LEADING_COMBINING_MARK_RE.test(visible)
 }
 
 export effect function bindProcessingPolicy(

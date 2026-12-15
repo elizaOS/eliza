@@ -73,6 +73,30 @@ it.effect("rejects whitespace-only or invisible approval receipts/revisions and 
   const errInvRev = try Effect.flip(admitProcessing(invisibleRevisionPolicy, "agent-1", modelInput))
   assertDeniedReason(errInvRev, "decision_malformed")
 
+  const controlReceiptPolicy: ProcessingPolicy = {
+    decide: () => ({ allow: true, receiptId: "\u0000", policyRevision: "rev-1" }),
+  }
+  const errCtrlReceipt = try Effect.flip(admitProcessing(controlReceiptPolicy, "agent-1", modelInput))
+  assertDeniedReason(errCtrlReceipt, "decision_malformed")
+
+  const combiningMarkRevisionPolicy: ProcessingPolicy = {
+    decide: () => ({ allow: true, receiptId: "rcpt-1", policyRevision: "\u0301" }),
+  }
+  const errCombRev = try Effect.flip(admitProcessing(combiningMarkRevisionPolicy, "agent-1", modelInput))
+  assertDeniedReason(errCombRev, "decision_malformed")
+
+  const leadingCombiningReceiptPolicy: ProcessingPolicy = {
+    decide: () => ({ allow: true, receiptId: "\u0301rcpt", policyRevision: "rev-1" }),
+  }
+  const errLeadComb = try Effect.flip(admitProcessing(leadingCombiningReceiptPolicy, "agent-1", modelInput))
+  assertDeniedReason(errLeadComb, "decision_malformed")
+
+  const validCombiningPolicy: ProcessingPolicy = {
+    decide: () => ({ allow: true, receiptId: "rcpt-caf\u0065\u0301", policyRevision: "rev-1" }),
+  }
+  const okCombining = try admitProcessing(validCombiningPolicy, "agent-1", modelInput)
+  assert.strictEqual(okCombining?.allow, true)
+
   let allowReads = 0
   const toctouPolicy: ProcessingPolicy = {
     decide: () =>
@@ -128,6 +152,14 @@ it.effect("rejects malformed action egress entries and blank model modalities be
   )
   assertDeniedReason(errBlankEgress, "destination_undeclared")
 
+  const errControlEgress = try Effect.flip(
+    admitProcessing(allowPolicy, "agent-1", {
+      kind: "action_effect",
+      action: { name: "SEND_MSG", egress: ["\u0000", "\u0301"] },
+    }),
+  )
+  assertDeniedReason(errControlEgress, "destination_undeclared")
+
   const errNonStringEgress = try Effect.flip(
     admitProcessing(allowPolicy, "agent-1", {
       kind: "action_effect",
@@ -151,6 +183,22 @@ it.effect("rejects malformed action egress entries and blank model modalities be
     }),
   )
   assertDeniedReason(errBlankModality, "modality_unknown")
+
+  const errControlModality = try Effect.flip(
+    admitProcessing(allowPolicy, "agent-1", {
+      kind: "model_attempt",
+      model: {
+        modelType: "TEXT_SMALL",
+        requestedModelType: "TEXT_SMALL",
+        modality: "\u0000" as unknown as "text",
+        provider: "local",
+        handler: () => "ok",
+        attempt: 1,
+        reason: "primary",
+      },
+    }),
+  )
+  assertDeniedReason(errControlModality, "modality_unknown")
   assert.strictEqual(calls, 0)
 
   const emptyEgressAllowed = try admitProcessing(allowPolicy, "agent-1", {
