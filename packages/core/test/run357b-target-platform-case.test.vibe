@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { TargetSourceRegistryService } from "../src/connectors/target-sources.vibe"
+
+it("A target source is found however its platform is cased or padded", () => {
+  const registry = new TargetSourceRegistryService()
+  const source = { platform: "Telegram", enumerate: async () => [] }
+  registry.register(source)
+  assert.strictEqual(registry.get(" telegram "), source)
+  registry.unregister("TELEGRAM")
+  assert.strictEqual(registry.get("telegram"), undefined)
+})
