@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { HttpClient } from "effect/http"
-import { calendarDeleteEvent, WorkspaceCredentials } from "../src/index.vibe"
+import { calendarDeleteEvent, GoogleWorkspaceFailure, WorkspaceCredentials } from "../src/index.vibe"
 
 describe("calendarDeleteEvent padded id", () => {
   it.effect("deletes the calendar event its padded id names", effect () => {
@@ -36,6 +36,15 @@ describe("calendarDeleteEvent padded id", () => {
       Layer.succeed(WorkspaceCredentials, credentials as never),
     ) {
       try calendarDeleteEvent({ ownerId: "owner-1", accountId: "work", seenEpoch: 1 }, " primary ", " evt-1 ", endpoints as never)
+      const blankCalendar = calendarDeleteEvent({ ownerId: "owner-1", accountId: "work", seenEpoch: 1 }, "   ", "evt-1", endpoints as never) catch (error) =>
+        error instanceof GoogleWorkspaceFailure ? error.status : -1
+      const blankEvent = calendarDeleteEvent({ ownerId: "owner-1", accountId: "work", seenEpoch: 1 }, "primary", "  ", endpoints as never) catch (error) =>
+        error instanceof GoogleWorkspaceFailure ? error.status : -1
+      try Effect.try(() => {
+        assert.strictEqual(blankCalendar, 400)
+        assert.strictEqual(blankEvent, 400)
+        assert.strictEqual(urls.length, 1)
+      })
     }
     try Effect.try(() => assert.deepStrictEqual(urls, ["https://example.test/calendar/v3/calendars/primary/events/evt-1"]))
   })
