@@ -13,9 +13,17 @@ describe("signalAccountClient negative disappearing timer", () => {
     const client = signalAccountClient(transport as never)
     const refused = client.setDisappearing("chat-1", -5 as never) catch (error) =>
       error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    const fractional = client.setDisappearing("chat-1", 1.5 as never) catch (error) =>
+      error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    const notANumber = client.setDisappearing("chat-1", Number.NaN as never) catch (error) =>
+      error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    try client.setDisappearing("chat-1", 0 as never)
+    try client.setDisappearing("chat-1", 60 as never)
     try Effect.try(() => {
       assert.strictEqual(refused, "refused")
-      assert.deepStrictEqual(calls, [])
+      assert.strictEqual(fractional, "refused")
+      assert.strictEqual(notANumber, "refused")
+      assert.deepStrictEqual(calls, ["/chats/chat-1/disappearing", "/chats/chat-1/disappearing"])
     })
   })
 })
