@@ -21,8 +21,8 @@ it("blank-rendering text reads as unset", () => {
 
 it("write no goal row or check-in under a blank-rendering owner or goal id", () => {
   assert.strictEqual(goalDirectoryWriteId("goal-1"), "goal-1")
-  assert.strictEqual(goalDirectoryWriteId("\\u200b"), undefined)
-  assert.strictEqual(goalDirectoryWriteId("goal\\u200b-1"), undefined)
-  assert.strictEqual(goalDirectoryWriteText("\\u200b"), undefined)
+  assert.strictEqual(goalDirectoryWriteId("\u200b"), undefined)
+  assert.strictEqual(goalDirectoryWriteId("goal\u200b-1"), undefined)
+  assert.strictEqual(goalDirectoryWriteText("\u200b"), undefined)
   assert.strictEqual(goalDirectoryWriteText("Ship it"), "Ship it")
 })
