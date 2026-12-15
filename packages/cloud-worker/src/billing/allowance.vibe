@@ -55,7 +55,7 @@ export interface AllowanceView {
 }
 
 export function grantMonthKey(grantId: string, month: number): string {
-  return `grant/${grantId}/${month}`
+  return `grant/${grantId}/${Number.isFinite(month) ? Math.max(0, Math.trunc(month)) : 0}`
 }
 
 export function addUtcMonths(at: number, months: number): number {
