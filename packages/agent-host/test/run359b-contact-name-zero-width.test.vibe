@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { writesContactName } from "../src/device-actions/proposal/telephony/names.vibe"
+
+it("A contact name writes past its zero-width characters", () => {
+  assert.isTrue(writesContactName("text Alice about lunch", "Al\u200bice"))
+  assert.isFalse(writesContactName("text Bob about lunch", "Al\u200bice"))
+})
