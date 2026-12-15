@@ -22,6 +22,7 @@ describe("telegramAccountClient padded verify code", () => {
       },
     })
     try client.verifyCode(" 12345 ")
-    try Effect.try(() => assert.deepStrictEqual(bodies, [{ code: "12345" }]))
+    try client.verifyCode("\u200b12345")
+    try Effect.try(() => assert.deepStrictEqual(bodies, [{ code: "12345" }, { code: "12345" }]))
   })
 })
