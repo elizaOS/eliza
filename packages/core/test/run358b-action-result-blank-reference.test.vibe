@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { trimActionResultForPromptState } from "../src/utils/action-results.vibe"
+
+it("A blank full-output reference falls through to the one on record", () => {
+  const trimmed = trimActionResultForPromptState({ success: true, text: "done", data: { fullOutputPath: "/tmp/out.txt" } } as never, { text: "   " })
+  assert.strictEqual(trimmed.text, "done\n\nFull output: /tmp/out.txt")
+})
