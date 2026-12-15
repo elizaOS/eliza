@@ -6,6 +6,11 @@ describe("vendor CLI padded cwd", () => {
     try Effect.try(() => {
       assert.strictEqual(buildClaudeCliSpec({ cwd: " /tmp/project ", binPath: "/bin/claude" }).cwd, "/tmp/project")
       assert.strictEqual(buildCodexCliSpec({ cwd: " /tmp/project ", binPath: "/bin/codex" }).cwd, "/tmp/project")
+      assert.strictEqual(buildClaudeCliSpec({ cwd: "/tmp/project", binPath: " /bin/claude " }).command, "/bin/claude")
+      assert.strictEqual(buildCodexCliSpec({ cwd: "/tmp/project", binPath: " /bin/codex " }).command, "/bin/codex")
+      let refused = false
+      try { buildClaudeCliSpec({ cwd: "   ", binPath: "/bin/claude" }) } catch { refused = true }
+      assert.strictEqual(refused, true)
     })
   })
 })
