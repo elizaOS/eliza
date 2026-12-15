@@ -263,12 +263,22 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
     chats: (asked) => call(SignalChatPageWire, "GET", `/chats${query({ filter: asked.filter, query: asked.query, cursor: asked.cursor, limit: asked.limit })}`),
     createChat: (recipient, title) => call(SignalChatWire, "POST", "/chats/new", title === undefined ? { recipient } : { recipient, title }),
     pinChat: (chat, pinned) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/pin`, { pinned }),
-    muteChat: (chat, muted, mutedUntil) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/mute`, mutedUntil === undefined ? { muted } : { muted, mutedUntil }),
+    effect muteChat(chat, muted, mutedUntil) {
+      if (mutedUntil !== undefined && (!Number.isSafeInteger(mutedUntil) || mutedUntil < 0)) {
+        throw new SignalAccountInvalid({ path: `/chats/${encoded(chat)}/mute` })
+      }
+      return try call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/mute`, mutedUntil === undefined ? { muted } : { muted, mutedUntil })
+    },
     archiveChat: (chat, archived) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/archive`, { archived }),
     blockChat: (chat, blocked) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/block`, { blocked }),
     clearChat: (chat) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/clear`, {}),
     deleteChat: (chat) => call(SignalChangeWire, "DELETE", `/chats/${encoded(chat)}`),
-    pinMessage: (chat, message, pinnedUntil) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/pin-message`, { message, ...(pinnedUntil === undefined ? {} : { pinnedUntil }) }),
+    effect pinMessage(chat, message, pinnedUntil) {
+      if (pinnedUntil !== undefined && (!Number.isSafeInteger(pinnedUntil) || pinnedUntil < 0)) {
+        throw new SignalAccountInvalid({ path: `/chats/${encoded(chat)}/pin-message` })
+      }
+      return try call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/pin-message`, { message, ...(pinnedUntil === undefined ? {} : { pinnedUntil }) })
+    },
     respondRequest: (chat, decision) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/request`, { decision }),
     setDisappearing: (chat, seconds) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/disappearing`, { seconds }),
     history: (chat, cursor, limit) => call(SignalMessagePageWire, "GET", `/history${query({ chat, cursor, limit })}`),
