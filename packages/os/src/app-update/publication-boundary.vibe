@@ -47,7 +47,7 @@ module node {
     let total = input.timestamp.length
     for (const dependency of input.dependencies) {
       const { name, bytes } = dependency
-      if (typeof name !== "string" || name === "timestamp.json" || dependencies.has(name) ||
+      if (typeof name !== "string" || name === "timestamp.json" || name.trim() === "" || name === "." || name === ".." || name.includes("/") || name.includes("\\") || dependencies.has(name) ||
           !(bytes instanceof Uint8Array) || bytes.length < 1 || bytes.length > mebibyte || (total += bytes.length) > 64 * mebibyte) {
         throw new Error("Invalid, duplicate, or oversized publication dependency")
       }
