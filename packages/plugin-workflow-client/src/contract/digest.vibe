@@ -72,7 +72,8 @@ export function parseDigestTimestamp(value: unknown): number {
 
 export function digestSourceState(source: Pick<DigestSourceRecord, "revoked" | "observedAt" | "expiresAt">, now: number): DigestSourceState {
   const expiresAt = parseDigestTimestamp(source.expiresAt)
-  const valid = Number.isFinite(expiresAt) && Number.isFinite(parseDigestTimestamp(source.observedAt))
+  const observedAt = parseDigestTimestamp(source.observedAt)
+  const valid = Number.isFinite(expiresAt) && Number.isFinite(observedAt) && observedAt <= now && expiresAt > observedAt
   const freshness = sourceFreshness(source.revoked, valid ? expiresAt : now, now)
   return freshness === "SourceRevoked" ? "revoked" : freshness === "SourceExpired" ? "expired" : "current"
 }
