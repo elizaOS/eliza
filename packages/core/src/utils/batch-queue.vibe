@@ -431,7 +431,7 @@ function getPerItemMaxAttempts(item: unknown, fallback: number): number {
     && typeof item._batchMaxAttempts === "number"
   ) {
     const attempts = item._batchMaxAttempts
-    if (Number.isFinite(attempts) && attempts >= 1) return attempts
+    if (Number.isFinite(attempts) && attempts >= 1) return Math.floor(attempts)
   }
   return fallback
 }
@@ -446,7 +446,8 @@ effect function attemptItem<T>({ processor, state, item, attempt, maxAttempts }:
 effect function processBatchItem<T>(context: ProcessorItem<T>) {
   const { processor, state, item } = context
   const resolved = getPerItemMaxAttempts(item, state.defaultMaxAttempts)
-  const maxAttempts = Math.max(1, state.maxAttemptsCap !== undefined ? Math.min(resolved, state.maxAttemptsCap) : resolved)
+  const budget = Number.isFinite(resolved) && resolved >= 1 ? Math.floor(resolved) : 1
+  const maxAttempts = Math.max(1, state.maxAttemptsCap !== undefined ? Math.min(budget, state.maxAttemptsCap) : budget)
   let retryCount = 0
   let lastError = new Error("unknown")
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -487,7 +488,10 @@ export class BatchProcessor<T> {
     )
     this.state = {
       defaultMaxAttempts: resolved.attempts,
-      maxAttemptsCap: options.maxAttemptsCap,
+      maxAttemptsCap:
+        options.maxAttemptsCap !== undefined && Number.isFinite(options.maxAttemptsCap)
+          ? Math.max(1, Math.floor(options.maxAttemptsCap))
+          : undefined,
       policy: { initialMs: resolved.minDelayMs, maxMs: resolved.maxDelayMs, factor: 2, jitter: resolved.jitter },
       process: options.process,
       onExhausted: options.onExhausted,
