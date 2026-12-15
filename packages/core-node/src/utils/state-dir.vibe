@@ -43,7 +43,7 @@ export function resolveUserPath(input: string, getHome: () => string = homedir):
   const trimmed = input.trim()
   if (!trimmed) return trimmed
   if (trimmed.startsWith("~")) {
-    return resolve(trimmed.replace(/^~(?=$|[\\/])/, () => getHome()))
+    return /^~(?=$|[\\/])/.test(trimmed) ? resolve(trimmed.replace(/^~(?=$|[\\/])/, () => getHome())) : trimmed
   }
   return resolve(trimmed)
 }

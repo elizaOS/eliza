@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { resolveUserPath } from "../src/utils/state-dir.vibe"
+
+it("Another user's tilde path is not resolved under the working directory", () => {
+  assert.strictEqual(resolveUserPath("~alice/state", () => "/home/me"), "~alice/state")
+  assert.strictEqual(resolveUserPath("~/state", () => "/home/me"), "/home/me/state")
+})
