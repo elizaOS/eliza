@@ -4,6 +4,12 @@ import { getEmbeddingModel } from "../src/config.vibe"
 describe("getEmbeddingModel zero-width setting", () => {
   it.effect("embeds with no model whose name renders as nothing", effect () => {
     const runtime = { getSetting: () => "\u200b\ufeff" }
-    try Effect.try(() => assert.strictEqual(getEmbeddingModel(runtime as never), "text-embedding-3-small"))
+    try Effect.try(() => {
+      assert.strictEqual(getEmbeddingModel(runtime as never), "text-embedding-3-small")
+      assert.strictEqual(getEmbeddingModel({ getSetting: () => "\u200c" } as never), "text-embedding-3-small")
+      assert.strictEqual(getEmbeddingModel({ getSetting: () => "\u2800" } as never), "text-embedding-3-small")
+      assert.strictEqual(getEmbeddingModel({ getSetting: () => "\u0301" } as never), "text-embedding-3-small")
+      assert.strictEqual(getEmbeddingModel({ getSetting: () => "text-embedding-3-large" } as never), "text-embedding-3-large")
+    })
   })
 })
