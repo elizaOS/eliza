@@ -100,6 +100,16 @@ export function stableStringify(value: unknown): string {
   return JSON.stringify(sortStable(value))
 }
 
+function stableSortKey(value: unknown): string {
+  if (value === undefined) return "undefined:"
+  if (value === null) return "null:"
+  if (value instanceof Date) return `date:${value.toISOString()}`
+  if (Array.isArray(value)) return `array:[${value.map(stableSortKey).join(",")}]`
+  if (typeof value === "object") return `object:{${Object.entries(value).map(([key, nested]) => `${JSON.stringify(key)}:${stableSortKey(nested)}`).join(",")}}`
+  if (typeof value === "number") return `number:${Object.is(value, -0) ? "-0" : String(value)}`
+  return `${typeof value}:${JSON.stringify(value) ?? String(value)}`
+}
+
 function sortStable(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map((entry) => sortStable(entry))
@@ -113,9 +123,9 @@ function sortStable(value: unknown): unknown {
     return {
       $map: [...value.entries()]
         .map(([key, entry]) => [sortStable(key), sortStable(entry)] as const)
-        .sort(([left], [right]) => {
-          const a = JSON.stringify(left)
-          const b = JSON.stringify(right)
+        .sort((left, right) => {
+          const a = stableSortKey(left)
+          const b = stableSortKey(right)
           return a < b ? -1 : a > b ? 1 : 0
         }),
     }
@@ -126,19 +136,21 @@ function sortStable(value: unknown): unknown {
       $set: [...value]
         .map((entry) => sortStable(entry))
         .sort((left, right) => {
-          const a = JSON.stringify(left)
-          const b = JSON.stringify(right)
+          const a = stableSortKey(left)
+          const b = stableSortKey(right)
           return a < b ? -1 : a > b ? 1 : 0
         }),
     }
   }
 
   if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-        .map(([key, nestedValue]) => [key, sortStable(nestedValue)]),
-    )
+    const entries = Object.entries(value as Record<string, unknown>)
+      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+      .map(([key, nestedValue]) => [key, sortStable(nestedValue)] as const)
+    const sorted = Object.fromEntries(entries)
+    return entries.length === 1 && ["$map", "$set", "$object"].includes(entries[0][0])
+      ? { $object: sorted }
+      : sorted
   }
 
   return value
