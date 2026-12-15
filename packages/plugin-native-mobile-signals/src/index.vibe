@@ -122,6 +122,8 @@ function healthDataPresent(health: Pick<MobileSignalsHealthSnapshot, "permission
 function screenTimeDataPresent(signal: MobileSignalsSignal): boolean {
   return signal.source === "mobile_health" && (
     signal.screenTime.reportAvailable || signal.screenTime.coarseSummaryAvailable ||
+    signal.screenTime.android?.usageAccessGranted !== undefined ||
+    signal.screenTime.android?.foregroundEventsAvailable !== undefined ||
     (signal.screenTime.android?.totalTimeForegroundMs ?? null) !== null
   )
 }
