@@ -1508,6 +1508,8 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
         const callsBeforeBadCmd = slack.calls.length
         for (const badCmd of [
           { channel: "CRELEASE", command: "/unknown", text: "hi" },
+          { channel: "CRELEASE", command: "/constructor" },
+          { channel: "CRELEASE", command: "__proto__" },
           { channel: "", command: "/me", text: "hi" },
           { channel: "CRELEASE", command: "/me", text: "   " },
           { channel: "CRELEASE", command: "/me", text: "waves", threadTs: richTs },
