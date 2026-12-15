@@ -76,6 +76,7 @@ export effect function checkPrices(tx: Tx, settings: InferenceSettings): PriceCh
 
 export effect function pricesFromSeed(tx: Tx, settings: InferenceSettings, input: unknown): ReadonlyArray<PriceRow>!(Refused | StoreFailure) {
   const offers = Schema.decodeUnknownEffect(PriceSeed, { onExcessProperty: "error" })(input) catch effect () => { throw refused("InvalidRequest") }
+  if (new Set(offers.map((offer) => offer.modelId)).size !== offers.length) throw refused("InvalidRequest")
   const rows: PriceRow[] = []
   for (const offer of offers) {
     rows.push(try setModelPrice(tx, settings, offer))
