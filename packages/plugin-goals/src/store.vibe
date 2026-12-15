@@ -127,7 +127,7 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
       return try readRows(ownerId)
     },
     checkinsForOwner: (ownerId, goalId) => effect {
-      if (ownerId === "" || goalCheckinReadId(goalId) !== goalId) return []
+      if (goalCheckinReadId(ownerId) !== ownerId || goalCheckinReadId(goalId) !== goalId) return []
       return try readEntries(ownerId, goalId)
     },
     insertMissing: (row) => serialize(effect {
@@ -187,7 +187,7 @@ export effect function listGoals(ownerId: string, filter: GoalViewFilter) {
 }
 
 export effect function listGoalHistory(ownerId: string, goalId: string) {
-  if (ownerId === "" || goalCheckinReadId(goalId) !== goalId) return []
+  if (goalCheckinReadId(ownerId) !== ownerId || goalCheckinReadId(goalId) !== goalId) return []
   const directory = try GoalDirectory
   return checkinsFor(try directory.checkinsForOwner(ownerId, goalId), ownerId, goalId)
 }

@@ -24,4 +24,6 @@ it("read no goal check-ins for a blank-rendering goal id", () => {
   assert.strictEqual(goalCheckinReadId("\u200b"), undefined)
   assert.strictEqual(goalCheckinReadId("goal\u200b-1"), undefined)
   assert.strictEqual(goalCheckinReadId("goal-1 \u0301"), undefined)
+  assert.strictEqual(goalCheckinReadId("owner-1"), "owner-1")
+  assert.strictEqual(goalCheckinReadId("owner\u200b-1"), undefined)
 })
