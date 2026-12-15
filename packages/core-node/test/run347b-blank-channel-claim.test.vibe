@@ -7,4 +7,10 @@ it.effect("No channel is claimed by a name that renders as nothing", () => effec
   assert.strictEqual(bad._tag, "Failure")
   const good = try Effect.exit(collectChannelPluginMap([{ npmName: "@x/a", channels: ["discord"] }] as never))
   assert.strictEqual(good._tag, "Success")
+  const invisible = try Effect.exit(collectChannelPluginMap([{ npmName: "@x/a", channels: ["\u200b"] }] as never))
+  assert.strictEqual(invisible._tag, "Failure")
+  const paddedClash = try Effect.exit(collectChannelPluginMap([
+    { npmName: "@x/a", channels: [" discord "] }, { npmName: "@x/b", channels: ["discord"] },
+  ] as never))
+  assert.strictEqual(paddedClash._tag, "Failure")
 })
