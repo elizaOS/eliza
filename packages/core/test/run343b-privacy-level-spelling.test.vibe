@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { getAccountPrivacy } from "../src/connectors/privacy.vibe"
+
+it("A privacy level reads however it is spelled", () => {
+  const account = (privacy: string) => ({ metadata: { privacy } }) as Parameters<typeof getAccountPrivacy>[0]
+  assert.strictEqual(getAccountPrivacy(account("team-visible")), "team_visible")
+  assert.strictEqual(getAccountPrivacy(account(" Public ")), "public")
+  assert.strictEqual(getAccountPrivacy(account("everyone")), "owner_only")
+})
