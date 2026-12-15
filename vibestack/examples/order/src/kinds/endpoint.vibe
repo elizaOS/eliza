@@ -57,5 +57,5 @@ export function idOn(endpoint: Endpoint, pathname: string): string | undefined {
   const id = pathname.slice(before.length, pathname.length - after.length)
   let decoded: string
   try { decoded = decodeURIComponent(id) } catch { return undefined }
-  return decoded.trim() !== "" && decoded !== "." && decoded !== ".." && !decoded.includes("/") && !decoded.includes("\\") ? id : undefined
+  return decoded.replace(/[\p{Cc}\p{Cf}]/gu, "").trim() !== "" && decoded !== "." && decoded !== ".." && !decoded.includes("/") && !decoded.includes("\\") ? id : undefined
 }
