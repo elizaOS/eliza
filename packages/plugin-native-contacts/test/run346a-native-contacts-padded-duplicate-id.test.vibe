@@ -9,6 +9,15 @@ describe("readNativeContacts padded duplicate id", () => {
     }
     const refused = readNativeContacts(device as never, { query: "", limit: 10 }) catch (error) =>
       error instanceof NativeContactsUnavailable ? "refused" : "unexpected"
-    try Effect.try(() => assert.strictEqual(refused, "refused"))
+    const single = {
+      status: async () => ({ available: true, readable: true, writable: false }),
+      list: async () => ({ contacts: [{ id: " 101 " }], next: null }),
+    }
+    const singleRefused = readNativeContacts(single as never, { query: "", limit: 10 }) catch (error) =>
+      error instanceof NativeContactsUnavailable ? "refused" : "unexpected"
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.strictEqual(singleRefused, "refused")
+    })
   })
 })
