@@ -7,6 +7,8 @@ describe("normalizeTodoText zero-width characters", () => {
       assert.strictEqual(normalizeTodoText("\u200b"), "")
       assert.strictEqual(normalizeTodoText("buy\u200bmilk"), normalizeTodoText("buymilk"))
       assert.strictEqual(normalizeTodoText("Buy milk."), "buy milk")
+      assert.strictEqual(normalizeTodoText("\ufe0f"), "")
+      assert.strictEqual(normalizeTodoText("buy\ufe0fmilk"), normalizeTodoText("buymilk"))
     })
   })
 })
