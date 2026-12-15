@@ -146,7 +146,10 @@ export effect function startTalkMode(session: TalkSession, options?: { config?: 
   return try callTalkMode("start", TalkStartReply, () => port.start(options))
 }
 
-export effect function stopTalkMode(session: TalkSession, port: TalkModePlugin = TalkMode): TalkSession!TalkBridgeError {
+export effect function stopTalkMode(session: TalkSession, port: TalkModePlugin = TalkMode): TalkSession!(TalkSessionRefused | TalkBridgeError) {
+  if (!mayPublishTalkEvent(session, session.conversationId, "TalkStateChange")) {
+    throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkStateChange" })
+  }
   try tryPromise({
     try: () => port.stop(),
     catch: (cause) => new TalkBridgeError({ method: "stop", cause }),

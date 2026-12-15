@@ -256,3 +256,44 @@ it.effect('Call occupancy suspends capture and playback and shared-types browser
     missingRecognizer: undefined,
   })
 })
+
+it.effect('A retired or non-owner talk session cannot stop the current conversation (spec/nativeTalkmode/index.md, "Capture and playback callbacks belong to the current conversation")', effect () => {
+  const { port, calls } = createFakeTalkMode()
+  const owner: TalkSession = {
+    conversationId: "talk-1",
+    ownerSession: true,
+    active: true,
+    captureLease: true,
+    outputFocus: true,
+    onCall: true,
+  }
+  const retired: TalkSession = { ...owner, active: false, captureLease: false, outputFocus: false, onCall: false }
+  const guest: TalkSession = { ...owner, ownerSession: false }
+  const unnamed: TalkSession = { ...owner, conversationId: "" }
+
+  const retiredStop = stopTalkMode(retired, port) catch (error) => error instanceof TalkSessionRefused ? error.eventKind : "unexpected"
+  const guestStop = stopTalkMode(guest, port) catch (error) => error instanceof TalkSessionRefused ? error.eventKind : "unexpected"
+  const unnamedStop = stopTalkMode(unnamed, port) catch (error) => error instanceof TalkSessionRefused ? error.eventKind : "unexpected"
+  const callsBeforeOwnerStop = [...calls]
+  const stopped = try stopTalkMode(owner, port)
+
+  try equal({
+    retiredStop,
+    guestStop,
+    unnamedStop,
+    callsBeforeOwnerStop,
+    stoppedActive: stopped.active,
+    stoppedCaptureLease: stopped.captureLease,
+    stoppedOutputFocus: stopped.outputFocus,
+    calls,
+  }, {
+    retiredStop: "TalkStateChange",
+    guestStop: "TalkStateChange",
+    unnamedStop: "TalkStateChange",
+    callsBeforeOwnerStop: [],
+    stoppedActive: false,
+    stoppedCaptureLease: false,
+    stoppedOutputFocus: false,
+    calls: ["stop"],
+  })
+})
