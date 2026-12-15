@@ -185,7 +185,7 @@ export function packageLocation(name: string, from: string, exists: (file: strin
     const candidate = path.join(dir, "node_modules", name);
     if (path.basename(dir) !== "node_modules" && exists(path.join(candidate, "package.json"))) {
       exists(candidate);
-      return fs.realpathSync(candidate);
+      try { return fs.realpathSync(candidate); } catch { return candidate; }
     }
     if (dir === path.dirname(dir)) return undefined;
   }
