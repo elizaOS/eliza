@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { Schema } from "effect"
+import { mailCardSchema } from "../src/client/google.vibe"
+
+const card = (size: number) => ({
+  id: "m1", threadId: "t1", subject: "hi", from: "a@example.com", to: [], cc: [], snippet: "",
+  receivedAt: "2026-01-01T00:00:00Z", labels: [], isUnread: false, isImportant: false,
+  likelyReplyNeeded: false, triageScore: 0, triageReason: "", metadata: { historyId: null },
+  attachments: [{ partId: "p1", name: "a.txt", mimeType: "text/plain", size, supported: true }],
+})
+
+it("No mail attachment size reads below nothing", () => {
+  const decode = Schema.decodeUnknownOption(mailCardSchema)
+  assert.strictEqual(decode(card(-1))._tag, "None")
+  assert.strictEqual(decode(card(1.5))._tag, "None")
+  assert.strictEqual(decode(card(0))._tag, "Some")
+})
