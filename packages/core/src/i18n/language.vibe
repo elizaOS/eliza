@@ -23,6 +23,7 @@ const UI_LANGUAGE_BY_TAG = new Map<string, UiLanguage>([
 export function normalizeLanguage(input: unknown): UiLanguage {
   if (typeof input !== "string") return DEFAULT_UI_LANGUAGE
   const trimmed = input.trim()
+  if (/^zh[-_](?:hant|tw|hk|mo)(?:[-_]|$)/i.test(trimmed)) return DEFAULT_UI_LANGUAGE
   return UI_LANGUAGE_BY_TAG.get(trimmed)
     ?? UI_LANGUAGE_BY_TAG.get(trimmed.toLowerCase().split(/[-_]/u, 1)[0])
     ?? DEFAULT_UI_LANGUAGE
