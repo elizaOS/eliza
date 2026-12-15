@@ -1,0 +1,27 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
+import { assert, it } from "@effect/vitest"
+import { mcpConfiguredServerId, mcpConfiguredServerText } from "../src/service.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpConfiguredServerText("\u200b"), undefined)
+  assert.strictEqual(mcpConfiguredServerText("\u2800"), undefined)
+  assert.strictEqual(mcpConfiguredServerText("\uFFFC"), undefined)
+  assert.strictEqual(mcpConfiguredServerText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpConfiguredServerText("\u11A7"), undefined)
+  assert.strictEqual(mcpConfiguredServerText("\u11FF"), undefined)
+  assert.strictEqual(mcpConfiguredServerText("\u0301"), undefined)
+  assert.strictEqual(mcpConfiguredServerText("\uFFFF"), undefined)
+  assert.strictEqual(mcpConfiguredServerText("\uD800"), undefined)
+  assert.strictEqual(mcpConfiguredServerText("\uE000"), undefined)
+  assert.strictEqual(mcpConfiguredServerText("\u0378"), undefined)
+  assert.strictEqual(mcpConfiguredServerText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpConfiguredServerText("report\u200b"), "report")
+  assert.strictEqual(mcpConfiguredServerText("Ana \u0301"), "Ana")
+})
+
+it("configure no MCP server under a blank-rendering server id", () => {
+  assert.strictEqual(mcpConfiguredServerId("server-1"), "server-1")
+  assert.strictEqual(mcpConfiguredServerId("\u200b"), undefined)
+  assert.strictEqual(mcpConfiguredServerId("server\u200b-1"), undefined)
+  assert.strictEqual(mcpConfiguredServerId("server-1 \u0301"), undefined)
+})
