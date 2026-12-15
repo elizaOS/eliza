@@ -446,10 +446,6 @@ public final class KnownSecretRedactor {
         }
         digitPositions[runLen++] = i;
         state = digitNodes.get(state).next[c - '0'];
-        // Try every match ending here, longest first, like scanText: the longest can fail the
-        // digit-boundary guard while a shorter suffix secret is a valid standalone match
-        // (vault 12345678 + 912345678, text "99-1234-5678": the 9-digit match starts right
-        // after a digit, the 8-digit one starts after '-').
         DigitNode current = digitNodes.get(state);
         int out = current.ownMatchLength > 0 ? state : current.outLink;
         while (out != -1) {
