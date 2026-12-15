@@ -20,3 +20,12 @@ it("no managed pull is offered for a blank-rendering source or link identity", (
   assert.strictEqual(managedFeedId("event\u200b-1"), undefined)
   assert.strictEqual(managedFeedId(" event-1 "), "event-1")
 })
+
+it("a blank destination calendar is never the same destination as a blank link calendar", () => {
+  const link = { connectorAccountId: "acct-1", providerCalendarId: "\u2800", providerEventId: "event-1", localEventId: "local-1", providerEtag: "etag-1", state: "clean", pendingOperation: null }
+  const feed = { events: [{ externalId: "event-1", metadata: { etag: "etag-1" } }] }
+  const locals = [{ id: "local-1", isAllDay: false, startAt: "2026-12-15T01:00:00Z", endAt: "2026-12-15T02:00:00Z" }]
+  const input = (destination: object, links: object[]) => ({ source: { connectorAccountId: "acct-1", calendarId: "cal-1" }, feed, window: { timeMin: "2026-12-15T00:00:00Z", timeMax: "2026-12-16T00:00:00Z", timeZone: "UTC" }, links, locals, control: { paused: false, dispatchHeld: false, destination }, recordPolicy: true }) as never
+  assert.deepStrictEqual(mappedPullOffers(input({ connectorAccountId: "acct-1", calendarId: "\u200b" }, [link])), [])
+  assert.deepStrictEqual(mappedPullOffers(input({ connectorAccountId: "acct-1", calendarId: "cal-1" }, [{ ...link, providerCalendarId: "cal-1" }])), [{ ...link, providerCalendarId: "cal-1" }])
+})
