@@ -103,14 +103,14 @@ effect function readActionAllowlist(
   if (
     !Array.isArray(parsed)
     || parsed.length === 0
-    || !parsed.every((name) => typeof name === "string" && name.trim().length > 0)
+    || !parsed.every((name) => typeof name === "string" && name.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0)
   ) {
     throw new ElizaError(
       "ELIZA_ACTION_ALLOWLIST must be a JSON array of action names",
       { code: "INVALID_ACTION_ALLOWLIST" },
     )
   }
-  cachedActionAllowlist = { raw, names: new Set(parsed as string[]) }
+  cachedActionAllowlist = { raw, names: new Set((parsed as string[]).map((name) => name.trim())) }
   return cachedActionAllowlist.names
 }
 

@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { readActionAllowlistOrThrow } from "../src/runtime/action-gate.vibe"
+
+it("The allowlist allows the actions its padding names", () => {
+  const names = readActionAllowlistOrThrow({ ELIZA_ACTION_ALLOWLIST: '[" REPLY "]' } as never)
+  assert.isTrue(names?.has("REPLY"))
+  assert.throws(() => readActionAllowlistOrThrow({ ELIZA_ACTION_ALLOWLIST: '["\\u200b"]' } as never))
+})
