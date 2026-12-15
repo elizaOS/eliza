@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { parseJsonUnknown } from "../src/notifications/summaries.vibe"
+
+it("A notification policy reads past its byte order mark", () => {
+  assert.deepStrictEqual(parseJsonUnknown("\uFEFF{\"summarizationEnabled\":true}"), { ok: true, value: { summarizationEnabled: true } })
+  assert.deepStrictEqual(parseJsonUnknown("not json"), { ok: false })
+})
