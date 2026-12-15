@@ -4,6 +4,8 @@ import { formAgentText } from "../src/agent.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(formAgentText("\u200b"), undefined)
+  assert.strictEqual(formAgentText("\u11A7"), undefined)
+  assert.strictEqual(formAgentText("\u11FF"), undefined)
   assert.strictEqual(formAgentText("\u2800"), undefined)
   assert.strictEqual(formAgentText("\uFFFC"), undefined)
   assert.strictEqual(formAgentText("\u{16FE4}"), undefined)
