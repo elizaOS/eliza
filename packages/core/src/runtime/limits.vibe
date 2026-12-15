@@ -83,7 +83,7 @@ export function mergeChainingLoopConfig(
 ): ChainingLoopConfig {
   return {
     ...DEFAULT_CHAINING_LOOP_CONFIG,
-    ...config,
+    ...Object.fromEntries(Object.entries(config ?? {}).filter(([, value]) => value !== undefined)),
     compactionReserveTokensExplicit: config?.compactionReserveTokens !== undefined
       || config?.compactionReserveTokensExplicit === true,
   }
