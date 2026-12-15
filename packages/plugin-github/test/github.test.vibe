@@ -185,6 +185,27 @@ describe(`List pull requests and triage notifications under the selected account
       ],
     }))
   })
+
+  it.effect(`A member lists pull requests for a repository named by its SSH clone address (spec/github/index.md, "Pull request listing requires an explicit repository or author, and me uses the selected account's login")`, () => effect {
+    const api = try Effect.try(() => githubApi({
+      "GET /user": { login: "octo" },
+      "GET /repos/octo/projects/pulls": [{ number: 7, title: "Fix the build", html_url: "https://github.com/octo/projects/pull/7", state: "closed" }],
+    }))
+    const runtime = try ownerRuntime()
+    const member = { ...turn("00000000-0000-4000-8000-000000000011", "list pull requests"), entityId: MEMBER_ID }
+    const scp = try run(runtime, member, { parameters: { action: " PR_List ", repo: "git@github.com:octo/projects.git", state: "Closed" } }, api.layer)
+    const ssh = try run(runtime, member, { parameters: { action: " PR_List ", repo: "ssh://git@github.com/octo/projects.git", state: "Closed" } }, api.layer)
+    try Effect.try(() => assert.deepStrictEqual({ scp: outcome(scp), ssh: outcome(ssh), sent: api.sent.map(({ url }) => url) }, {
+      scp: { success: true, text: "- #7 Fix the build (closed) https://github.com/octo/projects/pull/7" },
+      ssh: { success: true, text: "- #7 Fix the build (closed) https://github.com/octo/projects/pull/7" },
+      sent: [
+        "https://api.github.com/user",
+        "https://api.github.com/repos/octo/projects/pulls?state=closed&per_page=100&page=1",
+        "https://api.github.com/user",
+        "https://api.github.com/repos/octo/projects/pulls?state=closed&per_page=100&page=1",
+      ],
+    }))
+  })
 })
 
 describe(`Review the exact GitHub operation before it changes a repository (spec/github/index.md, "Story: Review the exact GitHub operation before it changes a repository")`, () => {
