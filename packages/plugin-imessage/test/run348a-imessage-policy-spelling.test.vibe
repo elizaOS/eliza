@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { resolveIMessageAccount } from "../src/accounts.vibe"
+
+describe("iMessage policy spelling", () => {
+  it.effect("reads a message policy however its case and padding are spelled", effect () => {
+    const runtime = {
+      character: { settings: {} },
+      getSetting: (key: string) => key === "IMESSAGE_DM_POLICY" ? " Open " : key === "IMESSAGE_GROUP_POLICY" ? "ALLOWLIST" : undefined,
+    } as never
+    const account = resolveIMessageAccount(runtime)
+    try Effect.try(() => {
+      assert.strictEqual(account.config.dmPolicy, "open")
+      assert.strictEqual(account.config.groupPolicy, "allowlist")
+    })
+  })
+})
