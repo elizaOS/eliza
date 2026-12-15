@@ -1,0 +1,29 @@
+import { assert, describe, it } from "@effect/vitest"
+import type { IAgentRuntime, UUID } from "@elizaos/core"
+import { KnowledgeService } from "../src/index.vibe"
+
+describe("searchDocuments zero-width query", () => {
+  it.effect("searches no documents by a query that renders as nothing", effect () => {
+    const cache = new Map<string, unknown>()
+    const runtime = {
+      agentId: "00000000-0000-4000-8000-000000000001" as UUID,
+      getCache: async <T,>(key: string) => cache.get(key) as T | undefined,
+      setCache: async <T,>(key: string, value: T) => { cache.set(key, value); return true },
+      getService: () => null,
+      getServiceLoadPromise: async () => null,
+    } as unknown as IAgentRuntime
+    const service = new KnowledgeService(runtime)
+    try service.ingestDocumentEffect({
+      docId: "doc-1", ownerId: "owner-1", title: "Notes",
+      content: "Distributed consensus protocols coordinate state.", scope: "OwnerDocument",
+    })
+    let embedded = false
+    const hits = try service.searchDocumentsEffect("owner-1", "\u200b", {
+      embed: async () => { embedded = true; return [1, 0, 0] },
+    })
+    try Effect.try(() => {
+      assert.deepStrictEqual(hits, [])
+      assert.isFalse(embedded)
+    })
+  })
+})

@@ -454,7 +454,7 @@ export class KnowledgeService extends Service {
     options?: KnowledgeSearchOptions,
   ): (readonly KnowledgeSearchHit[])!DocumentStoreUnavailable {
     return try this.serial(effect {
-      if (viewerId === "" || query.trim() === "") return []
+      if (viewerId === "" || query.replace(/[\u200B-\u200D\uFEFF]/g, "").trim() === "") return []
       const lifecycles = try this.allLifecycles()
       const byId = new Map<string, KnowledgeLifecycle>(lifecycles.map((item) => [item.doc.docId, item] as const))
       const readyDocs = searchableDocuments(lifecycles.map((item) => item.doc), viewerId)
