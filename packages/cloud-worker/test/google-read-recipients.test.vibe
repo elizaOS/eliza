@@ -17,4 +17,20 @@ it('Mail recipient entries keep a quoted display name whole (spec/cloud/services
     mailAddresses('"Doe, John" <john@example.org>, jane@example.org'),
     ["john@example.org", "jane@example.org"],
   )
+  assert.deepEqual(
+    mailRecipientEntries('"Doe, \\"JD\\" John" <john@example.org>, jane@example.org'),
+    ['"Doe, \\"JD\\" John" <john@example.org>', "jane@example.org"],
+  )
+  assert.deepEqual(
+    mailAddresses('"Doe, \\"JD\\" John" <john@example.org>, jane@example.org'),
+    ["john@example.org", "jane@example.org"],
+  )
+  assert.deepEqual(
+    mailRecipientEntries('"Doe, John \\"JD" <john@example.org>, jane@example.org'),
+    ['"Doe, John \\"JD" <john@example.org>', "jane@example.org"],
+  )
+  assert.deepEqual(
+    mailRecipientEntries('"Doe\\\\" <john@example.org>, jane@example.org'),
+    ['"Doe\\\\" <john@example.org>', "jane@example.org"],
+  )
 })

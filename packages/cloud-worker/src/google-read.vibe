@@ -89,7 +89,20 @@ function addressOf(value: string) {
 }
 
 export function mailRecipientEntries(value: string): ReadonlyArray<string> {
-  return value.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map((part) => part.trim()).filter(Boolean)
+  const entries: string[] = []
+  let start = 0
+  let quoted = false
+  for (let index = 0; index < value.length; index++) {
+    const character = value[index]
+    if (quoted && character === "\\") index++
+    else if (character === '"') quoted = !quoted
+    else if (character === "," && !quoted) {
+      entries.push(value.slice(start, index))
+      start = index + 1
+    }
+  }
+  entries.push(value.slice(start))
+  return entries.map((part) => part.trim()).filter(Boolean)
 }
 
 export function mailAddresses(value: string): ReadonlyArray<string> {
