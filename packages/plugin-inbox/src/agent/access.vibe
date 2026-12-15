@@ -34,6 +34,15 @@ export function inboxAccessLabels(labels: readonly string[]): string[] {
   }))]
 }
 
+// The multi-account guidance keys on the grant count, not on how many labels
+// render visibly: two grants whose labels are all blank still tell the owner
+// several accounts are connected and that account can pick one.
+export function inboxAccessAccountsNote(grantCount: number, accounts: readonly string[]): string | undefined {
+  if (grantCount <= 1) return undefined
+  if (accounts.length > 1) return `Connected Gmail accounts: ${accounts.join(", ")}. Pass account to read one mailbox, or omit it to read across all connected accounts.`
+  return `${grantCount} Gmail accounts are connected, but none is listed under a visible label. Pass account to read one mailbox, or omit it to read across all connected accounts.`
+}
+
 const bodiesShared = " A mailbox read lists senders, subjects, times and unread marks, never an email's text: summarize or quote an email only from one the owner shared from Inbox or that this turn's screen context shows, and otherwise say it must be open in Inbox and shared first."
 
 const tierText = {
@@ -48,16 +57,16 @@ export effect function inboxAccess(runtime: IAgentRuntime): ProviderResult!! {
   const access = observeReadableGrants(client) catch () => null
   if (access === null) return { text: "Gmail access could not be checked right now.", values: { gmailTier: "unknown" } }
   const accounts = inboxAccessLabels(access.grants.map((grant) => grant.label))
-  if (accounts.length <= 1) {
+  const note = inboxAccessAccountsNote(access.grants.length, accounts)
+  if (note === undefined) {
     return {
       text: tierText[access.tier],
       values: { gmailTier: access.tier, ...(accounts.length > 0 ? { accounts } : {}) },
     }
   }
-  const listed = accounts.join(", ")
   return {
-    text: `${tierText[access.tier]} Connected Gmail accounts: ${listed}. Pass account to read one mailbox, or omit it to read across all connected accounts.`,
-    values: { gmailTier: access.tier, accounts },
+    text: `${tierText[access.tier]} ${note}`,
+    values: { gmailTier: access.tier, ...(accounts.length > 0 ? { accounts } : {}) },
   }
 }
 
