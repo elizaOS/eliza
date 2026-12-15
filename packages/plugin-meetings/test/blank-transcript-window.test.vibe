@@ -18,4 +18,6 @@ it("no transcript window is presented by a blank-rendering query or speaker labe
   assert.strictEqual(all.matchedSegments, 2)
   assert.isTrue(all.text.includes("[00:00] Speaker: hello"))
   assert.isTrue(all.text.includes("[00:01] Ana: hi"))
+  assert.strictEqual(formatBoundedTranscriptWindow(segments, { query: "hel\u200blo" }).matchedSegments, 0)
+  assert.strictEqual(meetingTranscriptText("hello\u200b"), "hello")
 })
