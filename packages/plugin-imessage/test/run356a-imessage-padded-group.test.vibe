@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import type { IAgentRuntime } from "@elizaos/core"
+import { resolveIMessageGroupConfig } from "../src/accounts.vibe"
+
+describe("iMessage padded group identifier", () => {
+  it.effect("reads the group configuration its padded identifier names", effect () => {
+    const runtime = {
+      character: { settings: { imessage: { groups: { " family ": { requireMention: true } } } } },
+      getSetting: () => undefined,
+    } as unknown as IAgentRuntime
+    try Effect.try(() => {
+      assert.strictEqual(resolveIMessageGroupConfig(runtime, "default", "family")?.requireMention, true)
+      assert.strictEqual(resolveIMessageGroupConfig(runtime, "default", " family ")?.requireMention, true)
+      assert.strictEqual(resolveIMessageGroupConfig(runtime, "default", "work"), undefined)
+    })
+  })
+})
