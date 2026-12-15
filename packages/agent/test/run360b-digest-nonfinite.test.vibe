@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { digestOf } from "../src/device-actions/operation-schemas/digest.vibe"
+
+it("A receipt number that is not finite digests as itself, not as null", () => {
+  assert.notStrictEqual(digestOf({ amount: Number.NaN }), digestOf({ amount: null }))
+  assert.notStrictEqual(digestOf({ amount: Number.POSITIVE_INFINITY }), digestOf({ amount: Number.NaN }))
+  assert.strictEqual(digestOf({ amount: 1 }), digestOf({ amount: 1 }))
+})
