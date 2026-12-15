@@ -7,7 +7,7 @@ export function normalizeKeywordMatchText(value: string): string {
 }
 
 function usesAsciiWordBoundaries(term: string): boolean {
-  return /^[a-z0-9][a-z0-9' -]*$/i.test(term)
+  return /^\.?[a-z0-9][a-z0-9' .-]*$/i.test(term)
 }
 
 export function splitKeywordDoc(value: string | undefined): string[] {
@@ -39,8 +39,9 @@ function compileKeywordTerm(term: string): (normalizedText: string) => boolean {
   }
 
   if (usesAsciiWordBoundaries(normalizedTerm)) {
+    const leadingBoundary = /^[a-z0-9]/i.test(normalizedTerm) ? "\\b" : "(?<![a-z0-9_])"
     const trailingBoundary = /[a-z0-9]$/i.test(normalizedTerm) ? "\\b" : "(?![a-z0-9_])"
-    const pattern = new RegExp(`\\b${escapeRegExp(normalizedTerm)}${trailingBoundary}`, "i")
+    const pattern = new RegExp(`${leadingBoundary}${escapeRegExp(normalizedTerm)}${trailingBoundary}`, "i")
     return (normalizedText) => pattern.test(normalizedText)
   }
   return (normalizedText) => normalizedText.includes(normalizedTerm)
