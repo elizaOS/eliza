@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { Effect, Exit } from "effect"
+import { rewriteFstabAvbOwners } from "../src/image/verified-boot.vibe"
+
+const fstab = [
+  "system /system ext4 ro,avb=vbmeta,logical",
+  "system_dlkm /system_dlkm ext4 ro,avb=vbmeta,logical",
+  "system_ext /system_ext ext4 ro,avb=vbmeta,logical",
+  "product /product ext4 ro,avb=vbmeta,logical",
+  "vendor /vendor ext4 ro,avb=vbmeta,logical",
+  "vendor_dlkm /vendor_dlkm ext4 ro,avb=vbmeta,logical",
+  "/dev/block/by-name/boot /boot emmc defaults,avb=vbmeta,slotselect",
+  "/dev/block/by-name/init_boot /init_boot emmc defaults,avb=vbmeta,slotselect",
+].join("\n")
+
+it("No fstab rewrites that mounts one partition twice", async () => {
+  assert.isTrue(Exit.isFailure(await Effect.runPromiseExit(rewriteFstabAvbOwners(`${fstab}\nsystem /system ext4 ro,avb=vbmeta,logical`, "test"))))
+  assert.isTrue((await Effect.runPromise(rewriteFstabAvbOwners(fstab, "test"))).includes("avb=vbmeta_system"))
+})
