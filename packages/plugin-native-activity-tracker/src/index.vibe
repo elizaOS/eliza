@@ -138,7 +138,7 @@ export effect function* observeActivity(
     const next = gate.send({
       type: "startCollector",
       platform,
-      binaryPresent: binaryPath.trim() !== "",
+      binaryPresent: binaryPath.replace(/[\u200B-\u200D\uFEFF]/g, "").trim() !== "",
     }) catch effect () => {
       throw new CollectorUnavailable({ binaryPath })
     }

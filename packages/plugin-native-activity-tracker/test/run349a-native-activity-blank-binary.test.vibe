@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { CollectorUnavailable, observeActivity } from "../src/index.vibe"
+
+describe("observeActivity blank-rendering binary", () => {
+  it.effect("starts no collector from a binary path that renders as nothing", effect () => {
+    provide NodeServices.layer {
+      const refused = Stream.runCollect(observeActivity("\u200b", [], "MacCollector")) catch (error) => error instanceof CollectorUnavailable ? "unavailable" : "other"
+      try Effect.try(() => assert.strictEqual(refused, "unavailable"))
+    }
+  })
+})
