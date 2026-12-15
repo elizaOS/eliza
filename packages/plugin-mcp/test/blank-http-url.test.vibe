@@ -1,0 +1,30 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport"
+import { assert, it } from "@effect/vitest"
+import { mcpHttpUrlId, mcpHttpUrlText, validateMcpHttpUrl } from "../src/policy.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpHttpUrlText("\u200b"), undefined)
+  assert.strictEqual(mcpHttpUrlText("\u2800"), undefined)
+  assert.strictEqual(mcpHttpUrlText("\uFFFC"), undefined)
+  assert.strictEqual(mcpHttpUrlText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpHttpUrlText("\u11A7"), undefined)
+  assert.strictEqual(mcpHttpUrlText("\u11FF"), undefined)
+  assert.strictEqual(mcpHttpUrlText("\u0301"), undefined)
+  assert.strictEqual(mcpHttpUrlText("\uFFFF"), undefined)
+  assert.strictEqual(mcpHttpUrlText("\uD800"), undefined)
+  assert.strictEqual(mcpHttpUrlText("\uE000"), undefined)
+  assert.strictEqual(mcpHttpUrlText("\u0378"), undefined)
+  assert.strictEqual(mcpHttpUrlText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpHttpUrlText("report\u200b"), "report")
+  assert.strictEqual(mcpHttpUrlText("Ana \u0301"), "Ana")
+})
+
+it("admit no MCP HTTP url with a blank-rendering host", () => {
+  assert.strictEqual(mcpHttpUrlId("example.com"), "example.com")
+  assert.strictEqual(mcpHttpUrlId("\u200b"), undefined)
+  assert.strictEqual(mcpHttpUrlId("exa\u200bmple.com"), undefined)
+  assert.strictEqual("reason" in validateMcpHttpUrl("https://exa\u200bmple.com"), true)
+  assert.strictEqual("reason" in validateMcpHttpUrl("https://\u200bexample.com"), true)
+  const ok = validateMcpHttpUrl("https://example.com/mcp")
+  assert.strictEqual("url" in ok && ok.url.hostname, "example.com")
+})
