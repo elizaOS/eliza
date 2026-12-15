@@ -61,11 +61,13 @@ export function buildDriveQuery(filter: DriveListFilter): string {
   if (filter.excludeFolders === true || filter.excludeFolder === true) {
     clauses.push(`mimeType != '${DRIVE_MIME_TYPES.folder}'`)
   }
-  if (filter.nameContains !== undefined && filter.nameContains.trim() !== "") {
-    clauses.push(`name contains '${escapeDriveQueryLiteral(filter.nameContains.trim())}'`)
+  const nameTerm = filter.nameContains?.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc]/gu, "").trim()
+  if (nameTerm) {
+    clauses.push(`name contains '${escapeDriveQueryLiteral(nameTerm)}'`)
   }
-  if (filter.fullTextContains !== undefined && filter.fullTextContains.trim() !== "") {
-    clauses.push(`fullText contains '${escapeDriveQueryLiteral(filter.fullTextContains.trim())}'`)
+  const fullTextTerm = filter.fullTextContains?.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc]/gu, "").trim()
+  if (fullTextTerm) {
+    clauses.push(`fullText contains '${escapeDriveQueryLiteral(fullTextTerm)}'`)
   }
   if (filter.modifiedAfter !== undefined && filter.modifiedAfter.trim() !== "") {
     clauses.push(`modifiedTime > '${escapeDriveQueryLiteral(filter.modifiedAfter.trim())}'`)

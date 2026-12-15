@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { buildDriveQuery } from "../src/drive/validation.vibe"
+
+describe("buildDriveQuery zero-width term", () => {
+  it.effect("lists no Drive page by a search term that renders as nothing", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(buildDriveQuery({ nameContains: "\u200b" } as never), "trashed = false")
+      assert.strictEqual(buildDriveQuery({ fullTextContains: "\u200b" } as never), "trashed = false")
+      assert.include(buildDriveQuery({ nameContains: "ferry" } as never), "name contains 'ferry'")
+      assert.strictEqual(buildDriveQuery({ nameContains: "\u200c" } as never), "trashed = false")
+      assert.include(buildDriveQuery({ nameContains: "\u200bferry" } as never), "name contains 'ferry'")
+    })
+  })
+})
