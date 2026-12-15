@@ -25,6 +25,6 @@ export function isPrivacyLevel(value: unknown): value is PrivacyLevel {
 
 export function getAccountPrivacy(account: ConnectorAccount): PrivacyLevel {
   const raw = account.metadata?.privacy
-  const normalized = typeof raw === "string" ? raw.trim().toLowerCase().replace(/-/g, "_") : raw
+  const normalized = typeof raw === "string" ? raw.trim().toLowerCase().replace(/[\s-]+/g, "_") : raw
   return isPrivacyLevel(normalized) ? normalized : DEFAULT_PRIVACY_LEVEL
 }
