@@ -168,6 +168,9 @@ export effect function findTodo(ownerId: string, todoId: number) {
 }
 
 export effect function createTodoItem(ownerId: string, key: string, content: string, affirmed = false) {
+  if (content.replace(/[\s\u200b\ufeff\u2060]/gu, "") === "") {
+    throw new TodoMutationRejected({ ownerId, reason: "Todo mutation refused: createTodo" })
+  }
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "createTodo", key, content: content.trim(), affirmed })
 }
