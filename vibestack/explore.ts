@@ -434,7 +434,7 @@ export function pageInputs(root: string, mode: TestProfile = "normal", project?:
  * nothing, and a replay that could not follow its trace has diverged from the page.
  */
 export function explored(status: number, stdout: string, stderr: string, replay: boolean): Explored {
-  const lines = `${stdout}\n${stderr}`.replace(COLOUR, "").split("\n");
+  const lines = `${stdout}\n${stderr}`.replace(COLOUR, "").split(/\r\n|\r|\n/);
   const actions = lines.filter((l) => /^\d\d:\d\d\.\d{3} /.test(l));
   const tail = lines.filter((l) => l.trim()).slice(-40).join("\n");
   const overlay = actions.filter((l) => /content: "[^"]*node_modules\/[^"]*:\d+:\d+"\)$/.test(l)).length;
