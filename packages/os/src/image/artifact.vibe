@@ -59,7 +59,7 @@ module node {
   }
   export function requireInside(root: string, file: string): void {
     const path = relative(root, file)
-    if (isAbsolute(path) || path === ".." || path.startsWith(".." + sep)) throw new Error(`Source input escapes its named root: ${file}`)
+    if (path === "" || isAbsolute(path) || path === ".." || path.startsWith(".." + sep)) throw new Error(`Source input escapes its named root: ${file}`)
   }
 
   export async function observeCommittedEntry(directory: string, entry: Pick<CommittedEntry, "path" | "mode">, maximum: number): Promise<CommittedObservation> {
