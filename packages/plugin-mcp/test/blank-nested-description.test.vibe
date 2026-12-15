@@ -31,3 +31,14 @@ it("project no nested MCP parameter description with blank-rendering text", () =
   assert.strictEqual(mcpNestedDescriptionId("query"), "query")
   assert.strictEqual(mcpNestedDescriptionId("que\u200bry"), undefined)
 })
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(mcpNestedDescriptionText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(mcpNestedDescriptionText("hello \u{E0100}"), "hello")
+  assert.strictEqual(mcpNestedDescriptionText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(mcpNestedDescriptionText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(mcpNestedDescriptionText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(mcpNestedDescriptionText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(mcpNestedDescriptionText("\u180B"), undefined)
+  assert.strictEqual(mcpNestedDescriptionText("\u034F"), undefined)
+})
