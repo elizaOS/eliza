@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { collectChannelPluginMap } from "../src/catalog/generate.vibe"
+
+it.effect("No channel is claimed by a name that renders as nothing", () => effect {
+  const bad = try Effect.exit(collectChannelPluginMap([{ npmName: "@x/a", channels: ["  "] }] as never))
+  assert.strictEqual(bad._tag, "Failure")
+  const good = try Effect.exit(collectChannelPluginMap([{ npmName: "@x/a", channels: ["discord"] }] as never))
+  assert.strictEqual(good._tag, "Success")
+})
