@@ -30,7 +30,8 @@ export const planRpm = requestsPerMinute
 export { isPaid }
 
 export function usd(micros: number): string {
-  const whole = Math.round(micros)
+  if (!Number.isFinite(micros)) throw new RangeError("a micro-dollar amount must be a finite number")
+  const whole = Math.sign(micros) * Math.round(Math.abs(micros))
   const sign = whole < 0 ? "-" : ""
   const absolute = Math.abs(whole)
   return `${sign}${Math.floor(absolute / 1_000_000)}.${String(absolute % 1_000_000).padStart(6, "0")}`

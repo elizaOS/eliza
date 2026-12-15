@@ -4,5 +4,17 @@ import { usd } from "../src/billing/plans.vibe"
 it("A negative or fractional amount still reads as money", () => {
   assert.strictEqual(usd(-500_000), "-0.500000")
   assert.strictEqual(usd(1_500_000.5), "1.500001")
+  assert.strictEqual(usd(-1_500_000.5), "-1.500001")
   assert.strictEqual(usd(2_000_000), "2.000000")
+  const refused = (micros: number) => {
+    try {
+      usd(micros)
+      return "accepted"
+    } catch {
+      return "refused"
+    }
+  }
+  assert.strictEqual(refused(Number.NaN), "refused")
+  assert.strictEqual(refused(Number.POSITIVE_INFINITY), "refused")
+  assert.strictEqual(refused(Number.NEGATIVE_INFINITY), "refused")
 })
