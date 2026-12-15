@@ -1,0 +1,34 @@
+import { assert, describe, it } from "@effect/vitest"
+import { currentTaskSchedule, elizaTasksMachine, observeTaskWakes, scheduleTaskWake, type ElizaTasksWakeEvent } from "../src/index.vibe"
+
+describe("observeTaskWakes identifier", () => {
+  it.effect("consumes no wake slot for a wake whose identifier names another kind", effect () => {
+    let listener: ((event: ElizaTasksWakeEvent) => void) | undefined
+    const port = {
+      scheduleNext: async () => ({
+        scheduled: true, identifier: "ai.eliza.tasks.refresh", earliestBeginAtMs: 2000, reason: null,
+        processingScheduled: true, processingReason: null,
+      }),
+      addListener: async (_name: string, fn: (event: ElizaTasksWakeEvent) => void) => {
+        listener = fn
+        return { remove: async () => {} }
+      },
+    }
+    const observed: string[] = []
+    provide elizaTasksMachine() {
+      const { schedule } = try scheduleTaskWake({ earliestBeginSec: 1, alsoProcessing: true }, port as never)
+      const dueAt = schedule.refreshAt + 500
+      try Effect.scoped(effect {
+        try observeTaskWakes((wake) => { observed.push(wake.kind) }, { remotePushEnabled: true }, port as never)
+        listener?.({ kind: "refresh", identifier: "ai.eliza.tasks.processing", deadlineSec: 25, firedAtMs: dueAt, payload: {} })
+        listener?.({ kind: "refresh", identifier: "ai.eliza.tasks.refresh", deadlineSec: 25, firedAtMs: dueAt, payload: {} })
+      })
+      const finalState = try currentTaskSchedule()
+      try Effect.try(() => {
+        assert.deepStrictEqual(observed, ["refresh"])
+        assert.strictEqual(finalState.refreshAt, 0)
+        assert.strictEqual(finalState.processingAt > 0, true)
+      })
+    }
+  })
+})
