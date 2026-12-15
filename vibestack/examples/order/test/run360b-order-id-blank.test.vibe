@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { idOn } from "../src/kinds/endpoint.vibe"
+
+it("No order routes under an id that renders as nothing", () => {
+  const endpoint = { method: "Post", path: "/orders/:id/pay", does: "pay", as: "customer", machine: { spec: "index" } } as never
+  assert.strictEqual(idOn(endpoint, "/orders/%20%20/pay"), undefined)
+  assert.strictEqual(idOn(endpoint, "/orders/a%2Fb/pay"), undefined)
+  assert.strictEqual(idOn(endpoint, "/orders/order-1/pay"), "order-1")
+})
