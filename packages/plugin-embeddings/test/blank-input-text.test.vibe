@@ -1,0 +1,28 @@
+// spec/embeddings/index.md, "Story: Embed every input in the configured vector space"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
+import { assert, it } from "@effect/vitest"
+import { embeddingInputId, embeddingInputText } from "../src/embedding.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(embeddingInputText("\u200b"), undefined)
+  assert.strictEqual(embeddingInputText("\u2800"), undefined)
+  assert.strictEqual(embeddingInputText("\uFFFC"), undefined)
+  assert.strictEqual(embeddingInputText("\u{16FE4}"), undefined)
+  assert.strictEqual(embeddingInputText("\u11A7"), undefined)
+  assert.strictEqual(embeddingInputText("\u11FF"), undefined)
+  assert.strictEqual(embeddingInputText("\u0301"), undefined)
+  assert.strictEqual(embeddingInputText("\uFFFF"), undefined)
+  assert.strictEqual(embeddingInputText("\uD800"), undefined)
+  assert.strictEqual(embeddingInputText("\uE000"), undefined)
+  assert.strictEqual(embeddingInputText("\u0378"), undefined)
+  assert.strictEqual(embeddingInputText("e\u0301"), "e\u0301")
+  assert.strictEqual(embeddingInputText("report\u200b"), "report")
+  assert.strictEqual(embeddingInputText("Ana \u0301"), "Ana")
+})
+
+it("embed no blank-rendering text", () => {
+  assert.strictEqual(embeddingInputText("hello world"), "hello world")
+  assert.strictEqual(embeddingInputText("\u200b"), undefined)
+  assert.strictEqual(embeddingInputText("hello\u200bworld"), "hello\u200bworld")
+  assert.strictEqual(embeddingInputId("input-1"), "input-1")
+  assert.strictEqual(embeddingInputId("input\u200b-1"), undefined)
+})
