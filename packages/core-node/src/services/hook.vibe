@@ -31,7 +31,8 @@ module node {
   }
 
   /** @throws {never} */
-  export function hasBinary(bin: string, pathValue: string): boolean {
+  export function hasBinary(rawBin: string, pathValue: string): boolean {
+    const bin = rawBin.replace(/[\u200B-\u200D\uFEFF\u2060]/g, "").trim()
     if (!bin || bin.includes("/") || bin.includes("\\") || !pathValue) {
       return false
     }
@@ -54,6 +55,7 @@ module node {
   }
 }
 import { currentPlatform, hasBinary } from node
+export { hasBinary }
 
 effect function runHooks(registrations: readonly HookRegistration[], payload: EventPayload) {
   for (const registration of registrations) {
