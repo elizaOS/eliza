@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { isProviderThrottleReport } from "../src/runtime/recent-errors-provider.vibe"
+
+it("A provider throttle reads however its status is spelled", () => {
+  assert.isTrue(isProviderThrottleReport({ message: "Too-Many-Requests" } as never))
+  assert.isTrue(isProviderThrottleReport({ message: "error: too_many_requests (slow down)" } as never))
+  assert.isTrue(isProviderThrottleReport({ message: "slow down", context: { status: "429" } } as never))
+  assert.isFalse(isProviderThrottleReport({ message: "connection refused", context: { status: 500 } } as never))
+})
