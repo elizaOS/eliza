@@ -47,7 +47,7 @@ export interface SlackAgent {
 const unreadable = (status: number) => new SlackAgentFailed({ status, code: "SLACK_INVALID_ANSWER", message: "The agent's Slack answer could not be read." })
 
 function query(entries: Readonly<Record<string, string | undefined>>): string {
-  const pairs = Object.entries(entries).flatMap(([name, value]) => value === undefined || value === "" ? [] : [`${encodeURIComponent(name)}=${encodeURIComponent(value)}`])
+  const pairs = Object.entries(entries).flatMap(([name, value]) => value === undefined || value.trim() === "" ? [] : [`${encodeURIComponent(name)}=${encodeURIComponent(value)}`])
   return pairs.length === 0 ? "" : `?${pairs.join("&")}`
 }
 
