@@ -683,8 +683,8 @@ module node {
 
     async searchEntitiesByName(params: { query: string; agentId: UUID; limit?: number }): Promise<Entity[]> {
       this.own(params.agentId)
-      const q = params.query.trim().toLowerCase()
-      const matched = (await this.listScopedEntities()).filter((e) => e.names.some((n) => n.toLowerCase().includes(q)))
+      const q = params.query.replace(/[\u200b\ufeff\u2060]/gu, "").trim().toLowerCase()
+      const matched = q === "" ? [] : (await this.listScopedEntities()).filter((e) => e.names.some((n) => n.replace(/[\u200b\ufeff\u2060]/gu, "").toLowerCase().includes(q)))
       return params.limit === undefined ? matched : matched.slice(0, params.limit)
     }
 

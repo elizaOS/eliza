@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import type { UUID } from "@elizaos/core"
+import { openEmbeddedPostgresAdapter } from "../src/index.vibe"
+
+const AGENT = "00000000-0000-0000-0000-000000000101" as UUID
+const ENTITY = "00000000-0000-0000-0000-000000000130" as UUID
+
+it.effect("searches entities by the name its zero-width characters hide", effect () => {
+  const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-1", agentId: AGENT } })
+  try ensuring(tryPromise(async () => {
+    await adapter.createEntities([{ id: ENTITY, agentId: AGENT, names: ["Ada\u200b Lovelace"] }])
+    const found = await adapter.searchEntitiesByName({ query: "Ada Lovelace", agentId: AGENT })
+    const blank = await adapter.searchEntitiesByName({ query: "\u200b", agentId: AGENT })
+    assert.deepStrictEqual(found.map((entity) => entity.id), [ENTITY])
+    assert.deepStrictEqual(blank, [])
+  }), orDie(tryPromise(() => adapter.close())))
+})
