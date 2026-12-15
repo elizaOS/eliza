@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { classifyMobileSignal } from "../src/index.vibe"
+
+describe("classifyMobileSignal sleeping health signal", () => {
+  it.effect("classifies no sleeping health signal as screen time", effect () => {
+    const signal = {
+      source: "mobile_health", state: "sleeping",
+      screenTime: { reportAvailable: true, coarseSummaryAvailable: false },
+      permissions: { sleep: false, biometrics: false },
+      sleep: { isSleeping: true },
+    }
+    const awake = { ...signal, state: "idle", sleep: { isSleeping: false } }
+    try Effect.try(() => {
+      assert.strictEqual(classifyMobileSignal(signal as never), "HealthSignal")
+      assert.strictEqual(classifyMobileSignal(awake as never), "ScreenTimeSignal")
+    })
+  })
+})
