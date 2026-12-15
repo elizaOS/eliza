@@ -324,7 +324,7 @@ export function citationLookup(root: string, precomputed?: readonly Citation[]) 
       for (const { spec, heading, at } of rows) {
         const key = `${spec}\0${heading}`;
         const locations = byRule.get(key);
-        if (locations) locations.push(at);
+        if (locations) { if (!locations.includes(at)) locations.push(at); }
         else byRule.set(key, [at]);
       }
     }
