@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { normalizeCaptionText } from "../src/index.vibe"
+
+describe("normalizeCaptionText duplicate consecutive line", () => {
+  it.effect("says each consecutive caption line once", effect () => {
+    const vtt = [
+      "WEBVTT", "",
+      "00:00:01.000 --> 00:00:02.000", "Ferry at nine", "",
+      "00:00:02.000 --> 00:00:03.000", "Ferry at nine", "",
+      "00:00:03.000 --> 00:00:04.000", "Bring tea", "",
+      "00:00:04.000 --> 00:00:05.000", "Ferry at nine",
+    ].join("\n")
+    try Effect.try(() => assert.strictEqual(normalizeCaptionText(vtt), "Ferry at nine Bring tea Ferry at nine"))
+  })
+})
