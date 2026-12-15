@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { activityCollectorMachine, parseCollectorLine, startActivityCollector, stopActivityCollector } from "../src/index.vibe"
+
+describe("parseCollectorLine blank-rendering closing bundle", () => {
+  it.effect("publishes no collector line closing a bundle that renders as nothing", effect () => {
+    provide activityCollectorMachine() {
+      const started = try startActivityCollector("MacCollector", true)
+      const blank = try parseCollectorLine('{"ts":1714000000000,"event":"deactivate","bundleId":"\u200b","appName":"Safari"}', started.generation)
+      const valid = try parseCollectorLine('{"ts":1714000000000,"event":"deactivate","bundleId":"com.apple.Safari","appName":"Safari"}', started.generation)
+      try stopActivityCollector()
+      try Effect.try(() => {
+        assert.strictEqual(Option.isNone(blank), true)
+        assert.strictEqual(Option.isSome(valid), true)
+      })
+    }
+  })
+})

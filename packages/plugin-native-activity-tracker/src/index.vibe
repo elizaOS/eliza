@@ -60,6 +60,7 @@ function collectorLine(observation: ActivityObservation): CollectorLine {
     bundleId: observation.bundleId,
     appName: observation.appName,
   }
+  if (observation.bundleId.replace(/[\u200B-\u200D\uFEFF]/g, "").trim() === "") return { tag: "MalformedLine" }
   return {
     tag: "Deactivated",
     deactivatedAtMs: rounded,
