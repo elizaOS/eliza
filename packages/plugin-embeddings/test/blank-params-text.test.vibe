@@ -27,3 +27,13 @@ it("read no blank-rendering embedding params text as given", () => {
   assert.strictEqual(embeddingParamsId("hello"), "hello")
   assert.strictEqual(embeddingParamsId("hel\u200blo"), undefined)
 })
+
+it("visible graphemes and s-ending text survive blank cleaning", () => {
+  assert.strictEqual(embeddingParamsText("status"), "status")
+  assert.strictEqual(embeddingParamsText("class"), "class")
+  assert.strictEqual(embeddingParamsId("status"), "status")
+  assert.strictEqual(embeddingParamsText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(embeddingParamsText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(embeddingParamsText("#\uFE0F\u20E3"), "#\uFE0F\u20E3")
+  assert.strictEqual(embeddingParamsText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
