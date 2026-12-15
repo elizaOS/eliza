@@ -31,7 +31,10 @@ effect function webLocaleFallback(options: { readonly fallbackLocale?: string; r
     }
   }) catch () => ({ locale: "en-US", hour24: false })
   return {
-    locale: options.fallbackLocale ?? detected.locale,
+    locale: options.fallbackLocale === undefined
+      || options.fallbackLocale.replace(/[\u200B-\u200D\uFEFF]/g, "").trim() === ""
+      ? detected.locale
+      : options.fallbackLocale.trim(),
     hour24: options.fallbackHour24 ?? detected.hour24,
     source: "web-fallback",
     nativeAvailable: false,
