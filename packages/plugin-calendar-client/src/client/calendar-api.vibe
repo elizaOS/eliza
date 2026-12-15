@@ -92,6 +92,40 @@ export interface CalendarApi {
   respondToLifeOpsCalendarEvent(eventId: string, answer: CalendarRespondRequest): Promise<CalendarChangeReply>
 }
 
+
+const CALENDAR_API_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+const CALENDAR_API_BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, lone surrogates, private-use or
+// unassigned code points, noncharacters) name nothing here: a value made only
+// of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; blank edges are stripped and a
+// visible value is otherwise returned unmutated. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible. A lone mark
+// dangling after whitespace at the trailing edge is stripped with it.
+export function calendarApiText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(CALENDAR_API_BLANK_EDGE, "").replace(/\s[\p{M}\s]*$/u, "")
+  return cleaned.replace(CALENDAR_API_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. A combining mark at the start has no base
+// character, so a mark-prefixed id is refused too; marks after a base stay
+// accepted. Only a clean, visible id is returned, trimmed of whitespace.
+export function calendarApiId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (calendarApiText(trimmed) === undefined) return undefined
+  return trimmed.replace(CALENDAR_API_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 const base = "/api/lifeops/calendar"
 
 function query(values: Readonly<Record<string, string | undefined>>): string {
@@ -101,9 +135,21 @@ function query(values: Readonly<Record<string, string | undefined>>): string {
   return text === "" ? "" : `?${text}`
 }
 
+// Trimming and the private-use/unassigned refusal are intended for
+// expectedProviderVersion and idempotencyKey too: both are opaque values
+// this client forwards, and a padded or blank-rendering spelling names no
+// version or key the server issued.
 async function required(value: string | undefined, sentence: string): Promise<string> {
-  if (value === undefined || value.trim() === "") throw new Error(sentence)
-  return value
+  const id = calendarApiId(value)
+  if (id === undefined) throw new Error(sentence)
+  return id
+}
+
+// An optional id that is given must name something: a blank-rendering or
+// contaminated calendar/grant id is refused instead of silently widening
+// the mutation to no named calendar.
+async function optionalCalendarApiId(value: string | undefined, sentence: string): Promise<string | undefined> {
+  return value === undefined ? undefined : required(value, sentence)
 }
 
 export function createCalendarApi(fetch: CalendarFetch): CalendarApi {
@@ -112,24 +158,32 @@ export function createCalendarApi(fetch: CalendarFetch): CalendarApi {
     getLifeOpsCalendars: (options = {}, request) => fetch(`${base}/calendars${query({ ...options })}`, request?.signal ? { signal: request.signal } : undefined),
     getLifeOpsNextCalendarEventContext: (options = {}) => fetch<CalendarNextEventContext>(`${base}/next-context${query({ ...options })}`),
     createLifeOpsCalendarEvent: async (data) => {
-      await required(data.idempotencyKey, "Calendar event creation requires a stable idempotencyKey.")
-      return fetch<CalendarChangeReply>(`${base}/events`, { method: "POST", body: JSON.stringify(data) })
+      const idempotencyKey = await required(data.idempotencyKey, "Calendar event creation requires a stable idempotencyKey.")
+      const calendarId = await optionalCalendarApiId(data.calendarId, "Calendar event creation calendar id names nothing.")
+      return fetch<CalendarChangeReply>(`${base}/events`, { method: "POST", body: JSON.stringify({ ...data, idempotencyKey, ...(calendarId === undefined ? {} : { calendarId }) }) })
     },
     updateLifeOpsCalendarEvent: async (eventId, patch) => {
-      await required(patch.expectedProviderVersion, "Calendar event update requires expectedProviderVersion.")
-      await required(patch.idempotencyKey, "Calendar event update requires a stable idempotencyKey.")
-      return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}`, { method: "PATCH", body: JSON.stringify(patch) })
+      const id = await required(eventId, "Calendar event update requires an event id.")
+      const expectedProviderVersion = await required(patch.expectedProviderVersion, "Calendar event update requires expectedProviderVersion.")
+      const idempotencyKey = await required(patch.idempotencyKey, "Calendar event update requires a stable idempotencyKey.")
+      const calendarId = await optionalCalendarApiId(patch.calendarId, "Calendar event update calendar id names nothing.")
+      return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ ...patch, expectedProviderVersion, idempotencyKey, ...(calendarId === undefined ? {} : { calendarId }) }) })
     },
     deleteLifeOpsCalendarEvent: async (eventId, options) => {
-      await required(options.expectedProviderVersion, "Calendar event deletion requires expectedProviderVersion.")
-      await required(options.idempotencyKey, "Calendar event deletion requires a stable idempotencyKey.")
+      const id = await required(eventId, "Calendar event deletion requires an event id.")
+      const expectedProviderVersion = await required(options.expectedProviderVersion, "Calendar event deletion requires expectedProviderVersion.")
+      const idempotencyKey = await required(options.idempotencyKey, "Calendar event deletion requires a stable idempotencyKey.")
+      const calendarId = await optionalCalendarApiId(options.calendarId, "Calendar event deletion calendar id names nothing.")
+      const grantId = await optionalCalendarApiId(options.grantId, "Calendar event deletion grant id names nothing.")
       const { notifyAttendees, ...rest } = options
-      return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}${query({ ...rest, ...(notifyAttendees === undefined ? {} : { notifyAttendees: String(notifyAttendees) }) })}`, { method: "DELETE" })
+      return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(id)}${query({ ...rest, expectedProviderVersion, idempotencyKey, ...(calendarId === undefined ? {} : { calendarId }), ...(grantId === undefined ? {} : { grantId }), ...(notifyAttendees === undefined ? {} : { notifyAttendees: String(notifyAttendees) }) })}`, { method: "DELETE" })
     },
     respondToLifeOpsCalendarEvent: async (eventId, answer) => {
-      await required(answer.expectedProviderVersion, "An invitation answer requires expectedProviderVersion.")
-      await required(answer.idempotencyKey, "An invitation answer requires a stable idempotencyKey.")
-      return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}/response`, { method: "POST", body: JSON.stringify(answer) })
+      const id = await required(eventId, "An invitation answer requires an event id.")
+      const expectedProviderVersion = await required(answer.expectedProviderVersion, "An invitation answer requires expectedProviderVersion.")
+      const idempotencyKey = await required(answer.idempotencyKey, "An invitation answer requires a stable idempotencyKey.")
+      const calendarId = await optionalCalendarApiId(answer.calendarId, "An invitation answer calendar id names nothing.")
+      return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(id)}/response`, { method: "POST", body: JSON.stringify({ ...answer, expectedProviderVersion, idempotencyKey, ...(calendarId === undefined ? {} : { calendarId }) }) })
     },
   }
 }
