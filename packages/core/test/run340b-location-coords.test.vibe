@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { formatLocationText } from "../src/utils/channel-utils.vibe"
+
+it("Coordinates that are not on Earth are not written", () => {
+  assert.strictEqual(formatLocationText({ latitude: Number.NaN, longitude: 0, name: "Home" }), "📍 Home")
+  assert.strictEqual(formatLocationText({ latitude: 999, longitude: 0 }), "📍 Location unavailable")
+  assert.strictEqual(formatLocationText({ latitude: 1, longitude: 2 }), "📍 1.000000, 2.000000")
+})
