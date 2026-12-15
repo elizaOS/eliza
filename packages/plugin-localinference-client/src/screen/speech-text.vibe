@@ -136,6 +136,7 @@ module pure {
       .replace(clockWithMeridiem, clockSaid)
       .replace(bareClockTime, clockSaid)
       .replace(/(?<![\p{L}\d:./-])(\d{1,2})[ \t]*[-–][ \t]*(\d{1,2})(?![\p{L}\d:/-]|\.\d)/gu, "$1 to $2")
+      .replace(/(?<![\p{L}\d/])(1\/2|1\/3|2\/3|1\/4|3\/4|1\/5|2\/5|3\/5|4\/5)(?![\p{L}\d/])/gu, (fraction: string) => fraction === "1/2" ? "one half" : fraction === "1/3" ? "one third" : fraction === "2/3" ? "two thirds" : fraction === "1/4" ? "one quarter" : fraction === "3/4" ? "three quarters" : fraction === "1/5" ? "one fifth" : fraction === "2/5" ? "two fifths" : fraction === "3/5" ? "three fifths" : "four fifths")
       .replace(/(?<=\d)[ \t]?%(?![\p{L}\d])/gu, " percent")
       .replace(/(?<=\p{L}):(?=[ \t]+\S)/gu, ",")
       .replace(/\s+/g, " ")
