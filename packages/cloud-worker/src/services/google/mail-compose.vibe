@@ -191,9 +191,10 @@ function distinct(addresses: ReadonlyArray<string>, without: ReadonlyArray<strin
   return kept
 }
 
-function replySubject(parent: string | undefined): ReadonlyArray<string> {
+export function replySubject(parent: string | undefined): ReadonlyArray<string> {
   if (parent === undefined || parent.trim() === "") return ["Re:", "Re: (no subject)"]
-  return [/^re:/i.test(parent) ? parent : `Re: ${parent}`]
+  const rest = parent.trim().replace(/^(?:re\s*:\s*)+/i, "").replace(/^(\[[^\]]+\]\s*)(?:re\s*:\s*)+/i, "$1").trim()
+  return [rest === "" ? "Re:" : `Re: ${rest}`]
 }
 
 effect function replyBinding(context: ComposeContext, messageId: string, subject: string) {
