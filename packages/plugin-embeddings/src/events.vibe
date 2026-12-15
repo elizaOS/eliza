@@ -40,7 +40,7 @@ export function emitModelUsageEvent(
     source: "embeddings",
     provider: "embeddings",
     type,
-    prompt: (embeddingEventText(prompt) ?? "").replace(EMBEDDING_EVENT_BLANK_RENDERING, ""),
+    prompt: embeddingEventText(prompt) === undefined ? "" : prompt,
     tokens: {
       prompt: promptTokens,
       completion: completionTokens,

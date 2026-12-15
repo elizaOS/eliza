@@ -24,8 +24,10 @@ it("emit no model usage event by a blank-rendering prompt", async () => {
   const runtime = { emitEvent: (_type: unknown, payload: unknown) => { seen.push(payload) } } as never
   emitModelUsageEvent(runtime, "TEXT_EMBEDDING" as never, "\u200b", {})
   emitModelUsageEvent(runtime, "TEXT_EMBEDDING" as never, "hello\u200bworld", {})
+  emitModelUsageEvent(runtime, "TEXT_EMBEDDING" as never, "👨\u200D👩\u200D👧", {})
   await Promise.resolve()
   await Promise.resolve()
   assert.strictEqual((seen[0] as { readonly prompt: string }).prompt, "")
-  assert.strictEqual((seen[1] as { readonly prompt: string }).prompt, "helloworld")
+  assert.strictEqual((seen[1] as { readonly prompt: string }).prompt, "hello\u200bworld")
+  assert.strictEqual((seen[2] as { readonly prompt: string }).prompt, "👨\u200D👩\u200D👧")
 })
