@@ -73,6 +73,13 @@ export function measured(p: Point, shape: RouteShape, step: number): Measured {
 }
 
 export function pointIn(text: string): Point | undefined {
+  const hemisphere = /^\s*(\d+(?:\.\d+)?|\.\d+)\s*°?\s*([NSns])\s*,\s*(\d+(?:\.\d+)?|\.\d+)\s*°?\s*([EWew])\s*$/.exec(text)
+  if (hemisphere !== null) {
+    const lat = Number(hemisphere[1]) * (hemisphere[2]?.toUpperCase() === "S" ? -1 : 1)
+    const lng = Number(hemisphere[3]) * (hemisphere[4]?.toUpperCase() === "W" ? -1 : 1)
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return undefined
+    return { lat: Math.round(lat * 1e6) || 0, lng: Math.round(lng * 1e6) || 0 }
+  }
   const found = /^\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*,\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*$/.exec(text)
   if (found === null) return undefined
   const lat = Number(found[1])
