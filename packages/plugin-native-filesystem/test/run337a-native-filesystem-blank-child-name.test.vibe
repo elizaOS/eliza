@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { makeDeviceDirectory } from "../src/index.vibe"
+
+describe("makeDeviceDirectory blank name", () => {
+  it.effect("makes no directory under a name that renders as nothing", effect () => {
+    let created = 0
+    const device = {
+      storageState: async () => ({ status: "ready", access: "granted", volumes: [] }),
+      storageCreateFolder: async () => { created += 1; return { status: "ready", path: "/Documents/   " } },
+    }
+    const blank = try makeDeviceDirectory({ rootPath: "/Documents", parent: "/Documents", name: "   " }, device as never)
+    try Effect.try(() => {
+      assert.strictEqual(blank.path, undefined)
+      assert.strictEqual(created, 0)
+    })
+  })
+})
