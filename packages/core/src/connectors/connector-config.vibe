@@ -41,7 +41,7 @@ export function isConnectorConfigured(
   if (config.enabled === false) {
     return false
   }
-  if (config.botToken || config.token || config.apiKey) {
+  if (asNonEmptyString(config.botToken) || asNonEmptyString(config.token) || asNonEmptyString(config.apiKey)) {
     return true
   }
   switch (connectorName) {
@@ -115,7 +115,7 @@ export function isWechatConfigured(
   if (!config || config.enabled === false) {
     return false
   }
-  if (config.apiKey) {
+  if (asNonEmptyString(config.apiKey)) {
     return true
   }
   const accounts = config.accounts

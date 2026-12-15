@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { isConnectorConfigured, isWechatConfigured } from "../src/connectors/connector-config.vibe"
+
+it("No connector is configured on a blank credential", () => {
+  assert.isFalse(isConnectorConfigured("discord", { botToken: "   " }))
+  assert.isTrue(isConnectorConfigured("discord", { botToken: " token " }))
+  assert.isFalse(isWechatConfigured({ apiKey: " " }))
+})
