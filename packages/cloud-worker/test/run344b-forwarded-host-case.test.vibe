@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { forwardedOrigin } from "../src/native-clients/return-routes.vibe"
+
+it("A forwarded host reads however its case is written", () => {
+  const context = { request: { headers: { "x-forwarded-host": "Example.COM:443" } } } as Parameters<typeof forwardedOrigin>[0]
+  assert.strictEqual(forwardedOrigin(context), "https://example.com")
+  const rootDot = { request: { headers: { "x-forwarded-host": "Example.COM.:443" } } } as Parameters<typeof forwardedOrigin>[0]
+  assert.strictEqual(forwardedOrigin(rootDot), "https://example.com")
+})
