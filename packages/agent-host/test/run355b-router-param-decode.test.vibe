@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { routeLocation } from "../src/access/router.vibe"
+
+it("A route is handed the parameter its encoding names", () => {
+  assert.deepStrictEqual(routeLocation("/api/items/a%20b?x=1").segments, ["api", "items", "a b"])
+  assert.deepStrictEqual(routeLocation("/api/items/100%").segments, ["api", "items", "100%"])
+})

@@ -41,9 +41,10 @@ module node {
   const healthRoute = { method: "GET", path: "/api/health" } as const satisfies Route
   const builtin: RouteOrigin = { tag: "Builtin" }
 
-  function location(target: string) {
+  export function routeLocation(target: string) {
     const at = target.indexOf("?")
-    const segments = (at < 0 ? target : target.slice(0, at)).split("/").slice(1)
+    const decode = (segment: string) => { try { return decodeURIComponent(segment) } catch { return segment } }
+    const segments = (at < 0 ? target : target.slice(0, at)).split("/").slice(1).map(decode)
     const query = new Map(new URLSearchParams(at < 0 ? "" : target.slice(at + 1).replaceAll("+", "%2B")))
     return { segments, query }
   }
@@ -104,7 +105,7 @@ module node {
       if (admitted.tag === "TooLarge") return json(413, { error: "too_large" })
       const binding = byRoute.get(JSON.stringify(admitted.route))
       if (!binding) return json(404, { error: "not_found" })
-      const { segments, query } = location(request.target)
+      const { segments, query } = routeLocation(request.target)
       if (entry({ verb: admitted.route.method, path: binding.route.path, origin: binding.origin }, caller) !== "Allowed") {
         return json(401, { error: "unauthorized" })
       }
@@ -120,4 +121,4 @@ module node {
   }
 }
 
-export { createRouter, pluginRouteListAccepted, registerCallerRoute, type AgentRouter } from node
+export { createRouter, pluginRouteListAccepted, registerCallerRoute, routeLocation, type AgentRouter } from node
