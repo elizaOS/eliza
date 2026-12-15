@@ -53,9 +53,10 @@ module zones {
   export function nextAlarmAt(hour: number, minute: number, daysMask: number, now: number, timeZone: string): number {
     try {
       const today = civilParts(now, timeZone)
+      const repeatMask = daysMask & 127
       for (let offset = 0; offset <= 8; offset += 1) {
         const date = new Date(Date.UTC(today.year, today.month - 1, today.day + offset))
-        if (daysMask !== 0 && (daysMask & (1 << date.getUTCDay())) === 0) continue
+        if (repeatMask !== 0 && (repeatMask & (1 << date.getUTCDay())) === 0) continue
         for (const at of wallInstants(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate(), hour, minute, timeZone)) {
           if (at > now) return at
         }
