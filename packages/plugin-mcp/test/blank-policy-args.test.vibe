@@ -1,0 +1,29 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport"
+import { assert, it } from "@effect/vitest"
+import { filterMcpEnv, mcpPolicyText, validateStdioArgs } from "../src/policy.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpPolicyText("\u200b"), undefined)
+  assert.strictEqual(mcpPolicyText("\u2800"), undefined)
+  assert.strictEqual(mcpPolicyText("\uFFFC"), undefined)
+  assert.strictEqual(mcpPolicyText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpPolicyText("\u11A7"), undefined)
+  assert.strictEqual(mcpPolicyText("\u11FF"), undefined)
+  assert.strictEqual(mcpPolicyText("\u0301"), undefined)
+  assert.strictEqual(mcpPolicyText("\uFFFF"), undefined)
+  assert.strictEqual(mcpPolicyText("\uD800"), undefined)
+  assert.strictEqual(mcpPolicyText("\uE000"), undefined)
+  assert.strictEqual(mcpPolicyText("\u0378"), undefined)
+  assert.strictEqual(mcpPolicyText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpPolicyText("report\u200b"), "report")
+  assert.strictEqual(mcpPolicyText("Ana \u0301"), "Ana")
+})
+
+it("refuse a blank-rendering stdio argument or environment key", () => {
+  assert.strictEqual(validateStdioArgs("node", ["server.js"]), undefined)
+  assert.notStrictEqual(validateStdioArgs("node", ["\u200b"]), undefined)
+  assert.notStrictEqual(validateStdioArgs("node", ["server\u200b.js"]), undefined)
+  assert.deepStrictEqual(filterMcpEnv({ PATH: "/bin" }).env, { PATH: "/bin" })
+  assert.deepStrictEqual(filterMcpEnv({ "\u200bPATH": "/bin" }).env, {})
+  assert.deepStrictEqual(filterMcpEnv({ "\u0301": "/bin" }).env, {})
+})
