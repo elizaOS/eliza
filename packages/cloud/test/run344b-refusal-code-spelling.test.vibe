@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { isCredentialInvalid, readCloudError } from "../src/client/errors.vibe"
+
+it("A refusal code reads however it is spelled", async () => {
+  const answer = { status: 500, headers: { get: () => null }, text: async () => JSON.stringify({ error: "AuthenticationRequired", reason: "CredentialExpired" }) }
+  assert.strictEqual(isCredentialInvalid(await readCloudError(answer)), true)
+})
