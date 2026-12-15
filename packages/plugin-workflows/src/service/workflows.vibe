@@ -64,6 +64,17 @@ export function workflowServiceText(value: string | undefined): string | undefin
   return cleaned.replace(WORKFLOW_SERVICE_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
 }
 
+// The metadata mutation's name/description decision in one place: a
+// blank-rendering name is invalid metadata, a blank-rendering description
+// reads as empty, and visible values pass edge-stripped.
+export function workflowMetadataText(name: unknown, description: unknown): { readonly name: string; readonly description: string } | undefined {
+  const visibleName = typeof name === "string" ? workflowServiceText(name) ?? "" : ""
+  const visibleDescription = typeof description === "string" ? workflowServiceText(description) ?? "" : undefined
+  if (visibleName === "" || visibleName.length > 200 || visibleDescription === undefined || visibleDescription.length > 4000
+    || visibleDescription.includes("\0") || visibleName.includes("\0")) return undefined
+  return { name: visibleName, description: visibleDescription }
+}
+
 export const uuidV4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
 export function versionId(version: number): string {
@@ -1418,9 +1429,9 @@ function workflowDefinitions(
     const p = try body(input, ["mutationId", "expectedVersionId", "name", "description"])
     const mutationId = p.mutationId
     if (typeof mutationId !== "string" || !uuidV4.test(mutationId)) return try refuse(400, "Invalid metadata mutation")
-    const name = typeof p.name === "string" ? workflowServiceText(p.name) ?? "" : ""
-    const description = typeof p.description === "string" ? workflowServiceText(p.description) ?? "" : undefined
-    if (name === "" || name.length > 200 || description === undefined || description.length > 4000 || description.includes("\0") || name.includes("\0")) return try refuse(400, "Invalid workflow metadata")
+    const metadata = workflowMetadataText(p.name, p.description)
+    if (metadata === undefined) return try refuse(400, "Invalid workflow metadata")
+    const { name, description } = metadata
     const notApplied = { code: "WORKFLOW_METADATA_NOT_APPLIED", workflowId: id, mutationId, ...(typeof p.expectedVersionId === "string" ? { expectedVersionId: p.expectedVersionId } : {}) }
     return try lock(effect {
       const prior = try receiptOf(mutationId)
