@@ -131,7 +131,7 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
       return try readEntries(ownerId, goalId)
     },
     insertMissing: (row) => serialize(effect {
-      if (row.ownerId === "" || row.goalId === "") return false
+      if (goalImportOwnerId(row.ownerId) !== row.ownerId || goalImportOwnerId(row.goalId) !== row.goalId) return false
       const existing = try readRows(row.ownerId)
       const known = [...new Set(existing.map((goal) => goal.goalId))]
       if (!mayImportGoal(row, row.ownerId, known)) return false
@@ -139,14 +139,14 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
       return true
     }),
     upsertGoal: (row) => serialize(effect {
-      if (row.ownerId === "" || row.goalId === "") throw new GoalDirectoryFailed({ reason: "Goal row requires ownerId and goalId." })
+      if (goalImportOwnerId(row.ownerId) !== row.ownerId || goalImportOwnerId(row.goalId) !== row.goalId) throw new GoalDirectoryFailed({ reason: "Goal row requires ownerId and goalId." })
       const existing = try readRows(row.ownerId)
       const next = [...existing.filter((goal) => goal.goalId !== row.goalId), row]
       try writeRows(row.ownerId, next)
       return row
     }),
     recordCheckin: (entry) => serialize(effect {
-      if (entry.reviewOwner === "" || entry.reviewGoal === "") return false
+      if (goalImportOwnerId(entry.reviewOwner) !== entry.reviewOwner || goalImportOwnerId(entry.reviewGoal) !== entry.reviewGoal) return false
       const existing = try readEntries(entry.reviewOwner, entry.reviewGoal)
       const next = [...existing, entry].sort((left, right) => left.recordedAt - right.recordedAt)
       try writeEntries(entry.reviewOwner, entry.reviewGoal, next)
