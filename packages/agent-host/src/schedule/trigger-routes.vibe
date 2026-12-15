@@ -89,7 +89,12 @@ function knownZone(zone: string): boolean {
 
 const Text = Schema.String.check(Schema.makeFilter((text) => text.trim() !== ""))
 const Zone = Schema.String.check(Schema.makeFilter(knownZone))
-const Instant = Schema.String.check(Schema.makeFilter((iso) => Number.isFinite(Date.parse(iso))))
+export function instantAdmitted(iso: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(iso)) return false
+  const day = new Date(Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10))))
+  return Number.isFinite(Date.parse(iso)) && day.toISOString().slice(0, 10) === iso.slice(0, 10)
+}
+const Instant = Schema.String.check(Schema.makeFilter(instantAdmitted))
 const Cron = Schema.String.check(Schema.makeFilter((expression) => parseCronExpression(expression) !== null))
 const Revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
 const shared = {
