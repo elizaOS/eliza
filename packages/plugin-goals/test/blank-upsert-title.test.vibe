@@ -31,3 +31,14 @@ it("upsert no goal with a blank-rendering title", () => {
   assert.strictEqual(goalUpsertId("goal-1"), "goal-1")
   assert.strictEqual(goalUpsertId("goal\u200b-1"), undefined)
 })
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(goalUpsertText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(goalUpsertText("hello \u{E0100}"), "hello")
+  assert.strictEqual(goalUpsertText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(goalUpsertText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(goalUpsertText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(goalUpsertText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(goalUpsertText("\u180B"), undefined)
+  assert.strictEqual(goalUpsertText("\u034F"), undefined)
+})
