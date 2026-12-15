@@ -137,6 +137,9 @@ export effect function accountStatus(runtime: IAgentRuntime, explicitLink?: Clou
       throw new CloudAccountUnavailable({ reason: "Cloud returned an unreadable account profile." })
     }
     const accountId = account.data.id
+    if ((explicitLink ?? svc.getBoundLink()) !== link) {
+      throw new CloudAccountUnavailable({ reason: "The Cloud connection changed during the account request." })
+    }
     const attached = try tryPromise({
       try: () => svc.attach(accountId, validated.origin),
       catch: () => new CloudAccountUnavailable({ reason: "Cloud connection could not be attached for this account." }),

@@ -10,6 +10,7 @@ import {
   elizaCloudServiceKey,
   evaluateCloudTextReadiness,
   expandCatalogAliases,
+  getElizaCloudService,
   handleCloudImageGeneration,
   handleCloudTextEmbedding,
   handleCloudTextLarge,
@@ -23,6 +24,18 @@ import {
 
 module node {
   import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+
+  export interface DeferredReply {
+    readonly promise: Promise<{ kind: "answered"; body: unknown }>
+    readonly resolve: (value: { kind: "answered"; body: unknown }) => void
+  }
+
+  /** @throws {never} */
+  export function deferredReply(): DeferredReply {
+    let resolve!: (value: { kind: "answered"; body: unknown }) => void
+    const promise = new Promise<{ kind: "answered"; body: unknown }>((res) => { resolve = res })
+    return { promise, resolve }
+  }
 
   export interface LoopbackCloudState {
     accountId: string
@@ -193,7 +206,7 @@ module node {
     })
   }
 }
-import { startLoopbackCloud } from node
+import { deferredReply, startLoopbackCloud } from node
 
 const OWNER_ID: UUID = stringToUuid("elizacloud-owner")
 const GUEST_ID: UUID = stringToUuid("elizacloud-guest")
@@ -206,6 +219,10 @@ function makeMessage(entityId: UUID, text: string): Memory {
     roomId: ROOM_ID,
     content: { text },
   }
+}
+
+function linkAnswering(request: (request: { path: string }) => Promise<{ kind: "answered"; body: unknown }>) {
+  return { request } as unknown as NonNullable<Parameters<ElizaCloudService["bindLink"]>[0]>
 }
 
 async function createTestRuntime(settings: Record<string, string>) {
@@ -401,4 +418,56 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
       })
     }),
   )
+
+  it.live('ignores a stale account reply after logout or reconnect instead of re-attaching the old account (spec/elizaCloud/index.md, "Story: Read account state and use Cloud under my current connection"; spec/elizaCloud/index.md, "Credential authority binds the exact owner and service origin")', () => effect {
+    const runtime = try tryPromise(() => createTestRuntime({}))
+    const service = getElizaCloudService(runtime)
+    try Effect.try(() => assert.isDefined(service))
+    const origin = "https://api.elizaos.cloud"
+    const logoutGate = deferredReply()
+    let logoutAsked = false
+    service!.bindLink(linkAnswering(() => { logoutAsked = true; return logoutGate.promise }))
+    try tryPromise(() => service!.attach("owner-a", origin))
+    const staleAfterLogout = fork effect { return (accountStatus(runtime)) catch (err) => err.reason }
+    while (!logoutAsked) try Effect.yieldNow
+    service!.bindLink(undefined)
+    try tryPromise(() => service!.detach())
+    try Effect.try(() => logoutGate.resolve({ kind: "answered", body: { success: true, data: { id: "owner-a" } } }))
+    const logoutOutcome = try join staleAfterLogout
+    const providerAfterLogout = try tryPromise(() => connectionProvider.get(runtime, makeMessage(GUEST_ID, "status"), { values: {}, data: {}, text: "" }))
+    try Effect.try(() => {
+      assert.strictEqual(logoutOutcome, "The Cloud connection changed during the account request.")
+      assert.strictEqual(service!.currentView().link.accountId, "")
+      assert.strictEqual(providerAfterLogout.text, "Cloud is disconnected.")
+    })
+    const switchGate = deferredReply()
+    let switchAsked = false
+    service!.bindLink(linkAnswering(() => { switchAsked = true; return switchGate.promise }))
+    const staleAfterSwitch = fork effect { return (accountStatus(runtime)) catch (err) => err.reason }
+    while (!switchAsked) try Effect.yieldNow
+    service!.bindLink(linkAnswering((request) => Promise.resolve({
+      kind: "answered" as const,
+      body: request.path === "/api/v1/user"
+        ? { success: true, data: { id: "owner-b" } }
+        : request.path === "/api/v1/billing/limits"
+          ? { data: { schemaVersion: 3, observedAt: Date.now(), account: { status: "active" }, balance: { usdMicros: 25_500_000, revision: 1 }, plan: { key: "free", source: "free", effectiveUntil: null }, subscription: null, grant: null, allowance: null, funding: { inference: "creditsOnly", speech: "creditsOnly", maps: "creditsOnly" } } }
+          : { object: "list", data: [{ id: "openai/gpt-4.1-mini" }, { id: "anthropic/claude-sonnet-4-5" }] },
+    })))
+    const attachedB = try tryPromise(() => service!.attach("owner-b", origin))
+    try tryPromise(() => service!.observe("owner-b", origin, attachedB.link.epoch, "CreditSummary"))
+    try Effect.try(() => switchGate.resolve({ kind: "answered", body: { success: true, data: { id: "owner-a" } } }))
+    const switchOutcome = try join staleAfterSwitch
+    try Effect.try(() => {
+      assert.strictEqual(switchOutcome, "The Cloud connection changed during the account request.")
+      assert.strictEqual(service!.currentView().link.accountId, "owner-b")
+      assert.strictEqual(service!.currentView().link.epoch, attachedB.link.epoch)
+      assert.isTrue(service!.currentView().creditsReady)
+    })
+    const statusB = try accountStatus(runtime)
+    try Effect.try(() => {
+      assert.strictEqual(statusB.accountId, "owner-b")
+      assert.isTrue(statusB.view.profileReady)
+      assert.isTrue(statusB.view.creditsReady)
+    })
+  })
 })
