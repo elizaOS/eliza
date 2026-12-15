@@ -7,7 +7,7 @@ const SET_TAG = "$vsSet";
 const OBJ_TAG = "$vsObj";
 
 export function encodeCachedValue(value: unknown): unknown {
-  if (typeof value === "number" && (!Number.isFinite(value) || Object.is(value, -0))) return { [NUM_TAG]: String(value) };
+  if (typeof value === "number" && (!Number.isFinite(value) || Object.is(value, -0))) return { [NUM_TAG]: Object.is(value, -0) ? "-0" : String(value) };
   if (typeof value === "bigint") return { [BIGINT_TAG]: value.toString() };
   if (Array.isArray(value)) return value.map(encodeCachedValue);
   if (value instanceof Map) {

@@ -6,5 +6,6 @@ describe("trace value cache numbers", () => {
     expect(decodeCachedValue(JSON.parse(JSON.stringify(encodeCachedValue(NaN))))).toBeNaN();
     expect(decodeCachedValue(JSON.parse(JSON.stringify(encodeCachedValue(Infinity))))).toBe(Infinity);
     expect(traceDigest(NaN)).not.toBe(traceDigest(null));
+    expect(Object.is(decodeCachedValue(JSON.parse(JSON.stringify(encodeCachedValue(-0)))), -0)).toBe(true);
   });
 });
