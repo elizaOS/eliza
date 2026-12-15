@@ -22,6 +22,16 @@ module words {
       if (minutes <= 0 || 60 % minutes !== 0) return undefined
       return minutes === 1 ? "Every minute" : `Every ${String(minutes)} minutes`
     }
+    const minuteStepRange = /^\*\/(\d+)$/.exec(minute)
+    const hourRange = /^(\d+)-(\d+)$/.exec(hour)
+    if (minuteStepRange && hourRange && date === "*" && weekday === "*") {
+      const minutes = Number(minuteStepRange[1])
+      const from = Number(hourRange[1])
+      const to = Number(hourRange[2])
+      if (minutes <= 0 || 60 % minutes !== 0 || from > 23 || to > 23 || from >= to) return undefined
+      const every = minutes === 1 ? "Every minute" : `Every ${String(minutes)} minutes`
+      return `${every} from ${clockWords(from, 0)} to ${clockWords(to, 0)}`
+    }
     if (minute === "0" && hour === "*" && date === "*" && weekday === "*") return "Every hour"
     if (!/^\d+$/.test(minute) || !/^\d+$/.test(hour) || date !== "*" || Number(minute) > 59 || Number(hour) > 23) return undefined
     const time = clockWords(Number(hour), Number(minute))
