@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { parseShareGrantList } from "../src/access-control/memory-scope.vibe"
+
+it("A share grant time must be a time", () => {
+  const id = "123e4567-e89b-12d3-a456-426614174000"
+  assert.deepStrictEqual(parseShareGrantList([{ entityId: id, mode: "full", grantedAtMs: Number.NaN }]), [{ entityId: id, mode: "full" }])
+  assert.deepStrictEqual(parseShareGrantList([{ entityId: id, mode: "full", grantedAtMs: -5 }]), [{ entityId: id, mode: "full" }])
+  assert.deepStrictEqual(parseShareGrantList([{ entityId: id, mode: "full", grantedAtMs: 123 }]), [{ entityId: id, mode: "full", grantedAtMs: 123 }])
+  assert.deepStrictEqual(parseShareGrantList([{ entityId: id, mode: "full", grantedAtMs: Number.POSITIVE_INFINITY }]), [{ entityId: id, mode: "full" }])
+  assert.deepStrictEqual(parseShareGrantList([{ entityId: id, mode: "full", grantedAtMs: 1.5 }]), [{ entityId: id, mode: "full" }])
+  assert.deepStrictEqual(parseShareGrantList([{ entityId: id, mode: "full", grantedAtMs: Number.MAX_SAFE_INTEGER }]), [{ entityId: id, mode: "full" }])
+  assert.deepStrictEqual(parseShareGrantList([{ entityId: id, mode: "full", grantedAtMs: 8.64e15 }]), [{ entityId: id, mode: "full", grantedAtMs: 8.64e15 }])
+})
