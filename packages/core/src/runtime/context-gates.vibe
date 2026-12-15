@@ -77,22 +77,24 @@ export function resolveProviderContextGate(
 ): ContextGate {
   const explicit = provider.contextGate
   const roleGate = explicit?.roleGate ?? provider.roleGate
-  const declaresContextTerms = (explicit?.contexts?.length ?? 0) > 0
-    || (explicit?.anyOf?.length ?? 0) > 0
-    || (explicit?.allOf?.length ?? 0) > 0
-    || (explicit?.noneOf?.length ?? 0) > 0
+  const visible = (contexts: readonly AgentContext[] | undefined) =>
+    contexts?.filter((context) => context.replace(/\p{Cf}/gu, "").trim() !== "")
+  const declaresContextTerms = (visible(explicit?.contexts)?.length ?? 0) > 0
+    || (visible(explicit?.anyOf)?.length ?? 0) > 0
+    || (visible(explicit?.allOf)?.length ?? 0) > 0
+    || (visible(explicit?.noneOf)?.length ?? 0) > 0
 
   if (explicit && declaresContextTerms) {
     return {
-      contexts: explicit.contexts,
-      anyOf: explicit.anyOf,
-      allOf: explicit.allOf,
-      noneOf: explicit.noneOf,
+      contexts: visible(explicit.contexts),
+      anyOf: visible(explicit.anyOf),
+      allOf: visible(explicit.allOf),
+      noneOf: visible(explicit.noneOf),
       roleGate,
     }
   }
 
-  const declared = (provider.contexts ?? []).filter((context) => context.trim() !== "")
+  const declared = visible(provider.contexts) ?? []
   return {
     contexts: declared.length > 0
       ? declared
