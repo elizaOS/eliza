@@ -5,4 +5,7 @@ it("A page naming its otp_code is sensitive", () => {
   assert.strictEqual(sensitiveReadingText("Enter the otp_code"), true)
   assert.strictEqual(sensitiveReadingText("mfa_code"), true)
   assert.strictEqual(sensitiveReadingText("Designing a blog in a dialog-inner layout"), false)
+  assert.strictEqual(sensitiveReadingText("Enter the otpCode"), true)
+  assert.strictEqual(sensitiveReadingText("mfaCode"), true)
+  assert.strictEqual(sensitiveReadingText("otpcode"), false)
 })

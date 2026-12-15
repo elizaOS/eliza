@@ -55,8 +55,10 @@ function normalized(value: string): string {
   return value.normalize("NFKC").replace(INVISIBLE, "")
 }
 
+const sensitiveCamelPattern = /(?<![A-Za-z0-9])(?:[Oo][Tt][Pp]|[Mm][Ff][Aa]|2[Ff][Aa])(?=[A-Z])/
+
 function sensitiveWords(value: string): boolean {
-  return sensitiveReadingPattern.test(value) || sensitiveReadingPattern.test(readingWords(value))
+  return sensitiveReadingPattern.test(value) || sensitiveCamelPattern.test(value) || sensitiveReadingPattern.test(readingWords(value))
 }
 
 export function sensitiveReadingText(text: string): boolean {
