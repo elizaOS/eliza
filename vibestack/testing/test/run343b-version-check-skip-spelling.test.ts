@@ -6,5 +6,7 @@ describe("version check skip switch", () => {
     expect(shouldSkipVersionCheck({ VIBESTACK_SKIP_VERSION_CHECK: "true" })).toBe(true);
     expect(shouldSkipVersionCheck({ VIBESTACK_OFFLINE: "yes" })).toBe(true);
     expect(shouldSkipVersionCheck({ VIBESTACK_OFFLINE: "0" })).toBe(false);
+    expect(shouldSkipVersionCheck({ VIBESTACK_OFFLINE: "yes\u200b" })).toBe(true);
+    expect(shouldSkipVersionCheck({ VIBESTACK_SKIP_VERSION_CHECK: "\u200btrue" })).toBe(true);
   });
 });
