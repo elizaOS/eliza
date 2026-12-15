@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { NativeLocationRejected, readCurrentDeviceLocation } from "../src/index.vibe"
+import { NativeLocationRejected, locationWatchMachine, readCurrentDeviceLocation, watchDeviceLocation } from "../src/index.vibe"
 
 describe("readCurrentDeviceLocation coordinate rounding", () => {
   it.effect("uses no location fix past the pole its rounding hides", effect () => {
@@ -13,6 +13,44 @@ describe("readCurrentDeviceLocation coordinate rounding", () => {
     }
     const refused = readCurrentDeviceLocation(client as never) catch (error) =>
       error instanceof NativeLocationRejected ? "refused" : "unexpected"
-    try Effect.try(() => assert.strictEqual(refused, "refused"))
+    const clientAt = (latitude: number, longitude: number) => ({
+      checkPermissions: async () => ({ location: "granted", accuracy: "precise" }),
+      getCurrentPosition: async () => ({
+        kind: "fix", source: "fresh", precise: true,
+        coords: { latitude, longitude, accuracy: 8, timestamp: nowMs },
+      }),
+    })
+    const refusedLongitude = readCurrentDeviceLocation(clientAt(0, 180.0000004) as never) catch (error) =>
+      error instanceof NativeLocationRejected ? "refused" : "unexpected"
+    const atPole = try readCurrentDeviceLocation(clientAt(90, 180) as never)
+    const atAntipole = try readCurrentDeviceLocation(clientAt(-90, -180) as never)
+    const published: number[][] = []
+    let listener: ((update: never) => void) | undefined
+    const watchClient = {
+      checkPermissions: async () => ({ location: "granted", accuracy: "precise" }),
+      watchPosition: async () => ({ watchId: "watch-339" }),
+      clearWatch: async () => {},
+      onLocation: async (fn: (update: never) => void) => {
+        listener = fn
+        return { remove: async () => {} }
+      },
+    }
+    provide locationWatchMachine() {
+      try Effect.scoped(effect {
+        try watchDeviceLocation(watchClient as never, (res) => {
+          published.push([res.coords.latitude, res.coords.longitude])
+        }, { maxAge: 1000 })
+        listener?.({ coords: { latitude: 90.0000004, longitude: 0, accuracy: 8, timestamp: nowMs }, cached: false } as never)
+        listener?.({ coords: { latitude: 0, longitude: -180.0000004, accuracy: 8, timestamp: nowMs }, cached: false } as never)
+        listener?.({ coords: { latitude: -90, longitude: -180, accuracy: 8, timestamp: nowMs }, cached: false } as never)
+      })
+    }
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.strictEqual(refusedLongitude, "refused")
+      assert.deepStrictEqual(atPole.kind === "fix" ? [atPole.coords.latitude, atPole.coords.longitude] : [], [90, 180])
+      assert.deepStrictEqual(atAntipole.kind === "fix" ? [atAntipole.coords.latitude, atAntipole.coords.longitude] : [], [-90, -180])
+      assert.deepStrictEqual(published, [[-90, -180]])
+    })
   })
 })
