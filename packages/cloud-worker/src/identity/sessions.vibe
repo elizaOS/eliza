@@ -58,7 +58,7 @@ export const leaseAccessPattern = /^eliza_lease_[A-Za-z0-9_-]{43}$/
 export const leaseRefreshPattern = /^eliza_lease_refresh_[A-Za-z0-9_-]{54}$/
 
 export function bearerToken(authorization: string | undefined): string | undefined {
-  const match = /^Bearer ([^\s]+)$/.exec(authorization ?? "")
+  const match = /^Bearer +([^\s]+)$/i.exec(authorization ?? "")
   return match?.[1]
 }
 

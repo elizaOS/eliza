@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { bearerToken } from "../src/identity/sessions.vibe"
+
+it("A bearer token reads however its scheme is cased", () => {
+  assert.strictEqual(bearerToken("bearer abc123"), "abc123")
+  assert.strictEqual(bearerToken("Bearer  abc123"), "abc123")
+  assert.strictEqual(bearerToken("Bearer"), undefined)
+})
