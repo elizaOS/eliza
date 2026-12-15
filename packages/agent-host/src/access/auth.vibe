@@ -10,7 +10,7 @@ module node {
 
   export function callerOf(token: Redacted.Redacted<string>, authorization: string | undefined): Caller {
     const launch = Redacted.value(token)
-    const presented = authorization?.startsWith("Bearer ") ? authorization.slice(7) : ""
+    const presented = /^Bearer[ \t]+(.+)$/i.exec(authorization ?? "")?.[1] ?? ""
     return launch !== "" && presented !== "" && timingSafeEqual(digest(launch), digest(presented)) ? "Root" : "Anonymous"
   }
 

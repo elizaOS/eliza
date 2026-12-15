@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { Redacted } from "effect"
+import { callerOf } from "../src/access/auth.vibe"
+
+it("The launch token reads however its bearer scheme is cased", () => {
+  assert.strictEqual(callerOf(Redacted.make("launch-token"), "bearer launch-token"), "Root")
+  assert.strictEqual(callerOf(Redacted.make("launch-token"), "BEARER  launch-token"), "Root")
+  assert.strictEqual(callerOf(Redacted.make("launch-token"), "bearer other-token"), "Anonymous")
+})
