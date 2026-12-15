@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { deviceLeasePath } from "../src/image/device.vibe"
+
+it("An empty device key still names a lease file", () => {
+  assert.strictEqual(deviceLeasePath("", "/state"), "/state/device.json")
+  assert.strictEqual(deviceLeasePath("pixel-8", "/state"), "/state/pixel-8.json")
+})
