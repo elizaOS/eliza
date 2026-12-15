@@ -1,6 +1,6 @@
 // spec/relationships/index.md, "Story: Resolve people and manage the graph inside my agent"; spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"; spec/relationships/index.md, "The two endpoints of a relationship must belong to the requested tenant"; spec/relationships/index.md, "Merging duplicates retargets the edges of that tenant and preserves other tenants"; spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges"; spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them"
 import { assert, it } from "@effect/vitest"
-import { graphResolveOutputId, graphResolveOutputText } from "../src/index.vibe"
+import { graphResolveOutputId, graphResolveOutputResult, graphResolveOutputText } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(graphResolveOutputText("\u200b"), undefined)
@@ -40,4 +40,11 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(graphResolveOutputText("\u0628\u034F"), "\u0628\u034F")
   assert.strictEqual(graphResolveOutputText("\u180B"), undefined)
   assert.strictEqual(graphResolveOutputText("\u034F"), undefined)
+})
+
+it("resolve output distinguishes a blank entity id", () => {
+  assert.deepStrictEqual(graphResolveOutputResult("entity-1"), { text: "Resolved to entity entity-1.", entityId: "entity-1" })
+  assert.deepStrictEqual(graphResolveOutputResult(undefined), { text: "Identity did not resolve uniquely.", entityId: null })
+  assert.strictEqual(graphResolveOutputResult("\u200b").entityId, null)
+  assert.ok(graphResolveOutputResult("entity\u200b-1").text.includes("blank-rendering entity id"))
 })

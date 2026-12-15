@@ -327,6 +327,12 @@ export function graphResolveOutputId(value: string | undefined): string | undefi
   return trimmed.replace(GRAPH_RESOLVE_OUTPUT_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
 }
 
+export function graphResolveOutputResult(resolvedRaw: string | undefined): { readonly text: string; readonly entityId: string | null } {
+  if (resolvedRaw === undefined) return { text: "Identity did not resolve uniquely.", entityId: null }
+  if (graphResolveOutputId(resolvedRaw) !== resolvedRaw) return { text: "Identity resolved to a blank-rendering entity id, so it is not reported.", entityId: null }
+  return { text: `Resolved to entity ${resolvedRaw}.`, entityId: resolvedRaw }
+}
+
 export const relationshipsAction = defineAction(relationshipsActionInstance, {
   description: "Manage non-identity entities and relationships inside the active tenant's relationship graph.",
   similes: ["MANAGE_RELATIONSHIPS", "GRAPH_RELATIONS", "ADD_RELATIONSHIP"],
@@ -387,11 +393,11 @@ export const relationshipsAction = defineAction(relationshipsActionInstance, {
     ResolveIdentity: (input, tools) =>
       withTenantGraph(tools.runtime, async (service, tenant) => {
         const resolvedRaw = await service.resolveIdentity(tenant, input.identitySource, input.identityValue)
-        const resolved = graphResolveOutputId(resolvedRaw) === resolvedRaw ? resolvedRaw : undefined
+        const outcome = graphResolveOutputResult(resolvedRaw)
         return {
           filed: [] as const,
-          text: resolved ? `Resolved to entity ${resolved}.` : "Identity did not resolve uniquely.",
-          data: { entityId: resolved ?? null },
+          text: outcome.text,
+          data: { entityId: outcome.entityId },
         }
       }),
   },
