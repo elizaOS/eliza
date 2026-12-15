@@ -160,9 +160,10 @@ export effect function listGoals(ownerId: string, filter: GoalViewFilter) {
 }
 
 export effect function listGoalHistory(ownerId: string, goalId: string) {
-  if (ownerId === "" || goalId === "") return []
+  const wanted = goalId.trim()
+  if (ownerId === "" || wanted === "") return []
   const directory = try GoalDirectory
-  return checkinsFor(try directory.checkinsForOwner(ownerId, goalId), ownerId, goalId)
+  return checkinsFor(try directory.checkinsForOwner(ownerId, wanted), ownerId, wanted)
 }
 
 export effect function importLegacyGoal(ownerId: string, row: GoalViewRow) {
