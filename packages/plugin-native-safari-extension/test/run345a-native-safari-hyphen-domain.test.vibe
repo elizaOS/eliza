@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { normalizeSafariDomain } from "../src/index.vibe"
+
+describe("normalizeSafariDomain hyphen-edged label", () => {
+  it.effect("permits no Safari domain a hyphen edges", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(normalizeSafariDomain("-example.com"), "")
+      assert.strictEqual(normalizeSafariDomain("example-.com"), "")
+      assert.strictEqual(normalizeSafariDomain("example.com"), "example.com")
+    })
+  })
+})
