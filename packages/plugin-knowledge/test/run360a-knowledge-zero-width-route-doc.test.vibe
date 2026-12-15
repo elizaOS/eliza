@@ -1,0 +1,26 @@
+import { assert, describe, it } from "@effect/vitest"
+import { knowledgeRoutes, type KnowledgeRouteService } from "../src/index.vibe"
+
+describe("knowledge route zero-width document id", () => {
+  it.effect("reads the document its zero-width route identifier hides", effect () => {
+    const seen: string[] = []
+    const service = {
+      readDocument: async (_viewer: string, docId: string) => {
+        seen.push(docId)
+        return docId === "doc-1"
+          ? { doc: { docId }, lifecycle: { pinned: false, revision: 1 }, chunks: [], content: "ferry" }
+          : undefined
+      },
+    } as unknown as KnowledgeRouteService
+    const route = knowledgeRoutes(async () => service)[1]!
+    const replies = try tryPromise(async () => {
+      const found = await route.handler({ principalId: "owner-1", parameters: new Map([["docId", "doc\u200b-1"]]), query: new Map(), body: undefined })
+      const blank = await route.handler({ principalId: "owner-1", parameters: new Map([["docId", "\u200b"]]), query: new Map(), body: undefined })
+      return [found, blank]
+    })
+    try Effect.try(() => {
+      assert.deepStrictEqual(replies.map((reply) => reply.status), [200, 400])
+      assert.deepStrictEqual(seen, ["doc-1"])
+    })
+  })
+})
