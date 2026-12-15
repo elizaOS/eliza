@@ -31,6 +31,8 @@ describe("vision OCR blank-rendering word", () => {
           "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext",
           "5\t1\t1\t1\t1\t1\t10\t20\t80\t16\t95\tSubmit",
           "5\t1\t1\t1\t1\t2\t100\t20\t40\t16\t95\t\u200b",
+          "5\t1\t1\t1\t1\t3\t160\t20\t40\t16\t95\t\u2800",
+          "5\t1\t1\t1\t1\t4\t220\t20\t40\t16\t95\t\u034f",
         ].join("\n"),
       }),
     })
