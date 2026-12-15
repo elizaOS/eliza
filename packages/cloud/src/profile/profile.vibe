@@ -159,7 +159,7 @@ export function capabilityEnabled(settings: EnvironmentProfile, capability: Capa
 }
 
 export function enabledCapabilities(settings: EnvironmentProfile): ReadonlyArray<Capability> {
-  return enabledServices(settings.capabilities.map((value) => capabilityOf[value])).map((spec) => wireCapability[spec])
+  return [...new Set(enabledServices(settings.capabilities.map((value) => capabilityOf[value])).map((spec) => wireCapability[spec]))]
 }
 
 export function signInMethods(settings: EnvironmentProfile): MethodsAnswer {
