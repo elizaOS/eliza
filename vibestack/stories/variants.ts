@@ -40,8 +40,8 @@ const pascal = (label: string) => {
   return /^[A-Z]/.test(name) ? name : `Story${name}`;
 };
 
-/** A bound as `[least, greatest]`, when the metadata wrote it as two numbers. */
-const pair = (bound: unknown) => (Array.isArray(bound) && bound.length === 2 && bound.every((n) => typeof n === "number") ? (bound as [number, number]) : undefined);
+/** A bound as `[least, greatest]`, when the metadata wrote it as two finite numbers. */
+const pair = (bound: unknown) => (Array.isArray(bound) && bound.length === 2 && bound.every((n) => typeof n === "number" && Number.isFinite(n)) ? (bound as [number, number]) : undefined);
 
 /** How many values a schema is sampled for: the first fills the default story, each other is a story. */
 const SAMPLES = 3;
@@ -94,7 +94,7 @@ export function plan(c: Found, cap: number): Plan {
   for (const [name, values] of Object.entries(meta?.states ?? {})) add(name, "state", {}, [`given.states[${JSON.stringify(name)}]`], values);
   for (const [name, bound] of Object.entries(meta?.bounds ?? {})) {
     const [least, greatest] = pair(bound) ?? [];
-    if (least === undefined) diagnostics.push(`${c.name}: \`bounds\` of "${name}" must be written out as two numbers, \`[least, greatest]\`, in ${basename(meta!.file)}`);
+    if (least === undefined) diagnostics.push(`${c.name}: \`bounds\` of "${name}" must be written out as two finite numbers, \`[least, greatest]\`, in ${basename(meta!.file)}`);
     else {
       add(`${name} min`, "prop", { [name]: least });
       add(`${name} max`, "prop", { [name]: greatest });
