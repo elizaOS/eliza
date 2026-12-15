@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { countTwitterWeightedLength } from "../src/limits-and-text.vibe"
+
+describe("countTwitterWeightedLength www link", () => {
+  it.effect("weighs a www link at its link weight", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(countTwitterWeightedLength("see www.example.com/a/very/long/path"), 27)
+      assert.strictEqual(countTwitterWeightedLength("see https://example.com."), 28)
+    })
+  })
+})

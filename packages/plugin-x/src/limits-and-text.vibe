@@ -9,7 +9,7 @@ import {
   type ActionResponse,
 } from "./types.vibe"
 
-const URL_PATTERN = /https?:\/\/[^\s<>"']+/giu
+const URL_PATTERN = /(?:https?:\/\/|www\.)[^\s<>"']+/giu
 const URL_WEIGHT = 23
 
 function isSingleWeightCodePoint(cp: number): boolean {
