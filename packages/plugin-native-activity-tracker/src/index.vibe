@@ -44,10 +44,10 @@ export error CollectorRefused { reason: string }
 export const activityCollectorMachine = machine
 
 function collectorLine(observation: ActivityObservation): CollectorLine {
-  if (!Number.isFinite(observation.ts)) return { tag: "MalformedLine" }
+  if (!Number.isFinite(observation.ts) || observation.ts < 0) return { tag: "MalformedLine" }
   const rounded = Math.floor(observation.ts)
   if (observation.event === "hid_idle") {
-    if (!Number.isFinite(observation.idleSeconds)) return { tag: "MalformedLine" }
+    if (!Number.isFinite(observation.idleSeconds) || observation.idleSeconds < 0) return { tag: "MalformedLine" }
     return {
       tag: "IdleSample",
       sampledAtMs: rounded,
