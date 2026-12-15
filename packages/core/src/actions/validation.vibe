@@ -37,12 +37,12 @@ export function validateActionKeywords(
 ): boolean {
   const normalizedKeywords = keywords
     .filter((keyword) => keyword.trim().length > 0)
-    .map((keyword) => keyword.trim().toLowerCase())
+    .map((keyword) => keyword.trim().toLowerCase().replace(/\s+/g, " "))
   if (normalizedKeywords.length === 0) return false
   const combinedText = recentMessageText(
     message,
     recentMessages,
-  )?.toLowerCase()
+  )?.toLowerCase().replace(/\s+/g, " ")
   return (
     combinedText !== undefined
     && normalizedKeywords.some((keyword) => combinedText.includes(keyword))
