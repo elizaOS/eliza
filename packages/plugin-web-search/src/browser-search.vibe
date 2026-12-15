@@ -94,6 +94,23 @@ function isProfileTarget(value: unknown): value is ProfileTarget {
   )
 }
 
+async function raceCallerAbort<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work
+  signal.throwIfAborted()
+  let onAbort: (() => void) | undefined
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_resolve, reject) => {
+        onAbort = () => reject(signal.reason)
+        signal.addEventListener("abort", onAbort, { once: true })
+      }),
+    ])
+  } finally {
+    if (onAbort) signal.removeEventListener("abort", onAbort)
+  }
+}
+
 function settingsString(runtime: IAgentRuntime, name: string): string | null {
   const value = runtime.getSetting?.(name)
   return typeof value === "string" && value.trim() ? value.trim() : null
@@ -300,6 +317,7 @@ effect function searchAuthorizedBrowserOnMachine(
   runtime: IAgentRuntime,
   query: string,
   options?: SearchOptions,
+  signal?: AbortSignal,
 ): (SearchResponse | null)!ElizaError!Machine {
   const normalizedQuery = query.trim()
   const queryUnits = [...normalizedQuery].length
@@ -359,8 +377,12 @@ effect function searchAuthorizedBrowserOnMachine(
   const profileId = dispatched.route.profile
   const browserWork = effect {
     const rawOpened = try tryPromise({
-      try: () => service.execute(open, targetId),
-      catch: (cause) => makeUnavailable("The browser failed to open the search tab.", { targetId, cause }),
+      try: () => raceCallerAbort(service.execute(open, targetId), signal),
+      catch: (cause) =>
+        makeUnavailable(
+          signal?.aborted ? "The browser search was cancelled while opening the search tab." : "The browser failed to open the search tab.",
+          { targetId, cause },
+        ),
     })
     const opened = unwrapReceipt(rawOpened, targetId, profileId)
     if (!opened) {
@@ -379,6 +401,9 @@ effect function searchAuthorizedBrowserOnMachine(
     const deadline = (try Clock.currentTimeMillis) + 15_000
     let pageFrames: PageFrame[] | undefined
     for (;;) {
+      if (signal?.aborted) {
+        throw makeUnavailable("The browser search was cancelled while reading the search tab.", { targetId, tabId })
+      }
       const currentProfile = try Effect.try({
         try: () => target.getProfileId(),
         catch: () => makeUnavailable("The authorized browser profile disconnected during search.", { targetId, tabId }),
@@ -387,8 +412,12 @@ effect function searchAuthorizedBrowserOnMachine(
         throw makeUnavailable("The authorized browser profile disconnected during search.", { targetId, tabId })
       }
       const rawSnapshot = try tryPromise({
-        try: () => service.execute({ subaction: "snapshot", url: url.href, id: tabId }, targetId),
-        catch: (cause) => makeUnavailable("The browser failed to snapshot the search tab.", { targetId, tabId, cause }),
+        try: () => raceCallerAbort(service.execute({ subaction: "snapshot", url: url.href, id: tabId }, targetId), signal),
+        catch: (cause) =>
+          makeUnavailable(
+            signal?.aborted ? "The browser search was cancelled while reading the search tab." : "The browser failed to snapshot the search tab.",
+            { targetId, tabId, cause },
+          ),
       })
       const snapshot = unwrapReceipt(rawSnapshot, targetId, profileId)
       if (!snapshot) {
@@ -480,9 +509,10 @@ export effect function searchAuthorizedBrowserEffect(
   runtime: IAgentRuntime,
   query: string,
   options?: SearchOptions,
+  signal?: AbortSignal,
 ): (SearchResponse | null)!ElizaError {
   provide machine() {
-    return try searchAuthorizedBrowserOnMachine(runtime, query, options)
+    return try searchAuthorizedBrowserOnMachine(runtime, query, options, signal)
   }
 }
 
@@ -490,8 +520,9 @@ export async function searchAuthorizedBrowser(
   runtime: IAgentRuntime,
   query: string,
   options?: SearchOptions,
+  signal?: AbortSignal,
 ): Promise<SearchResponse | null> {
-  return runPromise(searchAuthorizedBrowserEffect(runtime, query, options))
+  return runPromise(searchAuthorizedBrowserEffect(runtime, query, options, signal))
 }
 
 async function runUnifiedSearchOnSession(
@@ -501,7 +532,7 @@ async function runUnifiedSearchOnSession(
   options: BrowserFirstSearchOptions,
 ): Promise<KeylessWebSearchResult | { provider: "browser"; text: string; truncated: false } | null> {
   const browserResult = await session.runEffect(
-    searchAuthorizedBrowserOnMachine(runtime, query, options.searchOptions),
+    searchAuthorizedBrowserOnMachine(runtime, query, options.searchOptions, options.signal),
   )
   if (browserResult !== null) {
     return { provider: "browser", text: JSON.stringify(browserResult), truncated: false }
