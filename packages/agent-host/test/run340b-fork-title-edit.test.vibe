@@ -5,4 +5,6 @@ it("A fork carries one edit mark and a name", () => {
   assert.strictEqual(forkTitle("Plan · edit"), "Plan · edit")
   assert.strictEqual(forkTitle("  "), "Untitled · edit")
   assert.strictEqual(forkTitle("Plan"), "Plan · edit")
+  assert.strictEqual(forkTitle("Plan · edit · edit"), "Plan · edit")
+  assert.strictEqual(forkTitle("Plan · Edit"), "Plan · edit")
 })
