@@ -31,3 +31,14 @@ it("return no check-in with blank-rendering review text from the goals history r
   assert.strictEqual(goalRouteHistoryId("goal-1"), "goal-1")
   assert.strictEqual(goalRouteHistoryId("goal\u200b-1"), undefined)
 })
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(goalRouteHistoryText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(goalRouteHistoryText("hello \u{E0100}"), "hello")
+  assert.strictEqual(goalRouteHistoryText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(goalRouteHistoryText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(goalRouteHistoryText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(goalRouteHistoryText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(goalRouteHistoryText("\u180B"), undefined)
+  assert.strictEqual(goalRouteHistoryText("\u034F"), undefined)
+})
