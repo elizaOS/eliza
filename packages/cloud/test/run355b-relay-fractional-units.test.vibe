@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { validHelloToken, validTtsText } from "../src/client/relay-frames.ts"
+
+it("No relay text counts in a fraction of a unit", () => {
+  assert.strictEqual(validHelloToken(1.5), false)
+  assert.strictEqual(validTtsText(2.5, false), false)
+  assert.strictEqual(validHelloToken(8), true)
+  assert.strictEqual(validTtsText(8, false), true)
+})

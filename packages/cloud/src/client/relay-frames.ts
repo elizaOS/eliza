@@ -50,12 +50,12 @@ export function idBytesValid(id: number[]): boolean {
 
 //@ pure
 export function validHelloToken(units: number): boolean {
-  return units >= 1 && units <= maxHelloTokenChars
+  return Number.isInteger(units) && units >= 1 && units <= maxHelloTokenChars
 }
 
 //@ pure
 export function validTtsText(units: number, blank: boolean): boolean {
-  return units >= 1 && units <= maxTtsTextChars && !blank
+  return Number.isInteger(units) && units >= 1 && units <= maxTtsTextChars && !blank
 }
 
 //@ pure
