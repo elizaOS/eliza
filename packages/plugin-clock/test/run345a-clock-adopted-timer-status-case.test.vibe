@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { adoptEarlierClock } from "../src/adopt.vibe"
+
+describe("adoptEarlierClock timer status case", () => {
+  it.effect("adopts a timer in the state its status spelling names", effect () => {
+    const kept = try adoptEarlierClock(JSON.stringify({
+      timers: [{ durationMs: 60000, remainingMs: 30000, status: "Running", startedAtMs: 1700000000000, endAtMs: 1700000030000 }],
+    }), { now: 1700000000000, zone: "UTC" })
+    try Effect.try(() => assert.strictEqual(kept.timers.items[0]?.status, "Running"))
+  })
+})
