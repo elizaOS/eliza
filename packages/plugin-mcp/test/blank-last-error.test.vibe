@@ -1,0 +1,51 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
+import { assert, it } from "@effect/vitest"
+import { mcpLastErrorId, mcpLastErrorText, McpService } from "../src/service.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpLastErrorText("\u200b"), undefined)
+  assert.strictEqual(mcpLastErrorText("\u2800"), undefined)
+  assert.strictEqual(mcpLastErrorText("\uFFFC"), undefined)
+  assert.strictEqual(mcpLastErrorText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpLastErrorText("\u11A7"), undefined)
+  assert.strictEqual(mcpLastErrorText("\u11FF"), undefined)
+  assert.strictEqual(mcpLastErrorText("\u0301"), undefined)
+  assert.strictEqual(mcpLastErrorText("\uFFFF"), undefined)
+  assert.strictEqual(mcpLastErrorText("\uD800"), undefined)
+  assert.strictEqual(mcpLastErrorText("\uE000"), undefined)
+  assert.strictEqual(mcpLastErrorText("\u0378"), undefined)
+  assert.strictEqual(mcpLastErrorText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpLastErrorText("report\u200b"), "report")
+  assert.strictEqual(mcpLastErrorText("Ana \u0301"), "Ana")
+  assert.strictEqual(mcpLastErrorText("status"), "status")
+  assert.strictEqual(mcpLastErrorText("class"), "class")
+  assert.strictEqual(mcpLastErrorText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(mcpLastErrorText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpLastErrorText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("report no blank-rendering last error for an MCP server", () => {
+  assert.strictEqual(mcpLastErrorText("connection refused"), "connection refused")
+  assert.strictEqual(mcpLastErrorText("\u200bconnection refused"), "connection refused")
+  assert.strictEqual(mcpLastErrorText("\u200b"), undefined)
+  assert.strictEqual(mcpLastErrorId("srv-1"), "srv-1")
+  const service = McpService.create({ servers: { srv: { transport: "StdioTransport", command: "node", args: [], env: {}, enabled: true, serverEpoch: 1 } } as never })
+  const entries = (service as never as { entries: Map<string, { lastError?: string }> }).entries
+  const entry = entries.get("srv")
+  assert.ok(entry)
+  entry.lastError = "\u200b"
+  assert.strictEqual(service.getServers()[0]?.lastError, undefined)
+  entry.lastError = "\u200bconnection refused"
+  assert.strictEqual(service.getServers()[0]?.lastError, "connection refused")
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(mcpLastErrorText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(mcpLastErrorText("hello \u{E0100}"), "hello")
+  assert.strictEqual(mcpLastErrorText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(mcpLastErrorText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(mcpLastErrorText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(mcpLastErrorText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(mcpLastErrorText("\u180B"), undefined)
+  assert.strictEqual(mcpLastErrorText("\u034F"), undefined)
+})
