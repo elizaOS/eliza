@@ -1,0 +1,28 @@
+// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+import { assert, it } from "@effect/vitest"
+import { extractLooseEmailAddress, inboxEmailText } from "../src/inbox/email-address.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(inboxEmailText("\u200b"), undefined)
+  assert.strictEqual(inboxEmailText("\u2800"), undefined)
+  assert.strictEqual(inboxEmailText("\uFFFC"), undefined)
+  assert.strictEqual(inboxEmailText("\u{16FE4}"), undefined)
+  assert.strictEqual(inboxEmailText("\u11A7"), undefined)
+  assert.strictEqual(inboxEmailText("\u11FF"), undefined)
+  assert.strictEqual(inboxEmailText("\u0301"), undefined)
+  assert.strictEqual(inboxEmailText("\uFFFF"), undefined)
+  assert.strictEqual(inboxEmailText("\uD800"), undefined)
+  assert.strictEqual(inboxEmailText("\uE000"), undefined)
+  assert.strictEqual(inboxEmailText("\u0378"), undefined)
+  assert.strictEqual(inboxEmailText("e\u0301"), "e\u0301")
+  assert.strictEqual(inboxEmailText("report\u200b"), "report")
+  assert.strictEqual(inboxEmailText("Ana \u0301"), "Ana")
+})
+
+it("extract no loose email address by blank-rendering text", () => {
+  assert.strictEqual(extractLooseEmailAddress("ana@example.com"), "ana@example.com")
+  assert.strictEqual(extractLooseEmailAddress("\u200b@example.com"), null)
+  assert.strictEqual(extractLooseEmailAddress("ana\u11A7@example.com"), null)
+  assert.strictEqual(extractLooseEmailAddress("\u0301@example.com"), null)
+  assert.strictEqual(extractLooseEmailAddress("e\u0301@example.com"), "e\u0301@example.com")
+})
