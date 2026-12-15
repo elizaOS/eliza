@@ -261,8 +261,9 @@ const SEARCH_SYNONYMS: Readonly<Record<string, readonly string[]>> = {
 export const tokenize = (text: string): string[] =>
   text
     .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2")
     .toLowerCase()
-    .replace(/[^a-z0-9]+/gu, " ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
     .split(/\s+/u)
     .filter((token) => token.length >= 2)
 
