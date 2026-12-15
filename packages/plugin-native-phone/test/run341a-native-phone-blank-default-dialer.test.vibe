@@ -10,8 +10,10 @@ describe("phoneAuthorityFromStatus blank default dialer", () => {
       permissions: { phoneState: "granted", callLog: "granted" },
     }
     const named = { ...status, defaultDialer: "com.android.dialer" }
+    const zeroWidth = { ...status, defaultDialer: "\u200b\u2060" }
     try Effect.try(() => {
       assert.strictEqual(phoneAuthorityFromStatus(status as never).dialerAvailable, false)
+      assert.strictEqual(phoneAuthorityFromStatus(zeroWidth as never).dialerAvailable, false)
       assert.strictEqual(phoneAuthorityFromStatus(named as never).dialerAvailable, true)
     })
   })
