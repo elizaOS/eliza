@@ -72,13 +72,13 @@ function decodeBase64(str: string): Uint8Array {
 }
 
 export function fromHex(hex: string): BufferLike {
-  const cleaned = hex.replace(/[^0-9a-fA-F]/g, "")
-  const pairCount = Math.floor(cleaned.length / 2)
-  const out = new Uint8Array(pairCount)
-  for (let i = 0; i < pairCount; i += 1) {
-    out[i] = parseInt(cleaned.slice(i * 2, i * 2 + 2), 16)
+  const out: number[] = []
+  for (let i = 0; i + 1 < hex.length; i += 2) {
+    const pair = hex.slice(i, i + 2)
+    if (!/^[0-9a-fA-F]{2}$/.test(pair)) break
+    out.push(parseInt(pair, 16))
   }
-  return out
+  return new Uint8Array(out)
 }
 
 export function fromString(str: string, encoding: "utf8" | "utf-8" | "base64" = "utf8"): BufferLike {
