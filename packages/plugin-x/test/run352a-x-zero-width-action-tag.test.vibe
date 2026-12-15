@@ -7,6 +7,7 @@ describe("parseActionResponseFromText zero-width tag", () => {
       assert.isTrue(parseActionResponseFromText("[LI\u200bKE] this").like)
       assert.isTrue(parseActionResponseFromText("[LI\u200cKE] this").like)
       assert.isTrue(parseActionResponseFromText("[LI\u00adKE] this").like)
+      assert.isTrue(parseActionResponseFromText("[LI\u180bKE] this").like)
       assert.isTrue(parseActionResponseFromText("[REPLY] hi").reply)
       assert.isFalse(parseActionResponseFromText("hello").like)
     })
