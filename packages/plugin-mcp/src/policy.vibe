@@ -49,6 +49,42 @@ export interface McpConnectionPolicyOptions {
 
 export const DEFAULT_ALLOWED_STDIO_COMMANDS = ["node", "npx", "uvx", "python", "python3", "deno", "bun"] as const
 
+const MCP_STDIO_FLAG_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+const MCP_STDIO_FLAG_BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, lone surrogates, private-use or
+// unassigned code points, noncharacters) name nothing here: a value made only
+// of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; blank edges are stripped and a
+// visible value is otherwise returned unmutated. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible. A lone mark
+// dangling after whitespace at the trailing edge is stripped with it.
+export function mcpStdioFlagText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(MCP_STDIO_FLAG_BLANK_EDGE, "").replace(/\s[\p{M}\s]*$/u, "")
+  return cleaned.replace(MCP_STDIO_FLAG_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+export function mcpStdioFlagId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (mcpStdioFlagText(trimmed) !== trimmed) return undefined
+  return trimmed.replace(MCP_STDIO_FLAG_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
+// A flag spelling is a parsed token, not visible text recorded as given:
+// blank-rendering characters name nothing wherever they sit, so they are
+// stripped throughout before the blocklist test, while an all-blank argument
+// still reads as no flag at all.
+export function mcpStdioFlagValue(raw: string): string | undefined {
+  const cleaned = mcpStdioFlagText(raw)
+  return cleaned === undefined ? undefined : cleaned.replace(MCP_STDIO_FLAG_BLANK_RENDERING, "").trim()
+}
+
 const BLOCKED_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype", "$include"])
 
 const BLOCKED_FLAGS_BY_COMMAND: Readonly<Record<string, ReadonlySet<string>>> = Object.fromEntries(
@@ -86,7 +122,7 @@ export function isAllowedStdioCommand(command: string, allowedCommands: readonly
 
 function findBlockedFlag(args: readonly string[], blockedFlags: ReadonlySet<string>): string | undefined {
   for (const arg of args) {
-    const trimmed = arg.trim()
+    const trimmed = mcpStdioFlagValue(arg) ?? ""
     for (const flag of blockedFlags) {
       if (trimmed === flag || trimmed.startsWith(`${flag}=`)) return flag
       if (/^-[A-Za-z]$/.test(flag) && trimmed.startsWith(flag) && trimmed.length > flag.length) return flag
@@ -97,7 +133,7 @@ function findBlockedFlag(args: readonly string[], blockedFlags: ReadonlySet<stri
 
 function firstPositionalArg(args: readonly string[]): string | undefined {
   for (const arg of args) {
-    const trimmed = arg.trim()
+    const trimmed = mcpStdioFlagValue(arg) ?? ""
     if (trimmed !== "" && !trimmed.startsWith("-")) return trimmed.toLowerCase()
   }
   return undefined
