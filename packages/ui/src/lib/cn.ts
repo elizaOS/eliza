@@ -5,7 +5,7 @@ import tokens from "@repo/design-system/tokens.json" with { type: "json" };
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 
 export const cnFor = (groups: Record<string, unknown>) => {
-  const names = (group: string) => Object.keys(groups[group] ?? {});
+  const names = (group: string) => Array.isArray(groups[group]) ? groups[group].filter((name): name is string => typeof name === "string") : Object.keys(groups[group] ?? {});
   const nested = (group: string, key: string) => {
     const inner = groups[group];
     const value = isRecord(inner) ? inner[key] : undefined;
