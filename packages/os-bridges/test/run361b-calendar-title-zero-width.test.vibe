@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { calendarFieldsProblem } from "../src/bridges/calendar.vibe"
+
+it("No calendar event writes under a title of nothing", () => {
+  const fields = (title: string) => ({ title, begin: 0, end: 1 }) as never
+  assert.strictEqual(calendarFieldsProblem(fields("\u200b")), "empty-title")
+})
