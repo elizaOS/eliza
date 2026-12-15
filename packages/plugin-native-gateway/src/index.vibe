@@ -169,8 +169,16 @@ export effect function openManagedGatewaySession(options: GatewayConnectOptions,
   if (endpointId === "") throw new GatewaySessionRefused()
   const permit = sessionPermit(port)
   try acquireRelease(permit.take(1), () => permit.release(1))
-  const pending = try connectGatewayEndpoint(endpointId)
   const gateway = try Machine
+  const pending = try acquireRelease(
+    connectGatewayEndpoint(endpointId),
+    (started) => effect {
+      const current = try gateway.get()
+      if (current.connectionGeneration === started.connectionGeneration && current.phase !== "NoGateway") {
+        gateway.send({ type: "disconnectGateway" }) catch () => undefined
+      }
+    },
+  )
   const connected = try acquireRelease(
     nativeReply("Gateway", "connect", ConnectedSchema, () => port.connect(options)),
     (opened) => effect {
@@ -181,7 +189,6 @@ export effect function openManagedGatewaySession(options: GatewayConnectOptions,
           nativeCall("Gateway", "disconnect", () => port.disconnect()) catch () => undefined
         }
       }
-      gateway.send({ type: "disconnectGateway" }) catch () => undefined
     },
   )
   const connection = connected.sessionId
