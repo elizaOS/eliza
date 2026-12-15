@@ -1,0 +1,22 @@
+// spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"
+import { assert, it } from "@effect/vitest"
+import { delayMs, scheduleOnce, schedulePeriodic } from "../src/timing.vibe"
+
+it("a NaN meeting timer delay is bounded like a zero or minimum delay", async () => {
+  await delayMs(Number.NaN)
+
+  let onceCalls = 0
+  scheduleOnce(Number.NaN, () => {
+    onceCalls += 1
+  })
+  await delayMs(30)
+  assert.strictEqual(onceCalls, 1)
+
+  let periodicCalls = 0
+  const periodic = schedulePeriodic(Number.NaN, () => {
+    periodicCalls += 1
+  })
+  await delayMs(30)
+  periodic.cancel()
+  assert.isTrue(periodicCalls >= 1)
+})
