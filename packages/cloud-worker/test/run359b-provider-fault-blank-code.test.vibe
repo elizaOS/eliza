@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { faultBody } from "../src/services/chat-stream.vibe"
+import { refused } from "../src/http/refusal.vibe"
+
+it("No provider fault code passes on that renders as nothing", () => {
+  const body = faultBody({ refusal: refused("ProviderInvalidResponse" as never).refusal, fault: { code: "   ", param: " model " } } as never)
+  assert.isFalse("code" in body)
+  assert.strictEqual((body as { param?: string }).param, "model")
+})

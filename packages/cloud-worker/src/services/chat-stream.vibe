@@ -36,11 +36,11 @@ export function providerRefusal(failure: LlmFailure, now: number): Refused | Pro
   const end = rejected === undefined ? providerFailed : endOfFailure(rejected.status, false)
   const refusal = failureRefusal(end, now + failureWait(rejected?.status ?? 0, rejected?.retryAfter ?? -1))
   const fault = rejected?.fault
-  return fault === undefined || (fault.code === "" && fault.param === "") ? new Refused({ refusal }) : new ProviderFaulted({ refusal, fault })
+  return fault === undefined || (fault.code.trim() === "" && fault.param.trim() === "") ? new Refused({ refusal }) : new ProviderFaulted({ refusal, fault })
 }
 
 export function faultBody({ refusal, fault }: ProviderFaulted) {
-  return { ...refusalBody(refusal), ...(fault.code === "" ? {} : { code: fault.code }), ...(fault.param === "" ? {} : { param: fault.param }) }
+  return { ...refusalBody(refusal), ...(fault.code.trim() === "" ? {} : { code: fault.code.trim() }), ...(fault.param.trim() === "" ? {} : { param: fault.param.trim() }) }
 }
 
 type ChatSettlement = Exclude<Settlement, { readonly kind: "release" }>
