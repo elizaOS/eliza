@@ -115,6 +115,35 @@ export interface AssembleContextPackRequest {
 
 const DEFAULT_MIN_ENTITY_CONFIDENCE = 0.6
 const COMPLETE_SOURCE_PAGE_SIZE = 64
+const VALID_FRAGMENT_ORIGINS = new Set<PiiContextFragment["origin"]>([
+  "document",
+  "memory",
+  "message",
+  "attachment",
+])
+const INVISIBLE_CHAR_RE = /[\p{Cf}\p{Cc}]/gu
+const LEADING_COMBINING_RE = /^\p{M}/u
+
+function hasVisibleText(value: string): boolean {
+  const trimmed = value.replace(INVISIBLE_CHAR_RE, "").trim()
+  return trimmed.length > 0 && !LEADING_COMBINING_RE.test(trimmed)
+}
+
+function isValidConfidence(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1
+}
+
+function dedupeRoomIds(roomIds: readonly UUID[]): readonly UUID[] {
+  const seen = new Set<UUID>()
+  const unique: UUID[] = []
+  for (const roomId of roomIds) {
+    if (!seen.has(roomId)) {
+      seen.add(roomId)
+      unique.push(roomId)
+    }
+  }
+  return unique
+}
 
 interface PrefixRequest {
   readonly limit: number
@@ -123,9 +152,9 @@ interface PrefixRequest {
 
 effect function requiredSourceIdentity(
   source: string,
-  value: { readonly id?: UUID },
+  value: { readonly id?: UUID } | null | undefined,
 ): string!ElizaError {
-  if (value.id) return value.id
+  if (value && typeof value.id === "string" && value.id.trim().length > 0) return value.id
   throw new ElizaError(
     `PII context ${source} source returned an unidentifiable row`,
     {
@@ -139,7 +168,7 @@ effect function requiredSourceIdentity(
 effect function readStableCompletePages<T>(
   source: string,
   fetchPrefix: (request: PrefixRequest) => Promise<readonly T[]>,
-  row: (value: T) => { readonly id?: UUID },
+  row: (value: T) => { readonly id?: UUID } | null | undefined,
 ) {
   const complete: T[] = []
   const seen = new Set<string>()
@@ -152,6 +181,16 @@ effect function readStableCompletePages<T>(
         offset,
       })
     )
+    if (!Array.isArray(current)) {
+      throw new ElizaError(
+        `PII context ${source} source returned a non-array page`,
+        {
+          code: "PII_CONTEXT_SOURCE_INVALID_PAGE",
+          context: { source, offset },
+          severity: "fatal",
+        },
+      )
+    }
     if (current.length > COMPLETE_SOURCE_PAGE_SIZE) {
       throw new ElizaError(
         `PII context ${source} source exceeded its requested page`,
@@ -190,6 +229,16 @@ effect function readStableCompletePages<T>(
           offset: offset + current.length,
         })
       )
+      if (!Array.isArray(continuation)) {
+        throw new ElizaError(
+          `PII context ${source} source returned a non-array continuation page`,
+          {
+            code: "PII_CONTEXT_SOURCE_INVALID_PAGE",
+            context: { source, offset: offset + current.length },
+            severity: "fatal",
+          },
+        )
+      }
       if (continuation.length > 0) {
         throw new ElizaError(
           `PII context ${source} source returned a capped prefix`,
@@ -228,7 +277,7 @@ module contextText {
 
   /** @throws {ElizaError} */
   export function requireWellFormedContextText(value: string, field: string): void {
-    if (toWellFormedUnicode(value) !== value) {
+    if (typeof value !== "string" || toWellFormedUnicode(value) !== value) {
       throw new ElizaError(`PII context ${field} contains malformed Unicode`, {
         code: "PII_CONTEXT_MALFORMED_UNICODE",
         context: { field },
@@ -262,7 +311,11 @@ effect function assertCandidate(candidate: PiiScrubCandidate, index: number): vo
     candidate.surfaceForm,
     `candidates[${index}].surfaceForm`,
   )
-  if (candidate.surfaceForm.trim().length === 0) {
+  try assertWellFormedContextText(
+    candidate.kind,
+    `candidates[${index}].kind`,
+  )
+  if (!hasVisibleText(candidate.surfaceForm)) {
     throw new ElizaError(
       "PII context candidate surface form must not be blank",
       {
@@ -278,6 +331,37 @@ effect function assertResolvedEntity(entity: PiiResolvedEntity, field: string): 
   try assertWellFormedContextText(entity.clusterId, `${field}.clusterId`)
   try assertWellFormedContextText(entity.kind, `${field}.kind`)
   try Effect.try({ try: () => requireWellFormedEntityLists(entity, field), catch: elizaErrorOrForeign })
+  if (!isValidConfidence(entity.confidence)) {
+    throw new ElizaError(
+      `PII context ${field}.confidence must be a finite number in [0, 1]`,
+      {
+        code: "PII_CONTEXT_INVALID_ENTITY",
+        context: { field },
+        severity: "fatal",
+      },
+    )
+  }
+}
+
+effect function assertFragment(fragment: PiiContextFragment, field: string): void!(ElizaError | Foreign) {
+  if (!fragment || typeof fragment !== "object") {
+    throw new ElizaError(`PII context ${field} must be an object`, {
+      code: "PII_CONTEXT_INVALID_FRAGMENT",
+      context: { field },
+      severity: "fatal",
+    })
+  }
+  if (typeof fragment.origin !== "string" || !VALID_FRAGMENT_ORIGINS.has(fragment.origin)) {
+    throw new ElizaError(`PII context ${field}.origin is not a valid fragment origin`, {
+      code: "PII_CONTEXT_INVALID_FRAGMENT",
+      context: { field: `${field}.origin` },
+      severity: "fatal",
+    })
+  }
+  try assertWellFormedContextText(fragment.text, `${field}.text`)
+  if (fragment.ref !== undefined) {
+    try assertWellFormedContextText(fragment.ref, `${field}.ref`)
+  }
 }
 
 export effect function assembleContextPack(
@@ -291,6 +375,19 @@ export effect function assembleContextPack(
     rulesetVersion,
     minEntityConfidence = DEFAULT_MIN_ENTITY_CONFIDENCE,
   } = request
+
+  if (!isValidConfidence(minEntityConfidence)) {
+    throw new ElizaError(
+      "PII context minEntityConfidence must be a finite number in [0, 1]",
+      {
+        code: "PII_CONTEXT_INVALID_CONFIDENCE",
+        context: { minEntityConfidence },
+        severity: "fatal",
+      },
+    )
+  }
+  try assertWellFormedContextText(chunk, "chunk")
+  try assertWellFormedContextText(rulesetVersion, "rulesetVersion")
 
   const sourcesQueried: string[] = []
   const resolvedEntities: PiiResolvedEntity[] = []
@@ -345,10 +442,7 @@ export effect function assembleContextPack(
     for (const form of candidateSpans) {
       const results = try foreign(() => search(form))
       for (const [fragmentIndex, fragment] of results.entries()) {
-        try assertWellFormedContextText(
-          fragment.text,
-          `${name}[${fragmentIndex}].text`,
-        )
+        try assertFragment(fragment, `${name}[${fragmentIndex}]`)
         fragments.push(fragment)
       }
     }
@@ -453,60 +547,128 @@ effect function searchDocumentFragments(
   roomIds: readonly UUID[] | undefined,
   query: string,
 ) {
-  const results = try foreign(() =>
-    search.call(documents, {
-      entityId: runtime.agentId,
-      roomId: (roomIds?.[0] ?? runtime.agentId) as UUID,
-      content: { text: query },
-    })
-  )
-  return results.map((doc): PiiContextFragment => ({
-    text: doc.content.text ?? "",
-    origin: "document",
-    ref: doc.id,
-    ...(typeof doc.similarity === "number"
-      ? { score: doc.similarity }
-      : {}),
-  }))
+  const targetRooms = roomIds === undefined ? [runtime.agentId] : dedupeRoomIds(roomIds)
+  if (targetRooms.length === 0) {
+    return [] as PiiContextFragment[]
+  }
+  const fragments: PiiContextFragment[] = []
+  const seenIds = new Set<string>()
+  for (const roomId of targetRooms) {
+    const results = try foreign(() =>
+      search.call(documents, {
+        entityId: runtime.agentId,
+        roomId,
+        content: { text: query },
+      })
+    )
+    for (const doc of results) {
+      if (!doc || typeof doc !== "object") continue
+      if (typeof doc.id === "string") {
+        if (seenIds.has(doc.id)) continue
+        seenIds.add(doc.id)
+      }
+      fragments.push({
+        text: typeof doc.content?.text === "string" ? doc.content.text : "",
+        origin: "document",
+        ref: doc.id,
+        ...(typeof doc.similarity === "number"
+          ? { score: doc.similarity }
+          : {}),
+      })
+    }
+  }
+  return fragments
 }
 
 effect function searchMemoryFragments(runtime: IAgentRuntime, roomIds: readonly UUID[] | undefined, query: string) {
+  const scopedRooms = roomIds === undefined ? undefined : dedupeRoomIds(roomIds)
+  if (scopedRooms !== undefined && scopedRooms.length === 0) {
+    return [] as PiiContextFragment[]
+  }
   const params: TextEmbeddingParams = { text: query }
   const embedding = try foreign(() => runtime.useModel(ModelType.TEXT_EMBEDDING, params))
-  const memories = try foreign(() =>
-    runtime.searchMemories({
-      embedding,
-      tableName: "messages",
-      count: COMPLETE_SOURCE_PAGE_SIZE,
-      ...(roomIds?.length === 1 ? { roomId: roomIds[0] } : {}),
-    })
-  )
-  return memories
-    .filter((memory) => typeof memory.content.text === "string")
-    .map((memory): PiiContextFragment => ({
-      text: memory.content.text as string,
-      origin: "memory",
-      ref: memory.id,
-      ...(typeof memory.similarity === "number"
-        ? { score: memory.similarity }
-        : {}),
-    }))
+  if (scopedRooms === undefined) {
+    const memories = try foreign(() =>
+      runtime.searchMemories({
+        embedding,
+        tableName: "messages",
+        count: COMPLETE_SOURCE_PAGE_SIZE,
+      })
+    )
+    return memories
+      .filter((memory) => memory != null && typeof memory.content?.text === "string")
+      .map((memory): PiiContextFragment => ({
+        text: memory.content.text as string,
+        origin: "memory",
+        ref: memory.id,
+        ...(typeof memory.similarity === "number"
+          ? { score: memory.similarity }
+          : {}),
+      }))
+  }
+
+  const allowedRooms = new Set<UUID>(scopedRooms)
+  const fragments: PiiContextFragment[] = []
+  const seenIds = new Set<string>()
+  for (const roomId of scopedRooms) {
+    const memories = try foreign(() =>
+      runtime.searchMemories({
+        embedding,
+        tableName: "messages",
+        count: COMPLETE_SOURCE_PAGE_SIZE,
+        roomId,
+      })
+    )
+    for (const memory of memories) {
+      if (!memory || typeof memory.roomId !== "string" || !allowedRooms.has(memory.roomId)) {
+        continue
+      }
+      if (typeof memory.content?.text !== "string") {
+        continue
+      }
+      if (typeof memory.id === "string") {
+        if (seenIds.has(memory.id)) continue
+        seenIds.add(memory.id)
+      }
+      fragments.push({
+        text: memory.content.text,
+        origin: "memory",
+        ref: memory.id,
+        ...(typeof memory.similarity === "number"
+          ? { score: memory.similarity }
+          : {}),
+      })
+    }
+  }
+  return fragments
 }
 
 effect function searchMessageFragments(runtime: IAgentRuntime, roomIds: readonly UUID[], query: string) {
+  const scopedRooms = dedupeRoomIds(roomIds)
+  if (scopedRooms.length === 0) {
+    return [] as PiiContextFragment[]
+  }
+  const allowedRooms = new Set<UUID>(scopedRooms)
   const hits = try readStableCompletePages(
     "messages",
     ({ limit, offset }) =>
       runtime.adapter.searchMessages({
-        roomIds: [...roomIds],
+        roomIds: [...scopedRooms],
         query,
         limit,
         offset,
       }),
-    (hit) => hit.memory,
+    (hit) => hit?.memory,
   )
   return hits
-    .filter((hit) => typeof hit.memory.content.text === "string")
+    .filter(
+      (hit) =>
+        hit != null
+        && hit.memory != null
+        && typeof hit.memory.roomId === "string"
+        && allowedRooms.has(hit.memory.roomId)
+        && typeof hit.memory.content?.text === "string",
+    )
     .map((hit): PiiContextFragment => ({
       text: hit.memory.content.text as string,
       origin: "message",
@@ -533,19 +695,20 @@ export function sourcesFromRuntime(
     sources.resolveEntity = options.resolveEntity
   }
 
+  const scopedRoomIds = options.roomIds === undefined ? undefined : dedupeRoomIds(options.roomIds)
+
   const documents = serviceOf(runtime, documentSearchServiceKey)
   if (documents) {
     sources.searchDocuments = (query) =>
-      runDetached(searchDocumentFragments(runtime, documents, documents.searchDocuments, options.roomIds, query))
+      runDetached(searchDocumentFragments(runtime, documents, documents.searchDocuments, scopedRoomIds, query))
   }
 
   if (runtime.getModel(ModelType.TEXT_EMBEDDING)) {
-    sources.searchMemories = (query) => runDetached(searchMemoryFragments(runtime, options.roomIds, query))
+    sources.searchMemories = (query) => runDetached(searchMemoryFragments(runtime, scopedRoomIds, query))
   }
 
-  const roomIds = options.roomIds
-  if (roomIds && roomIds.length > 0) {
-    sources.searchMessages = (query) => runDetached(searchMessageFragments(runtime, roomIds, query))
+  if (scopedRoomIds && scopedRoomIds.length > 0) {
+    sources.searchMessages = (query) => runDetached(searchMessageFragments(runtime, scopedRoomIds, query))
   }
 
   return sources
