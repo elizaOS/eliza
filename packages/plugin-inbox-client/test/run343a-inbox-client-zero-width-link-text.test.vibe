@@ -1,0 +1,25 @@
+import { assert, describe, it } from "@effect/vitest"
+import { safeMailLink } from "../src/index.vibe"
+
+describe("safeMailLink zero-width link text", () => {
+  it.effect("shows no mail link by text that renders as nothing", effect () => {
+    try Effect.try(() => {
+      assert.deepStrictEqual(
+        safeMailLink({ href: "https://example.com/path", text: "\u200b" }),
+        { href: "https://example.com/path", text: "example.com" },
+      )
+      assert.deepStrictEqual(
+        safeMailLink({ href: "https://example.com/path", text: "\u200c" }),
+        { href: "https://example.com/path", text: "example.com" },
+      )
+      assert.deepStrictEqual(
+        safeMailLink({ href: "https://example.com/path", text: "\u00ad" }),
+        { href: "https://example.com/path", text: "example.com" },
+      )
+      assert.deepStrictEqual(
+        safeMailLink({ href: "https://example.com/path", text: "Read more" }),
+        { href: "https://example.com/path", text: "Read more" },
+      )
+    })
+  })
+})
