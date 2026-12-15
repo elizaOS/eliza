@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeChatType } from "../src/utils/channel-utils.vibe"
+
+it("A group chat type is a group under its other names", () => {
+  assert.strictEqual(normalizeChatType("group-dm"), "group")
+  assert.strictEqual(normalizeChatType("Guild"), "group")
+  assert.strictEqual(normalizeChatType("dm"), "direct")
+})
