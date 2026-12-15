@@ -282,7 +282,7 @@ it.effect(`conversationScreen marks read only when visible, gates deletes behind
       }
       if (path.includes("/history")) {
         if (path.includes("cursor=older")) {
-          return { status: 200, body: { messages: [msgOlder], cursor: "", unread: 0, readUpTo: 0 } }
+          return { status: 200, body: { messages: [msgOne, msgOlder], cursor: "", unread: 0, readUpTo: 0 } }
         }
         return { status: 200, body: { messages: [msgOne], cursor: "older", unread: 2, readUpTo: 10 } }
       }
