@@ -621,7 +621,7 @@ export class VisionService extends Service {
       revision: subject.revision,
     }
     this.#namedSubjects.set(subject.subjectId, named)
-    return named
+    return { ...named }
   }
 
   async selectTrackedSubject(subject: SubjectObservation): Promise<TrackedSubject> {
@@ -636,15 +636,17 @@ export class VisionService extends Service {
       label: this.#namedSubjects.get(subject.subjectId)?.label,
     }
     this.#trackedSubjects.set(subject.subjectId, tracked)
-    return tracked
+    return { ...tracked }
   }
 
   getNamedSubject(subjectId: string): NamedSubject | undefined {
-    return this.#namedSubjects.get(subjectId)
+    const named = this.#namedSubjects.get(subjectId)
+    return named === undefined ? undefined : { ...named }
   }
 
   getTrackedSubject(subjectId: string): TrackedSubject | undefined {
-    return this.#trackedSubjects.get(subjectId)
+    const tracked = this.#trackedSubjects.get(subjectId)
+    return tracked === undefined ? undefined : { ...tracked }
   }
 
   override async stop(): Promise<void> {
