@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { createDeterministicLanePlan, validateLaneDependencyGraph } from "../src/routing.vibe"
+
+describe("createDeterministicLanePlan padded dependency", () => {
+  it.effect("plans a lane after the dependency its padding names", effect () => {
+    const plan = createDeterministicLanePlan({
+      parts: ["first", "second"],
+      dependencies: { "lane-2": [" lane-1 "] },
+    })
+    try Effect.try(() => {
+      assert.deepStrictEqual(plan.lanes[1]?.dependencies, ["lane-1"])
+      assert.isTrue(validateLaneDependencyGraph(plan.lanes).valid)
+    })
+  })
+})
