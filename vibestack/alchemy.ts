@@ -653,7 +653,13 @@ function escapeXml(value: string): string {
 function extractXmlTagValues(xml: string, tag: string): string[] {
   const matches: string[] = [];
   for (const match of xml.matchAll(xmlTagPattern(tag))) {
-    if (match[1] !== undefined) matches.push(decodeXmlEntities(match[1]));
+    if (match[1] !== undefined) {
+      // A CDATA section is literal text: unwrap it without decoding entities inside it,
+      // while the text around it is decoded as usual.
+      matches.push(match[1].split(/<!\[CDATA\[([\s\S]*?)\]\]>/g)
+        .map((part, index) => (index % 2 === 1 ? part : decodeXmlEntities(part)))
+        .join(""));
+    }
   }
   return matches;
 }
