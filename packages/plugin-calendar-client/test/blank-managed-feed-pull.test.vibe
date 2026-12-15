@@ -4,6 +4,8 @@ import { managedFeedId, managedFeedText, mappedPullOffers } from "../src/feed/ma
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(managedFeedText("\u200b"), undefined)
+  assert.strictEqual(managedFeedText("\u11A7"), undefined)
+  assert.strictEqual(managedFeedText("\u11FF"), undefined)
   assert.strictEqual(managedFeedText("\u0301"), undefined)
   assert.strictEqual(managedFeedText("\uFFFF"), undefined)
   assert.strictEqual(managedFeedText("\uD800"), undefined)
