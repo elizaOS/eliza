@@ -1,0 +1,23 @@
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import type { UUID } from "@elizaos/core"
+import { openSqliteAdapter } from "../src/index.vibe"
+
+const AGENT = "00000000-0000-0000-0000-000000000001" as UUID
+const ENTITY = "00000000-0000-0000-0000-000000000030" as UUID
+
+it.effect("finds no entity by a search that names nothing", effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const fs = try FileSystem.FileSystem
+      const path = try Path.Path
+      const folder = try fs.makeTempDirectoryScoped()
+      const adapter = try openSqliteAdapter({ path: path.join(folder, "blank.sqlite"), agentId: AGENT })
+      try tryPromise(async () => {
+        await adapter.createEntities([{ id: ENTITY, agentId: AGENT, names: ["Ada Lovelace"] }])
+        assert.deepStrictEqual(await adapter.searchEntitiesByName({ query: "   ", agentId: AGENT }), [])
+        assert.strictEqual((await adapter.searchEntitiesByName({ query: "ada", agentId: AGENT })).length, 1)
+      })
+    })
+  }
+})

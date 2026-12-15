@@ -384,6 +384,7 @@ module node {
     async searchEntitiesByName(params: { query: string; agentId: Core.UUID; limit?: number }): Promise<Core.Entity[]> {
       this.assertAgent(params.agentId)
       const needle = params.query.trim().toLowerCase()
+      if (needle === "") return []
       const hits = this.selectAgentEntities().filter((ent) => ent.names.some((n) => n.toLowerCase().includes(needle)))
       return slicePage(hits, 0, params.limit)
     }
