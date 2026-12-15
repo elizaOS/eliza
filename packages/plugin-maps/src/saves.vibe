@@ -163,6 +163,16 @@ function savedPlaceReceipt(
   }
 }
 
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map((entry) => canonicalJson(entry)).join(",")}]`
+  if (typeof value === "object" && value !== null) {
+    const entries = Object.entries(value).filter(([, entry]) => entry !== undefined)
+      .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+    return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${canonicalJson(entry)}`).join(",")}}`
+  }
+  return JSON.stringify(value) ?? "null"
+}
+
 export function agentSaves(store: AgentSavedPlaceStore) {
   effect function load(ownerEntityId: string): { readonly revision: number | undefined; readonly saves: Saves }!MapsFailure {
     const stored = try store.read(ownerEntityId)
@@ -177,15 +187,16 @@ export function agentSaves(store: AgentSavedPlaceStore) {
     if (!boundedText(name, 120)) throw new MapsFailure({ code: "invalid-response", message: "A saved-place name is required." })
     const explicit = idempotencyKey?.trim()
     if (explicit !== undefined && (explicit === "" || explicit.length > 200)) throw new MapsFailure({ code: "invalid-response", message: "The idempotency key is invalid." })
-    const digest = try mapError(tryPromise(() => sha256(JSON.stringify({ place, label: name }))), () => storage("Saved places could not be read."))
+    const digest = try mapError(tryPromise(() => sha256(canonicalJson({ place, label: name }))), () => storage("Saved places could not be read."))
+    const legacyDigest = try mapError(tryPromise(() => sha256(JSON.stringify({ place, label: name }))), () => storage("Saved places could not be read."))
     const key = explicit ?? `maps-save:${digest}`
     const id = `maps-place:${try mapError(tryPromise(() => sha256(JSON.stringify([ownerEntityId, place.provider, place.providerPlaceId]))), () => storage("Saved places could not be read."))}`
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       const { revision, saves } = try load(ownerEntityId)
-      const prior = saves.changes.find((change) => change.key === key)
+      const prior = saves.changes.find((change) => change.key === key || (explicit === undefined && change.key === `maps-save:${legacyDigest}`))
       const existing = saves.savedPlaces.find((saved) => saved.id === id)
       const course = saveCourse({
-        known: prior !== undefined, sameRequest: prior?.digest === digest, explicitKey: explicit !== undefined,
+        known: prior !== undefined, sameRequest: prior !== undefined && (prior.digest === digest || prior.digest === legacyDigest), explicitKey: explicit !== undefined,
         currentlyApplied: prior !== undefined && applied(prior, saves), existingPlace: existing !== undefined,
         places: saves.savedPlaces.length, changes: saves.changes.length,
       })
