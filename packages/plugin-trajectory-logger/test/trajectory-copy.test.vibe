@@ -1,0 +1,34 @@
+// spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers"
+import { assert, it } from "@effect/vitest"
+import { TrajectoryLoggerService } from "../src/index.vibe"
+
+it.effect(`Hand out copies of a captured trajectory's records and steps, not the stored ones (spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers")`, effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+  const runId = service.startTrajectory("agent-1", { trajectoryId: "turn-copy", source: "chat" })
+  const stepId = service.startStep(runId, { timestamp: 1000 })
+  service.logProviderAccess({ stepId, providerName: "CURRENT_TODOS", purpose: "compose_state", durationMs: 12, runId })
+  service.logLlmCall({ stepId, model: "gpt-5", purpose: "reasoning", promptTokens: 120, completionTokens: 40, latencyMs: 85, runId })
+  service.completeStep(runId, stepId, { actionName: "TODO", success: true }, 1.0)
+
+  const handedOut = service.getTrajectory(runId)
+  const listed = service.listTrajectories()[0]
+  try Effect.try(() => {
+    assert.isDefined(handedOut)
+    assert.isDefined(listed)
+    for (const copy of [handedOut, listed]) {
+      if (copy === undefined) continue
+      for (const record of copy.records) Reflect.set(record, "label", "Mallory")
+      const step = copy.steps[0]
+      if (step !== undefined) {
+        for (const call of step.llmCalls ?? []) Reflect.set(call, "model", "Mallory")
+        for (const access of step.providerAccesses ?? []) Reflect.set(access, "providerName", "Mallory")
+        if (step.action !== undefined) Reflect.set(step.action, "actionName", "Mallory")
+      }
+    }
+    const reread = service.getTrajectory(runId)
+    assert.deepStrictEqual(reread?.records.map((record) => record.label), ["CURRENT_TODOS", "reasoning", "TODO"])
+    assert.strictEqual(reread?.steps[0]?.llmCalls?.[0]?.model, "gpt-5")
+    assert.strictEqual(reread?.steps[0]?.providerAccesses?.[0]?.providerName, "CURRENT_TODOS")
+    assert.strictEqual(reread?.steps[0]?.action?.actionName, "TODO")
+  })
+})
