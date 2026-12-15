@@ -25,7 +25,7 @@ function shaped(branch: ActionParameterSchema): Shaped {
 
 function stringValues(field: ActionParameterSchema | undefined): string[] | undefined {
   const values = field?.type === "string" ? field.enum : undefined
-  return values !== undefined && values.length > 0 && values.every((value): value is string => typeof value === "string" && value.trim() !== "") ? values : undefined
+  return values !== undefined && values.length > 0 && values.every((value): value is string => typeof value === "string" && value.replace(/\p{Cf}/gu, "").trim() !== "") ? values : undefined
 }
 
 function besideValues(field: ActionParameterSchema | undefined): string {
