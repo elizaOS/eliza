@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { normalizePromptCron } from "../src/automations.vibe"
+
+describe("normalizePromptCron blank cron", () => {
+  it.effect("changes no prompt schedule by a cron that names nothing", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(normalizePromptCron("  "), undefined)
+      assert.strictEqual(normalizePromptCron("0  9 * * *"), "0 9 * * *")
+      assert.strictEqual(normalizePromptCron(undefined), undefined)
+    })
+  })
+})
