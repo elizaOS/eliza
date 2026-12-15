@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { viewRoutes } from "../src/views/routes.vibe"
+
+it("A malformed client header falls back to the body client id", async () => {
+  let seen = ""
+  const views = { prepare: async (_requestId: string, clientId: string) => { seen = clientId; return { binding: {} } } }
+  const route = viewRoutes(views as never)[0]
+  const answer = await route.handler({
+    parameters: new Map([["id", "home"]]), query: new Map(),
+    headers: new Map([["x-elizaos-client-id", "bad id!"]]),
+    body: { clientId: "client-1", delivery: "completed-action", prepareOnly: true, viewType: "gui", completedActionHandoffId: "req-1" },
+    signal: new AbortController().signal,
+  })
+  assert.strictEqual(seen, "client-1")
+  assert.strictEqual((answer as { status: number }).status, 200)
+})
