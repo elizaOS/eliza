@@ -135,7 +135,11 @@ export function mailListCount(list: MailList, raw: string | null): number | null
 type RankedMail = { readonly triageScore: number; readonly receivedAt: string }
 
 export function compareMailTriage(left: RankedMail, right: RankedMail): number {
-  return right.triageScore - left.triageScore || Date.parse(right.receivedAt) - Date.parse(left.receivedAt)
+  const at = (mail: RankedMail) => {
+    const parsed = Date.parse(mail.receivedAt)
+    return Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY
+  }
+  return right.triageScore - left.triageScore || at(right) - at(left) || 0
 }
 
 effect function mailCard(message: MailMessage, selfEmail: string) {
