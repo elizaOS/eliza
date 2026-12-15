@@ -1,0 +1,27 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport"
+import { assert, it } from "@effect/vitest"
+import { mcpPolicyAdmitId, mcpPolicyAdmitText } from "../src/policy.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpPolicyAdmitText("\u200b"), undefined)
+  assert.strictEqual(mcpPolicyAdmitText("\u2800"), undefined)
+  assert.strictEqual(mcpPolicyAdmitText("\uFFFC"), undefined)
+  assert.strictEqual(mcpPolicyAdmitText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpPolicyAdmitText("\u11A7"), undefined)
+  assert.strictEqual(mcpPolicyAdmitText("\u11FF"), undefined)
+  assert.strictEqual(mcpPolicyAdmitText("\u0301"), undefined)
+  assert.strictEqual(mcpPolicyAdmitText("\uFFFF"), undefined)
+  assert.strictEqual(mcpPolicyAdmitText("\uD800"), undefined)
+  assert.strictEqual(mcpPolicyAdmitText("\uE000"), undefined)
+  assert.strictEqual(mcpPolicyAdmitText("\u0378"), undefined)
+  assert.strictEqual(mcpPolicyAdmitText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpPolicyAdmitText("report\u200b"), "report")
+  assert.strictEqual(mcpPolicyAdmitText("Ana \u0301"), "Ana")
+})
+
+it("admit no MCP server under a blank-rendering server id", () => {
+  assert.strictEqual(mcpPolicyAdmitId("server-1"), "server-1")
+  assert.strictEqual(mcpPolicyAdmitId("\u200b"), undefined)
+  assert.strictEqual(mcpPolicyAdmitId("server\u200b-1"), undefined)
+  assert.strictEqual(mcpPolicyAdmitId("server-1 \u0301"), undefined)
+})
