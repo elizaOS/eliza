@@ -19,7 +19,8 @@ export function parseWebResourceAddress(value: string): URL | undefined {
   }
   const labels = url.hostname.replace(/\.$/u, "").split(".")
 
-  if (!explicit && (labels.length < 2 || /^\d+$/u.test(labels.at(-1) ?? ""))) {
+  const ipv4 = labels.length === 4 && labels.every((label) => /^\d+$/u.test(label) && Number(label) <= 255)
+  if (!explicit && !ipv4 && (labels.length < 2 || /^\d+$/u.test(labels.at(-1) ?? ""))) {
     return
   }
   if (
