@@ -6,7 +6,7 @@ import type { Evidence, FamilySchemas, OperationSchema } from "./family.vibe"
 
 const applied: Evidence = { shows: "ReportsApplied", nothingSubmitted: false }
 const percent = (minimum: number, maximum: number) => Schema.Int.check(Schema.isBetween({ minimum, maximum }))
-const oneLine = (value: string) => value.isWellFormed() && value.replace(/[\u200b-\u200d\ufeff]/g, "").trim() !== "" && !/[\p{Cc}\u2028\u2029‪-‮⁦-⁩]/u.test(value)
+const oneLine = (value: string) => value.isWellFormed() && value.replace(/\p{Cf}/gu, "").trim() !== "" && !/[\p{Cc}\u2028\u2029‪-‮⁦-⁩]/u.test(value)
 
 export const systemVolumeStreams = ["media", "ring", "alarm"] as const
 export const systemVolumeSteps = ["max", "up", "down", "mute", "unmute"] as const

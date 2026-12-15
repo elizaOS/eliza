@@ -3,5 +3,6 @@ import { readPhoneStatus } from "../src/device-actions/operation-schemas/system.
 
 it("No phone version reads that renders as nothing", () => {
   assert.strictEqual(readPhoneStatus({ phoneStatus: { app: { build: 1, version: "\u200b" } } }), undefined)
+  assert.strictEqual(readPhoneStatus({ phoneStatus: { app: { build: 1, version: "\u2060" } } }), undefined)
   assert.isTrue(readPhoneStatus({ phoneStatus: { app: { build: 1, version: "1.0" } } }) !== undefined)
 })
