@@ -1,0 +1,26 @@
+import { assert, describe, it } from "@effect/vitest"
+import { signalAccountClient, type SignalAccountTransport } from "../src/index.vibe"
+
+describe("signal group duplicate members", () => {
+  it.effect("adds each Signal group member once however often they are listed", effect () => {
+    const bodies: unknown[] = []
+    const chat = {
+      chat: "group-1", title: "Crew", kind: "GroupChat", unread: 0, pinned: false,
+      muted: false, archived: false, blocked: false, requestState: "Accepted",
+      safetyState: "Verified", disappearingSeconds: 0, isMember: true, isAdmin: true,
+    }
+    const transport: SignalAccountTransport = {
+      request: (_method, _path, body) => {
+        bodies.push(body)
+        return succeed({ status: 200, body: chat })
+      },
+    }
+    const client = signalAccountClient(transport)
+    try client.createGroup({ title: "Crew", members: ["aci:alice", " aci:alice ", "aci:bob", " "] })
+    try client.addGroupMembers("group-1", ["aci:carol", "aci:carol"])
+    try Effect.try(() => assert.deepStrictEqual(bodies, [
+      { title: "Crew", members: ["aci:alice", "aci:bob"] },
+      { members: ["aci:carol"] },
+    ]))
+  })
+})
