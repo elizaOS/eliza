@@ -83,7 +83,7 @@ const readback: Asked = { ...context, headers: { "x-eliza-device-context": "regi
 const revoke: Asked = { method: "POST", path: "/api/client-devices/revoke", body: {} }
 
 it.live('An expired offer is idle and only active enrollment work blocks changes (spec/agent/deviceActions/capabilities.md, "Only confirmed missing controls offered now can be added while idle"; spec/agent/deviceActions/index.md, "A revoked enrollment retires every open offer, and nothing offered under it is served again")', effect () => {
-  const running = try booted(false)
+  const running = try startInProcess({ launch: { callerRole: "owner", persistMemory: false, hostContextRevision: 1 } })
   const agentId = running.agent.status.agentId
   const adapter = running.agent.runtime.adapter
   const capability = "calendar.day-read.v1"
@@ -126,11 +126,18 @@ it.live('An expired offer is idle and only active enrollment work blocks changes
   const another = { proposalId: dispatched.proposalId, digest: "dispatched", by }
   assert.strictEqual((try recordRequestDecision(adapter, { ...another, approved: true })).kind, "decided")
   assert.strictEqual((try recordRequestClaim(adapter, another)).kind, "claimed")
+  const list: Asked = { method: "GET", path: "/api/client-devices/proposals" }
+  const active = try device(running, agentId, list, key, agentId, capability)
+  assert.strictEqual(active.status, 200)
+  const rows = active.json.proposals as { id: string; state: string }[]
+  assert.deepStrictEqual(Object.fromEntries(rows.map(({ id, state }) => [id, state])), {
+    lapsed: "expired", pending: "reconciliation_required", dispatched: "executing",
+  })
   assert.strictEqual((try device(running, agentId, revoke)).status, 200)
   assert.strictEqual((try device(running, agentId, { ...register(1), body: { capabilities: [capability] } }, otherKey)).status, 200)
   const fresh = try device(running, agentId, readback, otherKey)
   assert.strictEqual(fresh.status, 200)
-  const queue = try device(running, agentId, { method: "GET", path: "/api/client-devices/proposals" }, otherKey)
+  const queue = try device(running, agentId, list, otherKey, agentId, capability)
   assert.strictEqual(queue.status, 200)
   assert.deepStrictEqual(queue.json.proposals, [])
   const upgraded = try device(running, agentId, upgrade(fresh.json.registrationRevision, ["system.controls.v1", "notes.organize.v1"]), otherKey)

@@ -772,20 +772,36 @@ const readOnlyOpsByAction: Readonly<Record<string, { readonly field: string; rea
   OWNER_ROUTINES: { field: "action", values: new Set(["list"]) },
 }
 
-function unwrapCallTarget(
-  call: ToolCall,
-  params: Record<string, unknown>,
-  named: ReadonlyMap<string, Action>,
-): { readonly action: Action | undefined; readonly params: Record<string, unknown>; readonly callName: string } {
-  if (call.name !== RUN_ACTION_NAME) {
+interface ActionCatalog {
+  readonly named: ReadonlyMap<string, Action>
+  readonly runtime: IAgentRuntime
+}
+
+interface CallTarget {
+  readonly action: Action | undefined
+  readonly params: Record<string, unknown> | undefined
+  readonly callName: string
+}
+
+function unwrapCallTarget(call: ToolCall, params: Record<string, unknown>, { named, runtime }: ActionCatalog): CallTarget {
+  if (call.name !== RUN_ACTION_NAME || !hasDeferredToolProfile(runtime)) {
     return { action: named.get(call.name), params, callName: call.name }
   }
   const requested = typeof params.action === "string" ? params.action.trim() : ""
-  const targetArgs = typeof params.args === "object" && params.args !== null && !Array.isArray(params.args)
+  const args = typeof params.args === "object" && params.args !== null && !Array.isArray(params.args)
     ? params.args as Record<string, unknown>
-    : {}
+    : undefined
   const target = requested === "" ? undefined : findNamedAction(named, requested)
-  return { action: target, params: targetArgs, callName: target?.name ?? call.name }
+  if (target === undefined && requested !== "") {
+    const deviceOp = findDeviceOpType(runtime, requested)
+    const propose = named.get("PROPOSE_DEVICE_ACTION")
+    if (deviceOp !== undefined && propose !== undefined) {
+      const normalized = args === undefined || (typeof args.operation === "object" && args.operation !== null)
+        ? args : { operation: { type: deviceOp, ...args } }
+      return { action: propose, params: normalized, callName: propose.name }
+    }
+  }
+  return { action: target, params: args, callName: target?.name ?? call.name }
 }
 
 export function isSafeParallelReadCall(action: Action | undefined, params: Record<string, unknown>, callName?: string): boolean {
@@ -799,22 +815,21 @@ export function isSafeParallelReadCall(action: Action | undefined, params: Recor
   return readOnlyActionNames.has(action.name) || action.tags?.some((tag) => tag.trim().toLowerCase() === "capability:read") === true
 }
 
-function operationIdentity(call: ToolCall, params: Record<string, unknown>, named: ReadonlyMap<string, Action>): string {
-  if (call.name === RUN_ACTION_NAME && typeof params.args === "object" && params.args !== null && !Array.isArray(params.args)) {
-    const target = unwrapCallTarget(call, params, named)
-    if (target.action !== undefined) return `${target.action.name}\u0000${canonical(target.params)}`
+function operationIdentity(call: ToolCall, params: Record<string, unknown>, target: CallTarget): string {
+  if (call.name === RUN_ACTION_NAME && target.action !== undefined && target.params !== undefined) {
+    return `${target.action.name}\u0000${canonical(target.params)}`
   }
   return `${isDiscoveryActionName(call.name) ? DISCOVER_ACTIONS_NAME : call.name}\u0000${canonical(params)}`
 }
 
-function canRunBatchInParallel(work: readonly ToolCall[], named: ReadonlyMap<string, Action>): boolean {
+function canRunBatchInParallel(work: readonly ToolCall[], catalog: ActionCatalog): boolean {
   const identities = new Set<string>()
   const allRead = work.every((call) => {
     const params = paramsOf(call)
     if (params === undefined) return false
-    const unwrapped = unwrapCallTarget(call, params, named)
-    if (!isSafeParallelReadCall(unwrapped.action, unwrapped.params, unwrapped.callName)) return false
-    const key = operationIdentity(call, params, named)
+    const unwrapped = unwrapCallTarget(call, params, catalog)
+    if (unwrapped.params === undefined || !isSafeParallelReadCall(unwrapped.action, unwrapped.params, unwrapped.callName)) return false
+    const key = operationIdentity(call, params, unwrapped)
     if (identities.has(key)) return false
     identities.add(key)
     return true
@@ -907,8 +922,9 @@ function settleCall(prior: Map<string, PriorCall>, item: Extract<PlannedCall, { 
   }
 }
 
-function plannedToolRunner(input: PlanInput, allActions: readonly Action[], named: ReadonlyMap<string, Action>, steps: PlannedStep[], conversation: ChatMessage[], cues: WeakMap<ToolCall, string>, viewRedirect?: ReadFirst) {
+function plannedToolRunner(input: PlanInput, allActions: readonly Action[], catalog: ActionCatalog, steps: PlannedStep[], conversation: ChatMessage[], cues: WeakMap<ToolCall, string>, viewRedirect?: ReadFirst) {
   const { runtime, message, state, roles, signal } = input
+  const { named } = catalog
   const turnContext = readTurnContext(message)
   const hasOwnerWords = Boolean(message.content.text?.trim())
   const hasAttachments = (message.content.attachments ?? []).length > 0
@@ -928,7 +944,8 @@ function plannedToolRunner(input: PlanInput, allActions: readonly Action[], name
     if ((call.name === TOOL_SEARCH_NAME || (call.name === GET_LIVE_CONTEXT_NAME && !input.codeProviders?.size) || call.name === RUN_ACTION_NAME) && !hasDeferredToolProfile(runtime)) {
       return { kind: "done", call, result: { success: false, text: "This tool is unavailable.", data: { executionStatus: "not_started" } } }
     }
-    const identity = operationIdentity(call, params, named)
+    const resolved = unwrapCallTarget(call, params, catalog)
+    const identity = operationIdentity(call, params, resolved)
     const previous = settlements.get(identity) ?? "ToolOpen"
     const dispatch = toolDispatch(seen.has(identity), typeof previous === "object" ? "ToolSucceeded" : previous)
     seen.add(identity)
@@ -941,23 +958,9 @@ function plannedToolRunner(input: PlanInput, allActions: readonly Action[], name
       return { kind: "meta", call, params, identity }
     }
     if (call.name === RUN_ACTION_NAME) {
-      const requested = typeof params.action === "string" ? params.action.trim() : ""
-      const rawArgs = typeof params.args === "object" && params.args !== null && !Array.isArray(params.args) ? params.args as Record<string, unknown> : undefined
-      let target = requested === "" ? undefined : findNamedAction(named, requested)
-      let targetArgs = rawArgs
-      if (target === undefined && requested !== "") {
-        const deviceOp = findDeviceOpType(runtime, requested)
-        const proposeAction = named.get("PROPOSE_DEVICE_ACTION")
-        if (deviceOp !== undefined && proposeAction !== undefined) {
-          target = proposeAction
-          if (rawArgs !== undefined) {
-            targetArgs = "operation" in rawArgs && typeof rawArgs.operation === "object" && rawArgs.operation !== null
-              ? rawArgs
-              : { operation: { type: deviceOp, ...rawArgs } }
-          }
-        }
-      }
+      const { action: target, params: targetArgs } = resolved
       if (target === undefined) {
+        const requested = typeof params.action === "string" ? params.action.trim() : ""
         return {
           kind: "done", call,
           result: {
@@ -1013,7 +1016,7 @@ function plannedToolRunner(input: PlanInput, allActions: readonly Action[], name
       }
       return { kind: "run", call, targetAction: target.name, params: targetArgs, identity, label: activityLabel(runtime, target, targetArgs) }
     }
-    const action = named.get(call.name)
+    const action = resolved.action
     if (action === undefined) {
       const result = await executePlannedToolCall(runtime, { message }, { id: call.id, name: call.name, params }, { actions: [], abortSignal: signal })
       return { kind: "done", call, result }
@@ -1122,7 +1125,7 @@ function plannedToolRunner(input: PlanInput, allActions: readonly Action[], name
     const recorded: RecordedCall[] = []
     const batchResults: RecordedToolResult[] = []
     const batch = () => ({ cutOff: recorded.some(({ cutOff }) => cutOff), coached: recorded.every(({ coached }) => coached), toolResults: batchResults })
-    if (canRunBatchInParallel(work, named)) {
+    if (canRunBatchInParallel(work, catalog)) {
       const admitted: PlannedCall[] = []
       for (const call of work) admitted.push(await admit(call))
       const previousResults = steps.map(({ result }) => result)
@@ -1214,29 +1217,29 @@ function plannerMetrics({ runtime, signal, system }: PlanInput, tools: readonly 
   return { ask, snapshot }
 }
 
-function matchesRead(read: OwedRead, call: ToolCall, named: ReadonlyMap<string, Action>): boolean {
+function matchesRead(read: OwedRead, call: ToolCall, catalog: ActionCatalog): boolean {
   const params = paramsOf(call)
   if (params === undefined) return false
-  const target = unwrapCallTarget(call, params, named)
-  return target.callName === read.action && read.reads(recordedParams(target.action, target.params))
+  const target = unwrapCallTarget(call, params, catalog)
+  return target.callName === read.action && target.params !== undefined && read.reads(recordedParams(target.action, target.params))
 }
 
 function readSatisfied(
   read: OwedRead,
   steps: readonly PlannedStep[],
   called: readonly ToolCall[],
-  named: ReadonlyMap<string, Action>,
+  catalog: ActionCatalog,
 ): boolean {
   if (read.requiresSuccess) return steps.some((step) => step.action === read.action && step.result.success && read.reads(step.params))
-  return called.some((call) => matchesRead(read, call, named))
+  return called.some((call) => matchesRead(read, call, catalog))
 }
 
 function workForTurn(
   calls: readonly ToolCall[], single: OwedRead | undefined,
-  named: ReadonlyMap<string, Action>, cueByCall: WeakMap<ToolCall, string>,
+  catalog: ActionCatalog, cueByCall: WeakMap<ToolCall, string>,
 ) {
   const work = calls.filter(({ name }) => !messageServiceActions.has(name))
-  if (single && work.length > 1 && !work.every((call) => matchesRead(single, call, named))) {
+  if (single && work.length > 1 && !work.every((call) => matchesRead(single, call, catalog))) {
     return { refused: single.notRead }
   }
   const batch = cueOf(single ? work.slice(0, 1) : work)
@@ -1256,7 +1259,7 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
   const conversation: ChatMessage[] = [...input.messages]
   const steps: PlannedStep[] = []
   const transcript: RecordedExchange[] = []
-  const named = new Map(actions.map((action) => [action.name, action]))
+  const catalog = { runtime, named: new Map(actions.map((action) => [action.name, action])) }
   const offeredNames = new Set(tools.map(({ name }) => actionNameKey(name)))
   const cacheOptions = agentCache(runtime, "planner", input.cacheRoomId)
   let taken = 0
@@ -1275,11 +1278,11 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
   const owedReads = actions.flatMap((action) => (turnReadsFirst.get(action)?.(runtime, message) ?? []).map((read) => ({ ...read, action: action.name })))
   const single = owedReads.find(read => read.singleProposal)
   let canAcknowledge = !single && input.onPlanningAcknowledgment !== undefined && !asksForQuietActions(message.content.text ?? "")
-  const runTools = plannedToolRunner(input, actions, named, steps, conversation, cueByCall, owedReads.find(read => read.insteadOfView !== undefined))
+  const runTools = plannedToolRunner(input, actions, catalog, steps, conversation, cueByCall, owedReads.find(read => read.insteadOfView !== undefined))
   const called: ToolCall[] = []
   let heldAsked = false
   const readOwed = (words: string) => owedReads.find((read) =>
-    (read.unverifiedClaim === undefined || read.unverifiedClaim(words)) && !readSatisfied(read, steps, called, named))
+    (read.unverifiedClaim === undefined || read.unverifiedClaim(words)) && !readSatisfied(read, steps, called, catalog))
   const held = (words: string, toolsLeft: boolean) => {
     const owed = readOwed(words)
     const kind = heldAnswer(owed !== undefined, claimsWork(words), nothingRan(steps.flatMap(({ outcomes }) => outcomes.map(({ outcome }) => outcome))), asksWhatIs(typeof message.content.text === "string" ? message.content.text : ""))
@@ -1298,7 +1301,7 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
     let written = ""
     streamed = ""
     const onStreamChunk = input.onStreamChunk
-    const holdPreview = single !== undefined || owedReads.some((read) => read.unverifiedClaim !== undefined && !readSatisfied(read, steps, called, named))
+    const holdPreview = single !== undefined || owedReads.some((read) => read.unverifiedClaim !== undefined && !readSatisfied(read, steps, called, catalog))
     let given: ReturnType<typeof answerOf>
     try {
       given = await ask({
@@ -1399,7 +1402,7 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
       conversation.push({ role: "user", content: "Note from the agent host: Your last response gave more than one terminal decision. None of its tools ran. Give one answer or a set of actions without a competing terminal decision." })
       continue plan
     }
-    const selected = workForTurn(taken >= maxPlanSteps ? [] : answered.toolCalls, single, named, cueByCall)
+    const selected = workForTurn(taken >= maxPlanSteps ? [] : answered.toolCalls, single, catalog, cueByCall)
     if ("refused" in selected) {
       prose = selected.refused
       break plan

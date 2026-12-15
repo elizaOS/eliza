@@ -7,6 +7,7 @@ import { deviceJourney } from "./support/device-agent.vibe"
 
 module node {
   import type { AgentRuntime } from "@elizaos/core"
+  import { configurePlannerProfile } from "../src/conversation/planner-profile.vibe"
   import type { DeviceOperation, ScreenControl, ScreenDescription } from "@elizaos/agent"
   import { held, text, toolCalls, type CloudFake, type CloudReply, type Completion } from "./support/cloud-fake.ts"
 
@@ -509,7 +510,11 @@ module node {
       excluded.push(cloud.calls.slice(at).filter(({ path }) => path.endsWith("/chat/completions")).length === 1 &&
         (await proposals()).length === baseline)
     }
-    return { reviewed, immediate, appearance, omitted, untouched, duplicate, repeated, mixed, appearanceReview, sizeReview, whileReviewing, excluded }
+    configurePlannerProfile(runtime, { coreTools: [proposeTool] })
+    const volume = { name: "run_action", arguments: { action: "system_volume", args: { stream: "media", change: "max" } } }
+    const deferred = await run(command, true, toolCalls("", volume, propose(full)), claimed)
+    const mismatched = await run(command, true, toolCalls("", volume, propose(dark)), claimed)
+    return { reviewed, immediate, appearance, omitted, untouched, duplicate, repeated, mixed, appearanceReview, sizeReview, whileReviewing, excluded, deferred, mismatched }
   }
 
   /** @throws {never} */
@@ -1000,6 +1005,8 @@ it.live(`A phone setting reply cannot claim a change without a proposal (spec/ag
     excluded: [true, true],
     duplicate: { text: "Setting the media volume to maximum.", calls: 1, sent: [maximum], executed: false },
     repeated: { text: "Set the media volume to maximum?", calls: 1, sent: [maximum], executed: false },
+    deferred: { text: "Set the media volume to maximum?", calls: 1, sent: [maximum], executed: false },
+    mismatched: { text: "I couldn’t confirm that change.", calls: 1, sent: [], executed: false },
     mixed: { text: "I couldn’t confirm that change.", calls: 1, sent: [], executed: false },
     appearanceReview: { text: "Requested dark mode.", calls: 1, sent: [{ type: "system_appearance", theme: "dark" }], executed: false },
     sizeReview: { text: "Requested larger text.", calls: 1, sent: [{ type: "system_text_size", change: "larger" }], executed: false },
