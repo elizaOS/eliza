@@ -7,6 +7,8 @@ describe("websiteblocker over-long domain", () => {
     try Effect.try(() => {
       assert.strictEqual(classifyDomainRelation(longDomain, longDomain), "DomainUnrelated")
       assert.strictEqual(matchesDomain("example.com", "example.com"), true)
+      const longLabel = `${"a".repeat(100)}.com`
+      assert.strictEqual(classifyDomainRelation(longLabel, longLabel), "DomainUnrelated")
     })
   })
 })
