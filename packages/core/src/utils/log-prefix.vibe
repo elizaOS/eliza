@@ -13,17 +13,22 @@ import { processArgs } from node
 
 let cachedPrefix: string | null = null
 
+function cleanName(name: string): string {
+  return name.replace(/[\[\]\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim()
+}
+
 function prefixFromPackageName(name: string): string {
-  const packageName = name.startsWith("@") ? (name.split("/")[1] ?? name) : name
+  const packageName = cleanName(name.startsWith("@") ? (name.split("/")[1] ?? "") : name)
+  if (!packageName) return "[eliza]"
   return packageName.includes("eliza") ? "[eliza]" : `[${packageName}]`
 }
 
 function resolveLogPrefix(): string {
-  const appCliName = rawEnv("APP_CLI_NAME")?.trim()
+  const appCliName = cleanName(rawEnv("APP_CLI_NAME") ?? "")
   if (appCliName) return `[${appCliName}]`
   const packageName = rawEnv("npm_package_name")?.trim()
   if (packageName) return prefixFromPackageName(packageName)
-  const name = processArgs().find((a) => a.startsWith("--name="))?.slice("--name=".length).trim()
+  const name = cleanName(processArgs().find((a) => a.startsWith("--name="))?.slice("--name=".length) ?? "")
   return name ? `[${name}]` : "[eliza]"
 }
 
