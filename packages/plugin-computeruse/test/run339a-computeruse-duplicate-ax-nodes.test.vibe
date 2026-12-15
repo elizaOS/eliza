@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseAndroidAxTree } from "../src/mobile.vibe"
+
+describe("parseAndroidAxTree duplicate nodes", () => {
+  it.effect("reads each Android accessibility node once however often it is listed", effect () => {
+    const node = (id: string, text: string) => ({
+      id, className: "android.widget.Button", text, contentDescription: "",
+      bounds: [0, 0, 10, 10], clickable: true, editable: false, password: false,
+    })
+    const scene = parseAndroidAxTree([node("7", "Save"), node("7", "Save again"), node("8", "Cancel")] as never)
+    try Effect.try(() => assert.deepStrictEqual(scene.map((entry) => entry.id), ["a100-7", "a100-8"]))
+  })
+})
