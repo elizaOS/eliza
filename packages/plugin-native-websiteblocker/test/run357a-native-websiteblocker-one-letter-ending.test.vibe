@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { classifyDomainRelation, matchesDomain } from "../src/index.vibe"
+
+describe("websiteblocker one-letter domain ending", () => {
+  it.effect("blocks no domain ending in a single letter", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(matchesDomain("example.c", "example.c"), false)
+      assert.strictEqual(classifyDomainRelation("www.example.c", "example.c"), "DomainUnrelated")
+      assert.strictEqual(matchesDomain("example.com", "example.com"), true)
+    })
+  })
+})
