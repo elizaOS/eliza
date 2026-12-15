@@ -9,5 +9,7 @@ describe("searchPhotoGraph blank-rendering query", () => {
     }
     try searchPhotoGraph("\u200b", 5, port as never)
     try Effect.try(() => assert.deepStrictEqual(asked, { query: "", limit: 5 }))
+    try searchPhotoGraph("a\u200cb", 5, port as never)
+    try Effect.try(() => assert.deepStrictEqual(asked, { query: "a\u200cb", limit: 5 }))
   })
 })
