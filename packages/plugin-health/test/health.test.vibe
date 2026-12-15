@@ -204,6 +204,27 @@ describe("Health connectors, interval summaries, and screen-time classification 
     }
   })
 
+  it.effect("Counts only a known Apple sleep stage as sleep, never an unrecognised sleep-analysis value (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const t0 = Date.UTC(2026, 2, 10, 0, 0, 0)
+    const hour = 3_600_000
+    const sample = (value: string | number, startHour: number) => ({
+      type: "HKCategoryTypeIdentifierSleepAnalysis",
+      value,
+      startDate: t0 + startHour * hour,
+      endDate: t0 + (startHour + 1) * hour,
+      sourceName: "Apple Watch",
+    })
+    const decoded = try decodeAppleHealthPayload(ownerId, {
+      samples: [sample("asleepDeep", 0), sample("unknown", 1), sample(99, 2), sample("awake", 3), sample("inBed", 4), sample(1, 5)],
+    })
+    try Effect.try(() => {
+      assert.deepStrictEqual(
+        decoded.observations.map((item) => item.span.fromMs),
+        [t0, t0 + 5 * hour],
+      )
+    })
+  })
+
   it.effect("Google Fit sleep segments skip awake and out-of-bed stages (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
     const ownerId = "owner-1"
     const t0 = Date.UTC(2026, 2, 10, 0, 0, 0)
