@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { describeRelativeTime } from "../src/utils/time-format.vibe"
+
+it("A relative date from another year names its year", () => {
+  const lastYear = new Date()
+  lastYear.setFullYear(lastYear.getFullYear() - 1)
+  assert.include(describeRelativeTime(lastYear.getTime(), "compact"), String(lastYear.getFullYear()))
+})
