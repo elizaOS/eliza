@@ -106,7 +106,8 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
       if (ownerId === "" || goalId === "") return []
       return try readEntries(ownerId, goalId)
     },
-    insertMissing: (row) => serialize(effect {
+    insertMissing: (input) => serialize(effect {
+      const row = { ...input, ownerId: input.ownerId.trim(), goalId: input.goalId.trim(), title: input.title.trim() }
       if (row.ownerId === "" || row.goalId === "") return false
       const existing = try readRows(row.ownerId)
       const known = [...new Set(existing.map((goal) => goal.goalId))]
