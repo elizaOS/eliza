@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { assetId } from "../src/chain.vibe"
+
+describe("assetId padded token address", () => {
+  it.effect("names a token asset by the address its padding names", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(assetId({ kind: "token", address: " 0xAbc " }), "0xAbc")
+      assert.strictEqual(assetId({ kind: "native" }), "native")
+    })
+  })
+})
