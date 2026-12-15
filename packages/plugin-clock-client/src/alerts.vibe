@@ -32,5 +32,17 @@ export function deviceAlerts(snapshot: ClockSnapshot): ClockAlertsProjection {
     ...snapshot.alarms.items.map((alarm) => ({ kind: "alarm" as const, remoteId: remoteIdOf("alarm", alarm.id) })),
     ...snapshot.timers.items.map((timer) => ({ kind: "timer" as const, remoteId: remoteIdOf("timer", timer.id) })),
   ]
-  return { alerts: [...alarms, ...timers], known, ready: true }
+  const seenAlerts = new Set<string>()
+  const uniqueAlerts = [...alarms, ...timers].filter((alert) => {
+    if (seenAlerts.has(alert.remoteId)) return false
+    seenAlerts.add(alert.remoteId)
+    return true
+  })
+  const seenKnown = new Set<string>()
+  const uniqueKnown = known.filter((entry) => {
+    if (seenKnown.has(entry.remoteId)) return false
+    seenKnown.add(entry.remoteId)
+    return true
+  })
+  return { alerts: uniqueAlerts, known: uniqueKnown, ready: true }
 }
