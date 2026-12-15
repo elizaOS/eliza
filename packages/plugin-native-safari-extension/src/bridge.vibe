@@ -90,7 +90,8 @@ export function normalizeSafariDomain(raw: string): string {
   const withoutScheme = trimmed.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")
   const parsed = URL.parse(`https://${withoutScheme}`)
   if (parsed === null) return ""
-  return parsed.hostname.toLowerCase().replace(/\.+$/, "").replace(/^www\./, "")
+  const domain = parsed.hostname.toLowerCase().replace(/\.+$/, "").replace(/^www\./, "")
+  return domain.includes("_") ? "" : domain
 }
 
 export function domainMatchesPolicyList(domain: string, list: readonly string[]): boolean {

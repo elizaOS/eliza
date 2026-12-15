@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { domainMatchesPolicyList, normalizeSafariDomain } from "../src/bridge.vibe"
+
+describe("Safari underscore domain", () => {
+  it.effect("permits no Safari domain an underscore splits", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(normalizeSafariDomain("exam_ple.com"), "")
+      assert.strictEqual(domainMatchesPolicyList("exam_ple.com", ["exam_ple.com"]), false)
+      assert.strictEqual(normalizeSafariDomain("www.example.com"), "example.com")
+    })
+  })
+})
