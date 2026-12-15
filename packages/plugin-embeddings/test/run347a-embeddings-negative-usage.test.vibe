@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { emitModelUsageEvent } from "../src/events.vibe"
+
+describe("emitModelUsageEvent negative usage", () => {
+  it.live("emits no model usage by a token count below zero", effect () => {
+    const payloads: Array<{ readonly tokens: { readonly prompt: number; readonly completion: number; readonly total: number } }> = []
+    const runtime = {
+      emitEvent: (_type: unknown, payload: never) => { payloads.push(payload) },
+      reportError: () => undefined,
+    }
+    emitModelUsageEvent(runtime as never, "text-embedding" as never, "ferry", {
+      promptTokens: -5, completionTokens: 2, totalTokens: -3,
+    })
+    try tryPromise(() => new Promise((resolve) => setTimeout(resolve, 10)))
+    try Effect.try(() => assert.deepStrictEqual(payloads[0]?.tokens, { prompt: 0, completion: 2, total: 2 }))
+  })
+})
