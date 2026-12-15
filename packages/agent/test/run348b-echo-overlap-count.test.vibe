@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { overlapPercent } from "../src/voice/echo-filter.ts"
+
+it("An echo overlap stays within the words heard", () => {
+  assert.strictEqual(overlapPercent(5, 4), 100)
+  assert.strictEqual(overlapPercent(-1, 4), 0)
+  assert.strictEqual(overlapPercent(Number.NaN, 4), 0)
+  assert.strictEqual(overlapPercent(1, 4), 25)
+  assert.strictEqual(overlapPercent(Number.POSITIVE_INFINITY, 4), 100)
+  assert.strictEqual(overlapPercent(Number.NEGATIVE_INFINITY, 4), 0)
+  assert.strictEqual(overlapPercent(1, Number.NaN), 0)
+  assert.strictEqual(overlapPercent(1, Number.POSITIVE_INFINITY), 0)
+})
