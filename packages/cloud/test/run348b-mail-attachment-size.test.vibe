@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest"
+import { Schema } from "effect"
 import { mailCardSchema } from "../src/client/google.vibe"
 
 const card = (size: number) => ({
