@@ -130,7 +130,7 @@ export function isWechatConfigured(
       ) {
         return false
       }
-      return Boolean(account.apiKey)
+      return asNonEmptyString(account.apiKey) !== undefined
     })
   }
   return false

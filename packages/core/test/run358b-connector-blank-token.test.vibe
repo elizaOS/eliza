@@ -5,4 +5,6 @@ it("No connector is configured on a blank credential", () => {
   assert.isFalse(isConnectorConfigured("discord", { botToken: "   " }))
   assert.isTrue(isConnectorConfigured("discord", { botToken: " token " }))
   assert.isFalse(isWechatConfigured({ apiKey: " " }))
+  assert.isFalse(isWechatConfigured({ accounts: { a: { apiKey: " " } } }))
+  assert.isTrue(isWechatConfigured({ accounts: { a: { apiKey: " key " } } }))
 })
