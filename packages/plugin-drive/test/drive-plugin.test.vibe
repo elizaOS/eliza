@@ -1,4 +1,4 @@
-// spec/drive/index.md, "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval"; spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action"; spec/drive/index.md, "DRIVE_READ, DRIVE_EDIT, DRIVE_ORGANIZE, DRIVE_SHARE and the Drive providers are offered to the owner alone in general and drive contexts"; spec/drive/index.md, "The agent reads managed Drive through the device's broker when the host names one, and otherwise through its cloud link"; spec/drive/index.md, "The drive broker's bearer leaves only to its shape check and the authorization header of a broker read"
+// spec/drive/index.md, "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval"
 module node {
   import { Effect, Layer } from "effect"
   import { HttpClient, HttpClientResponse } from "effect/http"
@@ -71,13 +71,6 @@ import {
   runApprovedDriveAction,
   wrapUntrustedDriveData,
 } from "../src/index.vibe"
-
-const story = {
-  policy: 'spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action"',
-  surface: 'spec/drive/index.md, "DRIVE_READ, DRIVE_EDIT, DRIVE_ORGANIZE, DRIVE_SHARE and the Drive providers are offered to the owner alone in general and drive contexts"',
-  broker: 'spec/drive/index.md, "The agent reads managed Drive through the device\'s broker when the host names one, and otherwise through its cloud link"',
-  bearer: 'spec/drive/index.md, "The drive broker\'s bearer leaves only to its shape check and the authorization header of a broker read"',
-}
 
 class FakeCloudLinkService extends Service implements CloudLinkService {
   static override serviceType = "cloud"
@@ -330,7 +323,7 @@ function createFakeDriveServer() {
   return { state, handler }
 }
 
-it.effect(`Drive plugin registers drive context, excludes confirmed from every LLM schema, frames DRIVE_RECENT_CONTEXT, and allows OpShow unlinked (${story.surface})`, effect () => {
+it.effect(`Drive plugin registers drive context, excludes confirmed from every LLM schema, frames DRIVE_RECENT_CONTEXT, and allows OpShow unlinked (spec/drive/index.md, "DRIVE_READ, DRIVE_EDIT, DRIVE_ORGANIZE, DRIVE_SHARE and the Drive providers are offered to the owner alone in general and drive contexts")`, effect () => {
   const server = createFakeDriveServer()
   const cloud = new FakeCloudLinkService(server.handler, true)
   const runtime = try createDriveRuntime("drive-surface-agent", cloud)
@@ -382,7 +375,7 @@ it.effect(`Drive plugin registers drive context, excludes confirmed from every L
   assert.isFalse(server.state.calls.some((c) => c.path.includes("/content") || c.path.includes("/docs/")))
 })
 
-it.effect(`Drive reads forward Range header, short-circuit 0-byte text files, enforce pre+post revocation, untrusted-data framing, and acknowledgeAbuse=false (${story.policy})`, effect () => {
+it.effect(`Drive reads forward Range header, short-circuit 0-byte text files, enforce pre+post revocation, untrusted-data framing, and acknowledgeAbuse=false (spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action")`, effect () => {
   const server = createFakeDriveServer()
   const cloud = new FakeCloudLinkService(server.handler, false)
   const runtime = try createDriveRuntime("drive-read-agent", cloud)
@@ -412,7 +405,7 @@ it.effect(`Drive reads forward Range header, short-circuit 0-byte text files, en
   assert.notInclude(revokedList?.text ?? "", "Q4 Plan")
 })
 
-it.effect(`Drive writes block pre-gate metadata leaks, reject unscoped or mismatched approval digests, refuse read-only before prompting, and pre-validate inputs (${story.policy})`, effect () => {
+it.effect(`Drive writes block pre-gate metadata leaks, reject unscoped or mismatched approval digests, refuse read-only before prompting, and pre-validate inputs (spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action")`, effect () => {
   const server = createFakeDriveServer()
   const cloud = new FakeCloudLinkService(server.handler, true)
   const runtime = try createDriveRuntime("drive-security-agent", cloud)
@@ -482,7 +475,7 @@ it.effect(`Drive writes block pre-gate metadata leaks, reject unscoped or mismat
   assert.isUndefined(readOnlyUnconfirmed?.data?.approvalRequired)
 })
 
-it.effect(`Drive reads Docs/Sheets with escaped apostrophe names/Slides, sanitizes names, and executes bound-approved writes (${story.policy})`, effect () => {
+it.effect(`Drive reads Docs/Sheets with escaped apostrophe names/Slides, sanitizes names, and executes bound-approved writes (spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action")`, effect () => {
   const server = createFakeDriveServer()
   const cloud = new FakeCloudLinkService(server.handler, true)
   const runtime = try createDriveRuntime("drive-full-agent", cloud)
@@ -543,7 +536,7 @@ it.effect(`Drive reads Docs/Sheets with escaped apostrophe names/Slides, sanitiz
   assert.isTrue(resolved?.success)
 })
 
-it.effect(`Drive reads route through the device broker when named, never fall back on invalid broker inputs, delegate writes to cloudLink, and expose DRIVE_STORAGE_QUOTA similes (${story.broker}; ${story.bearer})`, effect () => {
+it.effect(`Drive reads route through the device broker when named, never fall back on invalid broker inputs, delegate writes to cloudLink, and expose DRIVE_STORAGE_QUOTA similes (spec/drive/index.md, "The agent reads managed Drive through the device's broker when the host names one, and otherwise through its cloud link"; spec/drive/index.md, "The drive broker's bearer leaves only to its shape check and the authorization header of a broker read")`, effect () => {
   const endpoint = "http://127.0.0.1:41234/__owner-gmail"
   const bearer = "b".repeat(64)
   const held = (value: string) => {
@@ -565,10 +558,10 @@ it.effect(`Drive reads route through the device broker when named, never fall ba
     return sent.length > (before[0] ?? 0) ? "broker" : server.state.calls.length > (before[1] ?? 0) ? "cloud link" : "not offered"
   }
 
-  assert.strictEqual(try readerOf("", bearer, cloud), "cloud link", `${story.broker}: without a broker the cloud link reads`)
-  assert.strictEqual(try readerOf("", bearer, undefined), "not offered", `${story.broker}: neither broker nor cloud link offers no read`)
-  assert.strictEqual(try readerOf(endpoint, bearer, cloud), "broker", `${story.broker}: a named private broker is the only reader`)
-  assert.strictEqual(try readerOf(endpoint, bearer, undefined), "broker", `${story.broker}: a named private broker reads even without a cloud link`)
+  assert.strictEqual(try readerOf("", bearer, cloud), "cloud link", "without a broker the cloud link reads")
+  assert.strictEqual(try readerOf("", bearer, undefined), "not offered", "neither broker nor cloud link offers no read")
+  assert.strictEqual(try readerOf(endpoint, bearer, cloud), "broker", "a named private broker is the only reader")
+  assert.strictEqual(try readerOf(endpoint, bearer, undefined), "broker", "a named private broker reads even without a cloud link")
   for (const [named, presented] of [
     ["http://localhost:41234/__owner-gmail", bearer],
     ["https://127.0.0.1:41234/__owner-gmail", bearer],
@@ -581,7 +574,7 @@ it.effect(`Drive reads route through the device broker when named, never fall ba
     [endpoint, ""],
     [endpoint, `${"t".repeat(63)}!`],
   ] as const) {
-    assert.strictEqual(try readerOf(named, presented, cloud), "not offered", `${story.broker}: ${named} with invalid broker/bearer fails closed`)
+    assert.strictEqual(try readerOf(named, presented, cloud), "not offered", `${named} with invalid broker/bearer fails closed`)
   }
   assert.deepEqual(server.state.calls.map((c) => c.path), [accountsPath])
 
@@ -591,7 +584,7 @@ it.effect(`Drive reads route through the device broker when named, never fall ba
   const accounts = try brokerOnly.driveAccounts("owner")
   assert.equal(accounts.length, 1)
   assert.deepEqual(sent.map((s) => [s.method, s.url, s.authorization]), [["GET", `${endpoint}${accountsPath}`, `Bearer ${bearer}`]])
-  assert.isFalse(sent.some((s) => s.url.includes(bearer)), `${story.bearer}: bearer never appears in URL`)
+  assert.isFalse(sent.some((s) => s.url.includes(bearer)), "bearer never appears in URL")
 
   const writeWithoutCloud = try Effect.result(driveBrokerTransport(endpoint, heldBearer, http).request("/api/v1/eliza/google/drive/files", { method: "POST", body: { name: "Doc" } }))
   assert.isTrue(Result.isFailure(writeWithoutCloud) && writeWithoutCloud.failure instanceof DriveChangesDisabled)
@@ -600,7 +593,7 @@ it.effect(`Drive reads route through the device broker when named, never fall ba
   const beforeWriteBrokerHits = sent.length
   const created = try hybrid.request("/api/v1/eliza/google/drive/files", { method: "POST", body: { name: "ViaCloud", mimeType: DRIVE_MIME_TYPES.folder } })
   assert.isDefined(created)
-  assert.equal(sent.length, beforeWriteBrokerHits, `${story.broker}: writes never go to the loopback broker`)
+  assert.equal(sent.length, beforeWriteBrokerHits, "writes never go to the loopback broker")
   assert.isTrue(server.state.calls.some((c) => c.method === "POST" && c.path === "/api/v1/eliza/google/drive/files"))
 
   brokerReply = { status: 302, body: "" }
@@ -623,7 +616,7 @@ it.effect(`Drive reads route through the device broker when named, never fall ba
   assert.isDefined(agentDriveClient(runtime))
   assert.isUndefined(
     withDriveBrokerEnv(endpoint, "too-short", () => agentDriveClient(runtime)),
-    `${story.broker}: invalid env bearer fails closed instead of falling back to cloudLink`,
+    "invalid env bearer fails closed instead of falling back to cloudLink",
   )
   assert.isDefined(withDriveBrokerEnv(endpoint, bearer, () => agentDriveClient(runtime)))
 
@@ -633,7 +626,7 @@ it.effect(`Drive reads route through the device broker when named, never fall ba
   assert.include(quotaAction?.similes ?? [], "DRIVE_STORAGE")
 })
 
-it.effect(`Drive read_file falls back to Drive export when Docs/Sheets/Slides APIs fail, preserves safety gates, and surfaces honest 403/404 read refusals (${story.policy})`, effect () => {
+it.effect(`Drive read_file falls back to Drive export when Docs/Sheets/Slides APIs fail, preserves safety gates, and surfaces honest 403/404 read refusals (spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action")`, effect () => {
   const base = createFakeDriveServer()
   let docReply: CloudLinkReply = { kind: "refused", status: 403, body: { error: "access_denied" } }
   let docExportReply: CloudLinkReply = {
