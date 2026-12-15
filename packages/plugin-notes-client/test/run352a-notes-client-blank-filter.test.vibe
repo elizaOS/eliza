@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { decodeNotesOrganizeOperation } from "../src/organize.vibe"
+
+describe("notes filter blank-rendering text", () => {
+  it.effect("filters no notes by text that renders as nothing", effect () => {
+    const refused = try Effect.exit(decodeNotesOrganizeOperation({ type: "notes_filter", text: "\u200b" }))
+    const real = try decodeNotesOrganizeOperation({ type: "notes_filter", text: " ferry " })
+    try Effect.try(() => {
+      assert.strictEqual(refused._tag, "Failure")
+      assert.deepStrictEqual(real, { type: "notes_filter", text: "ferry" })
+    })
+  })
+})
