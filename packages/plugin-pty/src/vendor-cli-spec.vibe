@@ -82,7 +82,8 @@ module node {
       return path.resolve(override)
     }
     const pathValue = env.PATH ?? env.Path ?? ""
-    for (const dir of pathValue.split(path.delimiter)) {
+    for (const entry of pathValue.split(path.delimiter)) {
+      const dir = entry.replace(/[\u200b\ufeff\u2060]/gu, "").trim()
       if (!dir) continue
       const candidate = path.join(dir, binName)
       if (exists(candidate)) return candidate
