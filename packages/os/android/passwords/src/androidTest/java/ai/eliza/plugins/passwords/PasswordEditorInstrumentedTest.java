@@ -8,6 +8,7 @@ import android.widget.EditText;
 import androidx.test.core.app.ActivityScenario;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.Test;
 import static org.junit.Assert.*;
@@ -22,6 +23,77 @@ public final class PasswordEditorInstrumentedTest {
       for (int i = 0; i < group.getChildCount(); i++) fields(group.getChildAt(i), found);
     }
   }
+
+  // spec/os/android/passwords/vault.md, "A native card editor saves only for its original unlock and owner"
+  @Test public void cardEditorWithdrawsTheWholeDraftOnOwnerReplacementOrLock() {
+    for (boolean lock : new boolean[]{false, true}) {
+      Object owner = new Object();
+      AtomicBoolean current = new AtomicBoolean(true);
+      AtomicInteger checks = new AtomicInteger();
+      AtomicInteger cancelled = new AtomicInteger();
+      try (var scenario = ActivityScenario.launch(Host.class)) {
+        scenario.onActivity(activity -> {
+          try {
+            var vault = PasswordVaultAccess.get(activity);
+            vault.lock();
+            long ticket = vault.begin();
+            assertTrue(vault.complete(ticket, true));
+            CardEditor.open(activity, vault, ticket, PasswordEditorPolicy.CREATE, owner, () -> {
+              assertTrue(Thread.holdsLock(vault));
+              assertTrue(Thread.holdsLock(owner));
+              checks.incrementAndGet();
+              return current.get();
+            }, new CardEditor.Result() {
+              @Override public void saved(String id, long revision) { fail("Retired edit saved"); }
+              @Override public void cancelled() {
+                assertFalse(Thread.holdsLock(vault));
+                assertFalse(Thread.holdsLock(owner));
+                cancelled.incrementAndGet();
+              }
+            });
+          } catch (Exception failure) { throw new AssertionError(failure); }
+        });
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+        scenario.onActivity(activity -> {
+          try {
+            var vault = PasswordVaultAccess.get(activity);
+            long version = vault.useCards(store -> store.mutationVersion());
+            List<EditText> drafts = new ArrayList<>();
+            View save = null;
+            for (View root : WindowInspector.getGlobalWindowViews()) {
+              List<EditText> candidate = new ArrayList<>();
+              fields(root, candidate);
+              if (candidate.size() != 8) continue;
+              var params = (WindowManager.LayoutParams) root.getLayoutParams();
+              assertTrue((params.flags & WindowManager.LayoutParams.FLAG_SECURE) != 0);
+              drafts.addAll(candidate);
+              save = root.findViewById(android.R.id.button1);
+            }
+            assertNotNull(save);
+            assertEquals(8, drafts.size());
+            for (EditText field : drafts) field.setText("1");
+            drafts.get(4).setText("2038");
+            int before = checks.get();
+            assertTrue(before > 0);
+            if (lock) {
+              vault.lock();
+            } else {
+              synchronized (owner) { current.set(false); }
+              assertTrue(save.performClick());
+              assertTrue(checks.get() > before);
+              assertEquals(1, cancelled.get());
+              assertEquals(version, vault.useCards(store -> store.mutationVersion()).longValue());
+              vault.lock();
+            }
+            assertEquals(1, cancelled.get());
+            for (EditText field : drafts) assertEquals("", field.getText().toString());
+          } catch (Exception failure) { throw new AssertionError(failure); }
+        });
+      }
+      assertEquals(1, cancelled.get());
+    }
+  }
+
   @Test public void editorProtectsDraftsRejectsOverlapAndClearsOnStop() throws Exception {
     AtomicInteger cancellations = new AtomicInteger();
     List<EditText> drafts = new ArrayList<>();
@@ -29,8 +101,7 @@ public final class PasswordEditorInstrumentedTest {
       scenario.onActivity(activity -> {
         try {
           PasswordVaultAccess access = PasswordVaultAccess.get(activity);
-          access.lock();
-          Thread retirement = new Thread(PasswordVaultAccess::closeSurfaces);
+          Thread retirement = new Thread(() -> access.lockAndDismiss(false));
           retirement.start();
           retirement.join();
           PasswordEditor.Result result = new PasswordEditor.Result() {

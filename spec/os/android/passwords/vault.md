@@ -228,6 +228,37 @@ pure def lawRetiredOwnerReceivesNoSecret(s: VaultUi, ticket: int): bool =
   not(mayDeliverVaultSecret(s, ticket, false)) and not(mayDeliverVaultSecret(leaveVault(s), ticket, true))
 ```
 
+### A native card editor saves only for its original unlock and owner
+
+The editor keeps the original grant. A host that binds cards to an account
+also supplies the owner visit it reviewed. The native editor checks that
+visit on opening, reloading and saving. If the visit has changed or the
+host cannot check it, the editor discards the draft. Draft fields and the
+host's authority stay out of page messages. A new card needs no prior
+revision. An edit still requires the selected revision.
+
+Android takes the vault monitor first and the host's credential monitor
+second. It checks the visit under both and holds them through the store
+operation, including the write. The host check reads the current visit
+without entering the vault or waiting on UI. A credential change must
+release its monitor before calling the vault. A lock, a replacement
+unlock or expiry retires the original grant. Each active listener is
+notified once on the main thread, outside the monitors. Closing the
+subscription withdraws a pending notification. Before releasing the
+vault monitor, the closing grant identifies its open confirmation and
+revealed password. A delayed dismissal clears only the surfaces it owns.
+
+```quint
+pure def maySaveNativeCard(s: VaultUi, ticket: int, sameOwner: bool, currentRevision: bool): bool =
+  mayDeliverVaultSecret(s, ticket, sameOwner) and currentRevision
+
+pure def lawRetiredEditorCannotSave(s: VaultUi, ticket: int): bool =
+  not(maySaveNativeCard(s, ticket, false, true)) and
+  not(maySaveNativeCard(s, ticket, true, false)) and
+  not(maySaveNativeCard(leaveVault(s), ticket, true, true)) and
+  (ticket != s.generation implies not(maySaveNativeCard(s, ticket, true, true)))
+```
+
 ### A copied password is cleared from the clipboard only while it is still the app's own clip
 
 A copy holds a clipboard lease. Ordinary backgrounding keeps it, so the

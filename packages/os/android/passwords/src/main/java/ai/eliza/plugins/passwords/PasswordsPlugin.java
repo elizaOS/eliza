@@ -23,6 +23,7 @@ import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -121,8 +122,7 @@ public class PasswordsPlugin extends Plugin {
   @PluginMethod public void lock(PluginCall call) {
     PasswordVaultAccess access = access(call); if (access == null) return;
     if (!access.deviceUnlockedCustody() || (access.activityCurrent(getActivity()) && !PasswordSurfaces.visible())) {
-      access.lock();
-      PasswordVaultAccess.closeSurfaces();
+      access.lockAndDismiss(false);
     }
     JSObject result = new JSObject(); result.put("locked", true); call.resolve(result);
   }
@@ -191,16 +191,31 @@ public class PasswordsPlugin extends Plugin {
   }
 
   @PluginMethod public void openCardEditor(PluginCall call) {
+    showCardEditor(call, 0, null, () -> true);
+  }
+
+  // spec/os/android/passwords/vault.md, "A native card editor saves only for its original unlock and owner"
+  public final void openCardEditorForOwner(PluginCall call, long originalTicket, Object ownerMonitor,
+      BooleanSupplier stillCurrent) {
+    if (originalTicket <= 0 || ownerMonitor == null || stillCurrent == null) {
+      fail(call, new PasswordVaultAccess.Locked());
+      return;
+    }
+    showCardEditor(call, originalTicket, ownerMonitor, stillCurrent);
+  }
+
+  private void showCardEditor(PluginCall call, long originalTicket, Object ownerMonitor,
+      BooleanSupplier stillCurrent) {
     PasswordEditorPolicy.Request request;
     try { request = PasswordEditorPolicy.admit(call.getData().keys(), call.getData().opt("entryId"), call.getData().opt("expectedRevision")); }
     catch (IllegalArgumentException invalid) { call.reject("Editor does not accept draft fields", "invalid"); return; }
     PasswordVaultAccess access = vault(call); if (access == null) return;
     Activity activity = getActivity();
     if (activity == null) { call.reject("Saved passwords are unavailable", "unavailable"); return; }
-    long ticket = access.ticket();
+    long ticket = ownerMonitor == null ? access.ticket() : originalTicket;
     activity.runOnUiThread(() -> {
       try {
-        CardEditor.open(activity, access, ticket, request, new CardEditor.Result() {
+        CardEditor.open(activity, access, ticket, request, ownerMonitor == null ? access : ownerMonitor, stillCurrent, new CardEditor.Result() {
           public void saved(String id, long revision) { JSObject result = new JSObject(); result.put("status", "saved"); result.put("id", id); result.put("revision", revision); call.resolve(result); }
           public void cancelled() { JSObject result = new JSObject(); result.put("status", "cancelled"); call.resolve(result); }
         });
