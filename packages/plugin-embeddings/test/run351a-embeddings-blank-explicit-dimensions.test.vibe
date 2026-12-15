@@ -6,6 +6,7 @@ describe("hasExplicitDimensions blank-rendering setting", () => {
     const runtime = (value: string) => ({ getSetting: () => value })
     try Effect.try(() => {
       assert.strictEqual(hasExplicitDimensions(runtime("\u200b") as never), false)
+      assert.strictEqual(hasExplicitDimensions(runtime("\u2063\u2064\u00ad") as never), false)
       assert.strictEqual(hasExplicitDimensions(runtime("1536") as never), true)
     })
   })
