@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { findPhoneSpans } from "../src/security/phone-spans.vibe"
+
+it("No phone span hides in a number no exchange can start", () => {
+  assert.deepStrictEqual(findPhoneSpans("order 123-456-7890 shipped"), [])
+  assert.deepStrictEqual(findPhoneSpans("code 212-123-4567 here"), [])
+  assert.strictEqual(findPhoneSpans("call 212-555-0147 now")[0]?.value, "212-555-0147")
+})
