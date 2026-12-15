@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { deletionNoticeOf } from "../src/bridges/deletion-window.vibe"
+
+it("No deletion notice titles with a name that renders as nothing", () => {
+  const entry = { id: "d1", kind: "MessageRecord", phase: "Queued", window: "WindowOpen", hold: "NotHeld", expiresAt: null, record: "m1" }
+  assert.strictEqual(deletionNoticeOf({ ...entry, title: "   " } as never)?.title, "Selected message")
+  assert.strictEqual(deletionNoticeOf({ ...entry, title: "\u200b\u200b" } as never)?.title, "Selected message")
+  assert.strictEqual(deletionNoticeOf({ ...entry, title: "\u2060" } as never)?.title, "Selected message")
+  assert.strictEqual(deletionNoticeOf({ ...entry, title: "Hello" } as never)?.title, "Hello")
+})
