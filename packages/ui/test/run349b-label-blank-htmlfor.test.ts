@@ -6,4 +6,6 @@ test("a label points at no control named only by spaces", () => {
   expect(blank.props.htmlFor).toBeUndefined();
   const named = Label({ htmlFor: "email", children: "Email" }) as { props: Record<string, unknown> };
   expect(named.props.htmlFor).toBe("email");
+  const padded = Label({ htmlFor: " email ", children: "Email" }) as { props: Record<string, unknown> };
+  expect(padded.props.htmlFor).toBe("email");
 });
