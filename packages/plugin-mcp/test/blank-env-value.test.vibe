@@ -1,0 +1,43 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport"
+import { assert, it } from "@effect/vitest"
+import { filterMcpEnv, mcpEnvValueId, mcpEnvValueText } from "../src/policy.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpEnvValueText("\u200b"), undefined)
+  assert.strictEqual(mcpEnvValueText("\u2800"), undefined)
+  assert.strictEqual(mcpEnvValueText("\uFFFC"), undefined)
+  assert.strictEqual(mcpEnvValueText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpEnvValueText("\u11A7"), undefined)
+  assert.strictEqual(mcpEnvValueText("\u11FF"), undefined)
+  assert.strictEqual(mcpEnvValueText("\u0301"), undefined)
+  assert.strictEqual(mcpEnvValueText("\uFFFF"), undefined)
+  assert.strictEqual(mcpEnvValueText("\uD800"), undefined)
+  assert.strictEqual(mcpEnvValueText("\uE000"), undefined)
+  assert.strictEqual(mcpEnvValueText("\u0378"), undefined)
+  assert.strictEqual(mcpEnvValueText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpEnvValueText("report\u200b"), "report")
+  assert.strictEqual(mcpEnvValueText("Ana \u0301"), "Ana")
+})
+
+it("pass no blank-rendering environment value to an MCP server", () => {
+  assert.strictEqual(mcpEnvValueText("token-1"), "token-1")
+  assert.strictEqual(mcpEnvValueText("\u200b"), undefined)
+  assert.strictEqual(mcpEnvValueText("tok\u200ben"), "tok\u200ben")
+  assert.strictEqual(mcpEnvValueId("value-1"), "value-1")
+  assert.strictEqual(mcpEnvValueId("value\u200b-1"), undefined)
+  assert.strictEqual(mcpEnvValueText("sk-123\u200b"), "sk-123")
+  assert.strictEqual(mcpEnvValueText("\u200bsk-123"), "sk-123")
+  const filtered = filterMcpEnv({ GOOD: "token-1", EMPTY: "", BLANK: "\u200b", EDGED: "sk-123\u200b", PADDED: " token " })
+  assert.deepStrictEqual(filtered.env, { GOOD: "token-1", EMPTY: "" })
+  assert.deepStrictEqual(filtered.blocked, ["BLANK", "EDGED", "PADDED"])
+})
+
+it("visible graphemes and s-ending text survive blank cleaning", () => {
+  assert.strictEqual(mcpEnvValueText("status"), "status")
+  assert.strictEqual(mcpEnvValueText("class"), "class")
+  assert.strictEqual(mcpEnvValueId("status"), "status")
+  assert.strictEqual(mcpEnvValueText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(mcpEnvValueText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpEnvValueText("#\uFE0F\u20E3"), "#\uFE0F\u20E3")
+  assert.strictEqual(mcpEnvValueText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
