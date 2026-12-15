@@ -1,9 +1,11 @@
 // spec/wallet/index.md, "A chain amount compares exactly at every digit"
 export function shownUnits(atomicUnits: string, decimals: number): string {
-  const digits = atomicUnits.padStart(decimals + 1, "0")
-  const whole = digits.slice(0, digits.length - decimals)
+  const negative = atomicUnits.startsWith("-")
+  const digits = (negative ? atomicUnits.slice(1) : atomicUnits).padStart(decimals + 1, "0")
+  const whole = digits.slice(0, digits.length - decimals).replace(/^0+(?=[0-9])/, "")
   const fraction = digits.slice(digits.length - decimals).replace(/0+$/, "")
-  return fraction === "" ? whole : `${whole}.${fraction}`
+  const shown = fraction === "" ? whole : `${whole}.${fraction}`
+  return negative && shown !== "0" ? `-${shown}` : shown
 }
 
 export function atomicOf(amount: string, decimals: number): string | undefined {
