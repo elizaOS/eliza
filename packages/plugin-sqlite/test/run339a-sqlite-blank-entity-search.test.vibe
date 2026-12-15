@@ -14,8 +14,9 @@ it.effect("finds no entity by a search that names nothing", effect () => {
       const folder = try fs.makeTempDirectoryScoped()
       const adapter = try openSqliteAdapter({ path: path.join(folder, "blank.sqlite"), agentId: AGENT })
       try tryPromise(async () => {
-        await adapter.createEntities([{ id: ENTITY, agentId: AGENT, names: ["Ada Lovelace"] }])
+        await adapter.createEntities([{ id: ENTITY, agentId: AGENT, names: ["Ada Lovelace", "A\u200bB"] }])
         assert.deepStrictEqual(await adapter.searchEntitiesByName({ query: "   ", agentId: AGENT }), [])
+        assert.deepStrictEqual(await adapter.searchEntitiesByName({ query: "\u200b", agentId: AGENT }), [])
         assert.strictEqual((await adapter.searchEntitiesByName({ query: "ada", agentId: AGENT })).length, 1)
       })
     })
