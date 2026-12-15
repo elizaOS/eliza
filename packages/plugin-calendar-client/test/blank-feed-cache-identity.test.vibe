@@ -24,4 +24,6 @@ it("identify no feed cache write by a blank-rendering identity", () => {
   assert.strictEqual(cacheWriteAllowed(undefined, event("grant-1")), true)
   assert.strictEqual(cacheWriteAllowed(undefined, event("\u200b")), false)
   assert.strictEqual(feedCacheId("grant\u200b-1"), undefined)
+  assert.strictEqual(feedCacheId("grant-1"), "grant-1")
+  assert.strictEqual(feedCacheId("grant-1 \u0301"), undefined)
 })

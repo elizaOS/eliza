@@ -25,7 +25,7 @@ export function feedCacheId(value: string | undefined): string | undefined {
   if (value === undefined) return undefined
   const trimmed = value.trim()
   if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
-  if (feedCacheText(trimmed) === undefined) return undefined
+  if (feedCacheText(trimmed) !== trimmed) return undefined
   return trimmed.replace(FEED_CACHE_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
 }
 
