@@ -1,0 +1,29 @@
+// spec/scheduling/index.md, "The scheduling spine enforces exclusive ticks, CAS anchor claims, and typed port registries"
+import { assert, it } from "@effect/vitest"
+import { makeMemoryScheduleAnchors, scheduleAnchorText } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(scheduleAnchorText("\u200b"), undefined)
+  assert.strictEqual(scheduleAnchorText("\u2800"), undefined)
+  assert.strictEqual(scheduleAnchorText("\uFFFC"), undefined)
+  assert.strictEqual(scheduleAnchorText("\u{16FE4}"), undefined)
+  assert.strictEqual(scheduleAnchorText("\u11A7"), undefined)
+  assert.strictEqual(scheduleAnchorText("\u11FF"), undefined)
+  assert.strictEqual(scheduleAnchorText("\u0301"), undefined)
+  assert.strictEqual(scheduleAnchorText("\uFFFF"), undefined)
+  assert.strictEqual(scheduleAnchorText("\uD800"), undefined)
+  assert.strictEqual(scheduleAnchorText("\uE000"), undefined)
+  assert.strictEqual(scheduleAnchorText("\u0378"), undefined)
+  assert.strictEqual(scheduleAnchorText("e\u0301"), "e\u0301")
+  assert.strictEqual(scheduleAnchorText("report\u200b"), "report")
+  assert.strictEqual(scheduleAnchorText("Ana \u0301"), "Ana")
+})
+
+it.effect("store no schedule anchor under a blank-rendering task id", effect () => {
+  const anchors = makeMemoryScheduleAnchors()
+  const anchor = { anchorTask: "task-1", anchorRevision: 1, anchorOccurrence: 1, eligible: true, consumed: false } as never
+  try anchors.write("\u200b", anchor)
+  assert.strictEqual(try anchors.read("\u200b"), undefined)
+  try anchors.write("task-1", anchor)
+  assert.deepStrictEqual(try anchors.read("task-1"), anchor)
+})
