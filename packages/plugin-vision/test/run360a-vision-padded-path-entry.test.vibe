@@ -1,0 +1,38 @@
+import { assert, describe, it } from "@effect/vitest"
+import { resolveCaptureCommand } from "../src/index.vibe"
+
+module node {
+  import { chmod, mkdtemp, writeFile } from "node:fs/promises"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+
+  export async function withPaddedPathGrim(run: (expectedBin: string) => Promise<void>): Promise<void> {
+    const tools = await mkdtemp(join(tmpdir(), "eliza-vision-padded-path-"))
+    const expectedBin = join(tools, "grim")
+    await writeFile(expectedBin, "#!/bin/sh\n")
+    await chmod(expectedBin, 0o755)
+    const previousPath = process.env.PATH
+    try {
+      process.env.PATH = ` ${tools} `
+      await run(expectedBin)
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH
+      else process.env.PATH = previousPath
+    }
+  }
+}
+import { withPaddedPathGrim } from node
+
+describe("resolveCaptureCommand padded PATH entry", () => {
+  it.effect("finds the capture tool in the PATH entry its padding names", effect () => {
+    const found = try tryPromise(async () => {
+      let bin = ""
+      await withPaddedPathGrim(async (expectedBin) => {
+        bin = resolveCaptureCommand("linux", "ScreenSource", "0", "/tmp/a.png").bin
+        assert.strictEqual(bin, expectedBin)
+      })
+      return bin
+    })
+    try Effect.try(() => assert.include(found, "grim"))
+  })
+})
