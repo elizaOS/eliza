@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { shouldIgnoreUnhandledRejection } from "../src/error-classification.vibe"
+
+it("A hyphenated insufficient-credits rejection is ignored", () => {
+  assert.strictEqual(shouldIgnoreUnhandledRejection(new Error("AI_APICallError: insufficient-credits")), true)
+  assert.strictEqual(shouldIgnoreUnhandledRejection(new Error("AI_APICallError: insufficient credits")), true)
+})
