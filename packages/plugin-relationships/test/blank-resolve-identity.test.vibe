@@ -21,8 +21,13 @@ it("blank-rendering text reads as unset", () => {
 
 it("resolve no identity under a blank-rendering tenant, source or value", () => {
   assert.strictEqual(graphResolveIdentityId("tenant-1"), "tenant-1")
-  assert.strictEqual(graphResolveIdentityId("\\u200b"), undefined)
-  assert.strictEqual(graphResolveIdentityValue("ada@\\u0645\\u06CC\\u200C\\u062E\\u0648\\u0627\\u0647\\u0645.example"), "ada@\\u0645\\u06CC\\u200C\\u062E\\u0648\\u0627\\u0647\\u0645.example")
-  assert.strictEqual(graphResolveIdentityValue("ada@exa\\u200bmple.com"), undefined)
-  assert.strictEqual(graphResolveIdentityValue("\\u200b"), undefined)
+  assert.strictEqual(graphResolveIdentityId("\u200b"), undefined)
+  assert.strictEqual(graphResolveIdentityValue("ada@\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645.example"), "ada@\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645.example")
+  assert.strictEqual(graphResolveIdentityValue("ada@exa\u200bmple.com"), undefined)
+  assert.strictEqual(graphResolveIdentityValue("\u200b"), undefined)
+  assert.strictEqual(graphResolveIdentityValue("\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645@example.com"), "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645@example.com")
+  assert.strictEqual(graphResolveIdentityValue("a\u200Db@example.com"), "a\u200Db@example.com")
+  assert.strictEqual(graphResolveIdentityValue("\u200Cabc@example.com"), undefined)
+  assert.strictEqual(graphResolveIdentityValue("abc\u200C@example.com"), undefined)
+  assert.strictEqual(graphResolveIdentityValue("ada\u200b@example.com"), undefined)
 })

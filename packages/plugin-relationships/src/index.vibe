@@ -79,7 +79,12 @@ export function graphResolveIdentityValue(value: string | undefined): string | u
   if (at <= 0) return graphResolveIdentityId(value)
   const local = value.slice(0, at)
   const domain = value.slice(at + 1)
-  if (graphResolveIdentityId(local) !== local) return undefined
+  // Joiners between visible letters are ordinary Persian/Arabic orthography
+  // in the local part too; only edge joiners, or a local part that is blank
+  // or blank-contaminated once joiners are set aside, are refused.
+  if (/^[\u200C\u200D]/u.test(local) || /[\u200C\u200D]$/u.test(local)) return undefined
+  const localSansJoiners = local.replace(/[\u200C\u200D]/gu, "")
+  if (graphResolveIdentityId(localSansJoiners) !== localSansJoiners) return undefined
   const domainSansJoiners = domain.replace(/[\u200C\u200D]/gu, "")
   if (domain === "" || graphResolveIdentityText(domain) !== domain || domainSansJoiners.replace(GRAPH_RESOLVE_IDENTITY_BLANK_RENDERING, "") !== domainSansJoiners) return undefined
   return value
