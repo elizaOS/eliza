@@ -1,0 +1,31 @@
+// spec/embeddings/index.md, "Vectors cover every index exactly once and share one width"
+import { assert, it } from "@effect/vitest"
+import { embeddingEventText, emitModelUsageEvent } from "../src/events.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(embeddingEventText("\u200b"), undefined)
+  assert.strictEqual(embeddingEventText("\u2800"), undefined)
+  assert.strictEqual(embeddingEventText("\uFFFC"), undefined)
+  assert.strictEqual(embeddingEventText("\u{16FE4}"), undefined)
+  assert.strictEqual(embeddingEventText("\u11A7"), undefined)
+  assert.strictEqual(embeddingEventText("\u11FF"), undefined)
+  assert.strictEqual(embeddingEventText("\u0301"), undefined)
+  assert.strictEqual(embeddingEventText("\uFFFF"), undefined)
+  assert.strictEqual(embeddingEventText("\uD800"), undefined)
+  assert.strictEqual(embeddingEventText("\uE000"), undefined)
+  assert.strictEqual(embeddingEventText("\u0378"), undefined)
+  assert.strictEqual(embeddingEventText("e\u0301"), "e\u0301")
+  assert.strictEqual(embeddingEventText("report\u200b"), "report")
+  assert.strictEqual(embeddingEventText("Ana \u0301"), "Ana")
+})
+
+it("emit no model usage event by a blank-rendering prompt", async () => {
+  const seen: unknown[] = []
+  const runtime = { emitEvent: (_type: unknown, payload: unknown) => { seen.push(payload) } } as never
+  emitModelUsageEvent(runtime, "TEXT_EMBEDDING" as never, "\u200b", {})
+  emitModelUsageEvent(runtime, "TEXT_EMBEDDING" as never, "hello\u200bworld", {})
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.strictEqual((seen[0] as { readonly prompt: string }).prompt, "")
+  assert.strictEqual((seen[1] as { readonly prompt: string }).prompt, "helloworld")
+})
