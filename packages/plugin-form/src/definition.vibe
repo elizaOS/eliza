@@ -207,7 +207,7 @@ export effect function resolveFormDefinition(input: FormDefinitionInput): Resolv
   }
   return {
     formId,
-    title: (input.title ?? "").replace(/[\s\u200b\ufeff\u2060]/gu, "") ? (input.title ?? "").trim() : formId,
+    title: (input.title ?? "").replace(/[\s\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\ufe00-\ufe0f\uffa0\ufffc\u{e0100}-\u{e01ef}]/gu, "") ? (input.title ?? "").replace(/^[\s\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\ufe00-\ufe0f\uffa0\ufffc\u{e0100}-\u{e01ef}]+|[\s\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\ufe00-\ufe0f\uffa0\ufffc\u{e0100}-\u{e01ef}]+$/gu, "").trim() : formId,
     description: input.description?.trim() || "",
     ttlMs,
     fields,
