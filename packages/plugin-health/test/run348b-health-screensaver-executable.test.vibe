@@ -1,0 +1,54 @@
+import { assert, describe, it } from "@effect/vitest"
+import { classifyScreenSignal, decodeHealthConnectorPayload, screenBreakdown } from "../src/index.vibe"
+
+describe("screen event screensaver executable (spec/health/index.md, \"An inactivity signal does not count as active use\")", () => {
+  it.effect("classifies a running Windows screensaver process as screen blank, not active use", () => effect {
+    const ownerId = "owner-1"
+    const batch = try decodeHealthConnectorPayload(ownerId, "raw", {
+      screenEvents: [
+        { subjectId: ownerId, sourceId: "windows", fromMs: 1000, untilMs: 4000, platform: "windows", processName: "Mystify.scr", foreground: true },
+        { subjectId: ownerId, sourceId: "windows", fromMs: 5000, untilMs: 8000, platform: "windows", appId: "com.example.notes", foreground: true },
+        { subjectId: ownerId, sourceId: "windows", fromMs: 8000, untilMs: 9000, platform: "windows", processName: "C:\\Windows\\System32\\Ribbons.scr", foreground: true },
+      ],
+    })
+    assert.strictEqual(batch.screenEvents.length, 3)
+    assert.strictEqual(classifyScreenSignal({ processName: "Mystify.scr", foreground: true }), "ScreenBlank")
+    assert.strictEqual(classifyScreenSignal({ processName: "bubbles.scr", foreground: true }), "ScreenBlank")
+    assert.strictEqual(classifyScreenSignal({ appId: "Ribbons.scr", foreground: true }), "ScreenBlank")
+    assert.strictEqual(classifyScreenSignal({ processName: "ssText3d.scr", foreground: true }), "ScreenBlank")
+    assert.strictEqual(classifyScreenSignal({ processName: "PhotoScreensaver.scr", foreground: true }), "ScreenBlank")
+    assert.strictEqual(classifyScreenSignal({ processName: "C:\\Windows\\System32\\Mystify.scr", foreground: true }), "ScreenBlank")
+    assert.strictEqual(classifyScreenSignal(batch.screenEvents[0]), "ScreenBlank")
+    assert.strictEqual(batch.observations.length, 1)
+    const breakdown = screenBreakdown(ownerId, { fromMs: 0, untilMs: 20_000 }, batch.screenEvents)
+    assert.strictEqual(breakdown.signalCounts.ScreenBlank, 2)
+    assert.strictEqual(breakdown.signalCounts.ForegroundUse, 1)
+    assert.strictEqual(breakdown.excludedCount, 2)
+    assert.strictEqual(breakdown.activeMs, 3000)
+  })
+
+  it.effect("keeps ordinary executables, dotted bundles, and screensaver-named folders classifying as before", () => effect {
+    const ownerId = "owner-1"
+    const batch = try decodeHealthConnectorPayload(ownerId, "raw", {
+      screenEvents: [
+        { subjectId: ownerId, sourceId: "windows", fromMs: 1000, untilMs: 4000, platform: "windows", processName: "notes.exe", foreground: true },
+        { subjectId: ownerId, sourceId: "windows", fromMs: 4000, untilMs: 6000, platform: "windows", processName: "C:\\Mystify.scr\\editor.exe", foreground: true },
+        { subjectId: ownerId, sourceId: "windows", fromMs: 6000, untilMs: 7000, platform: "windows", appId: "com.example.scr", foreground: true },
+      ],
+    })
+    assert.strictEqual(batch.screenEvents.length, 3)
+    assert.strictEqual(classifyScreenSignal({ processName: "notes.exe", foreground: true }), "ForegroundUse")
+    assert.strictEqual(classifyScreenSignal({ processName: "mystify.scr.exe", foreground: true }), "ForegroundUse")
+    assert.strictEqual(classifyScreenSignal({ bundleId: "com.example.scr", foreground: true }), "ForegroundUse")
+    assert.strictEqual(classifyScreenSignal({ processName: "scr" }), "UnconfirmedUse")
+    assert.strictEqual(classifyScreenSignal({ processName: "scrnsave.scr", foreground: true }), "ScreenBlank")
+    assert.strictEqual(classifyScreenSignal({ processName: "LockApp.exe", foreground: true }), "DeviceLocked")
+    assert.strictEqual(classifyScreenSignal({ processName: "Mystify.scr", deviceLocked: true }), "DeviceLocked")
+    assert.strictEqual(batch.observations.length, 3)
+    const breakdown = screenBreakdown(ownerId, { fromMs: 0, untilMs: 20_000 }, batch.screenEvents)
+    assert.strictEqual(breakdown.signalCounts.ForegroundUse, 3)
+    assert.strictEqual(breakdown.signalCounts.ScreenBlank, 0)
+    assert.strictEqual(breakdown.excludedCount, 0)
+    assert.strictEqual(breakdown.activeMs, 6000)
+  })
+})

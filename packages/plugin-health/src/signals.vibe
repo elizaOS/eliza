@@ -106,6 +106,13 @@ function normalizedTokens(input: ScreenEventInput): readonly string[] {
     .map((value) => value.trim().toLowerCase())
 }
 
+function isScreensaverExecutable(token: string): boolean {
+  const segments = token.split(/[\\/]+/).filter((segment) => segment !== "")
+  const basename = segments[segments.length - 1] ?? token
+  const dot = basename.lastIndexOf(".")
+  return dot > 0 && basename.slice(dot + 1) === "scr" && !basename.slice(0, dot).includes(".")
+}
+
 function normalizedClassification(raw: string | undefined): string {
   return typeof raw === "string" ? raw.trim().toLowerCase().replace(/[\s-]+/g, "_") : ""
 }
@@ -117,7 +124,7 @@ export function classifyScreenSignal(input: ScreenEventInput): ScreenSignal {
   if (input.deviceLocked === true || lockedLabels.has(label) || tokens.some((token) => lockedAppIds.has(token))) {
     return "DeviceLocked"
   }
-  if (input.screenOn === false || blankLabels.has(label) || tokens.some((token) => blankScreenAppIds.has(token))) {
+  if (input.screenOn === false || blankLabels.has(label) || tokens.some((token) => blankScreenAppIds.has(token) || isScreensaverExecutable(token))) {
     return "ScreenBlank"
   }
   if (inactivityLabels.has(label) || tokens.some((token) => inactivityAppIds.has(token))) {
