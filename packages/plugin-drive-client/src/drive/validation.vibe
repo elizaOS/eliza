@@ -73,14 +73,17 @@ export function buildDriveQuery(filter: DriveListFilter): string {
   if (filter.modifiedBefore !== undefined && filter.modifiedBefore.trim() !== "") {
     clauses.push(`modifiedTime < '${escapeDriveQueryLiteral(filter.modifiedBefore.trim())}'`)
   }
-  if (filter.ownerEmail !== undefined && filter.ownerEmail.trim() !== "") {
-    clauses.push(`'${escapeDriveQueryLiteral(filter.ownerEmail.trim())}' in owners`)
+  const ownerTerm = filter.ownerEmail?.replace(/[\u200b\ufeff\u2060]/gu, "").trim()
+  if (ownerTerm) {
+    clauses.push(`'${escapeDriveQueryLiteral(ownerTerm)}' in owners`)
   }
-  if (filter.writerEmail !== undefined && filter.writerEmail.trim() !== "") {
-    clauses.push(`'${escapeDriveQueryLiteral(filter.writerEmail.trim())}' in writers`)
+  const writerTerm = filter.writerEmail?.replace(/[\u200b\ufeff\u2060]/gu, "").trim()
+  if (writerTerm) {
+    clauses.push(`'${escapeDriveQueryLiteral(writerTerm)}' in writers`)
   }
-  if (filter.readerEmail !== undefined && filter.readerEmail.trim() !== "") {
-    clauses.push(`'${escapeDriveQueryLiteral(filter.readerEmail.trim())}' in readers`)
+  const readerTerm = filter.readerEmail?.replace(/[\u200b\ufeff\u2060]/gu, "").trim()
+  if (readerTerm) {
+    clauses.push(`'${escapeDriveQueryLiteral(readerTerm)}' in readers`)
   }
   return clauses.join(" and ")
 }

@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { buildDriveQuery } from "../src/drive/validation.vibe"
+
+describe("buildDriveQuery zero-width email", () => {
+  it.effect("lists no Drive page by an email that renders as nothing", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(buildDriveQuery({ ownerEmail: "\u200b" } as never), "trashed = false")
+      assert.strictEqual(buildDriveQuery({ writerEmail: "\u200b", readerEmail: "\ufeff" } as never), "trashed = false")
+      assert.include(buildDriveQuery({ ownerEmail: "ada@example.test" } as never), "'ada@example.test' in owners")
+    })
+  })
+})
