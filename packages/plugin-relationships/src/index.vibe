@@ -84,20 +84,25 @@ export function makeMemoryGraphStore(start: RelationshipGraph = initial): GraphS
   // Seed rows bypass the mutation guards, so blank-rendering seed entities,
   // edges and identity claims are dropped here instead of entering the graph;
   // visible names and labels store with blank edges stripped.
+  const seedEntities = start.entities
+    .filter((entity) => graphSeedId(entity.space) === entity.space && graphSeedId(entity.entityId) === entity.entityId && graphSeedText(entity.entityName) !== undefined)
+    .map((entity) => ({ ...entity, entityName: graphSeedText(entity.entityName) ?? entity.entityName }))
+  // Cross-row consistency: an edge or identity claim referencing an entity
+  // dropped above (or never seeded) would dangle, so it drops with it.
+  const seedEntityKeys = new Set(seedEntities.map((entity) => `${entity.space}\u0000${entity.entityId}`))
   let state: RelationshipGraph = {
     ...start,
-    entities: start.entities
-      .filter((entity) => graphSeedId(entity.space) === entity.space && graphSeedId(entity.entityId) === entity.entityId && graphSeedText(entity.entityName) !== undefined)
-      .map((entity) => ({ ...entity, entityName: graphSeedText(entity.entityName) ?? entity.entityName })),
+    entities: seedEntities,
     edges: start.edges
-      .filter((edge) => graphSeedId(edge.edgeSpace) === edge.edgeSpace && graphSeedId(edge.fromId) === edge.fromId && graphSeedId(edge.toId) === edge.toId && graphSeedText(edge.relation) !== undefined)
+      .filter((edge) => graphSeedId(edge.edgeSpace) === edge.edgeSpace && graphSeedId(edge.fromId) === edge.fromId && graphSeedId(edge.toId) === edge.toId && graphSeedText(edge.relation) !== undefined && seedEntityKeys.has(`${edge.edgeSpace}\u0000${edge.fromId}`) && seedEntityKeys.has(`${edge.edgeSpace}\u0000${edge.toId}`))
       .map((edge) => ({ ...edge, relation: graphSeedText(edge.relation) ?? edge.relation })),
     identities: start.identities.filter(
       (claim) =>
         graphSeedId(claim.tenant) === claim.tenant &&
         graphSeedId(claim.entity) === claim.entity &&
         graphSeedId(claim.identitySource) === claim.identitySource &&
-        graphSeedId(claim.identityValue) === claim.identityValue,
+        graphSeedId(claim.identityValue) === claim.identityValue &&
+        seedEntityKeys.has(`${claim.tenant}\u0000${claim.entity}`),
     ),
   }
   return {
