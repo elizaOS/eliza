@@ -8,6 +8,7 @@ describe("sanitizeLaneBranchName git rules", () => {
       assert.strictEqual(sanitizeLaneBranchName("orch//lane-1"), "orch/lane-1")
       assert.strictEqual(sanitizeLaneBranchName(".."), "lane")
       assert.strictEqual(sanitizeLaneBranchName("orch/lane-1"), "orch/lane-1")
+      assert.strictEqual(sanitizeLaneBranchName(`${"a".repeat(59)}.lockx`), "a".repeat(59))
     })
   })
 })
