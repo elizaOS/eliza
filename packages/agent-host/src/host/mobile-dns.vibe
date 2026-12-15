@@ -17,7 +17,7 @@ module node {
 
   export function nameOf(hostname: string): LookupName {
     const folded = hostname.trim().toLowerCase().replace(/\.$/, "")
-    return isIP(folded) !== 0 ? "AddressLiteral" : folded === "localhost" ? "LoopbackName" : "ExternalName"
+    return isIP(folded) !== 0 ? "AddressLiteral" : folded === "localhost" || (folded.length > ".localhost".length && folded.endsWith(".localhost")) ? "LoopbackName" : "ExternalName"
   }
 
   function explicitLookup(resolver: dns.Resolver): typeof dns.lookup {
@@ -25,7 +25,7 @@ module node {
       const answer = (typeof options === "function" ? options : callback) as Answer
       const all = typeof options === "object" && options !== null && "all" in options && options.all === true
       if (lookupRoute("OtherMobile", nameOf(hostname)) === "NoLookup") {
-        const address = nameOf(hostname) === "LoopbackName" ? "127.0.0.1" : hostname
+        const address = nameOf(hostname) === "LoopbackName" ? "127.0.0.1" : hostname.trim().toLowerCase().replace(/\.$/, "")
         const family = isIP(address)
         answer(null, all ? [{ address, family }] : address, family)
         return
