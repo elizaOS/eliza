@@ -44,7 +44,7 @@ export function toAgent(message: unknown): ToAgent | undefined {
   if (message.kind === "invoked" && "id" in message && typeof message.id === "string" && "answer" in message) return { kind: "invoked", id: message.id, answer: message.answer }
   if (!("plugins" in message)) return undefined
   const plugins = message.plugins
-  if (!Array.isArray(plugins) || !plugins.every(isPluginModule)) return undefined
+  if (!Array.isArray(plugins) || !plugins.every(isPluginModule) || new Set(plugins.map((plugin) => plugin.id)).size !== plugins.length) return undefined
   if (message.kind === "start") return { kind: "start", plugins }
   if (message.kind !== "swap" || !("invalidate" in message)) return undefined
   const invalidate = message.invalidate
