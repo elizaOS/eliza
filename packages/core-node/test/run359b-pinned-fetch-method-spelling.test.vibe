@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { prepareRequest } from "../src/network/node-pinned-fetch.vibe"
+
+it("A pinned request sends under the method its padding names", async () => {
+  assert.strictEqual((await prepareRequest({ method: " get " })).method, "GET")
+  assert.strictEqual((await prepareRequest({ method: "   " })).method, "GET")
+  assert.strictEqual((await prepareRequest({ method: "post" })).method, "POST")
+})
