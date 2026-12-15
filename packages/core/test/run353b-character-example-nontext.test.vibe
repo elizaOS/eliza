@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeCharacterMessageExamples } from "../src/utils/character-message-examples.vibe"
+
+it("A message example reads past a speaker or text that is not text", () => {
+  const groups = normalizeCharacterMessageExamples([[{ name: 42, user: "user", content: { text: 42 }, text: "hello" }]])
+  assert.deepStrictEqual(groups, [{ examples: [{ name: "{{user1}}", content: { text: "hello" } }] }])
+})

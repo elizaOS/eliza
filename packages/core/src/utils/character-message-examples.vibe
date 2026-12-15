@@ -115,7 +115,7 @@ function normalizeConversation(
     const contentRecord = record.content && typeof record.content === "object"
       ? (record.content as Content)
       : null
-    const textSource = contentRecord?.text ?? record.text ?? record.message ?? record.content
+    const textSource = [contentRecord?.text, record.text, record.message, record.content].find((value) => typeof value === "string")
     const text = typeof textSource === "string" ? textSource.trim() : ""
     if (!text) continue
 
@@ -126,7 +126,7 @@ function normalizeConversation(
       : undefined
 
     const name = normalizeSpeakerName(
-      record.name ?? record.user ?? record.speaker ?? record.role,
+      [record.name, record.user, record.speaker, record.role].find((value) => typeof value === "string"),
       fallbackAgentName,
       options,
     )
