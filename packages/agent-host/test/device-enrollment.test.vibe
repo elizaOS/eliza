@@ -122,6 +122,15 @@ it.live('An expired offer is idle, while pending, dispatched or uncertain work b
   assert.strictEqual(receipt.kind, "recorded")
   assert.deepStrictEqual(try device(running, agentId, next), busy)
   assert.deepStrictEqual(try device(running, agentId, readback), allowed)
+  // Revoking and re-enrolling under a fresh key leaves the prior uncertain row unreachable by reviewRows;
+  // it must not permanently deadlock owner-control upgrades on the new enrollment.
+  assert.strictEqual((try device(running, agentId, revoke)).status, 200)
+  assert.strictEqual((try device(running, agentId, { ...register(1), body: { capabilities: [capability] } }, otherKey)).status, 200)
+  const fresh = try device(running, agentId, readback, otherKey)
+  assert.strictEqual(fresh.status, 200)
+  const upgraded = try device(running, agentId, upgrade(fresh.json.registrationRevision, ["system.controls.v1", "notes.organize.v1"]), otherKey)
+  assert.strictEqual(upgraded.status, 200)
+  assert.deepStrictEqual(upgraded.json.registeredCapabilities, [capability, "system.controls.v1", "notes.organize.v1"])
 }, 180_000)
 
 it.live('Enroll my device under its own key, read its context, revoke it and enroll again under a new key, across a restart (spec/agent/deviceActions/index.md, "Story: Enroll my device and revoke it")', effect () => {
