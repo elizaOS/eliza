@@ -1,0 +1,51 @@
+import { assert, describe, it } from "@effect/vitest"
+import {
+  MobileObservationRefused,
+  mobileSignalsMachine,
+  observeMobileSignals,
+  readMobileSignalSnapshot,
+  type MobileSignalsHealthSnapshot,
+  type MobileSignalsPlugin,
+  type SignalGrants,
+} from "../src/index.vibe"
+
+const health: MobileSignalsHealthSnapshot = {
+  source: "mobile_health", platform: "ios", state: "sleeping", observedAt: 4000,
+  idleState: "idle", idleTimeSeconds: 120, onBattery: true, healthSource: "healthkit",
+  screenTime: {
+    supported: true, hostEnvironment: "device", availability: "report-available",
+    requirements: {
+      entitlements: { familyControls: "com.apple.developer.family-controls" },
+      frameworks: ["FamilyControls"], deviceActivityReportExtension: true, deviceActivityMonitorExtension: true,
+    },
+    entitlements: { familyControls: true },
+    provisioning: { satisfied: true, status: "verified", inspected: "code-signature", reason: null },
+    authorization: { status: "approved", canRequest: false },
+    reportAvailable: true, coarseSummaryAvailable: true, thresholdEventsAvailable: true,
+    rawUsageExportAvailable: false, reason: null,
+  },
+  permissions: { sleep: false, biometrics: false },
+  sleep: { available: false, isSleeping: false, asleepAt: null, awakeAt: null, durationMinutes: 420, stage: null },
+  biometrics: { sampleAt: null, heartRateBpm: null, restingHeartRateBpm: null, heartRateVariabilityMs: null, respiratoryRate: null, bloodOxygenPercent: null },
+  warnings: [], metadata: {},
+}
+
+describe("readMobileSignalSnapshot sleep duration", () => {
+  it.effect("publishes no sleep duration under the screen-time grant", effect () => {
+    const port = {
+      startMonitoring: async () => ({ enabled: true, supported: true, platform: "ios", snapshot: null, healthSnapshot: health }),
+      stopMonitoring: async () => ({ stopped: true }),
+      getSnapshot: async () => ({ supported: true, snapshot: null, healthSnapshot: health }),
+      addListener: async () => ({ remove: async () => undefined }),
+    } as never as MobileSignalsPlugin
+    const grants: SignalGrants = { deviceAllowed: true, screenTimeAllowed: true, healthAllowed: false, protectedDataAvailable: true }
+    provide mobileSignalsMachine() {
+      try Effect.scoped(effect {
+        try observeMobileSignals(() => grants, () => undefined, { emitInitial: false }, port)
+        const refused = readMobileSignalSnapshot(() => grants, "ScreenTimeSignal", port) catch (error) =>
+          error instanceof MobileObservationRefused ? "refused" : "unexpected"
+        try Effect.try(() => assert.strictEqual(refused, "refused"))
+      })
+    }
+  })
+})
