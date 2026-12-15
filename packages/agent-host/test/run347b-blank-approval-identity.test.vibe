@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { approvalQueue } from "../src/approvals/queue.vibe"
+
+it.effect("No approval request is queued that names nobody and nothing", () => effect {
+  const queue = approvalQueue({} as never)
+  const row = { id: "   ", subjectUserId: "user-1", requestedBy: "agent", action: "schedule_event", payload: {}, reason: "because", expiresAt: "2999-01-01T00:00:00.000Z" }
+  const exit = try Effect.exit(queue.request(row))
+  assert.strictEqual(exit._tag, "Failure")
+  const exit2 = try Effect.exit(queue.request({ ...row, id: "req-1", action: " " }))
+  assert.strictEqual(exit2._tag, "Failure")
+  const exit3 = try Effect.exit(queue.request({ ...row, id: " req-1 ", action: "schedule_event" }))
+  assert.strictEqual(exit3._tag, "Failure")
+  const exit4 = try Effect.exit(queue.request({ ...row, id: "req-1", subjectUserId: " user-1 ", action: "schedule_event" }))
+  assert.strictEqual(exit4._tag, "Failure")
+})

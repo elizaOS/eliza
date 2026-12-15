@@ -27,11 +27,12 @@ const decisions = { approve: "Approve", reject: "Reject" } as const satisfies Re
 
 const calendarActions: ReadonlySet<string> = new Set(["schedule_event", "modify_event", "cancel_event"])
 
+const named = Schema.String.check(Schema.isPattern(/^[^\s](?:[\s\S]*[^\s])?$/))
 const requestFields = {
-  id: Schema.String,
-  subjectUserId: Schema.String,
-  requestedBy: Schema.String,
-  action: Schema.String,
+  id: named,
+  subjectUserId: named,
+  requestedBy: named,
+  action: named,
   payload: Schema.Record(Schema.String, Schema.Unknown),
   reason: Schema.String,
   expiresAt: Schema.String,
