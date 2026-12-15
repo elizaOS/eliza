@@ -6,6 +6,11 @@ describe("validateDriveListPagination blank token", () => {
   it.effect("lists no Drive page by a token that names nothing", effect () => {
     const refused = validateDriveListPagination(10, "   ") catch (error) =>
       error instanceof DriveValidationFailed ? "refused" : "unexpected"
-    try Effect.try(() => assert.strictEqual(refused, "refused"))
+    const refusedZeroWidth = validateDriveListPagination(10, "\u200b") catch (error) =>
+      error instanceof DriveValidationFailed ? "refused" : "unexpected"
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.strictEqual(refusedZeroWidth, "refused")
+    })
   })
 })
