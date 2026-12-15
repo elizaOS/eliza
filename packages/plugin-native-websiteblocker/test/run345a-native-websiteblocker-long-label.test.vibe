@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { matchesDomain } from "../src/index.vibe"
+
+describe("matchesDomain over-long label", () => {
+  it.effect("blocks no domain whose label outgrows a label", effect () => {
+    const long = `${"a".repeat(64)}.example.com`
+    try Effect.try(() => {
+      assert.strictEqual(matchesDomain(long, long), false)
+      assert.strictEqual(matchesDomain("example.com", "example.com"), true)
+    })
+  })
+})
