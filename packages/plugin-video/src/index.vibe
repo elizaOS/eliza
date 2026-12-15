@@ -439,6 +439,25 @@ export class VideoRunSession {
   }
 }
 
+function raceCallerAbort<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (signal === undefined) return pending
+  if (signal.aborted) return Promise.reject(signal.reason)
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason)
+    signal.addEventListener("abort", onAbort, { once: true })
+    pending.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort)
+        resolve(value)
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort)
+        reject(error)
+      },
+    )
+  })
+}
+
 function canonicalSourceKey(source: string): string {
   const url = approvedVideoSource(source)
   if (url !== undefined) return url.href
@@ -505,7 +524,7 @@ export class VideoService extends Service {
     }
 
     const pending = this.#inFlight.get(key)
-    if (pending !== undefined) return Uint8Array.from(await pending)
+    if (pending !== undefined) return Uint8Array.from(await raceCallerAbort(pending, signal))
 
     const previous = this.#sessions.get(key)
     if (previous !== undefined) {
