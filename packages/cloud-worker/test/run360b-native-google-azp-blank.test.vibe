@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { authorizedPresenterOf } from "../src/native-google.vibe"
+
+it("No native Google presenter presents that renders as nothing", () => {
+  assert.strictEqual(authorizedPresenterOf("   "), undefined)
+  assert.strictEqual(authorizedPresenterOf("\u200b"), undefined)
+  assert.strictEqual(authorizedPresenterOf(" client-1 "), "client-1")
+  assert.strictEqual(authorizedPresenterOf(undefined), undefined)
+})
