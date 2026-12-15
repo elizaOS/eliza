@@ -6,7 +6,7 @@ describe("gateway blank-rendering name", () => {
     const gateway = (stableId: string, name: string) => ({
       stableId, name, host: "gw.local", port: 18789, tlsEnabled: false, isLocal: true,
     })
-    const reply = { status: "ok", gateways: [gateway("gw-0", "\u200b"), gateway("gw-1", "Local Eliza")] }
+    const reply = { status: "ok", gateways: [gateway("gw-0", "\u200b"), gateway("gw-2", "\u2060"), gateway("gw-3", "\u00ad"), gateway("gw-1", "Local Eliza")] }
     const port = {
       startDiscovery: async () => reply,
       getDiscoveredGateways: async () => reply,
