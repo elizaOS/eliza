@@ -80,12 +80,16 @@ effect function run<A>(operation: TrustOperation, options: unknown, output: Sche
 }
 
 export effect function composeTrustSource(options: ComposeTrustOptions): ComposedTrustSource!TrustBuildFailed {
+  if (options.sharedSource.trim() === "" || options.cacheDirectory.trim() === "")
+    throw new TrustBuildFailed({ operation: "composeTrustSource", cause: new Error("A trust source path renders as nothing") })
   const policy = options.hostPolicy
   const hostPolicy = policy.schema === 2 ? { ...policy, runtimeExcludedAgentDirectories: [...policy.runtimeExcludedAgentDirectories] } : { ...policy }
   return try run("composeTrustSource", { ...options, hostPolicy }, ComposedTrustSource)
 }
 
 export effect function buildAndroidTrust(options: BuildAndroidTrustOptions): string!TrustBuildFailed {
+  if (options.source.trim() === "" || options.output.trim() === "")
+    throw new TrustBuildFailed({ operation: "buildAndroidTrust", cause: new Error("A trust build path renders as nothing") })
   const env = options.env === undefined ? undefined : { ...options.env }
   return try run("buildAndroidTrust", { ...options, toolchain: { ...options.toolchain }, env }, Schema.String)
 }

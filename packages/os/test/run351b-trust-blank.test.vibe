@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { buildAndroidTrust, TrustBuildFailed } from "../src/app-update/trust-build.vibe"
+
+it.effect("No trust build starts from a blank path", () => effect {
+  const refused = try Effect.flip(buildAndroidTrust({ source: "  ", output: "out", ldflags: "", toolchain: { go: "go", ndk: "ndk", target: "arm64", androidApi: 34, javaPackage: "example" } }))
+  try Effect.try(() => assert.instanceOf(refused, TrustBuildFailed))
+})
