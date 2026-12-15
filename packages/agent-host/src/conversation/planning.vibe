@@ -361,6 +361,8 @@ export interface ReadFirst {
   readonly reads: (params: Record<string, unknown>) => boolean
 }
 
+type OwedRead = ReadFirst & { readonly action: string }
+
 export const turnReadsFirst = new WeakMap<Action, (runtime: IAgentRuntime, message: Memory) => readonly ReadFirst[]>()
 
 export type ReplyCheck = (reply: string, steps: readonly PlannedStep[]) => Ungrounded | undefined
@@ -1144,7 +1146,15 @@ function plannedToolRunner(input: PlanInput, allActions: readonly Action[], name
   }
 }
 
-function oneHopDirectReply(batchSteps: readonly PlannedStep[], workCount: number, allSteps: readonly PlannedStep[], cutOff: boolean, hasReply: boolean): string | undefined {
+function oneHopDirectReply(
+  batchSteps: readonly PlannedStep[], workCount: number, allSteps: readonly PlannedStep[],
+  cutOff: boolean, hasReply: boolean, single?: OwedRead,
+): string | undefined {
+  const [first] = batchSteps
+  if (single && first) {
+    return first.action === single.action && first.result.verifiedUserFacing && first.result.userFacingText
+      ? first.result.userFacingText : single.notRead
+  }
   const allTerminal = batchSteps.length > 0
     && batchSteps.length === workCount
     && batchSteps.every((step) => step.result.success && step.result.turnComplete === true)
@@ -1204,19 +1214,37 @@ function plannerMetrics({ runtime, signal, system }: PlanInput, tools: readonly 
   return { ask, snapshot }
 }
 
+function matchesRead(read: OwedRead, call: ToolCall, named: ReadonlyMap<string, Action>): boolean {
+  const params = paramsOf(call)
+  if (params === undefined) return false
+  const target = unwrapCallTarget(call, params, named)
+  return target.callName === read.action && read.reads(recordedParams(target.action, target.params))
+}
+
 function readSatisfied(
-  { action, reads, requiresSuccess }: ReadFirst & { readonly action: string },
+  read: OwedRead,
   steps: readonly PlannedStep[],
   called: readonly ToolCall[],
   named: ReadonlyMap<string, Action>,
 ): boolean {
-  if (requiresSuccess) return steps.some((step) => step.action === action && step.result.success && reads(step.params))
-  return called.some((call) => {
-    const params = paramsOf(call)
-    if (params === undefined) return false
-    const unwrapped = unwrapCallTarget(call, params, named)
-    return unwrapped.callName === action && reads(recordedParams(unwrapped.action, unwrapped.params))
+  if (read.requiresSuccess) return steps.some((step) => step.action === read.action && step.result.success && read.reads(step.params))
+  return called.some((call) => matchesRead(read, call, named))
+}
+
+function workForTurn(
+  calls: readonly ToolCall[], single: OwedRead | undefined,
+  named: ReadonlyMap<string, Action>, cueByCall: WeakMap<ToolCall, string>,
+) {
+  const work = calls.filter(({ name }) => !messageServiceActions.has(name))
+  if (single && work.length > 1 && !work.every((call) => matchesRead(single, call, named))) {
+    return { refused: single.notRead }
+  }
+  const batch = cueOf(single ? work.slice(0, 1) : work)
+  batch.calls.forEach((call, index) => {
+    const cue = batch.cues[index]
+    if (cue !== undefined) cueByCall.set(call, cue)
   })
+  return batch
 }
 
 export async function planTurn(input: PlanInput, actions: readonly Action[]): Promise<PlannedTurn> {
@@ -1371,26 +1399,13 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
       conversation.push({ role: "user", content: "Note from the agent host: Your last response gave more than one terminal decision. None of its tools ran. Give one answer or a set of actions without a competing terminal decision." })
       continue plan
     }
-    const rawWork = taken >= maxPlanSteps ? [] : answered.toolCalls.filter(({ name }) => !messageServiceActions.has(name))
-    if (single && rawWork.length > 1) {
-      const equivalent = rawWork.every(call => {
-        const params = paramsOf(call)
-        if (!params) return false
-        const target = unwrapCallTarget(call, params, named)
-        return target.callName === single.action && single.reads(recordedParams(target.action, target.params))
-      })
-      if (!equivalent) {
-        prose = single.notRead
-        break plan
-      }
-      rawWork.splice(1)
+    const selected = workForTurn(taken >= maxPlanSteps ? [] : answered.toolCalls, single, named, cueByCall)
+    if ("refused" in selected) {
+      prose = selected.refused
+      break plan
     }
-    const { calls: work, cues: writtenCues } = cueOf(rawWork)
+    const { calls: work, cues: writtenCues } = selected
     const reply = holdPreview && work.length > 0 ? undefined : dispositions.find(({ name }) => name === "REPLY")
-    work.forEach((call, index) => {
-      const cue = writtenCues[index]
-      if (cue !== undefined) cueByCall.set(call, cue)
-    })
     const unwritten = writtenCallFree(answered.text)
     if (writtenMarkupOf(unwritten.markup, answered.toolCalls.length, markupAsked, maxPlanSteps - taken) === "AskForTheCall") {
       markupAsked = true
@@ -1437,13 +1452,7 @@ export async function planTurn(input: PlanInput, actions: readonly Action[]): Pr
       })
       cutOff = ran.cutOff
       transcript.push(recordedExchangeOf(batch.content, work, ran.toolResults))
-      if (single && steps.length > earlierSteps) {
-        const step = steps[earlierSteps]
-        prose = step?.action === single.action && step.result.verifiedUserFacing && step.result.userFacingText
-          ? step.result.userFacingText : single.notRead
-        break plan
-      }
-      const directReply = oneHopDirectReply(steps.slice(earlierSteps), work.length, steps, cutOff, reply !== undefined)
+      const directReply = oneHopDirectReply(steps.slice(earlierSteps), work.length, steps, cutOff, reply !== undefined, single)
       if (directReply !== undefined) { prose = directReply; completedInOneHop = true }
       if (!completedInOneHop && typeof batch.content === "string" && reply === undefined && plansOn(cutOff, taken, work.length, false)) conversation.push({ role: "user", content: deliveredCueNote(batch.content, ran.coached) })
     }
