@@ -8,6 +8,9 @@ describe("parseAndroidAxTree duplicate nodes", () => {
       bounds: [0, 0, 10, 10], clickable: true, editable: false, password: false,
     })
     const scene = parseAndroidAxTree([node("7", "Save"), node("7", "Save again"), node("8", "Cancel")] as never)
-    try Effect.try(() => assert.deepStrictEqual(scene.map((entry) => entry.id), ["a100-7", "a100-8"]))
+    try Effect.try(() => {
+      assert.deepStrictEqual(scene.map((entry) => entry.id), ["a100-7", "a100-8"])
+      assert.deepStrictEqual(scene.map((entry) => entry.label), ["Save", "Cancel"])
+    })
   })
 })

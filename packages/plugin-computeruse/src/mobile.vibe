@@ -199,6 +199,7 @@ export function normalizeAndroidAxNode(node: AndroidAxNode, displayId = ANDROID_
 }
 
 export function parseAndroidAxTree(nodes: readonly AndroidAxNode[], displayId = ANDROID_LOGICAL_DISPLAY_ID): SceneAxNode[] {
+  // Duplicate listings of one node id keep the first listing's content.
   const seen = new Set<string>()
   return nodes.map((node) => normalizeAndroidAxNode(node, displayId)).filter((node) => {
     if (seen.has(node.id)) return false
