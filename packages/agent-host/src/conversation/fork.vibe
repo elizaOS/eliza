@@ -52,7 +52,10 @@ module node {
 
   const sourceId = 1
   const forkKey = (record: ConversationRecord) => `conversation-forks:${record.id}`
-  export const forkTitle = (title: string) => `${title} · edit`
+  export const forkTitle = (title: string) => {
+    const named = title.trim() || "Untitled"
+    return named.endsWith(" · edit") ? named : `${named} · edit`
+  }
   export const textDigest = (text: string) => createHash("sha256").update(text).digest("hex")
   const failure = (status: number, error: string) => ({ status, body: { error } })
 
