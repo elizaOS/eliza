@@ -8,6 +8,12 @@ describe("fileArchive padded duplicate path", () => {
       { path: "dir/a.txt", bytes },
       { path: " dir / a.txt ", bytes },
     ]) catch (error) => error instanceof ArchiveRefused ? "refused" : "unexpected"
-    try Effect.try(() => assert.strictEqual(refused, "refused"))
+    const single = try fileArchive([{ path: " dir / a.txt ", bytes }])
+    const text = try tryPromise(() => single.text())
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.include(text, "dir/a.txt")
+      assert.notInclude(text, " dir / a.txt ")
+    })
   })
 })
