@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { pcmOf } from "../src/voice/live-asr.vibe"
+
+it("A live frame counts the samples its pcm holds", () => {
+  const frame = { pcm16: "AQACAA==", sampleRate: 16000, channels: 1, samples: 99, timestamp: 0 }
+  assert.strictEqual(typeof pcmOf(frame), "string")
+  assert.deepStrictEqual([...(pcmOf({ ...frame, samples: 2 }) as Uint8Array)], [1, 0, 2, 0])
+})
