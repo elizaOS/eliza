@@ -1,7 +1,16 @@
-// spec/console/index.md, "The log keeps the newest 50 reports"; spec/console/index.md, "The launch token leaves the console server only in the launch frame and the proxied bearer"
-import { always } from "@antithesishq/bombadil";
-import { extract } from "@antithesishq/bombadil/browser";
+// spec/console/index.md, "Opening or reconnecting a tab shows the server's current link and recent reports"; spec/console/index.md, "The log keeps the newest 50 reports"; spec/console/index.md, "The launch token leaves the console server only in the launch frame and the proxied bearer"
+import { always, eventually } from "@antithesishq/bombadil";
+import { actions, extract } from "@antithesishq/bombadil/browser";
 export * from "@antithesishq/bombadil/browser/defaults";
+
+const booting = extract(({ document }) => document.getElementById("root")?.childElementCount === 0);
+const filterReady = extract(({ document }) => {
+  const filter = document.querySelector<HTMLInputElement>('main input[aria-label="Filter"]');
+  return filter !== null && !filter.disabled && !filter.readOnly && filter.getClientRects().length > 0;
+});
+
+export const waitForFirstRender = actions(() => booting.current ? ["Wait"] : []);
+export const consoleBecomesInteractive = always(eventually(() => filterReady.current).within(10, "seconds"));
 
 const logWithinLimit = extract(({ document }) => {
   const list = document.querySelector<HTMLOListElement>('ol[aria-label="Changes"]');
