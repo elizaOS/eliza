@@ -1,0 +1,36 @@
+// spec/core/batchProcessor.md, "Story: Process every batch item with independent outcomes"
+import { assert, describe, it } from "@effect/vitest"
+import { BatchProcessor } from "../src/utils/batch-queue.vibe"
+
+describe("BatchProcessor attempt cap", () => {
+  it("still processes an item when the attempt cap is NaN", async () => {
+    const processed: string[] = []
+    const processor = new BatchProcessor<string>({
+      maxParallel: 1,
+      maxAttemptsCap: Number.NaN,
+      process: async (item) => {
+        processed.push(item)
+      },
+    })
+    const outcomes = await processor.processBatch(["only"])
+    assert.deepStrictEqual(processed, ["only"])
+    assert.strictEqual(outcomes[0]?.success, true)
+  })
+
+  it("gives a failing item exactly one attempt under a fractional cap below two", async () => {
+    let calls = 0
+    const processor = new BatchProcessor<string>({
+      maxParallel: 1,
+      maxAttemptsCap: 1.5,
+      retryPolicy: { minDelayMs: 0, maxDelayMs: 0 },
+      process: async () => {
+        calls += 1
+        throw new Error("nope")
+      },
+    })
+    const outcomes = await processor.processBatch(["only"])
+    assert.strictEqual(calls, 1)
+    assert.strictEqual(outcomes[0]?.success, false)
+    assert.strictEqual(outcomes[0]?.retryCount, 0)
+  })
+})
