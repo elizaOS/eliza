@@ -59,6 +59,14 @@ const accountInvitation = (publicContent: string, attributes = "", extra = "", p
   page(`<main><section ${attributes} style="height:55vh"><p>${prompt}</p><a href="/signin">Sign in</a>${extra}</section>${publicContent}</main>`);
 const publicPanel = (attributes = "") => `<section ${attributes}><h2>Public information</h2><a href="/help">Help center</a></section>`;
 const pages: Record<string, string> = {
+  [`${shop}/message-list`]: page(`
+    ${"<div>".repeat(20)}
+      <section id="inbox"><button type="button" onclick="document.querySelector('output').textContent='Message opened'">Open message</button><button type="button">Archive message</button></section>
+      <section id="draft"><button type="button">First draft</button></section>
+      <section id="draft"><button type="button">Second draft</button></section>
+      <output>Message list</output>
+    ${"</div>".repeat(20)}
+  `),
   [`${shop}/article`]: page(`<nav>Menus</nav><article><p>Current article</p><p hidden>Not displayed</p><a href="/"><span>Verification code 123456</span></a><iframe src="${partner}/statement-frame"></iframe></article>`),
   [`${shop}/signin`]: page(`<h1>Welcome back</h1><northfield-login></northfield-login><sealed-box></sealed-box><script>
     customElements.define("northfield-login", class extends HTMLElement { connectedCallback() { this.attachShadow({ mode: "open" }).innerHTML = '<form><label>Username <input id="shadow-user" name="username"></label><label>Password <input id="shadow-pass" type="password"></label><button type="button" id="shadow-next">Next</button><p id="echo"></p></form>'; } });
@@ -553,6 +561,20 @@ describe('The WebView runs the page reader Chromium runs (spec/os/browser/pageCo
       }
     });
     expect((await rows()).some(({ tableRow }) => tableRow !== undefined)).toBe(false);
+  });
+
+  it("targets a deeply nested control only through its unique ancestor and its own binding", async () => {
+    await open(`${shop}/message-list`);
+    const state = await snapshot();
+    const target = "#inbox > button:nth-of-type(1)";
+    expect(find(state, "Open message").targetSelector).toBe(target);
+    expect(find(state, "First draft").targetSelector).toBeNull();
+    expect(await refusal(state, "click", "First draft", { taskPolicy: policy("#draft > button:nth-of-type(1)") })).toBe("POLICY_BLOCKED");
+    expect(await refusal(state, "click", "Archive message", { taskPolicy: policy(target) })).toBe("POLICY_BLOCKED");
+    expect(await presses()).toEqual([]);
+    expect(await act(state, "click", "Open message", { taskPolicy: policy(target) })).toMatchObject({ dispatched: true });
+    expect(await tab.locator("output").textContent()).toBe("Message opened");
+    expect(await refusal(state, "click", "Open message", { taskPolicy: policy(target) })).toBe("STALE_REF");
   });
 
   it("answers a snapshot through installControlChannel in its own isolated world as page-command.mjs does", async () => {

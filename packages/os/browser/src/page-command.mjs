@@ -1,3 +1,4 @@
+// spec/os/browser/pageCommands.md, "Story: Run a website task step only on the page it was planned for"
 /** Fixed DOM operations shared by Chromium and embedded native pages. No host imports. */
 
 /**
@@ -1528,12 +1529,12 @@ export function pageCommand(
     };
     const localSelector = (node, scope) => {
       if (node === scope.documentElement) return "html";
-      const unique = (selector) => {
+      const unique = (selector, candidate = node) => {
         try {
           return (
             selector.length <= 256 &&
             scope.querySelectorAll(selector).length === 1 &&
-            scope.querySelector(selector) === node
+            scope.querySelector(selector) === candidate
           );
         } catch {
           return false;
@@ -1556,7 +1557,7 @@ export function pageCommand(
         item && item !== scope.documentElement;
         item = item.parentElement
       ) {
-        if (item !== node && item.id && unique(`#${CSS.escape(item.id)}`)) {
+        if (item !== node && item.id && unique(`#${CSS.escape(item.id)}`, item)) {
           path.unshift(`#${CSS.escape(item.id)}`);
           anchoredById = true;
           break;
