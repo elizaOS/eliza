@@ -35,7 +35,7 @@ export function Button({ variant, size, loading = false, asChild = false, type =
   const off = disabled || loading;
   const state = asChild ? off && { "aria-disabled": true, tabIndex: -1, onClickCapture: (event: MouseEvent) => { event.preventDefault(); event.stopPropagation(); } } : { type, disabled: off };
   return (
-    <Comp aria-busy={loading || undefined} className={cn(buttonVariants({ variant, size }), className)} {...props} {...state}>
+    <Comp {...props} aria-busy={loading ? true : props["aria-busy"]} className={cn(buttonVariants({ variant, size }), className)} {...state}>
       {loading && <Spinner size="sm" aria-hidden />}
       <Slottable>{children}</Slottable>
     </Comp>
