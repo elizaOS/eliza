@@ -449,7 +449,8 @@ export effect function readActivation(): void!!(LauncherUpdates | LauncherActiva
     try Effect.ignore(page.send({ type: "read", activation, bridge, stage: read.paused ? "Paused" : "Preparing", canContinue: read.canContinue, automatic: read.automatic }))
     return
   }
-  const ending: Settlement = Option.isSome(read.outcome) ? settlements[read.outcome.value] ?? "Unknown" : "Gone"
+  const outcome = Option.isSome(read.outcome) ? read.outcome.value : undefined
+  const ending: Settlement = outcome === undefined ? "Gone" : Object.hasOwn(settlements, outcome) ? settlements[outcome] : "Unknown"
   try Effect.ignore(page.send({ type: "endUpdate", activation, bridge, ending, resume: read.resume, idle: read.idle }))
 }
 
