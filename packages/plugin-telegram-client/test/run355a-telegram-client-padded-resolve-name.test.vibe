@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { telegramAccountClient } from "../src/client.vibe"
+
+describe("telegramAccountClient padded resolve name", () => {
+  it.effect("resolves the person its padded name names", effect () => {
+    const calls: string[] = []
+    const transport = {
+      effect request(_method: string, path: string) {
+        calls.push(path)
+        return { status: 200, body: { id: 1, firstName: "Ada" } }
+      },
+    }
+    const client = telegramAccountClient(transport as never)
+    try client.resolve(" ada ")
+    try Effect.try(() => assert.deepStrictEqual(calls, ["/api/telegram/account/resolve?name=ada"]))
+  })
+})
