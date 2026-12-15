@@ -1,0 +1,33 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
+import { assert, it } from "@effect/vitest"
+import { mcpParseEnvId, mcpParseEnvText } from "../src/service.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpParseEnvText("\u200b"), undefined)
+  assert.strictEqual(mcpParseEnvText("\u2800"), undefined)
+  assert.strictEqual(mcpParseEnvText("\uFFFC"), undefined)
+  assert.strictEqual(mcpParseEnvText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpParseEnvText("\u11A7"), undefined)
+  assert.strictEqual(mcpParseEnvText("\u11FF"), undefined)
+  assert.strictEqual(mcpParseEnvText("\u0301"), undefined)
+  assert.strictEqual(mcpParseEnvText("\uFFFF"), undefined)
+  assert.strictEqual(mcpParseEnvText("\uD800"), undefined)
+  assert.strictEqual(mcpParseEnvText("\uE000"), undefined)
+  assert.strictEqual(mcpParseEnvText("\u0378"), undefined)
+  assert.strictEqual(mcpParseEnvText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpParseEnvText("report\u200b"), "report")
+  assert.strictEqual(mcpParseEnvText("Ana \u0301"), "Ana")
+  assert.strictEqual(mcpParseEnvText("status"), "status")
+  assert.strictEqual(mcpParseEnvText("class"), "class")
+  assert.strictEqual(mcpParseEnvText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(mcpParseEnvText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpParseEnvText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("parse no MCP server env entry with a blank-rendering key or value", () => {
+  assert.strictEqual(mcpParseEnvId("API_TOKEN"), "API_TOKEN")
+  assert.strictEqual(mcpParseEnvId("\u200b"), undefined)
+  assert.strictEqual(mcpParseEnvId("API\u200b_TOKEN"), undefined)
+  assert.strictEqual(mcpParseEnvText("token-1"), "token-1")
+  assert.strictEqual(mcpParseEnvText("\u200b"), undefined)
+})
