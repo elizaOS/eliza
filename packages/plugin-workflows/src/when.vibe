@@ -42,12 +42,12 @@ export function askedDay(named: string | undefined, now: number, timeZone: strin
 }
 
 export function clockWords(at: number, timeZone: string): string {
-  if (!Number.isFinite(at)) return ""
+  if (!Number.isFinite(at) || Math.abs(at) > 8640000000000000) return ""
   return formatted(at, timeZone, { hour: "numeric", minute: "2-digit" }) ?? new Date(at).toISOString()
 }
 
 export function instantWords(at: number, timeZone: string): string {
-  if (!Number.isFinite(at)) return ""
+  if (!Number.isFinite(at) || Math.abs(at) > 8640000000000000) return ""
   return formatted(at, timeZone, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) ?? new Date(at).toISOString()
 }
 

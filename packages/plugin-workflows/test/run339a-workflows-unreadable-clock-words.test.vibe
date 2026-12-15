@@ -6,6 +6,8 @@ describe("clockWords unreadable instant", () => {
     try Effect.try(() => {
       assert.strictEqual(clockWords(Number.NaN, "UTC"), "")
       assert.strictEqual(instantWords(Number.POSITIVE_INFINITY, "UTC"), "")
+      assert.strictEqual(clockWords(1e20, "UTC"), "")
+      assert.strictEqual(instantWords(-1e20, "UTC"), "")
     })
   })
 })
