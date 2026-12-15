@@ -282,6 +282,20 @@ public final class DeviceKeyJourney {
           brokerBearers.add("lease");
           answer(x, 200, "{\"event\":{\"externalId\":\"ev_1\"}}");
         }
+        case "GET /api/v1/eliza/google/drive/about" -> {
+          String bearer = bearer(x);
+          if (live.containsKey(bearer)) { brokerBearers.add("key"); answer(x, 403, "{\"error\":\"forbidden\",\"reason\":\"device_key_not_allowed\"}"); return; }
+          if (!leaseAccess(bearer, now)) { answer(x, 401, "{\"error\":\"authentication_required\",\"reason\":\"credential_unknown\"}"); return; }
+          brokerBearers.add("lease");
+          answer(x, 200, "{\"storageQuota\":{\"usage\":\"1024\"}}");
+        }
+        case "GET /api/v1/eliza/google/drive/files" -> {
+          String bearer = bearer(x);
+          if (live.containsKey(bearer)) { brokerBearers.add("key"); answer(x, 403, "{\"error\":\"forbidden\",\"reason\":\"device_key_not_allowed\"}"); return; }
+          if (!leaseAccess(bearer, now)) { answer(x, 401, "{\"error\":\"authentication_required\",\"reason\":\"credential_unknown\"}"); return; }
+          brokerBearers.add("lease");
+          answer(x, 200, "{\"files\":[]}");
+        }
         case "GET /api/v1/models" -> {
           if (!live.containsKey(bearer(x))) { answer(x, 401, "{\"error\":\"authentication_required\",\"reason\":\"credential_unknown\"}"); return; }
           if (failNextModel) { failNextModel = false; answer(x, 503, "{\"error\":\"service_unavailable\"}"); return; }
@@ -542,6 +556,8 @@ public final class DeviceKeyJourney {
         seen.add(take("brokerCalendarListForOwner", GoogleBrokerJourney.read(ownerEndpoint, "/api/v1/eliza/google/calendar/calendars?grantId=g1")));
         seen.add(take("brokerCalendarFeedForOwner", GoogleBrokerJourney.read(ownerEndpoint, "/api/v1/eliza/google/calendar/feed?grantId=g1&calendarId=primary&expectedAccountId=sub1&timeMin=2026-12-09T00%3A00%3A00.000Z&timeMax=2026-12-10T00%3A00%3A00.000Z&timeZone=UTC")));
         seen.add(take("brokerCalendarEventForOwner", GoogleBrokerJourney.read(ownerEndpoint, "/api/v1/eliza/google/calendar/events/ev_1?grantId=g1&calendarId=primary")));
+        seen.add(take("brokerDriveAboutForOwner", GoogleBrokerJourney.read(ownerEndpoint, "/api/v1/eliza/google/drive/about?side=owner&grantId=g1")));
+        seen.add(take("brokerDriveFilesForOwner", GoogleBrokerJourney.read(ownerEndpoint, "/api/v1/eliza/google/drive/files?side=owner&grantId=g1&pageSize=10")));
         seen.add(take("brokerReadForAnotherOwner", GoogleBrokerJourney.read(broker.open(new AgentCredentials.Account("user-2", ACCOUNT.organizationId())), accounts)));
       }
       seen.add(take("brokerBearers", String.join(",", cloud.brokerBearers)));
