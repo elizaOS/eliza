@@ -14,7 +14,7 @@ export type EmbeddedApk =
 
 export effect function apkSource(name: string, declaration: string, keysDir?: string) {
   const path = try Path.Path
-  const source = declaration.replace(/\.x509\.pem$/, "")
+  const source = declaration.replace(/\.x509\.pem$/i, "")
   const relative = safeSource.test(source) && source.split("/").every((part) => part !== "." && part !== "..")
   const enrolled = keysDir !== undefined && keyName.test(path.basename(source)) && path.join(keysDir, path.basename(source)) === source
   if (source === declaration || (!relative && !enrolled)) throw new SigningRefused({ reason: `Unrecognized APK source key for ${name}` })
@@ -23,7 +23,7 @@ export effect function apkSource(name: string, declaration: string, keysDir?: st
 
 export effect function packageBytes(zip: string, entry: string) {
   const bytes = try archiveEntry(zip, entry, 512 * 1024 * 1024)
-  if (!entry.endsWith(".capex")) return bytes
+  if (!/\.capex$/i.test(entry)) return bytes
   const [apex] = try readAndroidArtifactEntryBuffers(entry, ["original_apex"], { artifactBytes: bytes, label: "compressed APEX" })
   if (apex === undefined) throw new SigningRefused({ reason: `Cannot open compressed APEX ${entry}` })
   return apex
@@ -51,7 +51,7 @@ export effect function embeddedApks(zip: string, entry: string, rows: ReadonlyMa
         const file = path.join(directory, name)
         const info = try files.lstat(file)
         if (info.type === "Directory") directories.push(file)
-        if (!name.endsWith(".apk")) continue
+        if (!/\.apk$/i.test(name)) continue
         const relative = path.relative(root, file)
         const row = rows.get(name)
         if (info.type !== "File" || row?.certificate === undefined) {

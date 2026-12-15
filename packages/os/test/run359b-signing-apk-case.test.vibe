@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { Effect } from "effect"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { apkSource } from "../src/image/signing-apex.vibe"
+
+it("An embedded apk signs however its extension is cased", async () => {
+  const source = await Effect.runPromise(Effect.provide(apkSource("APP.APK", "keys/app.X509.PEM"), NodeServices.layer))
+  assert.strictEqual(source, "keys/app")
+})
