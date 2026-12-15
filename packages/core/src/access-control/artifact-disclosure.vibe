@@ -10,18 +10,22 @@ import type {
 import type { UUID } from "../types/primitives.vibe"
 import { validateUuid } from "../utils/uuid.vibe"
 import { actorFromAccessContext, canReadScope } from "./filter.vibe"
-import { isMemoryScope, parseShareGrantList } from "./memory-scope.vibe"
+import { isMemoryScope } from "./memory-scope.vibe"
 
 export type ArtifactDisclosure = "full" | "redacted" | "none"
 
 const INVISIBLE_TEXT_RE =
-  /[\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180e\u2800\u3164\ufe00-\ufe0f\uffa0\u{e0100}-\u{e01ef}]/gu
+  /[\p{Cc}\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180e\u2800\u3164\ufe00-\ufe0f\uffa0\u{e0100}-\u{e01ef}]+/gu
+
+const LEADING_COMBINING_MARK_RE = /^\p{M}/u
+
+const corruptGrantLists = new WeakSet<object>()
+const corruptShareMetadata = new WeakSet<object>()
 
 function hasVisibleText(value: unknown): value is string {
-  return (
-    typeof value === "string"
-    && value.replace(INVISIBLE_TEXT_RE, "").trim().length > 0
-  )
+  if (typeof value !== "string") return false
+  const visible = value.replace(INVISIBLE_TEXT_RE, "").trim()
+  return visible.length > 0 && !LEADING_COMBINING_MARK_RE.test(visible)
 }
 
 function isRecordObject(value: unknown): value is Record<string, unknown> {
@@ -34,18 +38,72 @@ export interface ParsedArtifactShareMetadata {
   roomSnapshot?: ArtifactRoomSnapshot
 }
 
+function parseStrictArtifactShareGrants(
+  value: unknown,
+): { grants: ArtifactShareGrant[]; corrupt: boolean } {
+  if (value === undefined) return { grants: [], corrupt: false }
+  if (!Array.isArray(value)) return { grants: [], corrupt: true }
+  const out: ArtifactShareGrant[] = []
+  for (let index = 0; index < value.length; index++) {
+    if (!(index in value)) return { grants: [], corrupt: true }
+    const entry = value[index]
+    if (!isRecordObject(entry)) return { grants: [], corrupt: true }
+    const entityId = validateUuid(entry.entityId)
+    const mode = entry.mode
+    if (!entityId || (mode !== "full" && mode !== "redacted")) {
+      return { grants: [], corrupt: true }
+    }
+    let grantedBy: UUID | undefined
+    if (entry.grantedBy !== undefined) {
+      const parsedGrantedBy = validateUuid(entry.grantedBy)
+      if (!parsedGrantedBy) return { grants: [], corrupt: true }
+      grantedBy = parsedGrantedBy
+    }
+    let grantedAtMs: number | undefined
+    if (entry.grantedAtMs !== undefined) {
+      if (
+        typeof entry.grantedAtMs !== "number"
+        || !Number.isFinite(entry.grantedAtMs)
+        || entry.grantedAtMs < 0
+      ) {
+        return { grants: [], corrupt: true }
+      }
+      grantedAtMs = entry.grantedAtMs
+    }
+    out.push({
+      entityId,
+      mode,
+      ...(grantedBy ? { grantedBy } : {}),
+      ...(grantedAtMs !== undefined ? { grantedAtMs } : {}),
+    })
+  }
+  return { grants: out, corrupt: false }
+}
+
 export function parseArtifactShareMetadata(
   metadata: unknown,
 ): ParsedArtifactShareMetadata {
   if (!isRecordObject(metadata)) return { grants: [] }
   const share = metadata.share
-  if (!isRecordObject(share)) return { grants: [] }
-  const grants = parseShareGrantList(share.grants)
+  if (share === undefined) return { grants: [] }
+  if (!isRecordObject(share)) {
+    const grants: ArtifactShareGrant[] = []
+    const result: ParsedArtifactShareMetadata = { grants }
+    corruptGrantLists.add(grants)
+    corruptShareMetadata.add(result)
+    return result
+  }
+  const parsedGrants = parseStrictArtifactShareGrants(share.grants)
   const roomSnapshot = parseArtifactShareRoomSnapshot(share.roomSnapshot)
-  return {
-    grants,
+  const result: ParsedArtifactShareMetadata = {
+    grants: parsedGrants.grants,
     ...(roomSnapshot ? { roomSnapshot } : {}),
   }
+  if (parsedGrants.corrupt) {
+    corruptGrantLists.add(parsedGrants.grants)
+    corruptShareMetadata.add(result)
+  }
+  return result
 }
 
 export function parseArtifactShareGrants(
@@ -112,6 +170,7 @@ export function resolveArtifactDisclosure(
   agentId: UUID,
 ): ArtifactDisclosure {
   if (!isRecordObject(record)) return "none"
+  if (!isMemoryScope(record.scope)) return "none"
   if (!ctx) return "full"
   if (!isRecordObject(ctx)) return "none"
   if (!hasVisibleText(ctx.requesterEntityId)) return "none"
@@ -121,12 +180,26 @@ export function resolveArtifactDisclosure(
   const actor = actorFromAccessContext(ctx, agentId)
 
   if (actor.role === "OWNER" || actor.role === "ADMIN") return "full"
-  const grants = record.grants !== undefined
-    ? record.grants
-    : isRecordObject(record.share)
-    ? record.share.grants
-    : undefined
-  if (grants !== undefined && !Array.isArray(grants)) return "none"
+  let grants: readonly ArtifactShareGrant[] | undefined
+  if (record.grants !== undefined) {
+    if (!Array.isArray(record.grants) || corruptGrantLists.has(record.grants)) {
+      return "none"
+    }
+    grants = record.grants
+  } else if (record.share !== undefined) {
+    if (!isRecordObject(record.share) || corruptShareMetadata.has(record.share)) {
+      return "none"
+    }
+    if (record.share.grants !== undefined) {
+      if (
+        !Array.isArray(record.share.grants)
+        || corruptGrantLists.has(record.share.grants)
+      ) {
+        return "none"
+      }
+      grants = record.share.grants
+    }
+  }
   let hasFullGrant = false
   let hasRedactedGrant = false
   if (grants !== undefined) {
@@ -134,22 +207,19 @@ export function resolveArtifactDisclosure(
       if (!(index in grants)) return "none"
       const grant = grants[index]
       if (!isRecordObject(grant)) return "none"
+      if (!hasVisibleText(grant.entityId)) return "none"
+      if (grant.mode !== "full" && grant.mode !== "redacted") return "none"
       if (grant.entityId !== ctx.requesterEntityId) continue
       if (grant.mode === "full") {
         hasFullGrant = true
-        continue
-      }
-      if (grant.mode === "redacted") {
+      } else {
         hasRedactedGrant = true
-        continue
       }
-      return "none"
     }
   }
   if (hasRedactedGrant) return "redacted"
   if (hasFullGrant) return "full"
 
-  if (!isMemoryScope(record.scope)) return "none"
   if (
     actor.role === "UNRESOLVED"
     && record.scope !== "global"
