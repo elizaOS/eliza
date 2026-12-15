@@ -1,0 +1,10 @@
+import { assert, describe, it } from "@effect/vitest"
+import { filterUnindexedAssetIds } from "../src/index.vibe"
+
+describe("filterUnindexedAssetIds zero-width asset identity", () => {
+  it.effect("indexes no asset twice under the identity its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.deepStrictEqual(filterUnindexedAssetIds(["asset\u200b-1", "asset-2", "asset\u200b-2"], ["asset-1"]), ["asset-2"])
+    })
+  })
+})
