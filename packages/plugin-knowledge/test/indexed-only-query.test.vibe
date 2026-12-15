@@ -1,0 +1,28 @@
+// spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document's removal state"
+import { assert, describe, it } from "@effect/vitest"
+import { knowledgeRoutes, type KnowledgeRouteService } from "../src/index.vibe"
+
+describe("Knowledge indexed-only query flag (spec/knowledge/index.md, \"Access follows the document owner, the resolved sharing audience, and the document's removal state\")", () => {
+  it.effect("Reads an indexed-only flag however its case or padding names it (spec/knowledge/index.md, \"Access follows the document owner, the resolved sharing audience, and the document's removal state\")", () => effect {
+    const seen: boolean[] = []
+    const service = {
+      listDocuments: async (_viewer: string, indexedOnly: boolean) => {
+        seen.push(indexedOnly)
+        return []
+      },
+    } as unknown as KnowledgeRouteService
+    const routes = knowledgeRoutes(async () => service)
+    const listRoute = routes.find((r) => r.method === "GET" && r.path === "/api/knowledge/documents")
+    try Effect.try(() => assert.notStrictEqual(listRoute, undefined))
+    for (const value of ["true", "True", " TRUE ", "false", "yes"]) {
+      const reply = try promise(() => listRoute!.handler({
+        principalId: "viewer-1",
+        parameters: new Map(),
+        query: new Map([["indexedOnly", value]]),
+        body: undefined,
+      }))
+      try Effect.try(() => assert.strictEqual(reply.status, 200))
+    }
+    try Effect.try(() => assert.deepStrictEqual(seen, [true, true, true, false, false]))
+  })
+})
