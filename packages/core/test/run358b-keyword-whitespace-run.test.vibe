@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { validateActionKeywords } from "../src/actions/validation.vibe"
+
+it("An action keyword matches across however its words are spaced", () => {
+  assert.isTrue(validateActionKeywords({ content: { text: "hello\n  world" } } as never, [], ["hello world"]))
+  assert.isTrue(validateActionKeywords({ content: { text: "hello world" } } as never, [], ["hello   world"]))
+  assert.isFalse(validateActionKeywords({ content: { text: "hello there" } } as never, [], ["hello world"]))
+})
