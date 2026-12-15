@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { cacheDirectivesOf } from "../src/client/maps.vibe"
+
+it("Must-revalidate survives beside no-cache", () => {
+  assert.deepStrictEqual(cacheDirectivesOf("no-cache, must-revalidate"), { maxAge: 0, staleWhileRevalidate: 0, mustRevalidate: true })
+  assert.deepStrictEqual(cacheDirectivesOf("no-store"), { maxAge: 0, staleWhileRevalidate: 0, mustRevalidate: false })
+})

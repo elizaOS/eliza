@@ -49,7 +49,7 @@ export function cacheDirectivesOf(header: string | null | undefined): CacheDirec
     const given = directives.filter((directive) => directive.name === name)
     return given.length === 1 ? deltaSecondsOf(given[0].value) : 0
   }
-  if (directives.some(({ name }) => name === "no-store" || name === "no-cache")) return { maxAge: 0, staleWhileRevalidate: 0, mustRevalidate: false }
+  if (directives.some(({ name }) => name === "no-store" || name === "no-cache")) return { maxAge: 0, staleWhileRevalidate: 0, mustRevalidate: directives.some(({ name }) => name === "must-revalidate") }
   return { maxAge: seconds("max-age"), staleWhileRevalidate: seconds("stale-while-revalidate"), mustRevalidate: directives.some(({ name }) => name === "must-revalidate") }
 }
 
