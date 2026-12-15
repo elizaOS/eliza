@@ -1,8 +1,11 @@
 import { assert, it } from "@effect/vitest"
-import { machineRows } from "../src/store/rows.vibe"
+import { machineRows, outputRows } from "../src/store/rows.vibe"
 
 it("No machine rows build over a table name that is not a name", () => {
   assert.throws(() => machineRows("holds; DROP TABLE holds", {} as never))
   assert.throws(() => machineRows("   ", {} as never))
   assert.strictEqual(machineRows("holds", { initial: 0, decodeState: (input: unknown) => input, apply: (state: number) => state } as never).table, "holds")
+  assert.throws(() => outputRows("holds; DROP TABLE holds", {} as never))
+  assert.throws(() => outputRows("   ", {} as never))
+  assert.strictEqual(outputRows("holds", { initial: 0, decodeState: (input: unknown) => input, apply: (state: number) => ({ state }) } as never).table, "holds")
 })
