@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { GoalDirectory, inMemoryGoalDirectory, listGoalHistory } from "../src/index.vibe"
+
+describe("goal check-in duplicates", () => {
+  it.effect("records each goal check-in once however often it is submitted", effect () => {
+    const ownerId = "00000000-0000-4000-8000-0000000000aa"
+    const entry = { reviewOwner: ownerId, reviewGoal: "goal-piano", recordedAt: 1000, reviewText: "Started chord drills" }
+    const directory = try inMemoryGoalDirectory({ checkins: [entry, entry] })
+    provide GoalDirectory = directory {
+      const history = try listGoalHistory(ownerId, "goal-piano")
+      try Effect.try(() => assert.strictEqual(history.length, 1))
+    }
+  })
+})
