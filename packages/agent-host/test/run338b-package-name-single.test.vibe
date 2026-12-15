@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { isValidPackageName } from "../src/notifications/classifier.vibe"
+
+it("A one-segment package name is valid", () => {
+  assert.strictEqual(isValidPackageName("android"), true)
+  assert.strictEqual(isValidPackageName("com.example.app"), true)
+  assert.strictEqual(isValidPackageName("com..app"), false)
+})
