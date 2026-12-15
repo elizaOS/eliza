@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { scoreEndOfTurnHeuristic } from "../src/voice/heuristics.vibe"
+
+it("A finished utterance is heard inside its closing quote", () => {
+  assert.strictEqual(scoreEndOfTurnHeuristic('is it done?"'), 0.95)
+  assert.strictEqual(scoreEndOfTurnHeuristic('"stop."'), 0.95)
+  assert.strictEqual(scoreEndOfTurnHeuristic("the cat sat down"), 0.5)
+})
