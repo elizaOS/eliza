@@ -1,0 +1,45 @@
+import { assert, describe, it } from "@effect/vitest"
+import { GatewaySessionRefused, gatewayMachine, openManagedGatewaySession } from "../src/index.vibe"
+
+describe("openManagedGatewaySession blank session", () => {
+  it.effect("opens no managed session under a session identity that renders as nothing", effect () => {
+    const port = {
+      connect: async () => ({ connected: true, sessionId: "   " }),
+      disconnect: async () => {},
+      getConnectionInfo: async () => ({ url: "wss://gw-a.local", sessionId: "   " }),
+      addListener: async () => ({ remove: async () => {} }),
+    }
+    provide gatewayMachine() {
+      const refused = Effect.scoped(openManagedGatewaySession({ url: "wss://gw-a.local" }, port as never)) catch (error) =>
+        error instanceof GatewaySessionRefused ? "refused" : "unexpected"
+      try Effect.try(() => assert.strictEqual(refused, "refused"))
+    }
+  })
+
+  it.effect("opens no managed session under a zero-width session identity", effect () => {
+    const port = {
+      connect: async () => ({ connected: true, sessionId: "\u200b" }),
+      disconnect: async () => {},
+      getConnectionInfo: async () => ({ url: "wss://gw-a.local", sessionId: "\u200b" }),
+      addListener: async () => ({ remove: async () => {} }),
+    }
+    provide gatewayMachine() {
+      const refused = Effect.scoped(openManagedGatewaySession({ url: "wss://gw-a.local" }, port as never)) catch (error) =>
+        error instanceof GatewaySessionRefused ? "refused" : "unexpected"
+      try Effect.try(() => assert.strictEqual(refused, "refused"))
+    }
+  })
+
+  it.effect("keeps the trimmed session identity of a padded session id", effect () => {
+    const port = {
+      connect: async () => ({ connected: true, sessionId: " abc " }),
+      disconnect: async () => {},
+      getConnectionInfo: async () => ({ url: "wss://gw-a.local", sessionId: " abc " }),
+      addListener: async () => ({ remove: async () => {} }),
+    }
+    provide gatewayMachine() {
+      const opened = try Effect.scoped(openManagedGatewaySession({ url: "wss://gw-a.local" }, port as never))
+      try Effect.try(() => assert.strictEqual(opened.sessionId, "abc"))
+    }
+  })
+})
