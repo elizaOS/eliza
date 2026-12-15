@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { slotOf } from "../src/image/ota-device.vibe"
+
+it("An ota slot reads however its suffix is spelled", () => {
+  assert.strictEqual(slotOf(" _A "), "SlotA")
+  assert.strictEqual(slotOf("B"), "SlotB")
+  assert.strictEqual(slotOf("c"), "NoSlot")
+  assert.strictEqual(slotOf(undefined), "NoSlot")
+})
