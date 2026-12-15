@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { validateApkIndexManifest } from "../src/release/manifest.vibe"
+
+it("An apk index whose default variant is padded reads", () => {
+  const digest = "a".repeat(64)
+  const entry = { schema: "grace-update/v1", variant: "tablet", versionCode: 42, versionName: "2.0.0", apkUrl: "https://example.com/app.apk", sha256: digest, sizeBytes: 10, signerSha256: digest }
+  const verdict = validateApkIndexManifest({ schema: "grace-update/index-v1", defaultVariant: " tablet ", variants: { tablet: entry } }, { allowedHosts: ["example.com"], pinnedSignerSha256: digest })
+  assert.strictEqual(verdict.ok, true)
+  if (verdict.ok) assert.strictEqual(verdict.value.defaultVariant, "tablet")
+})
