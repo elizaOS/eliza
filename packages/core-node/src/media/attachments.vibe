@@ -7,10 +7,8 @@ export { DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES }
 
 export function contentTypeForMime(mime?: string | null): ContentType {
   const m = (mime ?? "").split(";")[0].trim().toLowerCase()
-  if (m.startsWith("image/")) return "image"
-  if (m.startsWith("video/")) return "video"
-  if (m.startsWith("audio/")) return "audio"
-  return "document"
+  const kind = /^(image|video|audio)\/[^\s/]+$/.exec(m)?.[1]
+  return kind === "image" || kind === "video" || kind === "audio" ? kind : "document"
 }
 
 export interface RawConnectorAttachment {
