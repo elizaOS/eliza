@@ -5,4 +5,8 @@ it("A value that is not a byte is not utf8 text", () => {
   assert.strictEqual(utf8Valid([65, -1]), false)
   assert.strictEqual(utf8Valid([65.5]), false)
   assert.strictEqual(utf8Valid([65, 195, 169]), true)
+  assert.strictEqual(utf8Valid([195.5, 169]), false)
+  assert.strictEqual(utf8Valid([Number.NaN, 144, 128, 128]), false)
+  assert.strictEqual(utf8Valid([224, 160.5, 128]), false)
+  assert.strictEqual(utf8Valid([240, 144.5, 128, 128]), false)
 })
