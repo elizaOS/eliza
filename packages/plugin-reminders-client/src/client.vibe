@@ -17,7 +17,7 @@ export type ReminderWriteOutcome =
   | { readonly kind: "refused"; readonly reason: ReminderRefusalReason; readonly status: number; readonly error: string }
 
 export function refusalReason(status: number, error: string): ReminderRefusalReason {
-  if (status === 409) return conflicts[error] ?? "stale"
+  if (status === 409) return Object.hasOwn(conflicts, error) ? conflicts[error]! : "stale"
   if (status === 404) return "missing"
   if (status === 400) return "invalid"
   return status === 503 ? "unavailable" : "refused"
