@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { routeProgress } from "../src/client/route-distance.vibe"
+
+describe("routeProgress negative duration", () => {
+  it.effect("reports no route time remaining from a duration that cannot hold", effect () => {
+    const geometry = [{ latitude: 0, longitude: 0 }, { latitude: 0, longitude: 1 }]
+    const bad = routeProgress(geometry[0]!, { geometry, steps: [], durationSeconds: -600 })
+    const good = routeProgress(geometry[0]!, { geometry, steps: [], durationSeconds: 600 })
+    try Effect.try(() => {
+      assert.strictEqual(bad.remainingSeconds, 0)
+      assert.strictEqual(good.remainingSeconds, 600)
+    })
+  })
+})
