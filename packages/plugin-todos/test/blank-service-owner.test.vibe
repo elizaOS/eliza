@@ -1,6 +1,6 @@
 // spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
 import { assert, it } from "@effect/vitest"
-import { todoServiceOwnerId, todoServiceOwnerText } from "../src/index.vibe"
+import { makeMemoryTodoStore, TodosService, todoServiceOwnerId, todoServiceOwnerText } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(todoServiceOwnerText("\u200b"), undefined)
@@ -24,4 +24,14 @@ it("step or read no to-do state for a blank-rendering owner id", () => {
   assert.strictEqual(todoServiceOwnerId("\u200b"), undefined)
   assert.strictEqual(todoServiceOwnerId("owner\u200b-1"), undefined)
   assert.strictEqual(todoServiceOwnerId("owner-1 \u0301"), undefined)
+})
+
+it("service create and list refuse a blank-rendering owner id", async () => {
+  const service = new TodosService(undefined, makeMemoryTodoStore())
+  assert.deepStrictEqual(await service.list("\u200b"), [])
+  assert.strictEqual(await service.find("\u200b", 1), undefined)
+  let refused = false
+  try { await service.create("\u200b", "k1", "Buy milk") } catch { refused = true }
+  assert.strictEqual(refused, true)
+  assert.deepStrictEqual(await service.list("\u200b"), [])
 })
