@@ -181,5 +181,5 @@ export function searchCities(query: string): readonly City[] {
   const plainNeedle = plain(query)
   return cities.filter((entry) =>
     fold(entry.city).includes(needle) || (plainNeedle !== "" && plain(entry.city).includes(plainNeedle)) || fold(entry.region).includes(needle)
-    || entry.timeZone.toLowerCase().includes(needle) || entry.aliases.some((alias) => fold(alias) === needle))
+    || entry.timeZone.toLowerCase().includes(needle) || entry.aliases.some((alias) => fold(alias) === needle || (needle.length >= 3 && fold(alias).includes(needle))))
 }
