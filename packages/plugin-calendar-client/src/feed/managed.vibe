@@ -5,6 +5,40 @@ import { ManagedCalendarUnavailable, type FeedWindow, type ManagedCalendarBroker
 import { type CacheStoreFailed, writeFeedCache, type ImportedSourceScope, type ManagedCacheStore } from "./cache.vibe"
 import { assembleFeed, civilDateOf, type CalendarLinkRecord, type FeedComponent } from "./merge.vibe"
 
+
+const MANAGED_FEED_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+const MANAGED_FEED_BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, lone surrogates, private-use or
+// unassigned code points, noncharacters) name nothing here: a value made only
+// of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; blank edges are stripped and a
+// visible value is otherwise returned unmutated. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible. A lone mark
+// dangling after whitespace at the trailing edge is stripped with it.
+export function managedFeedText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(MANAGED_FEED_BLANK_EDGE, "").replace(/\s[\p{M}\s]*$/u, "")
+  return cleaned.replace(MANAGED_FEED_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. A combining mark at the start has no base
+// character, so a mark-prefixed id is refused too; marks after a base stay
+// accepted. Only a clean, visible id is returned, trimmed of whitespace.
+export function managedFeedId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (managedFeedText(trimmed) === undefined) return undefined
+  return trimmed.replace(MANAGED_FEED_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 export error ManagedReadCancelled { calendarId: string }
 
 export error PurgeRefused { reason: "confirmation_required" | "removal_failed" }
@@ -77,19 +111,28 @@ export function mappedPullOffers(input: {
   readonly recordPolicy: boolean
 }): CalendarLinkRecord[] {
   const { source, control } = input
+  const sourceAccountId = managedFeedId(source.connectorAccountId)
+  const sourceCalendarId = managedFeedId(source.calendarId)
+  if (sourceAccountId === undefined || sourceCalendarId === undefined) return []
   const destination = control.destination
-  const currentDestination = destination !== null && destination.connectorAccountId === source.connectorAccountId && destination.calendarId === source.calendarId
+  const destinationAccountId = destination === null ? undefined : managedFeedId(destination.connectorAccountId)
+  const destinationCalendarId = destination === null ? undefined : managedFeedId(destination.calendarId)
+  const currentDestination = destinationAccountId === sourceAccountId && destinationCalendarId === sourceCalendarId
   return input.links.filter((link) => {
-    if (link.connectorAccountId !== source.connectorAccountId) return false
-    const remote = link.providerEventId === null ? undefined : input.feed.events.find((event) => event.externalId === link.providerEventId)
-    const local = input.locals.find((event) => event.id === link.localEventId)
+    if (managedFeedId(link.connectorAccountId) !== sourceAccountId) return false
+    const providerEventId = link.providerEventId === null ? undefined : managedFeedId(link.providerEventId)
+    const localEventId = managedFeedId(link.localEventId)
+    if (localEventId === undefined) return false
+    const remote = providerEventId === undefined ? undefined : input.feed.events.find((event) => event.externalId === providerEventId)
+    const local = input.locals.find((event) => event.id === localEventId)
+    const providerEtag = link.providerEtag === null ? undefined : managedFeedId(link.providerEtag)
     return shouldOfferManagedPull({
       recordPolicy: input.recordPolicy, paused: control.paused, dispatchHeld: control.dispatchHeld, currentDestination,
       cleanMapping: link.state === "clean" && link.pendingOperation === null,
-      retainedProviderEvent: link.providerEventId !== null && link.providerEventId !== "",
-      sameDestination: destination !== null && link.connectorAccountId === destination.connectorAccountId && link.providerCalendarId === destination.calendarId,
+      retainedProviderEvent: providerEventId !== undefined,
+      sameDestination: destinationAccountId !== undefined && managedFeedId(link.connectorAccountId) === destinationAccountId && managedFeedId(link.providerCalendarId) === destinationCalendarId,
       remoteVisible: remote !== undefined,
-      etagMatches: remote !== undefined && link.providerEtag !== null && remote.metadata.etag === link.providerEtag,
+      etagMatches: remote !== undefined && providerEtag !== undefined && remote.metadata.etag === providerEtag,
       localIntersectsWindow: local !== undefined && intersectsWindow(local, input.window),
     })
   })

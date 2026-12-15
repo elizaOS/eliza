@@ -1,0 +1,22 @@
+// spec/calendar/managedFeed.md, "Story: Read the connected Calendar and keep its source information intact"; spec/calendar/managedFeed.md, "A purge drains preexisting writes for its grant before acknowledging local removal"; spec/calendar/managedFeed.md, "Story: Show one checked copy of a mapped event after a provider read"; spec/calendar/managedFeed.md, "A successful provider feed only offers pull for an exact clean mapping"
+import { assert, it } from "@effect/vitest"
+import { managedFeedId, managedFeedText, mappedPullOffers } from "../src/feed/managed.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(managedFeedText("\u200b"), undefined)
+  assert.strictEqual(managedFeedText("\u0301"), undefined)
+  assert.strictEqual(managedFeedText("\uFFFF"), undefined)
+  assert.strictEqual(managedFeedText("\uD800"), undefined)
+  assert.strictEqual(managedFeedText("\uE000"), undefined)
+  assert.strictEqual(managedFeedText("\u0378"), undefined)
+  assert.strictEqual(managedFeedText("e\u0301"), "e\u0301")
+  assert.strictEqual(managedFeedText("report\u200b"), "report")
+})
+it("no managed pull is offered for a blank-rendering source or link identity", () => {
+  const link = { connectorAccountId: "acct-1", providerCalendarId: "cal-1", providerEventId: "event-1", localEventId: "local-1", providerEtag: "etag-1", state: "clean", pendingOperation: null }
+  const input = (source: object, links: object[]) => ({ source, feed: { events: [] }, window: { timeMin: "2026-12-15T00:00:00Z", timeMax: "2026-12-16T00:00:00Z", timeZone: "UTC" }, links, locals: [], control: { paused: false, dispatchHeld: false, destination: null }, recordPolicy: true }) as never
+  assert.deepStrictEqual(mappedPullOffers(input({ connectorAccountId: "\u200b", calendarId: "cal-1" }, [link])), [])
+  assert.deepStrictEqual(mappedPullOffers(input({ connectorAccountId: "acct-1", calendarId: "cal-1" }, [{ ...link, localEventId: "\u2800" }])), [])
+  assert.strictEqual(managedFeedId("event\u200b-1"), undefined)
+  assert.strictEqual(managedFeedId(" event-1 "), "event-1")
+})
