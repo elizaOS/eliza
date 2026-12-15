@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { evaluateFormVisibility, resolveFormDefinition } from "../src/index.vibe"
+
+describe("evaluateFormVisibility zero-width answer", () => {
+  it.effect("shows no dependent field for an answer that renders as nothing", effect () => {
+    const definition = try resolveFormDefinition({
+      formId: "intake",
+      controls: [{ name: "name", required: true }, { name: "detail", dependsOn: ["name"] }],
+    })
+    const blank = evaluateFormVisibility(definition, [{ question: "name", answerText: "\u200b", certainty: "ConfirmedAnswer" }])
+    const given = evaluateFormVisibility(definition, [{ question: "name", answerText: "Ada", certainty: "ConfirmedAnswer" }])
+    try Effect.try(() => {
+      assert.deepStrictEqual(blank.visible, ["name"])
+      assert.deepStrictEqual(given.visible, ["name", "detail"])
+    })
+  })
+})
