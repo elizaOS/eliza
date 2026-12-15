@@ -56,6 +56,9 @@ export effect function reserveJournalEntry(
 }
 
 export effect function markJournalEntryApplying(attemptId: string, client?: ActionJournalClient) {
+  if (attemptId.replace(/[\s\u200b\ufeff\u2060]/gu, "") === "") {
+    throw new ActionJournalRefused({ reason: "Cannot mark applying under an attempt that renders as nothing." })
+  }
   const journal = try Machine
   const next = journal.send({ type: "markApplying", attemptId }) catch effect (error) => {
     throw new ActionJournalRefused({
