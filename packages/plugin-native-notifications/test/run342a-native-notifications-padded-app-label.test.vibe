@@ -18,6 +18,21 @@ describe("listMirroredNotifications padded app label", () => {
       }),
     }
     const listed = try listMirroredNotifications({ unlocked: true, foreground: true }, device as never)
-    try Effect.try(() => assert.deepStrictEqual(listed.items.map((item) => item.title), ["Message"]))
+    const hiddenDevice = {
+      mirrorStatus: async () => ({
+        revision: "mirror-rev-1", enabled: true, accessGranted: true, connected: true,
+        paused: false, history: true, historyUnavailable: false,
+        apps: [
+          { packageName: "com.chat", label: "ChatApp", preview: false, available: true },
+          { packageName: "com.chat.two", label: " ChatApp ", preview: true, available: true },
+        ],
+      }),
+      list: device.list,
+    }
+    const hidden = try listMirroredNotifications({ unlocked: true, foreground: true }, hiddenDevice as never)
+    try Effect.try(() => {
+      assert.deepStrictEqual(listed.items.map((item) => item.title), ["Message"])
+      assert.deepStrictEqual(hidden.items.map((item) => item.title), [""])
+    })
   })
 })
