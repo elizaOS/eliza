@@ -22,8 +22,12 @@ export interface ReminderPresentationAuthority {
   matches(identity: string, chatText: string): boolean!!
 }
 
+function rendersText(text: string): boolean {
+  return text.replace(/[\s\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0]+/gu, "") !== ""
+}
+
 export function reminderPresentationValid(body: string, chatText: string, title: string): boolean {
-  return body.trim() !== "" && title.trim() !== "" && chatText.startsWith(body)
+  return rendersText(body) && rendersText(title) && chatText.startsWith(body)
 }
 
 export effect function reminderPresentationAuthority(): ReminderPresentationAuthority!! {
@@ -39,8 +43,8 @@ export effect function reminderPresentationAuthority(): ReminderPresentationAuth
     state: () => machine.get(),
     step,
     issue: (identity, body, chatText, title) => effect {
-      const bodyPresent = body.trim() !== ""
-      const titlePresent = title.trim() !== ""
+      const bodyPresent = rendersText(body)
+      const titlePresent = rendersText(title)
       const startsWithBody = chatText.startsWith(body)
       const current = try machine.get()
       if (!canIssue(current, identity, bodyPresent, titlePresent, startsWithBody)) {
