@@ -50,8 +50,8 @@ export effect function reminderPresentationAuthority(): ReminderPresentationAuth
       if (next === undefined) throw new ReminderPresentationInvalid({ reason: "REMINDER_PRESENTATION_INVALID" })
       return Object.freeze({ identity, body, chatText, title })
     },
-    isTrusted: (identity) => map(machine.get(), (state) => presentationTrusted(state, identity)),
-    matches: (identity, chatText) => map(machine.get(), (state) => presentationMatches(state, identity, chatText)),
+    isTrusted: (identity) => map(machine.get(), (state) => presentationTrusted(state, identity.trim())),
+    matches: (identity, chatText) => map(machine.get(), (state) => presentationMatches(state, identity.trim(), chatText)),
   }
 }
 
