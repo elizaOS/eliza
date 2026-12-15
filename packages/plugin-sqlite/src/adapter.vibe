@@ -866,7 +866,8 @@ module node {
         if (score <= params.query_threshold) hits.push({ embedding: decodeJson<number[]>(row.embedding), levenshtein_score: score })
       }
       hits.sort((a, b) => a.levenshtein_score - b.levenshtein_score)
-      return hits.slice(0, params.query_match_count)
+      const matchCount = Number.isFinite(params.query_match_count) ? Math.max(0, Math.floor(params.query_match_count)) : 0
+      return hits.slice(0, matchCount)
     }
 
     async deleteMemories(memoryIds: Core.UUID[]): Promise<void> {
