@@ -196,7 +196,7 @@ export function stripHtmlRawTextElements(value: string, options: { readonly read
       continue
     }
     const end = findTagEnd(value, tag.nameEnd)
-    if (!tag.closing && (tag.name === "script" || tag.name === "style")) {
+    if (!tag.closing && (tag.name === "script" || tag.name === "style" || tag.name === "xmp" || tag.name === "iframe" || tag.name === "noembed" || tag.name === "noframes")) {
       const close = end === null ? null : tag.name === "script"
         ? findScriptClosingEnd(value, end) : findRawTextClosingTag(value, end, tag.name)?.end
       cursor = close ?? value.length
