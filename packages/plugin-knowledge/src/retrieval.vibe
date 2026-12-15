@@ -121,6 +121,7 @@ export function scoreChunksBm25AndCosine(
   chunks: readonly KnowledgeChunk[],
   options?: RetrievalScoringOptions,
 ): ScoredChunk[] {
+  chunks = [...new Map(chunks.map((chunk) => [chunk.chunkId, chunk] as const)).values()]
   if (chunks.length === 0) return []
   const queryTokens = tokenizeText(query)
   const uniqueQueryTerms = [...new Set(queryTokens)]
