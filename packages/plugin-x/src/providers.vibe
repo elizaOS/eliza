@@ -76,8 +76,8 @@ export const xContextProvider: Provider = defineProvider(xContextProviderInstanc
       backoff: s.rateLimitBackoffSec,
       caps: s.capabilities.filter((c) => c.available).map((c) => c.capability),
     }))
-    const status = statuses[0] ?? (await service.getAccountStatus())
-    if (!status.configured) return { text: "" }
+    const status = statuses.find((s) => s.configured) ?? (statuses.length === 0 ? await service.getAccountStatus() : undefined)
+    if (!status?.configured) return { text: "" }
 
     const maxItems = xBoundedWindowCount(8, 8)
     let dmRows: Array<{ readonly id: string; readonly from: string; readonly t: string }>
@@ -103,7 +103,7 @@ export const xContextProvider: Provider = defineProvider(xContextProviderInstanc
       dmRows = []
     }
 
-    const primary = compactAccounts[0]
+    const primary = compactAccounts[statuses.indexOf(status)]
     const payload = {
       accountId: status.accountId,
       connected: status.connected,
