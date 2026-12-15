@@ -699,7 +699,7 @@ export function formatBytes(bytes: number): string {
 }
 
 const tilde = (p: string) => p.startsWith(os.homedir() + path.sep) ? `~${p.slice(os.homedir().length)}` : p;
-const age = (ms: number) => ms < DAY ? `${Math.floor(ms / HOUR)}h` : `${Math.floor(ms / DAY)}d`;
+export function formatWorktreeAge(ms: number): string { const n = Number.isFinite(ms) && ms > 0 ? ms : 0; return n < DAY ? `${Math.floor(n / HOUR)}h` : `${Math.floor(n / DAY)}d`; }
 
 function row(w: Worktree) {
   return {
@@ -727,8 +727,8 @@ const WORKTREE_HEADER = ["class", "made", "used", "size", "path", "branch", "why
 
 const worktreeRow = (w: Worktree, now: number) => [
   w.class,
-  w.createdAt ? age(now - w.createdAt) : "-",
-  w.main || w.missing ? "-" : age(now - w.lastUsed),
+  w.createdAt ? formatWorktreeAge(now - w.createdAt) : "-",
+  w.main || w.missing ? "-" : formatWorktreeAge(now - w.lastUsed),
   w.bytes === undefined ? "-" : formatBytes(w.bytes),
   tilde(w.path),
   w.branch ?? "(detached)",
