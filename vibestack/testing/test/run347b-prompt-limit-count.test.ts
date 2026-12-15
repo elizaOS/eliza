@@ -15,5 +15,8 @@ describe("the sync prompt limit", () => {
     const combining = promptFor(manifest, { check: "cafe\u0301" });
     const eAt = combining.indexOf("cafe\u0301");
     expect(promptFor(manifest, { check: "cafe\u0301" }, eAt + 4).endsWith("caf")).toBe(true);
+    expect(promptFor(undefined, { check: "check" }, 10.9).length).toBeLessThanOrEqual(10);
+    expect(promptFor(undefined, { check: "check" }, Number.NaN)).toBe("");
+    expect(promptFor(undefined, { check: "check" }, -5)).toBe("");
   });
 });
