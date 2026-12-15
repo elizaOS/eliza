@@ -8,10 +8,10 @@ function finiteNumber(value: unknown): value is number {
 }
 
 export function navigationFix(position: Position | undefined, now: number): Fix {
-  if (position === undefined || !finiteNumber(position.timestamp) || !finiteNumber(position.accuracyMeters)) {
+  if (position === undefined || !finiteNumber(position.timestamp) || !finiteNumber(position.accuracyMeters) || position.accuracyMeters < 0) {
     return { present: false, precise: false, age: 0, accuracy: 0 }
   }
-  return { present: true, precise: position.precision === "precise", age: Math.ceil(now - position.timestamp), accuracy: Math.ceil(position.accuracyMeters) }
+  return { present: true, precise: position.precision === "precise", age: Math.max(0, Math.ceil(now - position.timestamp)), accuracy: Math.ceil(position.accuracyMeters) }
 }
 
 export function usableNavigationFix(position: Position | undefined, now: number): position is Position {
