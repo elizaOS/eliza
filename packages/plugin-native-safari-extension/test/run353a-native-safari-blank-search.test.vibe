@@ -9,6 +9,10 @@ describe("searchSafariMemory blank-rendering query", () => {
     }
     try searchSafariMemory("\u200b", 5, port as never)
     try Effect.try(() => assert.deepStrictEqual(asked, { query: "", limit: 5 }))
+    try searchSafariMemory("\u2060", 5, port as never)
+    try Effect.try(() => assert.deepStrictEqual(asked, { query: "", limit: 5 }))
+    try searchSafariMemory("\u180e", 5, port as never)
+    try Effect.try(() => assert.deepStrictEqual(asked, { query: "", limit: 5 }))
     try searchSafariMemory("a\u200cb", 5, port as never)
     try Effect.try(() => assert.deepStrictEqual(asked, { query: "a\u200cb", limit: 5 }))
   })
