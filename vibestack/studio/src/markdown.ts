@@ -43,9 +43,17 @@ export function edits<T>(a: T[], b: T[]): { op: " " | "+" | "-"; item: T; at: st
 const orderKey = (file: string, specDir = "spec") => {
   const rootIndex = `${specDir}/index.md`;
   if (file === rootIndex) return "/";
-  return file.replace(/\/index\.md$/, "/");
+  return file.replace(/\/index\.md$/, "");
 };
-export const specOrder = (a: string, b: string, specDir = "spec") => orderKey(a, specDir).localeCompare(orderKey(b, specDir));
+export const specOrder = (a: string, b: string, specDir = "spec") => {
+  const left = orderKey(a, specDir).split("/");
+  const right = orderKey(b, specDir).split("/");
+  for (let i = 0; i < Math.min(left.length, right.length); i++) {
+    const compared = left[i]!.localeCompare(right[i]!);
+    if (compared !== 0) return compared;
+  }
+  return left.length - right.length;
+};
 
 /**
  * The outline of a spec's text. Numbers run from 1 in the order of the text, and each story and rule keeps the key it
