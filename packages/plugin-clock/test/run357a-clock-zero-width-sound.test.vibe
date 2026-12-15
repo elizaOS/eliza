@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { adoptEarlierClock } from "../src/adopt.vibe"
+
+describe("adoptEarlierClock zero-width sound", () => {
+  it.effect("adopts the alarm sound its zero-width characters hide", effect () => {
+    const kept = try adoptEarlierClock(JSON.stringify({
+      alarms: [{ hour: 7, minute: 0, label: "Gym", sound: "Chi\u200bme" }],
+    }), { now: 1700000000000, zone: "UTC" })
+    try Effect.try(() => assert.strictEqual(kept.alarms.items[0]?.sound, "Chime"))
+  })
+})
