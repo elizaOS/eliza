@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeContextId } from "../src/runtime/context-normalization.vibe"
+
+it("A context reads however its camel case is spelled", () => {
+  assert.strictEqual(normalizeContextId("socialMedia"), "social_media")
+  assert.strictEqual(normalizeContextId("Social Media"), "social_media")
+  assert.strictEqual(normalizeContextId("wallet"), "wallet")
+})
