@@ -1,0 +1,25 @@
+import { assert, it } from "@effect/vitest"
+import { startLocalOtaServer } from "../src/release/local-ota-server.vibe"
+
+it.effect("The tail of an ota artifact serves by a suffix range", () =>
+  effect {
+    const server = try startLocalOtaServer({
+      apk: {
+        schema: "grace-update/v1",
+        variant: "tablet",
+        versionCode: 42,
+        versionName: "2.0.0",
+        signerSha256: "a".repeat(64),
+        bytes: new TextEncoder().encode("0123456789"),
+      },
+    })
+    try Effect.ensuring(
+      effect {
+        const answer = try tryPromise(() => fetch(`${server.baseUrl}/apk/launcher-release.apk`, { headers: { range: "bytes=-3" } }))
+        assert.strictEqual(answer.status, 206)
+        assert.strictEqual(try tryPromise(() => answer.text()), "789")
+      },
+      Effect.ignore(tryPromise(() => server.close())),
+    )
+  },
+)

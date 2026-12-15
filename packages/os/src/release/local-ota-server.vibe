@@ -63,11 +63,12 @@ module node {
     const buffer = Buffer.from(bytes)
     const rangeHeader = req.headers.range
     if (!ignoreRange && typeof rangeHeader === "string" && rangeHeader.startsWith("bytes=")) {
-      const match = /^bytes=(\d+)-(\d*)$/.exec(rangeHeader.trim())
-      if (match !== null) {
-        const start = Number(match[1])
-        const end = match[2] === "" ? buffer.length - 1 : Math.min(Number(match[2]), buffer.length - 1)
-        if (start >= 0 && start <= end && start < buffer.length) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim())
+      if (match !== null && (match[1] !== "" || match[2] !== "")) {
+        const suffix = match[1] === "" ? Number(match[2]) : undefined
+        const start = suffix === undefined ? Number(match[1]) : Math.max(0, buffer.length - suffix)
+        const end = suffix !== undefined || match[2] === "" ? buffer.length - 1 : Math.min(Number(match[2]), buffer.length - 1)
+        if (suffix !== 0 && start >= 0 && start <= end && start < buffer.length) {
           const slice = buffer.subarray(start, end + 1)
           res.writeHead(206, {
             "Content-Type": contentType,
