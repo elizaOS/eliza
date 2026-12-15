@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { InferenceTurnTimer } from "../src/inference-timing.vibe"
+
+it("Inference spans stay capped however the cap is written", () => {
+  const timer = new InferenceTurnTimer({ turnId: "t", label: "x", maxSpans: Number.NaN })
+  for (let i = 0; i < 600; i += 1) timer.recordSpan("model:x", 1)
+  const summary = timer.close()
+  assert.strictEqual(summary.spans.length, 512)
+  assert.include(summary.anomalies, "span-cap")
+})
