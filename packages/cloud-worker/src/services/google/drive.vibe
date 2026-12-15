@@ -249,9 +249,9 @@ const sealedSessionSchema = Schema.fromJsonString(Schema.Struct({
   expiresAt: Schema.Int
 }))
 
-function queryString(query: URLSearchParams, name: string): string | undefined {
-  const value = query.get(name)
-  return value === null || value.trim() === "" ? undefined : value.trim()
+export function queryString(query: URLSearchParams, name: string): string | undefined {
+  const value = query.get(name)?.replace(/[\u200b-\u200d\ufeff]/g, "")
+  return value === undefined || value.trim() === "" ? undefined : value.trim()
 }
 
 effect function queryBool(query: URLSearchParams, name: string) {
