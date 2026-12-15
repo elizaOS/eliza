@@ -32,6 +32,7 @@ export function machineRows<S, Ev, Rejected, Corrupt>(table: string, generated: 
   readonly decodeState: (input: unknown) => S!Corrupt
   readonly apply: (state: S, event: Ev) => S!Rejected
 }): MachineRows<S, Ev, S, Rejected, Corrupt> {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(table)) throw new Error(`Machine rows table is not a plain name: ${JSON.stringify(table)}`)
   return { table, initial: generated.initial, decodeState: generated.decodeState, apply: generated.apply, next: (state) => state }
 }
 
@@ -40,6 +41,7 @@ export function outputRows<S, Ev, Step extends { readonly state: S }, Rejected, 
   readonly decodeState: (input: unknown) => S!Corrupt
   readonly apply: (state: S, event: Ev) => Step!Rejected
 }): MachineRows<S, Ev, Step, Rejected, Corrupt> {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(table)) throw new Error(`Machine rows table is not a plain name: ${JSON.stringify(table)}`)
   return { table, initial: generated.initial, decodeState: generated.decodeState, apply: generated.apply, next: (stepped) => stepped.state }
 }
 
