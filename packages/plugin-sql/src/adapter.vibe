@@ -685,7 +685,8 @@ module node {
       this.own(params.agentId)
       const q = params.query.trim().toLowerCase()
       const matched = (await this.listScopedEntities()).filter((e) => e.names.some((n) => n.toLowerCase().includes(q)))
-      return params.limit === undefined ? matched : matched.slice(0, params.limit)
+      const limit = params.limit === undefined ? undefined : Number.isFinite(params.limit) ? Math.max(0, Math.floor(params.limit)) : 0
+      return limit === undefined ? matched : matched.slice(0, limit)
     }
 
     async getEntitiesByNames(params: { names: string[]; agentId: UUID }): Promise<Entity[]> {
