@@ -1,6 +1,7 @@
 // spec/agent/deviceActions/telephony.md, "A proposed number is the owner's own, written or spoken in this message and not only inside the text to send"
 export function regexMatches(text: string, pattern: RegExp): RegExpExecArray[] {
   const found: RegExpExecArray[] = []
+  if (!pattern.global && !pattern.sticky) pattern = new RegExp(pattern.source, `${pattern.flags}g`)
   pattern.lastIndex = 0
   for (let match = pattern.exec(text); match !== null; match = pattern.exec(text)) {
     found.push(match)
