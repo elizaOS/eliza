@@ -1,0 +1,20 @@
+import { assert, describe, it } from "@effect/vitest"
+import { goalRoutes, inMemoryGoalDirectory } from "../src/index.vibe"
+
+describe("goal history zero-width goal id", () => {
+  it.effect("reads check-in history for the goal its zero-width characters hide", effect () => {
+    const directory = try inMemoryGoalDirectory({
+      checkins: [{ reviewOwner: "owner-1", reviewGoal: "goal-piano", recordedAt: 1000, reviewText: "Started chord drills" }],
+    })
+    const route = goalRoutes(async () => ({ ownerId: "owner-1", directory }))[1]!
+    const reply = try tryPromise(() => route.handler({
+      parameters: new Map([["goalId", "goal\u200b-piano"]]),
+      query: new Map(),
+      body: undefined,
+    }))
+    try Effect.try(() => {
+      assert.strictEqual(reply.status, 200)
+      assert.strictEqual((reply.body as { entries: unknown[] }).entries.length, 1)
+    })
+  })
+})
