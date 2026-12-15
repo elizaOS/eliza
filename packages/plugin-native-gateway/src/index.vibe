@@ -185,7 +185,7 @@ export effect function openManagedGatewaySession(options: GatewayConnectOptions,
     },
   )
   const connection = connected.sessionId
-  if (!connected.connected || connection === undefined || connection === "") throw new GatewaySessionRefused()
+  if (!connected.connected || connection === undefined || connection.trim() === "") throw new GatewaySessionRefused()
   const active: GatewayConnection = try confirmGatewayHandshake(endpointId, pending.connectionGeneration, true)
   return {
     sessionId: connection,
