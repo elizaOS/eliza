@@ -1,0 +1,30 @@
+// spec/embeddings/index.md, "An endpoint attempt uses the configured representation and count"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
+import { assert, it } from "@effect/vitest"
+import { embeddingFallbackBaseUrlId, embeddingFallbackBaseUrlText, embeddingFallbackBaseUrlUrl } from "../src/config.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(embeddingFallbackBaseUrlText("\u200b"), undefined)
+  assert.strictEqual(embeddingFallbackBaseUrlText("\u2800"), undefined)
+  assert.strictEqual(embeddingFallbackBaseUrlText("\uFFFC"), undefined)
+  assert.strictEqual(embeddingFallbackBaseUrlText("\u{16FE4}"), undefined)
+  assert.strictEqual(embeddingFallbackBaseUrlText("\u11A7"), undefined)
+  assert.strictEqual(embeddingFallbackBaseUrlText("\u11FF"), undefined)
+  assert.strictEqual(embeddingFallbackBaseUrlText("\u0301"), undefined)
+  assert.strictEqual(embeddingFallbackBaseUrlText("\uFFFF"), undefined)
+  assert.strictEqual(embeddingFallbackBaseUrlText("\uD800"), undefined)
+  assert.strictEqual(embeddingFallbackBaseUrlText("\uE000"), undefined)
+  assert.strictEqual(embeddingFallbackBaseUrlText("\u0378"), undefined)
+  assert.strictEqual(embeddingFallbackBaseUrlText("e\u0301"), "e\u0301")
+  assert.strictEqual(embeddingFallbackBaseUrlText("report\u200b"), "report")
+  assert.strictEqual(embeddingFallbackBaseUrlText("Ana \u0301"), "Ana")
+})
+
+it("use no blank-rendering fallback base URL", () => {
+  assert.strictEqual(embeddingFallbackBaseUrlId("https://api.example.com/v1"), "https://api.example.com/v1")
+  assert.strictEqual(embeddingFallbackBaseUrlId("\u200b"), undefined)
+  assert.strictEqual(embeddingFallbackBaseUrlId("https://exa\u200bmple.com"), undefined)
+  assert.strictEqual(embeddingFallbackBaseUrlId("https://example.com \u0301"), undefined)
+  assert.strictEqual(embeddingFallbackBaseUrlUrl("https://\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645.example/v1"), "https://\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645.example/v1")
+  assert.strictEqual(embeddingFallbackBaseUrlUrl("https://exa\u200bmple.com"), undefined)
+  assert.strictEqual(embeddingFallbackBaseUrlUrl("\u200b"), undefined)
+})
