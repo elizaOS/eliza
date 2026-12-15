@@ -180,7 +180,7 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
       return row
     }),
     recordCheckin: (entry) => serialize(effect {
-      if (entry.reviewOwner === "" || entry.reviewGoal === "") return false
+      if (goalRecordId(entry.reviewOwner) !== entry.reviewOwner || goalRecordId(entry.reviewGoal) !== entry.reviewGoal) return false
       const reviewText = goalRecordText(entry.reviewText)
       if (reviewText === undefined) return false
       const stored = { ...entry, reviewText }
