@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { recordOf } from "../src/conversation/conversations.vibe"
+
+it("A conversation takes its default title when the title renders as nothing", () => {
+  const room = { id: "room-1", name: "   ", metadata: { deviceConversation: { id: "c1", createdAt: 1, updatedAt: 2 } } } as never
+  const record = recordOf(room)
+  assert.isTrue(record !== undefined && record.title.trim() !== "")
+})
