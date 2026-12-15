@@ -198,7 +198,7 @@ module node {
     const pending = [start]
     const seen = new Set<string>()
     const entries: { path: string; from: string }[] = []
-    const dependencies: Record<string, string> = {}
+    const dependencies: Record<string, string> = Object.create(null)
     while (pending.length > 0) {
       const current = pending.pop() as string
       if (seen.has(current)) continue
