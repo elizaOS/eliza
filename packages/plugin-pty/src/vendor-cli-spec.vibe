@@ -83,7 +83,7 @@ module node {
     }
     const pathValue = env.PATH ?? env.Path ?? ""
     for (const dir of pathValue.split(path.delimiter)) {
-      if (!dir) continue
+      if (!dir || !path.isAbsolute(dir)) continue
       const candidate = path.join(dir, binName)
       if (exists(candidate)) return candidate
     }
