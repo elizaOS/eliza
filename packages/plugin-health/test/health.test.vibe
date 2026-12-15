@@ -237,6 +237,31 @@ describe("Health connectors, interval summaries, and screen-time classification 
     })
   })
 
+  it.effect("Skips a health sample dated on a day the calendar does not hold instead of rolling it into the next month (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const decoded = try decodeAppleHealthPayload(ownerId, {
+      samples: [
+        {
+          type: "HKCategoryTypeIdentifierSleepAnalysis",
+          value: "asleepDeep",
+          startDate: "2026-02-30T00:00:00Z",
+          endDate: "2026-03-02T06:00:00Z",
+          sourceName: "Apple Watch",
+        },
+        {
+          type: "HKCategoryTypeIdentifierSleepAnalysis",
+          value: "asleepDeep",
+          startDate: "2024-02-29T00:00:00Z",
+          endDate: "2024-02-29T06:00:00Z",
+          sourceName: "Apple Watch",
+        },
+      ],
+    })
+    try Effect.try(() => {
+      assert.strictEqual(decoded.observations.length, 1)
+      assert.strictEqual(decoded.observations[0]?.span.fromMs, Date.UTC(2024, 1, 29))
+    })
+  })
+
   it.effect("Classifies platform lock, screen-blank, inactivity placeholders, and unconfirmed signals as non-active use (spec/health/index.md, \"An inactivity signal does not count as active use\")", () => effect {
     const window = { fromMs: 1000, untilMs: 10_000 }
     const classified = {
