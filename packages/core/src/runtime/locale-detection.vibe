@@ -2,7 +2,7 @@
 export type SupportedLocale = "en" | "es" | "fr" | "ja" | "zh-Hans"
 
 const ZH_HANS_RANGE = /[一-鿿]/
-const JAPANESE_KANA_RANGE = /[぀-ヿ]/
+const JAPANESE_KANA_RANGE = /[぀-ヿｦ-ﾝ]/
 
 const SPANISH_HINT_WORDS = new Set([
   "hola",
