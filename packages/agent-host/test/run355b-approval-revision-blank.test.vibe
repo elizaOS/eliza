@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { approvalRoutes } from "../src/approvals/routes.vibe"
+
+it("No approval resolves under a revision named only by spaces", async () => {
+  let resolved = 0
+  const routes = approvalRoutes({ list: async () => [], resolve: async () => { resolved += 1; return { kind: "resolved", reply: {} } } } as never, "owner-1")
+  const post = routes.find((route) => route.method === "POST")
+  const answer = await post?.handler({ parameters: new Map([["id", "a1"]]), query: new Map(), headers: new Map(), body: { decision: "approve", revision: "   " }, rawBodyBytes: 0, signal: new AbortController().signal } as never)
+  assert.deepStrictEqual(answer, { status: 400, body: { error: "invalid_resolution" } })
+  assert.strictEqual(resolved, 0)
+})
