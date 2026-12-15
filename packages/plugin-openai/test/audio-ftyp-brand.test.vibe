@@ -1,0 +1,19 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import { detectAudioMimeType } from "../src/audio.vibe"
+
+const ftyp = (brand: string) => {
+  const bytes = new Uint8Array(16)
+  bytes.set([0, 0, 0, 24], 0)
+  bytes.set([..."ftyp"].map((char) => char.charCodeAt(0)), 4)
+  bytes.set([...brand].map((char) => char.charCodeAt(0)), 8)
+  return bytes
+}
+
+it("does not sniff a HEIC or AVIF image as MP4 audio (spec/openai/index.md)", () => {
+  assert.strictEqual(detectAudioMimeType(ftyp("heic")), "application/octet-stream")
+  assert.strictEqual(detectAudioMimeType(ftyp("avif")), "application/octet-stream")
+  assert.strictEqual(detectAudioMimeType(ftyp("mif1")), "application/octet-stream")
+  assert.strictEqual(detectAudioMimeType(ftyp("M4A ")), "audio/mp4")
+  assert.strictEqual(detectAudioMimeType(ftyp("mp42")), "audio/mp4")
+})
