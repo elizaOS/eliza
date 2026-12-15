@@ -10,10 +10,14 @@ describe("readTaskStatus last wake kind without time", () => {
     const bad = { getStatus: async () => status(null, "refresh") }
     const good = { getStatus: async () => status(1700000000000, "refresh") }
     const refused = readTaskStatus(bad as never)
-      catch (error) => error instanceof TaskScheduleRefused ? "refused" : "other"
+      catch (error) => error instanceof TaskScheduleRefused ? error.reason : "other"
+    const timeOnly = { getStatus: async () => status(1700000000000, null) }
+    const timeOnlyRefused = readTaskStatus(timeOnly as never)
+      catch (error) => error instanceof TaskScheduleRefused ? error.reason : "other"
     const kept = try readTaskStatus(good as never)
     try Effect.try(() => {
-      assert.strictEqual(refused, "refused")
+      assert.strictEqual(refused, "Platform reported a last wake kind without the time it fired.")
+      assert.strictEqual(timeOnlyRefused, "Platform reported a last wake time without the kind that fired.")
       assert.strictEqual(kept.lastWakeKind, "refresh")
     })
   })
