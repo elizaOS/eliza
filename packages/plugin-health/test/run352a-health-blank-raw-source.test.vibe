@@ -7,9 +7,14 @@ describe("raw health blank-rendering source", () => {
       observations: [
         { subjectId: "owner-1", sourceId: "\u200b", kind: "SleepInterval", span: { fromMs: 1000, untilMs: 4000 } },
         { subjectId: "owner-1", sourceId: "ios", kind: "SleepInterval", span: { fromMs: 1000, untilMs: 4000 } },
+        { subjectId: "owner-1", sourceId: "\u00ad", kind: "SleepInterval", span: { fromMs: 1000, untilMs: 4000 } },
+        { subjectId: "owner-1", sourceId: "\u2061\u2062\u2063\u2064", kind: "SleepInterval", span: { fromMs: 1000, untilMs: 4000 } },
+        { subjectId: "owner-1", sourceId: "   ", kind: "SleepInterval", span: { fromMs: 1000, untilMs: 4000 } },
+        { subjectId: "owner-1", sourceId: " \u2063 ", kind: "SleepInterval", span: { fromMs: 1000, untilMs: 4000 } },
       ],
       screenEvents: [
         { subjectId: "owner-1", sourceId: "\u200b", fromMs: 1000, untilMs: 4000, appId: "com.example.notes", foreground: true },
+        { subjectId: "owner-1", sourceId: "\u2064", fromMs: 1000, untilMs: 4000, appId: "com.example.notes", foreground: true },
       ],
     })
     try Effect.try(() => {
