@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { isTimeoutError } from "../src/utils/errors.vibe"
+
+it("A timeout spelled as two words or hyphenated still reads", () => {
+  assert.isTrue(isTimeoutError(new Error("request time out after 30s")))
+  assert.isTrue(isTimeoutError(new Error("gateway time-out")))
+  assert.isFalse(isTimeoutError(new Error("connection refused")))
+})
