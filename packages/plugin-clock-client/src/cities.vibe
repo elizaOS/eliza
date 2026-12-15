@@ -154,7 +154,7 @@ export function cityById(id: number): City | undefined {
 
 const fold = (value: string) => value.normalize("NFD").replace(/\p{Diacritic}/gu, "").trim().toLowerCase()
 
-const plain = (value: string) => fold(value).replace(/[.'’]/g, "")
+const plain = (value: string) => fold(value).replace(/[.'’]/g, "").replace(/^st /, "saint ")
 
 export function cityForZone(timeZone: string, city = ""): City | undefined {
   const name = fold(city)
