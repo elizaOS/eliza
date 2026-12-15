@@ -122,7 +122,7 @@ export effect function gmailReadMessage(
   messageId: string,
   endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
 ) {
-  const url = `${endpoints.gmailBaseUrl}/gmail/v1/users/me/messages/${encodeURIComponent(messageId)}`
+  const url = `${endpoints.gmailBaseUrl}/gmail/v1/users/me/messages/${encodeURIComponent(messageId.trim())}`
   return try authorizedWorkspaceRequest(principal, ["GmailRead"], "gmail", (token) =>
     googleAuthorized(HttpClientRequest.get(url), token).pipe(HttpClientRequest.acceptJson),
   )
