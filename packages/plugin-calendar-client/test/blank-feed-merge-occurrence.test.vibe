@@ -4,6 +4,8 @@ import { feedMergeText, portableOccurrence } from "../src/feed/merge.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(feedMergeText("\u200b"), undefined)
+  assert.strictEqual(feedMergeText("\u11A7"), undefined)
+  assert.strictEqual(feedMergeText("\u11FF"), undefined)
   assert.strictEqual(feedMergeText("\u2800"), undefined)
   assert.strictEqual(feedMergeText("\uFFFC"), undefined)
   assert.strictEqual(feedMergeText("\u{16FE4}"), undefined)
@@ -24,4 +26,6 @@ it("no portable occurrence is identified by a blank-rendering uid or occurrence 
   assert.strictEqual(blank.occurrenceKey, "2026-12-15T01:00:00.000Z")
   const visible = portableOccurrence(event({ iCalUID: " uid-1\u200b ", icsUid: "uid-2" }))
   assert.strictEqual(visible.uid, "uid-1")
+  const fallback = portableOccurrence(event({ iCalUID: "\u11A7", icsUid: "uid-3" }))
+  assert.strictEqual(fallback.uid, "uid-3")
 })
