@@ -18,8 +18,10 @@ export class ChatPreHandlerRegistry {
   }
 
   list(): ChatPreHandler[] {
+    const priorityOf = (handler: ChatPreHandler) =>
+      handler.priority !== undefined && !Number.isNaN(handler.priority) ? handler.priority : 0
     return [...this.byId.values()].sort(
-      (a, b) => (b.priority ?? 0) - (a.priority ?? 0),
+      (a, b) => priorityOf(b) - priorityOf(a),
     )
   }
 
