@@ -56,10 +56,11 @@ export effect function openNativePhoneDialer(
   options: PhoneAuthorityOptions = {},
 ) {
   const { authority } = try authorizePhoneOperation(device, options, "OpenPhoneDialer")
-  if (number.replace(/[\u200B-\u200D\uFEFF]/g, "").trim() === "") {
+  const dialled = number.replace(/[\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\ufe00-\ufe0f\uffa0\ufffc\u{e0100}-\u{e01ef}]/gu, "").trim()
+  if (dialled === "") {
     throw new NativePhoneRefused({ operation: "OpenPhoneDialer", authority })
   }
-  return try tryPromise(() => device.dial(number))
+  return try tryPromise(() => device.dial(dialled))
 }
 
 export effect function placeNativePhoneCall(
@@ -68,10 +69,11 @@ export effect function placeNativePhoneCall(
   options: PhoneAuthorityOptions = {},
 ) {
   const { authority } = try authorizePhoneOperation(device, options, "PlaceNativeCall")
-  if (number.replace(/[\u200B-\u200D\uFEFF]/g, "").trim() === "") {
+  const called = number.replace(/[\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\ufe00-\ufe0f\uffa0\ufffc\u{e0100}-\u{e01ef}]/gu, "").trim()
+  if (called === "") {
     throw new NativePhoneRefused({ operation: "PlaceNativeCall", authority })
   }
-  return try tryPromise(() => device.placeCall(number))
+  return try tryPromise(() => device.placeCall(called))
 }
 
 export effect function readNativeCallHistory(

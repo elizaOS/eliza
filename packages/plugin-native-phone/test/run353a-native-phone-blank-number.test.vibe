@@ -15,7 +15,7 @@ describe("phone blank-rendering number", () => {
       dial: async (number: string) => { dialled.push(number); return {} },
       placeCall: async (number: string) => { dialled.push(number); return {} },
     }
-    const dialRefused = openNativePhoneDialer("\u200b", device as never)
+    const dialRefused = openNativePhoneDialer("\u2060\u00ad", device as never)
       catch (error) => error instanceof NativePhoneRefused ? "refused" : "other"
     const callRefused = placeNativePhoneCall("\u200b", device as never)
       catch (error) => error instanceof NativePhoneRefused ? "refused" : "other"
@@ -23,6 +23,9 @@ describe("phone blank-rendering number", () => {
       assert.strictEqual(dialRefused, "refused")
       assert.strictEqual(callRefused, "refused")
       assert.deepStrictEqual(dialled, [])
+    })
+    try openNativePhoneDialer("\u200b+15551234567", device as never)
+    try Effect.try(() => assert.deepStrictEqual(dialled, ["+15551234567"]))
     })
   })
 })
