@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { isOpenCodeGoEndpoint } from "../src/config.vibe"
+
+describe("isOpenCodeGoEndpoint dotted host", () => {
+  it.effect("reads the OpenCode endpoint its dotted host names", effect () => {
+    try Effect.try(() => {
+      assert.isTrue(isOpenCodeGoEndpoint("https://opencode.ai./zen/go/v1"))
+      assert.isTrue(isOpenCodeGoEndpoint("https://opencode.ai/zen/go/v1"))
+      assert.isFalse(isOpenCodeGoEndpoint("https://opencode.ai.evil.example/zen/go/v1"))
+    })
+  })
+})
