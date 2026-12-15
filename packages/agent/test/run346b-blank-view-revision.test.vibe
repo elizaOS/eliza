@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { negotiation, readViewProfileChange } from "../src/device-actions/capabilities.vibe"
+
+it("No view profile change binds to a blank revision", () => {
+  const plain = negotiation(true, undefined)
+  assert.strictEqual(readViewProfileChange({ version: 1, expectedRevision: "   ", views: [] }, plain), undefined)
+  assert.deepStrictEqual(readViewProfileChange({ version: 1, expectedRevision: null, views: [] }, plain)?.read, { tag: "NoRevisionRead" })
+  assert.deepStrictEqual(readViewProfileChange({ version: 1, expectedRevision: "r1", views: [] }, plain)?.read, { tag: "ReadAt", revision: "r1" })
+})
