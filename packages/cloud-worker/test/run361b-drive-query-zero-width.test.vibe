@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { queryString } from "../src/services/google/drive.vibe"
+
+it("No Drive query value reads that renders as nothing", () => {
+  assert.strictEqual(queryString(new URLSearchParams("q=%E2%80%8B"), "q"), undefined)
+  assert.strictEqual(queryString(new URLSearchParams("q=report"), "q"), "report")
+})
