@@ -71,7 +71,9 @@ export function resolvePrefix(configured?: string): string {
   if (!normalized || /[?#\s\\]/.test(normalized) || normalized.split("/").includes("..")) {
     throw new RequestError(503, "Invalid CACHE_PREFIX configuration");
   }
-  return normalized.endsWith("/") ? normalized : `${normalized}/`;
+  const segments = normalized.split("/").filter((segment) => segment !== "" && segment !== ".");
+  if (!segments.length) throw new RequestError(503, "Invalid CACHE_PREFIX configuration");
+  return `${segments.join("/")}/`;
 }
 const keyOf = (hash: string, prefix: string, namespace = "") => {
   if (!HASH.test(hash)) throw new RequestError(400, "Invalid artifact hash");
