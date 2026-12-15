@@ -77,7 +77,7 @@ export effect function shareStoredTranscript(requester: Requester, grantee: stri
   return try (try TranscriptPrivacyMachine).send({
     type: "shareTranscript",
     requester,
-    grantee,
+    grantee: grantee.trim(),
     mode,
     detailsFound: evidence.detailsFound,
     audioVerified: evidence.audioVerified,
