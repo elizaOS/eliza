@@ -22,6 +22,14 @@ module words {
       if (minutes <= 0 || 60 % minutes !== 0) return undefined
       return minutes === 1 ? "Every minute" : `Every ${String(minutes)} minutes`
     }
+    const dateList = /^(\d+),(\d+)$/.exec(date)
+    if (/^\d+$/.test(minute) && Number(minute) <= 59 && /^\d+$/.test(hour) && Number(hour) <= 23 && dateList && weekday === "*") {
+      const first = Number(dateList[1])
+      const second = Number(dateList[2])
+      if (first < 1 || first > 31 || second < 1 || second > 31 || first >= second) return undefined
+      const ordinal = (day: number) => `${String(day)}${day % 10 === 1 && day !== 11 ? "st" : day % 10 === 2 && day !== 12 ? "nd" : day % 10 === 3 && day !== 13 ? "rd" : "th"}`
+      return `On the ${ordinal(first)} and ${ordinal(second)} at ${clockWords(Number(hour), Number(minute))}`
+    }
     if (minute === "0" && hour === "*" && date === "*" && weekday === "*") return "Every hour"
     if (!/^\d+$/.test(minute) || !/^\d+$/.test(hour) || date !== "*" || Number(minute) > 59 || Number(hour) > 23) return undefined
     const time = clockWords(Number(hour), Number(minute))
