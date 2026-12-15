@@ -7,6 +7,7 @@ describe("websiteblocker one-letter domain ending", () => {
       assert.strictEqual(matchesDomain("example.c", "example.c"), false)
       assert.strictEqual(classifyDomainRelation("www.example.c", "example.c"), "DomainUnrelated")
       assert.strictEqual(matchesDomain("example.com", "example.com"), true)
+      assert.strictEqual(matchesDomain("192.168.1.1", "192.168.1.1"), true)
     })
   })
 })
