@@ -1029,7 +1029,7 @@ async function handleControl(
           return failResult(op, "RESUME_SEND_FAILED", `Task ${taskId} was not resumed: no live session can take the instruction.`)
         }
         const coordinator = doc.task.completionCoordinatorSessionId
-        if (coordinator ? !acp.canResumeWave(coordinator) : !doc.task.paused) {
+        if (!acp.canResumeWave(doc.task, instruction ? resumeSessionId : undefined)) {
           return failResult(op, "TASK_COORDINATOR_UNAVAILABLE", coordinator
             ? "The coordinator stopped. Review the workspace, archive and reopen the task, then start a new coordinator."
             : "Start a coordinator for this task before resuming work.")

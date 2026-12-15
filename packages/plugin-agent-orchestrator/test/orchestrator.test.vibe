@@ -1044,7 +1044,7 @@ it.effect('A real ACP agent process completes a turn only on its own end_turn, a
   })
 })
 
-it.effect('Queued ACP workers preserve wave membership, verify independent file evidence and free admission slots on failure (spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"; spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"; spec/agentOrchestrator/taskLifecycle.md, "Verification and crash retries are strictly bounded and archive or reopen preserve generation monotonicity")', effect () => {
+it.effect('Queued ACP workers preserve wave membership, verify independent file evidence and free admission slots on failure (spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"; spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"; spec/agentOrchestrator/taskLifecycle.md, "A task transitions only along valid lifecycle edges and respects coordinator authority"; spec/agentOrchestrator/taskLifecycle.md, "Verification and crash retries are strictly bounded and archive or reopen preserve generation monotonicity")', effect () => {
   const { dir, outside, goal, validVerdict, judge, launched, live: resumed, durable, services } = try nativeTaskJourney()
   try Effect.ensuring(effect {
     const shared = initTempGitRepo(makeTempDir("waves-", realPath(dir)))
@@ -1069,12 +1069,31 @@ it.effect('Queued ACP workers preserve wave membership, verify independent file 
     workspaceGit(shared, "config", "diff.noprefix", "true")
     writeTempFile(shared, "README.md", "owner change")
     writeTempFile(shared, "private.ts", "owner notes")
+    const pauseDuringLastTurn = (workdir: string) => {
+      const allowed: boolean[] = []
+      const stop = resumed.onAcpEvent((id) => {
+        const current = durable.getTaskForSession(id)
+        if (allowed.length || current?.sessions.length !== 2 || current.task.boundWorkdir !== workdir) return
+        const paused = runSync(durable.pauseTaskEffect(current.task.id))
+        allowed.push(resumed.canResumeWave(paused.task))
+      })
+      return () => { stop(); return allowed }
+    }
+    const beforeReport = pauseDuringLastTurn(shared)
     const wave = try tryPromise(() => createTaskAction.handler(launched, makeMessage("complete both"), undefined, {
       parameters: { agents: "lane-two | lane-one draft", workdir: shared, maxParallel: 1 },
     }))
     const waveId = String(wave.promptData?.taskId)
-    const [coordinator, contributor] = durable.getTask(waveId)!.sessions
-    assert.deepStrictEqual([wave.promptData?.taskStatus, coordinator?.status, contributor?.status], ["active", "completed", "ready"])
+    const pending = durable.getTask(waveId)!
+    const [coordinator, contributor] = pending.sessions
+    assert.deepStrictEqual([beforeReport(), wave.promptData?.taskStatus, coordinator?.status, contributor?.status,
+      pending.task.lifecycle.autoVerifyAttempts, pending.decisions.length], [[true], "interrupted", "completed", "ready", 0, 0])
+    const afterReport = try tryPromise(() => tasksAction.handler(launched, makeMessage("resume"), undefined, {
+      parameters: { action: "control", controlAction: "resume", taskId: waveId },
+    }))
+    const continued = durable.getTask(waveId)!.task
+    assert.deepStrictEqual([afterReport.success, continued.status, continued.lifecycle.generation,
+      continued.completionCoordinatorSessionId], [true, "active", pending.task.lifecycle.generation, coordinator?.sessionId])
     judge.evaluate = async () => "invalid-verdict-fixture"
     const pauseWave = try tryPromise(() => tasksAction.handler(launched, makeMessage("pause"), undefined, {
       parameters: { action: "control", controlAction: "pause", taskId: waveId },
@@ -1112,6 +1131,21 @@ it.effect('Queued ACP workers preserve wave membership, verify independent file 
         ["blocked", "blocked", 0, undefined, 0], issue)
       assert.ok(invalid.promptData?.verificationNote && invalid.promptData.verificationNote === frozen.summary)
     }
+    const declinedDir = initTempGitRepo(makeTempDir("paused-invalid-", realPath(dir)))
+    const declined = pauseDuringLastTurn(declinedDir)
+    const unfinished = try tryPromise(() => createTaskAction.handler(launched, makeMessage("check both"), undefined, {
+      parameters: { agents: "lane-one missing | lane-two", workdir: declinedDir, maxParallel: 1 },
+    }))
+    const declinedId = String(unfinished.promptData?.taskId)
+    assert.deepStrictEqual([declined(), unfinished.promptData?.taskStatus], [[false], "interrupted"])
+    const refused = try tryPromise(() => tasksAction.handler(launched, makeMessage("resume"), undefined, {
+      parameters: { action: "control", controlAction: "resume", taskId: declinedId, instruction: "lane-reopen" },
+    }))
+    assert.deepStrictEqual([refused.error, durable.getTask(declinedId)?.task.status,
+      workspaceGit(declinedDir, "ls-files", "--others", "--", "reopened.ts")], ["TASK_COORDINATOR_UNAVAILABLE", "interrupted", ""])
+    try tryPromise(() => tasksAction.handler(launched, makeMessage("archive"), undefined, {
+      parameters: { action: "archive", taskId: declinedId },
+    }))
     const retiredDir = initTempGitRepo(makeTempDir("retired-", realPath(dir)))
     const blocked = try tryPromise(() => createTaskAction.handler(launched, makeMessage("draft first"), undefined, {
       parameters: { agents: "lane-one draft | lane-two", workdir: retiredDir, maxParallel: 1 },
