@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { firstHeaderValue } from "../src/security/request-token.vibe"
+
+it("The first header value is the first that says something", () => {
+  assert.strictEqual(firstHeaderValue(["", "token"]), "token")
+  assert.strictEqual(firstHeaderValue("   "), null)
+  assert.strictEqual(firstHeaderValue(["  token  "]), "token")
+  assert.strictEqual(firstHeaderValue(["\u200b", "token"]), "token")
+  assert.strictEqual(firstHeaderValue("\u200b"), null)
+  assert.strictEqual(firstHeaderValue("token"), "token")
+})
