@@ -81,7 +81,11 @@ effect function collectClaimMap(entries: RegistryEntry[], label: string, claimed
   const map = new Map<string, string>()
   for (const e of entries) {
     if (!e.npmName) continue
-    for (const key of claimedKeys(e)) {
+    for (const claimed of claimedKeys(e)) {
+      const key = claimed.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc]/gu, "").trim()
+      if (key === "") {
+        throw new RegistryClaimConflict({ message: `[registry/generate] ${label} claimed by ${e.npmName} renders as nothing` })
+      }
       const existing = map.get(key)
       if (existing && existing !== e.npmName) {
         throw new RegistryClaimConflict({ message: `[registry/generate] ${label} "${key}" claimed by both ${existing} and ${e.npmName}` })
