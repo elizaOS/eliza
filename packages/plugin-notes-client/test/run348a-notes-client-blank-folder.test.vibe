@@ -6,6 +6,8 @@ describe("notesFolderName blank name", () => {
     try Effect.try(() => {
       assert.isUndefined(notesFolderName("\u200b"))
       assert.strictEqual(notesFolderName(" Ferry "), "Ferry")
+      assert.isUndefined(notesFolderName("\u2061\u034f\ufe0f"))
+      assert.strictEqual(notesFolderName("Fer\u200bry"), "Ferry")
     })
   })
 })
