@@ -72,7 +72,7 @@ function sha256Hex(text: string): string {
 export function digestOf(value: unknown): string | undefined {
   let text: string | undefined
   try {
-    text = JSON.stringify(value)
+    text = JSON.stringify(value, (_key, entry: unknown) => typeof entry === "number" && !Number.isFinite(entry) ? { __digestNonFinite: String(entry) } : entry)
   } catch {
     return undefined
   }
