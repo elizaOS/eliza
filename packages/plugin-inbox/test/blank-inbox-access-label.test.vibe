@@ -14,4 +14,5 @@ it("blank-rendering text reads as unset", () => {
 
 it("no connected account is listed by a blank-rendering label", () => {
   assert.deepStrictEqual(inboxAccessLabels(["\u200b", " owner@example.com ", "\u2800", "\uFFFCwork@example.com"]), ["owner@example.com", "work@example.com"])
+  assert.deepStrictEqual(inboxAccessLabels(["work@example.com\u200b", " work@example.com ", "acct\u2800"]), ["work@example.com", "acct"])
 })
