@@ -390,7 +390,10 @@ export function buildPromotedDriveReadActions(): readonly Action[] {
       list_comments: { description: "List bounded comments on a Google Drive file.", similes: ["DRIVE_LIST_COMMENTS"] },
       list_permissions: { description: "List who has access to a Google Drive file.", similes: ["DRIVE_LIST_PERMISSIONS"] },
       list_access_proposals: { description: "List pending access requests on a Google Drive file.", similes: ["DRIVE_LIST_ACCESS_PROPOSALS"] },
-      storage_quota: { description: "Check Google Drive storage usage and quota.", similes: ["DRIVE_STORAGE_QUOTA"] },
+      storage_quota: {
+        description: "Check how much Google Drive storage space is used and remaining (total quota, Drive usage, and Trash usage).",
+        similes: ["DRIVE_STORAGE_QUOTA", "DRIVE_STORAGE", "GOOGLE_DRIVE_STORAGE", "DRIVE_QUOTA", "CHECK_DRIVE_STORAGE", "DRIVE_STORAGE_USAGE", "DRIVE_SPACE"],
+      },
     },
   })
 }
