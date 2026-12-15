@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { getLocalServerUrl } from "../src/media/local-store.vibe"
+
+it("No local server url lets its path break out of itself", () => {
+  const url = new URL(getLocalServerUrl("/api/media/a b#c?d"))
+  assert.strictEqual(url.pathname, "/api/media/a%20b%23c%3Fd")
+  assert.strictEqual(url.hash, "")
+  assert.strictEqual(url.search, "")
+})
