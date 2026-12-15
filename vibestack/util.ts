@@ -630,13 +630,17 @@ export function parseTomlStringArray(content: string, sectionHeaderRe: RegExp, k
 
 /** Which of `codeDirs` a path from the root is in. */
 export function codeDirOf(file: string, rootOrDirs?: string | readonly string[]): string {
-  const normalized = file.replaceAll("\\", "/").replace(/^\.\//, "");
+  // Compare by path segment, so repeated slashes and `.` segments in either spelling name the same directory.
+  const segments = (value: string) => value.replaceAll("\\", "/").split("/").filter((segment) => segment && segment !== ".");
+  const parts = segments(file);
+  const normalized = parts.join("/") + (parts.length && /[\\/]$/.test(file) ? "/" : "");
   if (rootOrDirs !== undefined) {
     const dirs = typeof rootOrDirs === "string" ? codeDirs(rootOrDirs) : rootOrDirs;
     let best = "";
     for (const dir of dirs) {
-      if (!dir) continue;
-      const prefix = dir.endsWith("/") ? dir : `${dir}/`;
+      const dirParts = segments(dir);
+      if (!dirParts.length) continue;
+      const prefix = `${dirParts.join("/")}/`;
       if (normalized.startsWith(prefix) && prefix.length > best.length) best = prefix;
     }
     return best;
