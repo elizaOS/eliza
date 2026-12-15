@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { SynthesisBody } from "../src/services/speech-batch.schema.ts"
+
+it("No speech is synthesised for a blank voice or model name", () => {
+  const decode = Schema.decodeUnknownOption(SynthesisBody)
+  assert.strictEqual(decode({ text: "hello", voiceId: "   " })._tag, "None")
+  assert.strictEqual(decode({ text: "hello", modelId: "" })._tag, "None")
+  assert.strictEqual(decode({ text: "hello", voiceId: "\u200b" })._tag, "None")
+  assert.strictEqual(decode({ text: "hello", modelId: "\u2060" })._tag, "None")
+  assert.strictEqual(decode({ text: "hello", voiceId: "voice-1" })._tag, "Some")
+  assert.strictEqual(decode({ text: "hello" })._tag, "Some")
+})
