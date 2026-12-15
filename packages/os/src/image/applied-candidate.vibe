@@ -55,7 +55,7 @@ export effect function reviewAppliedCandidateChallenge(bytes: Uint8Array, nowSec
   const timestamp = Number(offeredRaw)
   if (!fingerprint.test(offeredFingerprint) || offeredFingerprint === targetFingerprint || offeredFingerprint === sourceFingerprint
       || !digest.test(offeredDigest) || offeredDigest === appliedSha256 || !integer.test(offeredRaw)
-      || !Number.isSafeInteger(timestamp) || timestamp <= appliedTimestamp) {
+      || !Number.isSafeInteger(timestamp) || timestamp <= appliedTimestamp || timestamp > nowSeconds + clockSkewSeconds) {
     throw new AppliedCandidateChallengeRefused({ reason: "A finish request must name a distinct and strictly newer successor" })
   }
   return { ...identity, action, successor: { fingerprint: offeredFingerprint, sha256: offeredDigest, timestamp } }

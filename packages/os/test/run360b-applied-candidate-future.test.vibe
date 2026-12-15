@@ -8,7 +8,15 @@ const challenge = (applied: number) => new TextEncoder().encode([
   "b".repeat(64), "1796000300", "",
 ].join("\n"))
 
+const finish = (successor: number) => new TextEncoder().encode([
+  "eliza-os-applied-candidate-resolution/v1", "finish-superseded", "product", "device", "0123456789abcdef", "boot-1",
+  "source/fingerprint", "target/fingerprint", "a".repeat(64), "1795999900", "UPDATED_NEED_REBOOT", "successor/fingerprint", "c".repeat(64), String(successor),
+  "b".repeat(64), "1796000300", "",
+].join("\n"))
+
 it("No applied candidate recovers from a build that has not happened", async () => {
   assert.isTrue(Exit.isFailure(await Effect.runPromiseExit(reviewAppliedCandidateChallenge(challenge(1796001000), 1796000000))))
   assert.isTrue(Exit.isSuccess(await Effect.runPromiseExit(reviewAppliedCandidateChallenge(challenge(1795999900), 1796000000))))
+  assert.isTrue(Exit.isFailure(await Effect.runPromiseExit(reviewAppliedCandidateChallenge(finish(1896000000), 1796000000))))
+  assert.isTrue(Exit.isSuccess(await Effect.runPromiseExit(reviewAppliedCandidateChallenge(finish(1796000200), 1796000000))))
 })
