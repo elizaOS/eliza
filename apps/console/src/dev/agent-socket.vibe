@@ -29,7 +29,7 @@ module node {
         if (result === undefined) return done({ status: 502, headers: {}, body: "" })
         const body = typeof result.bodyBase64 === "string" ? Buffer.from(result.bodyBase64, "base64").toString("utf8") : typeof result.body === "string" ? result.body : ""
         const headers = Object.fromEntries(Object.entries(result.headers ?? {}).filter(([name]) => name.toLowerCase() === "content-type").map(([name, value]) => [name, String(value)]))
-        done({ status: Number(result.status), headers, body })
+        done({ status: typeof result.status === "number" && Number.isInteger(result.status) && result.status >= 100 && result.status <= 599 ? result.status : 502, headers, body })
       })
       connection.once("error", fail)
     })
