@@ -26,7 +26,7 @@ function shownAfter(rows: readonly TelegramMessage[], effect: Changing, change: 
   if (change.outcome !== "delivered") return rows
   const message = change.message
   switch (effect.tag) {
-    case "SendMessage": return message === undefined ? rows : [message, ...rows]
+    case "SendMessage": return message === undefined ? rows : rows.some((row) => row.id === message.id) ? rows.map((row) => row.id === message.id ? message : row) : [message, ...rows]
     case "DeleteMessage": return rows.filter((row) => row.id !== effect.msg)
     case "EditMessage":
     case "ReactMessage": return message === undefined ? rows : rows.map((row) => row.id === message.id ? message : row)
@@ -64,7 +64,11 @@ export effect function conversationScreen(client: TelegramAccountClient): Conver
           if (page !== undefined) fileReceipt("telegram__conversation", effect.tag, moved)
           const taken = machine.send(answer) catch () => undefined
           if (taken === undefined || page === undefined) break
-          try Ref.update(rows, (shown) => effect.cursor === "" ? page.messages : [...shown, ...page.messages])
+          try Ref.update(rows, (shown) => {
+            const kept = effect.cursor === "" ? [] : shown
+            const seen = new Set(kept.map((message) => message.id))
+            return [...kept, ...page.messages.filter((message) => !seen.has(message.id) && seen.add(message.id) !== undefined)]
+          })
           if (effect.cursor === "" && taken.state.front) try report(effect.chat)
           try carry(taken)
           break
