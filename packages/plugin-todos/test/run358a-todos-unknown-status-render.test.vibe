@@ -5,6 +5,9 @@ describe("renderTodos unknown status", () => {
   it.effect("renders no to-do under a status mark that does not exist", effect () => {
     const rendered = renderTodos([
       { todoId: 1, content: "buy milk", todoStatus: "TodoArchived" },
+      { todoId: 3, content: "proto", todoStatus: "toString" },
+      { todoId: 4, content: "ctor", todoStatus: "constructor" },
+      { todoId: 5, content: "dunder", todoStatus: "__proto__" },
       { todoId: 2, content: "call ada", todoStatus: "TodoPending" },
     ] as never, true)
     try Effect.try(() => assert.deepStrictEqual(rendered.split("\n"), [
