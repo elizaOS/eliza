@@ -8,9 +8,13 @@ describe("evaluateFormVisibility zero-width answer", () => {
       controls: [{ name: "name", required: true }, { name: "detail", dependsOn: ["name"] }],
     })
     const blank = evaluateFormVisibility(definition, [{ question: "name", answerText: "\u200b", certainty: "ConfirmedAnswer" }])
+    const joiner = evaluateFormVisibility(definition, [{ question: "name", answerText: "\u2060", certainty: "ConfirmedAnswer" }])
+    const hyphen = evaluateFormVisibility(definition, [{ question: "name", answerText: "\u00ad", certainty: "ConfirmedAnswer" }])
     const given = evaluateFormVisibility(definition, [{ question: "name", answerText: "Ada", certainty: "ConfirmedAnswer" }])
     try Effect.try(() => {
       assert.deepStrictEqual(blank.visible, ["name"])
+      assert.deepStrictEqual(joiner.visible, ["name"])
+      assert.deepStrictEqual(hyphen.visible, ["name"])
       assert.deepStrictEqual(given.visible, ["name", "detail"])
     })
   })
