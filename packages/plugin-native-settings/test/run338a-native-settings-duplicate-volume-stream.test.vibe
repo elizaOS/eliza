@@ -16,8 +16,14 @@ describe("applyVolume duplicate stream", () => {
     }
     const refused = applyVolume("music", 10, device as never) catch (error) =>
       error instanceof DeviceSettingRefused ? "refused" : "unexpected"
+    const refusedLow = applyVolume("music", 3, device as never) catch (error) =>
+      error instanceof DeviceSettingRefused ? "refused" : "unexpected"
+    const refusedZero = applyVolume("music", 0, device as never) catch (error) =>
+      error instanceof DeviceSettingRefused ? "refused" : "unexpected"
     try Effect.try(() => {
       assert.strictEqual(refused, "refused")
+      assert.strictEqual(refusedLow, "refused")
+      assert.strictEqual(refusedZero, "refused")
       assert.strictEqual(setCalls, 0)
     })
   })
