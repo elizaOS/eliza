@@ -12,4 +12,6 @@ it("No view interaction binds by a blank identity", async () => {
   assert.strictEqual((await claim?.handler(input({ ...binding, requestId: "   " })))?.status, 400)
   assert.strictEqual((await claim?.handler(input(binding)))?.status, 409)
   assert.strictEqual((await result?.handler(input({ ...binding, claimId: " ", success: true })))?.status, 400)
+  assert.strictEqual((await claim?.handler(input({ ...binding, requestId: "\u200b" })))?.status, 400)
+  assert.strictEqual((await result?.handler(input({ ...binding, claimId: "\u2060", success: true })))?.status, 400)
 })
