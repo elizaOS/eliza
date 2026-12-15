@@ -491,7 +491,7 @@ export const SCAN_REFUSALS: Readonly<Record<ScanRefusal, string>> = {
 }
 
 export function scanImageAdmitted(image: ScanImage | undefined): boolean {
-  return image !== undefined && SCAN_IMAGE_TYPES.some((type) => type === image.type.split(";")[0]?.trim().toLowerCase()) && image.size > 0 && image.size <= SCAN_LIMITS.pageBytes
+  return image !== undefined && typeof image.type === "string" && SCAN_IMAGE_TYPES.some((type) => type === image.type.split(";")[0]?.trim().toLowerCase()) && image.size > 0 && image.size <= SCAN_LIMITS.pageBytes
 }
 
 export function scanDimensionsAdmitted(width: number, height: number): boolean {
