@@ -1,0 +1,29 @@
+// spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"
+import { assert, it } from "@effect/vitest"
+import { mcpParameterText, mcpToolParameters } from "../src/schema.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpParameterText("\u200b"), undefined)
+  assert.strictEqual(mcpParameterText("\u2800"), undefined)
+  assert.strictEqual(mcpParameterText("\uFFFC"), undefined)
+  assert.strictEqual(mcpParameterText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpParameterText("\u11A7"), undefined)
+  assert.strictEqual(mcpParameterText("\u11FF"), undefined)
+  assert.strictEqual(mcpParameterText("\u0301"), undefined)
+  assert.strictEqual(mcpParameterText("\uFFFF"), undefined)
+  assert.strictEqual(mcpParameterText("\uD800"), undefined)
+  assert.strictEqual(mcpParameterText("\uE000"), undefined)
+  assert.strictEqual(mcpParameterText("\u0378"), undefined)
+  assert.strictEqual(mcpParameterText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpParameterText("report\u200b"), "report")
+  assert.strictEqual(mcpParameterText("Ana \u0301"), "Ana")
+})
+
+it("offer no tool parameter by a blank-rendering name or description", () => {
+  const params = mcpToolParameters({ type: "object", properties: {
+    "\u200b": { type: "string", description: "hidden" },
+    query: { type: "string", description: "\u11FF" },
+    city: { type: "string", description: "City name" },
+  }, required: ["query"] })
+  assert.deepStrictEqual(params.map((param) => [param.name, param.description, param.required]), [["query", "", true], ["city", "City name", false]])
+})
