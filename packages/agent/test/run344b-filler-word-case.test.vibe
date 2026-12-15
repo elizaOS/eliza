@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { isFillerOnly, isFillerWord } from "../src/voice/heuristics.vibe"
+
+it("A filler word is heard however its case is written", () => {
+  assert.strictEqual(isFillerWord("Um"), true)
+  assert.strictEqual(isFillerOnly(["Um", "hmm"]), true)
+  assert.strictEqual(isFillerWord("yes"), false)
+})
