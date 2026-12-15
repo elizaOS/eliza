@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { activityCollectorMachine, parseCollectorLine, startActivityCollector, stopActivityCollector } from "../src/index.vibe"
+
+describe("parseCollectorLine blank-rendering window title", () => {
+  it.effect("publishes no collector line under a window title that renders as nothing", effect () => {
+    provide activityCollectorMachine() {
+      const started = try startActivityCollector("MacCollector", true)
+      const blank = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":"com.apple.Safari","appName":"Safari","windowTitle":"\\u200b"}', started.generation)
+      const titled = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":"com.apple.Safari","appName":"Safari","windowTitle":"News"}', started.generation)
+      try stopActivityCollector()
+      try Effect.try(() => {
+        assert.strictEqual(Option.isNone(blank), true)
+        assert.strictEqual(Option.isSome(titled), true)
+      })
+    }
+  })
+})
