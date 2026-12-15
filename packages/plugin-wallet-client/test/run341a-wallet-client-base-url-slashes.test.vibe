@@ -20,8 +20,12 @@ describe("wallet client base url slashes", () => {
     provide Layer.succeed(HttpClient.HttpClient, fakeHttp) {
       const client = createWalletClient({ baseUrl: "https://agent.local///" })
       const refused = client.status() catch (error) => error
+      const slashOnly = createWalletClient({ baseUrl: "/" }).status() catch (error) => error
+      const doubleSlash = createWalletClient({ baseUrl: "//" }).status() catch (error) => error
       try Effect.try(() => {
-        assert.deepStrictEqual(seen, [`https://agent.local${walletPaths.wallet}`])
+        assert.deepStrictEqual(seen, [`https://agent.local${walletPaths.wallet}`, walletPaths.wallet, walletPaths.wallet])
+        assert.strictEqual(typeof slashOnly, "object")
+        assert.strictEqual(typeof doubleSlash, "object")
         assert.strictEqual(typeof refused, "object")
       })
     }
