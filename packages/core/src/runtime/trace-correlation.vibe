@@ -29,7 +29,7 @@ export function resolveTraceCorrelationFromEnv(
 ): Partial<TraceCorrelation> {
   const visibleId = (raw: string | undefined) => {
     const trimmed = raw?.trim()
-    return trimmed !== undefined && /[^\s\u2800]/u.test(trimmed) ? trimmed : undefined
+    return trimmed !== undefined && trimmed.replace(/[\s\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\ufffc\u{e0100}-\u{e01ef}]/gu, "") !== "" ? trimmed : undefined
   }
   const traceId = visibleId(env[TRACE_ENV.TRACE_ID])
   const taskId = visibleId(env[TRACE_ENV.TASK_ID])

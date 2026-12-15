@@ -3,4 +3,5 @@ import { resolveTraceCorrelationFromEnv } from "../src/runtime/trace-correlation
 
 it("No trace correlates by an id that renders as nothing", () => {
   assert.deepStrictEqual(resolveTraceCorrelationFromEnv({ ELIZA_TRACE_ID: "\u2800\u2800", ELIZA_TASK_ID: " task-1 " } as never), { taskId: "task-1" })
+  assert.deepStrictEqual(resolveTraceCorrelationFromEnv({ ELIZA_TRACE_ID: "\u200b\u2060", ELIZA_TASK_ID: "task-1" } as never), { taskId: "task-1" })
 })
