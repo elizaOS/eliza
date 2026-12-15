@@ -1,0 +1,26 @@
+// spec/calendar/reviewedReads.md, "Story: Share only the exact current Calendar information I reviewed"; spec/calendar/reviewedReads.md, "Availability publishes only a reviewed projection with matching fresh readback"; spec/calendar/availability.md, "Choose a bounded interval and accept occupancy-only rows"
+import { assert, it } from "@effect/vitest"
+import { availabilityReviewId, availabilityReviewText, parseAvailabilitySources } from "../src/client/availability-review.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(availabilityReviewText("\u200b"), undefined)
+  assert.strictEqual(availabilityReviewText("\u0301"), undefined)
+  assert.strictEqual(availabilityReviewText("\uFFFF"), undefined)
+  assert.strictEqual(availabilityReviewText("\uD800"), undefined)
+  assert.strictEqual(availabilityReviewText("\uE000"), undefined)
+  assert.strictEqual(availabilityReviewText("\u0378"), undefined)
+  assert.strictEqual(availabilityReviewText("e\u0301"), "e\u0301")
+})
+
+it.effect("no availability source is reviewed under a blank-rendering identity or name", effect () => {
+  const sources = try parseAvailabilitySources([{ id: " cal-1 ", name: "\u200b", account: "\u2800", sourceRevision: " rev-1 " }])
+  assert.deepStrictEqual(sources, [{ id: "cal-1", name: "Unnamed calendar", account: "This phone", sourceRevision: "rev-1" }])
+  assert.strictEqual(availabilityReviewId("cal\u200b-1"), undefined)
+  assert.strictEqual(availabilityReviewText("Work\u200b"), "Work")
+  const blankId = try parseAvailabilitySources([{ id: "\u200b", name: "Work", account: "a@example.com", sourceRevision: "rev-1" }]) catch () => undefined
+  assert.strictEqual(blankId, undefined)
+  const blankRevision = try parseAvailabilitySources([{ id: "cal-1", name: "Work", account: "a@example.com", sourceRevision: "\u2800" }]) catch () => undefined
+  assert.strictEqual(blankRevision, undefined)
+  const duplicate = try parseAvailabilitySources([{ id: " cal-1 ", name: "Work", account: "a@example.com", sourceRevision: "rev-1" }, { id: "cal-1", name: "Home", account: "a@example.com", sourceRevision: "rev-2" }]) catch () => undefined
+  assert.strictEqual(duplicate, undefined)
+})
