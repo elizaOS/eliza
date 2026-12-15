@@ -27,12 +27,12 @@ effect function scrubMarkerKey(
   contentHash: string,
   rulesetVersion: string,
 ) {
-  if (typeof rulesetVersion !== "string" || rulesetVersion.length === 0) {
+  if (typeof rulesetVersion !== "string" || rulesetVersion.trim().length === 0) {
     throw new MissingRulesetVersion({
       message: "[pii-scrub-markers] rulesetVersion must be a non-empty string; refusing to build a version-collapsed marker key",
     })
   }
-  if (typeof contentHash !== "string" || contentHash.length === 0) {
+  if (typeof contentHash !== "string" || contentHash.trim().length === 0) {
     throw new MissingContentHash({
       message: "[pii-scrub-markers] contentHash must be a non-empty string",
     })
