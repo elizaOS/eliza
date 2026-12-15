@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { smsBudget } from "../src/identity.vibe"
+
+it("SMS budgets by the hourly number that is written", () => {
+  const env = (budget: string) => ({ SMS_ALLOWED_COUNTRY_CODES: "+62", SMS_HOURLY_BUDGET: budget }) as never
+  assert.strictEqual(smsBudget(env("1e3")), null)
+  assert.strictEqual(smsBudget(env("0x10")), null)
+  assert.deepStrictEqual(smsBudget(env("100")), { allowed: ["+62"], hourly: 100 })
+})

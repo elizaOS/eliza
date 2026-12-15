@@ -308,9 +308,9 @@ effect function otpInput(request: Request, kind: Destination, verify: boolean) {
   return { address: value.value.phone, code }
 }
 
-function smsBudget(env: IdentityEnv) {
+export function smsBudget(env: IdentityEnv) {
   const allowed = (env.SMS_ALLOWED_COUNTRY_CODES ?? "").split(",").map((code) => code.trim()).filter(Boolean)
-  const hourly = Number(env.SMS_HOURLY_BUDGET)
+  const hourly = /^\d{1,9}$/.test(env.SMS_HOURLY_BUDGET ?? "") ? Number(env.SMS_HOURLY_BUDGET) : Number.NaN
   if (!allowed.length || allowed.some((code) => !/^\+[1-9]\d{0,2}$/.test(code)) || !Number.isSafeInteger(hourly) || hourly <= 0) return null
   return { allowed, hourly }
 }
