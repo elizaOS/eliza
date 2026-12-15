@@ -56,8 +56,13 @@ module node {
   }
 
   function header(ctx: PtyRouteContext, name: string): string | undefined {
-    const raw = ctx.headers[name] ?? ctx.headers[name.toLowerCase()] ?? ctx.headers[name.toUpperCase()]
-    return str(Array.isArray(raw) ? raw[0] : raw)
+    const wanted = name.toLowerCase()
+    for (const [key, raw] of Object.entries(ctx.headers)) {
+      if (key.toLowerCase() !== wanted) continue
+      const value = str(Array.isArray(raw) ? raw[0] : raw)
+      if (value !== undefined) return value
+    }
+    return undefined
   }
 
   function query(ctx: PtyRouteContext, name: string): string | undefined {
