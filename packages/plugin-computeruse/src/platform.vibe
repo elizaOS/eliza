@@ -363,8 +363,8 @@ export function parseXrandrMonitors(output: string): DisplayDescriptor[] {
       bounds: {
         x: Number(match[6] ?? 0),
         y: Number(match[7] ?? 0),
-        width: Number(match[4] ?? 1920),
-        height: Number(match[5] ?? 1080),
+        width: Number(match[4] ?? 1920) || 1920,
+        height: Number(match[5] ?? 1080) || 1080,
       },
       scaleFactor: 1,
       primary: match[2] === "*",
