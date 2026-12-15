@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { clockWords, instantWords } from "../src/when.vibe"
+
+describe("clockWords unreadable instant", () => {
+  it.effect("says no clock time for an instant that cannot be read", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(clockWords(Number.NaN, "UTC"), "")
+      assert.strictEqual(instantWords(Number.POSITIVE_INFINITY, "UTC"), "")
+      assert.strictEqual(clockWords(1e20, "UTC"), "")
+      assert.strictEqual(instantWords(-1e20, "UTC"), "")
+    })
+  })
+})
