@@ -4,6 +4,45 @@ import type { GmailGrantTier } from "@elizaos/plugin-inbox-client"
 import { inboxAccessProvider as inboxAccessInstance } from "../../gen/inbox__managedRead.effect.vibe"
 import { agentGmailClient, observeReadableGrants } from "./cloud.vibe"
 
+
+const INBOX_ACCESS_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+const INBOX_ACCESS_BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, lone surrogates, private-use or
+// unassigned code points, noncharacters) name nothing here: a value made only
+// of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; blank edges are stripped and a
+// visible value is otherwise returned unmutated. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible. A lone mark
+// dangling after whitespace at the trailing edge is stripped with it.
+export function inboxAccessText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(INBOX_ACCESS_BLANK_EDGE, "").replace(/\s[\p{M}\s]*$/u, "")
+  return cleaned.replace(INBOX_ACCESS_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+// A connected account is listed only under a visible label: a
+// blank-rendering label names no account the owner could pass back, so it
+// is dropped like an empty one and a visible label is listed edge-stripped.
+export function inboxAccessLabels(labels: readonly string[]): string[] {
+  return [...new Set(labels.flatMap((label) => {
+    const visible = inboxAccessText(label)
+    return visible === undefined ? [] : [visible]
+  }))]
+}
+
+// The multi-account guidance keys on the grant count, not on how many labels
+// render visibly: two grants whose labels are all blank still tell the owner
+// several accounts are connected and that account can pick one.
+export function inboxAccessAccountsNote(grantCount: number, accounts: readonly string[]): string | undefined {
+  if (grantCount <= 1) return undefined
+  if (accounts.length > 1) return `Connected Gmail accounts: ${accounts.join(", ")}. Pass account to read one mailbox, or omit it to read across all connected accounts.`
+  return `${grantCount} Gmail accounts are connected, but none is listed under a visible label. Pass account to read one mailbox, or omit it to read across all connected accounts.`
+}
+
 const bodiesShared = " A mailbox read lists senders, subjects, times and unread marks, never an email's text: summarize or quote an email only from one the owner shared from Inbox or that this turn's screen context shows, and otherwise say it must be open in Inbox and shared first."
 
 const tierText = {
@@ -17,17 +56,17 @@ export effect function inboxAccess(runtime: IAgentRuntime): ProviderResult!! {
   if (client === undefined) return { text: "Gmail is available only when this agent uses the cloud.", values: { gmailTier: "none" } }
   const access = observeReadableGrants(client) catch () => null
   if (access === null) return { text: "Gmail access could not be checked right now.", values: { gmailTier: "unknown" } }
-  const accounts = access.grants.map((grant) => grant.label).filter((label) => label !== "")
-  if (access.grants.length <= 1) {
+  const accounts = inboxAccessLabels(access.grants.map((grant) => grant.label))
+  const note = inboxAccessAccountsNote(access.grants.length, accounts)
+  if (note === undefined) {
     return {
       text: tierText[access.tier],
       values: { gmailTier: access.tier, ...(accounts.length > 0 ? { accounts } : {}) },
     }
   }
-  const listed = accounts.length > 0 ? accounts.join(", ") : `${access.grants.length} accounts`
   return {
-    text: `${tierText[access.tier]} Connected Gmail accounts: ${listed}. Pass account to read one mailbox, or omit it to read across all connected accounts.`,
-    values: { gmailTier: access.tier, accounts },
+    text: `${tierText[access.tier]} ${note}`,
+    values: { gmailTier: access.tier, ...(accounts.length > 0 ? { accounts } : {}) },
   }
 }
 
