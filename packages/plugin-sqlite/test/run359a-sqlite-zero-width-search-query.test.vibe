@@ -1,0 +1,31 @@
+import { assert, describe, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import type { UUID } from "@elizaos/core"
+import { openSqliteAdapter } from "../src/index.vibe"
+
+const AGENT = "00000000-0000-0000-0000-000000000001" as UUID
+const ENTITY = "00000000-0000-0000-0000-000000000031" as UUID
+
+describe("searchEntitiesByName zero-width query", () => {
+  it.effect("searches entities by the name its zero-width characters hide", effect () => {
+    provide NodeServices.layer {
+      try scoped(effect {
+        const fs = try FileSystem.FileSystem
+        const path = try Path.Path
+        const folder = try fs.makeTempDirectoryScoped()
+        const adapter = try openSqliteAdapter({ path: path.join(folder, "search.sqlite"), agentId: AGENT })
+        const found = try tryPromise(async () => {
+          await adapter.createEntities([{ id: ENTITY, agentId: AGENT, names: ["Ada Lovelace"] }])
+          const rows = await adapter.searchEntitiesByName({ query: "ada\u200b", agentId: AGENT })
+          const none = await adapter.searchEntitiesByName({ query: "\u200b", agentId: AGENT })
+          await adapter.close()
+          return { ids: rows.map((row) => row.id), none: none.length }
+        })
+        try Effect.try(() => {
+          assert.deepStrictEqual(found.ids, [ENTITY])
+          assert.strictEqual(found.none, 0)
+        })
+      })
+    }
+  })
+})
