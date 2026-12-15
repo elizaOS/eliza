@@ -1,0 +1,25 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { projectWorldIdOrThrow } from "../src/utils/project-memory-scope.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+const agentId = "123e4567-e89b-12d3-a456-426614174000" as UUID
+
+describe("projectWorldId agent id", () => {
+  it("derives a stable world id for a UUID agent", () => {
+    assert.strictEqual(
+      projectWorldIdOrThrow(agentId, "alpha"),
+      projectWorldIdOrThrow(agentId, "alpha"),
+    )
+    assert.notStrictEqual(
+      projectWorldIdOrThrow(agentId, "alpha"),
+      projectWorldIdOrThrow(agentId, "beta"),
+    )
+  })
+
+  it("refuses a non-UUID agent id instead of deriving an aliasable scope", () => {
+    assert.throws(() => projectWorldIdOrThrow("c" as UUID, "a:b"))
+    assert.throws(() => projectWorldIdOrThrow("b:c" as UUID, "a"))
+    assert.throws(() => projectWorldIdOrThrow("agent-1" as UUID, "alpha"))
+  })
+})
