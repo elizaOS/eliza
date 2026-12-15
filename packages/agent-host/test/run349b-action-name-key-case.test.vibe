@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { actionNameKey } from "../src/conversation/reply-text.vibe"
+
+it("An action name key reads past the case of its functions prefix", () => {
+  assert.strictEqual(actionNameKey("Functions.send_message"), actionNameKey("send_message"))
+  assert.strictEqual(actionNameKey("functions.send_message"), "SENDMESSAGE")
+})
