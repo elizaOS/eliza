@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { changedSpeechResults } from "../src/index.vibe"
+
+describe("changedSpeechResults confidence rounding", () => {
+  it.effect("forwards no speech segment by a confidence rounding cannot bring into range", effect () => {
+    const segments = changedSpeechResults({
+      resultIndex: 0,
+      results: {
+        length: 3,
+        0: { isFinal: true, 0: { transcript: "over", confidence: 1.0000004 } },
+        1: { isFinal: true, 0: { transcript: "under", confidence: -0.0000004 } },
+        2: { isFinal: true, 0: { transcript: "exact", confidence: 1 } },
+      },
+    })
+    try Effect.try(() => assert.deepStrictEqual(segments.map((segment) => segment.transcript), ["exact"]))
+  })
+})
