@@ -113,6 +113,9 @@ export function validateStdioArgs(command: string, args: readonly string[]): str
     const matched = findBlockedFlag(args, blockedFlags)
     if (matched !== undefined) return `stdio argument flag "${matched}" is blocked for "${normalized}"`
   }
+  if ((normalized === "python" || normalized === "python3") && args.some((arg) => /^-[bBdEhiIOPqRsSuvx]+c/u.test(arg.trim()))) {
+    return `stdio argument flag "-c" is blocked for "${normalized}"`
+  }
   const blockedPositional = BLOCKED_FIRST_POSITIONAL_BY_COMMAND[normalized]
   if (blockedPositional !== undefined) {
     const first = firstPositionalArg(args)
