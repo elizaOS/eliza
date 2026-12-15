@@ -461,7 +461,8 @@ export class TrajectoryLoggerService extends Service {
   }
 
   getTrajectory(trajectoryId: string): CapturedTrajectory | undefined {
-    const found = this.activeMap.get(trajectoryId) ?? this.completedList.findLast((item) => item.trajectoryId === trajectoryId)
+    const wanted = trajectoryId.trim()
+    const found = this.activeMap.get(wanted) ?? this.completedList.findLast((item) => item.trajectoryId === wanted)
     return found ? { ...found, records: [...found.records], steps: [...found.steps], metadata: { ...found.metadata } } : undefined
   }
 
