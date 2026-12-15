@@ -75,6 +75,7 @@ const blankScreenAppIds = new Set([
   "com.android.dreams.phototable",
   "scrnsave.scr",
   "screensaver",
+  "screen_saver",
   "display_sleep",
 ])
 
