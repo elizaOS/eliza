@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { inferenceCache } from "../src/services/inference-cache.vibe"
+
+it("A local inference cache is reached by its localhost name", () => {
+  const env = { INFERENCE_CACHE_URL: "http://localhost:8787", INFERENCE_CACHE_TOKEN: "token" }
+  assert.isDefined(inferenceCache(env, "deployment", "policy"))
+  assert.isUndefined(inferenceCache({ ...env, INFERENCE_CACHE_URL: "http://cache.example.com" }, "deployment", "policy"))
+})
