@@ -165,16 +165,17 @@ module node {
       readonly windowsScreenTool?: { readonly bin: string; readonly args: (file: string) => readonly string[] }
     },
   ): CaptureCommandSpec {
+    const platformName = targetPlatform.trim()
     if (source === "ScreenSource") {
-      if (targetPlatform === "darwin") {
+      if (platformName === "darwin") {
         return { bin: "/usr/sbin/screencapture", args: ["-x", "-t", "png", file] }
       }
-      if (targetPlatform === "linux") {
+      if (platformName === "linux") {
         const tool = overrides?.linuxScreenTool ?? resolveLinuxScreenTool()
         if (tool === undefined) throw new Error("No supported Linux screen capture tool (grim, scrot, import) is available.")
         return { bin: tool.bin, args: tool.args(file) }
       }
-      if (targetPlatform === "win32") {
+      if (platformName === "win32") {
         const tool = overrides?.windowsScreenTool ?? resolveWindowsScreenTool()
         if (tool === undefined) {
           return { bin: "ffmpeg", args: ["-nostdin", "-f", "gdigrab", "-i", "desktop", "-frames:v", "1", file] }
@@ -183,14 +184,14 @@ module node {
       }
       throw new Error("Desktop screen capture is not supported on this platform.")
     }
-    if (targetPlatform === "darwin") {
+    if (platformName === "darwin") {
       return { bin: "ffmpeg", args: ["-nostdin", "-f", "avfoundation", "-i", camera, "-frames:v", "1", file] }
     }
-    if (targetPlatform === "win32") {
+    if (platformName === "win32") {
       const dshowInput = camera.startsWith("video=") ? camera : `video=${camera}`
       return { bin: "ffmpeg", args: ["-nostdin", "-f", "dshow", "-i", dshowInput, "-frames:v", "1", file] }
     }
-    if (targetPlatform === "linux") {
+    if (platformName === "linux") {
       return { bin: "ffmpeg", args: ["-nostdin", "-f", "v4l2", "-i", camera, "-frames:v", "1", file] }
     }
     throw new Error("Camera capture is not supported on this platform.")
