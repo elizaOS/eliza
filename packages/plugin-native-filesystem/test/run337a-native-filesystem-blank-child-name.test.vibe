@@ -9,8 +9,10 @@ describe("makeDeviceDirectory blank name", () => {
       storageCreateFolder: async () => { created += 1; return { status: "ready", path: "/Documents/   " } },
     }
     const blank = try makeDeviceDirectory({ rootPath: "/Documents", parent: "/Documents", name: "   " }, device as never)
+    const zeroWidth = try makeDeviceDirectory({ rootPath: "/Documents", parent: "/Documents", name: "\u200b" }, device as never)
     try Effect.try(() => {
       assert.strictEqual(blank.path, undefined)
+      assert.strictEqual(zeroWidth.path, undefined)
       assert.strictEqual(created, 0)
     })
   })
