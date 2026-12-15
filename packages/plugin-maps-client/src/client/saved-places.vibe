@@ -108,6 +108,7 @@ export effect function savedPlaces(key: string) {
 
   effect function remove(id: string): (readonly SavedPlace[])!MapsFailure {
     const items = try read()
+    if (!items.some((saved) => saved.id === id)) throw new MapsFailure({ code: "unavailable", message: "This saved place no longer exists." })
     return try write(items.filter((saved) => saved.id !== id), true, items.length)
   }
 
