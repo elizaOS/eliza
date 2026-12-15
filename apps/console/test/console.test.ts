@@ -2,7 +2,7 @@
 import { cpSync, existsSync, readdirSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { createServer as createNetServer, type AddressInfo } from "node:net";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Duration, Effect } from "effect";
 import { chromium, type Page } from "playwright";
@@ -159,7 +159,7 @@ it("A saved plugin swaps inside the running agent, keeping its conversations, an
       call(port, `/@fs${join(directory, "state", readdirSync(join(directory, "state"), { recursive: true, withFileTypes: true }).find((entry) => entry.isFile())?.name ?? "")}`, session),
     ]);
 
-    expect(server.config.cacheDir).toBe(join(scratch, "node_modules", ".vite"));
+    expect(resolve(server.config.cacheDir)).toBe(join(scratch, "node_modules", ".vite"));
     const other = join(scratch, ".cache", "console-peer");
     mkdirSync(other, { recursive: true });
     for (const entry of ["index.html", "tsconfig.json"]) cpSync(join(scratch, entry), join(other, entry));
@@ -287,7 +287,7 @@ it(`Fresh and returning console tabs show all five failed boots and the stopped 
   }
 }, 180_000);
 
-it("Closing the console still removes the agent directory when its agent ignores SIGTERM (spec/console/index.md, \"Story: See each saved change reach my running agent\"; spec/console/index.md, \"Restarting leads to Serving or Down\")", async () => {
+it("Closing the console stops replies and removes the agent directory even when its agent ignores SIGTERM (spec/console/index.md, \"Story: See each saved change reach my running agent\"; spec/console/index.md, \"Restarting leads to Serving or Down\")", async () => {
   const scratch = scratchConsole();
   const ready = join(scratch, "runner-ready");
   const marker = join(scratch, "marker.txt");

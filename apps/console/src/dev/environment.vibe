@@ -127,8 +127,8 @@ module node {
     let restarting = false
     let closing = false
 
-    const toChild = (message: ToAgent) => {
-      if (child?.connected === true) child.send(message)
+    const toChild = (message: ToAgent, recipient = child) => {
+      if (!closing && !restarting && recipient === child && recipient?.connected === true) recipient.send(message)
     }
 
     function apply(event: ConsoleEvent): Console {
@@ -155,10 +155,10 @@ module node {
       spawned.send({ kind: "start", plugins: modules } satisfies ToAgent)
       spawned.on("message", (raw: unknown) => {
         const message = fromAgent(raw)
-        if (spawned !== child || message === undefined) return
+        if (closing || restarting || spawned !== child || message === undefined) return
         switch (message.kind) {
           case "invoke":
-            return void server?.environments.agent.hot.handleInvoke(message.payload as HotPayload).then((answer) => toChild({ kind: "invoked", id: message.id, answer }))
+            return void server?.environments.agent.hot.handleInvoke(message.payload as HotPayload).then((answer) => toChild({ kind: "invoked", id: message.id, answer }, spawned))
           case "console": {
             const event = parseEvent(message.event)
             if (event?.type === "agentUp" || event?.type === "swapDone" || event?.type === "notLoaded") apply(event)
