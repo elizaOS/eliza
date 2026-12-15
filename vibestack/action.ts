@@ -76,7 +76,8 @@ function writeSharedInput(sharedDir: string, target: string, input: Input) {
 export interface Ran { ok: boolean; status: number; out: string; stderr: string; stopped?: string; files: Record<string, string> }
 
 /** Whether Quint ended a simulation by finding a state that breaks the invariant: its last word, never its output. */
-export const violated = (r: Pick<Ran, "status" | "stderr">) => r.status === 1 && /(?:^|\n)error: Invariant violated$/.test(r.stderr.trimEnd());
+export const violated = (r: Pick<Ran, "status" | "stderr">) =>
+  r.status === 1 && /(?:^|\n)error: Invariant violated$/.test(r.stderr.replace(/\x1b\[[0-9;]*m/g, "").trimEnd());
 
 /** Whether a simulation reached its answer: the invariant held or broke, and its traces are written. */
 export const completed = (r: Ran) => (r.ok || violated(r)) && Object.keys(r.files).some((f) => f.endsWith(".itf.json"));
