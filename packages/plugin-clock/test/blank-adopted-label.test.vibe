@@ -1,0 +1,30 @@
+// spec/clock/alarms.md, "Alarms are bounded and keep valid wall times, repeat masks, snooze lengths, and ringing phases"; spec/clock/timers.md, "Timers are bounded and keep positive durations, non-negative remaining times, and coherent endpoints"
+import { assert, it } from "@effect/vitest"
+import { adoptEarlierClock, clockLabelText } from "../src/adopt.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(clockLabelText("\u200b"), undefined)
+  assert.strictEqual(clockLabelText("\u2800"), undefined)
+  assert.strictEqual(clockLabelText("\uFFFC"), undefined)
+  assert.strictEqual(clockLabelText("\u{16FE4}"), undefined)
+  assert.strictEqual(clockLabelText("\u11A7"), undefined)
+  assert.strictEqual(clockLabelText("\u11FF"), undefined)
+  assert.strictEqual(clockLabelText("\u0301"), undefined)
+  assert.strictEqual(clockLabelText("\uFFFF"), undefined)
+  assert.strictEqual(clockLabelText("\uD800"), undefined)
+  assert.strictEqual(clockLabelText("\uE000"), undefined)
+  assert.strictEqual(clockLabelText("\u0378"), undefined)
+  assert.strictEqual(clockLabelText("e\u0301"), "e\u0301")
+  assert.strictEqual(clockLabelText("report\u200b"), "report")
+  assert.strictEqual(clockLabelText("Ana \u0301"), "Ana")
+})
+
+it.effect("adopt no alarm or timer under a blank-rendering label", effect () => {
+  const kept = try adoptEarlierClock(JSON.stringify({
+    alarms: [{ hour: 7, minute: 30, label: "\u200b" }, { hour: 8, minute: 0, label: "Gym" }],
+    timers: [{ durationMs: 60000, label: "\u11A7" }],
+  }), { now: 0, zone: "UTC" } as never)
+  assert.strictEqual(kept.alarms.items[0]?.label, "")
+  assert.strictEqual(kept.alarms.items[1]?.label, "Gym")
+  assert.strictEqual(kept.timers.items[0]?.label, "")
+})
