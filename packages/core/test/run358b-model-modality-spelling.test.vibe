@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { modalityForModelType } from "../src/runtime/model-modality.vibe"
+
+it("A model type reads however its modality name is spelled", () => {
+  assert.strictEqual(modalityForModelType(" text-small "), "text")
+  assert.strictEqual(modalityForModelType("text_embedding"), "embedding")
+  assert.strictEqual(modalityForModelType("nope"), undefined)
+})
