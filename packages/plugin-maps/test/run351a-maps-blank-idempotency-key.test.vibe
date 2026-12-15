@@ -13,6 +13,10 @@ describe("agentSaves blank-rendering idempotency key", () => {
       coordinates: { latitude: 37.7955, longitude: -122.3937 }, categories: [],
     }
     const refused = saves.save("owner-1", place as never, "Ferry Building", "\u200b") catch () => "refused"
-    try Effect.try(() => assert.strictEqual(refused, "refused"))
+    const formatOnly = saves.save("owner-1", place as never, "Ferry Building", "\u200e\u00ad\u034f\ufe0f") catch () => "refused"
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.strictEqual(formatOnly, "refused")
+    })
   })
 })
