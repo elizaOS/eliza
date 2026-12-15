@@ -54,6 +54,7 @@ function collectorLine(observation: ActivityObservation): CollectorLine {
       idleMs: Math.round(observation.idleSeconds * 1000),
     }
   }
+  if (observation.appName.replace(/[\s\u200b\ufeff\u2060]/gu, "") === "") return { tag: "MalformedLine" }
   if (observation.event === "activate") return {
     tag: "Activated",
     observedAtMs: rounded,
