@@ -1,0 +1,28 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
+import { assert, it } from "@effect/vitest"
+import { mcpProviderSummaryId, mcpProviderSummaryText } from "../src/service.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpProviderSummaryText("\u200b"), undefined)
+  assert.strictEqual(mcpProviderSummaryText("\u2800"), undefined)
+  assert.strictEqual(mcpProviderSummaryText("\uFFFC"), undefined)
+  assert.strictEqual(mcpProviderSummaryText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpProviderSummaryText("\u11A7"), undefined)
+  assert.strictEqual(mcpProviderSummaryText("\u11FF"), undefined)
+  assert.strictEqual(mcpProviderSummaryText("\u0301"), undefined)
+  assert.strictEqual(mcpProviderSummaryText("\uFFFF"), undefined)
+  assert.strictEqual(mcpProviderSummaryText("\uD800"), undefined)
+  assert.strictEqual(mcpProviderSummaryText("\uE000"), undefined)
+  assert.strictEqual(mcpProviderSummaryText("\u0378"), undefined)
+  assert.strictEqual(mcpProviderSummaryText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpProviderSummaryText("report\u200b"), "report")
+  assert.strictEqual(mcpProviderSummaryText("Ana \u0301"), "Ana")
+})
+
+it("summarize no MCP server by a blank-rendering server id", () => {
+  assert.strictEqual(mcpProviderSummaryId("search"), "search")
+  assert.strictEqual(mcpProviderSummaryId("\u200b"), undefined)
+  assert.strictEqual(mcpProviderSummaryId("sea\u200brch"), undefined)
+  assert.strictEqual(mcpProviderSummaryText("\u200bSearch docs"), "Search docs")
+  assert.strictEqual(mcpProviderSummaryText("\u200b"), undefined)
+})
