@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { buildDeterministicNotificationSummary } from "../src/notifications/classifier.vibe"
+
+it("A blank sender does not hide the app name", () => {
+  assert.strictEqual(
+    buildDeterministicNotificationSummary({ id: "1", packageName: "com.example.mail", appName: "Mail", sender: "  ", title: "Hello", text: "Body" }),
+    "Mail - Hello: Body",
+  )
+})

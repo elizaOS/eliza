@@ -353,7 +353,7 @@ export function buildDeterministicNotificationSummary(notice: NotificationSummar
     .map((value) => (value ?? "").trim())
     .find((value) => value !== "") ?? ""
   const title = (notice.title ?? "").trim()
-  const lead = (notice.sender ?? notice.appName ?? "").trim()
+  const lead = [notice.sender, notice.appName].map((value) => (value ?? "").trim()).find((value) => value !== "") ?? ""
   const parts: string[] = []
   if (lead !== "" && !title.toLowerCase().startsWith(lead.toLowerCase())) parts.push(lead)
   if (title !== "") parts.push(title)
