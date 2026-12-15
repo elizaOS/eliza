@@ -168,7 +168,7 @@ export effect function findTodo(ownerId: string, todoId: number) {
 }
 
 export effect function createTodoItem(ownerId: string, key: string, content: string, affirmed = false) {
-  if (content.replace(/[\s\u200b\ufeff\u2060]/gu, "") === "") {
+  if (content.replace(/[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc]/gu, "") === "") {
     throw new TodoMutationRejected({ ownerId, reason: "Todo mutation refused: createTodo" })
   }
   const store = try TodoStore
@@ -181,6 +181,9 @@ export effect function setTodoItemStatus(ownerId: string, key: string, target: s
 }
 
 export effect function renameTodoItem(ownerId: string, key: string, target: string, todoId: number, renamed: string) {
+  if (renamed.replace(/[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc]/gu, "") === "") {
+    throw new TodoMutationRejected({ ownerId, reason: "Todo mutation refused: renameTodo" })
+  }
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "renameTodo", key, content: target, todoId, renamed: renamed.trim() })
 }
