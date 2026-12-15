@@ -10,6 +10,10 @@ const nonce = /^[0-9a-f]{64}$/
 
 export error GoogleCredentialRejected
 
+export function authorizedPresenterOf(azp: unknown): string | undefined {
+  return typeof azp === "string" && azp.trim() !== "" ? azp.trim() : undefined
+}
+
 export interface VerifiedNativeGoogle {
   readonly identity: Identity
   readonly nonce: string
@@ -35,7 +39,7 @@ export effect function verifyNativeGoogle(idToken: string, audience: string, key
   return {
     identity: { provider: "google", subject: claims.sub, email },
     nonce: claims.nonce,
-    authorizedPresenter: typeof claims.azp === "string" ? claims.azp : undefined,
+    authorizedPresenter: authorizedPresenterOf(claims.azp),
     expiresAt: claims.exp * 1000,
   }
 }
