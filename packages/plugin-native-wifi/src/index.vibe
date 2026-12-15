@@ -13,6 +13,7 @@ export effect function openNativeWifiPanel(requestedNetworkId: string, device: W
 }
 
 export effect function joinNativeWifi(network: ConnectOptions, device: WiFiClient = wifiClient()) {
+  network = { ...network, ssid: network.ssid.replace(/[\u200b-\u200d\ufeff\u2060]/gu, "") }
   const capabilities = tryPromise(() => device.getCapabilities()) catch () => undefined
   if (capabilities !== undefined && !capabilities.approvedJoin && capabilities.internetPanel) {
     const panel = try tryPromise(() => device.openInternetPanel())
