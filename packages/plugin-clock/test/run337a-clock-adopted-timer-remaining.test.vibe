@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { adoptEarlierClock } from "../src/adopt.vibe"
+
+describe("adoptEarlierClock timer remaining", () => {
+  it.effect("adopts no timer with more time remaining than its duration holds", effect () => {
+    const kept = try adoptEarlierClock(JSON.stringify({
+      timers: [{ durationMs: 60000, remainingMs: 90000, status: "paused", label: "Tea" }],
+    }), { now: 1700000000000, zone: "UTC" })
+    try Effect.try(() => {
+      assert.strictEqual(kept.timers.items[0]?.durationMs, 60000)
+      assert.strictEqual(kept.timers.items[0]?.remainingMs, 60000)
+    })
+  })
+})
