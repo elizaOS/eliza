@@ -6,6 +6,9 @@ describe("sync path", () => {
     expect(safePath("..\\outside.txt")).toBe(false);
     expect(safePath("C:\\outside.txt")).toBe(false);
     expect(safePath("a/.GIT/config")).toBe(false);
+    expect(safePath(".git./config")).toBe(false);
+    expect(safePath(".git /config")).toBe(false);
+    expect(safePath("a/.git./config")).toBe(false);
     expect(safePath("src/index.ts")).toBe(true);
   });
 });
