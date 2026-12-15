@@ -1,0 +1,37 @@
+// spec/relationships/index.md, "Story: Resolve people and manage the graph inside my agent"; spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"; spec/relationships/index.md, "The two endpoints of a relationship must belong to the requested tenant"; spec/relationships/index.md, "Merging duplicates retargets the edges of that tenant and preserves other tenants"; spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges"; spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them"
+import { assert, it } from "@effect/vitest"
+import { makeDatabaseGraphStore, graphDatabaseCacheId, graphDatabaseCacheText } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(graphDatabaseCacheText("\u200b"), undefined)
+  assert.strictEqual(graphDatabaseCacheText("\u2800"), undefined)
+  assert.strictEqual(graphDatabaseCacheText("\uFFFC"), undefined)
+  assert.strictEqual(graphDatabaseCacheText("\u{16FE4}"), undefined)
+  assert.strictEqual(graphDatabaseCacheText("\u11A7"), undefined)
+  assert.strictEqual(graphDatabaseCacheText("\u11FF"), undefined)
+  assert.strictEqual(graphDatabaseCacheText("\u0301"), undefined)
+  assert.strictEqual(graphDatabaseCacheText("\uFFFF"), undefined)
+  assert.strictEqual(graphDatabaseCacheText("\uD800"), undefined)
+  assert.strictEqual(graphDatabaseCacheText("\uE000"), undefined)
+  assert.strictEqual(graphDatabaseCacheText("\u0378"), undefined)
+  assert.strictEqual(graphDatabaseCacheText("e\u0301"), "e\u0301")
+  assert.strictEqual(graphDatabaseCacheText("report\u200b"), "report")
+  assert.strictEqual(graphDatabaseCacheText("Ana \u0301"), "Ana")
+})
+
+it("store no relationship graph under a blank-rendering cache key", () => {
+  assert.strictEqual(graphDatabaseCacheId("eliza:relationships:graph"), "eliza:relationships:graph")
+  assert.strictEqual(graphDatabaseCacheId("\u200b"), undefined)
+  assert.strictEqual(graphDatabaseCacheId("graph\u200b-key"), undefined)
+  assert.strictEqual(graphDatabaseCacheId("graph-key \u0301"), undefined)
+  assert.strictEqual(graphDatabaseCacheText("\u200b"), undefined)
+  assert.strictEqual(graphDatabaseCacheText("graph\u200b-key"), "graph\u200b-key")
+})
+
+it("blank cache key constructs on the default and contaminated key fails construction", () => {
+  const adapter = { getCaches: async () => new Map(), setCaches: async () => {} }
+  assert.notStrictEqual(makeDatabaseGraphStore(adapter as never, "\u200b"), undefined)
+  let refused = false
+  try { makeDatabaseGraphStore(adapter as never, "graph\u200b-key") } catch { refused = true }
+  assert.strictEqual(refused, true)
+})
