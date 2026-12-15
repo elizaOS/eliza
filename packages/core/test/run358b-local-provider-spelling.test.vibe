@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { isLocalProvider } from "../src/runtime/action-model-routing.vibe"
+
+it("A local provider reads however its name is spaced", () => {
+  assert.isTrue(isLocalProvider(" local "))
+  assert.isTrue(isLocalProvider("LM Studio"))
+  assert.isTrue(isLocalProvider("llama cpp"))
+  assert.isFalse(isLocalProvider("openai"))
+})
