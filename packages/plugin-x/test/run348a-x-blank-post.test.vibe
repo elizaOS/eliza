@@ -6,6 +6,8 @@ describe("extractAnswer blank post", () => {
     try Effect.try(() => {
       assert.strictEqual(extractAnswer(JSON.stringify({ post: "\u200b" })), "")
       assert.strictEqual(extractAnswer(JSON.stringify({ post: "ferry" })), "ferry")
+      assert.strictEqual(extractAnswer(JSON.stringify({ post: "\u200c\u200d\u00ad" })), "")
+      assert.strictEqual(extractAnswer(JSON.stringify({ post: "\u200bferry" })), "ferry")
     })
   })
 })
