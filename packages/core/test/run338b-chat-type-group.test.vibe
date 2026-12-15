@@ -3,6 +3,14 @@ import { normalizeChatType } from "../src/utils/channel-utils.vibe"
 
 it("A group chat type is a group under its other names", () => {
   assert.strictEqual(normalizeChatType("group-dm"), "group")
+  assert.strictEqual(normalizeChatType("group dm"), "group")
+  assert.strictEqual(normalizeChatType("group_chat"), "group")
   assert.strictEqual(normalizeChatType("Guild"), "group")
+  assert.strictEqual(normalizeChatType("server"), "group")
+  assert.strictEqual(normalizeChatType("community"), "group")
+  assert.strictEqual(normalizeChatType("supergroup"), "group")
+  assert.strictEqual(normalizeChatType("room"), "group")
   assert.strictEqual(normalizeChatType("dm"), "direct")
+  assert.strictEqual(normalizeChatType("private"), "direct")
+  assert.strictEqual(normalizeChatType("channel"), "channel")
 })
