@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { chunkFrame } from "../src/services/sse.ts"
+
+it("Every line of a frame is sent as data", () => {
+  assert.strictEqual(chunkFrame("{\n\"a\": 1\n}"), "data: {\ndata: \"a\": 1\ndata: }\n\n")
+  assert.strictEqual(chunkFrame("{}"), "data: {}\n\n")
+})
