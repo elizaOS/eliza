@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { writtenLine } from "../src/conversation/turn-context.schema.vibe"
+
+it("No page link or screen control keeps a label of nothing", () => {
+  assert.isFalse(writtenLine("\u200b"))
+  assert.isTrue(writtenLine("Settings"))
+})
