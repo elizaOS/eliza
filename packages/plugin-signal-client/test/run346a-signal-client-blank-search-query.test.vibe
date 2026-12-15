@@ -1,0 +1,24 @@
+import { assert, describe, it } from "@effect/vitest"
+import { SignalAccountInvalid, signalAccountClient } from "../src/index.vibe"
+
+describe("signalAccountClient blank search query", () => {
+  it.effect("asks Signal for no search by a query that renders as nothing", effect () => {
+    const calls: string[] = []
+    const transport = {
+      request: (_method: string, path: string) => {
+        calls.push(path)
+        return Effect.succeed({ status: 200, body: { results: [], cursor: "", found: 0 } })
+      },
+    }
+    const client = signalAccountClient(transport as never)
+    const refused = client.search("\u200b") catch (error) =>
+      error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    const refusedSeparator = client.search("\u2063") catch (error) =>
+      error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.strictEqual(refusedSeparator, "refused")
+      assert.deepStrictEqual(calls, [])
+    })
+  })
+})
