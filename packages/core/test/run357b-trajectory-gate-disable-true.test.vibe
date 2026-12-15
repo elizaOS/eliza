@@ -5,4 +5,7 @@ it("A trajectory kill switch written as true disables logging", () => {
   const gate = resolveTrajectoryGate({ ELIZA_DISABLE_TRAJECTORY_LOGGING: " true " } as never)
   assert.strictEqual(gate.enabled, false)
   assert.strictEqual(gate.reason, "disable-flag")
+  assert.strictEqual(resolveTrajectoryGate({ ELIZA_DISABLE_TRAJECTORY_LOGGING: "1" } as never).enabled, false)
+  assert.strictEqual(resolveTrajectoryGate({ ELIZA_DISABLE_TRAJECTORY_LOGGING: "0" } as never).enabled, true)
+  assert.strictEqual(resolveTrajectoryGate({ ELIZA_DISABLE_TRAJECTORY_LOGGING: "false" } as never).enabled, true)
 })
