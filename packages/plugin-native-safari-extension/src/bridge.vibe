@@ -187,14 +187,14 @@ export effect function proposeManagedSafariAction(action: SafariActionPayload, p
       domain: access.domain || action.targetDomain,
     })
   }
-  if (action.id !== undefined && action.id.trim() === "") {
+  if (action.id !== undefined && action.id.replace(/[\u200B-\u200D\uFEFF]/g, "").trim() === "") {
     throw new SafariActionRefused({
       reason: "A non-empty Safari action identifier is required when provided.",
       domain: access.domain || action.targetDomain,
     })
   }
   const nowMs = try Clock.currentTimeMillis
-  const actionId = action.id !== undefined ? action.id.trim() : `safari-action-${nowMs}`
+  const actionId = action.id !== undefined ? action.id.replace(/[\u200B-\u200D\uFEFF]/g, "").trim() : `safari-action-${nowMs}`
   const gate = try Machine
   gate.send({
     type: "proposeAction",

@@ -1,0 +1,24 @@
+import { assert, describe, it } from "@effect/vitest"
+import { SafariActionRefused, proposeManagedSafariAction, safariExtensionMachine } from "../src/index.vibe"
+
+describe("proposeManagedSafariAction zero-width action id", () => {
+  it.effect("proposes no Safari action under an identity that renders as nothing", effect () => {
+    let queued = 0
+    const port = {
+      getStatus: async () => ({
+        ok: true, engine: "test", passiveCaptureEnabled: true, overlayPillEnabled: false,
+        allowedDomains: ["example.com"], blockedDomains: [], activeTabUrl: null, activeTabTitle: null, capturedCount: 0,
+      }),
+      enqueueAction: async () => { queued += 1; return { ok: true, id: "act-1" } },
+    }
+    provide safariExtensionMachine() {
+      const refused = proposeManagedSafariAction({
+        kind: "click", targetDomain: "example.com", reason: "Open the ferry page", id: "\u200b",
+      }, port as never) catch (error) => error instanceof SafariActionRefused ? "refused" : "other"
+      try Effect.try(() => {
+        assert.strictEqual(refused, "refused")
+        assert.strictEqual(queued, 0)
+      })
+    }
+  })
+})
