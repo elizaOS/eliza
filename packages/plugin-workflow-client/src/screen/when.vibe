@@ -22,6 +22,20 @@ module words {
       if (minutes <= 0 || 60 % minutes !== 0) return undefined
       return minutes === 1 ? "Every minute" : `Every ${String(minutes)} minutes`
     }
+    const hourRangeSix = /^(\d+)-(\d+)$/.exec(hour)
+    const hourRangeSixDays = /^([0-7]),([0-7]),([0-7]),([0-7]),([0-7]),([0-7])$/.exec(weekday)
+    if (minute === "0" && hourRangeSix && date === "*" && hourRangeSixDays) {
+      const from = Number(hourRangeSix[1])
+      const to = Number(hourRangeSix[2])
+      const firstDay = Number(hourRangeSixDays[1]) % 7
+      const secondDay = Number(hourRangeSixDays[2]) % 7
+      const thirdDay = Number(hourRangeSixDays[3]) % 7
+      const fourthDay = Number(hourRangeSixDays[4]) % 7
+      const fifthDay = Number(hourRangeSixDays[5]) % 7
+      const sixthDay = Number(hourRangeSixDays[6]) % 7
+      if (from > 23 || to > 23 || from >= to || firstDay >= secondDay || secondDay >= thirdDay || thirdDay >= fourthDay || fourthDay >= fifthDay || fifthDay >= sixthDay) return undefined
+      return `Every ${dayNames[firstDay] ?? ""}, ${dayNames[secondDay] ?? ""}, ${dayNames[thirdDay] ?? ""}, ${dayNames[fourthDay] ?? ""}, ${dayNames[fifthDay] ?? ""} and ${dayNames[sixthDay] ?? ""} hourly from ${clockWords(from, 0)} to ${clockWords(to, 0)}`
+    }
     if (minute === "0" && hour === "*" && date === "*" && weekday === "*") return "Every hour"
     if (!/^\d+$/.test(minute) || !/^\d+$/.test(hour) || date !== "*" || Number(minute) > 59 || Number(hour) > 23) return undefined
     const time = clockWords(Number(hour), Number(minute))
