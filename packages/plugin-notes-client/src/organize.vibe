@@ -81,7 +81,8 @@ export function notesOrganizeChangesSavedNotes(type: NotesOrganizeType): boolean
 
 export function notesFolderName(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined
-  const name = value.replace(/\s+/gu, " ").trim()
+  const name = value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc]/gu, "").replace(/\s+/gu, " ").trim()
+  if (name === "") return undefined
   return folderNameAdmitted(name.length, name.includes("\0")) ? name : undefined
 }
 

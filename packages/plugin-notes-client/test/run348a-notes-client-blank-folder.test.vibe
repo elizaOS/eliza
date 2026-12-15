@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { notesFolderName } from "../src/organize.vibe"
+
+describe("notesFolderName blank name", () => {
+  it.effect("names no folder by a name that renders as nothing", effect () => {
+    try Effect.try(() => {
+      assert.isUndefined(notesFolderName("\u200b"))
+      assert.strictEqual(notesFolderName(" Ferry "), "Ferry")
+      assert.isUndefined(notesFolderName("\u2061\u034f\ufe0f"))
+      assert.strictEqual(notesFolderName("Fer\u200bry"), "Ferry")
+    })
+  })
+})
