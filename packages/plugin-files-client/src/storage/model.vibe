@@ -80,14 +80,17 @@ export function within(path: string, folder: string): boolean {
   return folder === "" || path === folder || path.startsWith(`${folder}/`)
 }
 
+const mimeEssence = (mimeType: string) => mimeType.split(";", 1)[0].trim().toLowerCase()
+
 export function inCategory(category: FilesCategory, entry: Pick<StorageEntry, "path" | "directory" | "mimeType">): boolean {
   if (category === "downloads") return parentOf(entry.path) === DOWNLOAD_FOLDER
   if (entry.directory) return false
+  const mimeType = mimeEssence(entry.mimeType)
   switch (category) {
-    case "images": return entry.mimeType.startsWith("image/")
-    case "videos": return entry.mimeType.startsWith("video/")
-    case "audio": return entry.mimeType.startsWith("audio/")
-    case "documents": return DOCUMENT_MIME_TYPES.includes(entry.mimeType)
+    case "images": return mimeType.startsWith("image/")
+    case "videos": return mimeType.startsWith("video/")
+    case "audio": return mimeType.startsWith("audio/")
+    case "documents": return DOCUMENT_MIME_TYPES.includes(mimeType)
   }
 }
 
@@ -247,12 +250,13 @@ const words = (value: string) => value.toLowerCase().normalize("NFKD").replace(/
 function kindMatches(kind: FilterKind, entry: StorageEntry): boolean {
   if (kind === "folder") return entry.directory
   if (entry.directory) return false
+  const mimeType = mimeEssence(entry.mimeType)
   switch (kind) {
-    case "image": return entry.mimeType.startsWith("image/")
-    case "video": return entry.mimeType.startsWith("video/")
-    case "audio": return entry.mimeType.startsWith("audio/")
-    case "pdf": return entry.mimeType === "application/pdf"
-    case "document": return DOCUMENT_MIME_TYPES.includes(entry.mimeType)
+    case "image": return mimeType.startsWith("image/")
+    case "video": return mimeType.startsWith("video/")
+    case "audio": return mimeType.startsWith("audio/")
+    case "pdf": return mimeType === "application/pdf"
+    case "document": return DOCUMENT_MIME_TYPES.includes(mimeType)
   }
 }
 
