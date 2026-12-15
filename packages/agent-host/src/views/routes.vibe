@@ -4,7 +4,7 @@ import { replyOf, type ViewBinding, type ViewHost } from "./host.vibe"
 
 const ClientId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._-]{1,128}$/))
 const RequestId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._:-]{1,128}$/))
-const Identity = Schema.String.check(Schema.isMinLength(1))
+const Identity = Schema.String.check(Schema.isPattern(/[^\s\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc]/))
 
 const PrepareBody = Schema.Struct({
   clientId: Schema.optionalKey(Schema.String),
@@ -25,7 +25,7 @@ const BindingBody = Schema.Struct({
 const ClaimBody = Schema.Struct({ ...BindingBody.fields, targetProtocol: Schema.optionalKey(Schema.Literal("saved-note-v1")) })
 const ResultBody = Schema.Struct({
   ...BindingBody.fields,
-  claimId: Schema.String,
+  claimId: Schema.String.check(Schema.isPattern(/[^\s\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc]/)),
   success: Schema.Boolean,
   result: Schema.optionalKey(Schema.Unknown),
   error: Schema.optionalKey(Schema.String),

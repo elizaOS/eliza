@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { viewRoutes } from "../src/views/routes.vibe"
+
+it("No view interaction binds by a blank identity", async () => {
+  const views = { claim: () => Effect.succeed(undefined), answer: () => Effect.succeed(true) }
+  const routes = viewRoutes(views as never)
+  const input = (body: unknown) => ({ parameters: new Map(), query: new Map(), headers: new Map([["x-elizaos-client-id", "client-1"]]), body }) as never
+  const claim = routes.find((route) => route.path === "/api/views/interact-claim")
+  const result = routes.find((route) => route.path === "/api/views/interact-result")
+  const binding = { requestId: "request-1", viewId: "home", viewType: "gui", installationId: "install-1" }
+  assert.strictEqual((await claim?.handler(input({ ...binding, requestId: "   " })))?.status, 400)
+  assert.strictEqual((await claim?.handler(input(binding)))?.status, 409)
+  assert.strictEqual((await result?.handler(input({ ...binding, claimId: " ", success: true })))?.status, 400)
+  assert.strictEqual((await claim?.handler(input({ ...binding, requestId: "\u200b" })))?.status, 400)
+  assert.strictEqual((await result?.handler(input({ ...binding, claimId: "\u2060", success: true })))?.status, 400)
+})
