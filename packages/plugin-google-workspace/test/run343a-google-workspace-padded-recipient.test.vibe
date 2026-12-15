@@ -1,0 +1,25 @@
+import { assert, describe, it } from "@effect/vitest"
+import { confirmedMailRecipient } from "../src/api.vibe"
+
+describe("confirmedMailRecipient padded recipient", () => {
+  it.effect("sends to the confirmed recipient its padding names", effect () => {
+    try Effect.try(() => {
+      assert.deepStrictEqual(
+        confirmedMailRecipient("ConfirmedContact", " ada@example.com ", ["ada@example.com"]),
+        { tag: "ChosenAddress", email: "ada@example.com" },
+      )
+      assert.deepStrictEqual(
+        confirmedMailRecipient("ConfirmedContact", "\u200bada@example.com", ["ada@example.com"]),
+        { tag: "ChosenAddress", email: "ada@example.com" },
+      )
+      assert.deepStrictEqual(
+        confirmedMailRecipient("ConfirmedContact", "ada@example.com", ["\u200bada@example.com"]),
+        { tag: "ChosenAddress", email: "ada@example.com" },
+      )
+      assert.deepStrictEqual(
+        confirmedMailRecipient("ConfirmedContact", "ada@example.com", ["spoof@evil.test"]),
+        { tag: "AddressConflict" },
+      )
+    })
+  })
+})
