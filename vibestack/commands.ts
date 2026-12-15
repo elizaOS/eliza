@@ -92,7 +92,7 @@ export function parseInitArgs(args: string[]): { dir?: string; options: InitOpti
       options.mode = value as VibestackMode;
     } else if (arg === "--exclude" || arg.startsWith("--exclude=")) {
       const value = arg === "--exclude" ? args[++i] : arg.slice("--exclude=".length);
-      const named = value?.split(",").map((part) => part.trim()).filter(Boolean) ?? [];
+      const named = value?.split(",").map((part) => part.trim()).filter((part) => part.replace(/[\s\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u11a7\u11ff\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc\p{Mn}\p{Me}\p{Cf}\p{Co}\p{Cn}\p{Cs}]+/gu, "") !== "") ?? [];
       if (named.length === 0) throw new Error("init: --exclude requires one or more comma-separated directory names");
       exclude.push(...named);
     } else if (!arg.startsWith("-") && !dir) {
