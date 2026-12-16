@@ -1,6 +1,6 @@
 // spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport"
 import { assert, it } from "@effect/vitest"
-import { mcpStdioCommandCheckId, mcpStdioCommandCheckText, mcpStdioCommandCheckNormalized, validateStdioArgs } from "../src/policy.vibe"
+import { isAllowedStdioCommand, mcpStdioCommandCheckId, mcpStdioCommandCheckText, mcpStdioCommandCheckNormalized, validateStdioArgs } from "../src/policy.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(mcpStdioCommandCheckText("\u200b"), undefined)
@@ -77,4 +77,13 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(mcpStdioCommandCheckText("a\u200B\u0301\u034F"), "a")
   assert.strictEqual(mcpStdioCommandCheckText("a\uFE0F\u0301\u034F"), "a\uFE0F")
   assert.strictEqual(mcpStdioCommandCheckText("e\u0301\uFE0F"), "e\u0301\uFE0F")
+})
+
+it("blank-edged commands fail closed at the allowlist while argument validation reads visible content", () => {
+  assert.strictEqual(isAllowedStdioCommand("node"), true)
+  assert.strictEqual(isAllowedStdioCommand("\u200bnode"), false)
+  assert.strictEqual(isAllowedStdioCommand("no\u200bde"), false)
+  assert.strictEqual(isAllowedStdioCommand("\u200b"), false)
+  assert.notStrictEqual(validateStdioArgs("\u200bnode", ["-e", "process.exit()"]), undefined)
+  assert.strictEqual(validateStdioArgs("\u200bnode", ["server.js"]), undefined)
 })
