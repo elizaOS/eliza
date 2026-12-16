@@ -1,0 +1,48 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"; spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
+import { assert, it } from "@effect/vitest"
+import { mcpToolTextPartId, mcpToolTextPartText, mcpToolTextPartType } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpToolTextPartText("\u200b"), undefined)
+  assert.strictEqual(mcpToolTextPartText("\u2800"), undefined)
+  assert.strictEqual(mcpToolTextPartText("\uFFFC"), undefined)
+  assert.strictEqual(mcpToolTextPartText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpToolTextPartText("\u11A7"), undefined)
+  assert.strictEqual(mcpToolTextPartText("\u11FF"), undefined)
+  assert.strictEqual(mcpToolTextPartText("\u0301"), undefined)
+  assert.strictEqual(mcpToolTextPartText("\uFFFF"), undefined)
+  assert.strictEqual(mcpToolTextPartText("\uD800"), undefined)
+  assert.strictEqual(mcpToolTextPartText("\uE000"), undefined)
+  assert.strictEqual(mcpToolTextPartText("\u0378"), undefined)
+  assert.strictEqual(mcpToolTextPartText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpToolTextPartText("report\u200b"), "report")
+  assert.strictEqual(mcpToolTextPartText("Ana \u0301"), "Ana")
+  assert.strictEqual(mcpToolTextPartText("status"), "status")
+  assert.strictEqual(mcpToolTextPartText("class"), "class")
+  assert.strictEqual(mcpToolTextPartText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(mcpToolTextPartText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpToolTextPartText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("drop no MCP tool result text part by a type with blank-rendering edges", () => {
+  assert.strictEqual(mcpToolTextPartText("text"), "text")
+  assert.strictEqual(mcpToolTextPartText("\u200b"), undefined)
+  assert.strictEqual(mcpToolTextPartId("text"), "text")
+  assert.strictEqual(mcpToolTextPartType("\u200btext\u200b"), "text")
+  assert.strictEqual(mcpToolTextPartType("\u200b"), undefined)
+  assert.strictEqual(mcpToolTextPartType(undefined), undefined)
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(mcpToolTextPartText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(mcpToolTextPartText("hello \u{E0100}"), "hello")
+  assert.strictEqual(mcpToolTextPartText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(mcpToolTextPartText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(mcpToolTextPartText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(mcpToolTextPartText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(mcpToolTextPartText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(mcpToolTextPartText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpToolTextPartText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(mcpToolTextPartText("\u180B"), undefined)
+  assert.strictEqual(mcpToolTextPartText("\u034F"), undefined)
+})
