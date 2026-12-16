@@ -44,6 +44,7 @@ import {
   shellHistoryProvider,
   shellVerificationReceipt,
   splitShellArgs,
+  capTranscriptForChat,
   truncateHead,
   truncateTail,
   type CommandHistoryEntry,
@@ -1952,6 +1953,12 @@ it.effect("Shell argument tokenization keeps PowerShell backslashes and honors P
   assert.deepStrictEqual(splitShellArgs('echo "" x'), ["echo", "", "x"])
   assert.deepStrictEqual(splitShellArgs("''"), [""])
   assert.deepStrictEqual(splitShellArgs("echo a''b"), ["echo", "ab"])
+})
+
+it.effect("Transcript cap counts only lines it omits entirely (spec/codingTools/index.md, \"Bounded output projection never exceeds line or byte ceilings and spills to an artifact when truncated\")", effect () => {
+  assert.match(capTranscriptForChat("x".repeat(5000), 500), /\[0 lines omitted\]/)
+  assert.match(capTranscriptForChat("a".repeat(2000) + "\n" + "b".repeat(2000), 500), /\[0 lines omitted\]/)
+  assert.match(capTranscriptForChat(Array.from({ length: 200 }, (_, i) => `line${i}`).join("\n"), 500), /\[135 lines omitted\]/)
 })
 
 it.effect('The forbidden-command list matches tokens through quoting, operators, subshells and wrappers, and power commands need confirmation (spec/codingTools/shellSession.md, "Background stdin reaches a command interpreter only through the command policy")', effect () => {

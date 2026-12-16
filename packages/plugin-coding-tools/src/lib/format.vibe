@@ -188,12 +188,8 @@ export function capTranscriptForChat(text: string, maxChars = 1500): string {
   const tailStart = tail.indexOf("\n")
   const headPart = headEnd > 0 ? head.slice(0, headEnd) : head
   const tailPart = tailStart >= 0 ? tail.slice(tailStart + 1) : tail
-  const middle = text
-    .slice(headPart.length, text.length - tailPart.length)
-    .replace(/^\n/, "")
-    .replace(/\n$/, "")
-  const omitted = lineCount(middle)
-  return `${headPart}\n... [${omitted} lines omitted] ...\n${tailPart}`
+  const omitted = Math.max(0, lineCount(text) - lineCount(headPart) - lineCount(tailPart))
+  return `${headPart}\n... [${omitted} line${omitted === 1 ? "" : "s"} omitted] ...\n${tailPart}`
 }
 
 export function given<M extends { readonly tag: string }>(maybe: M): Extract<M, { readonly given: unknown }>["given"] | undefined {
