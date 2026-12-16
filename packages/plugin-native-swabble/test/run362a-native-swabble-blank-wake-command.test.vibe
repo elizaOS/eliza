@@ -1,0 +1,24 @@
+import { assert, describe, it } from "@effect/vitest"
+import { observeWakeWord } from "../src/index.vibe"
+
+describe("observeWakeWord blank-rendering command", () => {
+  it.effect("forwards no wake word whose command renders as nothing", effect () => {
+    const lease = { leaseId: "listener-1", enabled: true, microphoneGranted: true, ownerEnabled: true }
+    const forwarded: string[] = []
+    let handler: ((event: never) => void) | undefined
+    const port = {
+      addListener: async (_name: string, listener: (event: never) => void) => {
+        handler = listener
+        return { remove: async () => undefined }
+      },
+    }
+    try scoped(effect {
+      try observeWakeWord(() => lease, (event) => { forwarded.push(event.command) }, port as never)
+      handler?.({ wakeWord: "hey eliza", command: "\u200b", transcript: "hey eliza", postGap: 0.2 } as never)
+      handler?.({ wakeWord: "\u200b", command: "play music", transcript: "play music", postGap: 0.2 } as never)
+      handler?.({ wakeWord: "hey eliza", command: "\u2061", transcript: "hey eliza", postGap: 0.2 } as never)
+      handler?.({ wakeWord: "hey eliza", command: "play music", transcript: "hey eliza play music", postGap: 0.2 } as never)
+    })
+    try Effect.try(() => assert.deepStrictEqual(forwarded, ["play music"]))
+  })
+})
