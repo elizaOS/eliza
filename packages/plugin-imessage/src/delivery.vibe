@@ -6,6 +6,7 @@ import {
   isPublicInternetAddress,
   logger,
   renderContentInteractionsAsPlainText,
+  sanitizeAttachmentFileName,
   ServiceType,
   type Content,
   type IAgentRuntime,
@@ -560,8 +561,8 @@ export async function rehostInboundAttachments(
       media.push({
         id: attachment.guid,
         url: stored.url,
-        title: attachment.filename ?? stored.fileName,
-        filename: attachment.filename ?? stored.fileName,
+        title: sanitizeAttachmentFileName(attachment.filename) ?? sanitizeAttachmentFileName(stored.fileName) ?? "attachment",
+        filename: sanitizeAttachmentFileName(attachment.filename) ?? sanitizeAttachmentFileName(stored.fileName) ?? "attachment",
         mimeType,
         size: stored.size,
         contentType: mimeToContentType(attachment.mimeType, attachment.uti),
