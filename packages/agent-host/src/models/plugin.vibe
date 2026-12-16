@@ -8,12 +8,20 @@ import { cloudLinkServices } from "./cloud-link.vibe"
 import { registerCloudModels } from "./cloud-provider.vibe"
 import { registerOwnKeyModels } from "./own-key-provider.vibe"
 
+export function modelBackendText(backend: string): string {
+  return backend.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim().toLowerCase().replace(/_/g, "-")
+}
+
+function modelText(value: string | undefined): string | undefined {
+  return value === undefined ? undefined : value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
 function registerModels(runtime: IAgentRuntime, model: LaunchDocument["model"], bound: BoundModels): void {
-  switch (model.backend) {
+  switch (modelBackendText(model.backend)) {
     case "cloud":
-      return registerCloudModels(runtime, bound, { baseUrl: model.cloudBaseUrl, small: model.smallModel, large: model.largeModel, image: model.imageModel })
+      return registerCloudModels(runtime, bound, { baseUrl: modelText((model as Record<string, string | undefined>).cloudBaseUrl), small: modelText((model as Record<string, string | undefined>).smallModel), large: modelText((model as Record<string, string | undefined>).largeModel), image: modelText((model as Record<string, string | undefined>).imageModel) })
     case "own-key":
-      return registerOwnKeyModels(runtime, bound, { baseUrl: model.ownKeyBaseUrl, small: model.ownKeySmall, large: model.ownKeyLarge, ...(model.ownKeySampling === undefined ? {} : { sampling: model.ownKeySampling }) })
+      return registerOwnKeyModels(runtime, bound, { baseUrl: modelText((model as Record<string, string | undefined>).ownKeyBaseUrl), small: modelText((model as Record<string, string | undefined>).ownKeySmall), large: modelText((model as Record<string, string | undefined>).ownKeyLarge), ...((model as { ownKeySampling?: unknown }).ownKeySampling === undefined ? {} : { sampling: (model as { ownKeySampling?: never }).ownKeySampling }) })
     case "none":
       return
   }

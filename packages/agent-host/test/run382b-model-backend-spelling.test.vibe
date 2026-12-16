@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { modelBackendText } from "../src/models/plugin.vibe"
+
+it("A model backend reads past its spelling", () => {
+  assert.strictEqual(modelBackendText(" Cloud "), "cloud")
+  assert.strictEqual(modelBackendText("own_key"), "own-key")
+  assert.strictEqual(modelBackendText("clo\\u2066ud"), "cloud")
+  assert.strictEqual(modelBackendText("none\\u2069"), "none")
+  assert.strictEqual(modelBackendText("cloud\\ufe0f"), "cloud")
+})
