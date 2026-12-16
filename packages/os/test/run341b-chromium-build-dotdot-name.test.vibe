@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { chromiumBuildPlan } from "../src/browser/chromium-build.vibe"
+
+const BROWSER_ARGS = 'target_os = "android"\ntarget_cpu = "x64"\nis_desktop_android = true\nchrome_public_manifest_package = "ai.elizaos.chromium"\n'
+
+it.effect("A build directory named with two dots is inside the checkout", effect () => {
+  provide NodeServices.layer {
+    const path = try Path.Path
+    const source = "/work/chromium/src"
+    const plan = try chromiumBuildPlan({ source, build: path.join(source, "..foo"), gnArgs: BROWSER_ARGS })
+    assert.deepStrictEqual(plan.commands[0], ["gn", ["gen", "..foo"]])
+  }
+})
