@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { isJsonContentType } from "../src/tasks/routes.vibe"
+
+it("A task body media type reads past its spacing", () => {
+  assert.isTrue(isJsonContentType(" application/json "))
+  assert.isTrue(isJsonContentType("application/json; charset=utf-8"))
+  assert.isFalse(isJsonContentType("application/json garbage"))
+})

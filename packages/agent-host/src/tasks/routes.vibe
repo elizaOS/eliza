@@ -59,7 +59,9 @@ const wireStorage = { StorageOk: "ok", StorageUnavailable: "unavailable", Storag
 const modelStorage = { ok: "StorageOk", unavailable: "StorageUnavailable", deferred: "StorageDeferred" } as const satisfies Record<TaskStorageStatus, TaskStorage>
 const goalRefPattern = /^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,255}$/
 const cursorPattern = /^(?:-1|0|[1-9][0-9]*)$/
-const jsonType = /^application\/json(?:\s*;|$)/i
+export function isJsonContentType(value: string): boolean {
+  return /^\s*application\/json(?:\s*;.*|\s*)$/i.test(value)
+}
 const bodyFields = new Set(["goalRef", "reason", "expectedRevision"])
 const bodyLimit = 2048
 const verbs = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const
@@ -132,7 +134,7 @@ function field(sent: Readonly<Record<string, unknown>>, key: string, valid: (val
 function bodyOf(input: RouteInput): Body {
   if (input.body === undefined) return { tag: "NoBody" }
   const sent = input.body
-  if (!jsonType.test(input.headers.get("content-type") ?? "") || typeof sent !== "object" || sent === null || Array.isArray(sent)) {
+  if (!isJsonContentType(input.headers.get("content-type") ?? "") || typeof sent !== "object" || sent === null || Array.isArray(sent)) {
     return { tag: "MalformedBody" }
   }
   const record = sent as Readonly<Record<string, unknown>>
