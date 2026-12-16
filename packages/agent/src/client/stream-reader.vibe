@@ -88,6 +88,10 @@ function done(frame: DoneFrame): ReplyOutcome {
   return { kind: "Done", text: fullText, ...reply }
 }
 
+export function blankStreamLine(line: string): boolean {
+  return line.replace(/[\u200b-\u200d\ufeff]/g, "").trim() === ""
+}
+
 function field(line: string): { readonly name: string; readonly value: string } {
   const colon = line.indexOf(":")
   if (colon < 0) return { name: line, value: "" }
@@ -134,7 +138,7 @@ effect function read(bytes: AsyncIterable<Uint8Array>, hooks: ReplyStreamHooks):
   const lines = Stream.splitLines(Stream.decodeText(Stream.fromAsyncIterable(bytes, (cause) => new StreamBroken({ cause }))))
   const consume = effect {
     for try (const line of lines) {
-      if (line === "") {
+      if (blankStreamLine(line)) {
         const payload = data
         data = undefined
         if (payload !== undefined) try sync(() => deliver(payload.join("\n")))
