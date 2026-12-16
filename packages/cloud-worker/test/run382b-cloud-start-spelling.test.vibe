@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { startOptionsText } from "../src/server.vibe"
+
+it("Cloud start options read past their spelling", () => {
+  const plain = startOptionsText({ profile: {}, environment: " Production\\u2066 ", store: " pglite\\u2069 ", seed: "\\u206a", port: "8080" as never, host: "\\ufe0f" })
+  assert.strictEqual(plain.environment, "production")
+  assert.strictEqual(plain.store, "pglite")
+  assert.strictEqual(plain.seed, undefined)
+  assert.strictEqual(plain.port, 8080)
+  assert.strictEqual(plain.host, "127.0.0.1")
+})
