@@ -5,7 +5,11 @@ import { loadRow, outputRows, stepRow, type Columns } from "../store/rows.vibe"
 import type { Row, Tx } from "../store/connection.vibe"
 import { Schemas } from "../../gen/cloud__deployment.effect.vibe"
 
-const NonEmpty = Schema.String.check(Schema.isMinLength(1))
+export function grantTextWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
+const NonEmpty = Schema.String.check(Schema.isMinLength(1), Schema.makeFilter(grantTextWritten))
 schema Return {
   readonly origin: NonEmpty
   readonly path: NonEmpty
