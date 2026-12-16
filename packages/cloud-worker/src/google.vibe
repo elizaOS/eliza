@@ -230,9 +230,13 @@ function selectsGoogleScopes(consent: Consent) {
     (!consent.writeCalendar || consent.calendar)
 }
 
+export function isJsonContentType(value: string | null | undefined): boolean {
+  return value?.split(";")[0]?.trim().toLowerCase() === "application/json"
+}
+
 effect function authorize(request: Request, env: GoogleEnv, db: Client, account: string) {
   const config = try googleConfig(env)
-  if (request.headers.get("content-type")?.split(";")[0] !== "application/json") throw new BadRequest()
+  if (!isJsonContentType(request.headers.get("content-type"))) throw new BadRequest()
   const message = HttpServerRequest.fromWeb(request)
   const raw = Effect.provideService(message.json, HttpIncomingMessage.MaxBodySize, ByteSize.kibibytes(4)) catch effect () => { throw new BadRequest() }
   const parsed = Schema.decodeUnknownOption(Consent, { onExcessProperty: "error" })(raw)
@@ -451,7 +455,7 @@ function base64(bytes: Uint8Array) {
 }
 
 effect function readAction<A>(request: Request, schema: Schema.Decoder<A>) {
-  if (request.headers.get("content-type")?.split(";")[0] !== "application/json") throw new BadRequest()
+  if (!isJsonContentType(request.headers.get("content-type"))) throw new BadRequest()
   const message = HttpServerRequest.fromWeb(request)
   const input = Effect.provideService(message.json, HttpIncomingMessage.MaxBodySize, ByteSize.kibibytes(48)) catch effect () => { throw new BadRequest() }
   const result = Schema.decodeUnknownOption(schema, { onExcessProperty: "error" })(input)

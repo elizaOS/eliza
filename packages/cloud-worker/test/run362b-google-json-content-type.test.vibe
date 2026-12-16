@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { isJsonContentType } from "../src/google.vibe"
+
+it("A JSON content type is accepted however it is cased", () => {
+  assert.isTrue(isJsonContentType("Application/JSON; charset=utf-8"))
+  assert.isTrue(isJsonContentType("application/json ; charset=utf-8"))
+  assert.isFalse(isJsonContentType("text/json"))
+})
