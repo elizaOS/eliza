@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { mkdtempSync, readFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { writeJsonAtomicSyncOrThrow } from "../src/utils/atomic-json.vibe"
+
+it("Atomic json writes past a mode that is not a permission mode", () => {
+  const file = join(mkdtempSync(join(tmpdir(), "run350b-")), "state.json")
+  writeJsonAtomicSyncOrThrow(file, { ok: true }, { mode: Number.NaN })
+  assert.deepStrictEqual(JSON.parse(readFileSync(file, "utf8")), { ok: true })
+})

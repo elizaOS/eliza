@@ -109,9 +109,11 @@ interface NormalizedWriteOptions {
 error InvalidFilePath { message: string }
 
 function normalizeOptions(opts: WriteJsonAtomicOptions | undefined): NormalizedWriteOptions {
+  const modeOf = (mode: number | undefined, fallback: number) =>
+    mode !== undefined && Number.isInteger(mode) && mode >= 0 && mode <= 0o777 ? mode : fallback
   return {
-    mode: opts?.mode ?? 0o600,
-    dirMode: opts?.dirMode ?? 0o700,
+    mode: modeOf(opts?.mode, 0o600),
+    dirMode: modeOf(opts?.dirMode, 0o700),
     trailingNewline: opts?.trailingNewline ?? false,
     indent: opts?.indent ?? 2,
     skipMkdir: opts?.skipMkdir ?? false,
