@@ -23,7 +23,7 @@ it.effect("upload file names with control or bidi format characters are refused 
   assert.isUndefined(sanitizeUploadFileName(undefined))
 })
 
-it.effect("upload file names with an unassigned code point from any block are refused (spec/telegram/conversation.md, \"Story: Read and write a Telegram conversation\")", () => effect {
+it.effect("upload file names with an unassigned code point from any block or a lone surrogate are refused (spec/telegram/conversation.md, \"Story: Read and write a Telegram conversation\")", () => effect {
   assert.isUndefined(sanitizeUploadFileName("report\u0b80secret.pdf"))
   assert.isUndefined(sanitizeUploadFileName("report\u0f48secret.pdf"))
   assert.isUndefined(sanitizeUploadFileName("report\u1249secret.pdf"))
@@ -58,6 +58,8 @@ it.effect("upload file names with an unassigned code point from any block are re
   assert.isUndefined(sanitizeUploadFileName("report\u1cfbsecret.pdf"))
   assert.isUndefined(sanitizeUploadFileName("report\u0b78secret.pdf"))
   assert.isUndefined(sanitizeUploadFileName("report\u0a77secret.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("report\ud800secret.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("report\udc00secret.pdf"))
   assert.strictEqual(sanitizeUploadFileName("report.pdf"), "report.pdf")
   assert.strictEqual(sanitizeUploadFileName("report\u0f40\u0f71.pdf"), "report\u0f40\u0f71.pdf")
   assert.strictEqual(sanitizeUploadFileName("report\u0840.pdf"), "report\u0840.pdf")
