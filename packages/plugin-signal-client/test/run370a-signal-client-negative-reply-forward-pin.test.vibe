@@ -1,0 +1,25 @@
+import { assert, describe, it } from "@effect/vitest"
+import { SignalAccountInvalid, signalAccountClient } from "../src/index.vibe"
+
+describe("signalAccountClient negative reply forward pin message", () => {
+  it.effect("replies to, forwards or pins no Signal message below zero", effect () => {
+    const calls: string[] = []
+    const transport = {
+      request: (_method: string, path: string) => {
+        calls.push(path)
+        return Effect.succeed({ status: 200, body: { ok: true } })
+      },
+    }
+    const client = signalAccountClient(transport as never)
+    const refusedReply = client.reply("chat-1", -5, "hi") catch (error) =>
+      error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    const refusedForward = client.forward("chat-1", "chat-2", -5) catch (error) =>
+      error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    const refusedPin = client.pinMessage("chat-1", -5) catch (error) =>
+      error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    try Effect.try(() => {
+      assert.deepStrictEqual([refusedReply, refusedForward, refusedPin], ["refused", "refused", "refused"])
+      assert.deepStrictEqual(calls, [])
+    })
+  })
+})
