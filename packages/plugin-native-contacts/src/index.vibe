@@ -23,5 +23,5 @@ export effect function readNativeContacts(device: AddressBookClient, ask: Contac
 export effect function createNativeContact(device: AddressBookClient, draft: ContactDraft) {
   const status = try tryPromise(() => device.status())
   if (!status.available || !mayUseContacts(status, "CreateNativeContact")) throw new NativeContactsUnavailable()
-  return try tryPromise(() => device.createContact(draft))
+  return try tryPromise(() => device.createContact({ ...draft, phoneNumbers: draft.phoneNumbers.map((row) => ({ ...row, type: row.type.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "") })), emailAddresses: draft.emailAddresses.map((row) => ({ ...row, type: row.type.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "") })) }))
 }
