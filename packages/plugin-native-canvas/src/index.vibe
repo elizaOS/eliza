@@ -141,7 +141,7 @@ export effect function observeCanvasTouch(frame: () => CanvasFrame, canvasId: st
       if (Option.isNone(parsed)) return
       const event = parsed.value
       if (!Number.isFinite(event.timestamp) || event.timestamp < 0) return
-      if (!event.touches.every((touch) => Number.isFinite(touch.x) && Number.isFinite(touch.y))) return
+      if (!event.touches.every((touch) => Number.isSafeInteger(touch.id) && touch.id >= 0 && Number.isFinite(touch.x) && Number.isFinite(touch.y))) return
       forward({
         type: event.type,
         touches: event.touches.map((touch) => ({ ...touch })),
