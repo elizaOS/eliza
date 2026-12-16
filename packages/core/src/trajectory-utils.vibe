@@ -739,11 +739,13 @@ export function isLlmGenerationModelType(modelType: unknown): boolean {
   )
 }
 
+export function writtenStepId(stepId: unknown): string | null {
+  const written = typeof stepId === "string" ? stepId.replace(/[\u200b-\u200d\ufeff]/g, "").trim() : ""
+  return written === "" ? null : written
+}
+
 function getActiveTrajectoryStepId(): string | null {
-  const stepId = getTrajectoryContext()?.trajectoryStepId
-  return typeof stepId === "string" && stepId.trim() !== ""
-    ? stepId.trim()
-    : null
+  return writtenStepId(getTrajectoryContext()?.trajectoryStepId)
 }
 
 function formatLlmGuardContext(context?: TrajectoryLlmGuardContext): string {

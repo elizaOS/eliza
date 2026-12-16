@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { writtenStepId } from "../src/trajectory-utils.vibe"
+
+it("No trajectory step id is admitted that renders as nothing", () => {
+  assert.strictEqual(writtenStepId("\u200b"), null)
+  assert.strictEqual(writtenStepId(" step-1 "), "step-1")
+})
