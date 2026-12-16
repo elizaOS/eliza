@@ -1,6 +1,6 @@
 // spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
 import { assert, it } from "@effect/vitest"
-import { mcpParseServersId, mcpParseServersText, mcpParseServersConfig, parseMcpServersSetting } from "../src/service.vibe"
+import { mcpParseServersId, mcpParseServersText, mcpParseServersArgs, mcpParseServersConfig, mcpParseServersEnv, parseMcpServersSetting } from "../src/service.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(mcpParseServersText("\u200b"), undefined)
@@ -72,4 +72,10 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(mcpParseServersText("a\u200B\u0301\u034F"), "a")
   assert.strictEqual(mcpParseServersText("a\uFE0F\u0301\u034F"), "a\uFE0F")
   assert.strictEqual(mcpParseServersText("e\u0301\uFE0F"), "e\u0301\uFE0F")
+})
+
+it("parsed stdio args and env carry no blank-rendering edges", () => {
+  assert.deepStrictEqual(mcpParseServersArgs(["\u200bserver.js\u200b", "\u200b", "", "--flag"]), ["server.js", "", "--flag"])
+  assert.deepStrictEqual(mcpParseServersEnv({ MODE: "\u200bprod\u200b", "\u200bTOKEN": "secret", BLANK: "\u200b", EMPTY: "" }), { MODE: "prod", EMPTY: "" })
+  assert.deepStrictEqual(parseMcpServersSetting({ a: { transport: "StdioTransport", command: "node", args: ["\u200bserver.js", "\u200b"], env: { "\u200bTOKEN": "secret", MODE: "prod" } } }), { a: { transport: "StdioTransport", command: "node", args: ["server.js"], env: { MODE: "prod" }, enabled: true, serverEpoch: 1 } })
 })

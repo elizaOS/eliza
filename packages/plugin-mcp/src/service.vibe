@@ -216,11 +216,35 @@ export function mcpParseServersId(value: string | undefined): string | undefined
   return trimmed.replace(MCP_PARSE_SERVERS_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
 }
 
+export function mcpParseServersArgs(args: readonly string[] | undefined): string[] | undefined {
+  if (args === undefined) return undefined
+  return args.flatMap((arg) => {
+    if (arg === "") return [arg]
+    const visible = mcpParseServersText(arg)
+    return visible === undefined ? [] : [visible]
+  })
+}
+
+export function mcpParseServersEnv(env: Readonly<Record<string, string>> | undefined): Record<string, string> | undefined {
+  if (env === undefined) return undefined
+  const out: Record<string, string> = {}
+  for (const [key, value] of Object.entries(env)) {
+    if (mcpParseServersId(key) !== key) continue
+    if (value === "") { out[key] = value; continue }
+    const visible = mcpParseServersText(value)
+    if (visible !== undefined) out[key] = visible
+  }
+  return out
+}
+
 export function mcpParseServersConfig(config: McpServerConfig | undefined): McpServerConfig | undefined {
   if (config === undefined) return undefined
   if (config.transport === "StdioTransport") {
     const command = mcpParseServersText(config.command)
-    return command === undefined ? undefined : { ...config, command }
+    if (command === undefined) return undefined
+    const args = mcpParseServersArgs(config.args)
+    const env = mcpParseServersEnv(config.env)
+    return { ...config, command, ...(args === undefined ? {} : { args }), ...(env === undefined ? {} : { env }) }
   }
   const url = mcpParseServersText(config.url)
   return url === undefined ? undefined : { ...config, url }
