@@ -769,7 +769,7 @@ module node {
       const sort = asc ? "ASC" : "DESC"
       const rows = this.openDb().prepare(`SELECT data FROM eliza_memories ${where} ORDER BY created_at ${sort}, id ${sort}`).all(...args)
       const allowedRooms = params.entityId !== undefined ? new Set(await this.getRoomsForParticipants([params.entityId])) : undefined
-      const queryLower = params.textContains?.trim().toLowerCase()
+      const queryLower = params.textContains?.replace(/[\u200b-\u200d\ufeff\u2060]/gu, "").trim().toLowerCase()
       const cursor = params.cursor
       const filtered = rows
         .map((r) => decodeJson<Core.Memory>(r.data))
@@ -783,7 +783,7 @@ module node {
           if (allowedRooms && !allowedRooms.has(mem.roomId)) return false
           if (params.authorEntityIds && !params.authorEntityIds.includes(mem.entityId)) return false
           if (params.excludeRoomIds?.includes(mem.roomId)) return false
-          if (queryLower && !(mem.content.text?.toLowerCase().includes(queryLower))) return false
+          if (queryLower && !(mem.content.text?.replace(/[\u200b-\u200d\ufeff\u2060]/gu, "").toLowerCase().includes(queryLower))) return false
           return objectMatches(mem.metadata as Record<string, unknown> | undefined, params.metadata)
         })
       const visible = this.applyReadAccess(filtered, params.tableName, params.accessContext)
