@@ -164,15 +164,19 @@ effect function assertRatio(field: string, value: number): void!RatioOutOfRange 
   }
 }
 
+export function speakerNameWritten(value: string): boolean {
+  return value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, "").trim().length > 0
+}
+
 function normalizeName(name: string): string {
   return trimEndCharacters(
-    name.trim().replace(/\s+/g, " "),
+    name.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, "").trim().replace(/\s+/g, " "),
     ".,;:!?",
   ).toLocaleLowerCase()
 }
 
 function displayName(name: string): string {
-  return trimEndCharacters(name.trim().replace(/\s+/g, " "), ".,;:!?")
+  return trimEndCharacters(name.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, "").trim().replace(/\s+/g, " "), ".,;:!?")
 }
 
 function firstName(name: string): string {
@@ -191,7 +195,7 @@ effect function groupCandidates(
   const candidates = new Map<string, MutableCandidate>()
   for (const item of evidence) {
     try assertRatio(`${item.source}.confidence`, item.confidence)
-    if (!item.name?.trim()) continue
+    if (!item.name || !speakerNameWritten(item.name)) continue
     const name = displayName(item.name)
     const normalizedName = normalizeName(name)
     if (!normalizedName) continue
