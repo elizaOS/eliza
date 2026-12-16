@@ -82,12 +82,16 @@ function normalizeRelPosix(file: string): string {
   return file.replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/+$/, "");
 }
 
+export function emulatorTextWritten(value: string): boolean {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}]/gu, "").trim().length > 0;
+}
+
 function validateEntry(raw: unknown, index: number, source: string): EmulatorEntry {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     throw new Error(`${source}: entries[${index}] must be an object`);
   }
   const rec = raw as Record<string, unknown>;
-  if (typeof rec.service !== "string" || !rec.service.trim()) {
+  if (typeof rec.service !== "string" || !emulatorTextWritten(rec.service)) {
     throw new Error(`${source}: entries[${index}].service must be a non-empty string`);
   }
   if (typeof rec.kind !== "string" || !VALID_KINDS.has(rec.kind)) {
@@ -113,7 +117,7 @@ function validateEntry(raw: unknown, index: number, source: string): EmulatorEnt
     : undefined;
   let startCommand: string | undefined;
   if (rec.startCommand !== undefined) {
-    if (typeof rec.startCommand !== "string" || !rec.startCommand.trim()) {
+    if (typeof rec.startCommand !== "string" || !emulatorTextWritten(rec.startCommand)) {
       throw new Error(`${source}: entries[${index}].startCommand must be a non-empty string`);
     }
     startCommand = rec.startCommand.trim();
@@ -127,7 +131,7 @@ function validateEntry(raw: unknown, index: number, source: string): EmulatorEnt
   }
   let healthPath: string | undefined;
   if (rec.healthPath !== undefined) {
-    if (typeof rec.healthPath !== "string" || !rec.healthPath.trim()) {
+    if (typeof rec.healthPath !== "string" || !emulatorTextWritten(rec.healthPath)) {
       throw new Error(`${source}: entries[${index}].healthPath must be a non-empty string`);
     }
     const trimmedHealth = rec.healthPath.trim();
