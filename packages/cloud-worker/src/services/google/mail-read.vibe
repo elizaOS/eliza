@@ -371,9 +371,13 @@ effect function arrivalRoute(context: RouteContext) {
   })
 }
 
+export function threadOffsetOf(value: string | null): number {
+  return value === null ? 0 : /^(0|[1-9]\d*)$/.test(value) ? Number(value) : Number.NaN
+}
+
 effect function threadRoute(context: RouteContext) {
   const threadId = try param(context, "threadId", providerId)
-  const offset = Number(context.query.get("offset") ?? "0")
+  const offset = threadOffsetOf(context.query.get("offset"))
   const expected = context.query.get("historyId") ?? undefined
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > threadMaxMessages || (offset > 0 && expected === undefined) ||
       (expected !== undefined && !historyPattern.test(expected))) throw refused("InvalidRequest")

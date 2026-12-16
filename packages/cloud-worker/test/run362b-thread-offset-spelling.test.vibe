@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { threadOffsetOf } from "../src/services/google/mail-read.vibe"
+
+it("A thread pages from the offset its spelling names", () => {
+  assert.isNaN(threadOffsetOf("1e2"))
+  assert.isNaN(threadOffsetOf(""))
+  assert.strictEqual(threadOffsetOf("25"), 25)
+  assert.strictEqual(threadOffsetOf(null), 0)
+})
