@@ -382,10 +382,7 @@ export class FormService extends Service {
       const confirmed = params.confirmed ?? !(fieldMeta?.requiresConfirmation ?? false)
       let visible: string[]
       let required: string[]
-      if (params.visible !== undefined && params.required !== undefined) {
-        visible = [...new Set(params.visible)]
-        required = [...new Set(params.required)]
-      } else if (definition !== undefined) {
+      if (definition !== undefined) {
         const nextAnswers = [
           ...current.answers.filter((a) => a.question !== params.question),
           { question: params.question, answerText: params.answerText, certainty: confirmed ? "ConfirmedAnswer" as const : "SuggestedAnswer" as const },
@@ -397,6 +394,8 @@ export class FormService extends Service {
         visible = [...current.visibleFields]
         required = [...current.requiredFields]
       }
+      if (params.visible !== undefined) visible = [...new Set(params.visible)]
+      if (params.required !== undefined) required = [...new Set(params.required)]
       const machine = try this.machineFor(ref)
       const accepted = try machine.send({
         type: "recordAnswer",
