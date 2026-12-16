@@ -45,8 +45,8 @@ export function buildDriveQuery(filter: DriveListFilter): string {
   const clauses: string[] = []
   const trashed = filter.trashed ?? false
   clauses.push(`trashed = ${trashed ? "true" : "false"}`)
-  const parentId = filter.parentId ?? filter.folderId
-  if (parentId !== undefined) {
+  const parentId = (filter.parentId ?? filter.folderId)?.replace(/[\u200b\ufeff\u2060]/gu, "")
+  if (parentId !== undefined && parentId !== "") {
     clauses.push(`'${escapeDriveQueryLiteral(parentId)}' in parents`)
   }
   if (filter.starred !== undefined) {
