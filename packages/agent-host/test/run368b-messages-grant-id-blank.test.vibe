@@ -3,6 +3,9 @@ import { messagesGrantWritten } from "../src/schedule/reviewed-messages.vibe"
 
 it("No reviewed Messages grant id renders as nothing", () => {
   assert.isFalse(messagesGrantWritten("\u200b"))
+  assert.isFalse(messagesGrantWritten("\u2060"))
+  assert.isFalse(messagesGrantWritten("\u00ad"))
+  assert.isFalse(messagesGrantWritten("\u0600"))
   assert.isFalse(messagesGrantWritten("  "))
   assert.isTrue(messagesGrantWritten("grant-1"))
 })
