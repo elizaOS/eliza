@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { sensitivePatternWritten } from "../src/security/log-redaction.vibe"
+
+it("No sensitive pattern renders as nothing", () => {
+  assert.isFalse(sensitivePatternWritten("\u200b"))
+  assert.isFalse(sensitivePatternWritten("  "))
+  assert.isTrue(sensitivePatternWritten("secret"))
+})

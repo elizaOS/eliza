@@ -165,8 +165,12 @@ export const SENSITIVE_TEXT_PATTERNS: readonly string[] = [
   String.raw`/\b(ya29\.[A-Za-z0-9_\-.]{10,})/g`,
 ]
 
+export function sensitivePatternWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 export function compileSensitiveTextPattern(raw: string): RegExp | null {
-  if (!raw.trim()) return null
+  if (!sensitivePatternWritten(raw)) return null
   const match = raw.match(/^\/(.+)\/([gimsuy]*)$/)
   try {
     if (match) {
