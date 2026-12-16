@@ -55,13 +55,11 @@ const mimePattern = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]
 const base64Pattern = /^[A-Za-z0-9+/]+={0,2}$/
 const threadTsPattern = /^\d+\.\d{1,6}$/
 
+const unsafeUploadFileNameChars = /[\p{Cc}\p{Cs}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u
+
 function sanitizeFileName(raw: string): string | undefined {
   const trimmed = raw.trim()
-  if (trimmed === "" || trimmed.length > 255 || trimmed === "." || trimmed === ".." || trimmed.includes("/") || trimmed.includes("\\")) return undefined
-  for (let index = 0; index < trimmed.length; index++) {
-    const code = trimmed.charCodeAt(index)
-    if (code <= 0x1f || code === 0x7f) return undefined
-  }
+  if (trimmed === "" || trimmed.length > 255 || trimmed === "." || trimmed === ".." || trimmed.includes("/") || trimmed.includes("\\") || unsafeUploadFileNameChars.test(trimmed)) return undefined
   return trimmed
 }
 

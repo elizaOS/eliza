@@ -101,15 +101,16 @@ function stripQuotes(value: string): string {
 }
 
 function sanitizeFileName(raw: string): string | undefined {
+  const cleaned = raw.replace(/[\p{Cs}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, "")
   let out = ""
-  for (let i = 0; i < raw.length; i += 1) {
-    const code = raw.charCodeAt(i)
+  for (let i = 0; i < cleaned.length; i += 1) {
+    const code = cleaned.charCodeAt(i)
     if (code >= 0x20 && (code < 0x7f || code > 0x9f)) {
-      out += raw[i]
+      out += cleaned[i]
     }
   }
   const base = (out.split(/[\\/]/).pop() || "").trim()
-  if (!base || base === "." || base === "..") {
+  if (!base || base === "." || base === ".." || base.length > 255) {
     return undefined
   }
   return base
