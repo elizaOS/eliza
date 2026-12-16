@@ -206,3 +206,23 @@ it.live("Move only what I reviewed, trash and restore it, erase Trash only when 
     },
   ))
 })
+
+
+it.live("Confirm no transfer or trash whose outcome rows name another path (spec/os/android/files/storage.md, \"Story: Change files only as reviewed\")", () => effect {
+  const phone = device(["a.txt", "b.txt"])
+  const honest = androidFiles(phone)
+  const other = filesClient({
+    ...honest,
+    storageTransfer: async () => ({ status: "ready", outcomes: [{ path: "other.txt", status: "copied", to: "Docs/other.txt" }] }),
+    storageTrash: async () => ({ status: "ready", outcomes: [{ path: "b.txt", status: "trashed", to: "trash-1" }, { path: "a.txt", status: "trashed", to: "trash-2" }] }),
+  })
+  const copiedOther = try refusal(() => other.storageTransfer({ paths: ["a.txt"], dest: "Docs", copy: true }))
+  const trashedSwapped = try refusal(() => other.storageTrash({ paths: ["a.txt", "b.txt"] }))
+  const files = filesClient(honest)
+  const copied = try promise(() => files.storageTransfer({ paths: ["a.txt"], dest: "Docs", copy: true }))
+  const trashed = try promise(() => files.storageTrash({ paths: ["b.txt"] }))
+  try Effect.try(() => assert.deepStrictEqual(
+    [copiedOther, trashedSwapped, copied.outcomes?.map((row) => row.status), trashed.outcomes?.map((row) => row.status)],
+    ["malformed storageTransfer", "malformed storageTrash", ["copied"], ["trashed"]],
+  ))
+})
