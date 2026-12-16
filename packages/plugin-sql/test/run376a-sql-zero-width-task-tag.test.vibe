@@ -9,9 +9,11 @@ describe("getTasks zero-width tag", () => {
   it.effect("finds tasks by the tag its zero-width characters hide", effect () => {
     const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-1", agentId: AGENT } })
     try ensuring(tryPromise(async () => {
-      await adapter.createTasks([{ id: TASK, agentId: AGENT, name: "sync", tags: ["sync"], createdAt: 100 }])
+      await adapter.createTasks([{ id: TASK, agentId: AGENT, name: "sync", tags: ["sync"], createdAt: 100 }, { id: "00000000-0000-0000-0000-000000000142" as UUID, agentId: AGENT, name: "stored", tags: ["st\u200bored"], createdAt: 100 }])
       const found = await adapter.getTasks({ agentIds: [AGENT], tags: ["sy\u200bnc\u2066\u2069\u206a\ufe0f"] } as never)
       assert.deepStrictEqual(found.map((task) => task.id), [TASK])
+      const stored = await adapter.getTasks({ agentIds: [AGENT], tags: ["stored"] } as never)
+      assert.deepStrictEqual(stored.map((task) => task.id), ["00000000-0000-0000-0000-000000000142"])
     }), orDie(tryPromise(() => adapter.close())))
   })
 })
