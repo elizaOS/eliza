@@ -3,5 +3,8 @@ import { constraintTextWritten } from "../src/streaming-context.vibe"
 
 it("No turn action constraint identity renders as nothing", () => {
   assert.isFalse(constraintTextWritten("\u200b"))
+  assert.isFalse(constraintTextWritten("\u2060"))
+  assert.isFalse(constraintTextWritten(undefined as never))
+  assert.isFalse(constraintTextWritten(null as never))
   assert.isTrue(constraintTextWritten("send"))
 })
