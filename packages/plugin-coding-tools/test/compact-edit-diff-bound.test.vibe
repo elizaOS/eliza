@@ -1,0 +1,16 @@
+// spec/codingTools/index.md, "Bounded output projection never exceeds line or byte ceilings and spills to an artifact when truncated"
+import { assert, it } from "@effect/vitest"
+import { formatCompactEditDiff } from "../src/lib/format.vibe"
+
+it('a compact edit diff stays within a bound that can hold (spec/codingTools/index.md, "Bounded output projection never exceeds line or byte ceilings and spills to an artifact when truncated")', () => {
+  const oldText = Array.from({ length: 30 }, (_, i) => `old${i}`).join("\n")
+  const newText = Array.from({ length: 30 }, (_, i) => `new${i}`).join("\n")
+  const negative = formatCompactEditDiff("src/a.ts", 1, oldText, newText, -4)
+  assert.strictEqual(negative.includes("-old0"), false)
+  assert.strictEqual(negative.includes("30 more removed lines"), true)
+  const nonFinite = formatCompactEditDiff("src/a.ts", 1, oldText, newText, Number.NaN)
+  assert.strictEqual(nonFinite.includes("-old11"), true)
+  assert.strictEqual(nonFinite.includes("-old12"), false)
+  assert.strictEqual(nonFinite.includes("+new11"), true)
+  assert.strictEqual(nonFinite.includes("+new12"), false)
+})
