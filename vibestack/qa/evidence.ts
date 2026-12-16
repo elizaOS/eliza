@@ -425,11 +425,15 @@ export function writeEvidenceBundle(root: string, storySlug: string, bundle: QaE
   return { evidenceDir, summaryPath, bundle: redacted };
 }
 
+export function storyFlowTextWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+}
+
 /** Declare a typed story-linked QA flow bound to one or more canonical spec stories. */
 export function defineStoryFlow<TContext = unknown>(flow: StoryFlow<TContext>): StoryFlow<TContext> {
-  if (!flow.id.trim()) throw new Error("defineStoryFlow: flow.id must be non-empty");
-  if (!flow.title.trim()) throw new Error("defineStoryFlow: flow.title must be non-empty");
-  if (!Array.isArray(flow.stories) || flow.stories.length === 0 || flow.stories.some((s) => typeof s !== "string" || !s.trim())) {
+  if (!storyFlowTextWritten(flow.id)) throw new Error("defineStoryFlow: flow.id must be non-empty");
+  if (!storyFlowTextWritten(flow.title)) throw new Error("defineStoryFlow: flow.title must be non-empty");
+  if (!Array.isArray(flow.stories) || flow.stories.length === 0 || flow.stories.some((s) => typeof s !== "string" || !storyFlowTextWritten(s))) {
     throw new Error("defineStoryFlow: flow.stories must contain at least one non-empty story citation");
   }
   if (typeof flow.run !== "function") throw new Error("defineStoryFlow: flow.run must be a function");
