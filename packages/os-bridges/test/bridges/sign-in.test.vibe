@@ -262,3 +262,26 @@ it.live("Show only the methods the cloud is ready for (spec/os/signIn/readiness.
   const broken = try failure(() => client.serviceDocument({ environment: "broken" as EnvironmentName }))
   assert.instanceOf(broken, MalformedReply)
 })
+
+it.live("Confirm no sign-in verdict or factor code naming another attempt (spec/os/signIn/flow.md, \"Story: Cancel or resend exactly the request I mean\")", () => effect {
+  const phone = device()
+  const native = androidSignIn(phone)
+  const attempt = 1 as SignInAttempt
+  const code = Option.getOrThrow(signInCode("123456"))
+  const other = signInClient({
+    ...native,
+    verify: async () => ({ request: 9, attempt: 99, verdict: "signed-in-as", credentialId: "key-other", google: "not-requested" }),
+    sendFactorCode: async () => ({ attempt: 99 }),
+  })
+  const otherVerdict = try failure(() => other.verify({ attempt, code }))
+  const otherFactor = try failure(() => other.sendFactorCode({ attempt }))
+  assert.instanceOf(otherVerdict, MalformedReply)
+  assert.instanceOf(otherFactor, MalformedReply)
+  const own = signInClient({
+    ...native,
+    verify: async () => ({ request: 9, attempt: 1, verdict: "signed-in-as", credentialId: "key-1", google: "not-requested" }),
+    sendFactorCode: async () => ({ attempt: 1 }),
+  })
+  assert.deepStrictEqual((try promise(() => own.verify({ attempt, code }))).verdict, { kind: "SignedInAs", credentialId: "key-1" as CredentialId, google: "GoogleNotRequested" })
+  assert.strictEqual(try promise(() => own.sendFactorCode({ attempt })), attempt)
+})
