@@ -25,5 +25,7 @@ it.effect("upload file names with control or bidi format characters are refused 
 
 it.effect("upload file names with an unassigned Old Uyghur tail code point are refused (spec/telegram/conversation.md, \"Story: Read and write a Telegram conversation\")", () => effect {
   assert.isUndefined(sanitizeUploadFileName("report\u{10f8a}secret.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("report\u{10f90}secret.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("report\u{10faf}secret.pdf"))
   assert.strictEqual(sanitizeUploadFileName("report.pdf"), "report.pdf")
 })
