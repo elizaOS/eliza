@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { notificationTextWritten } from "../src/services/notification.vibe"
+
+it("No notification title renders as nothing", () => {
+  assert.isFalse(notificationTextWritten("\u200b"))
+  assert.isTrue(notificationTextWritten("Dentist"))
+})
