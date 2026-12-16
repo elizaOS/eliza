@@ -3,7 +3,7 @@ export schema ActionResultFrame { readonly action: string; readonly data: Schema
 export schema SnapshotFrame { readonly type: "token"; readonly text: string; readonly fullText: string; readonly provisional?: boolean }
 export schema AppendFrame { readonly type: "token"; readonly text: string; readonly provisional?: boolean }
 export schema ReplaceFrame { readonly type: "token"; readonly fullText: string; readonly provisional?: boolean }
-export schema AcknowledgmentFrame { readonly type: "acknowledgment"; readonly text: Schema.NonEmptyString }
+export schema AcknowledgmentFrame { readonly type: "acknowledgment"; readonly text: Schema.String.check(Schema.isPattern(/[^\s\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc]/)) }
 export schema StatusFrame { readonly type: "status"; readonly activity: string }
 export schema ToolFrame { readonly type: "tool"; readonly name: string; readonly label?: Schema.NonEmptyString }
 export schema StepStatus = "running" | "done" | "proposed" | "not_done"
