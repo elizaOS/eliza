@@ -42,9 +42,12 @@ module node {
     boundaryAt: Count, textDigest: Schema.String, copies: Count,
   })
   const Kept = Schema.Struct({ forks: Schema.Array(StoredFork) })
+  export function forkIdWritten(value: string): boolean {
+    return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+  }
   const Request = Schema.Struct({
-    messageId: Schema.String.check(Schema.isMinLength(1)),
-    requestId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+    messageId: Schema.String.check(Schema.isMinLength(1), Schema.makeFilter(forkIdWritten)),
+    requestId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200), Schema.makeFilter(forkIdWritten)),
     expectedText: Schema.String,
   })
   const kept = Schema.decodeUnknownOption(Kept)
@@ -205,4 +208,4 @@ module node {
     }]
   }
 }
-export { conversationModel, forkRecords, forkRoutes, forkService, forkTitle, modelIdOf, placedMessages, textDigest, type ForkRecord, type ForkRequest, type Placed, type StoredMessage } from node
+export { conversationModel, forkIdWritten, forkRecords, forkRoutes, forkService, forkTitle, modelIdOf, placedMessages, textDigest, type ForkRecord, type ForkRequest, type Placed, type StoredMessage } from node
