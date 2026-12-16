@@ -2,12 +2,10 @@ import { assert, describe, it } from "@effect/vitest"
 import { foregroundReviewOperationAvailable, readForegroundReviewOperation } from "../src/index.vibe"
 
 describe("foregroundReviewOperationAvailable padded capability", () => {
-  it.effect("offers a foreground review capability under the name its padding names", effect () => {
+  it("offers a foreground review capability under the name its padding names", () => {
     const parsed = readForegroundReviewOperation({ type: "notes_search", query: { kind: "content", text: "groceries" } })
-    try Effect.try(() => {
-      assert.isDefined(parsed)
-      assert.isTrue(parsed !== undefined && foregroundReviewOperationAvailable(parsed, [" notes.search.v1 "]))
-      assert.isFalse(parsed !== undefined && foregroundReviewOperationAvailable(parsed, []))
-    })
+    assert.isDefined(parsed)
+    assert.isTrue(parsed !== undefined && foregroundReviewOperationAvailable(parsed, [" notes.search.v1 "]))
+    assert.isFalse(parsed !== undefined && foregroundReviewOperationAvailable(parsed, []))
   })
 })
