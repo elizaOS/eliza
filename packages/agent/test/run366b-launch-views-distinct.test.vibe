@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { distinctLaunchViews } from "../src/host/launch.schema.vibe"
+
+it("Launch views share no id, path, or name", () => {
+  assert.isFalse(distinctLaunchViews([{ id: "notes", label: "Notes", path: "/notes" }, { id: "notes", label: "Other", path: "/other" }]))
+  assert.isTrue(distinctLaunchViews([{ id: "notes", label: "Notes", path: "/notes" }, { id: "mail", label: "Mail", path: "/mail" }]))
+})
