@@ -164,9 +164,13 @@ function resolveActionName(payload: ActionEventPayload): string {
   return "unknown"
 }
 
+export function runIdWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 function readContentRunId(payload: ActionEventPayload): string | undefined {
   const runId = (payload.content as Record<string, unknown> | undefined)?.runId
-  return typeof runId === "string" && runId.length > 0 ? runId : undefined
+  return typeof runId === "string" && runIdWritten(runId) ? runId : undefined
 }
 
 function messageMetadata(payload: MessagePayload): Record<string, unknown> {
