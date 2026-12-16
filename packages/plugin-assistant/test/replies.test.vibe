@@ -1,0 +1,24 @@
+// spec/assistant/replies.md, "A claim that something was not done needs a cited result that failed and was not superseded"
+import { describe, expect, it } from "@effect/vitest"
+import { turnResults, type Attempt } from "../src/replies.vibe"
+
+const rolledBack = {
+  receiptId: "receipt-1",
+  resource: { kind: "note", id: "note-1" },
+  artifacts: [],
+  idempotency: { key: null, replayed: false },
+  observedAt: "2026-10-14T10:00:00.000Z",
+  outcome: "rolled_back",
+} as unknown as Attempt["receipts"][number]
+
+describe("turnResults", () => {
+  it("keeps a refusal for an attempt whose only receipt was rolled back", () => {
+    expect(turnResults([{ actionName: "SAVE_NOTE", success: false, receipts: [rolledBack] }]))
+      .toEqual([{ actionName: "SAVE_NOTE", target: "note:note-1", ended: "EndRefused" }])
+  })
+
+  it("still reports a receiptless attempt by its success flag", () => {
+    expect(turnResults([{ actionName: "SAVE_NOTE", success: true, receipts: [] }]))
+      .toEqual([{ actionName: "SAVE_NOTE", target: "", ended: "EndApplied" }])
+  })
+})
