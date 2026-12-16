@@ -119,11 +119,13 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
         const parsed = decodeIngest(input.body)
         if (Option.isNone(parsed)) return refused(400, "KNOWLEDGE_INVALID_BODY", "Invalid document ingestion payload.")
         const body = parsed.value
+        const title = body.title.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim()
+        if (title === "") return refused(400, "KNOWLEDGE_INVALID_BODY", "Document title is required.")
         const scope: DocumentScope = body.scope ?? "OwnerDocument"
         const result = await service.ingestDocument({
           docId: body.docId,
           ownerId: viewer,
-          title: body.title.replace(/[\u200b\ufeff\u2060]/gu, "").trim(),
+          title,
           content: body.content,
           scope,
           audience: body.audience,
