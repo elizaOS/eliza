@@ -3,5 +3,7 @@ import { manifestTextWritten } from "../src/types/content-manifest.vibe"
 
 it("No content manifest field renders as nothing", () => {
   assert.isFalse(manifestTextWritten("\u200b"))
+  assert.isFalse(manifestTextWritten("\u2060"))
+  assert.isFalse(manifestTextWritten("\u00ad"))
   assert.isTrue(manifestTextWritten("rev-1"))
 })
