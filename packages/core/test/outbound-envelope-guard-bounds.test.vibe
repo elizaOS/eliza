@@ -1,0 +1,250 @@
+// spec/core/security.md, "Story: Admit content and outbound data"; spec/core/security.md, "Outbound text carrying the content envelope is blocked"; spec/core/security.md, "The first positive detection trips the stream and reports once"
+import { assert, it } from "@effect/vitest"
+import {
+  createOutboundEnvelopeStreamLatch,
+  ENVELOPE_LEAK_NOTICE,
+  guardOutboundEnvelopeAttachments,
+  guardOutboundEnvelopeText,
+  reportOutboundEnvelopeBlock,
+} from "../src/security/outbound-envelope-guard.vibe"
+import type { Media } from "../src/types/primitives.vibe"
+
+it('guardOutboundEnvelopeAttachments blocks envelope leaks in url, thumbnailUrl, mimeType, id, checksum, nested fields, and boxed strings while preserving clean and cyclic attachments (spec/core/security.md, "Outbound text carrying the content envelope is blocked")', () => {
+  const reports: Array<{ seam: string; preview: string }> = []
+  const runtime = {
+    reportError(_source: string, _error: unknown, details?: Record<string, unknown>) {
+      reports.push({
+        seam: String(details?.seam ?? ""),
+        preview: String(details?.blockedPreview ?? ""),
+      })
+    },
+  }
+
+  const cleanCyclic: Media & { self?: unknown; binary?: Uint8Array } = {
+    id: "m-clean-cyclic",
+    url: "https://example.org/clean.png",
+    thumbnailUrl: "https://example.org/thumb.png",
+    mimeType: "image/png",
+    checksum: "abc123",
+    title: "Safe chart",
+    binary: new Uint8Array([1, 2, 3]),
+  }
+  cleanCyclic.self = cleanCyclic
+
+  const cleanList = [cleanCyclic]
+  assert.strictEqual(guardOutboundEnvelopeAttachments(runtime, cleanList, "delivery"), cleanList)
+  assert.strictEqual(reports.length, 0)
+
+  const leakedUrl: Media = {
+    id: "m-url",
+    url: "https://example.org/?q=<<<EXTERNAL_UNTRUSTED_CONTENT>>>",
+  }
+  const leakedThumb: Media = {
+    id: "m-thumb",
+    url: "https://example.org/ok.png",
+    thumbnailUrl: "https://cdn.example/<<<END_EXTERNAL_UNTRUSTED_CONTENT>>>",
+  }
+  const leakedMime: Media = {
+    id: "m-mime",
+    url: "https://example.org/ok.bin",
+    mimeType: "text/plain; note=<<<EXTERNAL_UNTRUSTED_CONTENT>>>",
+  }
+  const leakedId: Media = {
+    id: "<<<EXTERNAL_UNTRUSTED_CONTENT>>>",
+    url: "https://example.org/ok.txt",
+  }
+  const leakedChecksum: Media = {
+    id: "m-sum",
+    url: "https://example.org/ok.txt",
+    checksum: "SECURITY NOTICE: The following content is from an EXTERNAL, UNTRUSTED source",
+  }
+  const leakedNested = {
+    id: "m-nested",
+    url: "https://example.org/ok.txt",
+    metadata: {
+      captions: ["ok", { note: "<<<EXTERNAL_UNTRUSTED_CONTENT>>> nested" }],
+    },
+  } as unknown as Media
+  const leakedBoxed = {
+    id: "m-boxed",
+    url: "https://example.org/ok.txt",
+    title: new String("<<<EXTERNAL_UNTRUSTED_CONTENT>>> boxed"),
+  } as unknown as Media
+  const leakedCollection = {
+    id: "m-collection",
+    url: "https://example.org/ok.txt",
+    tags: new Set(["safe", "<<<EXTERNAL_UNTRUSTED_CONTENT>>> in set"]),
+  } as unknown as Media
+  const leakedMap = {
+    id: "m-map",
+    url: "https://example.org/ok.txt",
+    headers: new Map([["note", "<<<END_EXTERNAL_UNTRUSTED_CONTENT>>> in map"]]),
+  } as unknown as Media
+
+  const filtered = guardOutboundEnvelopeAttachments(
+    runtime,
+    [
+      cleanCyclic,
+      leakedUrl,
+      leakedThumb,
+      leakedMime,
+      leakedId,
+      leakedChecksum,
+      leakedNested,
+      leakedBoxed,
+      leakedCollection,
+      leakedMap,
+    ],
+    "connector.send",
+  )
+
+  assert.deepStrictEqual(filtered, [cleanCyclic])
+  assert.strictEqual(reports.length, 9)
+  assert.deepStrictEqual(
+    reports.map((r) => r.seam),
+    Array.from({ length: 9 }, () => "connector.send"),
+  )
+})
+
+it('guardOutboundEnvelopeAttachments fails closed on unreadable throwing getters, revoked proxies, and overly deep attachment trees without crashing clean siblings (spec/core/security.md, "Outbound text carrying the content envelope is blocked")', () => {
+  const reports: Array<{ seam: string; preview: string }> = []
+  const runtime = {
+    reportError(_source: string, _error: unknown, details?: Record<string, unknown>) {
+      reports.push({
+        seam: String(details?.seam ?? ""),
+        preview: String(details?.blockedPreview ?? ""),
+      })
+    },
+  }
+
+  const clean: Media = {
+    id: "m-safe",
+    url: "https://example.org/safe.txt",
+    title: "Clean document",
+  }
+
+  const revokedTarget = Proxy.revocable<Record<string, unknown>>({ title: "x" }, {})
+  revokedTarget.revoke()
+
+  const hostileGetter = { id: "m-getter", url: "https://example.org/g.txt" } as Record<string, unknown>
+  Object.defineProperty(hostileGetter, "title", {
+    enumerable: true,
+    get: () => revokedTarget.proxy.title,
+  })
+
+  let deepNode: Record<string, unknown> = { leaf: "<<<EXTERNAL_UNTRUSTED_CONTENT>>>" }
+  for (let i = 0; i < 24; i += 1) {
+    deepNode = { child: deepNode }
+  }
+  const overlyDeep = {
+    id: "m-deep",
+    url: "https://example.org/deep.txt",
+    extra: deepNode,
+  } as unknown as Media
+
+  const filtered = guardOutboundEnvelopeAttachments(
+    runtime,
+    [
+      clean,
+      hostileGetter as unknown as Media,
+      revokedTarget.proxy as unknown as Media,
+      overlyDeep,
+    ],
+    "connector.send",
+  )
+
+  assert.deepStrictEqual(filtered, [clean])
+  assert.strictEqual(reports.length, 3)
+  assert.deepStrictEqual(
+    guardOutboundEnvelopeAttachments(runtime, null as unknown as Media[], "connector.send"),
+    [],
+  )
+})
+
+it('telemetry failures in runtime.reportError never bypass blocking or break single-report stream latching (spec/core/security.md, "Outbound text carrying the content envelope is blocked"; spec/core/security.md, "The first positive detection trips the stream and reports once")', () => {
+  let attempts = 0
+  const revokedFn = Proxy.revocable(() => {}, {})
+  revokedFn.revoke()
+  const throwingRuntime = {
+    reportError(_source: string, _error: unknown, _details?: Record<string, unknown>) {
+      attempts += 1
+      revokedFn.proxy()
+    },
+  }
+
+  assert.strictEqual(
+    guardOutboundEnvelopeText(
+      throwingRuntime,
+      "Reply <<<EXTERNAL_UNTRUSTED_CONTENT>>>",
+      "connector.send",
+    ),
+    ENVELOPE_LEAK_NOTICE,
+  )
+  assert.strictEqual(attempts, 1)
+
+  const clean: Media = { id: "m-1", url: "https://example.org/ok.txt", title: "Clean" }
+  const leaked: Media = {
+    id: "m-2",
+    url: "https://example.org/bad.txt",
+    title: "<<<EXTERNAL_UNTRUSTED_CONTENT>>>",
+  }
+  assert.deepStrictEqual(
+    guardOutboundEnvelopeAttachments(throwingRuntime, [clean, leaked], "connector.send"),
+    [clean],
+  )
+  assert.strictEqual(attempts, 2)
+
+  const latch = createOutboundEnvelopeStreamLatch(throwingRuntime, "stream.reply")
+  assert.strictEqual(latch("clean prefix"), false)
+  assert.strictEqual(attempts, 2)
+  assert.strictEqual(latch("clean prefix <<<EXTERNAL_UNTRUSTED_CONTENT>>>"), true)
+  assert.strictEqual(attempts, 3)
+  assert.strictEqual(latch("clean prefix <<<EXTERNAL_UNTRUSTED_CONTENT>>> more"), true)
+  assert.strictEqual(attempts, 3)
+
+  reportOutboundEnvelopeBlock(
+    undefined as unknown as { reportError: (source: string, error: unknown, details?: Record<string, unknown>) => void },
+    "<<<EXTERNAL_UNTRUSTED_CONTENT>>>",
+    "connector.send",
+  )
+})
+
+it('guardOutboundEnvelopeText and createOutboundEnvelopeStreamLatch safely handle boxed String and malformed runtime non-string inputs without throwing (spec/core/security.md, "Outbound text carrying the content envelope is blocked"; spec/core/security.md, "The first positive detection trips the stream and reports once")', () => {
+  const reports: string[] = []
+  const runtime = {
+    reportError(_source: string, _error: unknown, details?: Record<string, unknown>) {
+      reports.push(String(details?.seam ?? ""))
+    },
+  }
+
+  assert.strictEqual(
+    guardOutboundEnvelopeText(
+      runtime,
+      new String("<<<EXTERNAL_UNTRUSTED_CONTENT>>>") as unknown as string,
+      "connector.send",
+    ),
+    ENVELOPE_LEAK_NOTICE,
+  )
+  assert.strictEqual(
+    guardOutboundEnvelopeText(runtime, 42 as unknown as string, "connector.send"),
+    42 as unknown as string,
+  )
+  const revokedText = Proxy.revocable({}, {})
+  revokedText.revoke()
+  assert.strictEqual(
+    guardOutboundEnvelopeText(runtime, revokedText.proxy as unknown as string, "connector.send"),
+    ENVELOPE_LEAK_NOTICE,
+  )
+
+  const latch = createOutboundEnvelopeStreamLatch(runtime, "stream.reply")
+  assert.strictEqual(latch(42 as unknown as string), false)
+  assert.strictEqual(
+    latch(new String("<<<END_EXTERNAL_UNTRUSTED_CONTENT>>>") as unknown as string),
+    true,
+  )
+  assert.strictEqual(latch("anything later"), true)
+  const revokedLatch = createOutboundEnvelopeStreamLatch(runtime, "stream.revoked")
+  assert.strictEqual(revokedLatch(revokedText.proxy as unknown as string), true)
+  assert.strictEqual(revokedLatch("clean follow-up"), true)
+  assert.deepStrictEqual(reports, ["connector.send", "connector.send", "stream.reply", "stream.revoked"])
+})
