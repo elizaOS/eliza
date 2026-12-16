@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { configTextWritten } from "../../config.ts"
+
+it("No config string renders as nothing", () => {
+  assert.isFalse(configTextWritten("\u200b"))
+  assert.isFalse(configTextWritten("  "))
+  assert.isTrue(configTextWritten("driver"))
+})

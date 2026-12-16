@@ -211,13 +211,17 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+export function configTextWritten(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+}
+
 function normalizeRelativeDir(value: unknown, field: string, source: string): string {
   if (typeof value !== "string" || !value.trim() || value.includes("\0")) {
     throw new Error(`${source}: ${field} must be a non-empty relative path`);
   }
   const posix = value.trim().replaceAll("\\", "/").replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
   const segments = posix.split("/");
-  if (!posix || posix.startsWith("/") || /^[A-Za-z]:/.test(posix) || segments.some((seg) => seg === "" || seg === "." || seg === "..")) {
+  if (!posix || posix.startsWith("/") || /^[A-Za-z]:/.test(posix) || segments.some((seg) => !configTextWritten(seg) || seg === "." || seg === "..")) {
     throw new Error(`${source}: ${field} must stay within the project root`);
   }
   return posix;
@@ -257,7 +261,7 @@ function readJsonFile(file: string): unknown {
 }
 
 function parseNonEmptyString(value: unknown, field: string, source: string): string {
-  if (typeof value !== "string" || !value.trim()) {
+  if (typeof value !== "string" || !configTextWritten(value)) {
     throw new Error(`${source}: ${field} must be a non-empty string`);
   }
   return value.trim();
@@ -390,7 +394,7 @@ function parseDrivers(raw: unknown, field: string, source: string): Record<strin
       cfg.cache = entry.cache;
     }
     if (entry.keys !== undefined) {
-      if (!Array.isArray(entry.keys) || !entry.keys.length || entry.keys.some((k) => typeof k !== "string" || !k.trim())) {
+      if (!Array.isArray(entry.keys) || !entry.keys.length || entry.keys.some((k) => typeof k !== "string" || !configTextWritten(k))) {
         throw new Error(`${source}: ${entryField}.keys must be a non-empty array of strings`);
       }
       cfg.keys = entry.keys.map((k) => k.trim());
