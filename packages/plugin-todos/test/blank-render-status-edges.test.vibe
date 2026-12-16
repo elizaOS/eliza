@@ -1,0 +1,52 @@
+// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
+import { assert, it } from "@effect/vitest"
+import { todoRenderStatusId, todoRenderStatusText, todoRenderStatusValue, todoRenderStatusMark } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(todoRenderStatusText("\u200b"), undefined)
+  assert.strictEqual(todoRenderStatusText("\u2800"), undefined)
+  assert.strictEqual(todoRenderStatusText("\uFFFC"), undefined)
+  assert.strictEqual(todoRenderStatusText("\u{16FE4}"), undefined)
+  assert.strictEqual(todoRenderStatusText("\u11A7"), undefined)
+  assert.strictEqual(todoRenderStatusText("\u11FF"), undefined)
+  assert.strictEqual(todoRenderStatusText("\u0301"), undefined)
+  assert.strictEqual(todoRenderStatusText("\uFFFF"), undefined)
+  assert.strictEqual(todoRenderStatusText("\uD800"), undefined)
+  assert.strictEqual(todoRenderStatusText("\uE000"), undefined)
+  assert.strictEqual(todoRenderStatusText("\u0378"), undefined)
+  assert.strictEqual(todoRenderStatusText("e\u0301"), "e\u0301")
+  assert.strictEqual(todoRenderStatusText("report\u200b"), "report")
+  assert.strictEqual(todoRenderStatusText("Ana \u0301"), "Ana")
+  assert.strictEqual(todoRenderStatusText("status"), "status")
+  assert.strictEqual(todoRenderStatusText("class"), "class")
+  assert.strictEqual(todoRenderStatusText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(todoRenderStatusText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoRenderStatusText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("render no to-do by a status with blank-rendering edges", () => {
+  assert.strictEqual(todoRenderStatusText("TodoPending"), "TodoPending")
+  assert.strictEqual(todoRenderStatusText("\u200b"), undefined)
+  assert.strictEqual(todoRenderStatusId("TodoPending"), "TodoPending")
+  assert.strictEqual(todoRenderStatusValue("\u200bTodoPending\u200b"), "TodoPending")
+  assert.strictEqual(todoRenderStatusValue("\u2800TodoInProgress\u2800"), "TodoInProgress")
+  assert.strictEqual(todoRenderStatusMark("\u200bTodoCompleted\u200b"), "[x]")
+  assert.strictEqual(todoRenderStatusValue("\u2800"), undefined)
+  assert.strictEqual(todoRenderStatusValue("Todo\u200bPending"), undefined)
+  assert.strictEqual(todoRenderStatusMark("Todo\u200bPending"), "[?]")
+  assert.strictEqual(todoRenderStatusMark("TodoCancelled"), "[-]")
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(todoRenderStatusText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(todoRenderStatusText("hello \u{E0100}"), "hello")
+  assert.strictEqual(todoRenderStatusText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(todoRenderStatusText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(todoRenderStatusText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(todoRenderStatusText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(todoRenderStatusText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(todoRenderStatusText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoRenderStatusText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(todoRenderStatusText("\u180B"), undefined)
+  assert.strictEqual(todoRenderStatusText("\u034F"), undefined)
+})
