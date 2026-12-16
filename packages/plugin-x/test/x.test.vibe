@@ -342,6 +342,9 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(cjkChunks.join(""), "東京".repeat(150))
               assert.ok(cjkChunks.every((c) => countTwitterWeightedLength(c) <= 280))
               assert.strictEqual(countTwitterWeightedLength("see https://example.com."), 28)
+              assert.strictEqual(countTwitterWeightedLength("e\u0301"), 1)
+              assert.strictEqual(countTwitterWeightedLength("cafe\u0301"), 4)
+              assert.deepStrictEqual(splitTweetContent("e\u0301".repeat(281), 280), ["\u00e9".repeat(280), "\u00e9"])
               assert.strictEqual(countTwitterWeightedLength("(https://example.com)"), 25)
               assert.strictEqual(countTwitterWeightedLength("https://example.com/path_(foo) end"), 27)
               assert.strictEqual(
