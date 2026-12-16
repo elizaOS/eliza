@@ -1526,10 +1526,11 @@ module node {
         [this.actor.tenantId, this.actor.agentId],
       )
       const entities = new Set(params.entityIds ?? [])
+      const tagText = (tag: string) => tag.replace(/[\^@-\^_\u007f-\^_\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
       const matched = this.filterVisible(res.rows).filter(
         (rel) =>
           (entities.size === 0 || entities.has(rel.sourceEntityId) || entities.has(rel.targetEntityId))
-          && (params.tags === undefined || params.tags.every((t) => rel.tags.includes(t.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()))),
+          && (params.tags === undefined || params.tags.every((t) => { const wanted = tagText(t); return wanted !== "" && rel.tags.some((tag) => tagText(tag) === wanted) })),
       )
       const offset = params.offset ?? 0
       return matched.slice(offset, params.limit === undefined ? undefined : offset + params.limit)
