@@ -1,0 +1,39 @@
+import { assert, it } from "@effect/vitest"
+import { existingRenewalPeriod, invoiceIdText, renewalKey, settleSubscriptionAllowance, type SubscriptionObservation } from "../src/billing/stripe-ledger.vibe"
+
+it("A renewal keys by the invoice id its zero-width characters hide", () => {
+  assert.strictEqual(invoiceIdText("in_\u2066123"), "in_123")
+  assert.strictEqual(invoiceIdText("in_123"), "in_123")
+  assert.strictEqual(renewalKey("production" as never, "in_\u2069123"), "renewal/production/in_123")
+})
+
+it.effect("A zero-width invoice id settles, replays and claws back under its plain spelling", effect () => {
+  const rows = new Map<string, unknown>()
+  const tx = {
+    query: effect (sql: string, params: readonly unknown[] = []) => {
+      if (sql.includes("INSERT INTO allowance_periods")) {
+        rows.set(String(params[0]), JSON.parse(String(params[1])))
+        return []
+      }
+      if (sql.includes("SELECT key,state")) {
+        return [...rows].filter(([key]) => params.includes(key)).map(([key, state]) => ({ key, state }))
+      }
+      return []
+    },
+  }
+  const observe = (id: string, condition: "paid" | "refunded"): SubscriptionObservation => ({
+    customerId: "cus_1", subscriptionId: "sub_1", plan: "plus_monthly", status: "active",
+    startsAt: 1000, endsAt: 2000, cancelAtPeriodEnd: false, latestInvoice: "PeriodInvoicePaid",
+    payment: { id, startsAt: 1000, endsAt: 2000, condition },
+  })
+  try settleSubscriptionAllowance(tx as never, "org-1", observe("in_\u2066123", "paid"), false, 1500)
+  assert.deepStrictEqual([...rows.keys()], ["invoice/in_123"])
+  const byPlain = try existingRenewalPeriod(tx as never, "org-1", "in_123")
+  const byZeroWidth = try existingRenewalPeriod(tx as never, "org-1", "in_\u2066123")
+  assert.strictEqual(byPlain?.key, "invoice/in_123")
+  assert.strictEqual(byZeroWidth?.key, byPlain?.key)
+  assert.strictEqual(byPlain?.period.source.tag === "RenewalInvoice" ? byPlain.period.source.invoiceId : undefined, "in_123")
+  try settleSubscriptionAllowance(tx as never, "org-1", observe("in_123", "paid"), false, 1500)
+  try settleSubscriptionAllowance(tx as never, "org-1", observe("in_123", "refunded"), false, 1500)
+  assert.deepStrictEqual([...rows.keys()], ["invoice/in_123"])
+})
