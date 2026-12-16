@@ -388,6 +388,10 @@ module node {
     return turn === undefined || isRefused(turn.negotiation) ? undefined : messageNote(runtime, turn)
   })
 
+  export function claimWritten(value: string): boolean {
+    return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+  }
+
   turnReadsFirst.set(proposeDeviceAction, (runtime, message) => {
     const turn = deviceTurnFor(runtime, message)
     if (turn === undefined || isRefused(turn.negotiation)) return []
@@ -395,7 +399,7 @@ module node {
     if (thread !== undefined) return [{
       insteadOfView: "MESSAGES_THREAD_REQUIRED",
       note: namedThreadNote, notRead: "I couldn’t open that conversation.", requiresSuccess: true,
-      unverifiedClaim: answer => answer.trim().length > 0,
+      unverifiedClaim: answer => claimWritten(answer),
       reads: params => opensNamedThread(params.operation, thread),
     }]
     const setting = requestedSystemChange(turn, deviceProposalAction.instance.name)
@@ -409,4 +413,4 @@ module node {
   })
 }
 
-export { proposeDeviceAction } from node
+export { claimWritten, proposeDeviceAction } from node
