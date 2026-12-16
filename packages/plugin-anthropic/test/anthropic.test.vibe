@@ -516,6 +516,21 @@ describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spe
       assert.strictEqual((invalidCotErr as { code?: string })?.code, "ANTHROPIC_COT_BUDGET_INVALID")
       assert.strictEqual(server.requests.length, 6)
 
+      for (const [providerOptions, code] of [
+        [{ anthropic: { effort: "turbo" } }, "ANTHROPIC_EFFORT_INVALID"],
+        [{ anthropic: { effort: 3 } }, "ANTHROPIC_EFFORT_INVALID"],
+        [{ anthropic: { thinking: { type: "enabled", budgetTokens: -1 } } }, "ANTHROPIC_THINKING_INVALID"],
+        [{ anthropic: { thinking: { type: "enabled" } } }, "ANTHROPIC_THINKING_INVALID"],
+        [{ anthropic: { thinking: { type: "banana" } } }, "ANTHROPIC_THINKING_INVALID"],
+      ] as const) {
+        const invalidCallerErr = await handleTextLarge(
+          makeRuntime(server.baseUrl, { ANTHROPIC_LARGE_MODEL: "claude-opus-4-8" }),
+          { prompt: "invalid caller reasoning options", providerOptions: providerOptions as never },
+        ).then(() => undefined, (error: unknown) => error)
+        assert.strictEqual((invalidCallerErr as { code?: string })?.code, code)
+      }
+      assert.strictEqual(server.requests.length, 6)
+
       const compatibleModel = "anthropic/claude-opus-4.6"
       const compatible = makeRuntime(server.baseUrl, { ANTHROPIC_LARGE_MODEL: compatibleModel })
       assert.strictEqual(await handleTextLarge(compatible, { prompt: "use the proxy budget", maxTokens: 100_000 }), "ok")
