@@ -91,8 +91,10 @@ export const shellQuote = (args: readonly string[]) => args.map(quote).join(" ")
 export const gitSshCommand = (target: SshTarget) => shellQuote(["ssh", ...sshOptions(target)]);
 
 export function repoUrl(target: SshTarget, repoKey: string): string {
-  const host = target.host.includes(":") ? `[${target.host}]` : target.host;
-  return `ssh://${target.user ? `${target.user}@` : ""}${host}${target.port ? `:${target.port}` : ""}/~/.vibestack/repos/${repoKey}.git`;
+  const spelled = target.host.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8\u0000-\u001f\u007f-\u009f]/gu, "").trim().replace(/^\[/, "").replace(/\]$/, "");
+  const host = spelled.includes(":") ? `[${spelled}]` : spelled;
+  const user = target.user?.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8\u0000-\u001f\u007f-\u009f]/gu, "").trim();
+  return `ssh://${user ? `${user}@` : ""}${host}${target.port ? `:${target.port}` : ""}/~/.vibestack/repos/${repoKey}.git`;
 }
 
 /** Runs one command on the box over the shared connection. */
